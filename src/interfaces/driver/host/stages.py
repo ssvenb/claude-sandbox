@@ -1,17 +1,27 @@
-"""Layer 5, the driver interface, host side: the host stages of a run, in order, in the run's own
-process (the sandbox service's Stage). It is what puts the layers together on YOUR machine: the agent
+"""Layer 5, the driver interface, host side: the host stages of a run, in order, in the run's job: one
+process for the run that the sandbox service starts (SBX-01, SEC-29), on the command this module's
+`job` is (views.py job stage RUN PID). It is what puts the layers together on YOUR machine: the agent
 interface's and the plugin interface's stages (layer 4), whose hooks hand the sandbox what the run
-gets through the sandbox service's stage helpers (layer 3).
+gets through the sandbox service's stage helpers (layer 3), each an op of the service.
 
     host_stages(stage, agent, agent_api, enabled, loaded, root)
-        the mirrors of runs that are over removed (MIR-11), the agent's home hooks (agent.py's
-        on_home), the plugins' host stages in priority order (each plugin.py's on_start hooks), the
-        agent's host hooks (its on_start), then what they left for after every host stage
-        (after_host_stages)
+        the agent's home hooks (agent.py's on_home), the plugins' host stages in priority order (each
+        plugin.py's on_start hooks), the agent's host hooks (its on_start), then what they left for
+        after every host stage (after_host_stages)
 
-Each hook's `run` reaches the credentials service as its plugin or agent of the run (put_credential,
-token, …): the run is opened there first (credentials.py's RunCredentials, which the stage's spec
-names under api.OPEN), and its timed credentials minted once every host stage is done.
+    staged = RunJob(env, run, enabled, agent, job)    the run's process's side (runs.py)
+    staged.open()       the run opened on the sandbox service, its job started there, with this
+                        process's standard output and error as its own
+    staged.spec()       once its host stages are done: what they handed the sandbox ({entries,
+                        build}); Die with why where one stopped the run
+    staged.close()      the run over: its job runs its exit hooks and ends (SBX-04), then this returns
+
+    job(argv)           the run's job itself (`stage RUN PID`): its hooks, each with a `run` whose helpers
+                        reach the services as its plugin or agent of the run (SBX-02); its host stages
+                        said done to the service; then, told the run is over (its process gone, its
+                        close_run, a signal), its exit hooks (PLG-20, PLG-41)
+
+Before them, in the run's process, the mirrors of runs that are over are removed (sweep, MIR-11).
 
 The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
 project's settings already applied, and what the stages alone are handed (STAGE_ONLY), which what
@@ -20,15 +30,29 @@ the run starts later is not (stage_env_after).
 from __future__ import annotations
 
 import json
+import os
+import signal
+import sys
+import threading
+import time
 from pathlib import Path
 
+from common.host import Die
 from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api, mirror
+from interfaces.plugin.host.plugins import discover, plugin_root
 from services.agent.host import service as agent_service
+from services.interface import wire
+from services.interface.client import Error, sign
 from services.sandbox.host import client as session_client
+from services.sandbox.host.client import RunSandbox
+from services.sandbox.host.spec import Helpers, RemoteSpec, Spec
+from services.sandbox.host.stage import Stage
 
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
+WAIT = 30  # seconds a call of the run's process (stage) or of its job (exit_wait) waits at most
+AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
 
 
 class AgentRun(plugin_api.Run):
@@ -51,9 +75,6 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     service's agent_auth_provide) is already accounted for."""
     env = stage.env
     run = AgentRun(stage.spec, agent, dict(env), enabled)
-    running = running_runs()
-    if running is not None:  # mirrors left by runs that are over, before any hook (MIR-11)
-        mirror.sweep(run, running)
     agents.home_stage(agent_api, stage.spec, run)
     plugin_api.plugins_host_stage(stage.spec, enabled, loaded, root, env)
     run.env["WORKSPACE_MIRROR"] = mirror.current(run)  # a plugin may have made it meanwhile
@@ -61,17 +82,23 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     stage.after_host_stages()
 
 
-def running_runs(folder=None) -> set[str] | None:
+def sweep(env: dict) -> None:
+    """MIR-11: before the run's host stages, the mirrors of runs that are over removed, as a run's
+    own is removed (the sessions the sandbox service holds say which still run)."""
+    running = running_runs(env=env)
+    if running is not None:
+        mirror.sweep(Helpers(Spec(), "The sandbox", dict(env)), running)
+
+
+def running_runs(folder=None, env=None) -> set[str] | None:
     """The run ids of the sessions running in the session daemon (its folder `folder`, by default
     this user's), or None where it cannot tell which: then nothing is swept (MIR-11)."""
-    held = session_client.Client(folder, spawn=False)
-    try:
-        held._dial().close()
-    except OSError:
-        return kept_runs(held.dir)
+    held = session_client.Client(folder, env=env)
     try:
         return {s["run_id"] for s in held.list() if s.get("exit") is None}
-    except (session_client.Failed, OSError, KeyError, TypeError):
+    except session_client.Failed:
+        return kept_runs(held.dir)
+    except (OSError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -94,3 +121,136 @@ def kept_runs(folder: Path) -> set[str] | None:
 def stage_env_after(env: dict) -> dict:
     """The stage's environment without what the stages alone are handed: what the run goes on with."""
     return {k: v for k, v in env.items() if k not in STAGE_ONLY}
+
+
+# --- the run's process's side ----------------------------------------------------------------------
+
+class RunJob:
+    """The run on the sandbox service, as the driver (its process, runs.py): `env` the stage's
+    environment, `run` its id on the services, `enabled` its plugins, `agent` its agent, `job` the
+    driver interface's job command the service runs its job with (views.JOB)."""
+
+    def __init__(self, env: dict, run: str, enabled: list, agent, job: list[str]):
+        self.env, self.run, self.job = dict(env), run, list(job)
+        self.plugins = [{"name": p.name, "sibling": bool(p.sibling)} for p in enabled]
+        self.agent = agent.name
+        self.service = RunSandbox(None, self.env)
+        self.opened = None
+
+    def open(self) -> dict:
+        """open_run (SVC-34): the run's job started (SBX-01), its output this process's own; a
+        service that does not answer stops the run (SVC-09)."""
+        if self.opened is None:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            try:
+                self.opened = self.service.open_run(self.run, os.getpid(), self.env, self.job, self.plugins, self.agent,
+                                                    fds=[1, 2])
+            except Error as e:
+                raise Die(e.message) from None
+        return self.opened
+
+    def spec(self) -> dict:
+        """What the run's hooks handed the sandbox once its host stages are done (SBX-03): {entries,
+        build}. Die with what stopped them."""
+        away = None
+        while True:
+            try:
+                said = self.service.stage(self.run, WAIT)
+                away = None
+            except Error as e:
+                if e.kind != "failed" or "does not answer" not in e.message:
+                    raise Die(e.message) from None
+                away = away or time.monotonic()  # the service restarts: its job and the run went on (SVC-38)
+                if time.monotonic() - away > AWAY:
+                    raise Die(e.message) from None
+                continue
+            if said is not None:
+                return said
+
+    def close(self) -> None:
+        """close_run (SVC-35): answered once the job's exit hooks ran (SBX-04)."""
+        if self.opened is None:
+            return
+        try:
+            self.service.close_run(self.run)
+        except Error as e:
+            print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+
+
+# --- the run's job ---------------------------------------------------------------------------------
+
+def _terminate(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def job(argv: list[str]) -> int:
+    """The run's job (SBX-01): `RUN PID`, the run's id on the services and its process; the run's
+    environment as its own, the agent's token in it (the job's own calls), each plugin's signed under
+    the service key. Its hooks run here, one after the other; its exit hooks once the run is over."""
+    if len(argv) != 2 or not wire.RUN_ID.fullmatch(argv[0]) or not argv[1].isdigit():
+        print("usage: views.py job stage RUN PID", file=sys.stderr)
+        return 2
+    run_id, pid = argv[0], int(argv[1])
+    token = os.environ.pop(wire.TOKEN_VARIABLE, None)  # the job's own: none of its hooks inherits it
+    env = dict(os.environ)
+    own = RunSandbox(token, env)
+
+    def connect(identity):
+        return own if identity is None else RunSandbox(sign(identity, env), env)
+    stage = Stage(env, RemoteSpec(connect))
+    stage.spec.state[plugin_api.SERVICE_RUN] = run_id
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, _terminate)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    threading.Thread(target=_told_to_end, args=(own, pid), daemon=True, name="exit").start()
+    try:
+        try:
+            agent = agents.resolve_agent(env)
+            agent_api = agents.load(agent)
+            root = plugin_root()
+            found = {p.name: p for p in discover(root)}
+            enabled = [found[name] for name in env.get("ENABLED_PLUGINS", "").split() if name in found]
+            loaded = {p.name: plugin_api.load(p, root) for p in enabled if p.python}
+            host_stages(stage, agent, agent_api, enabled, loaded, root)
+        except Die as e:
+            _staged(own, str(e))
+            return 1
+        except BaseException:
+            _staged(own, "the run's host stages were stopped")
+            raise
+        _staged(own, None)
+        threading.Event().wait()  # until the run is over: a signal (SIGTERM, from _told_to_end) ends the wait
+        return 0
+    finally:
+        stage.finish()
+
+
+def _staged(own: RunSandbox, error: str | None) -> None:
+    try:
+        own.staged(error)
+    except Error:  # the run is over already, or the service went: its process hears of it its own way
+        pass
+
+
+def _told_to_end(own: RunSandbox, pid: int) -> None:
+    """Until the run is over (its close_run, its process gone: the service answers exit_wait; the
+    run no longer open there; its process gone while the service does not answer), then SIGTERM to
+    this process, which ends whatever its hooks do and runs its exit hooks (PLG-41)."""
+    while True:
+        try:
+            if own.exit_wait(WAIT):
+                break
+        except Error as e:
+            if e.kind in ("refused", "not_found") or not _alive(pid):
+                break
+            time.sleep(1)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def _alive(pid: int) -> bool:
+    """Whether process `pid` runs (a zombie does not)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+    except (OSError, IndexError):
+        return False

@@ -205,70 +205,82 @@ def test_a_new_broker_is_restarted_onto(host):
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
-def test_install_host_registers_the_orchestrator_as_a_system_service_of_the_checkout_it_is_given(host):
-    """Where the user has no systemd user session (a web UI that is a system service), root's: the
-    orchestrator driver's unit, which its manifest says may run as one (INST-77, ORC-76)."""
+def test_install_host_registers_a_system_unit_as_a_system_service_of_the_checkout_it_is_given(host):
+    """Where the user has no systemd user session (a web UI that is a system service), root's: a
+    driver's unit its manifest says may run as one, b's in a checkout of its own (INST-77); the
+    repository's own drivers declare none (ORC-76, WEB-210)."""
     host.root()
-    plain = host.install_host()
-    assert plain.returncode == 0 and not (host.units / "claude-sandbox-orchestrator.service").exists()
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit, a's a user unit
+    plain = host.install_host(root=copy)
+    assert plain.returncode == 0 and not (host.units / "b.service").exists()
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
-    assert "User=svc" in unit and f'ExecStart="{REPO}/drivers/orchestrator/serve.sh"' in unit and "Restart=on-failure" in unit
+    unit = (host.units / "b.service").read_text().splitlines()
+    assert "User=svc" in unit and f'ExecStart="{copy}/drivers/b/b.sh"' in unit and "Restart=on-failure" in unit
     assert "WantedBy=multi-user.target" in unit
-    # The web driver's unit may not run as one (WEB-210).
-    assert sorted(p.name for p in host.units.iterdir() if "orchestrator" in p.name or "web" in p.name) == [
-        "claude-sandbox-orchestrator.service"]
-    assert "systemctl enable --now claude-sandbox-orchestrator.service" in done.log
-    again = host.install_host("--checkout", REPO)
+    assert not (host.units / "a.service").exists()  # a user unit alone
+    assert "systemctl enable --now b.service" in done.log
+    again = host.install_host("--checkout", copy, root=copy)
     assert again.returncode == 0, again.stdout + again.stderr
     assert calls(again, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == []
 
 
-def test_install_host_lets_the_user_restart_the_system_units_it_registers_and_no_other(host):
-    """INST-96, INST-97, WEB-236 regression: the web UI's Update and restart, as NAME, was refused
-    restarting the orchestrator's system unit ("Interactive authentication required")."""
+def test_install_host_registers_none_of_the_repositorys_own_drivers_units_as_system_units(host):
+    """ORC-76, WEB-210: neither the orchestrator's unit nor the web driver's may run as a system unit;
+    so no polkit rule either (INST-96)."""
     host.root()
-    plain = host.install_host()
-    assert plain.returncode == 0 and list(host.polkit.iterdir()) == []
     done = host.install_host("--checkout", REPO)
     assert done.returncode == 0, done.stdout + done.stderr
+    assert sorted(p.name for p in host.units.iterdir() if "orchestrator" in p.name or "web" in p.name) == []
+    assert list(host.polkit.iterdir()) == []
+
+
+def test_install_host_lets_the_user_restart_the_system_units_it_registers_and_no_other(host):
+    """INST-96, INST-97, WEB-236 regression: the web UI's Update and restart, as NAME, was refused
+    restarting a system unit install-host.sh registered ("Interactive authentication required")."""
+    host.root()
+    copy = drivers(host, name="root-copy")  # b's unit a system unit, a's a user unit
+    plain = host.install_host(root=copy)
+    assert plain.returncode == 0 and list(host.polkit.iterdir()) == []
+    done = host.install_host("--checkout", copy, root=copy)
+    assert done.returncode == 0, done.stdout + done.stderr
     rule = (host.polkit / "50-claude-sandbox.rules").read_text()
-    assert 'subject.user == "svc"' in rule and '["claude-sandbox-orchestrator.service"]' in rule
+    assert 'subject.user == "svc"' in rule and '["b.service"]' in rule
     assert 'action.lookup("verb") == "restart"' in rule
-    assert "svc may restart claude-sandbox-orchestrator.service" in done.stdout
+    assert "svc may restart b.service" in done.stdout
 
 
 def test_install_host_without_polkit_rules_says_update_and_restart_cannot_restart_the_system_units(host):
     """INST-98: no rules.d (no polkit, or one older than 0.106): nothing written, and said."""
     host.root()
     host.polkit.rmdir()
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
     assert not host.polkit.exists()
-    assert ("svc cannot restart claude-sandbox-orchestrator.service" in done.stderr
-            and "sudo systemctl restart" in done.stderr)
+    assert "svc cannot restart b.service" in done.stderr and "sudo systemctl restart" in done.stderr
 
 
-def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any_checkout_path(host, tmp_path):
+def test_install_host_s_system_unit_runs_with_the_users_own_tools_from_any_checkout_path(host, tmp_path):
     """uv is in ~NAME/.local/bin, which reaches the unit's PATH as it is, a `$` included (INST-84); a path
     with a space stays one argument (INST-77); a user unit beside it is said (INST-79)."""
     host.root()
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
     home = tmp_path / "svc$home"
     (home / ".config/systemd/user").mkdir(parents=True)
-    (home / ".config/systemd/user/claude-sandbox-orchestrator.service").write_text("[Service]\n")
+    (home / ".config/systemd/user/b.service").write_text("[Service]\n")
     host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && echo \'svc:x:1001:1001::{home}:/bin/sh\'\n')
     checkout = tmp_path / "my checkout"
-    (checkout / "drivers/orchestrator").mkdir(parents=True)
+    (checkout / "drivers/b").mkdir(parents=True)
     (checkout / "install.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").chmod(0o755)
-    done = host.install_host("--checkout", checkout)
+    (checkout / "drivers/b/b.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/b/b.sh").chmod(0o755)
+    done = host.install_host("--checkout", checkout, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
-    assert f'ExecStart="{checkout}/drivers/orchestrator/serve.sh"' in unit
+    unit = (host.units / "b.service").read_text().splitlines()
+    assert f'ExecStart="{checkout}/drivers/b/b.sh"' in unit
     assert f'Environment="PATH={home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' in unit
-    assert "svc also has a user unit claude-sandbox-orchestrator.service" in done.stderr and "run ./install.sh as svc" in done.stderr
+    assert "svc also has a user unit b.service" in done.stderr and "run ./install.sh as svc" in done.stderr
 
 
 @pytest.mark.parametrize("entry", ["svc:x:1001:1001::", ""], ids=["an empty home field", "no passwd entry"])
@@ -277,9 +289,10 @@ def test_install_host_gives_a_user_without_a_home_the_system_path_alone_and_says
     host.root()
     host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && [ -n "{entry}" ] && echo \'{entry}:/bin/sh\'\n'
                         f'[ -n "{entry}" ]\n')
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
+    unit = (host.units / "b.service").read_text().splitlines()
     assert 'Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' in unit
     assert ("svc has no home directory, so the system units will not find commands in ~/.local/bin (uv among them)."
             in done.stderr)
@@ -296,15 +309,16 @@ def test_install_host_refuses_what_is_no_checkout_before_changing_anything(host,
 
 
 def test_install_host_refuses_a_checkout_without_a_system_units_command_before_changing_anything(host, tmp_path):
-    """INST-78: a checkout, but without what the orchestrator driver's unit runs."""
+    """INST-78: a checkout, but without what b's system unit runs."""
     host.root()
     host.cache("2GB")
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
     checkout = tmp_path / "old"
     (checkout / "drivers").mkdir(parents=True)
     (checkout / "install.sh").write_text("#!/bin/sh\n")
-    done = host.install_host("--checkout", checkout)
-    assert done.returncode == 1 and "drivers/orchestrator/serve.sh" in done.stderr
-    assert "claude-sandbox-orchestrator.service" in done.stderr
+    done = host.install_host("--checkout", checkout, root=copy)
+    assert done.returncode == 1 and "drivers/b/b.sh" in done.stderr
+    assert "b.service" in done.stderr
     assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
 
 
@@ -329,11 +343,11 @@ def test_install_host_without_systemd_registers_no_unit_and_names_its_command(ho
     """INST-80."""
     host.root()
     host.systemd.rmdir()
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (f"claude-sandbox-orchestrator.service not registered; start {REPO}/drivers/orchestrator/serve.sh as svc yourself"
-            in done.stderr)
-    assert not (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert f"b.service not registered; start {copy}/drivers/b/b.sh as svc yourself" in done.stderr
+    assert not (host.units / "b.service").exists()
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):
@@ -729,12 +743,14 @@ def test_where_systemd_does_not_run_a_missing_orchestrator_service_is_only_said(
 
 
 def test_without_a_user_session_or_a_system_service_it_fails_naming_install_host_with_the_checkout(host):
-    """Not a warning the dashboard's update would pass over (INST-73): orchestrator runs would all fail."""
+    """Not a warning the dashboard's update would pass over (INST-73): a unit its driver declares may run
+    as a system unit (b's; the repository's drivers declare none, ORC-76) would not run at all."""
     host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
-    done = host.install()
+    root = drivers(host)
+    done = host.run(root / "install.sh", "--yes")
     assert done.returncode == 1
-    assert f"sudo {HOST_CMD} --checkout {REPO}" in done.stderr  # no space in it: %q leaves it as it is
-    assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").exists()
+    assert f"sudo {root}/install-host.sh --user {ME} --checkout {root}" in done.stderr  # no space in it: quoting leaves it as it is
+    assert not (host.user_units() / "b.service").exists()
 
 
 # --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------
@@ -793,7 +809,7 @@ def test_the_drivers_here_declare_what_they_want_installed():
         ("claude-sandbox", f"{REPO}/drivers/cli/../../run.sh")]
     assert cli.get("units") == [] and cli.get("flags") == []
     assert [(u["name"], u["command"], u["system"]) for u in orchestrator.get("units")] == [
-        ("claude-sandbox-orchestrator.service", "serve.sh", True)]
+        ("claude-sandbox-orchestrator.service", "serve.sh", False)]
     assert [(it["name"], it["command"]) for it in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
     assert [(u["name"], u["command"], u["system"]) for u in web.get("units")] == [("claude-sandbox-web.service", "serve.sh", False)]
     assert "skipFlag" not in json.loads((REPO / "drivers/web/driver.json").read_text())  # --skip web skips it
@@ -1105,10 +1121,11 @@ def test_install_host_without_python3_checks_the_manifests_right_after_its_packa
     assert before_validation(done) == ["apt-get update -q", "apt-get install -y python3"]
     assert done.keep == "2GB" and not host.broker.exists() and list(host.units.iterdir()) == []
     (host.stubs / "python3").unlink()
-    done = host.install_host("--checkout", REPO)  # with valid manifests it goes on
+    (copy / "drivers/b/driver.json").write_text(json.dumps(B))  # with valid manifests it goes on (b's unit a system unit)
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls(done, "apt-get install") == ["apt-get install -y python3"]
-    assert f'ExecStart="{REPO}/drivers/orchestrator/serve.sh"' in (host.units / "claude-sandbox-orchestrator.service").read_text()
+    assert f'ExecStart="{copy}/drivers/b/b.sh"' in (host.units / "b.service").read_text()
 
 
 def test_install_host_without_python3_checks_the_checkout_right_after_its_packages(host, tmp_path):
@@ -1118,10 +1135,11 @@ def test_install_host_without_python3_checks_the_checkout_right_after_its_packag
     host.cache("2GB")
     real = without_python3(host)
     host.stub("apt-get", f'[ "$1" = install ] && ln -sf "{real}" "{host.stubs}/python3"\nexit 0\n')
+    copy = drivers(host, name="root-copy")  # b's unit a system unit
     checkout = tmp_path / "old"
     (checkout / "drivers").mkdir(parents=True)
     (checkout / "install.sh").write_text("#!/bin/sh\n")
-    done = host.install_host("--checkout", checkout)
-    assert done.returncode == 1 and "drivers/orchestrator/serve.sh" in done.stderr
+    done = host.install_host("--checkout", checkout, root=copy)
+    assert done.returncode == 1 and "drivers/b/b.sh" in done.stderr
     assert before_validation(done) == ["apt-get update -q", "apt-get install -y python3"]
     assert done.keep == "2GB" and not host.broker.exists() and list(host.units.iterdir()) == []

@@ -3,7 +3,6 @@ it goes — and goes not (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-04
 UPX-36, UPX-13, UPX-14, UPX-15, UPX-23, UPX-29, UPX-34; SECURITY.md: UPX-07)."""
 import json
 import os
-import subprocess
 import time
 
 import pytest
@@ -159,32 +158,29 @@ def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, entries,
     assert run.code != 0 and "❌" in run.err, run.out
 
 
-@pytest.fixture
-def another_run():
-    """A run of the project that is still going (a process of the test's stands in for it): it
-    keeps the host proxy that `keep(sb)` finds running after the test's own run ended."""
+def route_sets(sb) -> list[str]:
+    """The route sockets the credential proxy serves in HOME (its directory, CPX-01), every run's."""
     import glob
-    other = subprocess.Popen(["sleep", "300"])
+    found = glob.glob(f"{sb.env['HOME']}/.local/state/claude-sandbox/credproxy/**/*.sock", recursive=True)
+    return [f for f in found if os.path.basename(f) != "daemon.sock"]  # the service's own socket aside (SVC-10)
 
-    def keep(sb):
-        def during(stage):
-            for users in glob.glob(f"{sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-*/users"):
-                open(f"{users}/{other.pid}", "w").close()
-        return during
-    keep.pid = other.pid
-    yield keep
-    other.kill()
-    other.wait()
+
+def served_first(stage):
+    """The first run, while it lasts: its routes are a route set the credential proxy serves in HOME
+    (CPX-01), mounted at the plugin's place in the container."""
+    sources = [e.split(":", 3)[3] for e in stage.spec.entries
+               if e.startswith("mount:") and e.split(":", 3)[2] == "/run/credential-proxy/upstream-proxy"]
+    assert sources and "/.local/state/claude-sandbox/credproxy/" in sources[0], \
+        f"CPX-01: the first run's routes are no route set of the credential proxy's: {stage.spec.entries}"
 
 
 @pytest.mark.parametrize("breaks", ["chmod", "entry", "type", "field"])
-def test_upx_08_a_run_sharing_a_running_proxy_checks_the_credential_too(proxy_sb, upx, another_run, breaks):
-    """UPX-08: whether a run starts the host proxy or shares a running one, a credential it cannot
-    use stops it."""
+def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy_sb, upx, breaks):
+    """UPX-08 (CPX-01, UPX-24): a run with the same routes as one served before checks the credential
+    for itself: one it cannot use stops it, before the credential proxy serves its routes."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
     first = upx.route(auth={"credential": "k"})
-    upx.serve(proxy_sb, first, during=another_run(proxy_sb))[0].ok()
-    assert upx.dirs(proxy_sb), "the first run left no proxy to share"
+    upx.serve(proxy_sb, first, during=served_first)[0].ok()
     if breaks == "chmod":
         os.chmod(auth_file(proxy_sb), 0o644)
     else:
@@ -192,7 +188,8 @@ def test_upx_08_a_run_sharing_a_running_proxy_checks_the_credential_too(proxy_sb
                        "field": {"k": {"type": "api-key"}}}[breaks])
     proxy_sb.config(upx.config(first))
     run = proxy_sb.plugin("upstream-proxy")
-    assert run.code != 0 and "❌" in run.err, f"the run sharing the proxy went on:\n{run.out}"
+    assert run.code != 0 and "❌" in run.err, f"the later run went on:\n{run.out}"
+    assert route_sets(proxy_sb) == [], f"UPX-08: the credential proxy serves routes of the run it stopped: {route_sets(proxy_sb)}"
 
 
 def test_upx_29_a_changed_api_key_takes_effect_with_the_next_request(proxy_sb, upx, net):
@@ -383,18 +380,18 @@ def test_upx_23_a_gcp_token_that_cannot_be_minted_stops_the_run(proxy_sb, upx, n
     ("iamcredentials.googleapis.com", {}, {"serviceAccount": SA}),
     ("sts.googleapis.com", {"accessBoundary": BOUNDARY}, {}),
 ], ids=["login-expired", "no-grant", "boundary-refused"])
-def test_upx_23_a_run_sharing_a_running_proxy_checks_the_gcp_login_too(
-        proxy_sb, upx, net, google, another_run, refused, route_auth, entry):
-    """UPX-23: whether a run starts the host proxy or shares a running one, a token that cannot be
-    minted stops it."""
+def test_upx_23_a_later_run_with_the_same_routes_checks_the_gcp_login_too(
+        proxy_sb, upx, net, google, refused, route_auth, entry):
+    """UPX-23 (CPX-01, UPX-24): a run with the same routes as one served before mints for itself: a
+    token that cannot be minted stops it, before the credential proxy serves its routes."""
     proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
     first = upx.route(auth={"credential": "gcs", **route_auth})
-    upx.serve(proxy_sb, first, during=another_run(proxy_sb))[0].ok()
-    assert upx.dirs(proxy_sb), "the first run left no proxy to share"
+    upx.serve(proxy_sb, first, during=served_first)[0].ok()
     google.refuse[refused] = 403 if refused == "iamcredentials.googleapis.com" else 400
     proxy_sb.config(upx.config(first))
     run = proxy_sb.plugin("upstream-proxy")
-    assert run.code != 0 and "❌" in run.err, f"the run sharing the proxy went on:\n{run.out}"
+    assert run.code != 0 and "❌" in run.err, f"the later run went on:\n{run.out}"
+    assert route_sets(proxy_sb) == [], f"UPX-23: the credential proxy serves routes of the run it stopped: {route_sets(proxy_sb)}"
 
 
 def test_upx_13_no_gcp_credential_is_needed_by_the_container(proxy_sb, upx, net, google):

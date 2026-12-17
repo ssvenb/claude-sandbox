@@ -39,10 +39,14 @@ def unit(service: str) -> str:
         return f"claude-sandbox-{service}.service"
 
 
+class Unreachable(Error):
+    """The service does not answer at its socket (SVC-08): its kind failed."""
+
+
 def unreachable(service: str, why: str = "") -> Error:
     """SVC-08: the service does not answer, its unit named."""
     name = unit(service)
-    return Error("failed", f"the {service} service does not answer at {wire.directory(service) / wire.SOCKET}"
+    return Unreachable("failed", f"the {service} service does not answer at {wire.directory(service) / wire.SOCKET}"
                            f"{f' ({why})' if why else ''}: see systemctl --user status {name}")
 
 

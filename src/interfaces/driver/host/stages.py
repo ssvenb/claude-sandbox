@@ -43,11 +43,11 @@ from interfaces.plugin.host import api as plugin_api, mirror
 from interfaces.plugin.host.plugins import discover, plugin_root
 from services.agent.host import service as agent_service
 from services.interface import wire
-from services.interface.client import Error, sign
+from services.interface.client import Error, Unreachable, sign
 from services.sandbox.host import client as session_client
 from services.sandbox.host.client import RunSandbox
 from services.sandbox.host.spec import Helpers, RemoteSpec, Spec
-from services.sandbox.host.stage import Stage
+from services.sandbox.host.stage import Stage, signals_deferred
 
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
@@ -186,13 +186,13 @@ class RunJob:
             try:
                 said = self.service.stage(self.run, WAIT)
                 away = None
-            except Error as e:
-                if e.kind != "failed" or "does not answer" not in e.message:
-                    raise Die(e.message) from None
+            except Unreachable as e:
                 away = away or time.monotonic()  # the service restarts: its job and the run went on (SVC-38)
                 if time.monotonic() - away > AWAY:
                     raise Die(e.message) from None
                 continue
+            except Error as e:
+                raise Die(e.message) from None
             if said is not None:
                 return said
 
@@ -202,9 +202,11 @@ class RunJob:
         if self.opened is None:
             return
         try:
-            self.service.close_run(self.run)
-        except Error as e:
-            print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+            with signals_deferred():  # a signal meanwhile (a stop after a hang-up) waits for the exit hooks (PLG-42)
+                try:
+                    self.service.close_run(self.run)
+                except Error as e:
+                    print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
         finally:
             for r in self.relays:
                 r.stop()

@@ -67,6 +67,30 @@ class AgentRun(plugin_api.Run):
         agent then needs none of its own."""
         return agent_service.agent_auth_provided(self)
 
+    # --- the run's home copy, the agent service's (AGS-02..AGS-04) -----------------------------------
+
+    def agent_home(self) -> str:
+        """The run's home copy (made where there is none; one where the agent kept it before moved
+        there first, AGS-07): its path, for the agent to mount (pass_mount)."""
+        return agent_service.service(self).agent_home()
+
+    def agent_home_copy(self, source, target: str, exclude=()) -> None:
+        """A path of the user's (`source`) copied into the copy at `target` as `cp -a` does, leaving out
+        the names `exclude` lists, replacing what `target` held."""
+        agent_service.service(self).agent_home_copy(str(source), target, list(exclude))
+
+    def agent_home_put(self, path: str, data: str) -> None:
+        """A file of `data` at `path` in the copy, replacing what was there."""
+        agent_service.service(self).agent_home_put(path, data)
+
+    def agent_home_remove(self, path: str) -> None:
+        """What `path` names in the copy gone; nothing there: nothing changes."""
+        agent_service.service(self).agent_home_remove(path)
+
+    def agent_home_prune(self, keep) -> None:
+        """All but the names `keep` lists gone from the copy."""
+        agent_service.service(self).agent_home_prune(list(keep))
+
 
 def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path) -> None:
     """The run's host stages, in order: the agent's home, each enabled plugin's (`enabled`, in priority
@@ -138,16 +162,18 @@ class RunJob:
         self.opened = None
 
     def open(self) -> dict:
-        """open_run (SVC-34): the run's job started (SBX-01), its output this process's own; a
-        service that does not answer stops the run (SVC-09)."""
+        """open_run (SVC-34): the run's job started (SBX-01), what it prints relayed to this process's
+        own output (Relay); a service that does not answer stops the run (SVC-09)."""
         if self.opened is None:
-            sys.stdout.flush()
-            sys.stderr.flush()
+            self.relays = [Relay(1), Relay(2)]
             try:
                 self.opened = self.service.open_run(self.run, os.getpid(), self.env, self.job, self.plugins, self.agent,
-                                                    fds=[1, 2])
+                                                    fds=[r.write for r in self.relays])
             except Error as e:
                 raise Die(e.message) from None
+            finally:
+                for r in self.relays:
+                    r.started()
         return self.opened
 
     def spec(self) -> dict:
@@ -169,13 +195,58 @@ class RunJob:
                 return said
 
     def close(self) -> None:
-        """close_run (SVC-35): answered once the job's exit hooks ran (SBX-04)."""
+        """close_run (SVC-35): answered once the job's exit hooks ran (SBX-04); what it printed is
+        relayed to the last."""
         if self.opened is None:
             return
         try:
             self.service.close_run(self.run)
         except Error as e:
             print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+        finally:
+            for r in self.relays:
+                r.stop()
+
+
+class Relay:
+    """What the run's job writes to its standard output or error (`fd`), relayed to this process's:
+    a pipe whose write end goes to the job, read here as it comes. Not this process's own output
+    itself: a process a hook started (a server of a plugin's) would hold that open past the run."""
+
+    def __init__(self, fd: int):
+        self.fd = fd
+        self.read, self.write = os.pipe()
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._copy, daemon=True, name=f"relay {fd}")
+
+    def started(self) -> None:
+        """The write end is the job's now (or nobody's): this process's copy closed, the copying begun."""
+        os.close(self.write)
+        self.thread.start()
+
+    def _copy(self) -> None:
+        import select
+        try:
+            while True:
+                ready, _, _ = select.select([self.read], [], [], 0.2)
+                if not ready:
+                    if self.done.is_set():
+                        return
+                    continue
+                data = os.read(self.read, 1 << 16)
+                if not data:
+                    return
+                try:
+                    os.write(self.fd, data)
+                except OSError:
+                    pass
+        finally:
+            os.close(self.read)
+
+    def stop(self) -> None:
+        """The run is over: what is there still relayed, then no more."""
+        self.done.set()
+        self.thread.join(5)
 
 
 # --- the run's job ---------------------------------------------------------------------------------
@@ -193,6 +264,9 @@ def job(argv: list[str]) -> int:
         return 2
     run_id, pid = argv[0], int(argv[1])
     token = os.environ.pop(wire.TOKEN_VARIABLE, None)  # the job's own: none of its hooks inherits it
+    for stream in (sys.stdout, sys.stderr):  # the run's output, which may go before the job does (its process killed)
+        stream.reconfigure(write_through=True)
+    sys.stdout, sys.stderr = Tolerant(sys.stdout, 1), Tolerant(sys.stderr, 2)
     env = dict(os.environ)
     own = RunSandbox(token, env)
 
@@ -224,6 +298,33 @@ def job(argv: list[str]) -> int:
         return 0
     finally:
         stage.finish()
+
+
+class Tolerant:
+    """A standard stream of the run's job whose reader may be gone (the run's process killed): what
+    is written then goes nowhere (its descriptor made /dev/null, for what the hooks start too) rather
+    than failing the hook that says it."""
+
+    def __init__(self, stream, fd: int):
+        self.stream, self.fd = stream, fd
+
+    def write(self, text):
+        try:
+            return self.stream.write(text)
+        except OSError:
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.fd)
+            os.close(null)
+            return len(text)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except OSError:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
 
 
 def _staged(own: RunSandbox, error: str | None) -> None:

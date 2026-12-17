@@ -27,7 +27,6 @@ from services.interface.client import WAIT, Client, Error, Unreachable, own_toke
 
 SERVICE = "delegation"  # its name, and its directory's (SVC-10, ORC-59)
 SOCKET = "sessions.sock"  # a run's socket, in the run's directory, which its container has at /run/delegation
-UNIT = "claude-sandbox-orchestrator.service"  # its systemd user unit (ORC-76)
 
 
 def directory(env=None):

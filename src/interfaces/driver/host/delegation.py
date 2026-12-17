@@ -5,6 +5,7 @@ of the configuration a server needs to check them: the group's projects, the rol
 sessions themselves a driver asks the driver interface's `sessions` for.
 
     check(op, args)         a tool's arguments, checked for their shape; Refused otherwise
+    server, wire            the service interface's server half and wire, which the service is built on
     projects(env, group)    the projects of a project group, by name
     roles(env)              every role: {name: {label, description}}
     orchestrates(role)      the project groups a role has the orchestrator plugin enabled for
@@ -30,6 +31,7 @@ from pathlib import Path
 from services.delegation.host.client import SOCKET, Delegation, directory, unsafe  # noqa: F401
 from services.delegation.host.contract import (  # noqa: F401  the contract, as a driver speaks it
     CONTAINER_DIR, OPS, TEXT, VERSION, Refused, check, declared)
+from services.interface import server, wire  # noqa: F401  the server half a driver that serves it is built on
 from services.interface.wire import Error
 
 from . import config, scopes

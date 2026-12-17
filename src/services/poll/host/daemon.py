@@ -3,7 +3,7 @@
 on the service interface (src/services/interface), which runs the sources of the enabled plugins of
 every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
 It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call and
-action is the driver interface's job command (its service.json's `job`: views.py job …), run by the service
+action is the driver interface's job command (views.py job …, on its unit's command line), run by the service
 interface's job runner (POLL-31, SVC-41) with this daemon's environment, which the job takes the
 sandbox's settings out of (POLL-21), and a source's or an action's as its plugin (`plugin:<name>`,
 POLL-32):
@@ -22,7 +22,8 @@ POLL-32):
                                ends (POLL-38)
     action P PLUGIN NAME ARG   a job of its own (POLL-10)
 
-    daemon.py [JOB…]           as its unit runs it; JOB: another job command (a test's stand-in)
+    daemon.py JOB…             as its unit runs it: JOB the driver interface's job command, which the
+                               installer (layer 5) gives it (service.json's `jobs`; a test's stand-in)
 
 Its ops, each the driver's alone (POLL-01; the service interface's wire, hello first):
 
@@ -49,7 +50,6 @@ agent, plugins and repo, and `described`: whether a source of the project has an
 """
 from __future__ import annotations
 
-import json
 import os
 import queue
 import re
@@ -65,7 +65,6 @@ from services.interface import wire  # noqa: E402
 from services.interface.server import CALLERS, Ending, Error, Refused, Service, jobs  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 
-CHECKOUT = Path(__file__).resolve().parents[4]
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
 TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
 READY = 30           # seconds a source's job worker may take to load its plugin
@@ -77,17 +76,6 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an a
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
 STILL_COMPOSING = "Still being composed: this is the view as it was."
 REBUILD = 15         # seconds a refresh waits for the view to have its calls' results
-
-
-def job_command(root: Path = CHECKOUT) -> list[str]:
-    """The job command the driver interface names for the polling service's jobs (POLL-31), as its
-    service.json declares it (`job`: a script in the checkout and its arguments), run by the
-    checkout's Python environment where it has one (the plugins' packages), else by this Python."""
-    manifest = json.loads((Path(__file__).resolve().parents[1] / "service.json").read_text())
-    script, *args = str(manifest["job"]).split()
-    python = root / ".venv/bin/python"
-    executable = str(python) if os.access(python, os.X_OK) else sys.executable
-    return [executable, "-I", str(root / script), *args]
 
 
 def state_dir(env=None) -> Path:
@@ -188,7 +176,7 @@ class Poll(Service):
 
     def __init__(self, job: list[str] | None = None):
         super().__init__("poll")
-        self.job = list(job or job_command())
+        self.job = list(job or [])  # handed by its unit's command line, which the installer (layer 5) writes
         self.projects_dir = self.settings_dir = ""
         self.runner = compose.Runner()  # its composers' jq
         self.plock = threading.RLock()
@@ -210,6 +198,9 @@ class Poll(Service):
     def start(self, environ=None) -> None:
         """The service interface's checks and socket (POLL-23), then its paths, asked of the driver
         interface's job (POLL-22)."""
+        if not self.job:
+            raise Refused("no job command to run the plugins' code with: start it as its unit does "
+                          "(./install.sh registers it with the driver interface's job command)")
         super().start(environ)
         try:
             paths = self._job(["paths"], None)

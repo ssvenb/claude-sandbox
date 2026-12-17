@@ -20,7 +20,9 @@ is served from the run's `serve` until its `stop` or the run's close (UPX-24): n
 A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
 auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
 run as a job (SVC-41) as the caller that served it, with the run's environment and the job command
-open_run handed (else the one its service.json names), never in this process (CPX-03, CPX-05):
+open_run handed (else the one its unit's command line gives: `daemon.py JOB…`, which the installer
+writes for service.json's `jobs`), never in this process (CPX-03, CPX-05); a provider route with
+neither is refused:
 the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
 seconds, but not once a file `files` names has changed (a new login: AGT-13). A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
@@ -52,18 +54,6 @@ KINDS = ("sandbox", "siblings")  # the containers a route is for, each a directo
 PROVIDER_TIMEOUT = 30  # seconds a provider's job may take (CPX-04)
 REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
 SNAPSHOT_MAX = 1 << 20  # bytes of a file the provider names that are compared, at most
-CHECKOUT = Path(__file__).resolve().parents[4]
-
-
-def job_command(root: Path = CHECKOUT) -> list[str]:
-    """The job command the driver interface names for the credential proxy's providers (SVC-41), as
-    its service.json declares it (`job`: a script in the checkout and its arguments), run by the
-    checkout's Python environment where it has one, else by this Python: where open_run names none."""
-    manifest = json.loads((Path(__file__).resolve().parents[1] / "service.json").read_text())
-    script, *args = str(manifest["job"]).split()
-    python = root / ".venv/bin/python"
-    executable = str(python) if os.access(python, os.X_OK) else sys.executable
-    return [executable, "-I", str(root / script), *args]
 
 
 def snapshot(path) -> tuple | None:
@@ -124,8 +114,11 @@ class RouteSet:
 
 
 class CredentialProxy(Service):
-    def __init__(self):
+    def __init__(self, job: list[str] | None = None):
         super().__init__(SERVICE)
+        # The job command its providers run with where a run's open_run hands none: its unit's command
+        # line's, which the installer (layer 5) writes (service.json's `jobs`, rule 35).
+        self.job = list(job or [])
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
         self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
@@ -203,8 +196,11 @@ class CredentialProxy(Service):
             if not (isinstance(path, str) and os.path.isabs(path) and path.endswith(".py")):
                 raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's (a .py file)")
 
+            command = run.args.get("job") or self.job
+            if not command:
+                raise ValueError("auth.provider needs a job command to run it with, and the run's open_run handed none")
+
             def ask(path, options):
-                command = run.args.get("job") or job_command()
                 return jobs.run([*command, "credential-provider", path, json.dumps(options)], run.args.get("env") or {},
                                 wire.sign(caller, self.key), PROVIDER_TIMEOUT)
             return Provided(path, options, ask)
@@ -267,4 +263,4 @@ class CredentialProxy(Service):
 
 
 if __name__ == "__main__":
-    sys.exit(CredentialProxy().main())
+    sys.exit(CredentialProxy(sys.argv[1:] or None).main())

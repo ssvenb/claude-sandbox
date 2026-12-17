@@ -19,6 +19,9 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py polkit-rule ROOT USER         install-host.sh: the polkit rule letting USER restart them
     installer.py stale-system-units ROOT DIR   install-host.sh: the system units in DIR it registered before
                                                whose driver no longer marks them `system` (INST-143)
+    installer.py service-command ROOT NAME     the command service NAME's unit runs in ROOT, a JSON array:
+                                               its command and, for a service.json with `jobs`, the driver
+                                               interface's job command (unit_command, service_command)
 """
 from __future__ import annotations
 
@@ -340,11 +343,39 @@ def exec_start(command: str, args=()) -> str:
     return "ExecStart=" + " ".join(systemd_quote(w) for w in [command, *args])
 
 
-def user_unit(unit: dict, command: str, path: str) -> str:
-    """A user unit: the unit's command in this checkout, with install.sh's PATH (INST-69)."""
+def job_command(root: Path) -> list[str]:
+    """The driver interface's job command in the checkout `root` (views.py job, as views.JOB names it in
+    a process of that checkout), run by the checkout's Python environment where it has one (the plugins'
+    packages), else by this Python: what a service runs its jobs with (SVC-41)."""
+    python = Path(root) / ".venv/bin/python"
+    return [str(python) if os.access(python, os.X_OK) else sys.executable, "-I",
+            str(Path(root) / "src/interfaces/driver/host/views.py"), "job"]
+
+
+def service_command(root: Path, name: str, data: dict) -> list[str]:
+    """The command the unit of service `name` (its folder in src/services/, its service.json `data`) runs in
+    the checkout `root` (SVC-03): its command, and where it runs jobs with no run to hand it their command
+    (`jobs`), the driver interface's job command after it (POLL-31: layer 5 names it, rule 35)."""
+    command = posixpath.normpath(f"{root}/src/services/{name}/{data['command']}")
+    return [command, *(job_command(root) if data.get("jobs") else [])]
+
+
+def unit_command(root: Path, name: str) -> list[str]:
+    """The command the unit of service `name` (its folder in src/services/) runs in the checkout `root`,
+    as install.sh registers it (SVC-03): what starts the service as its unit does."""
+    file = Path(root) / "src/services" / name / "service.json"
+    try:
+        data = json.loads(file.read_text())
+    except (OSError, ValueError) as e:
+        raise Refused(f"{file}: {e}") from None
+    return service_command(root, name, data)
+
+
+def user_unit(unit: dict, command: str, path: str, args=()) -> str:
+    """A user unit: the unit's command in this checkout (and its `args`), with install.sh's PATH (INST-69)."""
     after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
     return (f"[Unit]\nDescription={unit['description'].replace('%', '%%')}\n{after}\n"
-            f"[Service]\n{exec_start(command)}\n{environment('PATH', path)}\n"
+            f"[Service]\n{exec_start(command, args)}\n{environment('PATH', path)}\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 
 
@@ -522,11 +553,11 @@ class Install:
             except (OSError, ValueError) as e:
                 raise Refused(f"{file}: not JSON ({e})") from None
             path = str(file.relative_to(self.root))
-            # `job`: the driver interface's job command a service runs its jobs with where no run hands it
-            # one (the polling service's, POLL-31), a path in this checkout and its arguments.
-            _keys(path, "the manifest", data, {"name", "description", "command", "job"}, ("name", "description", "command"))
-            if "job" in data:
-                _text(path, "job", data["job"])
+            # `jobs`: whether the service runs jobs without a run to hand it their command (the polling
+            # service's, POLL-31): its unit's command is then given the driver interface's (service_command).
+            _keys(path, "the manifest", data, {"name", "description", "command", "jobs"}, ("name", "description", "command"))
+            if "jobs" in data and not isinstance(data["jobs"], bool):
+                raise Refused(f"{path}: jobs is true or false, not {json.dumps(data['jobs'])}")
             _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])
@@ -546,10 +577,10 @@ class Install:
             return
         for name, data in services:
             unit = {"name": data["name"], "description": data["description"], "after": []}
-            command = posixpath.normpath(f"{self.root}/src/services/{name}/{data['command']}")
+            command, *args = service_command(self.root, name, data)
             file = self.units / unit["name"]
             was = file.is_file() and systemctl("--user", "is-active", "--quiet", unit["name"])
-            changed = write(file, user_unit(unit, command, os.environ.get("PATH", "")))
+            changed = write(file, user_unit(unit, command, os.environ.get("PATH", ""), args))
             if changed:
                 systemctl("--user", "daemon-reload")
             if changed or not was:
@@ -786,6 +817,8 @@ def main(argv: list[str]) -> int:
             if len(argv) > 2:
                 for _, u, command in system_units(drivers, Path(argv[2])):
                     print(f"{u['name']}\t{command}")
+        elif op == "service-command":  # the command a service's unit runs, as a JSON array (its tests start it so)
+            print(json.dumps(unit_command(root, argv[2])))
         elif op == "stale-system-units":
             for name in stale_system_units(drivers, Path(argv[2])):
                 print(name)

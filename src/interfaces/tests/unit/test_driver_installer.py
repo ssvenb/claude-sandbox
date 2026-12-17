@@ -3,6 +3,7 @@ install-host.sh take them, install.sh's arguments against the flags they declare
 core writes for them (ARCHITECTURE.md, "Anatomy of a driver"). install.sh and install-host.sh running
 it over a host of stand-ins are tests/test_install.py's."""
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -380,15 +381,33 @@ def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
             i.service_manifests()
 
 
-def test_a_services_manifest_may_name_its_job_command(tmp_path, monkeypatch):
-    """POLL-31: `job`, the driver interface's job command a service runs its jobs with where no run
-    hands it one (the polling service's), text; nothing else besides name, description and command."""
-    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "job": "src/interfaces/driver/host/views.py job"}
+def test_a_services_manifest_may_say_it_runs_jobs_and_names_no_job_command(tmp_path, monkeypatch):
+    """POLL-31, rule 7: `jobs` (true or false) says a service runs jobs with no run to hand it their
+    command; a path (the old `job`) is no key of a service's manifest."""
+    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "jobs": True}
     i = install_of(tmp_path, monkeypatch, {"poll": poll})
     assert i.service_manifests() == [("poll", poll)]
-    (tmp_path / "src/services/poll/service.json").write_text(json.dumps({**poll, "job": ["views.py"]}))
-    with pytest.raises(installer.Refused, match="service.json"):
-        i.service_manifests()
+    for bad in ({**poll, "jobs": "yes"}, {**poll, "job": "src/interfaces/driver/host/views.py job"}):
+        (tmp_path / "src/services/poll/service.json").write_text(json.dumps(bad))
+        with pytest.raises(installer.Refused, match="service.json"):
+            i.service_manifests()
+
+
+def test_a_service_that_runs_jobs_is_given_the_driver_interfaces_job_command_on_its_units_command_line(tmp_path):
+    """POLL-31, SVC-41, rule 35: layer 5 names the job command: the unit's command, then the checkout's
+    views.py job, run by the checkout's Python environment where it has one, else by this Python."""
+    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "jobs": True}
+    job = [sys.executable, "-I", str(tmp_path / "src/interfaces/driver/host/views.py"), "job"]
+    assert installer.service_command(tmp_path, "poll", poll) == [str(tmp_path / "src/services/poll/host/daemon.py"), *job]
+    assert installer.service_command(tmp_path, "data", {**poll, "jobs": False}) == [str(tmp_path / "src/services/data/host/daemon.py")]
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
+    assert installer.job_command(tmp_path)[0] == str(tmp_path / ".venv/bin/python")
+    (tmp_path / "src/services/poll").mkdir(parents=True)
+    (tmp_path / "src/services/poll/service.json").write_text(json.dumps(poll))
+    assert installer.unit_command(tmp_path, "poll")[-2:] == [str(tmp_path / "src/interfaces/driver/host/views.py"), "job"]
+    unit = installer.user_unit({**poll, "after": []}, "/c/daemon.py", "/bin", ["/py", "-I", "/c/views.py", "job"])
+    assert "ExecStart=/c/daemon.py /py -I /c/views.py job\n" in unit
 
 
 def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):

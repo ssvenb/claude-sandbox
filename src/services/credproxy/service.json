@@ -2,5 +2,5 @@
   "name": "claude-sandbox-credproxy.service",
   "description": "claude-sandbox credential proxy (each run's route sets, their credentials added on the host)",
   "command": "host/daemon.py",
-  "job": "src/interfaces/driver/host/views.py job"
+  "jobs": true
 }

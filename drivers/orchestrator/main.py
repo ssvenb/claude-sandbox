@@ -483,12 +483,16 @@ def open_question(events):
 
 
 def hung_up(conn):
-    """Whether the other end of a request's connection closed it: it sends its one line, then
-    reads the answer, so anything to read now is its end."""
+    """Whether the other end of a request's connection closed it: it reads the answer before it sends
+    more, so its end is all there is to read now (poll: a descriptor past 1024 is no select()'s)."""
     try:
-        if not select.select([conn], [], [], 0)[0]:
+        poller = select.poll()
+        poller.register(conn, select.POLLIN | select.POLLHUP)
+        if not poller.poll(0):
             return False
-        return conn.recv(1, socket.MSG_PEEK) == b""
+        return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+    except BlockingIOError:
+        return False
     except (OSError, ValueError):
         return True
 

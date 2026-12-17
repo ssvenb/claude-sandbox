@@ -1126,6 +1126,29 @@ def test_a_wait_whose_asker_is_gone_ends_unanswered_and_keeps_its_changes_for_th
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
 
 
+def test_a_connection_past_descriptor_1024_is_not_taken_for_hung_up():
+    """A daemon with many connections: select() cannot look at a descriptor past 1024, poll() can."""
+    import fcntl
+    import resource
+    import socket
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard <= 1100:
+        pytest.skip("this process may not open a descriptor past 1024")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1100), hard))
+    try:
+        a, b = socket.socketpair(socket.AF_UNIX)
+        high = socket.socket(fileno=fcntl.fcntl(a.fileno(), fcntl.F_DUPFD, 1050))
+        a.close()
+        try:
+            assert high.fileno() >= 1024 and not main.hung_up(high)
+            b.close()
+            assert main.hung_up(high)
+        finally:
+            high.close()
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_a_connection_is_hung_up_once_its_other_end_closed_it():
     import socket
     a, b = socket.socketpair(socket.AF_UNIX)

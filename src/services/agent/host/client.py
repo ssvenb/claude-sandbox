@@ -8,8 +8,11 @@ raising the service's Error (.kind, .message). The standard library alone.
     service.agent_home_handed(entries); service.agent_home_spec()
     service.agent_home(); service.agent_home_copy(source, target, exclude)
     service.agent_home_put(path, data); service.agent_home_remove(path); service.agent_home_prune(keep)
+    service.agent_login_put(path, key, value, entry, lock)   the user's login file, refreshed (AGS-08)
 """
 from __future__ import annotations
+
+import os
 
 from services.interface.client import Client, Error, sign  # noqa: F401  (sign: a caller's token)
 
@@ -62,3 +65,10 @@ class AgentService:
 
     def agent_home_prune(self, keep) -> None:
         self.client.call("agent_home_prune", keep=[str(k) for k in keep])
+
+    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
+        """AGS-08: `lock`, the login file's directory's descriptor whose lock the caller holds, handed with it."""
+        _, fds = self.client.exchange("agent_login_put", {"path": str(path), "key": key, "value": value, "entry": entry},
+                                      [] if lock is None else [lock])
+        for fd in fds:
+            os.close(fd)

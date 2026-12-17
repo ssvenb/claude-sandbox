@@ -45,8 +45,8 @@ def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) 
     if why:
         helpers.die(f"delegation: {why}")
     start = how_to_start or START
-    service = client.Delegation(client.sign(helpers.identity(), env), env)
     try:
+        service = client.Delegation(client.sign(helpers.identity(), env), env)
         directory = service.delegation_serve(max_sessions=most, roles=roles)["dir"]
     except client.Error as e:
         if e.kind == "refused" and "is not open on the" in e.message:  # the service came up after the run opened

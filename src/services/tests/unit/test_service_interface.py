@@ -51,6 +51,7 @@ class Probe(Service):
         self.op("hand", callers=("driver",))(self.hand)
         self.op("take", args={"text": "string"}, callers=("driver",))(self.take)
         self.op("echoes", callers=("driver",), stream=True)(self.echoes)
+        self.op("mine", callers=("container",))(lambda call: {"caller": call.caller.identity, "run": call.run.id})
 
     def count(self, call, to):
         yield 0
@@ -250,6 +251,45 @@ def test_a_run_is_opened_kept_on_disk_closed_and_forgotten(served):
     assert served.closed_runs == ["0a1b2c"] and not directory.exists() and "0a1b2c" not in served.runs
     lines(served, HELLO, req("forget_run", {"run": "0a1b2c"}))
     assert served.forgotten == ["0a1b2c"]
+
+
+def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the_run(served):
+    """SVC-26, SVC-39, SVC-35: a run socket (0600) in a directory of the run's own (0700): every request on
+    it is container@<run>'s whatever token it carries; the driver's socket is no container's; the run's
+    close closes it and takes its file."""
+    lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {}}))
+    run = served.runs["0a1b2c"]
+    path = served.listen(run, served.dir / "run-0a1b2c", "s.sock")
+    assert path == served.dir / "run-0a1b2c/s.sock" and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    sock = socket.socket(socket.AF_UNIX)
+    sock.connect(str(path))
+    token = wire.sign("plugin:p@0a1b2c", KEY)
+    with sock, sock.makefile("rb") as f:
+        said = []
+        for r in (HELLO, req("mine", token=token), req("echo", {"text": "x"}, token=token), req("open_run", {"run": "x", "pid": 1, "env": {}})):
+            sock.sendall(wire.encode(r))
+            said.append(json.loads(f.readline()))
+    assert said[1] == {"ok": {"caller": "container@0a1b2c", "run": "0a1b2c"}}
+    assert [s["error"]["kind"] for s in said[2:]] == ["refused", "refused"] and "container@0a1b2c" in said[2]["error"]["message"]
+    assert lines(served, HELLO, req("mine"))[1]["error"]["kind"] == "refused"  # the driver's socket: no container's
+    assert served.listen(run, served.dir / "run-0a1b2c", "s.sock") == path  # made anew where it was
+    lines(served, HELLO, req("close_run", {"run": "0a1b2c"}))
+    assert not path.exists() and run.sockets == {}
+    with pytest.raises(Error, match="closed"):
+        served.listen(run, served.dir / "run-0a1b2c", "s.sock")
+    assert not path.exists()
+
+
+def test_unlisten_closes_a_run_socket_and_takes_its_file(served):
+    lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {}}))
+    run = served.runs["0a1b2c"]
+    path = served.listen(run, served.dir / "run-0a1b2c", "s.sock")
+    served.unlisten(run, path)
+    served.unlisten(run, path)  # gone already: nothing to do
+    assert not path.exists() and run.sockets == {}
+    with socket.socket(socket.AF_UNIX) as probe, pytest.raises(OSError):
+        probe.connect(str(path))
 
 
 def test_open_run_refuses_what_is_no_run(served):

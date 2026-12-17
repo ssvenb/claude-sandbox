@@ -136,9 +136,12 @@ def orch(tmp_path):
 
 
 
+TOOL = {method: tool for tool, method in main.TOOLS.items()}  # an Orchestrator's method: its tool (ORC-55)
+
+
 def ask(orch, op, **args):
-    """A request as the socket brings it: checked for its shape, then served."""
-    return orch.handle(*delegation.request(json.dumps({"v": 1, "op": op, "args": args}).encode()))
+    """A request as the run's socket brings it (its tool, ORC-215): checked for its shape, then served."""
+    return orch.handle(op, delegation.check(TOOL[op], args))
 
 
 def refused(orch, op, kind, match, **args):
@@ -200,7 +203,7 @@ def test_a_start_with_a_base_and_a_target_hands_both_to_its_run(orch):
 
 def test_a_start_with_a_branch_and_a_base_is_refused(orch):
     """ORC-178: before anything starts, whether the socket's shape check or the start says it."""
-    refused(orch, "start", "invalid", "not both", project="api", role="coder", task="x", branch="fix/x", base="dev")
+    refused(orch, "start", "bad_request", "not both", project="api", role="coder", task="x", branch="fix/x", base="dev")
     with pytest.raises(delegation.Refused, match="not both"):
         orch.start("api", "coder", "x", branch="fix/x", base="dev")
     assert orch.held.asked == []
@@ -218,22 +221,22 @@ def test_a_session_started_with_a_base_and_a_target_is_resumed_with_them(orch):
 @pytest.mark.parametrize("effort", ["", "medium ", "ultra", "HIGH", 3, True])
 def test_a_start_at_an_effort_that_is_none_is_refused(orch, effort):
     """ORC-85, ORC-66: checked as data before anything starts."""
-    refused(orch, "start", "invalid", "effort", project="api", role="coder", task="x", effort=effort)
+    refused(orch, "start", "bad_request", "effort", project="api", role="coder", task="x", effort=effort)
     assert orch.held.asked == []
 
 
 @pytest.mark.parametrize("branch", ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", "x" * 201, "", 7])
 def test_a_start_on_a_branch_that_is_no_branch_is_refused(orch, branch):
     """ORC-82, ORC-66: the name is checked as data before anything starts."""
-    refused(orch, "start", "invalid", "branch", project="api", role="coder", task="x", branch=branch)
+    refused(orch, "start", "bad_request", "branch", project="api", role="coder", task="x", branch=branch)
     assert orch.held.asked == []
 
 
 @pytest.mark.parametrize("project, role, kind, match", [
-    ("blog", "coder", "forbidden", "'blog' is not a project of the group 'work'"),
-    ("nope", "coder", "forbidden", "not a project of the group"),
-    ("app", "lead", "forbidden", "'lead' is this orchestrator's own role"),
-    ("app", "ghost", "forbidden", "'ghost' is not a role it may start: coder, reviewer"),
+    ("blog", "coder", "refused", "'blog' is not a project of the group 'work'"),
+    ("nope", "coder", "refused", "not a project of the group"),
+    ("app", "lead", "refused", "'lead' is this orchestrator's own role"),
+    ("app", "ghost", "refused", "'ghost' is not a role it may start: coder, reviewer"),
 ])
 def test_a_start_outside_its_group_or_as_its_own_role_is_refused(orch, project, role, kind, match):
     refused(orch, "start", kind, match, project=project, role=role, task="x")
@@ -255,7 +258,7 @@ def test_a_role_with_the_orchestrator_enabled_for_its_group_is_neither_offered_n
     orchestrating(orch, "boss", "work")
     orchestrating(orch, "homelead", "home")
     orch.allowed = allowed
-    refused(orch, "start", "forbidden", "'boss' has the orchestrator plugin enabled for the group 'work'",
+    refused(orch, "start", "refused", "'boss' has the orchestrator plugin enabled for the group 'work'",
             project="app", role="boss", task="x")
     assert orch.held.asked == []
     assert "boss" not in [r["name"] for r in ask(orch, "group")["roles"]]
@@ -267,13 +270,13 @@ def test_a_session_whose_role_now_orchestrates_its_group_is_not_resumed(orch):
     """ORC-65, ORC-73: its role got the orchestrator enabled for work since it was started."""
     orch.held.add("s1", "111111", exit=0, project="api", role="coder")
     orchestrating(orch, "coder", "work")
-    refused(orch, "resume", "forbidden", "'coder' has the orchestrator plugin enabled", id="s1")
+    refused(orch, "resume", "refused", "'coder' has the orchestrator plugin enabled", id="s1")
     assert orch.held.asked == []
 
 
 def test_only_the_roles_it_is_given_may_be_started_when_it_is_given_some(orch):
     orch.allowed = ("reviewer",)
-    refused(orch, "start", "forbidden", "'coder' is not a role it may start: reviewer", project="app", role="coder", task="x")
+    refused(orch, "start", "refused", "'coder' is not a role it may start: reviewer", project="app", role="coder", task="x")
     assert ask(orch, "start", project="app", role="reviewer", task="x")["role"] == "reviewer"
 
 
@@ -282,7 +285,7 @@ def test_no_more_of_its_sessions_run_at_once_than_its_limit_others_not_counted(o
     orch.held.add("gone", "888888", exit=0)  # its own, ended
     ask(orch, "start", project="app", role="coder", task="one")
     ask(orch, "start", project="app", role="coder", task="two")
-    refused(orch, "start", "limit", "2 of its sessions run already", project="app", role="coder", task="three")
+    refused(orch, "start", "refused", "2 of its sessions run already", project="app", role="coder", task="three")
 
 
 def test_it_lists_its_own_sessions_alone_running_and_ended(orch):
@@ -298,8 +301,8 @@ def test_it_lists_its_own_sessions_alone_running_and_ended(orch):
                                       ("answer", {"question": "q1", "answers": {"a": "b"}})])
 def test_a_session_it_did_not_start_is_one_it_knows_nothing_of(orch, op, args):
     orch.held.add("x1", "333333", parent="ffffff")
-    refused(orch, op, "not-found", "no session 'x1' of this orchestrator's", id="x1", **args)
-    refused(orch, op, "not-found", "no session 'nope'", id="nope", **args)
+    refused(orch, op, "not_found", "no session 'x1' of this orchestrator's", id="x1", **args)
+    refused(orch, op, "not_found", "no session 'nope'", id="nope", **args)
     assert orch.held.asked == []
 
 
@@ -377,12 +380,12 @@ def test_a_stopped_session_of_its_own_is_resumed_as_it_ran_within_its_limit(orch
     [(_, project, kind, run_id, kw)] = orch.held.asked
     assert (project, kind, run_id, kw["role"], kw["branch"], kw["parent"]) == ("api", "resume", "111111", "reviewer", "fix/x", "abc123")
     orch.held.add("s3", "333333", exit=0)
-    refused(orch, "resume", "limit", "2 of its sessions run already", id="s3")
+    refused(orch, "resume", "refused", "2 of its sessions run already", id="s3")
 
 
 def test_a_session_whose_project_left_the_group_is_not_resumed(orch):
     orch.held.add("s1", "111111", exit=0, project="blog")
-    refused(orch, "resume", "forbidden", "not a project of the group", id="s1")
+    refused(orch, "resume", "refused", "not a project of the group", id="s1")
 
 
 def test_what_the_daemon_refuses_or_cannot_do_is_a_refusal_of_the_contracts(orch, monkeypatch):
@@ -396,7 +399,7 @@ def test_what_the_daemon_refuses_or_cannot_do_is_a_refusal_of_the_contracts(orch
     def away():
         raise sessions.Failed("no daemon")
     monkeypatch.setattr(orch.held, "list", away)
-    refused(orch, "list", "unavailable", "the session daemon: no daemon")
+    refused(orch, "list", "failed", "the session daemon: no daemon")
 
 
 # --- delete --------------------------------------------------------------------------------------------
@@ -686,7 +689,7 @@ def test_a_wait_on_a_session_it_did_not_start_is_refused(orch):
     """ORC-65: wait_sessions' ids are checked as any id is."""
     orch.held.add("s1", "111111")
     orch.held.add("x1", "333333", parent="ffffff")
-    refused(orch, "wait", "not-found", "no session 'x1' of this orchestrator's", ids=["s1", "x1"], timeout=0)
+    refused(orch, "wait", "not_found", "no session 'x1' of this orchestrator's", ids=["s1", "x1"], timeout=0)
 
 
 def test_a_resumed_session_is_a_change(orch, quick):
@@ -818,166 +821,298 @@ def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
     assert not hasattr(main, "subprocess")
 
 
-# --- the service: every orchestrator run's socket ------------------------------------------------------
+# --- the service: every orchestrator run's socket, on the service interface (ORC-58, ORC-215) -----------
 
 @pytest.fixture
-def service(short_tmp):
-    service = main.Service(Held(), short_tmp)
-    yield service
-    with service.lock:
-        for run_id in list(service.runs):
-            service._close(run_id)
+def home():
+    """A HOME with a short path (the run's socket is under it), as install.sh leaves it for the services."""
+    import shutil
+    import tempfile
+    from support.harness import host_environment
+    path = Path(tempfile.mkdtemp(prefix="sbu-", dir="/tmp"))
+    host_environment(path, {"PATH": os.environ["PATH"]})
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
-def opening(**more):
-    return {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": os.getpid(), "max_sessions": 2,
-            "roles": ["coder"], "env": {"HOME": "/h"}, **more}
+class Daemon:
+    """The delegation service in this process, in HOME `home`: started, serving in a thread, stopped."""
+
+    def __init__(self, home, held=None):
+        self.env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+        self.svc = main.service(held or Held())
+        self.svc.start(dict(self.env))
+        self.thread = threading.Thread(target=self.svc.serve, daemon=True)
+        self.thread.start()
+
+    def stop(self, close=True):
+        if close:
+            for run in list(self.svc.runs.values()):
+                self.svc.close(run)
+        else:  # as the daemon goes: its runs' sockets with it, what it keeps of them kept
+            for run in list(self.svc.runs.values()):
+                for path in list(run.sockets):
+                    run.sockets.pop(path).close()
+        self.svc.stop()
+        self.thread.join(5)
+
+    def driver(self):
+        from services.delegation.host.client import Delegation
+        return Delegation(None, self.env)
+
+    def plugin(self, run="abc123"):
+        from services.delegation.host.client import Delegation, sign
+        return Delegation(sign(f"plugin:orchestrator@{run}", self.env), self.env)
 
 
-def asked(path, op, **args):
+@pytest.fixture
+def daemon(home):
+    d = Daemon(home)
+    yield d
+    d.stop()
+
+
+def run_env(**more):
+    return {"SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead", "RUN_ID": "abc123", "HOME": "/h", **more}
+
+
+def container(path, *requests):
+    """Requests on a run's socket as its container sends them, hello first: their answers."""
     import socket
-    with socket.socket(socket.AF_UNIX) as s:
+    with socket.socket(socket.AF_UNIX) as s, s.makefile("rb") as f:
         s.connect(str(path))
-        s.sendall(json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n")
-        return json.loads(s.makefile("rb").readline())
+        out = []
+        for r in ({"op": "hello", "args": {}}, *requests):
+            s.sendall(json.dumps({"v": 1, **r}).encode() + b"\n")
+            out.append(json.loads(f.readline()))
+        return out[1:]
 
 
-def test_an_open_is_a_socket_of_the_runs_own_in_a_directory_holding_it_alone(service, short_tmp):
-    folder = main.Path(service.handle("open", opening(run_date="20261210", agent="claude"))["dir"])
-    assert folder == short_tmp / "abc123" and os.listdir(folder) == ["sessions.sock"]
-    assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / "sessions.sock").st_mode & 0o077) == 0  # yours alone
-    orch = service.runs["abc123"][0].orchestrator
-    assert (orch.group, orch.role, orch.max, orch.allowed, orch.env) == ("work", "lead", 2, ("coder",), {"HOME": "/h"})
-    assert (orch.run_date, orch.agent) == ("20261210", "claude")  # the day its run was created, its agent: its integration branches' (ORC-180)
-    assert asked(folder / "sessions.sock", "list") == {"ok": []}  # the contract, served
-    state = json.loads((short_tmp / "state/abc123.json").read_text())
-    assert state == opening(run_date="20261210", agent="claude") and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
+def test_hello_offers_delegation_serve_to_the_driver_and_a_plugin_and_the_tools_to_the_container_alone(daemon):
+    """ORC-215, SVC-15, SVC-27."""
+    ops = daemon.driver().client.hello()["ops"]
+    assert ops["delegation_serve"]["callers"] == ["driver", "plugin"]
+    assert ops["open_run"]["callers"] == ["driver"] and "starter" in ops["open_run"]["args"]
+    assert all(ops[tool]["callers"] == ["container"] for tool in main.TOOLS)
+    assert ops["start_session"]["args"]["task"] == {"type": "string", "required": True}
+    assert ops["wait_sessions"]["args"]["ids"] == {"type": "array", "required": False}
 
 
-def test_a_second_open_of_a_run_replaces_the_first_in_the_same_directory(service, short_tmp):
-    """A resumed run, or the service restarting: a container that has the directory mounted keeps it."""
-    first = service.handle("open", opening())["dir"]
+def test_a_runs_socket_is_in_a_directory_of_its_own_in_homes_and_serves_the_tools_as_its_container(daemon, home):
+    """ORC-59, ORC-61, SVC-26, SVC-39: open_run, then delegation_serve: the run's socket (0600) alone in
+    run-<run> (0700) in HOME's delegation directory; the run's Orchestrator with its group, role, day,
+    agent and limits, its sessions run with `starter` (ORC-67)."""
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env(RUN_CREATED="20261210", AGENT="claude"), starter={"HOME": "/s"})
+    folder = Path(driver.delegation_serve(run="abc123", max_sessions=2, roles=["coder"])["dir"])
+    assert folder == home / ".local/state/claude-sandbox/delegation/run-abc123"
+    assert os.listdir(folder) == [delegation.SOCKET]
+    assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / delegation.SOCKET).st_mode & 0o777) == 0o600
+    orch = daemon.svc.orchestrators["abc123"]
+    assert (orch.run_id, orch.group, orch.role, orch.max, orch.allowed, orch.env, orch.run_date, orch.agent) == \
+        ("abc123", "work", "lead", 2, ("coder",), {"HOME": "/s"}, "20261210", "claude")
+    assert container(folder / delegation.SOCKET, {"op": "list_sessions", "args": {}}) == [{"ok": []}]
+
+
+def test_the_runs_id_on_the_services_is_not_its_sessions_parent(daemon):
+    """A run's id on the services (RUN_ID-<digest>, service_run): its sessions' parent is its RUN_ID;
+    without one of its own, its id; and its starter defaults to its environment."""
+    driver = daemon.driver()
+    driver.open_run("abc123-0f0f0f0f", os.getpid(), run_env())
+    driver.delegation_serve(run="abc123-0f0f0f0f")
+    driver.open_run("def456", os.getpid(), run_env())
+    driver.delegation_serve(run="def456")
+    assert daemon.svc.orchestrators["abc123-0f0f0f0f"].run_id == "abc123"
+    assert daemon.svc.orchestrators["def456"].run_id == "def456" and daemon.svc.orchestrators["def456"].max == 3
+    assert daemon.svc.orchestrators["def456"].env == run_env()
+
+
+def test_a_plugin_of_the_run_serves_its_own_run_alone(daemon):
+    """ORC-215, SVC-31: plugin:orchestrator@<run> asks for its own run's socket; another run's is refused,
+    as is a run not open."""
+    from services.delegation.host.client import Error
+    daemon.driver().open_run("abc123", os.getpid(), run_env())
+    assert daemon.plugin().delegation_serve(max_sessions=1)["dir"].endswith("/run-abc123")
+    with pytest.raises(Error) as e:
+        daemon.plugin().delegation_serve(run="def456")
+    assert e.value.kind == "refused"
+    with pytest.raises(Error, match="not open on the delegation service") as e:
+        daemon.plugin("def456").delegation_serve()
+    with pytest.raises(Error, match="not open") as e:
+        daemon.driver().delegation_serve(run="def456")
+    assert e.value.kind == "not_found"
+    with pytest.raises(Error, match="the driver names the run") as e:
+        daemon.driver().delegation_serve()
+    assert e.value.kind == "bad_request"
+
+
+@pytest.mark.parametrize("args, match", [({"max_sessions": 0}, "max_sessions"), ({"roles": ["-x"]}, "roles"),
+                                         ({"roles": [1]}, "roles")])
+def test_a_serve_with_limits_that_are_none_is_refused(daemon, args, match):
+    from services.delegation.host.client import Error
+    daemon.driver().open_run("abc123", os.getpid(), run_env())
+    with pytest.raises(Error, match=match) as e:
+        daemon.driver().delegation_serve(run="abc123", **args)
+    assert e.value.kind == "bad_request" and daemon.svc.orchestrators == {}
+
+
+def test_a_run_without_a_group_has_no_socket(daemon):
+    from services.delegation.host.client import Error
+    daemon.driver().open_run("abc123", os.getpid(), run_env(SANDBOX_GROUP=""))
+    with pytest.raises(Error, match="no project group") as e:
+        daemon.driver().delegation_serve(run="abc123")
+    assert e.value.kind == "bad_request"
+
+
+def test_a_second_serve_makes_the_socket_anew_in_the_same_directory(daemon):
+    """A resumed run: a container that has the directory mounted keeps it."""
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env())
+    first = driver.delegation_serve(run="abc123")["dir"]
     inode = os.stat(first).st_ino
-    second = service.handle("open", opening(group="home"))["dir"]
-    assert first == second and os.stat(second).st_ino == inode
-    assert service.runs["abc123"][0].orchestrator.group == "home" and asked(main.Path(second) / "sessions.sock", "group")["ok"]["group"] == "home"
+    second = driver.delegation_serve(run="abc123", max_sessions=5)["dir"]
+    assert first == second and os.stat(second).st_ino == inode and daemon.svc.orchestrators["abc123"].max == 5
+    assert container(Path(second) / delegation.SOCKET, {"op": "group", "args": {}})[0]["ok"]["max"] == 5
 
 
-def test_a_close_takes_the_socket_its_directory_and_its_state(service, short_tmp):
-    service.handle("open", opening())
-    assert service.handle("close", {"run_id": "abc123"}) == {}
-    assert not (short_tmp / "abc123").exists() and not (short_tmp / "state/abc123.json").exists() and service.runs == {}
-    assert service.handle("close", {"run_id": "abc123"}) == {}  # closed already: nothing to do
-    with pytest.raises(delegation.Refused, match="run_id"):
-        service.handle("close", {"run_id": "../x"})
+def test_close_takes_the_socket_and_its_directory_and_close_run_too(daemon):
+    """ORC-62: delegation_serve with close: the socket and its directory gone, the run still open;
+    close_run (SVC-35) takes them too."""
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env())
+    folder = Path(driver.delegation_serve(run="abc123")["dir"])
+    assert daemon.plugin().delegation_serve(close=True) == {}
+    assert not folder.exists() and "abc123" in daemon.svc.runs and daemon.svc.orchestrators == {}
+    assert daemon.plugin().delegation_serve(close=True) == {}  # closed already: nothing to do
+    driver.delegation_serve(run="abc123")
+    driver.close_run("abc123")
+    assert not folder.exists() and daemon.svc.runs == {}
 
 
-@pytest.mark.parametrize("op, args, match", [("open", opening(run_id="nope"), "run_id"), ("open", opening(env=None), "env"),
-                                             ("shell", {}, "no op 'shell'")])
-def test_what_is_no_request_of_the_service_is_refused(service, op, args, match):
-    with pytest.raises(delegation.Refused, match=match):
-        service.handle(op, args)
-    assert service.runs == {}
+def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
+    """ORC-215, ORC-159, SVC-20, SVC-26, ORC-65: no tool: unknown_op (an old op's name too); another
+    shape: bad_request; delegation_serve (whatever token): refused; a project not the group's: refused."""
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env(SANDBOX_SETTINGS_DIR="/nowhere"))
+    sock = Path(driver.delegation_serve(run="abc123")["dir"]) / delegation.SOCKET
+    said = container(sock, {"op": "start", "args": {}}, {"op": "no_such_tool", "args": {}},
+                     {"op": "start_session", "args": {"project": "-app", "role": "coder", "task": "x"}},
+                     {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "nope": 1}},
+                     {"op": "send_message", "args": {"id": "s1"}},
+                     {"op": "start_session", "args": {"project": "app", "role": "coder", "task": ""}},
+                     {"op": "wait_sessions", "args": {"ids": "s1"}},
+                     {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "effort": "huge"}},
+                     {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "base": "a..b"}},
+                     {"op": "delegation_serve", "args": {}, "token": daemon.plugin().client.token},
+                     {"op": "start_session", "args": {"project": "nope", "role": "coder", "task": "x"}})
+    kinds = [a.get("error", {}).get("kind") for a in said]
+    assert kinds == ["unknown_op", "unknown_op"] + ["bad_request"] * 7 + ["refused", "refused"], said
 
 
-def test_a_run_whose_host_stage_is_gone_is_closed(service, short_tmp):
+def test_a_closed_runs_socket_answers_no_tool(daemon):
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env())
+    driver.delegation_serve(run="abc123")
+    run = daemon.svc.runs["abc123"]
+    daemon.svc.orchestrators.clear()  # closing, between the socket's request and its answer
+    from services.interface.server import Call, Caller
+    with pytest.raises(main.Error, match="closed") as e:
+        daemon.svc.ops["group"].fn(Call(daemon.svc, Caller("container", "container@abc123", None, "abc123"), "group", run))
+    assert e.value.kind == "refused"
+
+
+def test_a_restarted_service_serves_again_the_sockets_of_the_runs_still_going_and_closes_the_others(home):
+    """ORC-64, ORC-77, SVC-37: the service goes, one run's process ends meanwhile; started again, it
+    answers on the socket of the run still going, in the same directory, and closes the other's."""
     import subprocess
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    service.handle("open", opening(owner_pid=gone.pid))
-    service.handle("open", opening(run_id="0a1b2c"))
-    service.reap()
-    assert list(service.runs) == ["0a1b2c"] and not (short_tmp / "abc123").exists()
-
-
-def test_a_restarted_service_opens_again_what_was_open_of_the_runs_still_going(short_tmp):
-    import subprocess
-    first = main.Service(Held(), short_tmp)
-    folder = first.handle("open", opening())["dir"]
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    first.handle("open", opening(run_id="0a1b2c", owner_pid=gone.pid))
-    (short_tmp / "state/ffffff.json").write_text("{")  # unreadable: dropped
-    for server, _ in first.runs.values():  # the service goes; its state stays
-        server.shutdown()
-        server.server_close()
-    again = main.Service(Held(), short_tmp)
-    again.restore()
+    first = Daemon(home)
+    living, dying = subprocess.Popen(["sleep", "300"]), subprocess.Popen(["sleep", "300"])
     try:
-        assert list(again.runs) == ["abc123"] and asked(main.Path(folder) / "sessions.sock", "list") == {"ok": []}
-        assert sorted(p.name for p in (short_tmp / "state").iterdir()) == ["abc123.json"]
-        assert not (short_tmp / "0a1b2c").exists()
+        driver = first.driver()
+        driver.open_run("aaa111", living.pid, run_env())
+        driver.open_run("bbb222", dying.pid, run_env())
+        driver.open_run("ccc333", living.pid, run_env())  # open, its socket never served
+        kept = Path(driver.delegation_serve(run="aaa111")["dir"])
+        lost = Path(driver.delegation_serve(run="bbb222")["dir"])
+        first.stop(close=False)
+        dying.kill()
+        dying.wait()
+        again = Daemon(home)
+        try:
+            assert container(kept / delegation.SOCKET, {"op": "group", "args": {}})[0]["ok"]["group"] == "work"
+            assert not lost.exists() and sorted(again.svc.runs) == ["aaa111", "ccc333"]
+            assert "ccc333" not in again.svc.orchestrators
+        finally:
+            again.stop()
     finally:
-        with again.lock:
-            again._close("abc123")
+        living.kill()
+        living.wait()
 
 
-def test_the_service_answers_on_its_socket_and_refuses_what_is_no_request(service, short_tmp):
-    control = main.Control(str(short_tmp / "service.sock"), service)
-    import threading
-    threading.Thread(target=control.serve_forever, daemon=True).start()
-    try:
-        env = {"SANDBOX_DELEGATION_DIR": str(short_tmp)}
-        assert delegation.ask_service("hello", {}, env) == {"pid": os.getpid()}
-        assert delegation.ask_service("open", opening(), env) == {"dir": str(short_tmp / "abc123")}
-        with pytest.raises(delegation.Refused, match="max_sessions"):
-            delegation.ask_service("open", opening(max_sessions=0), env)
-        import socket
-        with socket.socket(socket.AF_UNIX) as s:
-            s.connect(str(short_tmp / "service.sock"))
-            s.sendall(b"nonsense\n")
-            assert json.loads(s.makefile("rb").readline())["error"]["message"] == "a request is a JSON line"
-    finally:
-        control.shutdown()
-        control.server_close()
+@pytest.mark.parametrize("shape", ["a link", "not yours"])
+def test_a_directory_that_is_a_link_or_not_yours_stops_it_naming_sudo_rm(home, monkeypatch, shape):
+    """SEC-59."""
+    folder = home / ".local/state/claude-sandbox/delegation"
+    if shape == "a link":
+        (home / "elsewhere").mkdir()
+        folder.symlink_to(home / "elsewhere")
+    else:
+        folder.mkdir()
+        real = os.lstat
+
+        def lstat(path, *a, **k):
+            st = real(path, *a, **k)
+            if str(path) == str(folder):
+                return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.getuid() + 1, *st[5:]))
+            return st
+        monkeypatch.setattr(main.os, "lstat", lstat)
+    svc = main.service(Held())
+    with pytest.raises(main.Refused, match=f"sudo rm -r {folder}"):
+        svc.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    assert not [p for p in home.rglob("*") if p.is_socket()]
 
 
-def test_its_root_is_its_users_alone(tmp_path):
-    root = tmp_path / "root"
-    main.own_root(root)
-    assert (root.stat().st_mode & 0o777) == 0o700
-    link = tmp_path / "link"
-    link.symlink_to(root)
-    with pytest.raises(SystemExit, match="is not yours"):
-        main.own_root(link)
-    assert main.parse(["--root", str(root)]).root == root
-    assert main.parse([]).root == delegation.root()
+def test_it_takes_no_arguments(capsys):
+    assert main.main(["--root", "/x"]) == 2
+    assert "takes no arguments" in capsys.readouterr().err
 
 
 def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
     launcher = main.Path(main.__file__).parent / "serve.sh"
     assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
-    # Its manifest declares the unit that runs it, which may run as a system unit (ORC-76).
+    assert "--root" not in launcher.read_text()  # its directory is HOME's (ORC-59)
+    # Its manifest declares the unit that runs it, a user unit that may not run as a system unit (ORC-76).
     manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
-    assert [(u["name"], u["command"], u["system"]) for u in manifest["units"]] == [
-        ("claude-sandbox-orchestrator.service", "serve.sh", True)]
+    assert [(u["name"], u["command"], u.get("system")) for u in manifest["units"]] == [
+        ("claude-sandbox-orchestrator.service", "serve.sh", None)]
 
 
-def test_a_wait_whose_caller_hung_up_does_not_take_the_change_from_the_next_wait(orch, quick, short_tmp):
+def test_a_wait_whose_caller_hung_up_does_not_take_the_change_from_the_next_wait(quick, home):
     """ORC-108: a wait_sessions call the agent gave up on (interrupted, timed out) leaves its
     request open on the socket. A change that request then sees must still answer the agent's next
     wait, not be marked seen for an answer no one reads."""
     import socket
-    orch.held.add("s1", "111111", status="working", events=3)
-    settled(orch)
-    path = short_tmp / "sessions.sock"
-    server = main.Server(str(path), orch)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    held = Held()
+    held.add("s1", "111111", status="working", events=3)
+    daemon = Daemon(home, held)
     try:
+        daemon.driver().open_run("abc123", os.getpid(), run_env())
+        path = Path(daemon.driver().delegation_serve(run="abc123")["dir"]) / delegation.SOCKET
+        container(path, {"op": "wait_sessions", "args": {"timeout": 0}})  # what it has seen so far
         gone = socket.socket(socket.AF_UNIX)
         gone.connect(str(path))
-        gone.sendall(json.dumps({"v": 1, "op": "wait", "args": {"timeout": 30}}).encode() + b"\n")
+        gone.sendall(json.dumps({"v": 1, "op": "hello", "args": {}}).encode() + b"\n")
+        gone.sendall(json.dumps({"v": 1, "op": "wait_sessions", "args": {"timeout": 30}}).encode() + b"\n")
         time.sleep(0.2)
         gone.close()  # the agent gave up on that call
-        orch.held.sessions["s1"].update(status="question", events=4)  # the session asks, nobody waiting
+        held.sessions["s1"].update(status="question", events=4)  # the session asks, nobody waiting
         time.sleep(0.3)
         began = time.monotonic()
-        answer = asked(path, "wait", timeout=2)
+        [answer] = container(path, {"op": "wait_sessions", "args": {"timeout": 2}})
         assert [c["id"] for c in answer["ok"]] == ["s1"], "the change went to the wait nobody reads"
         assert time.monotonic() - began < 1
     finally:
-        server.shutdown()
-        server.server_close()
+        daemon.stop()
 
 
 def test_a_wait_whose_asker_is_gone_ends_unanswered_and_keeps_its_changes_for_the_next(orch, quick):
@@ -1052,7 +1187,7 @@ def test_merge_has_the_polling_service_run_merge_pr_into_its_integration_branch(
      "^pull request #5 is not merged: it is a draft$"),
     ({"done": False, "message": "", "result": None}, "refused", "the github plugin's action failed"),
     (views.Refused("Plugin 'github' is not enabled for project 'app'."), "refused", "github' is not enabled"),
-    (views.Failed("no polling service answers"), "unavailable", "the polling service: no polling service answers"),
+    (views.Failed("no polling service answers"), "failed", "the polling service: no polling service answers"),
 ])
 def test_what_the_action_refuses_or_cannot_do_is_a_refusal_in_one_line(acting, answer, kind, match):
     """ORC-184, ORC-188, ORC-189."""
@@ -1063,12 +1198,12 @@ def test_what_the_action_refuses_or_cannot_do_is_a_refusal_in_one_line(acting, a
 
 def test_create_branch_and_merge_outside_its_group_ask_nothing(acting):
     """ORC-181, ORC-186: a project of its group alone."""
-    refused(acting, "branch", "forbidden", "not a project of the group", project="blog")
-    refused(acting, "merge", "forbidden", "not a project of the group", project="blog", number=5)
+    refused(acting, "branch", "refused", "not a project of the group", project="blog")
+    refused(acting, "merge", "refused", "not a project of the group", project="blog", number=5)
     assert acting.actions.asked == []
 
 
 def test_without_its_runs_date_it_knows_no_integration_branch_and_asks_nothing(acting):
     acting.run_date = ""
-    refused(acting, "branch", "unavailable", "integration branch", project="app")
+    refused(acting, "branch", "failed", "integration branch", project="app")
     assert acting.actions.asked == []

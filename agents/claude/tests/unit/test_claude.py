@@ -2,6 +2,7 @@
 (seeding, launch, resume)."""
 import glob
 import json
+import re
 import os
 import shutil
 import signal
@@ -276,7 +277,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     run = claude(sb, routes=True).ok()
     copy = sb.home / COPY
     assert run.mounts[0] == f"{copy}:/home/node/.claude"
-    assert run.mounts[1].endswith("/claude/sandbox:/run/credential-proxy/claude:ro")  # its route set's (CPX-01)
+    assert re.search(r"/claude-[0-9a-f]{8}/sandbox:/run/credential-proxy/claude:ro$", run.mounts[1]), run.mounts[1]  # its route set's (CPX-01)
     assert run.env == PLACEHOLDER  # your login, through the proxy
     [anthropic] = proxy_routes(sb, run)
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}

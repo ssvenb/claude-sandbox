@@ -58,6 +58,10 @@ KINDS = {
     # changing a mode
     "os-chmod": "os.chmod(target, 0o600)",
     "path-chmod": "target.chmod(0o600)",
+    # changing an owner
+    "os-chown": "os.chown(target, os.getuid(), os.getgid())",
+    "os-lchown": "os.lchown(target, os.getuid(), -1)",
+    "shutil-chown": "shutil.chown(target, user=os.getuid())",
 }
 # A file-writing command host code starts (SVC-51: "the programs they start"), as one line of a plugin's
 # plugin.py: through subprocess (an argv, a bare name or an absolute path), os.system, os.exec* or a shell.

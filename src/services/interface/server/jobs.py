@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import select
 import selectors
 import shutil
 import signal
@@ -236,3 +237,170 @@ def start(argv: list[str], env: dict, token: str | None, stdout: int | None = No
         raise Error("failed", f"the job could not start: {e.strerror or e}") from None
     threading.Thread(target=proc.wait, daemon=True).start()  # reaped as it ends: no zombie while the daemon runs
     return proc.pid, unit
+
+
+class Worker:
+    """A long-lived job: a polling source's job worker (POLL-10), which runs many calls of one source
+    in turn. As run() starts a job (a session of its own, a systemd scope of its own where the user's
+    systemd answers, `env`, `token` in SANDBOX_SERVICE_TOKEN), it is `argv` with its standard input,
+    output and error piped: it reads a call a line on its input and answers each with one JSON line on
+    its output, {"ok": value} or {"error": why}, after a first line {"ready": true} once it is ready
+    (or {"error": why}, and its end, where it cannot be).
+
+        w = Worker(argv, env, token, ready)     started; Error where it did not get ready in `ready` s
+        w.call(request, timeout)                its answer's value; Error where the call failed: the
+                                                worker killed where it ran past `timeout` (timeout), wrote
+                                                past 64 MiB to its output or standard error during the
+                                                call (too_large, SVC-43: counted anew from each call) or
+                                                ended (failed)
+        w.stop()                                it and every process it started, killed (kill())
+
+    One call at a time; a call that fails other than by the call's own error ends the worker."""
+
+    def __init__(self, argv: list[str], env: dict, token: str | None, ready: float, environ=None):
+        self.environ = os.environ if environ is None else environ
+        job_env = {**env}
+        if token is not None:
+            job_env[wire.TOKEN_VARIABLE] = token
+        else:
+            job_env.pop(wire.TOKEN_VARIABLE, None)
+        words = scopes(self.environ)
+        self.unit = None
+        command = list(argv)
+        if words:
+            self.unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
+            command = [*words, f"--unit={self.unit}", "--", *argv]
+            for name, value in bus(self.environ).items():
+                job_env.setdefault(name, value)
+        self.lock = threading.RLock()  # one call at a time
+        self.killing = threading.Lock()
+        self.dead = False      # killed, or found ended
+        self.why = None        # what the standard error's reader killed it for (too_large)
+        self.err_size = 0      # bytes it wrote to its standard error since its call began
+        self.err = bytearray()  # their first 64 KiB
+        self.buffer = b""      # what it answered past its last line
+        try:
+            self.proc = subprocess.Popen(command, env=job_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, start_new_session=True, cwd="/")
+        except OSError as e:
+            raise Error("failed", f"the job worker could not start: {e.strerror or e}") from None
+        self.pid = self.proc.pid
+        self.stopped = threading.Event()
+        self.reader = threading.Thread(target=self._read_err, daemon=True)
+        self.reader.start()
+        try:
+            said = self._answer(time.monotonic() + ready, f"get ready within {ready:g} s")
+        except Error:
+            self.stop()
+            raise
+        if said != {"ready": True}:
+            self.stop()
+            raise Error("failed", str(said.get("error")) if isinstance(said, dict) and "error" in said
+                        else "the job worker said no ready")
+
+    @property
+    def alive(self) -> bool:
+        return not self.dead and self.proc.poll() is None
+
+    def _read_err(self) -> None:
+        """Its standard error, read as it comes (it never blocks on a full pipe), counted for the
+        call it is in (SVC-43); the pipe closed here, once the worker is stopped or it ends."""
+        fd = self.proc.stderr.fileno()
+        try:
+            while not self.stopped.is_set():
+                ready, _, _ = select.select([fd], [], [], 0.5)
+                if not ready:
+                    continue
+                chunk = os.read(fd, 1 << 16)
+                if not chunk:
+                    break
+                with self.killing:
+                    self.err_size += len(chunk)
+                    if len(self.err) < 1 << 16:
+                        self.err += chunk
+                    over = self.err_size > LIMIT and self.why is None
+                    if over:
+                        self.why = Error("too_large", f"the job worker wrote to its standard error more than "
+                                                      f"{LIMIT // (1024 * 1024)} MiB in one call, and was killed")
+                if over:
+                    self.kill()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.proc.stderr.close()
+
+    def _answer(self, deadline: float, what: str):
+        """Its next line's value, read by `deadline` and at most 64 MiB: Error otherwise (it killed)."""
+        out = self.proc.stdout.fileno()
+        data = self.buffer
+        while b"\n" not in data:
+            now = time.monotonic()
+            if self.why is not None:
+                raise self.why
+            if now >= deadline:
+                self.kill()
+                raise Error("timeout", f"the job worker did not {what}, and was killed")
+            ready, _, _ = select.select([out], [], [], min(deadline - now, 0.2))
+            if not ready:
+                continue
+            chunk = os.read(out, 1 << 16)
+            if not chunk:
+                self.kill()
+                if self.why is not None:
+                    raise self.why
+                raise Error("failed", first_line(bytes(self.err)) or f"the job worker ended before it could {what}")
+            data += chunk
+            if len(data) > LIMIT + 1:
+                self.kill()
+                raise Error("too_large", f"the job worker answered more than {LIMIT // (1024 * 1024)} MiB, and was killed")
+        line, _, self.buffer = data.partition(b"\n")
+        try:
+            return json.loads(line.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self.kill()
+            raise Error("failed", "the job worker answered what is not JSON") from None
+
+    def call(self, request, timeout: float):
+        """One call: `request` sent as a line, its answer's value (see the class)."""
+        with self.lock:
+            if not self.alive:
+                raise Error("failed", "the job worker has ended")
+            with self.killing:
+                self.err_size, self.err = 0, bytearray()  # SVC-43: counted anew from each call
+            try:
+                self.proc.stdin.write(json.dumps(request).encode() + b"\n")
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                self.kill()
+                raise Error("failed", first_line(bytes(self.err)) or "the job worker ended") from None
+            said = self._answer(time.monotonic() + timeout, f"answer within {timeout:g} s")
+            if isinstance(said, dict) and "ok" in said:
+                return said["ok"]
+            if isinstance(said, dict) and "error" in said:
+                raise Error("failed", str(said["error"]))
+            self.kill()
+            raise Error("failed", "the job worker answered no verdict")
+
+    def kill(self) -> None:
+        """It and every process it started, killed (once)."""
+        with self.killing:
+            if self.dead:
+                return
+            self.dead = True
+        kill(self.pid, self.unit, self.environ)
+
+    def stop(self) -> None:
+        """It and every process it started, killed; its pipes closed once no call reads them."""
+        self.kill()
+        self.stopped.set()
+        with self.lock:
+            for pipe in (self.proc.stdin, self.proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+        self.reader.join(5)

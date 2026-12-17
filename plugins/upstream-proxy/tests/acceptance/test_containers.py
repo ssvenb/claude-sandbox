@@ -1,7 +1,6 @@
 """upstream-proxy: what each container is handed — sockets, bridged ports, variables — and the host
 proxy the project's runs share (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-03, UPX-05, UPX-06,
-UPX-10, UPX-11, UPX-24, UPX-25)."""
-import json
+UPX-10, UPX-11, UPX-24, UPX-25; the credential proxy's CPX-01)."""
 import os
 import socket
 import subprocess
@@ -151,12 +150,16 @@ def test_upx_11_the_sandbox_and_the_siblings_each_have_their_own_routes(proxy_sb
     assert [s.target for s in net.to("demo.test")] == ["/from-demo"]
 
 
-# --- one host proxy for the project's runs (UPX-24, UPX-25) ------------------------------------
+# --- a route set of the run's own in the one credential proxy (UPX-24, UPX-25, CPX-01) ------------
+
+STATE = ".local/state/claude-sandbox/credproxy"  # the credential proxy's directory (CPX-01, SVC-10)
+
 
 @pytest.fixture
 def still_running():
-    """Another run of the project, still going: a process of the test's stands in for it, using every
-    host proxy there is while `during` runs; it ends with the test."""
+    """Another run of the project, still going while a later one starts: a process of the test's stands
+    in for it, its pid written where a host proxy shared between runs would count its users (so that,
+    were one shared, it would not stop with the first run); it ends with the test."""
     import glob
     other = subprocess.Popen(["sleep", "300"])
 
@@ -175,12 +178,34 @@ def sockets_of(run) -> str:
     return mount.split(":")[0]
 
 
-@pytest.mark.parametrize("differs", [None, "routes", "REPO_URL", "authentication file"])
-def test_upx_24_runs_with_the_same_routes_repository_and_authentication_file_share_one_proxy(
-        proxy_sb, upx, net, still_running, differs):
-    """UPX-24: the same routes, the same REPO_URL (or none), the same authentication file: the first
-    run starts the host proxy and a later one shares it (the same sockets); a run differing in any
-    of them gets one of its own."""
+def in_the_credential_proxy(sb, run) -> str:
+    """The run's route set's directory, mounted read-only at /run/credential-proxy/upstream-proxy,
+    checked to be a run directory of its own in the credential proxy's directory (CPX-01)."""
+    [mount] = [m for m in run.mounts if m.split(":")[1] == MOUNT]
+    assert mount.endswith(f":{MOUNT}:ro"), mount
+    source = os.path.realpath(mount.split(":")[0])
+    state = os.path.realpath(os.path.join(sb.env["HOME"], STATE))
+    assert source.startswith(state + os.sep), \
+        f"CPX-01, UPX-24: the route set is not the credential proxy's (in {state}): {source}"
+    return source
+
+
+def test_upx_24_cpx_01_a_runs_routes_are_a_route_set_of_its_own_in_the_credential_proxy(proxy_sb, upx, net):
+    """UPX-24, CPX-01: the run's routes are served by the one credential proxy, as a route set of the
+    run's own: the sockets mounted read-only at /run/credential-proxy/upstream-proxy lie in a run
+    directory of its own in the credential proxy's directory, and no host proxy of the run's own is
+    started (nothing of the run's in TMPDIR)."""
+    run, answers = upx.serve(proxy_sb, upx.route(), asks=[{"target": "/v1"}])
+    run.ok()
+    assert answers[0].status == 200
+    in_the_credential_proxy(proxy_sb, run)
+    assert upx.dirs(proxy_sb) == [], f"UPX-24: a host proxy of the run's own: {upx.dirs(proxy_sb)}"
+
+
+@pytest.mark.parametrize("differs", [None, "routes", "REPO_URL"])
+def test_upx_24_runs_with_the_same_or_other_routes_never_share_a_route_set(proxy_sb, upx, net, still_running, differs):
+    """UPX-24: a run starting while another of the project still goes, with the same routes and the
+    same REPO_URL (or other ones): it gets a route set of its own, never the other run's."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
     first, _ = upx.serve(proxy_sb, upx.route(auth={"credential": "k"}), during=still_running(proxy_sb),
                          REPO_URL="https://git.example/a.git")
@@ -190,44 +215,37 @@ def test_upx_24_runs_with_the_same_routes_repository_and_authentication_file_sha
         route["allowMethods"] = ["GET"]
     elif differs == "REPO_URL":
         env["REPO_URL"] = "https://git.example/b.git"
-    elif differs == "authentication file":
-        # Another settings directory (SET-31), its own auth.json; its other files are the project's.
-        other = proxy_sb.tmp / "other-settings"
-        other.mkdir()
-        for name in ("settings.json", "roles.json", "groups", "projects"):
-            (other / name).symlink_to(proxy_sb.tmp / name)
-        (other / "auth.json").write_text(json.dumps({"k": {"type": "api-key", "key": "x"}}))
-        (other / "auth.json").chmod(0o600)
-        env["SANDBOX_SETTINGS_DIR"] = str(other)
     answers = []
     later, _ = upx.serve(proxy_sb, route, during=lambda stage: answers.append(
         upx.ask(upx.mounted(stage) / "api.sock", target="/v1")), **env)
     later.ok()
     assert answers[0].status == 200
-    assert (sockets_of(later) == sockets_of(first)) == (differs is None)
+    assert sockets_of(later) != sockets_of(first), "UPX-24: the later run shares the first one's route set"
+    assert in_the_credential_proxy(proxy_sb, later) != in_the_credential_proxy(proxy_sb, first)
 
 
-def test_upx_24_the_last_run_to_end_stops_the_proxy(proxy_sb, upx, net, still_running):
-    """UPX-24: a run ending while another still uses the proxy leaves it serving; the last to end
-    stops it."""
-    first, _ = upx.serve(proxy_sb, upx.route(), during=still_running(proxy_sb))
+def test_upx_24_a_runs_route_set_is_served_until_the_run_ends(proxy_sb, upx, net):
+    """UPX-24, CPX-01: while the run goes its route set is served; once it ended (closed), its socket is
+    no longer served."""
+    first, answers = upx.serve(proxy_sb, upx.route(), asks=[{"target": "/during"}])
     first.ok()
-    sock = os.path.join(sockets_of(first), "api.sock")
-    assert upx.ask(sock, target="/still").status == 200  # the other run is still served
-    alone, _ = upx.serve(proxy_sb, upx.route(), REPO_URL="https://git.example/alone.git")
-    alone.ok()
-    gone = os.path.join(sockets_of(alone), "api.sock")
+    assert answers[0].status == 200
+    in_the_credential_proxy(proxy_sb, first)
+    gone = os.path.join(sockets_of(first), "api.sock")
     with pytest.raises(OSError):
         upx.ask(gone, target="/after", timeout=5)
 
 
-def test_upx_25_the_upstream_is_expanded_from_the_run_that_started_the_proxy(proxy_sb, upx, net, still_running):
-    """UPX-25: the environment the upstream's ${VAR}s expand from is the starting run's, taken once:
-    a run sharing the proxy with that variable changed still reaches the first upstream."""
+def test_upx_25_the_upstream_is_expanded_from_the_environment_of_the_run_that_serves_it(proxy_sb, upx, net, still_running):
+    """UPX-25 (CPX-02): the upstream's ${VAR}s expand from the environment of each run at its serve: a run
+    starting while another still goes, with the variable changed, reaches its own upstream."""
     net.hosts["other.test"] = lambda seen: (200, {}, b"other")
     route = upx.route(upstream="${UPX_UPSTREAM}")
-    upx.serve(proxy_sb, route, asks=[{"target": "/first"}], during=still_running(proxy_sb),
-              UPX_UPSTREAM="http://upstream.test")[0].ok()
-    upx.serve(proxy_sb, route, asks=[{"target": "/second"}], UPX_UPSTREAM="http://other.test")[0].ok()
-    assert [s.target for s in net.to("upstream.test")] == ["/first", "/second"]
-    assert net.to("other.test") == []
+    first, _ = upx.serve(proxy_sb, route, asks=[{"target": "/first"}], during=still_running(proxy_sb),
+                         UPX_UPSTREAM="http://upstream.test")
+    first.ok()
+    second, _ = upx.serve(proxy_sb, route, asks=[{"target": "/second"}], UPX_UPSTREAM="http://other.test")
+    second.ok()
+    assert [s.target for s in net.to("upstream.test")] == ["/first"]
+    assert [s.target for s in net.to("other.test")] == ["/second"], "UPX-25: the later run's variable was not taken"
+    in_the_credential_proxy(proxy_sb, second)

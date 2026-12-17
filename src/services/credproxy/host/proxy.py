@@ -69,7 +69,7 @@ from http.server import BaseHTTPRequestHandler
 DEFAULT_MAX_BODY = 8 * 1024 * 1024
 TIMEOUT = 120
 STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer than a plain one takes
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # its socket's name, bound through its directory's descriptor
 # Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
 # in this process; a route's file names one, and only the stages, never a project's file, write it.
 SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))))
@@ -115,21 +115,22 @@ def auth_file_in(env) -> str | None:
 USABLE = ("api-key", "oauth2-client", "gcp-service-account")
 
 
-def credential(name: str, usable: tuple = USABLE, required: dict | None = None) -> dict:
-    """The entry called `name` in AUTH_FILE, of a type a route can use (a provider names its own
-    `usable` types, and the fields each `required`)."""
-    if not AUTH_FILE:
+def credential(name: str, usable: tuple = USABLE, required: dict | None = None, auth_file: str | None = None) -> dict:
+    """The entry called `name` in the authentications file (`auth_file`, else AUTH_FILE), of a type a
+    route can use (a provider names its own `usable` types, and the fields each `required`)."""
+    auth_file = auth_file or AUTH_FILE
+    if not auth_file:
         raise ValueError(f"auth.credential '{name}' needs the authentications file (--auth-file)")
     try:
-        if os.stat(AUTH_FILE).st_mode & 0o077:
-            raise ValueError(f"{AUTH_FILE} holds keys: make it readable by you alone (chmod 600 {AUTH_FILE})")
-        with open(AUTH_FILE, encoding="utf-8") as fh:
+        if os.stat(auth_file).st_mode & 0o077:
+            raise ValueError(f"{auth_file} holds keys: make it readable by you alone (chmod 600 {auth_file})")
+        with open(auth_file, encoding="utf-8") as fh:
             entries = json.load(fh)
     except (OSError, ValueError) as e:
         raise ValueError(f"auth.credential '{name}': {e}") from None
     entry = entries.get(name) if isinstance(entries, dict) else None
     if not isinstance(entry, dict):
-        raise ValueError(f"auth.credential '{name}': {AUTH_FILE} has no authentication of that name")
+        raise ValueError(f"auth.credential '{name}': {auth_file} has no authentication of that name")
     if entry.get("type") not in usable:
         raise ValueError(f"auth.credential '{name}' is a {entry.get('type')}; a route takes an {', '.join(usable)}")
     needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"]} if required is None else required
@@ -139,10 +140,100 @@ def credential(name: str, usable: tuple = USABLE, required: dict | None = None) 
     return entry
 
 
-def credential_file(name: str) -> str:
+def credential_file(name: str, auth_file: str | None = None) -> str:
     """Where the entry `name`'s credentialFile is kept, in place or not: <the authentications
     file's directory>/auth-files/<name>/credential (src/interfaces/driver/host/auth.py's file_path)."""
-    return os.path.join(os.path.dirname(AUTH_FILE or ""), "auth-files", name, "credential")
+    return os.path.join(os.path.dirname(auth_file or AUTH_FILE or ""), "auth-files", name, "credential")
+
+
+def provide(path: str, options: dict) -> dict:
+    """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
+    proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
+    environment and the caller's token: {headers, reuse?, files?},
+    `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
+    files}) until a file it names changes (a new login, AGT-13)."""
+    global AUTH_FILE
+    AUTH_FILE = auth_file_in(os.environ)
+    given = load_provider(path, options)
+    answer = {"headers": {str(k): str(v) for k, v in dict(given.headers()).items()}}
+    reuse = getattr(given, "reuse", None)
+    said = reuse() if callable(reuse) else None
+    if isinstance(said, dict):
+        answer["reuse"] = said.get("seconds")
+        answer["files"] = [str(f) for f in said.get("files") or [] if f]
+    return answer
+
+
+_VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})")
+
+
+def expand_vars(value: str, env) -> str:
+    """$VAR and ${VAR} in `value` from `env` (os.path.expandvars, but of the environment named): one
+    `env` has not is kept as it is."""
+    def one(m):
+        name = m.group(1) or m.group(2)
+        return env[name] if name in env else m.group(0)
+    return _VARIABLE.sub(one, value)
+
+
+def proxy_for(url: str, env) -> str | None:
+    """The proxy `env` names for `url` (its scheme's `<scheme>_proxy`, lower-case first, as urllib
+    takes them), None where it names none or its no_proxy names the url's host (UPX-41)."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    proxy = env.get(f"{scheme}_proxy") or env.get(f"{scheme.upper()}_PROXY")
+    if not proxy:
+        return None
+    no = env.get("no_proxy") or env.get("NO_PROXY") or ""
+    if no and urllib.request.proxy_bypass_environment(parts.netloc, {"no": no}):
+        return None
+    return proxy
+
+
+class _Proxied(urllib.request.BaseHandler):
+    """Every request through `proxy` (urllib's ProxyHandler, but without its look at this process's
+    own no_proxy: whether to go through it is the route set's environment's to say)."""
+    handler_order = 100
+
+    def __init__(self, proxy: str):
+        self.proxy = proxy
+
+    def http_open(self, req):
+        return self._through(req)
+
+    def https_open(self, req):
+        return self._through(req)
+
+    def _through(self, req):
+        kind, user, password, hostport = urllib.request._parse_proxy(self.proxy)
+        if user and password:
+            import base64  # noqa: PLC0415
+            creds = f"{urllib.parse.unquote(user)}:{urllib.parse.unquote(password)}"
+            req.add_header("Proxy-authorization", "Basic " + base64.b64encode(creds.encode()).decode("ascii"))
+        original = req.type
+        req.set_proxy(urllib.parse.unquote(hostport), kind or original)
+        return None  # the handler of the request's own scheme opens it, now through the proxy
+
+
+def opener_for(upstream: str, env=None):
+    """How a route's requests go out (its credential to its upstream alone): no redirect followed,
+    through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what env's
+    SSL_CERT_FILE or SSL_CERT_DIR name where it names either. `env` None: this process's own."""
+    if env is None:
+        return lambda *args, **kwargs: _open(*args, **kwargs)  # this module's, as it is when asked
+    handlers = [_NoRedirect, urllib.request.ProxyHandler({})]
+    proxy = proxy_for(upstream, env)
+    if proxy:
+        handlers.append(_Proxied(proxy))
+    if env.get("SSL_CERT_FILE") or env.get("SSL_CERT_DIR"):
+        import ssl  # noqa: PLC0415
+        context = ssl.create_default_context()
+        try:
+            context.load_verify_locations(cafile=env.get("SSL_CERT_FILE") or None, capath=env.get("SSL_CERT_DIR") or None)
+        except (OSError, ssl.SSLError):
+            pass
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers).open
 
 
 def load_provider(path: str, options: dict):
@@ -172,9 +263,12 @@ class _Injector:
     an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
     credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself."""
 
-    def __init__(self, spec: dict):
+    def __init__(self, spec: dict, auth_file: str | None = None, provider=None, opener=None, env=None):
         self.spec = spec
         self.name = spec.get("credential")
+        self.auth_file = auth_file  # None: AUTH_FILE
+        self.open = opener  # how the tokens it mints are asked for (None: urlopen, this process's own way)
+        self.env = env  # where a GCP login is looked for (None: this process's own)
         self._lock = threading.Lock()
         self._token = None
         self._expires = 0.0
@@ -182,19 +276,23 @@ class _Injector:
         if spec.get("provider") is not None:
             if self.name:
                 raise ValueError("auth takes a credential or a provider, not both")
-            self.provider = load_provider(spec["provider"], spec.get("options") or {})
+            if not isinstance(spec.get("options") or {}, dict):
+                raise ValueError("auth.options must be an object")
+            # `provider(path, options)`: what has headers(); in this process unless one is named
+            # (the credential proxy's daemon names one that runs it as a job: CPX-03, CPX-05).
+            self.provider = (provider or load_provider)(spec["provider"], spec.get("options") or {})
 
     def kind(self) -> str:
         if self.provider is not None:
             return "provider"
-        return credential(self.name)["type"] if self.name else "none"
+        return credential(self.name, auth_file=self.auth_file)["type"] if self.name else "none"
 
     def headers(self) -> dict:
         if self.provider is not None:
             return dict(self.provider.headers())
         if not self.name:
             return {}
-        entry = credential(self.name)
+        entry = credential(self.name, auth_file=self.auth_file)
         if entry["type"] == "api-key":
             header = self.spec.get("header")
             return {header: str(entry["key"])} if header else {"Authorization": f"Bearer {entry['key']}"}
@@ -219,7 +317,7 @@ class _Injector:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            with (self.open or urllib.request.urlopen)(req, timeout=TIMEOUT) as resp:
                 body = json.load(resp)
             self._token = body["access_token"]
             # Renew a minute early so an in-flight request never rides an expiring token.
@@ -249,16 +347,20 @@ class _Injector:
             from google.auth import impersonated_credentials
             account = entry.get("serviceAccount", "")
             scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            file = credential_file(self.name)
+            file = credential_file(self.name, self.auth_file)
+            env = self.env
+            adc = env.get("GOOGLE_APPLICATION_CREDENTIALS") if env is not None else None
             try:
                 if os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
                     creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
+                elif adc:  # the route set's environment's application default credentials
+                    creds, _ = google.auth.load_credentials_from_file(adc, scopes=scopes)
                 else:
                     creds, _ = google.auth.default(scopes=scopes)
                 if account:
                     creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=account,
                                                                  target_scopes=scopes)
-                creds.refresh(google.auth.transport.requests.Request())
+                creds.refresh(google.auth.transport.requests.Request(session=_session(env)))
             except google.auth.exceptions.GoogleAuthError as e:
                 raise RuntimeError(f"no Google token{' for ' + account if account else ''} "
                                    f"(gcloud auth application-default login?): {e}") from e
@@ -277,7 +379,7 @@ class _Injector:
                     "https://sts.googleapis.com/v1/token", data=form,
                     headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                with (self.open or urllib.request.urlopen)(req, timeout=TIMEOUT) as resp:
                     body = json.load(resp)
                 token = body["access_token"]
                 lifetime = int(body.get("expires_in", lifetime))
@@ -287,6 +389,22 @@ class _Injector:
             who = account or "the host's Google account"
             log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
             return self._token
+
+
+def _session(env):
+    """The requests session a GCP token is minted with: this process's own (env None), else one
+    through the proxies and trusting the CA that `env` names, and nothing of this process's."""
+    if env is None:
+        return None
+    import requests  # noqa: PLC0415 - only GCP routes need it
+
+    session = requests.Session()
+    session.trust_env = False
+    session.proxies = {s: p for s in ("http", "https") if (p := proxy_for(f"{s}://oauth2.googleapis.com", env))}
+    ca = env.get("REQUESTS_CA_BUNDLE") or env.get("SSL_CERT_FILE")
+    if ca:
+        session.verify = ca
+    return session
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -316,18 +434,26 @@ def _has_dot_segment(path: str) -> bool:
 
 
 class _Route:
-    def __init__(self, cfg: dict):
+    """A route, of the routes file this process was started with (`env` None: its own environment,
+    AUTH_FILE), or of a route set the credential proxy's daemon serves: its `${VAR}`s and proxy
+    variables from the serving run's environment `env` (CPX-02), its credentials from `auth_file`,
+    its provider run by `provider(path, options)` (CPX-03)."""
+
+    def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None):
         self.name = cfg["name"]
         # It names a socket file, and a line of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
-            raise ValueError(f"route {self.name!r}: a name takes letters, digits, '_', '-' and '.'")
+            raise ValueError(f"route {self.name!r}: a name takes 1 to 64 letters, digits, '_', '-' and '.'")
         containers = cfg.get("containers", "both")
         if containers not in ("sandbox", "siblings", "both"):
             raise ValueError(f"route '{self.name}': containers is sandbox, siblings or both, not {containers!r}")
         self.containers = ("sandbox", "siblings") if containers == "both" else (containers,)
         # ${VAR} in the upstream is expanded from the host env, so routes.json can reuse the
         # same CRIBL_SERVER_URL / AZURE_OPENAI_ENDPOINT the host tooling already sets.
-        self.upstream = os.path.expandvars(cfg["upstream"]).rstrip("/")
+        upstream = cfg.get("upstream")
+        if not isinstance(upstream, str):
+            raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL with a host")
+        self.upstream = (os.path.expandvars(upstream) if env is None else expand_vars(upstream, env)).rstrip("/")
         self.netloc = urllib.parse.urlsplit(self.upstream).netloc
         if not self.upstream.startswith(("http://", "https://")) or not urllib.parse.urlsplit(self.upstream).hostname:
             raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL with a host")
@@ -348,10 +474,12 @@ class _Route:
         if unknown:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
-        self.injector = _Injector(auth)
+        self.open = opener_for(self.upstream, env)
+        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env)
         # Fail at startup, not on the agent's first request: a bad login or a missing
-        # tokenCreator grant should stop run.sh while the user is still watching.
-        if self.injector.kind() == "gcp-service-account":
+        # tokenCreator grant should stop run.sh while the user is still watching (the daemon's
+        # route sets were checked so by the run that served them: serve.py).
+        if env is None and self.injector.kind() == "gcp-service-account":
             self.injector.headers()
 
         # The address the sandbox knows this upstream by. It is a dummy — a loopback port on the
@@ -481,7 +609,7 @@ def _handler_for(route: _Route):
                 return
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
-                with _open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
+                with route.open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
                     if route.stream:
                         self._stream(resp)
                     else:
@@ -585,6 +713,24 @@ class _UnixServer(socketserver.ThreadingUnixStreamServer):
         return request, ("local", 0)
 
 
+def bind(directory: str, name: str, handler) -> _UnixServer:
+    """`handler`'s server, listening on `name` in `directory` (one there before replaced), bound
+    through the directory's descriptor: an AF_UNIX address holds at most 108 bytes, a directory deep
+    in HOME more. The container's forwarder connects as the agent, whose uid need not be yours."""
+    folder = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        path = f"/proc/self/fd/{folder}/{name}"
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        server = _UnixServer(path, handler)
+        os.chmod(path, 0o666)
+    finally:
+        os.close(folder)
+    return server
+
+
 def _routes(routes_file: str) -> list[_Route] | None:
     """The routes in `routes_file`; None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
@@ -647,16 +793,7 @@ def main() -> int:
     for route in routes:
         handler = _handler_for(route)
         for containers in route.containers:
-            path = os.path.join(sock_dir, containers, f"{route.name}.sock")
-            # AF_UNIX paths are capped around 108 bytes and the kernel's error says nothing useful.
-            if len(path.encode()) > 100:
-                log(f"socket path too long ({len(path)} bytes): {path}")
-                return 1
-            if os.path.exists(path):
-                os.unlink(path)
-            servers.append(_UnixServer(path, handler))
-            # The container's forwarder connects as the agent, whose uid need not be yours.
-            os.chmod(path, 0o666)
+            servers.append(bind(os.path.join(sock_dir, containers), f"{route.name}.sock", handler))
         rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
         log(f"{route.name} ({'/'.join(route.containers)}) → {route.upstream} "
             f"({'/'.join(sorted(route.methods)) if route.methods else 'any method'} "

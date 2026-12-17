@@ -144,12 +144,13 @@ def test_inst_16_install_host_touches_no_home_directory(host):
     (host.home / ".config/kept").write_text("root's\n")
     user_units = host.svc_home / ".config/systemd/user"
     user_units.mkdir(parents=True)
-    (user_units / "claude-sandbox-orchestrator.service").write_text("[Service]\nExecStart=/x\n")
+    (user_units / "b.service").write_text("[Service]\nExecStart=/x\n")
     (host.svc_home / ".local/bin").mkdir(parents=True)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit (the repository's drivers declare none, ORC-76)
     before = {**tree(host.home), **tree(host.svc_home)}
-    done = host.install_host("--checkout", REPO, "--remove-from-docker-group")
+    done = host.install_host("--checkout", copy, "--remove-from-docker-group", root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert (host.units / "b.service").exists()
     assert {**tree(host.home), **tree(host.svc_home)} == before
 
 
@@ -188,12 +189,14 @@ def test_inst_18_a_second_run_with_the_same_arguments_changes_nothing(host):
     host.stub("apt-get", f'case "$*" in *sysbox.deb*) cp "{host.stubs}/gpasswd" "{host.stubs}/sysbox-runc"; '
                          f'echo "0.7.1.linux" >"{host.sysbox}" ;; '
                          f'*" jq"*) ln -s /usr/bin/jq "{host.stubs}/jq" ;; esac\nexit 0\n')
-    args = ("--checkout", REPO, "--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
-    first = host.install_host(*args)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit (the repository's drivers declare none, ORC-76)
+    args = ("--checkout", copy, "--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
+    first = host.install_host(*args, root=copy)
     assert first.returncode == 0, first.stdout + first.stderr
+    assert (host.units / "b.service").exists()
     assert (host.polkit / "50-claude-sandbox.rules").exists() and host.keep() == "40GB"
     before = file_hosts(host)
-    again = host.install_host(*args)
+    again = host.install_host(*args, root=copy)
     assert again.returncode == 0, again.stdout + again.stderr
     assert changes(again) == [] and calls(again, "curl") == []
     assert file_hosts(host) == before
@@ -234,21 +237,23 @@ def test_inst_17_install_host_needs_nothing_from_the_checkouts_environment(host,
     host.root()
     host.cache("2GB")
     host.without("uv")
+    checkout = drivers(host, name="svc-checkout")  # b's unit a system unit (the repository's declare none, ORC-76)
     copy = tmp_path / "root-copy"
     copy.mkdir()
-    for name in ("install-host.sh", "src", "drivers"):
+    for name in ("install-host.sh", "src"):
         (copy / name).symlink_to(REPO / name)
+    (copy / "drivers").symlink_to(checkout / "drivers")
     planted = tmp_path / "planted"
     planted.mkdir()
     ran = tmp_path / "ran"
     for module in ("sitecustomize", "usercustomize", "json", "pathlib", "argparse", "re"):
         (planted / f"{module}.py").write_text(f"open({str(ran)!r}, 'a').write({module!r} + '\\n')\n")
-    done = host.install_host("--checkout", REPO, root=copy, cwd=planted,
+    done = host.install_host("--checkout", checkout, root=copy, cwd=planted,
                              env={"PYTHONPATH": str(planted), "PYTHONSTARTUP": str(planted / "json.py"),
                                   "PYTHONUSERBASE": str(planted), "VIRTUAL_ENV": str(planted)})
     assert done.returncode == 0, done.stdout + done.stderr
     assert not ran.exists(), ran.read_text()
-    assert host.keep() == "40GB" and (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert host.keep() == "40GB" and (host.units / "b.service").exists()
     assert not (copy / ".venv").exists()
     service = (host.units / "claude-sandbox-broker.service").read_text()
     assert " -I " in next(line for line in service.splitlines() if line.startswith("ExecStart="))
@@ -324,14 +329,15 @@ def test_inst_83_a_checkout_path_that_would_add_lines_to_a_system_unit_is_refuse
     """INST-83: DIR is NAME's: a line break in it would add a directive of NAME's choosing
     (ExecStartPre=+…, run as root) to root's unit. No unit is written with it."""
     host.root()
+    copy = drivers(host, name="root-copy")  # b's unit a system unit (the repository's drivers declare none, ORC-76)
     checkout = tmp_path / f"c\nExecStartPre=+/bin/touch {tmp_path}/pwned\n#"
-    (checkout / "drivers/orchestrator").mkdir(parents=True)
+    (checkout / "drivers/b").mkdir(parents=True)
     (checkout / "install.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").chmod(0o755)
-    done = host.install_host("--checkout", checkout)
+    (checkout / "drivers/b/b.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/b/b.sh").chmod(0o755)
+    done = host.install_host("--checkout", checkout, root=copy)
     assert done.returncode != 0
-    assert not (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert not (host.units / "b.service").exists()
     assert all("ExecStartPre" not in p.read_text() for p in host.units.iterdir())
 
 
@@ -386,8 +392,9 @@ def test_inst_11_containers_running_hold_back_sysbox_and_the_build_cache_only(ho
     host.without("sysbox-runc")
     sysbox_release(host)
     host.docker(running="abc123")
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit (the repository's drivers declare none, ORC-76)
+    done = host.install_host("--checkout", copy, root=copy)
     assert host.keep() == "2GB" and not (host.stubs / "sysbox-runc").exists()
     assert (host.units / "claude-sandbox-broker.socket").exists()
-    assert (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert (host.units / "b.service").exists()
     assert calls(done, *RESTARTS_DOCKER) == [] and done.returncode == 0, done.stdout + done.stderr

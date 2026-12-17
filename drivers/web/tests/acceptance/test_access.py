@@ -22,7 +22,7 @@ import pytest
 from support.harness import REPO, checkout, host_environment
 from support.web import FAKE_DOCKER
 
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, service_daemon
 from interfaces.driver.host import views
 from services.sandbox.host import client as session_client
 
@@ -30,6 +30,20 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 
 # --- the server, started as its unit starts it -----------------------------------------------------
+
+POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may start again from a checkout of its own
+
+
+def polling_from(home: Path, root: Path) -> None:
+    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
+    from acceptance.services import Daemon, manifest
+    old = POLLING.pop(home, None)
+    if old is not None:
+        old.stop()
+    if manifest(POLL[0], root) is not None:
+        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+
 
 @pytest.fixture
 def home():
@@ -45,9 +59,12 @@ def home():
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer
     # (INST-142: no process of the sandbox starts one).
     sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
+    # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
+    POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
     yield path
-    if sandbox is not None:
-        sandbox.stop()
+    for d in (sandbox, POLLING.pop(path, None)):
+        if d is not None:
+            d.stop()
     state = path / ".local/state/claude-sandbox"
     for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
                  lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
@@ -636,6 +653,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
         {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
     (home / ".agent-workspaces/proj-20261112-0a1b2c").mkdir(parents=True)
+    polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
     status, said, _ = ask(started.port, "/api/sessions", method="POST", body={"project": "proj", "kind": "resume", "run_id": "0a1b2c"})

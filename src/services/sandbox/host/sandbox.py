@@ -121,7 +121,8 @@ class Host:
             handed = sandbox_spec(spec)
             cid = docker.create(name=container_name(run_id), image=image, env={**env, **handed["env"]},
                                 mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
-                                interactive=True, tty=tty, remove=True, host_gateway=True)
+                                interactive=True, tty=tty, remove=True, host_gateway=True,
+                                init=True)  # an init process as its PID 1 reaps orphans (AGT-89)
             # The web UI removes the container by name to stop a session.
             try:
                 code = docker.start(cid, attach=True, interactive=True)

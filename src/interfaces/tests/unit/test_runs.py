@@ -170,6 +170,15 @@ def orchestrate(sb, monkeypatch):
             run.agents.append(self.record)
 
     monkeypatch.setattr(runs, "RunAgent", Agent)
+
+    class Proxy(PluginData):
+        """The run on the credential proxy, stood in for, in .proxies (with the job command it was handed)."""
+
+        def __init__(self, stage, run_, job):
+            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, closed=False)
+            run.proxies.append(self.record)
+
+    monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.stages, "RunJob", Job)
     monkeypatch.setattr(runs.stages, "sweep", lambda env: None)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_, job: run.ready.append(run_))
@@ -179,6 +188,7 @@ def orchestrate(sb, monkeypatch):
 
     def run(*argv, config=BASE, prog="run.sh", **env):
         run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], [], [], []
+        run.proxies = []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -305,6 +315,38 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     [stage_] = orchestrate.stages
     assert agent.run == stage_.job.run == opened.run and agent.opened and agent.closed
     assert stage_.job.opened and stage_.job.closed and stage_.job.job[-1] == "job"  # the driver interface's job command (views.JOB)
+
+
+def test_a_run_is_opened_and_closed_on_the_credential_proxy_under_its_id_with_the_job_command(sb, orchestrate):
+    """CPX-01, CPX-03: the run opened on the credential proxy under the id the other services have it
+    by, with the driver interface's job command its providers run in, and closed once it is over."""
+    assert orchestrate() == 0
+    [opened] = orchestrate.proxies
+    [data] = orchestrate.data
+    assert opened.run == data.run and opened.opened and opened.closed and opened.job[-1] == "job"
+
+
+def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, orchestrate, monkeypatch):
+    """ORC-61, ORC-215: the run opened on the delegation service (where it answers) under the id the other
+    services have it by, before its hooks run, and closed once it is over."""
+    seen = []
+
+    class Delegating:
+        def __init__(self, env, run_):
+            self.record = types.SimpleNamespace(run=run_, env=env, opened=False, closed=False)
+            seen.append(self.record)
+
+        def open(self):
+            self.record.opened = True
+
+        def close(self):
+            self.record.closed = True
+    monkeypatch.setattr(runs, "RunDelegation", Delegating)
+    assert orchestrate() == 0
+    [opened] = seen
+    [data] = orchestrate.data
+    assert opened.run == data.run and opened.opened and opened.closed
+    assert opened.env["SANDBOX_STARTER_ENV"]  # what its sessions run with, read from there
 
 
 def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):

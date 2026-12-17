@@ -1,6 +1,6 @@
 """src/interfaces/driver/host/views.py's Watch: projects' views as the polling service pushes them,
 for a driver that reads them while it runs (the web UI server: WEB-232; the delegation service's
-wait: ORC-111), on a service of its own process with a job command of the test's own."""
+wait: ORC-111), on a service of its own process (as its unit starts it) with a job command of the test's own."""
 import threading
 
 import pytest
@@ -88,7 +88,8 @@ def test_a_service_lost_keeps_the_views_says_why_and_is_reached_again_with_every
     assert w.error == "the polling service hung up" and listed(w.view("p")) == ["lister/pulls"]
     served.world.answer("p", "lister", "pulls", {"lists": [{"title": "PRs", "items": [{"title": "again", "url": "u"}]}]},
                         sleep=1)  # the new service's first answer comes a moment after it is asked
-    w.want(["p", "q"])  # a new service, started by this ask
+    served.start()  # its unit started again (POLL-01: no client starts one)
+    w.want(["p", "q"])  # the new service, reached by this ask
     assert w.held is not None and w.held is not first and w.asked == {"p", "q"} and w.error is None
     until(lambda: listed(w.view("p")) == ["again"])
     after = w.told[told:]

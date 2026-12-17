@@ -272,6 +272,23 @@ def test_install_host_takes_the_system_units_and_their_commands_in_the_checkout(
         ("o.service", f"{checkout}/drivers/o/serve.sh")]
 
 
+def test_install_host_finds_its_system_units_whose_driver_no_longer_marks_them_system(tmp_path):
+    """INST-143: o.service, registered by install-host.sh, its driver no longer marking it `system`; p.service
+    still marked; q.service a file not install-host.sh's; r.service a link: only o.service is stale."""
+    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh"},
+                                                    {"name": "p.service", "command": "p.sh", "system": True},
+                                                    {"name": "q.service", "command": "q.sh"},
+                                                    {"name": "r.service", "command": "r.sh"}]})
+    units = tmp_path / "units"
+    units.mkdir()
+    for name in ("o.service", "p.service"):
+        (units / name).write_text("# install-host.sh's: something, as svc.\n[Unit]\n")
+    (units / "q.service").write_text("[Unit]\n")
+    (units / "r.service").symlink_to(units / "o.service")
+    assert installer.stale_system_units(found, units) == ["o.service"]
+    assert installer.stale_system_units(found, tmp_path / "none") == []
+
+
 # --- the unit this process runs in (INST-71, WEB-236) -----------------------------------------------
 
 @pytest.mark.parametrize("cgroup, own", [

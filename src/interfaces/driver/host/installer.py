@@ -17,6 +17,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
                                                units it registers there, one a line: NAME<TAB>COMMAND
     installer.py system-unit ROOT UNIT CHECKOUT USER PATH   install-host.sh: that system unit's text
     installer.py polkit-rule ROOT USER         install-host.sh: the polkit rule letting USER restart them
+    installer.py stale-system-units ROOT DIR   install-host.sh: the system units in DIR it registered before
+                                               whose driver no longer marks them `system` (INST-143)
 """
 from __future__ import annotations
 
@@ -726,6 +728,25 @@ def system_units(drivers: list[Driver], checkout: Path) -> list[tuple[Driver, di
     return found
 
 
+def stale_system_units(drivers: list[Driver], unit_dir: Path) -> list[str]:
+    """INST-143: the system units install-host.sh registered before (its comment opens the file) whose
+    driver declares them still, but no longer as units that may run as system units (the delegation
+    service's, ORC-76): to be stopped, disabled and removed, so that the user unit takes over."""
+    found = []
+    for d in drivers:
+        for u in d.get("units"):
+            file = unit_dir / u["name"]
+            if u["system"] or file.is_symlink() or not file.is_file():
+                continue
+            try:
+                ours = file.read_text(errors="replace").startswith("# install-host.sh's:")
+            except OSError:
+                continue
+            if ours:
+                found.append(u["name"])
+    return found
+
+
 def polkit_rule(user: str, units: list[str]) -> str:
     """A polkit rule letting USER restart these system units, and do nothing else with them or any
     other (INST-96, INST-97): the web UI's Update and restart, as USER (WEB-236). JSON-quoted."""
@@ -761,6 +782,9 @@ def main(argv: list[str]) -> int:
             if len(argv) > 2:
                 for _, u, command in system_units(drivers, Path(argv[2])):
                     print(f"{u['name']}\t{command}")
+        elif op == "stale-system-units":
+            for name in stale_system_units(drivers, Path(argv[2])):
+                print(name)
         elif op == "system-unit":
             unit, checkout, user, path = argv[2:6]
             for d, u, command in system_units(drivers, Path(checkout)):

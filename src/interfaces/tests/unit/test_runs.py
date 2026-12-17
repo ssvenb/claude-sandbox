@@ -307,6 +307,29 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     assert stage_.job.opened and stage_.job.closed and stage_.job.job[-1] == "job"  # the driver interface's job command (views.JOB)
 
 
+def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, orchestrate, monkeypatch):
+    """ORC-61, ORC-215: the run opened on the delegation service (where it answers) under the id the other
+    services have it by, before its hooks run, and closed once it is over."""
+    seen = []
+
+    class Delegating:
+        def __init__(self, env, run_):
+            self.record = types.SimpleNamespace(run=run_, env=env, opened=False, closed=False)
+            seen.append(self.record)
+
+        def open(self):
+            self.record.opened = True
+
+        def close(self):
+            self.record.closed = True
+    monkeypatch.setattr(runs, "RunDelegation", Delegating)
+    assert orchestrate() == 0
+    [opened] = seen
+    [data] = orchestrate.data
+    assert opened.run == data.run and opened.opened and opened.closed
+    assert opened.env["SANDBOX_STARTER_ENV"]  # what its sessions run with, read from there
+
+
 def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):
     """SVC-09: the run stopped before it opened anywhere: no id kept, so its deletion asks no service."""
     def refuse(self):

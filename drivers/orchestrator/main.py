@@ -561,9 +561,11 @@ class Delegation(Service):
         starter = run.args.get("starter") or env
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in starter.items()):
             raise Error("bad_request", "open_run: starter maps names to strings")
-        # Its sessions' parent, and its integration branches' name: the run's own id (RUN_ID), not its
-        # id on the services.
-        orchestrator = Orchestrator(self.held, run_id=env.get("RUN_ID") or run.id, group=group, role=role, env=starter,
+        # Its sessions' parent, and its integration branches' name: the run's own id (RUN_ID), of which
+        # its id on the services is made (the driver interface's service_run: RUN_ID-<digest>).
+        own = env.get("RUN_ID") or ""
+        run_id = own if own and (run.id == own or run.id.startswith(own + "-")) else run.id
+        orchestrator = Orchestrator(self.held, run_id=run_id, group=group, role=role, env=starter,
                                     max_sessions=serving["max_sessions"], allowed=serving["roles"], run_date=run_date,
                                     agent=agent)
         with self.lock:

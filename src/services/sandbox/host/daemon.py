@@ -159,6 +159,12 @@ class Sandbox(Service):
         self.sessions = held.Sessions(self.dir)
         self.sessions.restore()
 
+    def serve(self) -> None:
+        """Until stop(); then what is known of the sessions saved, before the process ends (main())."""
+        super().serve()
+        if self.sessions is not None:
+            self.sessions.save()
+
     def stop(self, *_):
         """No more requests; the sessions run on, what is known of them saved for the next daemon. What
         a stream's client already sent is read and handed on first (keys typed as it goes, #316), and

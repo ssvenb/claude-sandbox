@@ -116,7 +116,7 @@ def view_of(env: dict, project: str = "project") -> dict:
         except ValueError as e:
             part, note = None, str(e)
         sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}"))
-    return {**daemon.Daemon.compose_from(catalog, sources, None), "catalog": catalog}
+    return {**daemon.Poll.compose_from(catalog, sources, None), "catalog": catalog}
 
 
 def view_env(sb, env: dict) -> dict:

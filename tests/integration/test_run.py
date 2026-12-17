@@ -680,8 +680,9 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
 def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):
     """POLL-24: neither its socket nor its directory, nor a directory holding them, reaches a container."""
     poll = sb.home / ".local/state/claude-sandbox/poll"
-    poll.mkdir(parents=True, mode=0o700)
-    (poll / "daemon.sock").write_text("")
+    poll.mkdir(parents=True, mode=0o700, exist_ok=True)  # HOME's polling service's, where it runs (POLL-01)
+    if not (poll / "daemon.sock").exists():
+        (poll / "daemon.sock").write_text("")
     (sb.home / ".claude").mkdir()
     done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
     assert done.returncode == 0, done.stderr

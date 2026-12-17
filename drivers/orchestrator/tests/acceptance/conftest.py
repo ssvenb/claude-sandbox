@@ -316,6 +316,16 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     w.agent = types.SimpleNamespace(tool=tool, rpc=rpc, dir=opened["dir"])
     w.integration, w.main_head, w.host_token, w.run_id, w.run_date = INTEGRATION, MAIN_HEAD, HOST_TOKEN, RUN_ID, RUN_DATE
     w.said, w.until = said, until
+
+    def restart_polling():
+        """HOME's polling daemon started again, as its unit starts it, with the environment the test
+        has made by now (a GITHUB_API_URL it set, say): its actions run with the daemon's (POLL-21)."""
+        from acceptance.services import POLL, Daemon
+        if daemon is None or daemon.poll is None:
+            return
+        daemon.poll.stop()
+        daemon.poll = Daemon(home, dict(os.environ), name=POLL[1], root=daemon.root, folder=POLL[0]).start()
+    w.restart_polling = restart_polling
     w.dir = opened["dir"]
     w.env = env
     yield w

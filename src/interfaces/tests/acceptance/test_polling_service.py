@@ -10,6 +10,7 @@ requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plug
 test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
 did, it writes to a folder of the test's (`marks`)."""
 import json
+import os
 import shutil
 import socket
 import tempfile
@@ -148,6 +149,15 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             for name, value in sb._env({}).items():
                 monkeypatch.setenv(name, value)
             host_environment(sb.home, sb._env({}))
+            if as_unit() and credentials_service is not None:
+                # HOME's polling daemon started again now, as its unit starts it: with the environment
+                # the test made by now (os.environ, as a client starting it gave it before) and the
+                # environment file just written, whose settings directory it serves (INST-90, POLL-22).
+                from acceptance.services import POLL, Daemon
+                if credentials_service.poll is not None:
+                    credentials_service.poll.stop()
+                credentials_service.poll = Daemon(sb.home, dict(os.environ), name=POLL[1], root=credentials_service.root,
+                                                  folder=POLL[0]).start()
             c = views.connect() if as_unit() else views.connect(folder or Poll.folder)
             started.append(c)
             return c

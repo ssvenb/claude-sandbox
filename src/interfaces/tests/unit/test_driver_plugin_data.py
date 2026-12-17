@@ -111,3 +111,28 @@ def test_agents_forget_run_forgets_the_run_on_the_services_before_its_record_goe
     assert agents.forget_run("0a1b2c", env) == ["plugin data service: gone"]
     assert [a[:2] for a in services.asked] == [["Credentials", "forget_run"], ["PluginData", "forget_run"]]
     assert not config.pinned_file(env, "0a1b2c").exists()
+
+
+def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_service_asked_first(tmp_path, monkeypatch):
+    """SVC-08, SVC-09, SVC-49: each service's hello asked in turn, its open_run checked against it; the
+    first that does not answer or take it stops the run, naming it."""
+    from services.interface.client import Client
+    asked = []
+
+    def hello(self):
+        asked.append(self.service)
+        if self.service == "agent":
+            raise Error("failed", "the agent service does not answer: see systemctl --user status claude-sandbox-agent.service")
+        return {"ops": {"open_run": {"args": {"run": {"type": "string", "required": True}, "pid": {"type": "integer", "required": True},
+                                              "env": {"type": "object", "required": True}, "job": {"type": "array", "required": False},
+                                              "credentials": {"type": "array", "required": False},
+                                              "providers": {"type": "array", "required": False},
+                                              "plugins": {"type": "array", "required": False},
+                                              "agent": {"type": "string", "required": False}}}}}
+    monkeypatch.setattr(Client, "hello", hello)
+    with pytest.raises(Die, match="claude-sandbox-agent.service"):
+        plugin_data.ready({"HOME": str(tmp_path)}, "0a1b2c-00000000", ["job"])
+    assert asked == ["credentials", "plugin-data", "agent"]
+    monkeypatch.setattr(Client, "hello", lambda self: {"ops": {}})
+    with pytest.raises(Die, match="no op open_run"):
+        plugin_data.ready({"HOME": str(tmp_path)}, "0a1b2c-00000000", ["job"])

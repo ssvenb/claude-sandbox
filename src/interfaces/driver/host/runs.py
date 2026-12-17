@@ -44,6 +44,7 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .credentials import RunCredentials, service_run
+from . import plugin_data
 from .plugin_data import RunAgent, RunPluginData
 from .auth import apply_auth
 from . import scopes
@@ -335,6 +336,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])
+        plugin_data.ready(stage.env, run, views.JOB)  # each service it needs answers (SVC-09), the credentials service's first
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call.

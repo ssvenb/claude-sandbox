@@ -67,6 +67,21 @@ SERVICES = (("credentials service", Credentials), ("plugin data service", Plugin
             ("sandbox service", RunSandbox))
 
 
+def ready(env: dict, run: str, job: list) -> None:
+    """SVC-08, SVC-09, SVC-49: every service the run needs answers and takes the run's open_run, each
+    asked in turn (its hello alone) before any is opened: the credentials service, the plugin data
+    service, the agent service, the sandbox service (whose job loads the run's code first). Die with
+    the first that does not, naming it and its unit, before anything of the run is done."""
+    args = {"run": run, "pid": os.getpid(), "env": dict(env), "job": list(job)}
+    for service, more in ((Credentials, {"credentials": [], "providers": []}), (PluginData, {}), (AgentService, {}),
+                          (RunSandbox, {"plugins": [], "agent": "a"})):
+        client = service(None, env).client
+        try:
+            client.check(client.hello(), "open_run", {**args, **more})
+        except Error as e:
+            raise Die(e.message) from None
+
+
 def forget(env: dict, run_id: str) -> list[str]:
     """SVC-36: each service told that the run of `run_id` is deleted for good, with each id it was
     opened with there. What failed, as "<service>: why"."""

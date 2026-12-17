@@ -1,5 +1,6 @@
 """The services' systemd user units and the service key, as install.sh installs them (REQUIREMENTS.md ›
-Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07; SECURITY.md: SVC-29), over a host of stand-ins
+Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07, the polling service's POLL-01,
+the credential proxy's CPX-01 and the delegation service's ORC-58, ORC-76; SECURITY.md: SVC-29), over a host of stand-ins
 (installers.py): the unit files install.sh writes and the systemctl and loginctl calls it makes."""
 import os
 import shutil
@@ -10,7 +11,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import AGENT, SANDBOX, data_folder, manifest, manifest_file
+from acceptance.services import AGENT, CREDPROXY, POLL, SANDBOX, data_folder, manifest, manifest_file
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
@@ -95,6 +96,71 @@ def test_SVC_03_SBX_07_install_sh_registers_the_sandbox_and_agent_services_user_
     assert f"systemctl --user enable --now {name}" in enables, enables
     assert enables.index(f"systemctl --user enable --now {name}") > enables.index("systemctl --user enable --now a.service"), \
         f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+@pytest.mark.parametrize("folder", [POLL[0], CREDPROXY[0]], ids=["poll", "credproxy"])
+def test_SVC_03_POLL_01_CPX_01_install_sh_registers_the_polling_service_and_credential_proxy_user_units(host, folder):
+    """SVC-03, SVC-02 (part 4), POLL-01, CPX-01: the polling service's unit and the credential proxy's,
+    as their service.json names them, each running its command in this checkout with install.sh's
+    PATH, enabled and started after the drivers' units."""
+    found = manifest(folder)
+    assert found is not None, f"SVC-02: {manifest_file(folder)} is missing"
+    name = found["name"]
+    others = {(manifest(f) or {}).get("name") for f in ("credentials", data_folder(), SANDBOX[0], AGENT[0], POLL[0],
+                                                         CREDPROXY[0]) if f != folder}
+    assert name not in others, f"SVC-02: {name} is another service's unit too"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / name
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{folder}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {name}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {name}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+ORC = "claude-sandbox-orchestrator.service"
+
+
+def with_the_orchestrator_driver(host):
+    """A checkout whose one driver is the repository's orchestrator driver: its driver.json as it is,
+    a serve.sh."""
+    return host.checkout(orchestrator=((REPO / "drivers/orchestrator/driver.json").read_text(), {"serve.sh": ""}))
+
+
+def test_ORC_58_SVC_03_install_sh_registers_the_delegation_service_as_a_user_unit_enabled_and_started(host):
+    """ORC-58, SVC-03, ORC-76: the delegation service is the user unit claude-sandbox-orchestrator.service,
+    running the orchestrator driver's serve.sh in this checkout, enabled and started."""
+    host.session()
+    root = with_the_orchestrator_driver(host)
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / ORC
+    assert unit.is_file(), f"ORC-58: no {unit}"
+    [start] = [it for it in unit.read_text().splitlines() if it.startswith("ExecStart=")]
+    assert f"{root}/drivers/orchestrator/serve.sh" in start, start
+    assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
+
+
+def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
+    """ORC-76, INST-74 (not INST-73): the delegation service's unit may not run as a system unit, so
+    where install.sh cannot register it as a user unit it says so and goes on (exit 0), naming no
+    `sudo ./install-host.sh`."""
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # no user session
+    root = with_the_orchestrator_driver(host)
+    done = host.install(root=root)
+    said = done.stdout + done.stderr
+    assert "install-host.sh" not in said, f"ORC-76: the delegation service's unit is offered as a system unit:\n{said}"
+    assert done.returncode == 0, f"ORC-76: install.sh stopped over the delegation service's unit:\n{said}"
+    assert ORC in said and "not registered" in said, said
 
 
 # --- SVC-04 ----------------------------------------------------------------------------------------

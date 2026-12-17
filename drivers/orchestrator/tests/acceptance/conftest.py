@@ -34,7 +34,11 @@ service calls after an action, POLL-18) is answered 404 too.
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -43,6 +47,9 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, host_environment, load
+
+from acceptance.services import SANDBOX, STATE, Wire, prepare, service_daemon
+from acceptance.services import until as waiting
 
 from interfaces.driver.host import delegation, sessions
 
@@ -328,6 +335,96 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     except Exception:
         pass
     gh.close()
+
+
+# --- the delegation service as its user unit starts it (part 4: ORC-58, ORC-59, ORC-76) -------------------
+
+DRIVER = REPO / "drivers/orchestrator"
+UNIT = "claude-sandbox-orchestrator.service"
+DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
+
+
+def unit_command() -> list[str]:
+    """The unit's command, as driver.json declares it (ORC-76): a path in the driver's folder."""
+    [unit] = [u for u in json.loads((DRIVER / "driver.json").read_text())["units"] if u["name"] == UNIT]
+    return [str(DRIVER / unit["command"])]
+
+
+class Delegation:
+    """The delegation service started as its unit starts it, in HOME `home` with `env`; its output in
+    a file (no descriptor kept), its process group ended by stop()."""
+
+    def __init__(self, home: Path, env: dict):
+        self.home, self.env, self.proc = home, env, None
+        self.out = home / f"delegation-{id(self)}.out"
+
+    @property
+    def socket(self) -> Path:
+        return self.home / DIRECTORY / "daemon.sock"
+
+    def start(self, **extra) -> "Delegation":
+        with open(self.out, "w") as out:
+            self.proc = subprocess.Popen(unit_command(), cwd="/", env={**self.env, **extra}, stdin=subprocess.DEVNULL,
+                                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        return self
+
+    def said(self) -> str:
+        return self.out.read_text(errors="replace") if self.out.exists() else ""
+
+    def answers(self) -> bool:
+        try:
+            with Wire(self.socket, timeout=5) as w:
+                return "ok" in (w.call("hello") or {})
+        except (OSError, ValueError):
+            return False
+
+    def ended(self, within: float = 30):
+        """Its exit status once it ended within `within` s, else None."""
+        waiting(lambda: self.proc.poll() is not None, within, 0.2)
+        return self.proc.poll()
+
+    def running(self, within: float = 20) -> bool:
+        """Whether it answers at HOME's socket within `within` s (False at once once it ended, or once
+        it says it serves elsewhere: the code before part 4, in /tmp)."""
+        waiting(lambda: self.proc.poll() is not None or self.answers() or "serving" in self.said(), within, 0.2)
+        return self.answers()
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                self.proc.wait(10)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.proc.wait(10)
+
+
+@pytest.fixture
+def delegation_home():
+    """A HOME with a short path, as install.sh leaves it for the services (the environment file, the
+    service key), its session daemon (the sandbox service's) answering; everything started in it
+    stopped at the end."""
+    path = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
+    env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}
+    env.update(HOME=str(path), CLAUDE_SANDBOX_BROKER="")
+    prepare(path, env)
+    sandbox = service_daemon(path, SANDBOX, env)
+    started = []
+
+    def delegation(**extra):
+        d = Delegation(path, env).start(**extra)
+        started.append(d)
+        return d
+    yield type("Home", (), {"path": path, "env": env, "delegation": staticmethod(delegation)})
+    for d in started:
+        d.stop()
+    if sandbox is not None:
+        sandbox.stop()
+    shutil.rmtree(path, ignore_errors=True)
+
 
 
 def said(answer) -> str:

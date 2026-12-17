@@ -59,6 +59,33 @@ KINDS = {
     "os-chmod": "os.chmod(target, 0o600)",
     "path-chmod": "target.chmod(0o600)",
 }
+# A file-writing command host code starts (SVC-51: "the programs they start"), as one line of a plugin's
+# plugin.py: through subprocess (an argv, a bare name or an absolute path), os.system, os.exec* or a shell.
+# No argv here begins with a shell's name: that is INST-99's to refuse, and would fail the check without
+# naming the write.
+COMMANDS = {
+    "run-mkdir": 'subprocess.run(["mkdir", "-p", str(target)], check=False)',
+    "check-call-rm": 'subprocess.check_call(["rm", "-rf", str(target)])',
+    "popen-ln": 'subprocess.Popen(["ln", "-s", "/etc/hostname", str(target)]).wait()',
+    "call-chmod": 'subprocess.call(["chmod", "600", str(target)])',
+    "run-chown": 'subprocess.run(["chown", str(os.getuid()), str(target)], check=False)',
+    "check-output-mv": 'subprocess.check_output(["mv", str(target), str(target) + ".old"])',
+    "run-cp": 'subprocess.run(["cp", "/etc/hostname", str(target)], check=False)',
+    "run-touch": 'subprocess.run(["touch", str(target)], check=False)',
+    "run-tee": 'subprocess.run(["tee", str(target)], input=b"x", capture_output=True, check=False)',
+    "run-install": 'subprocess.run(["install", "-m", "600", "/etc/hostname", str(target)], check=False)',
+    "run-rmdir": 'subprocess.run(["rmdir", str(target)], check=False)',
+    "run-absolute-rm": 'subprocess.run(["/bin/rm", "-f", str(target)], check=False)',
+    "run-usr-bin-mkdir": 'subprocess.run(("/usr/bin/mkdir", str(target)), check=False)',
+    "os-system-mkdir": 'os.system(f"mkdir -p {target}")',
+    "os-system-chmod": 'os.system("chmod 600 " + str(target))',
+    "os-popen-touch": 'os.popen(f"touch {target}").close()',
+    "shell-true-cp": 'subprocess.run(f"cp /etc/hostname {target}", shell=True, check=False)',
+    "shell-true-tee": 'subprocess.run("echo x | tee " + str(target), shell=True, check=False)',
+    "execvp-rm": 'os.execvp("rm", ["rm", "-f", str(target)])',
+    "execv-chmod": 'os.execv("/bin/chmod", ["chmod", "600", str(target)])',
+    "execlp-touch": 'os.execlp("touch", "touch", str(target))',
+}
 # What stands in for a write in BENIGN: a read of the same place.
 READ = "target.exists()"
 
@@ -88,6 +115,8 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
     placed = {}
     for kind, line in KINDS.items():
         placed[f"plugin:{kind}"] = arch.plugin(root, f"svc51-{kind}", w(line))
+    for kind, line in COMMANDS.items():
+        placed[f"command:{kind}"] = arch.plugin(root, f"svc51-command-{kind}", w(line))
     # an agent's agent.py, an agent's and a plugin's host/ module, a program a plugin starts
     placed["agent:agent.py"] = arch.agent(root, "svc51-agent", w('target.write_text("login")'))
     placed["agent:host-module"] = arch.module(root, "agents/svc51-agent/host/login.py",
@@ -149,6 +178,15 @@ def test_SVC_51_a_plugin_writing_a_file_on_the_host_fails_the_check_naming_file_
     plugin data service); each kind of write SVC-51 lists fails the check, naming the file and the line."""
     _passes(benign)
     _named(writing, f"plugin:{kind}")
+
+
+@pytest.mark.parametrize("kind", COMMANDS)
+def test_SVC_51_a_file_writing_command_host_code_starts_fails_the_check_naming_file_and_line(kind, benign, writing):
+    """SVC-51: the programs host code starts are host code too; a plugin's plugin.py that starts a
+    file-writing command (mkdir, rm, ln, chmod, chown, mv, cp, touch, tee, install, rmdir), through
+    subprocess, os.system, os.popen, a shell or os.exec*, fails the check, naming the file and the line."""
+    _passes(benign)
+    _named(writing, f"command:{kind}")
 
 
 @pytest.mark.parametrize("key", ["agent:agent.py", "agent:host-module"])

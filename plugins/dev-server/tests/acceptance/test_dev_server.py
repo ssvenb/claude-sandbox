@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
+"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server and DATA-09 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
 DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from common.host import Die
@@ -33,8 +34,20 @@ def passed(stage) -> dict:
 
 
 def items(sb):
-    path = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    return json.loads(path.read_text()) if path.exists() else []
+    """The runs' demos as the web UI gets them: dev-server's source `demos`, as the polling service runs
+    it (a job of the project's configuration without a role), its `live` items (DEV-60, DATA-09)."""
+    from support.harness import host_config
+    from support.plugins import job, view_env
+    env = sb._env({})
+    projects = host_config.projects_dir(env)
+    projects.mkdir(parents=True, exist_ok=True)
+    config = json.loads(Path(env["PROJECT_CONFIG_FILE"]).read_text()) if env.get("PROJECT_CONFIG_FILE") else {}
+    config.setdefault("plugins", {}).setdefault("dev-server", {})["enabled"] = True  # its source runs where it is on
+    (projects / "project.json").unlink(missing_ok=True)
+    (projects / "project.json").write_text(json.dumps(config))
+    said = job(view_env(sb, {}), "source", "project", "dev-server", "demos", "30")
+    assert "ok" in said, f"dev-server's source failed: {said}"
+    return (said["ok"] or {}).get("live", [])
 
 
 @pytest.fixture
@@ -259,6 +272,30 @@ def test_DEV_92_a_starting_demo_removes_the_demos_whose_runs_container_is_not_ru
     removed = [c[-1] for c in docker.calls("rm")]
     stage.finish()
     assert sorted(removed) == ["sandbox-demo-0a1b2c", "sandbox-demo-222222"]
+
+
+# --- DATA-09: the demo's item in the plugin data service ---------------------------------------------
+
+def test_DATA_09_the_demos_item_is_the_runs_entry_items_in_the_plugin_data_service_not_an_items_json(sb, run, docker):
+    """DATA-09: the run's demo item (DEV-60) is kept as the run's entry `items` of dev-server in the
+    plugin data service (scope run; JSON text, the list of the run's items, each with its run_id), as
+    dev-server's polling job finds it (DATA-05), and its source `demos` reads it back from there; no
+    items.json of dev-server's own. Once the run's container is gone (DEV-61), the item is gone from
+    the entry and from the source."""
+    from acceptance.services import run_entries
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    [item] = items(sb)
+    own = sorted(str(p) for p in sb.home.rglob("items.json*"))
+    assert own == [], f"DATA-09: dev-server writes an items file of its own: {own}"
+    kept = {run: json.loads(text) for (run, key), text in run_entries(sb.home, "dev-server").items() if key == "items"}
+    assert [run for run in kept if run.startswith("abc123-")], f"DATA-09: no entry `items` of the run: {kept}"
+    assert [i for listed in kept.values() for i in listed] == [item], f"DATA-09: the entry is not what the source shows: {kept}"
+    stage.finish()
+    assert items(sb) == []
+    left = {run: json.loads(text) for (run, key), text in run_entries(sb.home, "dev-server").items() if key == "items"}
+    assert not [i for listed in left.values() for i in listed], f"DEV-61, DATA-09: the item is still kept: {left}"
+    assert not list(sb.home.rglob("items.json*")), "DATA-09: dev-server wrote an items file of its own"
 
 
 # --- DEV-55, DEV-57, DEV-99: the demo container's entrypoint ---------------------------------------

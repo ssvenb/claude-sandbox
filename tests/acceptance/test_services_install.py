@@ -10,11 +10,12 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import manifest
+from acceptance.services import data_folder, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 UNIT = (manifest() or {}).get("name", "claude-sandbox-credentials.service")
+DATA_UNIT = (manifest(data_folder()) or {}).get("name", "claude-sandbox-plugin-data.service")
 
 
 def no_systemd(host):
@@ -43,6 +44,28 @@ def test_SVC_03_install_sh_registers_the_credentials_services_user_unit_enabled_
     enables = calls(done, "systemctl --user enable")
     assert f"systemctl --user enable --now {UNIT}" in enables, enables
     assert enables.index(f"systemctl --user enable --now {UNIT}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+def test_SVC_03_install_sh_registers_the_plugin_data_services_user_unit_enabled_and_started(host):
+    """SVC-03, SVC-02 (part 2): the plugin data service's unit, as its service.json names it, running its
+    command in this checkout with install.sh's PATH, enabled and started after the drivers' units."""
+    assert manifest(data_folder()) is not None, f"SVC-02: src/services/{data_folder()}/service.json is missing"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / DATA_UNIT
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{data_folder()}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {DATA_UNIT}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {DATA_UNIT}") > enables.index("systemctl --user enable --now a.service"), \
         f"SVC-03: the service's unit before the drivers': {enables}"
 
 
@@ -109,6 +132,30 @@ def test_SVC_06_a_running_daemon_whose_files_changed_since_it_started_is_restart
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"systemctl --user restart {UNIT}" in done.log, done.log
+
+
+def test_SVC_06_the_plugin_data_daemon_whose_files_changed_is_restarted_and_the_credentials_one_not(host):
+    """SVC-06 (part 2): an update changes the plugin data service's files alone: its unit restarted,
+    the credentials service's left running."""
+    assert manifest(data_folder()) is not None, f"SVC-02: src/services/{data_folder()}/service.json is missing"
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    changed = list((root / "src/services" / data_folder()).rglob("*.py"))
+    assert changed, f"no code in src/services/{data_folder()}"
+    for f in changed:
+        f.write_text(f.read_text() + "\n# changed\n")
+    data_dir = root / "src/services" / data_folder()
+    for f in (root / "src/services").rglob("*"):  # the other services' and the interface's: from before it started
+        if f.is_file() and data_dir not in f.parents:
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"systemctl --user restart {DATA_UNIT}" in done.log, done.log
+    assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
 
 
 def test_SVC_06_a_running_daemon_whose_files_are_unchanged_is_not_restarted(host):

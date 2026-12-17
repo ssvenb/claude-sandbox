@@ -8,24 +8,19 @@
                 through an HTTPS proxy of the test's (`.env`: HTTPS_PROXY and the CA to trust), which
                 records each request (`.seen`): Anthropic's API, claude.ai's OAuth endpoint, an MCP
                 server's authorization server
-    proxy       the credential proxy (src/services/credproxy/host/proxy.py) started on the routes a run
-                declared, each sent to an upstream of the test's that records what reaches it
+    proxy       the credential proxy's daemon (src/services/credproxy, as its unit runs it) serving the
+                routes a run declared for a run of their own, as the claude agent of that run, each sent
+                to an upstream of the test's that records what reaches it
 """
 import datetime
-import http.client
 import json
 import os
-import socket
 import ssl
-import subprocess
-import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
 
 from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
 
@@ -189,62 +184,59 @@ class Upstream(ThreadingHTTPServer):
 
 
 class Proxy:
-    """The credential proxy, started on `routes` (each sent to `upstream`), with `env`."""
+    """The credential proxy's daemon (src/services/credproxy, its unit's, answering in the run's HOME:
+    acceptance/services.py's autouse fixture), serving `routes` (each sent to `upstream`) for a run
+    opened on it and on the agent service (whose agent's provider has it write the user's login,
+    AGS-08), as the claude agent of that run serves them (`serve`, CPX-01), with the run's `env`."""
 
-    def __init__(self, directory: Path, routes: list, upstream: Upstream, env: dict):
-        auth = env.get("SANDBOX_SETTINGS_DIR")
-        self.dir = directory
+    def __init__(self, home: Path, run: str, routes: list, upstream: Upstream, env: dict):
+        from acceptance.credproxy import has_service, missing, open_run, served
+        from acceptance.services import AGENT
+        assert has_service(), missing()
+        self.home, self.run = home, run
         for r in routes:
             r["upstream"] = upstream.url
-        (directory / "routes.json").write_text(json.dumps(routes))
-        self.err = open(directory / "proxy.err", "w+")
-        self.proc = subprocess.Popen([sys.executable, str(REPO / "src/services/credproxy/host/proxy.py"),
-                                      *(["--auth-file", f"{auth}/auth.json"] if auth else []), str(directory / "routes.json"), str(directory)],
-                                     env=env, stderr=self.err, stdout=subprocess.DEVNULL)
-        deadline = time.time() + 15
-        while not all((directory / f"sandbox/{r['name']}.sock").exists() for r in routes):
-            if self.proc.poll() is not None:
-                raise AssertionError(f"the credential proxy exited: {self.said}")
-            assert time.time() < deadline, f"the credential proxy's sockets never appeared: {self.said}"
-            time.sleep(0.05)
+        open_run(home, run, env, service=AGENT[1])
+        open_run(home, run, env)
+        self.sockets = served(home, f"agent:claude@{run}", "claude", routes, env)
 
     @property
     def said(self) -> str:
-        self.err.flush()
-        self.err.seek(0)
-        return self.err.read()
+        return ""
 
-    def request(self, route: str, method: str, path: str, body: bytes = b"{}", headers=None, timeout=30):
+    def request(self, route: str, method: str, path: str, body: bytes = b"{}", headers=None, timeout=60):
         """A request of the container's on the route: (status, body)."""
-        conn = http.client.HTTPConnection("localhost", timeout=timeout)
-        conn.sock = socket.socket(socket.AF_UNIX)
-        conn.sock.settimeout(timeout)
-        conn.sock.connect(str(self.dir / f"sandbox/{route}.sock"))
-        conn.request(method, path, body=body, headers={"Content-Type": "application/json", **(headers or {})})
-        resp = conn.getresponse()
-        return resp.status, resp.read()
+        from acceptance.credproxy import request
+        got = request(self.sockets[route], method, path, body,
+                      {"Content-Type": "application/json", **(headers or {})}, timeout)
+        return got.status, got.body
 
     def stop(self):
-        self.proc.kill()
-        self.proc.wait()
-        self.err.close()
+        from acceptance.credproxy import close_run
+        from acceptance.services import AGENT
+        for service in (None, AGENT[1]):
+            try:
+                close_run(self.home, self.run, *(() if service is None else (service,)))
+            except (OSError, AssertionError):
+                pass
 
 
 @pytest.fixture
-def proxy(short_tmp):
-    """start(routes, env) → Proxy; its upstream is .upstream."""
+def proxy(sb):
+    """start(routes, env) → Proxy, the routes served for a run of their own; its upstream is .upstream."""
     started = []
     upstream = Upstream()
 
     def start(routes, env):
-        d = short_tmp / f"p{len(started)}"
-        d.mkdir()
-        started.append(Proxy(d, json.loads(json.dumps(routes)), upstream, {"PATH": os.environ["PATH"], **env}))
+        run = f"0a1b2c-{len(started):08x}"
+        started.append(Proxy(sb.home, run, json.loads(json.dumps(routes)),
+                             upstream, {"PATH": os.environ["PATH"], **env}))
         return started[-1]
     start.upstream = upstream
     yield start
     for p in started:
         p.stop()
     upstream.shutdown()
+    upstream.server_close()
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

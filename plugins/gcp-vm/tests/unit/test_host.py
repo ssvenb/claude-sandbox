@@ -269,3 +269,24 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted)
     s = hosted("gcp-vm", **env)
     assert f"--region {fake.REGION}" in broker_argv(vm_sb) and f"--vm-service-account {reader}" in broker_argv(vm_sb)
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+
+
+def test_the_source_shows_no_chip_of_a_run_whose_broker_no_longer_runs():
+    """VM-72: a run's entry items shown while the process its entry broker.json names runs (or where
+    there is none); not once that process is gone (its run's process killed, the broker's removal of the
+    chip refused) or the entry is not one."""
+    from types import SimpleNamespace
+    plugin = load("plugins/gcp-vm/plugin.py")
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    chip = lambda run: json.dumps([{"run_id": run}])  # noqa: E731
+    entries = {
+        "a-1": {"items": chip("a"), "broker.json": json.dumps({"pid": os.getpid(), "start": plugin.started(os.getpid())})},
+        "b-1": {"items": chip("b"), "broker.json": json.dumps({"pid": dead.pid, "start": "1"})},
+        "c-1": {"items": chip("c")},
+        "d-1": {"items": chip("d"), "broker.json": json.dumps({"pid": os.getpid(), "start": "0"})},  # its pid taken again
+        "e-1": {"items": chip("e"), "broker.json": "[]"},
+    }
+    data = SimpleNamespace(list=lambda scope: {r: sorted(e) for r, e in entries.items()},
+                           get=lambda scope, key, run=None: entries[run].get(key))
+    assert plugin.vms(SimpleNamespace(data=data)) == {"live": [{"run_id": "a"}, {"run_id": "c"}]}

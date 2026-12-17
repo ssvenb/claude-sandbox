@@ -219,11 +219,13 @@ def without_the_units_command(tmp_path):
 
 @pytest.mark.parametrize("make", [no_checkout, without_the_units_command], ids=["no checkout", "without a unit's command"])
 def test_inst_78_a_checkout_that_is_none_stops_install_host_before_changing_anything(host, tmp_path, make):
-    """INST-78."""
+    """INST-78: install-host.sh's copy declares b's unit a system unit (the repository's drivers
+    declare none since ORC-76)."""
     host.root()
     host.cache("2GB")
+    copy = drivers(host, name="root-copy")
     before = file_hosts(host)
-    done = host.install_host("--checkout", make(tmp_path))
+    done = host.install_host("--checkout", make(tmp_path), root=copy)
     assert done.returncode != 0 and done.stderr.strip()
     assert [c for c in done.log if not c.startswith(("id ", "getent"))] == [] and file_hosts(host) == before
 
@@ -233,12 +235,13 @@ def test_inst_78_without_python3_the_packages_come_first_then_the_checkout_is_ch
     anything else changes."""
     host.root()
     host.cache("2GB")
+    copy = drivers(host, name="root-copy")
     real = os.readlink(host.system / "python3")
     host.without("python3")
     host.stub("apt-get", f'[ "$1" = install ] && ln -sf "{real}" "{host.stubs}/python3"\nexit 0\n')
     before = file_hosts(host)
-    done = host.install_host("--checkout", without_the_units_command(tmp_path))
-    assert done.returncode != 0 and "drivers/orchestrator/serve.sh" in done.stderr
+    done = host.install_host("--checkout", without_the_units_command(tmp_path), root=copy)
+    assert done.returncode != 0 and "drivers/b/b.sh" in done.stderr
     assert [c for c in done.log if not c.startswith(("id ", "getent"))] == ["apt-get update -q", "apt-get install -y python3"]
     assert file_hosts(host) == before
 
@@ -246,24 +249,27 @@ def test_inst_78_without_python3_the_packages_come_first_then_the_checkout_is_ch
 # --- INST-79, INST-80 ------------------------------------------------------------------------------
 
 def test_inst_79_a_user_unit_beside_a_system_unit_is_said_naming_install_sh(host):
-    """INST-79: and left be (install-host.sh touches no home directory)."""
+    """INST-79: and left be (install-host.sh touches no home directory). b's unit, which its driver
+    declares may run as a system unit (the repository's drivers declare none since ORC-76)."""
     host.root()
+    copy = drivers(host, name="root-copy")
     (user_units := host.svc_home / ".config/systemd/user").mkdir(parents=True)
-    (user_units / ORC).write_text(kept := "[Service]\nExecStart=/x\n")
-    done = host.install_host("--checkout", REPO)
+    (user_units / "b.service").write_text(kept := "[Service]\nExecStart=/x\n")
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert ORC in done.stderr and "./install.sh" in done.stderr and "svc" in done.stderr
-    assert (user_units / ORC).read_text() == kept
+    assert "b.service" in done.stderr and "./install.sh" in done.stderr and "svc" in done.stderr
+    assert (user_units / "b.service").read_text() == kept
 
 
 def test_inst_80_without_systemd_install_host_registers_no_unit_and_names_each_command(host):
     """INST-80."""
     host.root()
     host.systemd.rmdir()
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{REPO}/drivers/orchestrator/serve.sh" in done.stderr
-    assert not (host.units / ORC).exists() and calls(done, "systemctl enable") == []
+    assert f"{copy}/drivers/b/b.sh" in done.stderr
+    assert not (host.units / "b.service").exists() and calls(done, "systemctl enable") == []
 
 
 # --- INST-96, INST-98 ------------------------------------------------------------------------------
@@ -271,22 +277,24 @@ def test_inst_80_without_systemd_install_host_registers_no_unit_and_names_each_c
 def test_inst_96_install_host_writes_a_polkit_rule_letting_name_restart_its_system_units(host):
     """INST-96 (what the rule allows: SECURITY.md's INST-97)."""
     host.root()
-    assert host.install_host().returncode == 0 and list(host.polkit.iterdir()) == []
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")
+    assert host.install_host(root=copy).returncode == 0 and list(host.polkit.iterdir()) == []
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
     [rule] = list(host.polkit.iterdir())
     text = rule.read_text()
-    assert rule.name.endswith(".rules") and '"svc"' in text and ORC in text and "restart" in text
+    assert rule.name.endswith(".rules") and '"svc"' in text and "b.service" in text and "restart" in text
 
 
 def test_inst_98_without_polkits_rules_d_install_host_warns_naming_the_restart_command(host):
     """INST-98."""
     host.root()
     host.polkit.rmdir()
-    done = host.install_host("--checkout", REPO)
+    copy = drivers(host, name="root-copy")
+    done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
     assert not host.polkit.exists()
-    assert "svc cannot restart" in done.stderr and f"sudo systemctl restart {ORC}" in done.stderr
+    assert "svc cannot restart" in done.stderr and "sudo systemctl restart b.service" in done.stderr
 
 
 # --- the system unit of a driver install-host.sh's copy declares --------------------------------------
@@ -298,3 +306,79 @@ def test_inst_77_only_units_marked_system_become_system_units(host):
     done = host.install_host("--checkout", copy, root=copy)
     assert done.returncode == 0
     assert (host.units / "b.service").exists() and not (host.units / "a.service").exists()
+
+
+# --- ORC-76, INST-143 (part 4): the delegation service's unit, a user unit alone ------------------------
+
+def test_ORC_76_the_orchestrator_driver_declares_its_unit_a_user_unit_that_may_not_run_as_a_system_unit():
+    """ORC-76: drivers/orchestrator/driver.json declares claude-sandbox-orchestrator.service, running
+    serve.sh, without `system` (SVC-01: one daemon per user, under systemd's user manager)."""
+    import json
+    units = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"]
+    [unit] = [u for u in units if u.get("name") == ORC]
+    assert unit["command"] == "serve.sh", unit
+    assert not unit.get("system"), f"ORC-76: the delegation service's unit may still run as a system unit: {unit}"
+
+
+def test_ORC_76_install_host_registers_no_system_unit_of_the_delegation_service(host):
+    """ORC-76, INST-77: `sudo ./install-host.sh --user NAME --checkout DIR` from the repository
+    registers no claude-sandbox-orchestrator.service system unit."""
+    host.root()
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.units / ORC).exists(), "ORC-76: the delegation service registered as a system unit"
+    assert calls(done, f"systemctl enable --now {ORC}") == [], done.log
+
+
+def no_longer_system(copy, driver="b"):
+    """The copy's driver `driver` declaring its unit no longer may run as a system unit."""
+    import json
+    file = copy / "drivers" / driver / "driver.json"
+    manifest = json.loads(file.read_text())
+    for u in manifest["units"]:
+        u.pop("system", None)
+    file.write_text(json.dumps(manifest))
+
+
+def test_INST_143_a_system_unit_registered_before_whose_driver_no_longer_declares_it_is_stopped_disabled_and_removed(host):
+    """INST-143: install-host.sh registered b's system unit; b's driver no longer declares that it
+    may run as one: the next run stops it, disables it and removes its file, saying so."""
+    host.root()
+    copy = drivers(host, name="root-copy")
+    first = host.install_host("--checkout", copy, root=copy)
+    assert first.returncode == 0 and (host.units / "b.service").exists(), first.stdout + first.stderr
+    no_longer_system(copy)
+    done = host.install_host("--checkout", copy, root=copy)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.units / "b.service").exists(), "INST-143: b's system unit is still there"
+    stops = calls(done, "systemctl stop", "systemctl disable")
+    assert any("b.service" in c for c in calls(done, "systemctl stop")) or \
+        any("--now" in c and "b.service" in c for c in calls(done, "systemctl disable")), f"INST-143: not stopped: {done.log}"
+    assert any("b.service" in c for c in calls(done, "systemctl disable")), f"INST-143: not disabled: {stops}"
+    assert "b.service" in done.stdout + done.stderr, "INST-143: not said"
+
+
+def test_INST_143_the_delegation_services_system_unit_of_before_is_removed_by_the_repositorys_install_host(host, tmp_path):
+    """INST-143, ORC-76: a system unit claude-sandbox-orchestrator.service install-host.sh registered
+    when the orchestrator driver still declared it may run as one: install-host.sh of this
+    repository stops, disables and removes it, saying so."""
+    import json
+    host.root()
+    before = tmp_path / "before"  # install-host.sh's copy as it was: the orchestrator's unit `system`
+    before.mkdir()
+    for name in ("install-host.sh", "install.sh", "src", "pyproject.toml", "uv.lock"):
+        (before / name).symlink_to(REPO / name)
+    (before / "drivers/orchestrator").mkdir(parents=True)
+    manifest = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())
+    for u in manifest["units"]:
+        u["system"] = True
+    (before / "drivers/orchestrator/driver.json").write_text(json.dumps(manifest))
+    (before / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
+    (before / "drivers/orchestrator/serve.sh").chmod(0o755)
+    first = host.install_host("--checkout", before, root=before)
+    assert first.returncode == 0 and (host.units / ORC).exists(), first.stdout + first.stderr
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.units / ORC).exists(), "INST-143: the delegation service's system unit is still there"
+    assert any(ORC in c for c in calls(done, "systemctl disable")), f"INST-143: not disabled: {done.log}"
+    assert ORC in done.stdout + done.stderr, "INST-143: not said"

@@ -23,7 +23,7 @@ import time
 import pytest
 from support.harness import REPO, host_environment, load
 
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, service_daemon
 from interfaces.driver.host import delegation, sessions
 
 main = load("drivers/orchestrator/main.py")
@@ -111,6 +111,11 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     daemon = service_daemon(tmp_path / "home", SANDBOX, dict(os.environ))
     if daemon is not None:
         request.addfinalizer(daemon.stop)
+    # HOME's polling service, which a wait reads its projects' views from (ORC-97), as its unit has it
+    # answer (POLL-01: no client starts it) where the checkout declares it.
+    polling = service_daemon(tmp_path / "home", POLL, dict(os.environ))
+    if polling is not None:
+        request.addfinalizer(polling.stop)
     held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path), "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     service = main.Service(held, short_tmp)
@@ -496,29 +501,29 @@ def serving(proc):
     return said
 
 
-def test_ORC_161_a_second_service_in_the_same_directory_stops_with_status_1_leaving_the_first(served, short_tmp):
-    """ORC-161."""
-    root = short_tmp / "d"
-    first = served.start(root)
-    serving(first)
-    second = served.start(root)
-    assert second.wait(30) == 1
-    assert second.stderr.read().strip()  # an error message
-    assert first.poll() is None
-    assert "pid" in delegation.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(root)})
+def test_ORC_161_a_second_service_in_the_same_directory_stops_with_status_1_leaving_the_first(delegation_home):
+    """ORC-161: both started as the user unit starts the service, in one HOME (their directory HOME's,
+    ORC-59): the second stops with an error message and exit status 1, the first answers on."""
+    first = delegation_home.delegation()
+    assert first.running(), f"ORC-59: nothing answers at {first.socket}:\n{first.said()}"
+    second = delegation_home.delegation()
+    assert second.ended() == 1, second.said()
+    assert second.said().strip()  # an error message
+    assert first.proc.poll() is None and first.answers()
 
 
-def test_SEC_59_a_service_directory_that_is_a_link_stops_the_service_naming_sudo_rm(served, short_tmp):
-    """SEC-59: the directory a link: an error naming `sudo rm -r` of it, exit status 1, nothing
-    listening there."""
-    target = short_tmp / "elsewhere"
+def test_SEC_59_a_service_directory_that_is_a_link_stops_the_service_naming_sudo_rm(delegation_home):
+    """SEC-59: the directory (HOME's, ORC-59) a link: an error naming `sudo rm -r` of it, exit status
+    1, nothing listening there."""
+    target = delegation_home.path / "elsewhere"
     target.mkdir(mode=0o700)
-    root = short_tmp / "d"
+    root = delegation_home.path / ".local/state/claude-sandbox/delegation"
+    root.parent.mkdir(parents=True, exist_ok=True)
     root.symlink_to(target)
-    proc = served.start(root)
-    assert proc.wait(30) == 1
-    assert f"sudo rm -r {root}" in proc.stderr.read()
-    assert not (target / delegation.SERVICE).exists()
+    d = delegation_home.delegation()
+    assert d.ended() == 1, f"SEC-59: it did not stop with exit status 1:\n{d.said()}"
+    assert f"sudo rm -r {root}" in d.said()
+    assert not [p for p in target.iterdir() if p.is_socket()]
 
 
 def owner():

@@ -16,35 +16,25 @@ from interfaces.driver.host import views
 from services.poll.host import daemon
 
 
-def serving(sb, short_tmp, monkeypatch):
-    """views.connect() on a socket of this test's own, from sb.env as it is now (its environment
-    file written in sb.home); every service it started stopped at the end (a generator)."""
+def serving(sb, monkeypatch, pending):
+    """views.connect() to HOME's polling service, which its unit runs (POLL-01: no client starts one;
+    the autouse fixture starts it as the unit does, from the test's checkout), as a client of sb.env as it
+    is now; `.daemon()` that service's daemon (acceptance.services' Daemon), to stop and start again."""
     sb.env["SANDBOX_POLL_IDLE"] = "30"
     for name, value in sb._env({}).items():
         monkeypatch.setenv(name, value)
-    host_environment(sb.home, sb._env({}))
-    folder = short_tmp / "poll"
-    started = []
 
     def connect(**env):
-        c = views.connect(folder, env={**os.environ, **env} if env else None)
-        started.append(c)
-        return c
-    connect.folder = folder
-    yield connect
-    for c in started:  # the first that it serves has it leave
-        c.spawn = False
-        try:
-            c.shutdown()
-            break
-        except (views.Failed, views.Refused):
-            pass
+        return views.connect(env={**os.environ, **env} if env else None)
+    connect.folder = daemon.state_dir({"HOME": str(sb.home)})
+    connect.daemon = lambda: pending.poll
+    return connect
 
 
 @pytest.fixture
-def service(sb, polled, short_tmp, monkeypatch):
+def service(sb, polled, monkeypatch, credentials_service):
     """The service, on the project `polled` made."""
-    yield from serving(sb, short_tmp, monkeypatch)
+    return serving(sb, monkeypatch, credentials_service)
 
 
 def until(check, timeout=20.0):
@@ -57,14 +47,14 @@ def until(check, timeout=20.0):
 
 
 def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
-    """POLL-01, POLL-03, POLL-13..POLL-16, PLG-17: started by the first ask, in a directory only the
-    user reaches (POLL-23); the view of every plugin's part, tied by a later plugin's filter, pushed once in."""
+    """POLL-01, POLL-03, POLL-13..POLL-16, PLG-17: HOME's, in a directory only the user reaches
+    (POLL-23); the view of every plugin's part, tied by a later plugin's filter, pushed once in."""
     v = service()
     first = v.get("project")
     assert first["described"] is False and first["notes"] == [daemon.NOT_DESCRIBED]
     folder = service.folder
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert stat.S_IMODE((folder / daemon.SOCKET).stat().st_mode) == 0o600
+    assert stat.S_IMODE((folder / "daemon.sock").stat().st_mode) == 0o600
     held = v.hold()
     held.subscribe("project")
     view = until(lambda: next(m["view"] for m in held if "view" in m and m["view"]["lists"] and m["view"]["run_items"]))
@@ -96,7 +86,7 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
     elsewhere = sb.tmp / "elsewhere"
     elsewhere.mkdir()
     mine = sb.tmp.resolve()  # the settings directory polled names
-    with pytest.raises(views.Refused, match=re.escape(f"its settings directory is {elsewhere.resolve()}, this polling service's {mine}")):
+    with pytest.raises(views.Refused, match=re.escape(f"settings directory is {elsewhere.resolve()}, the polling service's {mine}")):
         service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
               "c = views.connect(%r); c.refresh('project'); print(json.dumps(c.get('project')['notes']))") % (str(REPO / "src"), str(service.folder))
@@ -107,16 +97,15 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
 
 
 def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_without_it(service, sb, polled):
-    """INST-90, INST-91: the settings directory the file names, over the one it was started with;
-    no file, no service, the file and ./install.sh named."""
+    """INST-90, INST-91: the settings directory the file names, over the one it was started with."""
     other = sb.tmp / "other-settings"
     (other / "projects").mkdir(parents=True)
     (other / "projects/elsewhere.json").write_text((sb.tmp / "project.json").read_text())
     host_environment(sb.home, {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(other)})
-    with pytest.raises(views.Refused, match=re.escape(f"this polling service's {other.resolve()}")):
+    service.daemon().start()  # its unit restarted (an update): the file as it is now
+    with pytest.raises(views.Refused, match=re.escape(f"the polling service's {other.resolve()}")):
         service().get("project")
     assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False
-    service().spawn = False
 
 
 @pytest.mark.parametrize("spoil, message", [
@@ -124,9 +113,12 @@ def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_wi
     (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
 ])
 def test_without_a_safe_environment_file_the_service_does_not_start(service, sb, spoil, message):
+    """INST-91, INST-94: its unit (re)started without a safe file: it says why and exits 1."""
     spoil(sb.home / ".config/claude-sandbox/environment")
-    with pytest.raises(views.Failed, match="polling service: .*" + message):
-        service().get("project")
+    d = service.daemon()
+    d.start(wait=False)
+    assert d.proc.wait(30) == 1
+    assert re.search("poll service: .*" + message, d.said()), d.said()
 
 
 # --- the view's token interface (PLG-34, TOK-54) -----------------------------------------------
@@ -144,7 +136,7 @@ def register(api):
 
 
 @pytest.fixture
-def reader(sb, github, short_tmp, monkeypatch):
+def reader(sb, github, monkeypatch, credentials_service):
     """`reader(token_auth)`: project "project" of the settings directory sb.tmp, its group's token-auth settings
     `token_auth`, and a plugin.py, reader, whose source says the github-app token its view gets and
     whose action needs it; token-auth's github-app the real one, its App's minter saying "tok"
@@ -157,16 +149,11 @@ def reader(sb, github, short_tmp, monkeypatch):
     (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
-    services = []
-
     def start(token_auth):
         sb.config({"plugins": {"reader": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/r"},
                                **({"token-auth": token_auth} if token_auth else {})}})
-        services.append(serving(sb, short_tmp, monkeypatch))
-        return next(services[-1])()
+        return serving(sb, monkeypatch, credentials_service)()
     yield start
-    for s in services:
-        next(s, None)
 
 
 def test_a_source_and_an_action_get_the_groups_poll_token_without_a_role(reader):

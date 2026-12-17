@@ -310,7 +310,7 @@ def register(api):
 
 
 @pytest.fixture
-def polled(sb):
+def polled(sb, request):
     """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
     (a source "pulls", an action "close", a command), tier (ties by branch, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
@@ -327,7 +327,11 @@ def polled(sb):
     (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
-    sb.own_checkout(plugins_dir=root)
+    made = sb.own_checkout(plugins_dir=root)
+    # HOME's services (the polling service's jobs among them) run from the test's checkout (SEC-28).
+    pending = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
+    if pending is not None:
+        pending.root = made.root
 
     def write(name, file, text):
         (root / name / file).write_text(text)

@@ -910,19 +910,18 @@ def test_the_sessions_are_kept_under_the_processes_home_by_default(tmp_path, mon
 
 @pytest.fixture
 def spawned(tmp_path, monkeypatch):
-    """What subprocess.Popen was asked to start by the real hold(), and the exit codes systemd-run
-    (on the PATH) answers each manager with."""
-    started, units = [], {"--user": 0, "": 0}
+    """What subprocess.Popen was asked to start by the real hold(), and the scope words the user's
+    systemd answers with (the service interface's job runner asks it: jobs.scopes; None: no systemd)."""
+    from services.interface.server import jobs
+    started, scope = [], {"words": None}
     monkeypatch.undo()  # the real hold()
-    monkeypatch.setattr(sessions, "scoped", [])
-    monkeypatch.setattr(sessions.shutil, "which", lambda _: "/usr/bin/systemd-run")
-    monkeypatch.setattr(sessions.subprocess, "run", lambda cmd, **_: NS(returncode=units["--user" if "--user" in cmd else ""]))
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: scope["words"])
+    monkeypatch.setattr(jobs, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
     monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
-    return started, units
+    return started, scope
 
 
-def test_a_session_is_held_by_holder_py_in_a_session_of_its_own_with_its_environment(spawned, tmp_path, monkeypatch):
-    monkeypatch.delenv("INVOCATION_ID", raising=False)
+def test_a_session_is_held_by_holder_py_in_a_session_of_its_own_with_its_environment(spawned, tmp_path):
     sessions.hold(tmp_path, ["run.sh", "--chat"], "/home", {"A": "1"})
     [(cmd, kw)] = spawned[0]
     assert cmd == [sessions.sys.executable, str(sessions.HOLDER), str(tmp_path), "--", "run.sh", "--chat"]
@@ -931,26 +930,14 @@ def test_a_session_is_held_by_holder_py_in_a_session_of_its_own_with_its_environ
     assert (tmp_path / "log").exists()
 
 
-def test_a_session_under_systemd_goes_into_a_scope_of_the_users_manager(spawned, tmp_path, monkeypatch):
-    monkeypatch.setenv("INVOCATION_ID", "x")
-    sessions.hold(tmp_path, ["true"], tmp_path)
-    sessions.hold(tmp_path, ["true"], tmp_path)  # asked once
-    assert [cmd[:6] for cmd, _ in spawned[0]] == [["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]] * 2
-
-
-def test_a_session_under_a_system_unit_goes_into_a_system_scope(spawned, tmp_path, monkeypatch):
-    """A system unit has no user manager to ask: its sessions must not stay in its cgroup, a restart stops that."""
-    monkeypatch.setenv("INVOCATION_ID", "x")
-    spawned[1]["--user"] = 1
-    sessions.hold(tmp_path, ["true"], tmp_path)
-    assert spawned[0][0][0][:2] == ["systemd-run", "--scope"]
-
-
-def test_a_session_under_systemd_without_a_scope_says_a_restart_stops_it(spawned, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("INVOCATION_ID", "x")
-    spawned[1].update({"--user": 1, "": 1})
-    sessions.hold(tmp_path, ["true"], tmp_path)
-    assert spawned[0][0][0][0] == sessions.sys.executable and "KillMode=process" in capsys.readouterr().err
+def test_a_session_goes_into_a_scope_of_the_users_systemd_where_it_answers(spawned, tmp_path):
+    """SVC-38: the holder in a systemd scope of its own, outside the sandbox service's unit, whatever
+    the daemon runs under (a unit or not), with what systemd-run needs to reach the user's systemd."""
+    spawned[1]["words"] = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+    sessions.hold(tmp_path, ["true"], tmp_path, {"A": "1"})
+    [(cmd, kw)] = spawned[0]
+    assert cmd[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", sessions.sys.executable]
+    assert kw["env"] == {"XDG_RUNTIME_DIR": "/run/user/7", "A": "1"}
 
 
 def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed(monkeypatch):

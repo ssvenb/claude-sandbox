@@ -31,12 +31,12 @@ from . import config
 class RunPluginData:
     """The run (its stage's environment `stage.env`) on the plugin data service, as the driver: `run`
     its id on the services (credentials.service_run), which its plugins' identities name."""
-    SERVICE = PluginData
+    SERVICE = "PluginData"  # its client's class, by its name in this module
 
     def __init__(self, stage, run: str):
         self.env, self.run = dict(stage.env), run
         self.opened: dict | None = None
-        self.service = self.SERVICE(None, self.env)
+        self.service = globals()[self.SERVICE](None, self.env)
 
     def open(self) -> dict:
         """open_run, once (SVC-34); a service that does not answer stops the run (SVC-09)."""
@@ -60,7 +60,7 @@ class RunPluginData:
 
 class RunAgent(RunPluginData):
     """The run on the agent service, as the driver (AGS-01): its home copy kept past it (AGS-06)."""
-    SERVICE = AgentService
+    SERVICE = "AgentService"
 
 
 SERVICES = (("credentials service", Credentials), ("plugin data service", PluginData), ("agent service", AgentService),

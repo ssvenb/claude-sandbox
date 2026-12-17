@@ -17,7 +17,6 @@ import pytest
 
 from interfaces.driver.host import sessions, terminal
 from services.sandbox.host import daemon as session_daemon
-from services.sandbox.host import sessions as service
 
 
 @pytest.mark.parametrize("data, held_back, hands_on, holds_back, detach", [
@@ -42,22 +41,37 @@ def test_a_size_is_rows_and_columns_and_none_without_a_terminal(tmp_path):
     os.close(ours), os.close(theirs)
 
 
-@pytest.fixture
-def held(tmp_path, monkeypatch):
-    """The session daemon in this process and its client; sessions are real, under their holders."""
-    monkeypatch.setattr(session_daemon, "SETTLE", 0.01)
-    served = session_daemon.Daemon(service.Sessions(tmp_path / "state"))
+def serve(home):
+    """The sandbox service's daemon in this process, in `home`; its sessions taken back from its folder."""
+    served = session_daemon.Sandbox()
+    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
     threading.Thread(target=served.serve, daemon=True).start()
-    held = sessions.Sessions(tmp_path / "state", spawn=False)
-    held.served = served
+    return served
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """The sandbox service's daemon (the session daemon) in this process and its client, in a HOME
+    of its own (a short path); sessions are real, under their holders."""
+    import shutil
+    import tempfile
+    from pathlib import Path
+    from acceptance.services import prepare
+    monkeypatch.setattr(session_daemon, "SETTLE", 0.01)
+    home = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
+    served = serve(home)
+    held = sessions.Sessions(env={**os.environ, "HOME": str(home)})
+    held.served, held.home = served, home
     yield held
-    for s in served.sessions.live():
+    for s in held.served.sessions.live():
         s.stop()
     for _ in range(250):
-        if not served.sessions.live():
+        if not held.served.sessions.live():
             break
         time.sleep(0.02)
-    served.close()
+    held.served.stop()
+    shutil.rmtree(home, ignore_errors=True)
 
 
 class Mine:
@@ -155,11 +169,8 @@ def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(held, t
     s = start(held)
     mine = Mine().attach(held, s["id"])
     mine.until("up in")
-    held.served.close()  # it leaves; the session is its holder's
-    after = session_daemon.Daemon(service.Sessions(tmp_path / "state"))
-    after.sessions.restore()
-    threading.Thread(target=after.serve, daemon=True).start()
-    held.served = after
+    held.served.stop()  # it leaves (a restart of its unit); the session is its holder's
+    held.served = serve(held.home)
     os.write(mine.ours, b"still here\r")
     mine.until("said: still here")
     os.write(mine.ours, b"and now\r")

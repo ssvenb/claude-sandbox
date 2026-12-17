@@ -10,8 +10,9 @@ and the service interface's wire spoken as any client would (SVC-14, SVC-23): on
     a client's error    an exception with .kind (SVC-18) and .message (SVC-48)
 
 `credentials_service` (an autouse fixture each acceptance folder whose tests run runs imports into its
-conftest.py) has the credentials service's daemon, and the plugin data service's where the checkout
-has it (DATA_FOLDERS), answer in the HOME of a test that uses `sb`, as
+conftest.py) has the credentials service's daemon, and the plugin data service's, the sandbox
+service's and the agent service's where the checkout has them (DATA_FOLDERS, SANDBOX, AGENT), answer
+in the HOME of a test that uses `sb`, as
 install.sh and systemd have it answer on a user's machine (SVC-03): its environment file and service
 key written where install.sh writes them (INST-88, SVC-29), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it. A checkout without
@@ -41,6 +42,8 @@ ENVIRONMENT = ".config/claude-sandbox/environment"  # INST-88
 KEY = f"{STATE}/service.key"  # SVC-29
 DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
+SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
+AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its directory
 
 
 def data_folder(root: Path = REPO) -> str:
@@ -264,12 +267,17 @@ class Wire:
 
 class Pending:
     """The test's credentials daemon, started just before its body (`daemon`, once it runs), and the
-    plugin data service's where the checkout has one (`data`, once it runs)."""
+    plugin data service's, the sandbox service's and the agent service's where the checkout has them
+    (`data`, `sandbox`, `agent`, once they run)."""
 
     def __init__(self, sb):
-        self.sb, self.daemon, self.data = sb, None, None
+        self.sb, self.daemon, self.data, self.sandbox, self.agent = sb, None, None, None, None
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
+
+    @property
+    def daemons(self) -> list:
+        return [d for d in (self.daemon, self.data, self.sandbox, self.agent) if d is not None]
 
     def start(self, wait: bool = False) -> None:
         env = self.sb._env(self.extra)
@@ -278,15 +286,18 @@ class Pending:
         if self.data is None and manifest(folder, self.root) is not None:
             prepare(home, env)
             self.data = Daemon(home, env, name=DATA, root=self.root, folder=folder).start(wait=wait)
+        for attr, (folder, name) in (("sandbox", SANDBOX), ("agent", AGENT)):
+            if getattr(self, attr) is None and manifest(folder, self.root) is not None:
+                prepare(home, env)
+                setattr(self, attr, Daemon(home, env, name=name, root=self.root, folder=folder).start(wait=wait))
         if self.daemon is not None or manifest("credentials", self.root) is None:
             return
         prepare(home, env)
         self.daemon = Daemon(home, env, root=self.root).start(wait=wait)
 
     def stop(self) -> None:
-        for d in (self.daemon, self.data):
-            if d is not None:
-                d.stop()
+        for d in self.daemons:
+            d.stop()
 
     def restart(self, **extra) -> None:
         """The daemon stopped and started again, `extra` added to its environment (libfaketime's, say);
@@ -323,9 +334,8 @@ def pytest_runtest_call(item):
         pending.start()
         # Answering before the body runs, which may rearrange HOME (its environment file among it):
         # a daemon that does not start is the test's to find, not this hook's.
-        for d in (pending.daemon, pending.data):
-            if d is not None:
-                until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
+        for d in pending.daemons:
+            until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
     yield
 
 
@@ -377,3 +387,21 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
     env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
     prepare(home, env)
     return Daemon(home, env, name=DATA, root=root, folder=data_folder(root)).start()
+
+
+def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REPO) -> Daemon | None:
+    """The service `which` (SANDBOX or AGENT: its folder in src/services/, its directory) started in
+    `home` (prepared as install.sh leaves it), where none answers there yet and the checkout has it:
+    the Daemon to stop, or None."""
+    folder, name = which
+    if manifest(folder, root) is None:
+        return None
+    try:
+        with Wire(socket_of(home, name), timeout=5) as w:
+            if "ok" in (w.call("hello") or {}):
+                return None
+    except OSError:
+        pass
+    env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
+    prepare(home, env)
+    return Daemon(home, env, name=name, root=root, folder=folder).start()

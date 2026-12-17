@@ -2,6 +2,7 @@
 claude-token, your login refreshed on the host, a remote MCP server's headers and OAuth token."""
 import io
 import json
+import os
 import threading
 import time
 import types
@@ -28,6 +29,27 @@ def posted(monkeypatch):
                            "headers": {} if isinstance(req, str) else {k.lower(): v for k, v in req.header_items()}})
         return io.BytesIO(json.dumps(seen.answers.pop(0)).encode())
     monkeypatch.setattr(creds.urllib.request, "urlopen", urlopen)
+    return seen
+
+
+@pytest.fixture(autouse=True)
+def agent_service(monkeypatch):
+    """The agent service, stood in for: what a refresh hands it to write (core.put_login, AGS-08),
+    written into the file as the service writes it, its other keys kept; `.locks` the directory
+    descriptor handed with each write (its lock the provider's); `.down` makes it not answer."""
+    seen = types.SimpleNamespace(writes=[], locks=[], down=False)
+
+    def put_login(path, key, value, entry=None, lock=None):
+        if seen.down:
+            raise RuntimeError("the agent service does not answer")
+        seen.writes.append((path, key, entry))
+        seen.locks.append(lock)
+        data = json.loads(open(path).read())
+        data[key] = value if entry is None else {**(data.get(key) or {}), entry: value}
+        with open(f"{path}.tmp", "w") as f:  # replaced in one step, as the service replaces it
+            json.dump(data, f)
+        os.replace(f"{path}.tmp", path)
+    monkeypatch.setattr(core, "put_login", put_login, raising=False)
     return seen
 
 
@@ -81,7 +103,7 @@ def test_a_login_still_good_is_sent_as_it_is(tmp_path, posted):
     assert posted.calls == []
 
 
-def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, posted):
+def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, posted, agent_service):
     path = tmp_path / ".credentials.json"
     write_login(path, ms(60), mcpOAuth={"srv|1": {"accessToken": "m"}})
     login = creds.provider({"source": "login", "credentials": str(path)}, core)
@@ -96,9 +118,25 @@ def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, pos
     assert (saved["claudeAiOauth"]["accessToken"], saved["claudeAiOauth"]["refreshToken"]) == ("a2", "r2")
     assert saved["claudeAiOauth"]["scopes"] == ["user:inference"]
     assert saved["claudeAiOauth"]["expiresAt"] > ms(28000)
-    assert path.stat().st_mode & 0o777 == 0o600
-    # Refreshed once: the next request takes what was written.
+    # Written by the agent service (AGS-08, AGS-09), under the lock this holds on the file's directory.
+    [lock] = agent_service.locks
+    assert agent_service.writes == [(str(path), "claudeAiOauth", None)] and isinstance(lock, int)
+    # Refreshed once: the next request takes what was written; reused until 5 minutes before it lapses.
     assert login.headers() == {"Authorization": "Bearer a2"} and len(posted.calls) == 1
+    reuse = login.reuse()
+    assert reuse["files"] == [str(path)] and 28000 - 300 < reuse["seconds"] <= 28800 - 300
+
+
+def test_a_refreshed_login_the_agent_service_cannot_write_is_sent_all_the_same(tmp_path, posted, agent_service):
+    """AGS-09: the provider writes no file itself; the new token goes on the request."""
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60))
+    before = path.read_text()
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    posted.answers.append({"access_token": "a2", "expires_in": 3600})
+    agent_service.down = True
+    assert login.headers() == {"Authorization": "Bearer a2"}
+    assert path.read_text() == before
 
 
 def test_a_login_refreshed_meanwhile_by_another_is_taken_not_refreshed_again(tmp_path, posted, monkeypatch):
@@ -206,6 +244,7 @@ def test_an_mcp_token_lapsed_is_refreshed_where_its_authorization_server_says(mc
     saved = json.loads(mcp.path.read_text())["mcpOAuth"]
     assert (saved["linear|2"]["accessToken"], saved["linear|2"]["refreshToken"]) == ("m2", "mr2")
     assert saved["other|1"]["accessToken"] == "no"
+    assert mcp.server.reuse()["files"] == [str(mcp.path), str(mcp.config)]
 
 
 def test_an_mcp_token_that_cannot_be_refreshed_is_sent_as_it_is(mcp, posted):
@@ -215,6 +254,7 @@ def test_an_mcp_token_that_cannot_be_refreshed_is_sent_as_it_is(mcp, posted):
     posted.answers.append({"token_endpoint": "http://plain.example.com/token"})  # not https: not trusted
     assert mcp.server.headers()["Authorization"] == "Bearer m1"
     assert len(posted.calls) == 1
+    assert mcp.server.reuse()["seconds"] == 0  # tried again with the next request
 
 
 def test_metadata_url_follows_rfc_8414():

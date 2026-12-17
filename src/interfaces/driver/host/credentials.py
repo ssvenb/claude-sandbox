@@ -30,7 +30,6 @@ from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api
 from interfaces.plugin.host.plugins import discover, plugin_root
 from services.credentials.host.client import Credentials, Error
-from services.interface.client import own_token
 from services.credentials.host.tokens import Request
 
 TARGET = "/run/credentials"
@@ -198,35 +197,13 @@ def gives(plugin: str, kind: str) -> bool:
     return True if fn is None else bool(fn(request(plugin, directory, kind, "repo", dict(os.environ), without_role=False)))
 
 
-def put_login(path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
-    """For a provider that refreshed the user's login (AGT-12, AGT-29): `value` written as `key` (or
-    as `key`'s `entry`) of the login file `path`, its other keys kept, by the agent service (AGS-08,
-    AGS-09), as the caller this job's token names (the agent of the run). `lock`: the descriptor of
-    the file's directory whose lock the provider holds, handed over so that the service writes under
-    that same lock. Raises the service's Error where it could not."""
-    from services.agent.host.client import AgentService  # noqa: PLC0415
-
-    AgentService(own_token(), dict(os.environ)).agent_login_put(path, key, value, entry, lock)
-
-
 def credential_provider(path: str, options: str) -> dict:
     """A route's provider (an agent's or a plugin's code), for the credential proxy (CPX-03): run in
-    this job, with the run's environment and the caller's token, its `provider(options, core)`'s
-    headers: {headers, reuse?, files?}, `reuse` and `files` where its provider says how long they
-    hold (its `reuse()`: {seconds, files}) until a file it names changes."""
+    this job, with the run's environment and the caller's token (proxy.provide: its headers and how
+    long they hold)."""
     from services.credproxy.host import proxy  # noqa: PLC0415 - the provider's `core`
 
-    proxy.AUTH_FILE = proxy.auth_file_in(os.environ)
-    proxy.put_login = put_login  # what a provider writes the user's refreshed login with (AGS-08)
-    given = proxy.load_provider(path, json.loads(options))
-    headers = given.headers()
-    answer = {"headers": {str(k): str(v) for k, v in dict(headers).items()}}
-    reuse = getattr(given, "reuse", None)
-    said = reuse() if callable(reuse) else None
-    if isinstance(said, dict):
-        answer["reuse"] = said.get("seconds")
-        answer["files"] = [str(f) for f in said.get("files") or [] if f]
-    return answer
+    return proxy.provide(path, json.loads(options))
 
 
 RUN_JOBS = {"mint": (mint, 3), "provide": (provide, 3), "gives": (gives, 2), "credential-provider": (credential_provider, 2)}

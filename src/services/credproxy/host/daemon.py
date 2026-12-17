@@ -11,8 +11,8 @@ Its control is on the service interface, its data plane stays HTTP over unix soc
                                sockets each kind of container gets (mounted at /run/credential-proxy/<name>)
     stop(name)                 that route set no longer served, its sockets gone
 
-A route set lives in a directory of the run's own (runs/<run>/<name>, in this service's directory,
-SVC-39): `routes.json` (the routes as they were served) and, for each kind of container a route is
+A route set lives in a directory of the run's own (runs/<run>/<name>-<8 hex digits>, in this service's
+directory, SVC-39: a directory of each serve's own, which no earlier run of that id had): `routes.json` (the routes as they were served) and, for each kind of container a route is
 for, `sandbox/` and `siblings/` holding its routes' sockets (`<route>.sock`) and the `routes` file the
 container's forwarder reads: only those two are mounted, never the run's directory (its run.json). It
 is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one.
@@ -20,7 +20,7 @@ is served from the run's `serve` until its `stop` or the run's close (UPX-24): n
 A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
 auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
 run as a job (SVC-41) as the caller that served it, with the run's environment and the job command
-open_run handed (else this checkout's driver interface's), never in this process (CPX-03, CPX-05):
+open_run handed (else this service's proxy.py --provide), never in this process (CPX-03, CPX-05):
 the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
 seconds, but not once a file `files` names has changed (a new login: AGT-13). A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 import threading
@@ -51,9 +52,8 @@ KINDS = ("sandbox", "siblings")  # the containers a route is for, each a directo
 PROVIDER_TIMEOUT = 30  # seconds a provider's job may take (CPX-04)
 REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
 SNAPSHOT_MAX = 1 << 20  # bytes of a file the provider names that are compared, at most
-CHECKOUT = Path(__file__).resolve().parents[4]
-# The driver interface's job command, where open_run hands none (SVC-41): this checkout's.
-JOB = [sys.executable, "-I", str(CHECKOUT / "src/interfaces/driver/host/views.py"), "job"]
+# A provider's job where open_run names no job command: this service's own proxy.py, a process apart.
+PROVIDE = [sys.executable, "-I", str(Path(proxy.__file__).resolve()), "--provide"]
 
 
 def snapshot(path) -> tuple | None:
@@ -113,23 +113,6 @@ class RouteSet:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
-def _bind(directory: Path, name: str, route) -> proxy._UnixServer:
-    """`route`'s server, listening on `name` in `directory` (through its descriptor: a path in an
-    AF_UNIX address is at most 108 bytes), which the container's uid may connect to."""
-    folder = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        path = f"/proc/self/fd/{folder}/{name}"
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        server = proxy._UnixServer(path, proxy._handler_for(route))
-        os.chmod(path, 0o666)  # the container's forwarder connects as the agent, whose uid need not be yours
-    finally:
-        os.close(folder)
-    return server
-
-
 class CredentialProxy(Service):
     def __init__(self):
         super().__init__(SERVICE)
@@ -147,7 +130,7 @@ class CredentialProxy(Service):
         if restored:
             for name, kept in sorted((run.state.get("sets") or {}).items()):
                 try:
-                    self._serve(run, name, kept["routes"], kept["env"], kept["caller"])
+                    self._serve(run, name, kept["routes"], kept["env"], kept["caller"], kept.get("dir"))
                 except (Error, KeyError, TypeError) as e:
                     print(f"⚠️  credproxy: run {run.id}'s route set {name}: {getattr(e, 'message', e)}",
                           file=sys.stderr, flush=True)
@@ -180,7 +163,8 @@ class CredentialProxy(Service):
                 raise Error("conflict", f"serve: the route set '{name}' of run {run.id} is {held.owner}'s")
         said = self._serve(run, name, routes, env, call.caller.identity)
         with run.lock:
-            run.state.setdefault("sets", {})[name] = {"routes": routes, "env": env, "caller": call.caller.identity}
+            run.state.setdefault("sets", {})[name] = {"routes": routes, "env": env, "caller": call.caller.identity,
+                                                      "dir": Path(said["dir"]).name}
         self.save(run)
         return said
 
@@ -204,22 +188,22 @@ class CredentialProxy(Service):
     def _provider(self, run: Run, caller: str):
         """What runs a route's provider: a job of the run's (CPX-03), as `caller`, with the run's
         environment and the job command open_run handed; the path checked to be an agent's or a
-        plugin's code first (bad_request where it is not)."""
+        plugin's code (which the job checks: of its checkout's agents/ or plugins/; a .py file here)."""
         def make(path, options):
-            real = os.path.realpath(path) if isinstance(path, str) else ""
-            if not (real.endswith(".py") and real.startswith(proxy.PROVIDER_ROOTS) and os.path.isfile(real)):
-                raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's "
-                                 f"(a .py file under {' or '.join(proxy.PROVIDER_ROOTS)})")
+            if not (isinstance(path, str) and os.path.isabs(path) and path.endswith(".py")):
+                raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's (a .py file)")
 
             def ask(path, options):
-                command = run.args.get("job") or JOB
-                return jobs.run([*command, "credential-provider", path, json.dumps(options)], run.args.get("env") or {},
+                job = run.args.get("job")
+                command = [*job, "credential-provider"] if job else PROVIDE
+                return jobs.run([*command, path, json.dumps(options)], run.args.get("env") or {},
                                 wire.sign(caller, self.key), PROVIDER_TIMEOUT)
             return Provided(path, options, ask)
         return make
 
-    def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str) -> dict:
-        """The route set `name` of `run` served anew (one it had stopped first): its directories."""
+    def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, folder: str | None = None) -> dict:
+        """The route set `name` of `run` served anew (one it had stopped first), in its directory
+        `folder` of the run's (one made anew where None): its directories."""
         settings = env.get("SANDBOX_SETTINGS_DIR")
         auth_file = os.path.join(settings, "auth.json") if settings else None
         try:
@@ -233,7 +217,9 @@ class CredentialProxy(Service):
             old = self.sets.pop((run.id, name), None)
         if old is not None:
             old.close()
-        directory = run.dir / name
+        if folder is None or not re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{8}}", folder):
+            folder = f"{name}-{secrets.token_hex(4)}"
+        directory = run.dir / folder
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(mode=0o700, parents=True)
         servers = []
@@ -254,7 +240,7 @@ class CredentialProxy(Service):
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(listing)
                 for route in mine:
-                    servers.append(_bind(folder, f"{route.name}.sock", route))
+                    servers.append(proxy.bind(str(folder), f"{route.name}.sock", proxy._handler_for(route)))
                 made[kind] = str(folder)
         except BaseException:
             for s in servers:

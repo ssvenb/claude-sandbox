@@ -8,6 +8,9 @@ agent can *use* an upstream API without ever holding the key that authenticates 
 
 Usage: proxy.py [--auth-file FILE] <routes.json> <socket-dir>
        proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
+       proxy.py --provide PROVIDER OPTIONS     a provider's job of the credential proxy's daemon (daemon.py),
+                                               where the run's open_run named no job command: its
+                                               headers, one JSON line (provide())
 
 One proxy serves every sandbox of a project at once: run.sh starts it for the first and stops it
 after the last, and it outlives the terminal of the run that started it.
@@ -69,7 +72,7 @@ from http.server import BaseHTTPRequestHandler
 DEFAULT_MAX_BODY = 8 * 1024 * 1024
 TIMEOUT = 120
 STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer than a plain one takes
-NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # its socket's name, bound through its directory's descriptor
 # Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
 # in this process; a route's file names one, and only the stages, never a project's file, write it.
 SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))))
@@ -146,6 +149,58 @@ def credential_file(name: str, auth_file: str | None = None) -> str:
     return os.path.join(os.path.dirname(auth_file or AUTH_FILE or ""), "auth-files", name, "credential")
 
 
+def put_login(path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
+    """For a provider that refreshed the user's login (AGT-12, AGT-29), in a provider's job: `value`
+    written as `key` (or as `key`'s `entry`) of the login file `path`, its other keys kept, by the
+    agent service (AGS-08, AGS-09), as the caller this job's token names (the agent of the run).
+    `lock`: the descriptor of the file's directory whose lock the provider holds, handed over so that
+    the service writes under that same lock. Raises the service's Error where it could not."""
+    src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from services.interface.client import Client, own_token  # noqa: PLC0415 - a provider's job alone gets here
+
+    args = {"path": str(path), "key": key, "value": value, "entry": entry}
+    _, fds = Client("agent", own_token()).exchange("agent_login_put", args, [] if lock is None else [lock])
+    for fd in fds:
+        os.close(fd)
+
+
+def provide(path: str, options: dict) -> dict:
+    """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
+    proxy's (CPX-03), with the run's environment and the caller's token: {headers, reuse?, files?},
+    `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
+    files}) until a file it names changes (a new login, AGT-13)."""
+    global AUTH_FILE
+    AUTH_FILE = auth_file_in(os.environ)
+    given = load_provider(path, options)
+    answer = {"headers": {str(k): str(v) for k, v in dict(given.headers()).items()}}
+    reuse = getattr(given, "reuse", None)
+    said = reuse() if callable(reuse) else None
+    if isinstance(said, dict):
+        answer["reuse"] = said.get("seconds")
+        answer["files"] = [str(f) for f in said.get("files") or [] if f]
+    return answer
+
+
+def _provide_job(path: str, options: str) -> int:
+    """`proxy.py --provide PATH OPTIONS`: provide()'s answer, one JSON line on stdout; what failed, on
+    stderr, exit status 1 (SVC-46). What the provider prints goes to stderr: stdout is the answer's."""
+    answer = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        text = json.dumps(provide(path, json.loads(options)))
+    except BaseException as e:  # noqa: BLE001 - its first line is what the service says
+        sys.stderr.write((str(e) or type(e).__name__).rstrip("\n") + "\n")
+        sys.stderr.flush()
+        return 1
+    finally:
+        sys.stdout.flush()
+    os.write(answer, (text + "\n").encode())
+    os.close(answer)
+    return 0
+
+
 _VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})")
 
 
@@ -202,7 +257,7 @@ def opener_for(upstream: str, env=None):
     through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what env's
     SSL_CERT_FILE or SSL_CERT_DIR name where it names either. `env` None: this process's own."""
     if env is None:
-        return urllib.request.build_opener(_NoRedirect).open
+        return lambda *args, **kwargs: _open(*args, **kwargs)  # this module's, as it is when asked
     handlers = [_NoRedirect, urllib.request.ProxyHandler({})]
     proxy = proxy_for(upstream, env)
     if proxy:
@@ -249,7 +304,7 @@ class _Injector:
         self.spec = spec
         self.name = spec.get("credential")
         self.auth_file = auth_file  # None: AUTH_FILE
-        self.open = opener or _open  # how the tokens it mints are asked for
+        self.open = opener  # how the tokens it mints are asked for (None: urlopen, this process's own way)
         self.env = env  # where a GCP login is looked for (None: this process's own)
         self._lock = threading.Lock()
         self._token = None
@@ -299,7 +354,7 @@ class _Injector:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with self.open(req, timeout=TIMEOUT) as resp:
+            with (self.open or urllib.request.urlopen)(req, timeout=TIMEOUT) as resp:
                 body = json.load(resp)
             self._token = body["access_token"]
             # Renew a minute early so an in-flight request never rides an expiring token.
@@ -361,7 +416,7 @@ class _Injector:
                     "https://sts.googleapis.com/v1/token", data=form,
                     headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
                 )
-                with self.open(req, timeout=TIMEOUT) as resp:
+                with (self.open or urllib.request.urlopen)(req, timeout=TIMEOUT) as resp:
                     body = json.load(resp)
                 token = body["access_token"]
                 lifetime = int(body.get("expires_in", lifetime))
@@ -425,7 +480,7 @@ class _Route:
         self.name = cfg["name"]
         # It names a socket file, and a line of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
-            raise ValueError(f"route {self.name!r}: a name takes letters, digits, '_', '-' and '.'")
+            raise ValueError(f"route {self.name!r}: a name takes 1 to 64 letters, digits, '_', '-' and '.'")
         containers = cfg.get("containers", "both")
         if containers not in ("sandbox", "siblings", "both"):
             raise ValueError(f"route '{self.name}': containers is sandbox, siblings or both, not {containers!r}")
@@ -457,7 +512,7 @@ class _Route:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
         self.open = opener_for(self.upstream, env)
-        self.injector = _Injector(auth, auth_file, provider, self.open, env)
+        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching (the daemon's
         # route sets were checked so by the run that served them: serve.py).
@@ -695,6 +750,24 @@ class _UnixServer(socketserver.ThreadingUnixStreamServer):
         return request, ("local", 0)
 
 
+def bind(directory: str, name: str, handler) -> _UnixServer:
+    """`handler`'s server, listening on `name` in `directory` (one there before replaced), bound
+    through the directory's descriptor: an AF_UNIX address holds at most 108 bytes, a directory deep
+    in HOME more. The container's forwarder connects as the agent, whose uid need not be yours."""
+    folder = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        path = f"/proc/self/fd/{folder}/{name}"
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        server = _UnixServer(path, handler)
+        os.chmod(path, 0o666)
+    finally:
+        os.close(folder)
+    return server
+
+
 def _routes(routes_file: str) -> list[_Route] | None:
     """The routes in `routes_file`; None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
@@ -710,6 +783,8 @@ def _routes(routes_file: str) -> list[_Route] | None:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--provide"] and len(sys.argv) == 4:
+        return _provide_job(sys.argv[2], sys.argv[3])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--auth-file", metavar="FILE",
                         help="your authentications, where a route's auth.credential is looked up")
@@ -757,16 +832,7 @@ def main() -> int:
     for route in routes:
         handler = _handler_for(route)
         for containers in route.containers:
-            path = os.path.join(sock_dir, containers, f"{route.name}.sock")
-            # AF_UNIX paths are capped around 108 bytes and the kernel's error says nothing useful.
-            if len(path.encode()) > 100:
-                log(f"socket path too long ({len(path)} bytes): {path}")
-                return 1
-            if os.path.exists(path):
-                os.unlink(path)
-            servers.append(_UnixServer(path, handler))
-            # The container's forwarder connects as the agent, whose uid need not be yours.
-            os.chmod(path, 0o666)
+            servers.append(bind(os.path.join(sock_dir, containers), f"{route.name}.sock", handler))
         rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
         log(f"{route.name} ({'/'.join(route.containers)}) → {route.upstream} "
             f"({'/'.join(sorted(route.methods)) if route.methods else 'any method'} "

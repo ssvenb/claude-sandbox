@@ -1,5 +1,5 @@
 """orchestrator's host side: this run's socket, which the delegation service's delegation_serve asks
-the user's orchestrator service for (it runs on its own: claude-sandbox-orchestrator.service),
+the user's delegation service for (it runs on its own: claude-sandbox-orchestrator.service),
 read-only at /run/delegation in the container (ORC-56). The limits are the role's for the run's
 project group."""
 import json
@@ -7,8 +7,8 @@ import re
 
 # What serves it is the orchestrator driver's unit (drivers/orchestrator/driver.json): how to start
 # it, where it does not answer (ORC-63).
-HOW_TO_START = ("start it: install.sh registers it as the systemd user service claude-sandbox-orchestrator; "
-                "without a systemd user session, sudo ./install-host.sh --user NAME --checkout DIR as a system service")
+HOW_TO_START = ("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers "
+                "(systemctl --user start claude-sandbox-orchestrator.service)")
 
 
 def register(api):

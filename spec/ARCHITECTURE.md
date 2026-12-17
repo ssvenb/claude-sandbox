@@ -334,7 +334,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 
 | Service | Helpers |
 |---|---|
-| sandbox | `pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket` (a listening socket the sandbox service makes and mounts read-only, handed as a descriptor, SBX-06), `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker` |
+| sandbox | `pass_env`, `pass_value`, `pass_mount`, `pass_data_dir` (the project's data directory, which the sandbox service names, makes where missing and mounts: no host path from the hook, SBX-09), `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket` (a listening socket the sandbox service makes and mounts read-only, handed as a descriptor, SBX-06), `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker` |
 | credentials | `put_credential(name, data)`, `remove_credential(name)` (CRED-02, CRED-03), `token`, `has_token` |
 | plugin data | `data.put`, `data.get`, `data.list`, `data.remove`, `data.append`, `data.path` (DATA-02..DATA-04) |
 | agent | `agent_home_spec`, `agent_auth_provide` |

@@ -995,7 +995,7 @@ in the run's job.
 - **SBX-06** When a run's hook asks for a socket (`run.pass_socket(name, container_dir)`), the sandbox service shall make a listening unix socket `name` (mode 0600) in a directory of the run's own in its directory, have that directory mounted read-only at `container_dir` in the run's container (SVC-39), and hand the hook the listening socket as a file descriptor, which the processes it starts may inherit; it shall close the socket and remove its directory when the run closes.
 - **SBX-07** The sandbox service's daemon shall be the session daemon: one systemd user unit (SVC-03) holding every session, whose start, attach, prompt, stop and the rest are ops of the service interface the driver alone may call.
 - **SBX-08** The sandbox service's helpers for a run's hooks (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`) shall be ops a plugin or the agent of that run may call, and its sessions' ops ones only the driver may call (SVC-27).
-- **SBX-09** When a run's hook passes a mount asking for its host directory to be made where it is missing (`run.pass_mount(host_dir, container_dir, create=True)`), the sandbox service shall make that directory (with its missing parents, mode 0700, owned by the user) before the run's container starts; if the directory lies outside `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/`, or a path component on the way is a symbolic link, then it shall refuse the mount and make nothing, and the hook stops with an error message.
+- **SBX-09** When a run's hook calls `run.pass_data_dir(container_dir, read_only)`, the sandbox service shall work out the run's project name itself (the project file's name without `.json`, else the repo's name without `.git`, else `repo`), make the project's data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>` where it is missing (with its missing parents, mode 0700, owned by the user), leave an existing one's mode, owner and content as they are, and mount it at `container_dir` in the run's container, read-only where `read_only` is true; if the name is empty, `.` or `..`, holds a `/` or a NUL, or a component of the path is a symbolic link, then it shall make and mount nothing, and the hook stops with an error message (DM-04).
 
 ### The agent service
 
@@ -1896,7 +1896,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 
 ### data-mounts
 
-- **DM-01** Where the data-mounts plugin is enabled, it shall have the sandbox service mount the project's persistent data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>` on the host at `/data`, asking for it to be made where it is missing (SBX-09) rather than making it itself (SVC-50), so files survive from one session to the next; `<project>` is the project file's name without `.json`, else the repo's name without `.git`, else `repo`.
+- **DM-01** Where the data-mounts plugin is enabled, it shall have the sandbox service mount the project's persistent data directory at `/data` by calling `run.pass_data_dir("/data", read_only)` (SBX-09), passing no host path and making no directory itself (SVC-50), so files survive from one session to the next.
 - **DM-02** Where `readOnly` is `true` (default `false`), the data-mounts plugin shall let the agent read `/data` but not change it.
 - **DM-03** While `readOnly` is off, anything the agent writes to `/data` shall land on the host as the user.
 

@@ -17,7 +17,7 @@ import pytest
 
 from services.interface import wire
 from services.interface.client import Client, unit, unreachable
-from services.interface.server import (Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
+from services.interface.server import (Ending, Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
                                        read_environment, read_key, started)
 from services.interface.server import jobs
 
@@ -52,6 +52,17 @@ class Probe(Service):
         self.op("take", args={"text": "string"}, callers=("driver",))(self.take)
         self.op("echoes", callers=("driver",), stream=True)(self.echoes)
         self.op("mine", callers=("container",))(lambda call: {"caller": call.caller.identity, "run": call.run.id})
+        self.ended_connections = []
+        self.op("watch", callers=("driver",))(self.watch_end)
+        self.op("refuse_and_end", callers=("driver",))(self.refuse_and_end)
+
+    def watch_end(self, call):
+        """Its connection's end, told once it has ended (Call.closing)."""
+        call.closing.append(lambda: self.ended_connections.append(call.op))
+        return "watching"
+
+    def refuse_and_end(self, call):
+        raise Ending("refused", "not you")
 
     def count(self, call, to):
         yield 0
@@ -447,6 +458,37 @@ def test_a_service_that_does_not_answer_fails_naming_it_and_its_unit(home):
     assert "nothing" in unreachable("nothing").message
 
 
+def test_an_op_is_told_once_its_connection_has_ended(served):
+    """Call.closing: what an op leaves to be done once its client's connection is gone (a want's
+    end, POLL-07), done then and not before."""
+    sock = connect(served)
+    with sock, sock.makefile("rb") as f:
+        for r in (HELLO, req("watch")):
+            sock.sendall(wire.encode(r))
+            assert "ok" in json.loads(f.readline())
+        time.sleep(0.2)
+        assert served.ended_connections == []
+    for _ in range(50):
+        if served.ended_connections:
+            break
+        time.sleep(0.05)
+    assert served.ended_connections == ["watch"]
+
+
+def test_an_ending_error_is_answered_then_the_connection_ends(served):
+    """Ending (POLL-22's refusal): its answer, then nothing more on that connection."""
+    sock = connect(served)
+    with sock, sock.makefile("rb") as f:
+        sock.sendall(wire.encode(HELLO) + wire.encode(req("refuse_and_end")))
+        assert "ok" in json.loads(f.readline())
+        assert json.loads(f.readline()) == {"error": {"kind": "refused", "message": "not you"}}
+        try:
+            sock.sendall(wire.encode(req("ping")))
+        except OSError:
+            pass
+        assert f.readline() == b""
+
+
 # --- the job runner -----------------------------------------------------------------------------------
 
 def job(code: str) -> list[str]:
@@ -507,3 +549,118 @@ def test_a_job_in_a_scope_is_handed_the_runtime_directory_to_reach_the_user_syst
     monkeypatch.setattr(jobs, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
     runtime, words = jobs.run(["the-job", "arg"], {"PATH": os.environ["PATH"]}, None, 30)
     assert runtime == "/run/user/7" and words[0].startswith("--unit=claude-sandbox-job-") and words[1] == "--"
+
+
+# --- a long-lived job: a source's job worker (POLL-10) -------------------------------------------------
+
+WORKER = r"""
+import json, os, subprocess, sys, time
+out = os.fdopen(os.dup(1), "w")
+out.write(json.dumps({"ready": True}) + "\n"); out.flush()
+for line in sys.stdin:
+    what = json.loads(line).get("do")
+    if what == "hang":
+        child = subprocess.Popen(["sleep", "60"])
+        open(os.environ["PIDS"], "w").write(f"{os.getpid()} {child.pid}")
+        time.sleep(60)
+    if what == "err":
+        for _ in range(int(os.environ.get("MIB", "40"))):
+            sys.stderr.write("x" * 1048576)
+        sys.stderr.flush()
+    if what == "exit":
+        sys.exit(3)
+    if what == "big":
+        out.write("x" * (70 << 20)); out.flush(); time.sleep(60)
+    answer = {"error": "it raised"} if what == "raise" else {"ok": [what, os.getpid(), os.environ.get("SANDBOX_SERVICE_TOKEN")]}
+    out.write(json.dumps(answer) + "\n"); out.flush()
+"""
+
+
+@pytest.fixture
+def worker(monkeypatch, tmp_path):
+    """`worker(**env)`: a jobs.Worker of WORKER, ready; stopped at the test's end."""
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    made = []
+
+    def make(**env):
+        w = jobs.Worker(job(WORKER), {"PATH": os.environ["PATH"], "PIDS": str(tmp_path / "pids"), **env}, "plugin:p.mac", 30)
+        made.append(w)
+        return w
+    yield make
+    for w in made:
+        w.stop()
+
+
+def test_a_worker_answers_each_call_in_its_one_process_with_its_token(worker):
+    """POLL-10, SVC-45: many calls, one process, one at a time; a call's own error is that call's."""
+    w = worker()
+    first, second = w.call({"do": "a"}, 10), w.call({"do": "b"}, 10)
+    assert first == ["a", w.pid, "plugin:p.mac"] and second == ["b", w.pid, "plugin:p.mac"]
+    with pytest.raises(Error, match="it raised") as e:
+        w.call({"do": "raise"}, 10)
+    assert e.value.kind == "failed" and w.alive and w.call({"do": "c"}, 10)[0] == "c"
+
+
+def test_a_worker_past_a_calls_timeout_is_killed_with_what_it_started(worker, tmp_path):
+    """POLL-11, SVC-42."""
+    w = worker()
+    began = time.monotonic()
+    with pytest.raises(Error) as e:
+        w.call({"do": "hang"}, 1.5)
+    assert e.value.kind == "timeout" and time.monotonic() - began < 10 and not w.alive
+    for pid in map(int, (tmp_path / "pids").read_text().split()):
+        for _ in range(50):
+            if started(pid) is None:
+                break
+            time.sleep(0.1)
+        assert started(pid) is None
+
+
+def test_a_workers_64_MiB_are_counted_anew_from_each_call(worker):
+    """SVC-43: 40 MiB to its standard error in each of two calls is under the cap; 70 in one is not."""
+    w = worker()
+    assert w.call({"do": "err"}, 30)[0] == "err" and w.call({"do": "err"}, 30)[0] == "err"
+    w = worker(MIB="70")
+    with pytest.raises(Error, match="64 MiB") as e:
+        w.call({"do": "err"}, 30)
+    assert e.value.kind == "too_large" and not w.alive
+
+
+def test_a_worker_answering_past_64_MiB_is_killed(worker):
+    """SVC-43, SEC-46."""
+    w = worker()
+    with pytest.raises(Error, match="answered more than 64 MiB") as e:
+        w.call({"do": "big"}, 30)
+    assert e.value.kind == "too_large" and not w.alive
+
+
+def test_a_worker_that_ends_mid_call_fails_the_call_and_takes_no_more(worker):
+    """POLL-35."""
+    w = worker()
+    with pytest.raises(Error) as e:
+        w.call({"do": "exit"}, 10)
+    assert e.value.kind == "failed" and not w.alive
+    with pytest.raises(Error, match="has ended"):
+        w.call({"do": "a"}, 10)
+
+
+def test_a_worker_that_cannot_get_ready_says_why(monkeypatch):
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    with pytest.raises(Error, match="no plugin here"):
+        jobs.Worker(job("import json; print(json.dumps({'error': 'no plugin here'}))"), {"PATH": os.environ["PATH"]}, None, 10)
+    with pytest.raises(Error, match="the job worker ended before it could get ready"):
+        jobs.Worker(job("pass"), {"PATH": os.environ["PATH"]}, None, 10)
+
+
+def test_no_worker_leaves_a_descriptor_open(worker):
+    """Its three pipes, closed once it is stopped."""
+    before = fds_open()
+    for _ in range(5):
+        w = worker()
+        w.call({"do": "a"}, 10)
+        w.stop()
+    for _ in range(50):
+        if fds_open() <= before:
+            break
+        time.sleep(0.1)
+    assert fds_open() <= before

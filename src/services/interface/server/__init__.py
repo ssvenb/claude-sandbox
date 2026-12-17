@@ -109,12 +109,17 @@ class Run:
 
 @dataclass
 class Call:
-    """One request, as an op is handed it."""
+    """One request, as an op is handed it: the descriptors that came with it (`fds`: an op that keeps
+    one takes it out of the list; those left are closed once it has answered), and of a stream its
+    client's going (`closed`) and, where the op sets `said`, what its client sends after the request,
+    each line's value handed to it (a terminal's keys)."""
     service: "Service"
     caller: Caller
     op: str
     run: Run | None = None
     closed: threading.Event | None = None  # a stream's: set once its client is gone (SVC-21)
+    fds: list = field(default_factory=list)
+    said: object = None
 
 
 def _type_of(value) -> str:
@@ -516,26 +521,35 @@ class Service:
         except OSError:
             peer_uid = None
         helloed = False
-        reader = conn.makefile("rb")
+        reader = wire.Lines(conn)
         try:
             while not self.stopping.is_set():
-                line = reader.readline(wire.MAX_LINE + 2)
+                line, fds = reader.readline(wire.MAX_LINE + 2)
                 if not line:
+                    for fd in fds:
+                        wire.close_fd(fd)
                     return
                 if not line.endswith(b"\n") and len(line) > wire.MAX_LINE:
+                    for fd in fds:
+                        wire.close_fd(fd)
                     self._send(conn, Error("too_large", f"a request is a line of at most {wire.MAX_LINE} bytes").answer())
                     self._end(conn, reader)
                     return
+                call = None
+                handed = []
                 try:
                     try:
                         request = wire.decode(line)
                     except (ValueError, UnicodeDecodeError):
                         raise Error("bad_request", "a request is one line of JSON in UTF-8") from None
                     op, call, args = self.handle(request, peer_uid, helloed)
+                    call.fds = fds
                     if op.stream:
                         self._stream(conn, reader, op, call, args)
                         return
                     result = op.fn(call, **args)
+                    if isinstance(result, wire.Handed):
+                        result, handed = result.value, result.fds
                     if op.name == "hello":
                         helloed = True
                     answer = {"ok": result}
@@ -543,12 +557,19 @@ class Service:
                     answer = e.answer()
                 except Exception as e:  # noqa: BLE001 - whatever it was, the client hears of it
                     answer = Error("failed", f"{type(e).__name__}: {e}").answer()
-                self._send(conn, answer)
+                finally:
+                    for fd in (call.fds if call is not None else fds):  # those no op took
+                        wire.close_fd(fd)
+                try:
+                    wire.send(conn, answer, handed)
+                finally:
+                    for fd in handed:
+                        wire.close_fd(fd)
         except OSError:
             return
         finally:
+            reader.close_fds()
             try:
-                reader.close()
                 conn.close()
             except OSError:
                 pass
@@ -559,9 +580,21 @@ class Service:
         call.closed = threading.Event()
 
         def hangup():
+            """What the client sends after its request, each line handed to the op's `said` (where
+            it set one; dropped otherwise), until it hangs up."""
             try:
-                while reader.read(1 << 16):
-                    pass
+                while True:
+                    line, fds = reader.readline(wire.MAX_LINE + 2)
+                    for fd in fds:
+                        wire.close_fd(fd)
+                    if not line:
+                        break
+                    said = call.said
+                    if callable(said) and line.endswith(b"\n"):
+                        try:
+                            said(wire.decode(line))
+                        except Exception:  # noqa: BLE001 - a line it cannot take is dropped
+                            pass
             except OSError:
                 pass
             call.closed.set()

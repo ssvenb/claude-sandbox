@@ -158,3 +158,50 @@ def data(home):
         d.start()
     yield d
     d.stop()
+
+
+# --- the sandbox service and the agent service (part 3) --------------------------------------------------
+
+def _service(home, which):
+    from acceptance.services import Daemon, manifest
+    folder, name = which
+    d = Daemon(home, name=name, folder=folder)
+    if manifest(folder) is not None:
+        d.start()
+    return d
+
+
+@pytest.fixture
+def sandbox(home):
+    """The sandbox service's daemon in `home`, answering (src/services/sandbox, its directory
+    `sessions`); not started where the checkout has no service.json: the test's first call fails on it."""
+    from acceptance.services import SANDBOX
+    d = _service(home, SANDBOX)
+    yield d
+    d.stop()
+
+
+@pytest.fixture
+def agent_service(home):
+    """The agent service's daemon in `home`, answering (src/services/agent, its directory `agent`);
+    not started where the checkout has no service.json."""
+    from acceptance.services import AGENT
+    d = _service(home, AGENT)
+    yield d
+    d.stop()
+
+
+@pytest.fixture
+def mine(cred):
+    """`mine(agent_py)`: an agent `mine` of the run's checkout (claude's files, its own agent.py);
+    `mine.config`: the run's configuration that picks it (pass as cred(..., config=mine.config))."""
+    import shutil
+
+    def add(agent_py):
+        target = cred.copy.agents / "mine"
+        if not target.exists():
+            shutil.copytree(cred.copy.agents / "claude", target, ignore=shutil.ignore_patterns("agent.py", "tests"))
+        (target / "agent.py").write_text(agent_py)
+        return target
+    add.config = {"agent": "mine"}
+    return add

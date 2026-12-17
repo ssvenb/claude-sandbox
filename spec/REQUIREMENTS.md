@@ -725,6 +725,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm), `copilot` (GitHub Copilot CLI, `@github/copilot`, npm) and `deepseek` (DeepSeek Harness, `@deepseek-ai/dsh`, npm).
 - **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
 - **AGT-05** The sandbox shall give the images of two agents' sessions of the same project or project group different tags (INST-33), so that a session of one agent neither rebuilds nor replaces the image of another's.
+- **AGT-89** The sandbox shall start each run's container with an init process as its PID 1 (Docker's `HostConfig.Init`), which reaps every process of the container whose parent has exited, so that no exited process of the container stays a zombie while the run goes on.
 
 ### The agent interface
 
@@ -859,7 +860,8 @@ Docker broker (layer 1) is no service of layer 3 and stays as it is.
 A **caller** is whoever sends a service a request: the **driver** (the driver interface, layer 5, in
 run.sh's run, the web UI server or the delegation service), a plugin's or an agent's code for a run
 (its hooks, its credentials' mints, its token provider, a process it starts), a plugin's polling job,
-or a run's container. A **job** is a process a service runs plugin or agent code in. A run is
+or a run's container. A **job** is a process a service runs plugin or agent code in; a long-lived
+one, a source's **job worker** in the polling service (POLL-10), runs many calls of that source in turn. A run is
 **open** on a service from the driver's `open_run` until its `close_run` or the end of the run's
 process; it is **deleted for good** once its last session is deleted (AGT-79).
 
@@ -870,7 +872,7 @@ The work is done in five parts, each a pull request with acceptance tests of its
 | 1 | The service interface (wire, server and client halves, callers, runs, jobs), the services' systemd units, the credentials service (put and remove on demand, timed credentials and token providers as jobs); netbird, github, token-auth and gcp-vm's agent key moved onto it (issue #422) | SVC-01..SVC-49 (SVC-11..SVC-13, SVC-22, SVC-29..SVC-33 and SVC-43 in [SECURITY.md](SECURITY.md)), CRED-01..CRED-13, CRED-15, PLG-21, PLG-52, TOK-58, TOK-73, VM-73, INST-08, INST-91, INST-94, INST-99 |
 | 2 | The plugin data service; dev-server's and gcp-vm's web UI items moved onto it | DATA-01..DATA-09, DATA-11, DATA-12, PLG-53 |
 | 3 | The sandbox service as one daemon (the sessions and every run's host stage, the hooks as the run's job, a plugin's sockets), the agent service as a daemon; the agents' home copies and gcp-vm's run directory moved | SBX-01..SBX-08, AGS-01..AGS-07, AGS-10, DATA-10, PLG-41, PLG-42, PLG-54, SEC-29, SEC-73, SEC-74 (removed), SEC-82, VM-58, VM-84, VM-106, INST-142, AGT-38, AGT-62 |
-| 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-81, POLL-01, POLL-02 (removed), POLL-23, POLL-31, POLL-32, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-215, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29 |
+| 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; one long-lived job worker per poll source instead of a process per call, and the run's container with an init process as its PID 1 (issue #454); the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-30, SEC-81, SVC-41, POLL-01, POLL-02 (removed), POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-215, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29, AGT-89 |
 | 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51 |
 
 Part 1 builds the service interface and holds every service the parts move onto it to it: the
@@ -923,7 +925,7 @@ what it moved; part 5 extends them to all host code and removes the last excepti
 
 ### Jobs
 
-- **SVC-41** The service interface's job runner shall run each job as a process of its own, in a session of its own, with the command the driver interface names for that kind of job (the polling service's catalog, source and action calls; the credentials service's mints and token providers; the credential proxy's providers; the sandbox service's run jobs), so that no service daemon imports plugin or agent code (SEC-81).
+- **SVC-41** The service interface's job runner shall run each job as a process of its own, in a session of its own, with the command the driver interface names for that kind of job (the polling service's catalogs, actions and sources' job workers, POLL-10; the credentials service's mints and token providers; the credential proxy's providers; the sandbox service's run jobs), so that no service daemon imports plugin or agent code (SEC-81).
 - **SVC-42** If a job runs longer than its timeout, then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `timeout`.
 - **SVC-44** The job runner shall run a run's job (a plugin's or the agent's code for a run) with the run's environment, which the driver hands the service with `open_run` (the environment of the run's starter, as the run has it), and a polling job with the daemon's own (INST-90) less every setting of the sandbox's (POLL-21), never with another run's.
 - **SVC-45** The job runner shall hand each job the token of the caller it runs as (SVC-25): a run's job of a plugin or the agent that of `plugin:<name>@<run>` or `agent:<name>@<run>`, a polling job that of `plugin:<name>`.
@@ -1040,8 +1042,14 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **POLL-07** A want shall last while the connection of the client that made it is open.
 - **POLL-08** If a want names an interval below 2 s or above 3600 s, then the polling service shall take 2 s or 3600 s instead.
 - **POLL-09** The polling service shall run at most one call of a project's source at a time.
-- **POLL-10** The polling service shall run each catalog and each call of a source or an action in a process of its own.
-- **POLL-11** If a catalog or a call runs longer than its timeout (a source's PLG-25; 30 s for a catalog or an action), then the polling service shall kill its process and every process it started.
+- **POLL-10** The polling service shall run the calls of each of a project's sources in that source's job worker (one long-lived process per source, which loads the source's plugin once and runs the source's calls one at a time), and each catalog and each action in a job of its own that ends when it returns, so that a call of a source starts no process of its own.
+- **POLL-33** When the polling service calls a project's source while no job worker of that source runs, the polling service shall start a new job worker for the source, from the project's catalog as last made, and send it the call.
+- **POLL-34** When the polling service has made a project's catalog anew (POLL-05), the polling service shall send each later call of the project's sources to a new job worker made from the new catalog (POLL-33), and end each old job worker once the call it was running has returned or been killed (POLL-11).
+- **POLL-11** If a catalog or a call runs longer than its timeout (a source's PLG-25; 30 s for a catalog or an action), then the polling service shall kill the job or the source's job worker that runs it and every process that job or worker started, and no other source's job worker.
+- **POLL-35** If a source's job worker exits or is killed while it runs a call (POLL-11, SEC-46, or of its own accord), then the polling service shall take that call as failed (POLL-12) and send the source's next call to a new job worker (POLL-33).
+- **POLL-36** The polling service shall look for processes its jobs and job workers left behind (reading the host's process table) only when a job or a job worker ends or is killed, never after a call a job worker answered.
+- **POLL-37** When a source's job worker runs no call and no open want names the source (POLL-06, POLL-07), the polling service shall end the worker and every process it started.
+- **POLL-38** When a project's file is gone (POLL-27), the polling service shall end the job workers of the project's sources and every process they started; and when the polling service's daemon exits, every job worker.
 - **POLL-12** If a call of a source fails, is killed or answers no part of a view (PLG-23), then the polling service shall keep the source's last result in the view and add a note naming the plugin, the source and why, until a later call of the source answers.
 - **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo, its plugins' declarations (PLG-32) and its catalog's notes.
 - **POLL-14** When a client asks for a project's view (`get`), the polling service shall answer the view as last composed, without waiting for any source.
@@ -1056,7 +1064,7 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **POLL-22** If a client's settings directory (`SANDBOX_SETTINGS_DIR`, by default `~/.config/claude-sandbox`) resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths, and end its connection.
 - **POLL-26** If a project's catalog fails, then the polling service shall write to its log (its standard error) the project's name and why, unless the project's previous catalog failed for the same reason: a retry that fails the same way writes nothing.
 - **POLL-30** If a project's catalog fails, then the polling service shall keep the project's view with a note naming the project and why, and make the catalog again 60 s later, or as soon as a file it was read from changes.
-- **POLL-31** The polling service shall run each catalog, source and action call as a job of the service interface's job runner (SVC-41), with the command the driver interface names for it, so that the polling service imports no plugin code (SEC-30).
+- **POLL-31** The polling service shall run each catalog, each action and each source's job worker (POLL-10) as a job of the service interface's job runner (SVC-41), with the command the driver interface names for it, so that the polling service imports no plugin code (SEC-30).
 - **POLL-32** The polling service shall run each source and action call of a plugin as the caller `plugin:<name>` (SVC-25), so that it reaches the credentials service's token interface (CRED-11) and its plugin's data (DATA-05) for the project's configuration without a role.
 
 ## Plugins

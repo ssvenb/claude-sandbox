@@ -78,7 +78,10 @@
 (declare-const call-long Bool)     ; it runs longer than its timeout
 (declare-const call-big Bool)      ; it answers more than 64 MiB
 (declare-const no-part Bool)       ; it answers what is no part of a view (PLG-23)
-(assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part))))
+(declare-const no-worker Bool)     ; no job worker of the source runs when its call is due
+(declare-const worker-dies Bool)   ; the source's job worker exits or is killed of its own accord under the call
+(assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part no-worker worker-dies))))
+(assert (=> worker-dies call-fails))   ; a worker that dies under a call fails it
 (define-fun call-ok () Bool (and in-call (not call-fails) (not call-long) (not call-big) (not no-part)))
 
 ; --- the situation: a client's request ------------------------------------------------------------------
@@ -172,7 +175,12 @@
 (outcome reg-note (named) false)
 (outcome others (shown) false)
 ; Calls (a catalog, a source's, an action's).
-(outcome own-process (yes) false)
+(outcome runs-in (worker own-job) false)    ; a source's call: its source's job worker; a catalog, an action: a job of its own
+(outcome worker (started) false)            ; a new job worker of the source is started for the call
+(outcome next-call (fresh-worker) false)    ; the source's next call goes to a new job worker
+(outcome other-workers (untouched) false)   ; a timeout kills no other source's job worker
+(outcome old-workers (drained) false)       ; the old catalog's workers end once their running calls return
+(outcome worker-end (ended) false)          ; the source's job worker is ended with what it started
 (outcome timeout (declared thirty) (or in-cat in-call action-runs))
 (outcome killed (yes) false)
 (outcome result (new kept) in-call)
@@ -240,9 +248,18 @@
 (clause POLL-08@367b0a9e6e92 (and in-sched want-interval (< named 2)) (want-seconds two))
 (clause POLL-08@367b0a9e6e92 (and in-sched want-interval (> named 3600)) (want-seconds max))
 (not-modelled POLL-09@6113de57be89 "one call of a source at a time: timing, no outcome of one event")
-(clause POLL-10@63b6ce15c3f5 (or in-cat in-call action-runs) (own-process yes))
-(clause POLL-11@1dcec473205f (or in-cat action-runs) (timeout thirty))
-(clause POLL-11@1dcec473205f (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
+(clause POLL-10@d6d5ef9c8515 in-call (runs-in worker))
+(clause POLL-10@d6d5ef9c8515 (or in-cat action-runs) (runs-in own-job))
+(clause POLL-33@095a87bc2410 (and in-call no-worker) (worker started))
+(clause POLL-34@cfea09b141df (= ev e-change) (old-workers drained))
+(clause POLL-11@632da723e600 (or in-cat action-runs) (timeout thirty))
+(clause POLL-11@632da723e600 (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
+(clause POLL-11@632da723e600 (and in-call call-long) (other-workers untouched))
+(clause POLL-35@18144f73509b (and in-call (or worker-dies call-long call-big)) (next-call fresh-worker))
+(not-modelled POLL-36@f09c517bf7c9 "when the host's process table is read for what a job or worker left behind: no outcome of the model's events")
+; A schedule with no open want naming the source: its worker ends once its running call has returned.
+(clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
+(clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
 (clause POLL-12@e38879e97c01 (and in-call (not call-ok)) (result kept) (call-note named))
 (not-modelled POLL-13@33b2632bf610 "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
 (clause POLL-14@ec9bdfa12c08 (and takes (= op o-get)) (answer view-now))
@@ -260,7 +277,7 @@
 (clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
 (clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
-(not-modelled POLL-31@53b97829a896 "that each call is a job of the service interface's job runner: SVC-41; that it is a process of its own and killed at its timeout are POLL-10's and POLL-11's outcomes")
+(not-modelled POLL-31@eb41faca62f7 "that each catalog, action and source's job worker is a job of the service interface's job runner: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
 (not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
 
 ; --- Plugins › The plugin interface ----------------------------------------------------------------------

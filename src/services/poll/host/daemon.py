@@ -1,134 +1,94 @@
 #!/usr/bin/env python3
-"""Layer 3, the polling service, host side: one process per user that runs the sources of the
-enabled plugins of every project its clients ask about, and keeps each project's view, in its
-memory alone (POLL-20). It knows no plugin and runs nothing of one itself (SEC-30): whoever starts
-it hands it a job command (the driver interface's), and every catalog, source call and action is
-that command run as a process of its own (POLL-10), killed at its timeout (POLL-11).
+"""Layer 3, the polling service, host side: one daemon per user, its systemd user unit's (POLL-01),
+on the service interface (src/services/interface), which runs the sources of the enabled plugins of
+every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
+It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call and
+action is the driver interface's job command (job_command(): views.py job …), run by the service
+interface's job runner (POLL-31, SVC-41) with this daemon's environment, which the job takes the
+sandbox's settings out of (POLL-21), and a source's or an action's as its plugin (`plugin:<name>`,
+POLL-32):
 
-    daemon.py DIR JOB...     serves DIR/daemon.sock (DIR: 0700, the user's own: POLL-23); JOB is
-                             the job command, run as JOB paths | catalog P | source P PLUGIN NAME
-                             SECONDS | action P PLUGIN NAME ARG, each printing one JSON line,
-                             {"ok": …} or {"error": why}
+    paths                      {projects_dir, settings_dir}: this service's, resolved, asked once as it
+                               starts; a client's settings directory must be its (POLL-22)
+    catalog P                  a job of its own (POLL-10): {agent, repo, checkout, notes, plugins: [{name,
+                               declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
+                               timeout}], files: {path: signature}}
+    worker P PLUGIN SOURCE     the source's job worker (POLL-10, POLL-33): one long-lived process that
+                               loaded the plugin once and runs its calls one at a time, each a line on
+                               its input answered by a line (jobs.Worker); killed with what it started
+                               at a call's timeout (POLL-11), once its call has returned after the
+                               catalog was made anew (POLL-34), once no want names its source and it
+                               runs no call (POLL-37), once its project's file is gone or this daemon
+                               ends (POLL-38)
+    action P PLUGIN NAME ARG   a job of its own (POLL-10)
 
-    paths      {projects_dir, settings_dir}: this service's, resolved; a client's settings directory
-               must be its (POLL-22)
-    catalog    {agent, repo, checkout, notes, plugins: [{name, declarations, filters, notes, actions}],
-               sources: [{plugin, name, seconds, timeout}], files: {path: signature}}: the
-               project's enabled plugins in priority order, each one's declarations, tie and map
-               filters, the notes of a register that failed (PLG-17) and the actions it registered;
-               the sources; the files the configuration was read from, as they were then (POLL-05)
-    source     the source's part of the view
-    action     anything; an error is what failed
+    daemon.py [JOB…]           as its unit runs it; JOB: another job command (a test's stand-in)
 
-A client (client.py) starts it when none answers; it leaves IDLE seconds after the last client
-went (POLL-02). The wire: one JSON line a request, {"v": 1, "op": …, "args": {…}}, each answered by
-one line, {"ok": …} or {"error": {"kind": Refused | ValueError | Failed, "message": …}}, in order.
-The first request of every connection is `hello`; a refusal ends the connection:
+Its ops, each the driver's alone (POLL-01; the service interface's wire, hello first):
 
-    hello {settings_dir, …}             {v, stamp, pid}; refused where the settings directory is
-                                        another path than this service's, both paths named (POLL-22)
+    hello {settings_dir?, projects_dir?}  the service's hello; a client of another settings directory
+                                        than this service's is refused, both paths named, and its
+                                        connection ended (POLL-22)
     get {project}                       the view as last composed, without waiting (POLL-14)
-    subscribe {project}                 the view; then {"project", "view"} on the connection each
-                                        time it changes (POLL-16), {"project", "gone": true} once
-                                        its file is gone
+    subscribe {project}                 (a stream) the view; then an event {project, view} each time it
+                                        changes (POLL-16), {project, gone: true} once its file is gone
     want {project, plugin?, source?, seconds?}
                                         {}; the project's sources (the plugin's, those of the name)
                                         run at least every `seconds` (2..3600: POLL-08) while the
                                         connection is open (POLL-06, POLL-07)
     refresh {project, plugin?, source?} the view once each source called has answered or been killed
                                         (POLL-17) and it has them; REBUILD s later, as it is, with a note
-    action {project, plugin, name, arg} {done, message, result}: `result` what the action returned
+    action {project, plugin, name, arg?} {done, message, result}: `result` what the action returned
                                         where it was done; then that plugin's sources are called
                                         (POLL-18); refused for a plugin not enabled, or an action it
                                         did not register (POLL-19)
-    shutdown                            {}; it leaves (a client of newer code has it make way)
 
-A project is polled from its first ask (`get`, `subscribe`, `want`) until its file is gone or the
-service leaves (POLL-03). A view is what compose.py makes of the sources' last results, in the
-catalog's order, with the catalog's agent, plugins and repo, and `described`: whether a source of
-the project has answered yet (POLL-15).
+A project is polled from its first ask until its file is gone or the service leaves (POLL-03). A view
+is what compose.py makes of the sources' last results, in the catalog's order, with the catalog's
+agent, plugins and repo, and `described`: whether a source of the project has answered yet (POLL-15).
 """
 from __future__ import annotations
 
-import json
 import os
 import queue
 import re
-import select
-import signal
-import socket
-import stat
-import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as a process of its own: the core's packages, from this checkout
+if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from services.interface import wire  # noqa: E402
+from services.interface.server import CALLERS, Ending, Error, Refused, Service, jobs  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 
-VERSION = 1
-SOCKET = "daemon.sock"
-HERE = Path(__file__).resolve().parent
-IDLE = 60            # seconds with no client before it leaves (POLL-02)
+CHECKOUT = Path(__file__).resolve().parents[4]
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
 TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
-GRACE = 10           # seconds past a job's timeout before it is killed here: the job holds its call to the timeout itself
+READY = 30           # seconds a source's job worker may take to load its plugin
 RETRY = 60           # seconds before a catalog that failed is run again (sooner where its files change)
 TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
-LINE = 1 << 20       # the longest request line taken
-ANSWER = 64 << 20    # the most a job may answer: past it, it is killed
 ARG = 1 << 16        # the longest action argument taken
+BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
 STILL_COMPOSING = "Still being composed: this is the view as it was."
 REBUILD = 15         # seconds a refresh waits for the view to have its calls' results
 
 
-class Refused(Exception):
-    """What the service will not do: serve a client of other paths (POLL-22), live in an unsafe directory (POLL-23)."""
-
-
-def stamp() -> str:
-    """Which code this is: the newest change to the service's host side. A client of other code
-    has this service make way for one of its own (client.py)."""
-    return str(max(int(f.stat().st_mtime_ns) for f in HERE.glob("*.py")))
+def job_command(root: Path = CHECKOUT) -> list[str]:
+    """The driver interface's job command (POLL-31): views.py job, of this checkout, run by its
+    Python environment where it has one (the plugins' packages), else by this Python."""
+    python = root / ".venv/bin/python"
+    executable = str(python) if os.access(python, os.X_OK) else sys.executable
+    return [executable, "-I", str(root / "src/interfaces/driver/host/views.py"), "job"]
 
 
 def state_dir(env=None) -> Path:
-    """Where its socket is: ~/.local/state/claude-sandbox/poll."""
-    env = os.environ if env is None else env
-    return Path(env.get("XDG_STATE_HOME") or Path(env.get("HOME") or Path.home()) / ".local/state") / "claude-sandbox/poll"
-
-
-def open_dir(folder, create: bool = False) -> int:
-    """A descriptor (O_PATH) of the service's directory, once it is one only the user can reach
-    (POLL-23): Refused where it is a link, not a directory, not the user's own or open to others;
-    FileNotFoundError where it is missing. `create`: made (0700) where it is missing."""
-    folder = Path(folder)
-    if create and not os.path.lexists(folder):
-        folder.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.mkdir(folder, 0o700)
-        except FileExistsError:
-            pass
-    fd = os.open(folder, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
-    try:
-        st = os.fstat(fd)
-        if stat.S_ISLNK(st.st_mode):
-            raise Refused(f"{folder} is a symbolic link: remove it")
-        if not stat.S_ISDIR(st.st_mode):
-            raise Refused(f"{folder} is not a directory: remove it")
-        if st.st_uid != os.geteuid():
-            raise Refused(f"{folder} is not yours (owner uid {st.st_uid}): remove it")
-        if st.st_mode & 0o077:
-            raise Refused(f"{folder} is open to others (mode {stat.S_IMODE(st.st_mode):04o}): chmod 700 it")
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
+    """Where its socket is: $HOME/.local/state/claude-sandbox/poll, whatever XDG_STATE_HOME says (POLL-23)."""
+    return wire.directory("poll", env)
 
 
 def clamp(seconds) -> float:
@@ -152,128 +112,10 @@ def stale(p) -> bool:
     return any(signature(f) != sig for f, sig in p.files.items())
 
 
-# --- the jobs ------------------------------------------------------------------------------------
-
-PR_SET_CHILD_SUBREAPER = 36  # Linux's prctl(2)
-
-
-def subreaper() -> bool:
-    """Makes this process the subreaper of what it starts: what a job started and left behind
-    becomes this process's child, for Jobs.sweep() to kill. Whether it is one (Linux's prctl)."""
-    try:
-        import ctypes
-        return ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
-    except (OSError, AttributeError):
-        return False
-
-
-def children() -> dict[int, int]:
-    """This process's children, by /proc: {pid: its session}."""
-    found, me = {}, str(os.getpid())
-    for st in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            fields = st.read_text().rsplit(")", 1)[1].split()
-        except (OSError, IndexError):
-            continue
-        if fields[1] == me:
-            found[int(st.parent.name)] = int(fields[3])
-    return found
-
-
-class Jobs:
-    """The job command, run as a process of its own each (POLL-10), in a session of its own, killed
-    past its timeout (POLL-11). The job holds its call to that timeout itself (the plugin
-    interface's supervisor kills the call and whatever it started); this kills the job GRACE
-    seconds later, and whatever was left behind (sweep)."""
-
-    def __init__(self, command: list[str], reaper: bool = False):
-        self.command = list(command)
-        self.reaper = reaper          # this process is the subreaper of what it starts: sweep() kills what is left
-        self.lock = threading.Lock()  # held while a job is started, and by sweep()
-        self.pids: set[int] = set()   # the jobs running: sweep() leaves them be
-
-    def run(self, args: list[str], timeout: float) -> tuple[bool, object]:
-        """(True, what the job answered) or (False, why it failed)."""
-        with self.lock:
-            try:
-                proc = subprocess.Popen([*self.command, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                        start_new_session=True, close_fds=True)
-            except OSError as e:
-                return False, f"the job did not start: {e}"
-            self.pids.add(proc.pid)
-        chunks, size = [], 0
-        deadline = time.monotonic() + timeout + GRACE
-        try:
-            # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe.
-            while True:
-                ready, _, _ = select.select([proc.stdout], [], [], max(deadline - time.monotonic(), 0))
-                if not ready:
-                    return False, f"timed out after {timeout:g} s"
-                chunk = os.read(proc.stdout.fileno(), 1 << 16)
-                if not chunk:
-                    break
-                end = chunk.find(b"\n")
-                if end >= 0:
-                    chunk = chunk[:end + 1]
-                if size + len(chunk) > ANSWER + 1:
-                    return False, f"answered more than {ANSWER >> 20} MiB"
-                chunks.append(chunk)
-                size += len(chunk)
-                if end >= 0:
-                    break
-        finally:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)  # before it is reaped: whatever is left of its session's group
-            except OSError:
-                pass
-            proc.stdout.close()
-            proc.wait()
-            with self.lock:
-                self.pids.discard(proc.pid)
-            self.sweep()
-        try:
-            said = json.loads(b"".join(chunks))
-        except ValueError:
-            return False, f"ended without an answer (exit status {proc.returncode})"
-        if not isinstance(said, dict) or not ("ok" in said or "error" in said):
-            return False, "answered no verdict"
-        if "error" in said:
-            return False, str(said["error"])
-        return True, said["ok"]
-
-    def sweep(self) -> None:
-        """Kills every child of this process that is no job and not of this process's session:
-        what a job left behind once its own supervisor was gone (it became ours, a subreaper's).
-        A job and all it starts are of other sessions (its own, or ones they made); what this
-        process starts itself (the composer's jq) is of this one's."""
-        if not self.reaper:
-            return
-        mine = os.getsid(0)
-        with self.lock:
-            for pid in [pid for pid, sid in children().items() if pid not in self.pids and sid != mine]:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                try:
-                    os.waitpid(pid, 0)
-                except ChildProcessError:
-                    pass
-
-    def kill(self) -> None:
-        """Every job running, killed: the service leaves."""
-        with self.lock:
-            for pid in self.pids:
-                try:
-                    os.killpg(pid, signal.SIGKILL)
-                except OSError:
-                    pass
-
-
 # --- what it keeps --------------------------------------------------------------------------------
 
 class Source:
-    """A source of a project, and its last result (POLL-12)."""
+    """A source of a project, its last result (POLL-12) and its job worker (POLL-10)."""
 
     def __init__(self, plugin: str, name: str, seconds: float, timeout: float):
         self.plugin, self.name, self.seconds, self.timeout = plugin, name, seconds, timeout
@@ -283,6 +125,8 @@ class Source:
         self.again = False               # a refresh or an action asked for a call
         self.last: float | None = None   # when its last call started
         self.ended: float | None = None  # when the last call that ended started
+        self.worker: jobs.Worker | None = None
+        self.generation = -1             # of the catalog its worker was made from
 
     def interval(self, wants) -> float:
         """The shortest of its own interval (the catalog's) and the open wants' for it (POLL-06)."""
@@ -294,8 +138,8 @@ class Source:
 
 
 class Want:
-    def __init__(self, conn, plugin, source, seconds):
-        self.conn, self.plugin, self.source, self.seconds = conn, plugin, source, seconds
+    def __init__(self, plugin, source, seconds):
+        self.plugin, self.source, self.seconds = plugin, source, seconds
 
     def matches(self, s: Source) -> bool:
         return (self.plugin is None or self.plugin == s.plugin) and (self.source is None or self.source == s.name)
@@ -305,13 +149,14 @@ class Project:
     def __init__(self, name: str):
         self.name = name
         self.catalog: dict | None = None
+        self.generation = 0                # how many catalogs it took: a worker of an older one is ended (POLL-34)
         self.error: str | None = None      # why its last catalog failed
         self.files: dict = {}              # path: signature, as the catalog read them
         self.cataloging = False
         self.retry = 0.0                   # when a failed catalog runs again
         self.sources: dict[tuple, Source] = {}
         self.wants: list[Want] = []
-        self.subscribers: set = set()
+        self.subscribers: set = set()      # each subscriber's queue of pushes
         self.view: dict = {}
         self.good: dict | None = None      # the last view composed without a failure
         self.dirty = False                 # to be composed anew
@@ -320,186 +165,123 @@ class Project:
         self.gone = False
 
 
-class Conn:
-    """A client's connection. What goes to it (answers, in order, and pushes) is queued and
-    written by a thread of its own: a client that does not read holds nothing of the service's,
-    and one QUEUE messages behind is hung up on."""
-
-    QUEUE = 1000
-
-    def __init__(self, sock):
-        self.sock = sock
-        self.out: queue.Queue = queue.Queue()
-        self.dead = False
-        self.writer = threading.Thread(target=self._write, daemon=True)
-        self.writer.start()
-
-    def send(self, message) -> bool:
-        if self.dead:
-            return False
-        if self.out.qsize() >= self.QUEUE:
-            self.hangup()
-            return False
-        self.out.put(json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
-        return True
-
-    def _write(self):
-        while (data := self.out.get()) is not None:
-            try:
-                self.sock.sendall(data)
-            except OSError:
-                self.hangup()
-                return
-
-    def hangup(self):
-        self.dead = True
-        try:  # its reader sees the end, and so does the client
-            self.sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-
-    def close(self):
-        """What was queued written (for a while), then the connection closed."""
-        self.out.put(None)
-        self.writer.join(5)
-        self.hangup()
-        self.sock.close()
-
-
-ANSWERED = object()  # what an op that sent its answer itself returns
+def bad(fn):
+    """An op whose ValueError is the request's fault: answered with the kind bad_request (POLL-19)."""
+    def op(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as e:
+            raise Error("bad_request", str(e)) from None
+    op.__name__ = fn.__name__
+    return op
 
 
 # --- the service ----------------------------------------------------------------------------------
 
-class Daemon:
-    """The service on `folder`/daemon.sock (bound through `fd`, the folder's descriptor), running
-    `jobs`; `paths` its own {projects_dir, settings_dir}."""
+class Poll(Service):
+    """The polling service: its ops on the service interface, its projects, and the jobs and job
+    workers of `job` (the driver interface's job command)."""
 
-    def __init__(self, folder, fd: int, jobs: Jobs, paths: dict, idle: float | None = IDLE):
-        self.dir, self.jobs, self.idle = Path(folder), jobs, idle
-        self.projects_dir = str(paths["projects_dir"])
-        self.settings_dir = str(paths["settings_dir"])
-        self.stamp = stamp()
+    def __init__(self, job: list[str] | None = None):
+        super().__init__("poll")
+        self.job = list(job or job_command())
+        self.projects_dir = self.settings_dir = ""
         self.runner = compose.Runner()  # its composers' jq
-        self.lock = threading.RLock()
-        self.changed = threading.Condition(self.lock)  # a project's state changed: whoever waits looks again
+        self.plock = threading.RLock()
+        self.changed = threading.Condition(self.plock)  # a project's state changed: whoever waits looks again
         self.projects: dict[str, Project] = {}
-        self.clients, self.last = 0, time.monotonic()
-        self.closing, self.closed = threading.Event(), threading.Event()
-        self.server = socket.socket(socket.AF_UNIX)
-        # A socket's path is at most 108 bytes: bound by its name alone, through its folder's descriptor.
+        self.workers: set = set()  # every job worker it started that runs
+        self.closing = threading.Event()
+        optional = ("string", False)
+        self.op("hello", args={"settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
+        self.op("get", args={"project": "string"})(bad(self.get))
+        self.op("subscribe", args={"project": "string"}, stream=True)(self.subscribe)
+        self.op("want", args={"project": "string", "plugin": optional, "source": optional,
+                              "seconds": ("number", False)})(bad(self.want))
+        self.op("refresh", args={"project": "string", "plugin": optional, "source": optional})(bad(self.refresh))
+        self.op("action", args={"project": "string", "plugin": "string", "name": "string", "arg": optional})(bad(self.action))
+
+    # --- starting and stopping ---------------------------------------------------------------------
+
+    def start(self, environ=None) -> None:
+        """The service interface's checks and socket (POLL-23), then its paths, asked of the driver
+        interface's job (POLL-22)."""
+        super().start(environ)
         try:
-            os.unlink(SOCKET, dir_fd=fd)  # one a service left that went without tidying up
-        except FileNotFoundError:
-            pass
-        self.server.bind(f"/proc/self/fd/{fd}/{SOCKET}")
-        os.chmod(f"/proc/self/fd/{fd}/{SOCKET}", 0o600)
-        self.server.listen(64)
+            paths = self._job(["paths"], None)
+            self.projects_dir, self.settings_dir = str(paths["projects_dir"]), str(paths["settings_dir"])
+        except (Error, KeyError, TypeError) as e:
+            self.stop()
+            raise Refused(f"its paths job failed: {getattr(e, 'message', e)}") from None
 
-    # --- serving -----------------------------------------------------------------------------------
+    def serve(self) -> None:
+        threading.Thread(target=self._schedule, daemon=True, name="schedule").start()
+        super().serve()
 
-    def serve(self):
-        """Until close(): a thread per connection, one scheduling the calls."""
-        threading.Thread(target=self._schedule, daemon=True).start()
-        if self.idle is not None:
-            threading.Thread(target=self._leave_when_idle, daemon=True).start()
-        while not self.closing.is_set():
-            try:
-                sock, _ = self.server.accept()
-            except OSError:
-                break
-            threading.Thread(target=self._client, args=(sock,), daemon=True).start()
-
-    def close(self):
-        """No more requests; the calls running are killed. What it knew is gone with it (POLL-20)."""
-        with self.lock:
-            first = not self.closing.is_set()
+    def stop(self, *_) -> None:
+        """No more requests; every job worker ended with what it started (POLL-38), every stream
+        ended. What it knew is gone with it (POLL-20)."""
+        with self.plock:
             self.closing.set()
+            workers = list(self.workers)
+            self.workers.clear()
+            for p in self.projects.values():
+                for q in p.subscribers:
+                    q.put(None)
             self.changed.notify_all()
-        if not first:
-            self.closed.wait()
-            return
-        try:
-            (self.dir / SOCKET).unlink()
-        except OSError:
-            pass
-        try:
-            self.server.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        self.server.close()
-        self.jobs.kill()
-        self.runner.stop()  # the composers' jq, killed and reaped: a filter that never ends ends with it
-        self.closed.set()
+        for w in workers:
+            w.kill()
+        super().stop()
+        self.runner.stop()  # the composers' jq, killed and reaped
 
-    def _leave_when_idle(self):
-        while not self.closing.wait(min(1.0, self.idle)):
-            with self.lock:
-                if self.clients:
-                    self.last = time.monotonic()
-                elif time.monotonic() - self.last >= self.idle:
-                    break
-        self.close()
+    # --- jobs ------------------------------------------------------------------------------------
 
-    def _client(self, sock):
-        conn = Conn(sock)
-        with self.lock:
-            self.clients += 1
-        try:
-            reader = sock.makefile("rb")
-            greeted = False
-            while not self.closing.is_set():
-                line = reader.readline(LINE + 1)
-                if not line:
-                    return
-                try:
-                    if len(line) > LINE:
-                        raise Refused("a request is one line of at most 1 MiB")
-                    request = json.loads(line)
-                    if not isinstance(request, dict) or request.get("v") != VERSION:
-                        raise ValueError(f"this service speaks version {VERSION}")
-                    op, args = request.get("op"), request.get("args", {})
-                    if not isinstance(args, dict):
-                        raise ValueError("a request's args are an object")
-                    if not greeted and op != "hello":
-                        raise Refused("say hello first: {settings_dir}")
-                    handler = OPS.get(op)
-                    if handler is None:
-                        raise ValueError(f"no such op: {op!r}")
-                    said = handler(self, conn, args)
-                    greeted = True
-                    if said is ANSWERED:
-                        continue
-                    answer = {"ok": said}
-                except Refused as e:
-                    conn.send({"error": {"kind": "Refused", "message": str(e)}})
-                    return
-                except (ValueError, TypeError, KeyError) as e:
-                    answer = {"error": {"kind": "ValueError", "message": f"missing {e}" if isinstance(e, KeyError) else str(e)}}
-                except OSError as e:
-                    answer = {"error": {"kind": "Failed", "message": str(e)}}
-                if not conn.send(answer):
-                    return
-        except OSError:  # the client went
-            pass
-        finally:
-            with self.lock:
-                for p in self.projects.values():
-                    p.wants = [w for w in p.wants if w.conn is not conn]
-                    p.subscribers.discard(conn)
-                self.clients -= 1
-                self.last = time.monotonic()
-                self.changed.notify_all()  # a want gone may make a source due later
-            conn.close()
+    def token(self, plugin: str) -> str:
+        """The token of plugin `plugin`'s polling jobs (POLL-32, SVC-45)."""
+        return wire.sign(f"plugin:{plugin}", self.key)
+
+    def _job(self, args: list[str], plugin: str | None, timeout: float = TIMEOUT):
+        """A job of its own (a catalog, an action, the paths): what it answered; Error where it failed."""
+        said = jobs.run([*self.job, *args], dict(os.environ), self.token(plugin) if plugin else None, timeout)
+        if not isinstance(said, dict) or not ("ok" in said or "error" in said):
+            raise Error("failed", "the job answered no verdict")
+        if "error" in said:
+            raise Error("failed", str(said["error"]))
+        return said["ok"]
+
+    def _worker(self, p: Project, s: Source) -> jobs.Worker:
+        """The source's job worker: the one there, made from the project's catalog as it is now, or
+        one started now (POLL-33). Error where none could be started."""
+        with self.plock:
+            w, generation = s.worker, p.generation
+            if w is not None and w.alive and s.generation == generation:
+                return w
+            s.worker = None
+        if w is not None:
+            self._retire(w)
+        w = jobs.Worker([*self.job, "worker", p.name, s.plugin, s.name], dict(os.environ), self.token(s.plugin), READY)
+        with self.plock:
+            if self.closing.is_set():
+                w.kill()
+                raise Error("failed", "the polling service is leaving")
+            self.workers.add(w)
+            s.worker, s.generation = w, generation
+        return w
+
+    def _retire(self, w: jobs.Worker) -> None:
+        """A job worker ended, with every process it started (POLL-34, POLL-37, POLL-38), from a
+        thread of its own."""
+        with self.plock:
+            self.workers.discard(w)
+        threading.Thread(target=w.stop, daemon=True).start()
 
     # --- the ops -----------------------------------------------------------------------------------
 
-    def hello(self, conn, args):
-        theirs = args.get("settings_dir")
-        if theirs != self.settings_dir:
-            raise Refused(f"client refused: its settings directory is {theirs}, this polling service's "
-                          f"{self.settings_dir} (SANDBOX_SETTINGS_DIR)")
-        return {"v": VERSION, "stamp": self.stamp, "pid": os.getpid()}
+    def _hello(self, call, settings_dir=None, projects_dir=None):
+        if settings_dir is not None and settings_dir != self.settings_dir:
+            raise Ending("refused", f"Refused: this client's settings directory is {settings_dir}, the polling "
+                                    f"service's {self.settings_dir} (SANDBOX_SETTINGS_DIR)")
+        return self.hello()
 
     def ask(self, name) -> Project:
         """Project `name` of the projects directory, polled from now on (POLL-03). ValueError for
@@ -508,7 +290,7 @@ class Daemon:
             raise ValueError(f"not a project's name: {name!r}")
         if not (Path(self.projects_dir) / f"{name}.json").is_file():
             raise ValueError(f"no project '{name}' in {self.projects_dir}")
-        with self.lock:
+        with self.plock:
             p = self.projects.get(name)
             if p is None:
                 p = self.projects[name] = Project(name)
@@ -516,42 +298,69 @@ class Daemon:
                 self.changed.notify_all()
             return p
 
-    def get(self, conn, args):
-        p = self.ask(args.get("project"))
-        with self.lock:
+    def get(self, call, project):
+        p = self.ask(project)
+        with self.plock:
             return p.view
 
-    def subscribe(self, conn, args):
-        p = self.ask(args.get("project"))
-        with self.lock:  # its answer queued before any change is pushed
-            p.subscribers.add(conn)
-            conn.send({"ok": p.view})
-        return ANSWERED
+    def subscribe(self, call, project):
+        """The view, then each change of it (POLL-16), until the client goes (SVC-21), the project's
+        file is gone (POLL-27) or the service leaves."""
+        try:
+            p = self.ask(project)
+        except ValueError as e:
+            raise Error("bad_request", str(e)) from None
+        pushes: queue.Queue = queue.Queue()
+        with self.plock:
+            p.subscribers.add(pushes)
+            first = p.view
+        try:
+            yield first
+            while not call.closed.is_set():
+                try:
+                    push = pushes.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if push is None:
+                    return
+                yield push
+                if push.get("gone"):
+                    return
+        finally:
+            with self.plock:
+                p.subscribers.discard(pushes)
 
-    def want(self, conn, args):
-        p = self.ask(args.get("project"))
-        plugin, source = self._names(args)
-        seconds = None if args.get("seconds") is None else clamp(args["seconds"])
+    def want(self, call, project, plugin=None, source=None, seconds=None):
+        p = self.ask(project)
+        plugin, source = self._names(plugin, source)
+        seconds = None if seconds is None else clamp(seconds)
         if plugin is not None or source is not None:
             self._sources(p, plugin, source)  # refused where the catalog lists none such (POLL-25)
-        with self.lock:
-            p.wants.append(Want(conn, plugin, source, seconds))
+        want = Want(plugin, source, seconds)
+
+        def gone():  # POLL-07: it lasts while the client's connection is open
+            with self.plock:
+                if want in p.wants:
+                    p.wants.remove(want)
+                self.changed.notify_all()
+        with self.plock:
+            p.wants.append(want)
             self.changed.notify_all()
+        call.closing.append(gone)
         return {}
 
-    def refresh(self, conn, args):
+    def refresh(self, call, project, plugin=None, source=None):
         asked = time.monotonic()
-        p = self.ask(args.get("project"))
-        plugin, source = self._names(args)
+        p = self.ask(project)
+        plugin, source = self._names(plugin, source)
         return self._refresh(p, self._sources(p, plugin, source), asked)
 
-    def action(self, conn, args):
-        p = self.ask(args.get("project"))
-        plugin, name, arg = args.get("plugin"), args.get("name"), args.get("arg", "")
+    def action(self, call, project, plugin, name, arg=""):
+        p = self.ask(project)
         for what, value in (("plugin", plugin), ("action", name)):
-            if not isinstance(value, str) or not NAME.fullmatch(value):
+            if not NAME.fullmatch(value):
                 raise ValueError(f"not a {what}'s name: {value!r}")
-        if not isinstance(arg, str) or len(arg) > ARG:
+        if len(arg) > ARG:
             raise ValueError("an action's argument is a string of at most 64 KiB")
         catalog = self._catalog(p)
         entry = next((e for e in catalog["plugins"] if e["name"] == plugin), None)
@@ -559,33 +368,29 @@ class Daemon:
             raise ValueError(f"Plugin '{plugin}' is not enabled for project '{p.name}'.")
         if name not in (entry.get("actions") or []):
             raise ValueError(f"Plugin '{plugin}' registered no action '{name}'.")
-        ok, said = self.jobs.run(["action", p.name, plugin, name, arg], TIMEOUT)
-        with self.lock:  # then that plugin's sources, at once (POLL-18)
+        try:
+            said, ok = self._job(["action", p.name, plugin, name, arg], plugin), True
+        except Error as e:
+            said, ok = e.message, False
+        with self.plock:  # then that plugin's sources, at once (POLL-18)
             for s in p.sources.values():
                 if s.plugin == plugin:
                     s.again = True
             self.changed.notify_all()
         return {"done": ok, "message": "" if ok else str(said), "result": said if ok else None}
 
-    def shutdown(self, conn, args):
-        threading.Thread(target=self.close, daemon=True).start()
-        return {}
-
     @staticmethod
-    def _names(args) -> tuple:
-        out = []
-        for what in ("plugin", "source"):
-            value = args.get(what)
-            if value is not None and (not isinstance(value, str) or not NAME.fullmatch(value)):
+    def _names(plugin, source) -> tuple:
+        for what, value in (("plugin", plugin), ("source", source)):
+            if value is not None and not NAME.fullmatch(value):
                 raise ValueError(f"not a {what}'s name: {value!r}")
-            out.append(value)
-        return tuple(out)
+        return plugin, source
 
     def _catalog(self, p: Project) -> dict:
         """The project's catalog as its files are now, waiting for it where it is being made or
         they changed (POLL-05): ValueError where none can be had."""
-        deadline = time.monotonic() + TIMEOUT + 2 * GRACE
-        with self.lock:
+        deadline = time.monotonic() + TIMEOUT + 10
+        with self.plock:
             while (p.catalog is None and not p.error or p.cataloging or stale(p)) \
                     and not p.gone and not self.closing.is_set() and time.monotonic() < deadline:
                 self.changed.wait(1.0)
@@ -599,8 +404,8 @@ class Daemon:
         catalog = self._catalog(p)
         if plugin is not None and plugin not in [e["name"] for e in catalog["plugins"]]:
             raise ValueError(f"Plugin '{plugin}' is not enabled for project '{p.name}'.")
-        with self.lock:
-            found = [s for s in p.sources.values() if Want(None, plugin, source, None).matches(s)]
+        with self.plock:
+            found = [s for s in p.sources.values() if Want(plugin, source, None).matches(s)]
         if source is not None and not found:
             raise ValueError(f"No source '{source}'" + (f" of plugin '{plugin}'" if plugin else "") + f" in project '{p.name}'.")
         return found
@@ -612,7 +417,7 @@ class Daemon:
         then, with a note where it is still being composed."""
         def since(t):
             return t is not None and t >= asked
-        with self.lock:
+        with self.plock:
             for s in sources:
                 if not (since(s.ended) or (s.running and since(s.last))):
                     s.again = True  # after the one running, if one is
@@ -634,15 +439,22 @@ class Daemon:
     def _schedule(self):
         """Looks at the projects asked about: drops one whose file is gone (POLL-03), runs its
         catalog first, and again once the files it was read from changed (POLL-05), then each
-        source due (POLL-06), one call of each at a time (POLL-09)."""
+        source due (POLL-06), one call of each at a time (POLL-09); ends each job worker that runs no
+        call and that no want names (POLL-37), or that an older catalog made (POLL-34)."""
         while not self.closing.is_set():
-            with self.lock:
+            with self.plock:
                 now = time.monotonic()
                 wake = now + TICK
                 for p in list(self.projects.values()):
                     if not (Path(self.projects_dir) / f"{p.name}.json").is_file():
                         self._drop(p)
                         continue
+                    for s in p.sources.values():
+                        if s.worker is not None and not s.running and (
+                                s.generation != p.generation or not s.worker.alive
+                                or not any(w.matches(s) for w in p.wants)):
+                            self._retire(s.worker)
+                            s.worker = None
                     if p.cataloging:
                         continue
                     if (p.catalog is None and p.error is None) or (p.error and now >= p.retry) or stale(p):
@@ -665,15 +477,26 @@ class Daemon:
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def _drop(self, p: Project):
+        """The project's file is gone: its view dropped, its subscribers told (POLL-27), its sources'
+        job workers ended (POLL-38)."""
         p.gone = True
         del self.projects[p.name]
-        for conn in list(p.subscribers):
-            conn.send({"project": p.name, "gone": True})
+        for pushes in list(p.subscribers):
+            pushes.put({"project": p.name, "gone": True})
+        for s in p.sources.values():
+            if s.worker is not None:
+                self._retire(s.worker)
+                s.worker = None
         self.changed.notify_all()
 
     def _run_catalog(self, p: Project):
-        ok, said = self.jobs.run(["catalog", p.name], TIMEOUT)
-        with self.lock:
+        try:
+            said, ok = self._job(["catalog", p.name], None), True
+        except Error as e:
+            said, ok = e.message, False
+        except Exception as e:  # noqa: BLE001 - the catalog failed, whatever it was: tried again
+            said, ok = f"{type(e).__name__}: {e}", False
+        with self.plock:
             p.cataloging = False
             if ok:
                 try:
@@ -693,7 +516,8 @@ class Daemon:
 
     def _take_catalog(self, p: Project, catalog: dict):
         """The project's plugins and sources as the catalog lists them: a source it listed before
-        keeps its last result (POLL-12), one it no longer lists is gone, a new one is called at once."""
+        keeps its last result (POLL-12), one it no longer lists is gone (its job worker with it), a
+        new one is called at once; every later call goes to a job worker of this catalog (POLL-34)."""
         sources = {}
         for entry in catalog["sources"]:
             plugin, name = str(entry["plugin"]), str(entry["name"])
@@ -704,12 +528,27 @@ class Daemon:
             if not isinstance(entry.get("name"), str):
                 raise ValueError("a plugin without a name")
         files = {str(f): sig for f, sig in dict(catalog.get("files") or {}).items()}
+        for key, s in p.sources.items():
+            if key not in sources and s.worker is not None and not s.running:
+                self._retire(s.worker)
+                s.worker = None
         p.catalog, p.error, p.files, p.sources = catalog, None, files, sources
+        p.generation += 1
 
     def _call(self, p: Project, s: Source):
-        ok, said = self.jobs.run(["source", p.name, s.plugin, s.name, f"{s.timeout:g}"], s.timeout)
-        with self.lock:
+        try:
+            said, ok = self._worker(p, s).call({"seconds": s.timeout}, s.timeout), True
+        except Error as e:
+            said, ok = e.message, False
+        except Exception as e:  # noqa: BLE001 - the call failed, whatever it was: the source is called again
+            said, ok = f"{type(e).__name__}: {e}", False
+        with self.plock:
             s.running, s.ended = False, s.last
+            w = s.worker
+            if w is not None and (not w.alive or s.generation != p.generation or p.gone
+                                  or p.sources.get((s.plugin, s.name)) is not s):
+                self._retire(w)  # gone mid-call (POLL-35), or of an older catalog (POLL-34)
+                s.worker = None
             if ok:
                 try:
                     said = compose.check(said, s.plugin)
@@ -747,15 +586,19 @@ class Daemon:
     def _show(self, p: Project, view: dict):
         if view != p.view:
             p.view = view
-            for conn in list(p.subscribers):
-                conn.send({"project": p.name, "view": view})
+            for pushes in list(p.subscribers):
+                if pushes.qsize() >= BACKLOG:  # a client that does not read: its stream ends
+                    pushes.put(None)
+                    p.subscribers.discard(pushes)
+                    continue
+                pushes.put({"project": p.name, "view": view})
 
     def _composer(self, p: Project):
         """Composes project `p` anew until nothing of it changed since; a project's composer, which
         holds no other's back. A view that cannot be composed keeps its last, with a note saying
         why: a view never stands still for it."""
         while True:
-            with self.lock:
+            with self.plock:
                 if not p.dirty or p.gone or self.closing.is_set():
                     p.composing = False
                     self.changed.notify_all()
@@ -771,7 +614,7 @@ class Daemon:
                 failed.append(str(e))
             else:
                 p.good = view
-            with self.lock:
+            with self.plock:
                 p.clean = not failed  # a build that failed, or failed in part, is tried again
                 if not p.gone:
                     self._show(p, view)
@@ -812,45 +655,5 @@ class Daemon:
                 "repo": catalog.get("repo", ""), "described": described}
 
 
-OPS = {"hello": Daemon.hello, "get": Daemon.get, "subscribe": Daemon.subscribe, "want": Daemon.want,
-       "refresh": Daemon.refresh, "action": Daemon.action, "shutdown": Daemon.shutdown}
-
-
-def _sweeping(daemon: Daemon):
-    """What a job left behind is killed within seconds, whether or not another job ends."""
-    while not daemon.closing.wait(5):
-        daemon.jobs.sweep()
-
-
-def main(argv):
-    if len(argv) < 2:
-        print("usage: daemon.py DIR JOB...", file=sys.stderr)
-        return 2
-    folder, command = Path(argv[0]), argv[1:]
-    try:
-        fd = open_dir(folder, create=True)
-    except (Refused, OSError) as e:
-        print(f"❌ polling service: {e}", file=sys.stderr, flush=True)
-        return 1
-    try:
-        jobs = Jobs(command, reaper=subreaper())
-        ok, paths = jobs.run(["paths"], TIMEOUT)
-        if not ok or not isinstance(paths, dict):
-            print(f"❌ polling service: its paths job failed: {paths}", file=sys.stderr, flush=True)
-            return 1
-        daemon = Daemon(folder, fd, jobs, paths, idle=float(os.environ.get("SANDBOX_POLL_IDLE", IDLE)))
-    except OSError as e:
-        print(f"❌ polling service: {e}", file=sys.stderr, flush=True)
-        return 1
-    finally:
-        os.close(fd)
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(sig, lambda *_: threading.Thread(target=daemon.close, daemon=True).start())
-    threading.Thread(target=_sweeping, args=(daemon,), daemon=True).start()
-    daemon.serve()
-    daemon.close()
-    return 0
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(Poll(sys.argv[1:] or None).main())

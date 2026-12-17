@@ -2,10 +2,14 @@
 plugins, and the project's view (the polling service's jobs, composed as it composes them)."""
 import http.server
 import json
+import os
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -98,11 +102,58 @@ def github(sb, request):
 
 def job(env: dict, *argv: str) -> dict:
     """A job of the driver interface's, as the polling service runs it: a process of its own, with
-    `env`; its one line, {"ok": …} or {"error": why}."""
+    `env`; its one line, {"ok": …} or {"error": why}. `source P PLUGIN NAME SECONDS` is one call of
+    that source's job worker (POLL-10: worker_call)."""
+    if argv[:1] == ("source",) and len(argv) == 5:
+        return worker_call(env, *argv[1:4], float(argv[4]))
     done = subprocess.run([*views.JOB, *argv], env=env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
+
+
+def worker_call(env: dict, project: str, plugin: str, source: str, timeout: float = 30) -> dict:
+    """One call of the source's job worker (`views.py job worker P PLUGIN NAME`), as the polling
+    service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
+    error where it could not load the plugin or its source; {"error": "timed out after N s"} where
+    the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=env, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    lines = selectors.DefaultSelector()
+    lines.register(proc.stdout, selectors.EVENT_READ)
+    buffer = bytearray()
+
+    def said(within):
+        """Its next line, or None once `within` seconds passed without one."""
+        end = time.monotonic() + within
+        while b"\n" not in buffer:
+            if time.monotonic() >= end or not lines.select(end - time.monotonic()):
+                return None
+            chunk = os.read(proc.stdout.fileno(), 1 << 16)
+            if not chunk:
+                return {"error": "the worker ended without an answer"}
+            buffer.extend(chunk)
+        line, _, rest = bytes(buffer).partition(b"\n")
+        buffer[:] = rest
+        return json.loads(line)
+
+    try:
+        ready = said(180)
+        if ready is None or "ready" not in ready:
+            return ready or {"error": "the worker did not get ready"}
+        proc.stdin.write(b"{}\n")
+        proc.stdin.flush()
+        answer = said(timeout)
+        return answer if answer is not None else {"error": f"timed out after {timeout:g} s"}
+    finally:
+        lines.close()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait(30)
+        proc.stdin.close()
+        proc.stdout.close()
 
 
 def view_of(env: dict, project: str = "project") -> dict:

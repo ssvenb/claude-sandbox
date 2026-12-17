@@ -22,7 +22,6 @@ it meets a plugin (SEC-30).
                                                        jobs.Worker); its part of the view, run in this
                                                        process, which the service kills at the call's
                                                        timeout with whatever it started (POLL-11)
-    python -I views.py job source P PLUGIN NAME SECONDS   one source's part of the view, a process of its own
     python -I views.py job action P PLUGIN NAME ARG    one action, ARG as data (POLL-25)
     python -I views.py job view-provide P PLUGIN TYPE WHICH   a token of P's configuration without a role
                                                        from PLUGIN's provider (CRED-11), for the
@@ -295,21 +294,6 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
 
 
-def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -> dict:
-    """One source of project `name`'s plugin: its part of the view (PLG-23). What fails raises."""
-    ctx = Context(name, environ_)
-    api = ctx.loaded(plugin)
-    if api is None or source_ not in api.sources:
-        raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
-    view = view_env(api, ctx.env, name, JOB)
-    result = api.sources[source_].fn(view)
-    if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
-        raise Die(f"returned {type(result).__name__}, not its part of the view.")
-    out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
-    out["notes"] = [*map(str, view.notes), *out["notes"]]
-    return out
-
-
 def worker(name: str, plugin: str, source_: str) -> int:
     """Project `name`'s plugin's source `source_`'s job worker (POLL-10): its plugin loaded once, in
     this process, then each call a line on its standard input answered by a line on its standard
@@ -404,7 +388,7 @@ def job(argv: list[str]) -> dict:
     or runs a plugin's code runs supervised, under the call's timeout."""
     kind, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
-        if kind in ("catalog", "source", "action"):  # a plugin's code reads os.environ too (POLL-21)
+        if kind in ("catalog", "action"):  # a plugin's code reads os.environ too (POLL-21)
             bare = without_settings(dict(os.environ), declared(os.environ))
             os.environ.clear()
             os.environ.update(bare)
@@ -412,8 +396,6 @@ def job(argv: list[str]) -> dict:
             return {"ok": identity()}
         if kind == "catalog" and len(args) == 1:
             return {"ok": in_process(lambda: catalog(args[0]), TIMEOUT)}
-        if kind == "source" and len(args) == 4:
-            return {"ok": in_process(lambda: source(*args[:3]), float(args[3]))}
         if kind == "action" and len(args) == 4:
             done = in_process(lambda: action(*args), TIMEOUT)
             return {"ok": {} if done is None else done}
@@ -424,7 +406,7 @@ def job(argv: list[str]) -> dict:
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] != "job":
-        print("usage: views.py job paths | catalog P | worker P PLUGIN NAME | source P PLUGIN NAME SECONDS | action P PLUGIN NAME ARG",
+        print("usage: views.py job paths | catalog P | worker P PLUGIN NAME | action P PLUGIN NAME ARG",
               file=sys.stderr)
         return 2
     os.chdir(SANDBOX)

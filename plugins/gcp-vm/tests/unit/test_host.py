@@ -83,19 +83,27 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
 
 
-def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_its_source_reads(vm_sb, hosted, viewed):
-    """The runs' VMs, as `live` items of a source every 2 s."""
-    items = vm_sb.home / ".local/state/claude-sandbox/gcp-vm/items.json"
+def test_the_broker_shows_the_vm_to_the_web_ui_in_the_entry_its_source_reads(vm_sb, hosted, viewed):
+    """The runs' VMs, as `live` items of a source every 2 s: each run's entry `items` in the plugin data
+    service (DATA-09), which the broker keeps as the plugin of the run (its token, no file of its own)."""
+    from acceptance.services import ask, data_daemon
     hosted("gcp-vm", **settings())
-    assert f"--items-file {items}" in broker_argv(vm_sb)
+    assert "--items-file" not in broker_argv(vm_sb) and "--token-fd" in broker_argv(vm_sb)
     vm_sb.config({"plugins": {"gcp-vm": {"enabled": True}}})
-    vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
-    items.write_text(json.dumps([vm, "not an item"]))
-    said = viewed(**settings())
-    assert said["live"] == [vm]
-    assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
-    items.unlink()
-    assert viewed(**settings())["live"] == []  # no VM yet
+    daemon = data_daemon(vm_sb.home, vm_sb._env({}))
+    try:
+        assert viewed(**settings())["live"] == []  # no VM yet
+        vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
+        run = "0a1b2c-00000000"
+        assert "ok" in ask(vm_sb.home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(vm_sb.home)}})
+        assert "ok" in ask(vm_sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([vm, "not an item"])},
+                           f"plugin:gcp-vm@{run}")
+        said = viewed(**settings())
+        assert said["live"] == [vm]
+        assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
+    finally:
+        if daemon is not None:
+            daemon.stop()
 
 
 def test_the_project_and_machine_type_come_from_the_settings(vm_sb, hosted):
@@ -261,3 +269,24 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted)
     s = hosted("gcp-vm", **env)
     assert f"--region {fake.REGION}" in broker_argv(vm_sb) and f"--vm-service-account {reader}" in broker_argv(vm_sb)
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+
+
+def test_the_source_shows_no_chip_of_a_run_whose_broker_no_longer_runs():
+    """VM-72: a run's entry items shown while the process its entry broker.json names runs (or where
+    there is none); not once that process is gone (its run's process killed, the broker's removal of the
+    chip refused) or the entry is not one."""
+    from types import SimpleNamespace
+    plugin = load("plugins/gcp-vm/plugin.py")
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    chip = lambda run: json.dumps([{"run_id": run}])  # noqa: E731
+    entries = {
+        "a-1": {"items": chip("a"), "broker.json": json.dumps({"pid": os.getpid(), "start": plugin.started(os.getpid())})},
+        "b-1": {"items": chip("b"), "broker.json": json.dumps({"pid": dead.pid, "start": "1"})},
+        "c-1": {"items": chip("c")},
+        "d-1": {"items": chip("d"), "broker.json": json.dumps({"pid": os.getpid(), "start": "0"})},  # its pid taken again
+        "e-1": {"items": chip("e"), "broker.json": "[]"},
+    }
+    data = SimpleNamespace(list=lambda scope: {r: sorted(e) for r, e in entries.items()},
+                           get=lambda scope, key, run=None: entries[run].get(key))
+    assert plugin.vms(SimpleNamespace(data=data)) == {"live": [{"run_id": "a"}, {"run_id": "c"}]}

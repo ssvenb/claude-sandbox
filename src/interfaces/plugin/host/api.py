@@ -20,12 +20,14 @@ plugin (PLG-14):
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
         run.pass_value("GH_HOST", run.config(".host", "github.com"))
         run.put_credential("vm-key", key)   # a file of /run/credentials, until removed (remove_credential)
+        run.data.put("run", "items", text)  # an entry of the plugin's in the plugin data service (PLG-53)
 
     def minted(run):                     # a job of the credentials service's, for each run: the credential,
         return run.token("github-app")   # None for none (a JobRun: its env, config, token)
 
     def pulls(view):                     # the view's context (View): the project's, without a role
         token = view.token("github-app") # None: there is none, and a note says why
+        kept = view.data.list("run")     # the plugin's entries of every run: {run: [key, …]}
         return {"run_items": [...], "notes": [...]}
 
     def mint(request):                   # a provider's: the token alone, None for none of that type here
@@ -50,6 +52,10 @@ the user's service key); a timed credential (`api.credential`) it mints itself, 
 interface's for each run (JobRun); and its token providers (provide_token) answer `run.token` and
 `view.token` there, each mint a job too, in the configuration they are asked in: the run's, or the
 project's without a role, only the enabled plugins' of it (PLG-33, PLG-34, CRED-11).
+
+What a plugin keeps on the host is the plugin data service's (layer 3): `run.data` and `view.data`
+(Data) put, get, list, remove, append to its entries and give their files' paths, as the plugin of
+the run or as its polling job (`plugin:<name>`), each on the plugin's own entries alone (PLG-53).
 """
 from __future__ import annotations
 
@@ -71,6 +77,7 @@ from services.credentials.host.client import DEFAULT_TIMEOUT, Credentials, Error
 from services.credentials.host.tokens import WHICH, TokenError
 from services.credproxy.host import serve as credproxy
 from services.delegation.host import serve as delegation
+from services.plugin_data.host.client import PluginData
 from services.sandbox.host.spec import Helpers, Refused
 
 from . import mirror
@@ -83,6 +90,44 @@ TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), a
 PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
 OPEN = "credentials.open"  # in a run's spec's state: what opens the run on the credentials service, where it is not yet
 SERVICE_RUN = "credentials.run"  # in a run's spec's state: the run's id on the services (its RUN_ID and its key's digest)
+DATA_OPEN = "plugin-data.open"  # in a run's spec's state: what opens the run on the plugin data service, where it is not yet
+
+
+class Data:
+    """A plugin's entries in the plugin data service (PLG-53, DATA-02..DATA-04), as the caller `open()`
+    reaches it as (a PluginData): those of a run (scope "run") or the plugin's own ("plugin"). `run`
+    names the run, the run's id on the services: a run's hooks leave it out (their own run), a
+    source or an action (the plugin's polling job) names it for an entry of a run, but for `list` of
+    the scope "run", which without it answers every run's: {run: [key, …]}. What the service refuses
+    raises its error (.kind, .message)."""
+
+    def __init__(self, open_):
+        self._open = open_
+
+    def put(self, scope: str, key: str, data: str, run: str | None = None) -> None:
+        """`data` (text) kept under `key`, replacing an entry of that key in one step (DATA-02)."""
+        self._open().put(scope, key, data, run)
+
+    def get(self, scope: str, key: str, run: str | None = None) -> str | None:
+        """The entry's data, None where there is none."""
+        return self._open().get(scope, key, run)
+
+    def list(self, scope: str, prefix: str | None = None, run: str | None = None):
+        """The scope's keys, sorted; with `prefix`, those that start with it."""
+        return self._open().list(scope, prefix, run)
+
+    def remove(self, scope: str, key: str, run: str | None = None) -> None:
+        """The entry gone; none there: nothing changes."""
+        self._open().remove(scope, key, run)
+
+    def append(self, scope: str, key: str, line: str, run: str | None = None) -> None:
+        """`line` added at the entry's end, the entry made where there is none (a log, DATA-03)."""
+        self._open().append(scope, key, line, run)
+
+    def path(self, scope: str, key: str, run: str | None = None) -> str | None:
+        """The file the entry is kept in, for a host program that reads one (DATA-04), which the
+        plugin only reads; None where there is no entry."""
+        return self._open().path(scope, key, run)
 
 
 class Api:
@@ -336,7 +381,7 @@ class Run(Helpers):
     the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
     then. `put_credential`, `remove_credential`, `token` and `has_token` ask the credentials service,
-    as the plugin of the run (`kind`: or the agent)."""
+    as the plugin of the run (`kind`: or the agent); `data` is its entries in the plugin data service."""
 
     def __init__(self, spec, name: str, directory: Path, env: dict, plugins=(), who: str = "", kind: str = "plugin"):
         super().__init__(spec, who or f"Plugin '{name}'", env)
@@ -370,6 +415,22 @@ class Run(Helpers):
         except ServiceError as e:
             raise ServiceError(e.kind, f"{what}: {e.message}") from None
 
+    @property
+    def data(self) -> Data:
+        """The plugin's entries in the plugin data service, as the plugin of the run (PLG-53)."""
+        return Data(self._plugin_data)
+
+    def _plugin_data(self) -> PluginData:
+        """The plugin data service as this plugin of the run (SVC-25), the run opened on it first
+        where it is not yet."""
+        opener = self.spec.state.get(DATA_OPEN)
+        if opener is not None:
+            opener()
+        try:
+            return PluginData(sign(self._identity(), self.env), self.env)
+        except ServiceError as e:
+            self.die(e.message)
+
     def put_credential(self, name: str, data: str) -> None:
         """`data` (text) as /run/credentials/<name>, replacing one of that name in one step, in place
         once this returns (CRED-02). What the service refuses raises its error (.kind, .message):
@@ -399,6 +460,9 @@ class Run(Helpers):
         process inherits (SVC-32: never on its command line): the read end of a pipe holding it,
         which the caller hands the process (pass_fds) and closes."""
         token = self._credentials().client.token
+        opener = self.spec.state.get(DATA_OPEN)  # the process may keep entries with it too (the broker's items)
+        if opener is not None:
+            opener()
         r, w = os.pipe()
         os.write(w, token.encode())
         os.close(w)
@@ -497,7 +561,7 @@ class View:
     REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project;
     `token(type)` a token of the project's configuration without a role, which the credentials
     service answers for the polling job of the plugin (`plugin:<name>`) of project `project`, running
-    the driver interface's jobs (`job`) for it."""
+    the driver interface's jobs (`job`) for it; `data` the plugin's entries in the plugin data service."""
 
     def __init__(self, name: str, directory: Path, env: dict, project: str = "", job: list | None = None):
         self.name = name
@@ -506,6 +570,12 @@ class View:
         self.repo = self.env.get("REPO_URL") or ""
         self.notes: list[str] = []
         self.project, self.job = project, list(job or [])
+
+    @property
+    def data(self) -> Data:
+        """The plugin's entries in the plugin data service, as its polling job (`plugin:<name>`):
+        those of every run, naming the run, and its own (PLG-53, DATA-05)."""
+        return Data(lambda: PluginData(sign(f"plugin:{self.name}", self.env), self.env))
 
     def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
         """A token of the authentication type `kind` for the project's configuration without a role,

@@ -404,43 +404,77 @@ def test_a_vm_google_deleted_is_forgotten_and_up_makes_another(make, gce):
 
 # --- the web UI -----------------------------------------------------------------------------
 
-def test_the_vm_is_a_chip_on_its_runs_session_while_it_exists(make, tmp_path):
-    items = tmp_path / "items.json"
-    items.write_text(json.dumps([{"run_id": "other1", "title": "VM", "url": "u"}]))
-    b = make(items_file=str(items))
-    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+class Data:
+    """The plugin data service as the run's gcp-vm plugin, stood in for: its entries of the run, or
+    an error for every call (fails)."""
+
+    def __init__(self, fails=False):
+        self.entries, self.fails = {}, fails
+
+    def put(self, scope, key, data, run=None):
+        if self.fails:
+            raise broker_error("the plugin data service does not answer")
+        self.entries[(scope, key)] = data
+
+    def remove(self, scope, key, run=None):
+        if self.fails:
+            raise broker_error("the plugin data service does not answer")
+        self.entries.pop((scope, key), None)
+
+    def items(self):
+        return json.loads(self.entries.get(("run", "items"), "[]"))
+
+
+def broker_error(message):
+    e = Exception(message)
+    e.message = message
+    return e
+
+
+def test_the_vm_is_a_chip_on_its_runs_session_while_it_exists(make):
+    """DATA-09: the run's entry items, put whole while the VM exists, removed with it."""
+    data = Data()
+    b = make(data=data)
+    assert data.entries == {}
     b.up()
-    other, mine = json.loads(items.read_text())
-    assert other["run_id"] == "other1"
+    [mine] = data.items()
     assert mine == {"run_id": "abc123", "ref": "VM", "icon": "vm",
                     "title": f"VM sandbox-vm-abc123: n2-standard-4 in {b.zone}",
                     "url": f"https://console.cloud.google.com/compute/instancesDetail/zones/{b.zone}/instances/"
                            f"sandbox-vm-abc123?project={fake.PROJECT}"}
     b.down("asked to")
-    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+    assert data.entries == {}
 
 
-def test_a_vm_google_deleted_is_no_chip_any_more(make, gce, tmp_path):
-    items = tmp_path / "items.json"
-    b = make(items_file=str(items))
+def test_a_vm_google_deleted_is_no_chip_any_more(make, gce):
+    data = Data()
+    b = make(data=data)
     b.up()
     gce.instances.clear()
     b.probe = None
     b.clock.now += broker.PROBE_EVERY
     b.tick()
-    assert json.loads(items.read_text()) == []
+    assert data.items() == []
 
 
-def test_publish_starts_a_missing_or_broken_file_afresh(tmp_path):
-    items = tmp_path / "items.json"
-    broker.publish(str(items), "abc123", {"title": "VM", "url": "u"})
-    assert json.loads(items.read_text()) == [{"title": "VM", "url": "u", "run_id": "abc123"}]
-    items.write_text("{not json")
-    broker.publish(str(items), "abc123", None)
-    assert json.loads(items.read_text()) == []
+def test_a_plugin_data_service_that_refuses_is_logged_and_the_vm_kept(make, capsys):
+    b = make(data=Data(fails=True))
+    b.up()
+    assert b.vm and "publishing the VM to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
 
 
-def test_without_an_items_file_nothing_is_published(make, tmp_path):
+def test_the_broker_names_its_process_in_the_runs_entry_broker_json(make, capsys):
+    """VM-72: the source shows the run's chip only while this process runs: its pid and start time."""
+    data = Data()
+    make(data=data).announce()
+    assert json.loads(data.entries[("run", "broker.json")]) == {"pid": os.getpid(), "start": broker.process_start(os.getpid())}
+    assert broker.process_start(os.getpid()) and broker.process_start(2 ** 22 + 1) is None
+    make(data=Data(fails=True)).announce()
+    assert "announcing the broker to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
+    make().announce()  # no service: nothing to say
+
+
+def test_without_the_plugin_data_service_nothing_is_published(make, tmp_path):
     b = make()
     b.up()
     assert not list(tmp_path.glob("**/*.json"))
@@ -545,13 +579,15 @@ def test_VM_73_a_credentials_service_that_refuses_is_logged_and_the_vm_kept(make
 
 
 def test_VM_73_the_token_comes_on_a_descriptor_never_the_command_line():
-    """SVC-32: --token-fd: the plugin's token read from it, for the credentials service's client."""
+    """SVC-32: --token-fd: the plugin's token read from it, for the credentials service's client and
+    the plugin data service's."""
     r, w = os.pipe()
     os.write(w, b"plugin:gcp-vm@abc123.mac\n")
     os.close(w)
-    service = broker.credentials_of(r)
-    assert service.client.token == "plugin:gcp-vm@abc123.mac" and service.client.service == "credentials"
-    assert broker.credentials_of(-1) is None
+    credentials, data = broker.services_of(r)
+    assert credentials.client.token == "plugin:gcp-vm@abc123.mac" and credentials.client.service == "credentials"
+    assert data.client.token == "plugin:gcp-vm@abc123.mac" and data.client.service == "plugin-data"
+    assert broker.services_of(-1) == (None, None)
 
 
 def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):

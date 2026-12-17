@@ -914,7 +914,8 @@ def test_a_skipped_driver_gets_nothing_and_keeps_what_an_earlier_run_installed(h
     done = host.run(root / "install.sh", "--yes", "--skip", "a")
     assert done.returncode == 0, done.stdout + done.stderr
     assert unit.read_text() == before and (host.bin() / "a-cmd").is_symlink()
-    assert calls(done, "hook a") == [] and [c for c in done.log if "a.service" in c] == []
+    # The services' units aside (SVC-03): claude-sandbox-plugin-data.service ends in "a.service" too.
+    assert calls(done, "hook a") == [] and [c for c in drivers_calls(done.log, root) if "a.service" in c] == []
     assert calls(done, "hook b")
 
 

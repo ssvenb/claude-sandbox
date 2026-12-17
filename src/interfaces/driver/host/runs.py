@@ -44,9 +44,10 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .credentials import RunCredentials, service_run
+from .plugin_data import RunPluginData
 from .auth import apply_auth
 from . import scopes
-from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
+from .config import (apply_settings, declared, keep_service_run, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
                      without_settings)
 from .scopes import ROLE_NAME
 
@@ -327,15 +328,21 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
     # The host stages, in this process: the agent's and every plugin's hooks (SEC-29). Their exit
     # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
     stage = Stage(stage_env)
-    credentials = None
+    credentials = data = None
     try:
         # The run on the credentials service first (SVC-09: one that does not answer stops it here,
         # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
         # host stage is done, before the image is built (TOK-09).
         from . import views  # the jobs' command (views.JOB): views.py uses this module
-        # Its id there: its RUN_ID, and its project, project group or directory (INST-01).
-        credentials = RunCredentials(stage, agent_api, loaded, views.JOB, service_run(stage_env["RUN_ID"], opts["key"]))
+        # Its id there: its RUN_ID, and its project, project group or directory (INST-01), kept
+        # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
+        run = service_run(stage_env["RUN_ID"], opts["key"])
+        credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
         credentials.open()
+        keep_service_run(env, env["RUN_ID"], run)
+        # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
+        data = RunPluginData(stage, run)
+        data.open()
         stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root())
         credentials.mint()
         env = stages.stage_env_after(stage.env)
@@ -391,6 +398,8 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         finally:
             if credentials is not None:
                 credentials.close()
+            if data is not None:
+                data.close()
 
 
 def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:

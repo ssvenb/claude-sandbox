@@ -10,7 +10,8 @@ and the service interface's wire spoken as any client would (SVC-14, SVC-23): on
     a client's error    an exception with .kind (SVC-18) and .message (SVC-48)
 
 `credentials_service` (an autouse fixture each acceptance folder whose tests run runs imports into its
-conftest.py) has the credentials service's daemon answer in the HOME of a test that uses `sb`, as
+conftest.py) has the credentials service's daemon, and the plugin data service's where the checkout
+has it (DATA_FOLDERS), answer in the HOME of a test that uses `sb`, as
 install.sh and systemd have it answer on a user's machine (SVC-03): its environment file and service
 key written where install.sh writes them (INST-88, SVC-29), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it. A checkout without
@@ -38,6 +39,14 @@ from support.harness import REPO
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
 ENVIRONMENT = ".config/claude-sandbox/environment"  # INST-88
 KEY = f"{STATE}/service.key"  # SVC-29
+DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
+DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
+
+
+def data_folder(root: Path = REPO) -> str:
+    """The plugin data service's folder in src/services/ of the checkout `root`: the one with a
+    service.json, else the expected one (named in a failure)."""
+    return next((f for f in DATA_FOLDERS if manifest_file(f, root).is_file()), DATA_FOLDERS[0])
 
 
 def manifest_file(name: str = "credentials", root: Path = REPO) -> Path:
@@ -120,10 +129,13 @@ def until(test, within: float, every: float = 0.1):
 
 class Daemon:
     """A service's daemon, started as its unit would start it, in HOME `home`, with `env` (else this
-    process's environment with HOME `home`)."""
+    process's environment with HOME `home`): `name` its directory's (SVC-10), `folder` its folder's in
+    src/services/ where that is another (the plugin data service's: data_folder())."""
 
-    def __init__(self, home, env: dict | None = None, name: str = "credentials", root: Path = REPO):
+    def __init__(self, home, env: dict | None = None, name: str = "credentials", root: Path = REPO,
+                 folder: str | None = None):
         self.home, self.name, self.root = Path(home), name, Path(root)
+        self.folder = folder or name
         self.env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
         self.env["HOME"] = str(home)
         for k in ("INVOCATION_ID", "XDG_CONFIG_HOME"):  # not in a unit; HOME's own config directory
@@ -142,7 +154,7 @@ class Daemon:
     def start(self, wait: bool = True, **extra) -> "Daemon":
         self.stop()
         with open(self.out, "w") as out:
-            self.proc = subprocess.Popen(command(self.name, self.root), env={**self.env, **extra}, cwd="/",
+            self.proc = subprocess.Popen(command(self.folder, self.root), env={**self.env, **extra}, cwd="/",
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
         if wait:
@@ -251,20 +263,30 @@ class Wire:
 # --- the autouse fixture ---------------------------------------------------------------------------
 
 class Pending:
-    """The test's credentials daemon, started just before its body (`daemon`, once it runs)."""
+    """The test's credentials daemon, started just before its body (`daemon`, once it runs), and the
+    plugin data service's where the checkout has one (`data`, once it runs)."""
 
     def __init__(self, sb):
-        self.sb, self.daemon = sb, None
+        self.sb, self.daemon, self.data = sb, None, None
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
 
     def start(self, wait: bool = False) -> None:
-        if self.daemon is not None or manifest("credentials", self.root) is None:
-            return
         env = self.sb._env(self.extra)
         home = Path(env["HOME"])
+        folder = data_folder(self.root)
+        if self.data is None and manifest(folder, self.root) is not None:
+            prepare(home, env)
+            self.data = Daemon(home, env, name=DATA, root=self.root, folder=folder).start(wait=wait)
+        if self.daemon is not None or manifest("credentials", self.root) is None:
+            return
         prepare(home, env)
         self.daemon = Daemon(home, env, root=self.root).start(wait=wait)
+
+    def stop(self) -> None:
+        for d in (self.daemon, self.data):
+            if d is not None:
+                d.stop()
 
     def restart(self, **extra) -> None:
         """The daemon stopped and started again, `extra` added to its environment (libfaketime's, say);
@@ -287,8 +309,7 @@ def credentials_service(request):
     pending = Pending(request.getfixturevalue("sb"))
     request.node.stash[PENDING] = pending
     yield pending
-    if pending.daemon is not None:
-        pending.daemon.stop()
+    pending.stop()
 
 
 PENDING = pytest.StashKey[Pending]()
@@ -302,7 +323,57 @@ def pytest_runtest_call(item):
         pending.start()
         # Answering before the body runs, which may rearrange HOME (its environment file among it):
         # a daemon that does not start is the test's to find, not this hook's.
-        d = pending.daemon
-        if d is not None:
-            until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
+        for d in (pending.daemon, pending.data):
+            if d is not None:
+                until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
     yield
+
+
+# --- the plugin data service, as a test asks it ----------------------------------------------------
+
+def ask(home, op: str, args: dict | None = None, identity: str | None = None, name: str = DATA):
+    """One request to the service `name` answering in `home`, as `identity` (its token, SVC-29) or as
+    the driver (none): its answer, after hello (SVC-15)."""
+    with Wire(socket_of(home, name), token(home, identity) if identity else None) as w:
+        said = w.call("hello")
+        assert isinstance(said, dict) and "ok" in said, f"SVC-15: hello answered {said}"
+        return w.call(op, args or {})
+
+
+def run_entries(home, plugin: str) -> dict:
+    """Every run's entries of `plugin` in the plugin data service answering in `home`, as its polling
+    job reaches them (DATA-05: `list` of the scope `run` without a run, each entry with its run's id):
+    {(run, key): data}."""
+    said = ask(home, "list", {"scope": "run"}, f"plugin:{plugin}")
+    assert isinstance(said, dict) and "ok" in said, f"DATA-05: plugin:{plugin}'s list of every run's entries: {said}"
+    found = {}
+    for run, key in pairs(said["ok"]):
+        got = ask(home, "get", {"scope": "run", "key": key, "run": run}, f"plugin:{plugin}")
+        assert isinstance(got, dict) and "ok" in got, f"DATA-05: plugin:{plugin}'s get of {run}'s {key}: {got}"
+        found[(run, key)] = got["ok"]
+    return found
+
+
+def pairs(listed) -> set:
+    """`list`'s answer of every run's entries (DATA-05), {run: [key, …]} or [{"run", "key"}, …], as
+    {(run, key)}."""
+    if isinstance(listed, dict):
+        assert all(isinstance(v, list) for v in listed.values()), f"DATA-05: {listed}"
+        return {(r, k) for r, keys in listed.items() for k in keys}
+    assert isinstance(listed, list) and all(isinstance(e, dict) and "run" in e and "key" in e for e in listed), \
+        f"DATA-05: every run's entries, each with its run's id: {listed}"
+    return {(e["run"], e["key"]) for e in listed}
+
+
+def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | None:
+    """The plugin data service's daemon started in `home` (prepared as install.sh leaves it), where
+    none answers there yet: the Daemon to stop, or None."""
+    try:
+        with Wire(socket_of(home, DATA), timeout=5) as w:
+            if "ok" in (w.call("hello") or {}):
+                return None
+    except OSError:
+        pass
+    env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
+    prepare(home, env)
+    return Daemon(home, env, name=DATA, root=root, folder=data_folder(root)).start()

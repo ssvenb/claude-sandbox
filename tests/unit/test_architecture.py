@@ -968,16 +968,22 @@ def host_code() -> list[str]:
     return found
 
 
-def credential_writes(path: str, text: str) -> list[str]:
-    """Each line of `path` that writes a file in the credentials service's place, as "path:line"."""
-    if path.startswith("src/services/credentials/"):
+def place_writes(path: str, text: str, place: re.Pattern, owner: str) -> list[str]:
+    """Each line of `path` that writes a file in a service's place (what `place` names), as
+    "path:line"; none in the service's own code (`owner`, its folder)."""
+    if path.startswith(owner):
         return []
     found = []
     for i, line in enumerate(text.splitlines(), 1):
         stripped = line.split("#", 1)[0]
-        if WRITES.search(stripped) and CREDENTIALS_PLACE.search(stripped):
+        if WRITES.search(stripped) and place.search(stripped):
             found.append(f"{path}:{i}")
     return found
+
+
+def credential_writes(path: str, text: str) -> list[str]:
+    """Each line of `path` that writes a file in the credentials service's place, as "path:line"."""
+    return place_writes(path, text, CREDENTIALS_PLACE, "src/services/credentials/")
 
 
 def test_SVC_51_no_host_code_but_the_credentials_service_writes_a_runs_credentials():
@@ -998,3 +1004,34 @@ def test_SVC_51_no_host_code_but_the_credentials_service_writes_a_runs_credentia
 ])
 def test_SVC_51_a_write_in_the_credentials_services_place_is_reported_naming_file_and_line(path, text, found):
     assert credential_writes(path, text) == found
+
+
+# --- SVC-51 (part 2: the plugin data service's: the web UI's items) -------------------------------------
+
+# What names the plugin data service's place for the web UI's items: its directory (plugin-data/), and
+# the items files dev-server and gcp-vm kept before (items.json, the broker's --items-file).
+ITEMS_PLACE = re.compile(r"claude-sandbox/plugin-data|plugin_data_dir|items\.json|items_file|items-file")
+
+
+def item_writes(path: str, text: str) -> list[str]:
+    """Each line of `path` that writes a file in the plugin data service's place for the web UI's items."""
+    return place_writes(path, text, ITEMS_PLACE, "src/services/plugin_data/")
+
+
+def test_SVC_51_no_host_code_but_the_plugin_data_service_writes_the_web_uis_items():
+    """SVC-50, SVC-51 (part 2): the web UI's items a plugin lists go through the plugin data service
+    (DATA-09); no plugin, agent, interface or other service writes them in a file of its own."""
+    wrong = [w for path in host_code() for w in item_writes(path, (REPO / path).read_text())]
+    assert not wrong, f"the web UI's items written by another than the plugin data service (SVC-50): {wrong}"
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("plugins/dev-server/plugin.py", 'os.replace(tmp, state / "items.json")\n', ["plugins/dev-server/plugin.py:1"]),
+    ("plugins/gcp-vm/host/broker.py", 'x = 1\nwith open(self.items_file, "w") as fh:\n', ["plugins/gcp-vm/host/broker.py:2"]),
+    ("plugins/gcp-vm/plugin.py", 'Path(home, ".local/state/claude-sandbox/plugin-data/x").write_text(t)\n', ["plugins/gcp-vm/plugin.py:1"]),
+    ("plugins/dev-server/plugin.py", 'run.data.put("run", "items", json.dumps(items))\n', []),
+    ("plugins/dev-server/plugin.py", '# os.replace(tmp, "items.json")\nprint("items.json")\n', []),
+    ("src/services/plugin_data/host/daemon.py", 'os.replace(tmp, folder / "items.json")\n', []),
+])
+def test_SVC_51_a_write_of_the_web_uis_items_is_reported_naming_file_and_line(path, text, found):
+    assert item_writes(path, text) == found

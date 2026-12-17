@@ -389,19 +389,29 @@ class Demo(BaseHTTPRequestHandler):
 @pytest.fixture
 def demo(home):
     """A demo of run 0a1b2c's port 3000, published on this machine at 127.0.0.1:<its port>, as the
-    dev-server plugin says it is (its `live` item in its state file): the project has dev-server on."""
+    dev-server plugin says it is (DATA-09: its `live` item in the run's entry `items` of the plugin data
+    service, JSON text of the run's items, put as plugin:dev-server@<run> while the run is open, its
+    daemon answering in `home`): the project has dev-server on."""
+    from acceptance.services import ask as ask_service, data_daemon
     served = ThreadingHTTPServer(("127.0.0.1", 0), Demo)
     threading.Thread(target=served.serve_forever, daemon=True).start()
     (home / ".config/claude-sandbox/projects/proj.json").write_text(
         json.dumps({"group": "work", "plugins": {"dev-server": {"enabled": True}}}))
-    state = home / ".local/state/claude-sandbox/dev-server"
-    state.mkdir(parents=True)
+    data = data_daemon(home, {**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]})
     port = served.server_address[1]
-    (state / "items.json").write_text(json.dumps([{
-        "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
-        "upstream": ["127.0.0.1", port], "title": "The run's checkout"}]))
-    yield port
-    served.shutdown()
+    run = "0a1b2c-00000000"
+    try:
+        opened = ask_service(home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(home), "PATH": os.environ["PATH"]}})
+        assert "ok" in opened, f"open_run: {opened}"
+        put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
+            "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
+            "upstream": ["127.0.0.1", port], "title": "The run's checkout"}])}, f"plugin:dev-server@{run}")
+        assert "ok" in put, f"DATA-09: dev-server's item not kept: {put}"
+        yield port
+    finally:
+        served.shutdown()
+        if data is not None:
+            data.stop()
 
 
 @pytest.fixture
@@ -458,16 +468,25 @@ def test_WEB_23_behind_sign_in_a_demo_is_published_on_loopback_alone(sb, hosted)
     docker = sb.docker(ports={"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]})
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config({"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173}}})
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    for bind in ("127.0.0.1", "0.0.0.0"):
-        s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
-        for _ in range(200):
-            if items.exists() and "abc123" in items.read_text():
-                break
-            time.sleep(0.1)
-        [item] = json.loads(items.read_text())
-        s.finish()
-        assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
+    from acceptance.services import data_daemon, run_entries
+
+    def items():  # DATA-09: the runs' entries `items` of dev-server in the plugin data service
+        return [i for (_, key), text in run_entries(sb.home, "dev-server").items() if key == "items"
+                for i in json.loads(text)]
+    data = data_daemon(sb.home, sb._env({}))
+    try:
+        for bind in ("127.0.0.1", "0.0.0.0"):
+            s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
+            for _ in range(200):
+                if [i for i in items() if i.get("run_id") == "abc123"]:
+                    break
+                time.sleep(0.1)
+            [item] = items()
+            s.finish()
+            assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
+    finally:
+        if data is not None:
+            data.stop()
     for create in docker.created():
         assert create["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]}
     assert len(docker.created()) == 2

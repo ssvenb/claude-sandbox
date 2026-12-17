@@ -240,6 +240,10 @@ def home(run):
     got["through_copy"] = tried(lambda: run.agent_home_copy(os.environ["USER_SRC"], "linked/out/copied", []))
     got["through_remove"] = tried(lambda: run.agent_home_remove("linked/out/victim.txt"))
     got["copy_dotdot"] = tried(lambda: run.agent_home_copy(os.environ["USER_SRC"], "../escaped", []))
+    if "ok" in got["home"]:  # the link as agent_home_copy left it, before the put below replaces it
+        link = os.path.join(str(got["home"]["ok"]), "linked/out")
+        got["linked_is_link"] = os.path.islink(link)
+        got["linked_target"] = os.readlink(link) if os.path.islink(link) else None
     got["replace_link"] = tried(lambda: run.agent_home_put("linked/out", "now a file"))
     log(what="home", **got)
 '''
@@ -262,7 +266,8 @@ def test_AGS_10_a_path_absolute_with_dotdot_or_through_a_link_in_the_copy_is_ref
     answered(got, "home")
     answered(got, "linked")
     copy = home_copy(cred.sb)
-    assert (copy / "linked/out").is_symlink(), "AGS-03: the link was not copied as a link"  # before it is replaced
+    assert got.get("linked_is_link") is True and got.get("linked_target") == str(outside), \
+        f"AGS-03: the link was not copied as a link (seen by the hook, before it is replaced): {got.get('linked_target')}"
     for what in ("absolute", "dotdot", "through_put", "through_copy", "through_remove", "copy_dotdot"):
         assert got[what].get("kind") == "bad_request", f"AGS-10: {what} was not refused as a bad request: {got[what]}"
     assert sorted(p.name for p in outside.iterdir()) == ["victim.txt"], f"AGS-10: written outside: {list(outside.iterdir())}"

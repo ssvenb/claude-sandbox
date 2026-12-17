@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 FILE = ".config/claude-sandbox/environment"
-NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
+NAMES = ("PATH", "SANDBOX_SETTINGS_DIR")
 # What the file lacks of these is unset; PATH, which install.sh always writes, is kept.
 UNSET = NAMES[1:]
 

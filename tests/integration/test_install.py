@@ -506,13 +506,12 @@ def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_san
                          "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
     file = environment_file(host)
-    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'",
-                                             "SANDBOX_DELEGATION_DIR="]
+    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'"]
     assert oct(file.stat().st_mode & 0o777) == "0o600"
     assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
 
 
-@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR"])
+@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR"])
 @pytest.mark.parametrize("brk", ["\n", "\r"])
 def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_environment_file(host, name, brk):
     """INST-140: no value may add a line to the environment file."""

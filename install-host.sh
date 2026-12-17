@@ -248,6 +248,17 @@ fi
 # units it starts after (INST-83).
 if [ -n "$CHECKOUT" ]; then
   step "The drivers' system units"
+  # A system unit registered here before whose driver no longer declares that it may run as one (the
+  # delegation service's, ORC-76): stopped, disabled and removed, so that its user unit takes over (INST-143).
+  if have systemctl && [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+    stale=$(python3 -I "$installer" stale-system-units "$here" "$unit_dir") || exit 1
+    for unit in $stale; do
+      systemctl disable --now "$unit" || true
+      rm -f "$unit_dir/$unit"
+      systemctl daemon-reload
+      ok "$unit: no longer a system unit (its driver runs it as $USER_NAME's user unit): stopped, disabled and removed"
+    done
+  fi
   mapfile -t units < <(printf '%s' "$SYSTEM_UNITS")
   if [ ${#units[@]} = 0 ]; then
     ok "no driver declares a unit that may run as a system unit"

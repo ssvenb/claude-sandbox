@@ -48,7 +48,7 @@ from .. import wire
 from ..wire import Error
 
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
-ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
+ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR")
 CALLERS = ("driver", "plugin", "agent", "poll", "container")
 WATCH = 2.0  # seconds between two looks at whether each open run's process still runs (SVC-34: within 10 s)
 RUN_FILE = "run.json"  # what the service keeps of an open run, in its directory: taken back on a restart (SVC-37)

@@ -194,7 +194,12 @@ class Daemon:
         from acceptance.services import prepare
         prepare(self.home, self.env)
         with open(self.log, "w") as out:
-            self.proc = subprocess.Popen([sys.executable, str(self.root / "src/services/poll/host/daemon.py"), *self.job],
+            from interfaces.driver.host import installer
+            # As its unit runs it (SVC-03): its command and the driver interface's job command, which the
+            # installer gives it (service.json's `jobs`); a test's stand-in job command in its place.
+            command = ([str(self.root / "src/services/poll/host/daemon.py"), *self.job] if self.job
+                       else installer.unit_command(self.root, "poll"))
+            self.proc = subprocess.Popen([sys.executable, *command],
                                          env=self.env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
         c = poll_client.Client(self.folder)

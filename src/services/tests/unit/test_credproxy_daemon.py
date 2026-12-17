@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from interfaces.driver.host import installer
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from services.credproxy.host.client import CredentialProxy, Error
@@ -92,8 +93,8 @@ def svc(monkeypatch):
     svc.answer = {"headers": {"Authorization": "Bearer p"}}
     svc.jobs, svc.home, svc.env = jobs, home, env
 
-    def start():
-        svc.service = proxy_daemon.CredentialProxy()
+    def start(job=("unit-job",)):
+        svc.service = proxy_daemon.CredentialProxy(list(job))  # the job command its unit's command line gives
         svc.service.start(env)
         threading.Thread(target=svc.service.serve, daemon=True).start()
     svc.start = start
@@ -290,13 +291,25 @@ def test_a_providers_headers_come_from_a_job_of_the_run_as_the_caller_that_serve
     assert wire.verify(token, KEY) == f"agent:mine@{RUN}" and timeout == 30
 
 
-def test_without_a_job_command_the_one_its_service_json_names_runs_it(svc, upstream):
-    from support.harness import REPO
+def test_without_open_runs_job_command_the_one_its_unit_gives_runs_it(svc, upstream):
+    """SVC-41, rule 35: the job command open_run handed, else the one its unit's command line gives
+    (the installer's, layer 5's: service.json's `jobs`); the service names none itself."""
     sock = provided(svc, upstream)
     get(sock)
-    command = proxy_daemon.job_command()
-    assert command[-3:] == ["-I", str(REPO / "src/interfaces/driver/host/views.py"), "job"]
-    assert svc.jobs[0][0] == [*command, "credential-provider", "/checkout/agents/mine/provider.py", '{"a": 1}']
+    assert svc.jobs[0][0] == ["unit-job", "credential-provider", "/checkout/agents/mine/provider.py", '{"a": 1}']
+
+
+def test_a_provider_route_with_no_job_command_at_all_is_refused(svc, upstream):
+    """With neither open_run's job command nor its unit's, a provider route is refused at serve,
+    and nothing is served."""
+    svc.service.stop()
+    svc.start(job=())
+    svc.open()
+    auth = {"provider": "/checkout/agents/mine/provider.py", "options": {"a": 1}}
+    with pytest.raises(Error) as refused:
+        svc.as_(f"agent:mine@{RUN}").serve("mine", [route(upstream.url, auth=auth)], svc.env)
+    assert refused.value.kind == "bad_request" and "job command" in refused.value.message
+    assert svc.jobs == []
 
 
 def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
@@ -370,7 +383,7 @@ def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_pa
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
     auth.chmod(0o600)
     env = {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path)}
-    command = [*proxy_daemon.job_command(), "credential-provider"]
+    command = [*installer.job_command(REPO), "credential-provider"]
     done = subprocess.run([*command, str(REPO / "agents/claude/host/credentials.py"),
                            json.dumps({"source": "token", "credential": "max"})], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

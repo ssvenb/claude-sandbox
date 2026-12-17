@@ -8,6 +8,8 @@ import subprocess
 import pytest
 from support.harness import REPO
 
+from acceptance.installers import drivers_units, service_units
+
 from interfaces.driver.host import installer
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="needs a user that is not root")
@@ -701,7 +703,9 @@ def test_a_system_orchestrator_service_is_left_be_without_a_user_one_beside_it(h
     assert done.returncode == 0, done.stdout + done.stderr
     assert "claude-sandbox-orchestrator.service (system service)" in done.stdout
     assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").exists()
-    assert calls(done, "systemctl --user enable", "systemctl --user daemon-reload") == []
+    # The services' units are registered all the same (SVC-03): no call of the drivers' but theirs.
+    assert drivers_calls(calls(done, "systemctl --user enable")) == []
+    assert not [c for c in calls(done, "systemctl") if "claude-sandbox-orchestrator" in c and "cat" not in c]
 
 
 def test_a_user_orchestrator_unit_beside_a_system_one_is_disabled(host):
@@ -837,6 +841,12 @@ def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
                          b=(b, {"b.sh": "", "setup.sh": said}), c=(None, {"setup.sh": said, "run.sh": ""}))
 
 
+def drivers_calls(made: list, root=REPO) -> list:
+    """The calls of `made` that name none of the services' units (SVC-03): the drivers' alone."""
+    services = service_units(root)
+    return [c for c in made if not services & set(c.split())]
+
+
 def session(host):
     """A systemd user session, without any of the units yet."""
     host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
@@ -850,11 +860,11 @@ def test_each_driver_gets_what_its_manifest_declares_and_nothing_else(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert sorted(p.name for p in host.user_units().iterdir()) == ["a.service", "b.service"]
+    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the services' aside (SVC-03)
     assert f"ExecStart={root}/drivers/a/serve.sh" in (host.user_units() / "a.service").read_text().splitlines()
     assert "Description=a's service" in (host.user_units() / "a.service").read_text().splitlines()
-    assert calls(done, "systemctl --user enable") == ["systemctl --user enable --now a.service",
-                                                      "systemctl --user enable --now b.service"]
+    assert drivers_calls(calls(done, "systemctl --user enable"), root) == ["systemctl --user enable --now a.service",
+                                                                          "systemctl --user enable --now b.service"]
     assert [c.split()[1] for c in calls(done, "hook ")] == ["a", "b"]
 
 

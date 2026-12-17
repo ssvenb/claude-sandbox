@@ -2005,3 +2005,7 @@ On every push and pull request, the checks beside the tests:
 - **CI-14** When a push or a pull request, a draft included, changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, and fail that run's check where a block does not parse or a state diagram's transition label holds a `;`.
 - **CI-15** CI shall take what a push changes, for the Mermaid check, as what it changes against the branch's head before the push, or, where the branch is new, against its merge base with the default branch.
 - **CI-16** When a push or a pull request changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.
+
+A superseded run:
+
+- **CI-19** When a newer push to a branch, or a newer pull request event for a pull request, starts a run of a CI workflow, CI shall cancel that workflow's run of the same event kind (push or pull request) for the same branch or pull request that is still queued or in progress for an older commit, and shall cancel no run of the other event kind; the requirements above that name what CI runs on an event hold for the run that is not cancelled so.

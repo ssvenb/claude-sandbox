@@ -31,6 +31,20 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 # --- the server, started as its unit starts it -----------------------------------------------------
 
+POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may start again from a checkout of its own
+
+
+def polling_from(home: Path, root: Path) -> None:
+    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
+    from acceptance.services import Daemon, manifest
+    old = POLLING.pop(home, None)
+    if old is not None:
+        old.stop()
+    if manifest(POLL[0], root) is not None:
+        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+
+
 @pytest.fixture
 def home():
     """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
@@ -46,9 +60,9 @@ def home():
     # (INST-142: no process of the sandbox starts one).
     sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
     # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
-    poll = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
+    POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
     yield path
-    for d in (sandbox, poll):
+    for d in (sandbox, POLLING.pop(path, None)):
         if d is not None:
             d.stop()
     state = path / ".local/state/claude-sandbox"
@@ -639,6 +653,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
         {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
     (home / ".agent-workspaces/proj-20261112-0a1b2c").mkdir(parents=True)
+    polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
     status, said, _ = ask(started.port, "/api/sessions", method="POST", body={"project": "proj", "kind": "resume", "run_id": "0a1b2c"})

@@ -437,10 +437,11 @@ def test_POLL_35_a_worker_killed_mid_call_fails_that_call_and_the_next_goes_to_a
     poll.start()
     first = lasting(poll, "a")
     poll.todo("a", "s", "slow")
+    before = len(poll.pids("call", "a"))  # the calls so far, the want's own among them
     with poll.wire() as w:
         w.send(w.request("refresh", {"project": PROJECT, "plugin": "a"}))
-        until(lambda: len(poll.pids("call", "a")) >= 3, 10)
-        os.kill(first, signal.SIGKILL)
+        assert until(lambda: len(poll.pids("call", "a")) > before, 10), "the slow call never began"
+        os.kill(first, signal.SIGKILL)  # mid-call: the slow call has begun and not returned
         said = w.recv()
     assert isinstance(said, dict) and "ok" in said, said
     assert any("'a'" in n and "'s'" in n for n in said["ok"].get("notes", [])), \

@@ -69,7 +69,7 @@ stateDiagram-v2
     Call --> Described : failed, its worker dead, killed at its timeout or over 64 MiB (that worker alone), last result kept with a note, next call to a new worker (POLL-11, POLL-12, POLL-35, SEC-46)
     Described --> WorkerEnded : no open want names a source whose worker runs no call (POLL-37)
     WorkerEnded --> Described
-    Described --> Cataloging : its file, its group's or this machine's settings changed; later calls to new workers, old ones end once their calls return (POLL-05, POLL-34)
+    Described --> Cataloging : its file, its group's or this machine's settings changed, later calls going to new workers, old ones ending once their calls return (POLL-05, POLL-34)
     Described --> Gone : its file is gone, its sources' workers ended (POLL-03, POLL-27, POLL-38)
     Undescribed --> Gone : its file is gone, its sources' workers ended (POLL-27, POLL-38)
     Gone --> [*]

@@ -3,6 +3,7 @@ stand-in plugins and a stand-in agent (its agent.py); and the environment runs.p
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -348,3 +349,69 @@ def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypa
     stages._told_to_end(Own(Error("refused", "its run is not open")), os.getpid())
     stages._told_to_end(Own(Error("failed", "does not answer"), Error("failed", "does not answer")), 2 ** 22 + 1)
     assert sent == [stages.signal.SIGTERM] * 3
+
+
+# --- SVC-38: a restart of the sandbox service's unit while the run or its job waits on it --------------
+
+@pytest.fixture
+def sandbox_home():
+    """A HOME of its own (a short path) as install.sh leaves it, and `.daemon`: the sandbox service's
+    daemon there, a process of its own as its unit runs it (stop() and start(): a restart of the unit,
+    its runs taken back)."""
+    import shutil
+    import tempfile
+    from acceptance.services import SANDBOX, Daemon, prepare
+    home = Path(tempfile.mkdtemp(prefix="rs-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    d = Daemon(home, {**os.environ, **env}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+    d.env_of_runs = env
+    yield d
+    d.stop()
+    shutil.rmtree(home, ignore_errors=True)
+
+
+def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_no_run(sandbox_home, monkeypatch):
+    """SVC-38: the run's process waits for its spec (stage, held open by the daemon) as the unit is
+    restarted: the call hung up on is asked again of the next daemon, which took the run back (SVC-37)."""
+    import threading
+    from services.interface.client import sign
+    monkeypatch.setattr(stages, "WAIT", 2)
+    env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
+    job = stages.RunJob(env, run, [], type("Agent", (), {"name": "a"})(), [])
+    job.service.open_run(run, os.getpid(), env)
+    job.opened = {}
+    got = {}
+    waiting = threading.Thread(target=lambda: got.update(spec=job.spec()), daemon=True)
+    waiting.start()
+    time.sleep(0.5)  # the run's process in its stage call
+    sandbox_home.stop()  # the unit restarted
+    sandbox_home.start()
+    from services.sandbox.host.client import RunSandbox
+    RunSandbox(sign(f"agent:a@{run}", env), env).staged(None)  # its job, which ran on, says its host stages are done
+    waiting.join(30)
+    assert got == {"spec": {"entries": [], "build": []}}
+
+
+def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
+    """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
+    daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
+    import threading
+    from services.interface.client import sign
+    from services.sandbox.host.client import RunSandbox
+    monkeypatch.setattr(stages, "WAIT", 2)
+    env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
+    driver = RunSandbox(None, env)
+    driver.open_run(run, os.getpid(), env)
+    own = RunSandbox(sign(f"agent:a@{run}", env), env)
+    got = {}
+    waiting = threading.Thread(target=lambda: got.update(go=stages._wait_to_go(own, os.getpid())), daemon=True)
+    waiting.start()
+    time.sleep(0.5)  # the job in its go_wait call
+    sandbox_home.stop()  # the unit restarted
+    sandbox_home.start()
+    driver.go(run)
+    waiting.join(30)
+    assert got == {"go": True}
+    driver.close_run(run)
+    assert stages._wait_to_go(own, os.getpid()) is False  # its run closed: no hook to run

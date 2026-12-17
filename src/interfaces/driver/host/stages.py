@@ -315,10 +315,7 @@ def job(argv: list[str]) -> int:
             _say(own.declared, error=str(e))
             return 1
         _say(own.declared, credentials=declared, providers=plugin_api.providers_of(loaded))
-        try:  # until the run's process has opened the run on the services its hooks call
-            while not own.go_wait(WAIT):
-                pass
-        except Error:  # the run is over before its hooks ran
+        if not _wait_to_go(own, pid):  # the run is over before its hooks ran
             return 1
         try:
             host_stages(stage, agent, agent_api, enabled, loaded, root)
@@ -367,12 +364,37 @@ def _staged(own: RunSandbox, error: str | None) -> None:
 
 
 def _say(op, **args) -> None:
-    """The job's word to the service; the run over already, or the service gone: its process hears
-    of it its own way."""
-    try:
-        op(**args)
-    except Error:
-        pass
+    """The job's word to the service, said again to the next daemon where the service restarts
+    meanwhile (SVC-38); the run over already, or the service gone for good: its process hears of it
+    its own way."""
+    away = None
+    while True:
+        try:
+            op(**args)
+            return
+        except Unreachable:
+            away = away or time.monotonic()
+            if time.monotonic() - away > AWAY:
+                return
+            time.sleep(1)
+        except Error:
+            return
+
+
+def _wait_to_go(own: RunSandbox, pid: int) -> bool:
+    """Until the run's process has opened the run on the services its hooks call (go): True; False
+    where the run is over first (no longer open on the service, its process gone). A restart of the
+    service's unit meanwhile (the call hung up on, the service away a while) is waited out (SVC-38)."""
+    while True:
+        try:
+            if own.go_wait(WAIT):
+                return True
+        except Unreachable:
+            if not _alive(pid):
+                return False
+            time.sleep(1)
+        except Error:
+            return False
 
 
 def _told_to_end(own: RunSandbox, pid: int) -> None:

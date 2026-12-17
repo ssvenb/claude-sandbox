@@ -40,7 +40,8 @@ def unit(service: str) -> str:
 
 
 class Unreachable(Error):
-    """The service does not answer at its socket (SVC-08): its kind failed."""
+    """The service does not answer at its socket (SVC-08), or hung up on a call without an answer (it
+    went: a stop or restart of its unit): its kind failed. A call that waits on it may ask it again."""
 
 
 def unreachable(service: str, why: str = "") -> Error:
@@ -121,8 +122,8 @@ class Client:
                     wire.close_fd(fd)
         else:
             line = reader.readline()
-        if not line:
-            raise Error("failed", f"{what}: the service hung up without an answer")
+        if not line:  # it went as it was asked (a stop or restart of its unit): as one that does not answer
+            raise Unreachable("failed", f"{what}: the service hung up without an answer")
         try:
             said = wire.decode(line)
         except (ValueError, UnicodeDecodeError):
@@ -172,8 +173,8 @@ class Client:
                 wire.close_fd(fd)
             if isinstance(e, socket.timeout):
                 raise Error("timeout", f"the {self.service} service did not answer {op} within {self.timeout:g} s") from None
-            if isinstance(e, OSError):
-                raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
+            if isinstance(e, OSError):  # the connection broke: the service went (Unreachable)
+                raise Unreachable("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
             raise
 
     def stream(self, op: str, /, **args) -> "Stream":

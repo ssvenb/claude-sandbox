@@ -172,12 +172,13 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs, "RunAgent", Agent)
     monkeypatch.setattr(runs.stages, "RunJob", Job)
     monkeypatch.setattr(runs.stages, "sweep", lambda env: None)
+    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_, job: run.ready.append(run_))
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents = [], [], [], [], [], [], [], []
+        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from interfaces.driver.host import environment, views
+from interfaces.driver.host import views
 from interfaces.plugin.host import plugins
 
 
@@ -181,13 +181,99 @@ def test_an_unknown_job_is_said(sb, polled):
     assert done.returncode == 2 and "usage" in done.stderr
 
 
-def test_the_service_is_started_through_the_environment_file(short_tmp):
-    """INST-90, INST-91, INST-94: what starts it is environment.py, which loads the file first,
-    naming the service, then runs the service's script; outside this process's unit."""
-    v = views.connect(short_tmp / "poll")
-    assert v.job == views.JOB and set(v.hello) == {"settings_dir", "projects_dir"}
-    command = v._command(["daemon.py", "DIR"])
-    assert command == [sys.executable, "-I", str(environment.path.__code__.co_filename), "polling service", "daemon.py", "DIR"]
+def test_connect_reaches_homes_service_greeted_with_the_settings_directory_and_starts_none(sb):
+    """POLL-01, POLL-22, SVC-08: HOME's polling service (whatever XDG_STATE_HOME says), greeted with
+    this environment's settings and projects directories; its job command the driver interface's."""
+    env = {**sb._env({}), "XDG_STATE_HOME": str(sb.tmp / "xdg")}
+    v = views.connect(env=env)
+    assert v.dir == sb.home / ".local/state/claude-sandbox/poll"
+    assert v.job == views.JOB and v.hello == views.identity(env)
+    assert views.connect(sb.tmp / "poll").dir == sb.tmp / "poll"
+
+
+class Worker:
+    """`views.py job worker P PLUGIN SOURCE` as the polling service runs it: calls a line on its
+    input, answers a line on its output."""
+
+    def __init__(self, sb, *argv, **env):
+        self.proc = subprocess.Popen([*views.JOB, "worker", *argv], env=sb._env(env), stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def said(self):
+        return json.loads(self.proc.stdout.readline())
+
+    def call(self):
+        self.proc.stdin.write("{}\n")
+        self.proc.stdin.flush()
+        return self.said()
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(30)
+        err = self.proc.stderr.read()
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+        return err
+
+
+def test_a_sources_job_worker_loads_its_plugin_once_and_answers_each_call_in_its_own_process(sb, polled):
+    """POLL-10, POLL-33: ready once the plugin is loaded; then each call answered, in the worker's
+    process, what the plugin prints going to its standard error, never among its answers."""
+    polled.write("lister", "plugin.py", """
+import os
+LOADED = os.getpid()
+print("loading")
+def s(view):
+    print("calling")
+    return {"notes": [f"{LOADED} {os.getpid()}"]}
+def register(api):
+    api.source("s", 60, s)
+""")
+    w = Worker(sb, "project", "lister", "s")
+    assert w.said() == {"ready": True}
+    first, second = w.call(), w.call()
+    assert first == second and first["ok"]["notes"] == [f"{w.proc.pid} {w.proc.pid}"]
+    assert w.close().count("calling") == 2
+
+
+def test_a_job_worker_says_why_it_cannot_be_and_a_failing_call_is_its_error(sb, polled):
+    """POLL-12, POLL-35: a source it has not is its first line (and its end); a call that raises
+    or answers no part of a view is that call's error, and the worker answers the next."""
+    w = Worker(sb, "project", "lister", "nope")
+    assert w.said() == {"error": "Plugin 'lister' has no source 'nope'."}
+    w.close()
+    polled.write("lister", "plugin.py", """
+calls = []
+def s(view):
+    calls.append(1)
+    if len(calls) == 1:
+        return 1 / 0
+    return 42 if len(calls) == 2 else {"notes": ["fine"]}
+def register(api):
+    api.source("s", 60, s)
+""")
+    w = Worker(sb, "project", "lister", "s")
+    assert w.said() == {"ready": True}
+    assert w.call() == {"error": "division by zero"}
+    assert w.call() == {"error": "returned int, not its part of the view."}
+    assert w.call()["ok"]["notes"] == ["fine"]
+    w.close()
+
+
+def test_a_job_workers_plugin_code_sees_no_sandbox_setting_and_its_input_is_none_of_the_calls(sb, polled):
+    """POLL-21: os.environ without the sandbox's settings (TARGET_BRANCH); what the plugin reads of
+    its standard input (or a process it starts does) is nothing, never a call."""
+    polled.write("lister", "plugin.py", """
+import os, sys
+def s(view):
+    return {"notes": [f"{os.environ.get('TARGET_BRANCH')} {sys.stdin.read()!r}"]}
+def register(api):
+    api.source("s", 60, s)
+""")
+    w = Worker(sb, "project", "lister", "s", TARGET_BRANCH="elsewhere")
+    assert w.said() == {"ready": True}
+    assert w.call()["ok"]["notes"] == ["None ''"]
+    w.close()
 
 
 def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, polled, monkeypatch):

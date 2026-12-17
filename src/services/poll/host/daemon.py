@@ -240,9 +240,10 @@ class Poll(Service):
         """The token of plugin `plugin`'s polling jobs (POLL-32, SVC-45)."""
         return wire.sign(f"plugin:{plugin}", self.key)
 
-    def _job(self, args: list[str], plugin: str | None, timeout: float = TIMEOUT):
-        """A job of its own (a catalog, an action, the paths): what it answered; Error where it failed."""
-        said = jobs.run([*self.job, *args], dict(os.environ), self.token(plugin) if plugin else None, timeout)
+    def _job(self, args: list[str], plugin: str | None):
+        """A job of its own (a catalog, an action, the paths), held to TIMEOUT: what it answered;
+        Error where it failed."""
+        said = jobs.run([*self.job, *args], dict(os.environ), self.token(plugin) if plugin else None, TIMEOUT)
         if not isinstance(said, dict) or not ("ok" in said or "error" in said):
             raise Error("failed", "the job answered no verdict")
         if "error" in said:

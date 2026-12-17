@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 from support.harness import REPO, host_environment, load
-from support.poll import Served, leave
+from support.poll import Served
 
 from services.sandbox.host import client as session_client
 
@@ -57,7 +57,7 @@ def shared(tmp_path, short_tmp, monkeypatch):
     proc.terminate()
     proc.wait(5)
     session_client.Client(home / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
-    leave(env)
+    served.stop()
 
 
 def dashboard_ci(shared):

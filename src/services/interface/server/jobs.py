@@ -289,7 +289,7 @@ class Worker:
         self.reader = threading.Thread(target=self._read_err, daemon=True)
         self.reader.start()
         try:
-            said = self._answer(time.monotonic() + ready, "get ready")
+            said = self._answer(time.monotonic() + ready, f"get ready within {ready:g} s")
         except Error:
             self.stop()
             raise
@@ -339,7 +339,7 @@ class Worker:
                 raise self.why
             if now >= deadline:
                 self.kill()
-                raise Error("timeout", f"the job worker did not {what} within its time, and was killed")
+                raise Error("timeout", f"the job worker did not {what}, and was killed")
             ready, _, _ = select.select([out], [], [], min(deadline - now, 0.2))
             if not ready:
                 continue

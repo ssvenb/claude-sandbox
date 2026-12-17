@@ -144,7 +144,9 @@ class Daemon:
         for k in ("INVOCATION_ID", "XDG_CONFIG_HOME"):  # not in a unit; HOME's own config directory
             self.env.pop(k, None)
         self.proc: subprocess.Popen | None = None
-        self.out = Path(tempfile.mkstemp(prefix="daemon-", suffix=".log")[1])
+        fd, out = tempfile.mkstemp(prefix="daemon-", suffix=".log")
+        os.close(fd)  # its path alone: a descriptor kept per daemon would pile up over a test run
+        self.out = Path(out)
 
     @property
     def socket(self) -> Path:
@@ -229,6 +231,9 @@ class Wire:
 
     def close(self):
         try:
+            file = getattr(self, "file", None)
+            if file is not None:
+                file.close()  # the socket's descriptor goes once its file is closed too
             self.sock.close()
         finally:
             try:

@@ -323,6 +323,53 @@ def test_descriptors_go_with_a_request_and_with_an_answer(served):
     os.close(r)
 
 
+def fds_open() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+def test_no_call_or_stream_leaves_a_descriptor_open_in_the_client(served):
+    """Calls whose answers hand descriptors (the caller's to close), streams read to their end, dropped
+    half-read or never read, and refused calls: the client holds no descriptor of theirs after."""
+    import gc
+    client = Client("probe", None, served.env)
+    client.call("ping")
+    gc.collect()
+    before = fds_open()
+    for _ in range(20):
+        _, fds = client.exchange("hand", {})
+        for fd in fds:
+            os.close(fd)
+        list(client.stream("count", to=2))  # to its end
+        half = iter(client.stream("count", to=5))
+        next(half), next(half)  # dropped half-read
+        del half
+        client.stream("count", to=1)  # never read
+        with client.stream("count", to=3):
+            pass
+        with pytest.raises(Error):
+            client.call("echo", text="x")  # refused: the driver may not call it
+    gc.collect()
+    time.sleep(0.2)
+    assert fds_open() <= before
+
+
+def test_descriptors_no_op_takes_are_closed_by_the_server(served):
+    """Descriptors sent with a request whose op takes none (or with one it refuses) are closed by the
+    service once it has answered, none kept per call."""
+    client = Client("probe", None, served.env)
+    client.call("ping")
+    before = fds_open()
+    for _ in range(20):
+        r, w = os.pipe()
+        client.exchange("ping", {}, [w])
+        with pytest.raises(Error):
+            client.exchange("nope", {}, [r])  # not listed by its hello: nothing sent, the caller's still
+        os.close(r)
+        os.close(w)
+    time.sleep(0.2)
+    assert fds_open() <= before
+
+
 def test_a_stream_takes_what_its_client_sends_after_its_request(served):
     """A stream op that sets `said` is handed each line its client sends (SVC-17's events after it)."""
     stream = Client("probe", None, served.env).stream("echoes")

@@ -166,8 +166,11 @@ class Client:
         try:
             with conn:
                 reader = wire.Lines(conn)
-                self._request(conn, reader, op, args, fds)
-                return self._answer(reader, f"the {self.service} service's {op}", received), received
+                try:
+                    self._request(conn, reader, op, args, fds)
+                    return self._answer(reader, f"the {self.service} service's {op}", received), received
+                finally:
+                    reader.close_fds()  # what came with no answer of its own
         except BaseException as e:
             for fd in received:
                 wire.close_fd(fd)
@@ -182,12 +185,13 @@ class Client:
         from the Stream."""
         args = {k: v for k, v in args.items() if v is not None}
         conn = self._dial()
+        reader = wire.Lines(conn)
         try:
             conn.settimeout(None)
-            reader = wire.Lines(conn)
             self._request(conn, reader, op, args)
             first = self._answer(reader, f"the {self.service} service's {op}")
         except BaseException as e:
+            reader.close_fds()
             conn.close()
             if isinstance(e, OSError):
                 raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
@@ -245,8 +249,23 @@ class Stream:
             self.close()
 
     def close(self) -> None:
+        """The connection closed, and any descriptor that came on it unread: whether it was iterated to
+        its end or not (a stream dropped half-read closes as it is collected, __del__)."""
+        self.reader.close_fds()
         try:
             self.conn.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - closed already, or as the interpreter ends
+            pass

@@ -508,22 +508,26 @@ class Sandbox(Service):
                 folder = sockets / str(len(list(sockets.iterdir())))
                 folder.mkdir(mode=0o700)
                 server = socket.socket(socket.AF_UNIX)
-                fd = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
-                    old = os.umask(0o177)
+                    fd = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
                     try:
-                        server.bind(f"/proc/self/fd/{fd}/{name}")
+                        old = os.umask(0o177)
+                        try:
+                            server.bind(f"/proc/self/fd/{fd}/{name}")
+                        finally:
+                            os.umask(old)
+                        os.chmod(f"/proc/self/fd/{fd}/{name}", 0o600)
                     finally:
-                        os.umask(old)
-                    os.chmod(f"/proc/self/fd/{fd}/{name}", 0o600)
-                finally:
-                    os.close(fd)
-                server.listen(64)
-                helpers.pass_mount(str(folder), container_dir, "ro")
-                self._keep(run, spec)
+                        os.close(fd)
+                    server.listen(64)
+                    helpers.pass_mount(str(folder), container_dir, "ro")
+                    self._keep(run, spec)
+                except BaseException:
+                    server.close()
+                    raise
         except Die as e:
             raise Error("bad_request", str(e)) from None
-        return wire.Handed({"dir": str(folder)}, [server.detach()])
+        return wire.Handed({"dir": str(folder)}, [server.detach()])  # the server half closes its own once handed
 
     def plugin_siblings(self, call):
         run, spec = self._run(call, "plugin_siblings")

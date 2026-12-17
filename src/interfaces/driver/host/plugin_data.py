@@ -120,8 +120,10 @@ def forget(env: dict, run_id: str) -> list[str]:
         # A run never opened on the services (one of before them): nothing of theirs to forget, but the
         # copy an agent kept of it before the agent service did, which the service drops (AGS-05). Where
         # the service is not there, that copy stays: no failure of the run's deletion.
+        agent = AgentService(None, env)
+        agent.client.wait = 1.0  # not SVC-08's 10 s: a deletion does not hang on a service that is not there
         try:
-            AgentService(None, env).forget_run(run_id)
+            agent.forget_run(run_id)
         except Error:
             pass
     return failed

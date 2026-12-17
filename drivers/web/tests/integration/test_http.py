@@ -100,12 +100,9 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui(vscode, Host="evil.example").status == 403
     assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
-    homes = ui.tmp / ".local/state/claude-sandbox/claude-home"
-    (homes / "0a1b2c/projects").mkdir(parents=True)
-    (homes / "ffffff").mkdir()  # another run's
-    # The run's session deleted: its container and data directory go with it, and its agent's home copy.
+    # The run's session deleted: its container and data directory go with it (its agent's home copy is
+    # the agent service's to drop: src/services/tests/unit/test_agent_service.py).
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
-    assert not (homes / "0a1b2c").exists() and (homes / "ffffff").is_dir()
     assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert ui(vscode).status == 502  # nor is it started again
 

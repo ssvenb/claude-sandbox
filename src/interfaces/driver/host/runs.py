@@ -307,23 +307,23 @@ def run(opts: dict) -> int:
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():
         raise Die(f"The {agent.name} agent has no chat bridge (agents/{agent.name}/chat.mjs): start it without --chat.")
     validate(enabled, env)
-    # The agent's agent.py and each plugin.py's register(api), before anything of the run is done:
-    # one that fails stops it (AGT-80, PLG-16), as an agent with a bash host side does (AGT-83).
-    agent_api = agents.load(agent)
-    loaded = {p.name: load(p, plugin_root()) for p in enabled if p.python}
+    # An agent with a bash host side is refused before anything of the run is done (AGT-83). Its
+    # agent.py and each plugin.py are loaded in the run's job alone (SEC-28, SBX-01): one whose
+    # register(api) fails stops the run before any of their hooks runs (AGT-80, PLG-16).
+    agents.refuse_bash(agent)
 
     if not opts["resume"]:
         pin(env, env["RUN_ID"], project)
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
-        return _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, stage_env)
+        return _run_staged(opts, project, agent, enabled, names, env, stage_env)
     finally:
         for path in made:
             Path(path).unlink(missing_ok=True)
 
 
-def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, stage_env) -> int:
+def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
     """The run once its configuration is resolved: its host stages, its image, its container."""
     # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
@@ -331,14 +331,19 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
     stage = Stage(stage_env)
     credentials = data = agent_service = staged = None
     try:
-        # The run on the credentials service first (SVC-09: one that does not answer stops it here,
-        # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
-        # host stage is done, before the image is built (TOK-09).
         from . import views  # the jobs' command (views.JOB): views.py uses this module
-        # Its id there: its RUN_ID, and its project, project group or directory (INST-01), kept
+        # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])
-        credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
+        # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
+        # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
+        # and says what they declare, then waits until the run is open on the services their hooks call.
+        staged = stages.RunJob(stage.env, run, enabled, agent, views.JOB)
+        staged.open()
+        declared = staged.declarations()
+        # The run on the credentials service, its /run/credentials (CRED-01); its timed credentials
+        # minted once every host stage is done, before the image is built (TOK-09).
+        credentials = RunCredentials(stage, None, {}, views.JOB, run, declared=declared)
         credentials.open()
         keep_service_run(env, env["RUN_ID"], run)
         # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
@@ -347,10 +352,9 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # And on the agent service: what its plugins say for its agent and the agent's home copy (AGS-01, AGS-02).
         agent_service = RunAgent(stage, run)
         agent_service.open()
-        # The mirrors of runs that are over, before any hook (MIR-11); then the run's job, its hooks.
+        # The mirrors of runs that are over, before any hook (MIR-11); then the run's hooks, in its job.
         stages.sweep(stage.env)
-        staged = stages.RunJob(stage.env, run, enabled, agent, views.JOB)
-        staged.open()
+        staged.go()
         spec = staged.spec()
         credentials.mint()
         env = stages.stage_env_after(stage.env)

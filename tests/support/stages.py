@@ -159,8 +159,9 @@ def finished(stage, credentials) -> None:
 def closed(credentials) -> None:
     """The run closed on every service it was opened on (SVC-35), as runs.py closes it once its
     job's exit hooks ran, and the daemons started for it stopped."""
-    if credentials is None:
-        return
+    if credentials is None or getattr(credentials, "closed", False):
+        return  # once: a stage the test finished is closed on the services already, their daemons stopped
+    credentials.closed = True
     for service in (getattr(credentials, "sandbox", None), credentials, getattr(credentials, "data", None),
                     getattr(credentials, "agent", None)):
         if service is None:

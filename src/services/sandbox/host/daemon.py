@@ -97,6 +97,8 @@ class Sandbox(Service):
         self.sessions: held.Sessions | None = None
         self.specs: dict[str, Spec] = {}
         self.staged: dict[str, threading.Event] = {}
+        self.loaded: dict[str, threading.Event] = {}  # a run's job has loaded its plugins and agent (declared)
+        self.going: dict[str, threading.Event] = {}  # the run's process said its hooks may run (go)
         self.ended: dict[str, threading.Event] = {}
         self.handed: dict[str, list] = {}  # a run's standard output and error, from its open_run to its job
         self.streams: dict = {}  # the calls of the streams being served: drained as the daemon stops
@@ -142,8 +144,13 @@ class Sandbox(Service):
                 **helper)(self.sandbox_docker)
         self.op("turn", args={"owner": ("string", False), "label": ("string", False), "siblings": ("boolean", False)},
                 callers=("agent",))(self.turn)
+        self.op("declared", args={"credentials": ("array", False), "providers": ("array", False), "error": ("string", False)},
+                callers=("agent",))(self.done_loading)
+        self.op("go_wait", args={"wait": "integer"}, callers=("agent",))(self.go_wait)
         self.op("staged", args={"error": ("string", False)}, callers=("agent",))(self.done_staging)
         self.op("exit_wait", args={"wait": "integer"}, callers=("agent",))(self.exit_wait)
+        self.op("declarations", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.declarations)
+        self.op("go", args={"run": "string"}, callers=("driver",))(self.go)
         self.op("stage", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.stage)
 
     # --- the daemon ---------------------------------------------------------------------------------
@@ -298,11 +305,15 @@ class Sandbox(Service):
             self.specs[run.id] = Spec.load(run.state["spec"]) if run.state.get("spec") else Spec()
         else:
             self.specs[run.id] = Spec()
-            run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, mirror="")
+            run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, mirror="", declared=None,
+                             go=False)
         self.staged[run.id] = threading.Event()
+        self.loaded[run.id] = threading.Event()
+        self.going[run.id] = threading.Event()
         self.ended[run.id] = threading.Event()
-        if run.state.get("staged"):
-            self.staged[run.id].set()
+        for flag, events in (("staged", self.staged), ("declared", self.loaded), ("go", self.going)):
+            if run.state.get(flag):
+                events[run.id].set()
         if not restored and run.args.get("job"):
             self._start_job(run)
         return None
@@ -327,6 +338,8 @@ class Sandbox(Service):
         started 60 s on (SBX-05) where it has not ended by then; its sockets go with the run's directory."""
         self.specs.pop(run.id, None)
         self.staged.pop(run.id, None)
+        self.loaded.pop(run.id, None)
+        self.going.pop(run.id, None)
         ended = self.ended.pop(run.id, None) or threading.Event()
         self.ended[f"closed:{run.id}"] = ended
         job = run.state.get("job")
@@ -375,6 +388,60 @@ class Sandbox(Service):
             self._keep(run, spec)
         return None
 
+    def done_loading(self, call, credentials=None, providers=None, error=None):
+        """The job has loaded the run's agent.py and plugin.py ones (their register(api)): what they
+        declare for the credentials service (timed credentials, token providers: CRED-13), or why it
+        could not (AGT-80, PLG-16, CRED-08); the run's process opens the run on the other services with it."""
+        run, spec = self._run(call, "declared")
+        with run.lock:
+            run.state["declared"] = {"error": error} if error else {"credentials": list(credentials or []),
+                                                                     "providers": list(providers or [])}
+            self._keep(run, spec)
+        self.loaded[run.id].set()
+        return None
+
+    def go_wait(self, call, wait):
+        """Whether the run's process said the job's hooks may run (the run open on the services they
+        call), after `wait` s at most."""
+        run, _ = self._run(call, "go_wait")
+        return self.going[run.id].wait(max(0, min(wait, WAIT)))
+
+    def declarations(self, call, run, wait):
+        """What the run's job's plugins and agent declare, once it has loaded them ({credentials,
+        providers}); None until then (`wait` s at most); failed with why where one could not be loaded."""
+        found = self._open(run, "declarations")
+        if not self._waited(found, self.loaded.get(run), wait):
+            return None
+        said = found.state.get("declared") or {}
+        if said.get("error"):
+            raise Error("failed", said["error"])
+        return said
+
+    def go(self, call, run):
+        """The run's process: the job's hooks may run now (SBX-01)."""
+        found = self._open(run, "go")
+        with found.lock:
+            found.state["go"] = True
+            self.save(found)
+        self.going[run].set()
+        return None
+
+    def _open(self, run, op):
+        found = self.runs.get(run)
+        if found is None:
+            raise Error("not_found", f"{op}: run {run} is not open on the sandbox service")
+        return found
+
+    def _waited(self, found, event, wait) -> bool:
+        """Whether `event` (of the run `found`) is set within `wait` s; failed where its job ended first."""
+        deadline = time.monotonic() + max(0, min(wait, WAIT))
+        while event is not None and not event.wait(min(1.0, max(0.0, deadline - time.monotonic()))):
+            if time.monotonic() >= deadline:
+                break
+            if found.state.get("job") and not self.job_alive(found):
+                raise Error("failed", "the run's job ended before its host stages were done")
+        return event is not None and event.is_set()
+
     def done_staging(self, call, error=None):
         """The job's host stages done (SBX-03), or stopped (`error`, what the run's process says)."""
         run, spec = self._run(call, "staged")
@@ -393,17 +460,8 @@ class Sandbox(Service):
     def stage(self, call, run, wait):
         """The run's spec, once its job's host stages are done; None until then (`wait` s at most);
         failed with why where a hook stopped the run, or the job ended first."""
-        found = self.runs.get(run)
-        if found is None:
-            raise Error("not_found", f"stage: run {run} is not open on the sandbox service")
-        staged = self.staged.get(run)
-        deadline = time.monotonic() + max(0, min(wait, WAIT))
-        while staged is not None and not staged.wait(min(1.0, max(0.0, deadline - time.monotonic()))):
-            if time.monotonic() >= deadline:
-                break
-            if found.state.get("job") and not self.job_alive(found):
-                raise Error("failed", "the run's job ended before its host stages were done")
-        if staged is None or not staged.is_set():
+        found = self._open(run, "stage")
+        if not self._waited(found, self.staged.get(run), wait):
             return None
         if found.state.get("error"):
             raise Error("failed", found.state["error"])

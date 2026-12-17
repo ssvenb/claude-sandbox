@@ -49,7 +49,11 @@ def items_of(sb) -> list:
 def demo_log(sb) -> str:
     """The demo's log: the runs' entries `demo.log` in the plugin data service (DATA-10)."""
     from acceptance.services import run_entries
-    return "".join(text for (_, key), text in sorted(run_entries(sb.home, "dev-server").items()) if key == "demo.log")
+    try:
+        found = run_entries(sb.home, "dev-server")
+    except OSError:  # its daemon stopped with the run's stage (no run asked it for anything since)
+        return ""
+    return "".join(text for (_, key), text in sorted(found.items()) if key == "demo.log")
 
 
 def published(sb) -> bool:

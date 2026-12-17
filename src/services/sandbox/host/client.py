@@ -162,6 +162,14 @@ class RunSandbox:
         return self.client.exchange("open_run", {"run": run, "pid": pid, "env": env, "job": job, "plugins": plugins,
                                                  "agent": agent}, fds)[0]
 
+    def declarations(self, run: str, wait: int = 30) -> dict | None:
+        """What the run's job's plugins and agent declare once loaded ({credentials, providers}), None until then."""
+        return self.client.call("declarations", run=run, wait=wait)
+
+    def go(self, run: str) -> None:
+        """The run's job's hooks may run now."""
+        self.client.call("go", run=run)
+
     def stage(self, run: str, wait: int = 30) -> dict | None:
         """The run's spec once its job's host stages are done ({entries, build}), None until then."""
         return self.client.call("stage", run=run, wait=wait)
@@ -177,6 +185,12 @@ class RunSandbox:
 
     def turn(self, owner: str | None = None, label: str | None = None, siblings: bool | None = None) -> None:
         self.client.call("turn", owner=owner, label=label, siblings=siblings)
+
+    def declared(self, credentials: list | None = None, providers: list | None = None, error: str | None = None) -> None:
+        self.client.call("declared", credentials=credentials, providers=providers, error=error)
+
+    def go_wait(self, wait: int = 30) -> bool:
+        return bool(self.client.call("go_wait", wait=wait))
 
     def staged(self, error: str | None = None) -> None:
         self.client.call("staged", error=error)

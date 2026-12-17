@@ -52,6 +52,7 @@ from services.sandbox.host.stage import Stage
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
 WAIT = 30  # seconds a call of the run's process (stage) or of its job (exit_wait) waits at most
+SWEEP_WAIT = 2  # seconds the sweep waits for the sandbox service: where it does not answer, its folders say (kept_runs)
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
 
 
@@ -118,10 +119,11 @@ def running_runs(folder=None, env=None) -> set[str] | None:
     """The run ids of the sessions running in the session daemon (its folder `folder`, by default
     this user's), or None where it cannot tell which: then nothing is swept (MIR-11)."""
     held = session_client.Client(folder, env=env)
+    held.service.wait = SWEEP_WAIT
     try:
         return {s["run_id"] for s in held.list() if s.get("exit") is None}
-    except session_client.Failed:
-        return kept_runs(held.dir)
+    except session_client.Failed as e:
+        return kept_runs(held.dir) if "does not answer" in str(e) else None
     except (OSError, KeyError, TypeError, ValueError):
         return None
 

@@ -8,9 +8,6 @@ agent can *use* an upstream API without ever holding the key that authenticates 
 
 Usage: proxy.py [--auth-file FILE] <routes.json> <socket-dir>
        proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
-       proxy.py --provide PROVIDER OPTIONS     a provider's job of the credential proxy's daemon (daemon.py),
-                                               where the run's open_run named no job command: its
-                                               headers, one JSON line (provide())
 
 One proxy serves every sandbox of a project at once: run.sh starts it for the first and stops it
 after the last, and it outlives the terminal of the run that started it.
@@ -149,26 +146,10 @@ def credential_file(name: str, auth_file: str | None = None) -> str:
     return os.path.join(os.path.dirname(auth_file or AUTH_FILE or ""), "auth-files", name, "credential")
 
 
-def put_login(path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
-    """For a provider that refreshed the user's login (AGT-12, AGT-29), in a provider's job: `value`
-    written as `key` (or as `key`'s `entry`) of the login file `path`, its other keys kept, by the
-    agent service (AGS-08, AGS-09), as the caller this job's token names (the agent of the run).
-    `lock`: the descriptor of the file's directory whose lock the provider holds, handed over so that
-    the service writes under that same lock. Raises the service's Error where it could not."""
-    src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
-    if src not in sys.path:
-        sys.path.insert(0, src)
-    from services.interface.client import Client, own_token  # noqa: PLC0415 - a provider's job alone gets here
-
-    args = {"path": str(path), "key": key, "value": value, "entry": entry}
-    _, fds = Client("agent", own_token()).exchange("agent_login_put", args, [] if lock is None else [lock])
-    for fd in fds:
-        os.close(fd)
-
-
 def provide(path: str, options: dict) -> dict:
     """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
-    proxy's (CPX-03), with the run's environment and the caller's token: {headers, reuse?, files?},
+    proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
+    environment and the caller's token: {headers, reuse?, files?},
     `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
     files}) until a file it names changes (a new login, AGT-13)."""
     global AUTH_FILE
@@ -181,24 +162,6 @@ def provide(path: str, options: dict) -> dict:
         answer["reuse"] = said.get("seconds")
         answer["files"] = [str(f) for f in said.get("files") or [] if f]
     return answer
-
-
-def _provide_job(path: str, options: str) -> int:
-    """`proxy.py --provide PATH OPTIONS`: provide()'s answer, one JSON line on stdout; what failed, on
-    stderr, exit status 1 (SVC-46). What the provider prints goes to stderr: stdout is the answer's."""
-    answer = os.dup(1)
-    os.dup2(2, 1)
-    try:
-        text = json.dumps(provide(path, json.loads(options)))
-    except BaseException as e:  # noqa: BLE001 - its first line is what the service says
-        sys.stderr.write((str(e) or type(e).__name__).rstrip("\n") + "\n")
-        sys.stderr.flush()
-        return 1
-    finally:
-        sys.stdout.flush()
-    os.write(answer, (text + "\n").encode())
-    os.close(answer)
-    return 0
 
 
 _VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})")
@@ -783,8 +746,6 @@ def _routes(routes_file: str) -> list[_Route] | None:
 
 
 def main() -> int:
-    if sys.argv[1:2] == ["--provide"] and len(sys.argv) == 4:
-        return _provide_job(sys.argv[2], sys.argv[3])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--auth-file", metavar="FILE",
                         help="your authentications, where a route's auth.credential is looked up")

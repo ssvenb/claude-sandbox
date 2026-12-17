@@ -290,10 +290,13 @@ def test_a_providers_headers_come_from_a_job_of_the_run_as_the_caller_that_serve
     assert wire.verify(token, KEY) == f"agent:mine@{RUN}" and timeout == 30
 
 
-def test_without_a_job_command_the_services_own_proxy_py_runs_it_in_a_process_of_its_own(svc, upstream):
+def test_without_a_job_command_the_one_its_service_json_names_runs_it(svc, upstream):
+    from support.harness import REPO
     sock = provided(svc, upstream)
     get(sock)
-    assert svc.jobs[0][0] == [*proxy_daemon.PROVIDE, "/checkout/agents/mine/provider.py", '{"a": 1}']
+    command = proxy_daemon.job_command()
+    assert command[-3:] == ["-I", str(REPO / "src/interfaces/driver/host/views.py"), "job"]
+    assert svc.jobs[0][0] == [*command, "credential-provider", "/checkout/agents/mine/provider.py", '{"a": 1}']
 
 
 def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
@@ -359,16 +362,18 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
         job.credential_provider("/etc/passwd", "{}")
 
 
-def test_proxy_py_provide_is_such_a_job_its_answer_alone_on_stdout(tmp_path):
+def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_path):
+    """views.py job credential-provider: its answer one JSON line, a failure's first line on stderr (SVC-46)."""
     import subprocess
     from support.harness import REPO
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
     auth.chmod(0o600)
-    env = {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path)}
-    done = subprocess.run([*proxy_daemon.PROVIDE, str(REPO / "agents/claude/host/credentials.py"),
+    env = {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path)}
+    command = [*proxy_daemon.job_command(), "credential-provider"]
+    done = subprocess.run([*command, str(REPO / "agents/claude/host/credentials.py"),
                            json.dumps({"source": "token", "credential": "max"})], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": [str(auth)]}
-    done = subprocess.run([*proxy_daemon.PROVIDE, "/etc/passwd", "{}"], env=env, capture_output=True, text=True)
+    done = subprocess.run([*command, "/etc/passwd", "{}"], env=env, capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (1, "") and "is not a provider" in done.stderr

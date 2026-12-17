@@ -44,7 +44,7 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .credentials import RunCredentials, service_run
-from .plugin_data import RunPluginData
+from .plugin_data import RunAgent, RunPluginData
 from .auth import apply_auth
 from . import scopes
 from .config import (apply_settings, declared, keep_service_run, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
@@ -329,7 +329,7 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
     stage = Stage(stage_env)
-    credentials = data = staged = None
+    credentials = data = agent_service = staged = None
     try:
         # The run on the credentials service first (SVC-09: one that does not answer stops it here,
         # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
@@ -344,6 +344,9 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
         data = RunPluginData(stage, run)
         data.open()
+        # And on the agent service: what its plugins say for its agent and the agent's home copy (AGS-01, AGS-02).
+        agent_service = RunAgent(stage, run)
+        agent_service.open()
         # The mirrors of runs that are over, before any hook (MIR-11); then the run's job, its hooks.
         stages.sweep(stage.env)
         staged = stages.RunJob(stage.env, run, enabled, agent, views.JOB)
@@ -404,8 +407,9 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         finally:
             if credentials is not None:
                 credentials.close()
-            if data is not None:
-                data.close()
+            for service in (data, agent_service):
+                if service is not None:
+                    service.close()
 
 
 def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:

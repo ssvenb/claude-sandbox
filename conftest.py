@@ -20,7 +20,9 @@ pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures"]
 
 @pytest.fixture
 def sb(tmp_path, monkeypatch) -> Sandbox:
-    return Sandbox(tmp_path, monkeypatch)
+    s = Sandbox(tmp_path, monkeypatch)
+    yield s
+    s.close()  # its Docker engine's socket, one a test otherwise
 
 
 @pytest.fixture

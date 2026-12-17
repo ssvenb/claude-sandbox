@@ -189,8 +189,8 @@
 (not-modelled SEC-17@e685e1a247f1 "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
 
 ; data-mounts.
-(clause SEC-18@dba356f8635c data-up (data project-dir-only))
-(clause SEC-18@dba356f8635c (and data-up read-only) (data-mode read-only))
+(clause SEC-18@f9667d81736d data-up (data project-dir-only))
+(clause SEC-18@f9667d81736d (and data-up read-only) (data-mode read-only))
 (clause DM-04@14145730fced (and dm name-bad) (startup stops))
 (clause SEC-19@d6bbd422e422 (not dm) (data none))
 (not-modelled SEC-20@8f9bda4d4ef4 "what the documentation says of data-mounts: a standalone fact, cannot conflict")

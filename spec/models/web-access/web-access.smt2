@@ -270,7 +270,7 @@
 (clause WEB-110@b6b342573edc vsc-start (vsc-server started))
 (clause WEB-110@b6b342573edc (and vsc-start stale) (image built))
 (clause WEB-111@7d5377d434de vsc-start (vsc-user user) (vsc-caps none) (vsc-net none))
-(clause WEB-142@bda3c1dffc46 vsc-start (vsc-mounts run-only))
+(clause WEB-142@42fbf76b12b5 vsc-start (vsc-mounts run-only))
 (clause WEB-112@6d001f902ae8 (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))

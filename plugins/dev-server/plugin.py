@@ -23,9 +23,9 @@ it to anything else is refused (DEV-94).
     on_start      DEV_SERVER_COMMAND for the sandbox; the demo container, started in the background
                   once the run's container runs; the exit hook removes it
     demos         each run's demo, as `live` items (every 2 s): a button in its session's chat, and a
-                  demo tag on its branch's heading in the dashboard's running now (WEB-229)
+                  demo tag on its branch's heading in the dashboard's running now (WEB-229), as the
+                  runs' host stages keep them: each run's entry `items` in the plugin data service (DATA-09)
 """
-import fcntl
 import json
 import os
 import re
@@ -35,6 +35,7 @@ from pathlib import Path
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
 DEMO = re.compile(r"sandbox-demo-([0-9a-f]{6})")
+ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
 
 
 def register(api):
@@ -51,21 +52,14 @@ def state_dir(env) -> Path:
     return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/dev-server"
 
 
-def publish(state: Path, run_id: str, item: dict | None = None) -> None:
-    """The run's link for the web UI (its chat's button, its branch's tag), or none: one file for
-    every run, rewritten under a lock, whole (the source reads it whole or not at all)."""
-    with open(state / "items.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            items = json.loads((state / "items.json").read_text())
-        except (OSError, ValueError):
-            items = []
-        items = [i for i in items if not (isinstance(i, dict) and i.get("run_id") == run_id)] if isinstance(items, list) else []
-        if item:
-            items.append(item)
-        tmp = state / f"items.json.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(items) + "\n")
-        os.replace(tmp, state / "items.json")
+def publish(run, item: dict | None = None) -> None:
+    """The run's link for the web UI (its chat's button, its branch's tag), or none: the run's entry
+    `items` in the plugin data service (DATA-09), the list of the run's items as JSON, put whole (the
+    source reads it whole or not at all), removed with None."""
+    if item:
+        run.data.put("run", ITEMS, json.dumps([item]))
+    else:
+        run.data.remove("run", ITEMS)
 
 
 # --- the run ---------------------------------------------------------------------------------------
@@ -164,7 +158,7 @@ def start(run):
                 ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
                 published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
                 url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
-                publish(state, run_id, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
+                publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
                                         "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
                 say(f"🧪 dev-server: {url}")
             except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
@@ -179,7 +173,10 @@ def start(run):
         thread.join(30)
         remove(run, name)
         log.unlink(missing_ok=True)
-        publish(state, run_id)
+        try:
+            publish(run)
+        except Exception as e:  # noqa: BLE001 - the service may be gone; its item goes with the run (forget_run)
+            print(f"⚠️  dev-server: the demo's link stays listed: {e}", flush=True)
     run.on_exit(tidy)
 
 
@@ -223,9 +220,14 @@ def leftovers(run, say) -> None:
 # --- the project's view ----------------------------------------------------------------------------
 
 def demos(view):
-    """Each run's demo while it runs: what the runs' host stages last wrote, each with its `run_id`."""
-    try:
-        found = json.loads((state_dir(view.env) / "items.json").read_text())
-    except (OSError, ValueError):  # no demo yet
-        return {}
-    return {"live": [i for i in found if isinstance(i, dict)] if isinstance(found, list) else []}
+    """Each run's demo while it runs: the runs' entries `items` (DATA-09), each item with its `run_id`."""
+    found = []
+    for run, keys in view.data.list("run").items():
+        if ITEMS not in keys:
+            continue
+        try:
+            listed = json.loads(view.data.get("run", ITEMS, run=run) or "[]")
+        except ValueError:  # not ours to read
+            continue
+        found += [i for i in listed if isinstance(i, dict)] if isinstance(listed, list) else []
+    return {"live": found}

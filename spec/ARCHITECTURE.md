@@ -57,7 +57,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 33. **Every service is one systemd daemon per user on the service interface** (`src/services/<name>/`, its user unit in `service.json`; the delegation service's in the orchestrator driver's `driver.json`): one wire, one set of error kinds, callers named by token, runs opened and closed by the driver interface. No gateway stands in front of them, and none runs without systemd.
 34. **A service alone writes its files** (`$HOME/.local/state/claude-sandbox/<dir>`). Everyone else asks it through its client wrappers: a run's credentials the credentials service, the web UI's items and a plugin's private state the plugin data service, an agent's home copies and the user's agent login the agent service. One named exception, to revisit later: the vs-code plugin writes its per-run data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`, its `settings.json`) itself, the VS Code sibling container's read-write working directory (DATA-10, SVC-50). `tests/unit/test_architecture.py` checks it (SVC-51): a guardrail, like rule 25, not OS isolation.
-35. **Plugin and agent code runs in a service only as a job process**: one process per call (a run's hooks: one per run), in a session of its own, killed at its timeout, with the command layer 5 names. A service still knows no plugin.
+35. **Plugin and agent code runs in a service only as a job process**: one process per call (a run's hooks: one per run; a polling source's calls: one long-lived job worker per source, its calls one at a time), in a session of its own, killed at its timeout, with the command layer 5 names. A service still knows no plugin.
 
 ## Layers
 
@@ -123,8 +123,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║ ┌────────────────────────────────┐ ┌────────────────────────────────┐ ┌───────────────────────────────┐ ║
  ║ │ credproxy                      │ │ delegation                     │ │ poll                          │ ║
  ║ │ serve(routes) · stop: a route  │ │ the orchestrator's run         │ │ views: get · subscribe · want │ ║
- ║ │ set per run; its data plane    │ │ sockets; its tools as ops of   │ │ · refresh · action; one job   │ ║
- ║ │ stays HTTP; providers as jobs  │ │ container@<run>                │ │ per call                      │ ║
+ ║ │ set per run; its data plane    │ │ sockets; its tools as ops of   │ │ · refresh · action; a job     │ ║
+ ║ │ stays HTTP; providers as jobs  │ │ container@<run>                │ │ worker per source             │ ║
  ║ └────────────────────────────────┘ └────────────────────────────────┘ └───────────────────────────────┘ ║
  ║       (the Docker broker, layer 1, is no service of these and stays as it is)                           ║
  ╚════════════════════════════════════════════════════╤════════════════════════════════════════════════════╝
@@ -182,7 +182,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
    plugin data  plugin-data/  ── each plugin's entries, per run or per plugin
    credproxy    credproxy/    ── a route set per run, its sockets at /run/credential-proxy/<name>; jobs: providers
    delegation   delegation/   ── the orchestrator runs' sockets (its unit is the orchestrator driver's)
-   poll         poll/         ── jobs: a project's catalog; one source; one action
+   poll         poll/         ── jobs: a project's catalog; one action; a worker per source, its calls one at a time
  every job and every holder in a systemd scope of its own: a daemon's restart ends none of them
 ```
 
@@ -325,7 +325,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 |---|---|
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
-| `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, each call a job; handed `view` |
+| `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
 | `tie(jq)`, `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
@@ -440,9 +440,14 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
           ▼
  polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
    cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → tie → map
-          │ the service interface's job runner: one process per call, own session, killed at its timeout
+          │ the service interface's job runner, own session, own scope:
+          │   catalog P, action P PLUGIN NAME ARG: a short-lived job each
+          │   worker P PLUGIN NAME: one long-lived job worker per source of a project with open wants,
+          │     its calls one at a time · a timeout kills that worker alone
+          │   after a new catalog, old workers finish their running call and end
+          │   leftover processes swept only when a job or worker ends or is killed
           ▼
- views.py job: paths · catalog P · source P PLUGIN NAME SECONDS · action P PLUGIN NAME ARG
+ views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG
           ▼
  plugin.py  (supervised by in_process; as plugin:<name>: view.token → credentials, view.data → plugin data)
 ```

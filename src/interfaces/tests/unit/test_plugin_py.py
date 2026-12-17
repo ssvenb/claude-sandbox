@@ -15,6 +15,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins
 from services.sandbox.host.stage import Stage
+from support import stages as support_stages
 
 
 @pytest.fixture
@@ -48,6 +49,8 @@ def host(sb, monkeypatch):
         agent_api = agents.load(the_agent)
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
         s = Stage(stage_env)
+        # The run on the services, as runs.py opens it (a daemon of each started in sb's HOME where a hook needs it).
+        made.append((s, support_stages.on_the_service(s, agent_api, loaded)))
         try:
             stages.host_stages(s, the_agent, agent_api, enabled, loaded, root)
         except Die as e:
@@ -58,8 +61,14 @@ def host(sb, monkeypatch):
             s.finish()
             raise
         return s
+    made = []
     run.root, run.log = root, log
-    return run
+    yield run
+    for s, services in made:  # its services' daemons stopped, the run closed on them
+        try:
+            support_stages.finished(s, services)
+        except BaseException:  # noqa: BLE001 - finished by the test already, or as it refused
+            pass
 
 
 def lines(path):
@@ -452,10 +461,13 @@ def test_a_hooks_credentials_and_tokens_are_the_credentials_services_as_its_plug
 
     def with_opener(stage, *a, **k):
         stage.spec.state[api.OPEN] = lambda: opened.append(1)
+        runs.append(stage.spec.state[api.SERVICE_RUN])
         return orig(stage, *a, **k)
+    runs = []
     monkeypatch.setattr(stages, "host_stages", with_opener)
     host({"p": {"py": py}}, agent_py=agent_py).finish()
-    run = "abc123"
+    [run] = runs  # its id on the services: its RUN_ID and its key's digest
+    assert run.startswith("abc123-")
     assert lines(host.log) == [json.dumps(["x-repo", None, "x-all", True, f"plugin:p@{run}.mac"])]
     assert FakeService.asked == [[f"plugin:p@{run}", "put", "k", "v"], [f"plugin:p@{run}", "remove", "k"],
                                  [f"plugin:p@{run}", "token", "x", "repo"], [f"plugin:p@{run}", "token", "none", "repo"],
@@ -504,10 +516,12 @@ def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opene
 
     def with_opener(stage, *a, **k):
         stage.spec.state[api.DATA_OPEN] = lambda: opened.append(1)
+        runs.append(stage.spec.state[api.SERVICE_RUN])
         return orig(stage, *a, **k)
+    runs = []
     monkeypatch.setattr(stages, "host_stages", with_opener)
     host({"p": {"py": py}}).finish()
-    me = "plugin:p@abc123"
+    me = f"plugin:p@{runs[0]}"
     assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "path-said", "get-said"])]
     assert FakeData.asked == [[me, "put", "run", "k", "v", None], [me, "get", "plugin", "k", None],
                               [me, "list", "run", "p/", None], [me, "remove", "run", "k", None],

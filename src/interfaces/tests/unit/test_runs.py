@@ -12,7 +12,9 @@ import pytest
 from interfaces.driver.host.credentials import service_run
 from support.harness import REPO, git
 
+from interfaces.agent.host import agents
 from interfaces.driver.host import config, runs
+from interfaces.plugin.host.api import load as api_load
 from services.sandbox.host import sandbox, stage
 from services.sandbox.host.spec import Refused
 import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
@@ -43,6 +45,7 @@ def orchestrate(sb, monkeypatch):
             super().__init__(env)
             self.record = types.SimpleNamespace(env=self.env, finished=False, spec=self.spec)
             run.stages.append(self.record)
+            run.made.append(self)
 
         def finish(self):
             self.record.finished = True
@@ -122,15 +125,48 @@ def orchestrate(sb, monkeypatch):
         def close(self):
             self.record.closed = True
 
+    class Job:
+        """The run's job on the sandbox service, stood in for: its host stages run here, on the run's
+        Stage (as the job runs them: stages.host_stages, the agent and plugins loaded anew), its exit
+        hooks once the run closes it."""
+
+        def __init__(self, env, run_, enabled, agent, job):
+            self.stage, self.enabled, self.agent, self.job = run.made[-1], enabled, agent, job
+            self.stage.record.job = types.SimpleNamespace(run=run_, job=job, opened=False, closed=False)
+
+        def open(self):
+            self.stage.record.job.opened = True
+
+        def spec(self):
+            from interfaces.plugin.host.plugins import plugin_root
+            root = plugin_root()
+            loaded = {p.name: api_load(p, root) for p in self.enabled if p.python}
+            runs.stages.host_stages(self.stage, self.agent, agents.load(self.agent), self.enabled, loaded, root)
+            return {"entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
+
+        def close(self):
+            self.stage.record.job.closed = True
+            self.stage.finish()
+
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
     monkeypatch.setattr(runs, "RunPluginData", PluginData)
+    class Agent(PluginData):
+        """The run on the agent service, stood in for, in .agents."""
+
+        def __init__(self, stage, run_):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
+            run.agents.append(self.record)
+
+    monkeypatch.setattr(runs, "RunAgent", Agent)
+    monkeypatch.setattr(runs.stages, "RunJob", Job)
+    monkeypatch.setattr(runs.stages, "sweep", lambda env: None)
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data = [], [], [], [], [], []
+        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents = [], [], [], [], [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -252,6 +288,11 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     assert opened.run == credentials.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))
     assert opened.opened and opened.closed
     assert config.service_runs(sb._env({}), env_of(create)["RUN_ID"]) == [opened.run]
+    # And on the agent service (AGS-01) and the sandbox service, whose job ran its hooks (SBX-01), under that id.
+    [agent] = orchestrate.agents
+    [stage_] = orchestrate.stages
+    assert agent.run == stage_.job.run == opened.run and agent.opened and agent.closed
+    assert stage_.job.opened and stage_.job.closed and stage_.job.job[-1] == "job"  # the driver interface's job command (views.JOB)
 
 
 def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):

@@ -12,6 +12,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins as plugin_interface
 from services.sandbox.host.stage import Stage
+from support import stages as support_stages
 
 
 def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
@@ -65,7 +66,8 @@ def staged(sb):
         agent_api = agents.load(agent)
         loaded = {p.name: api.load(p, root) for p in on if p.python}
         stage = Stage(resolved)
-        made.append(stage)
+        # The run on the services, as runs.py opens it (a daemon of each started in sb's HOME where a hook needs it).
+        made.append((stage, support_stages.on_the_service(stage, agent_api, loaded)))
         try:
             stages.host_stages(stage, agent, agent_api, on, loaded, root)
         except BaseException:
@@ -73,8 +75,8 @@ def staged(sb):
             raise
         return stage
     yield run
-    for stage in made:
-        stage.finish()
+    for stage, services in made:
+        support_stages.finished(stage, services)
 
 
 def logging(log, what: str) -> str:
@@ -224,48 +226,51 @@ def held(folder, sid, run_id, *, exit_file=False, saved=None):
         (folder / sid / "exit").write_text("0")
 
 
-def test_the_running_runs_are_none_where_no_session_daemon_answers_and_none_is_kept(tmp_path):
+def test_the_running_runs_are_none_where_no_session_daemon_answers_and_none_is_kept(tmp_path, monkeypatch):
     """MIR-11: no daemon and no session folder (or none at all): no running session."""
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     assert stages.running_runs(tmp_path) == set()
     assert stages.running_runs(tmp_path / "none") == set()
 
 
-def test_without_a_daemon_the_running_runs_are_the_kept_sessions_not_ended(tmp_path):
+def test_without_a_daemon_the_running_runs_are_the_kept_sessions_not_ended(tmp_path, monkeypatch):
     """MIR-11: a session's process is its holder's, so it runs on while no daemon answers: every
     kept session that has not ended (no exit file, none saved) counts as running."""
     held(tmp_path, "s1", "0f0f0f")
     held(tmp_path, "s2", "1e1e1e", saved={"exit": None})
     held(tmp_path, "s3", "2d2d2d", exit_file=True)
     held(tmp_path, "s4", "3c3c3c", saved={"exit": 0})
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     assert stages.running_runs(tmp_path) == {"0f0f0f", "1e1e1e"}
 
 
-def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_runs_unknown(tmp_path):
+def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_runs_unknown(tmp_path, monkeypatch):
     """MIR-11, fail safe: where it cannot tell which runs run, None (nothing is swept)."""
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     held(tmp_path, "s1", "0f0f0f")
     (tmp_path / "s2").mkdir()
     (tmp_path / "s2/meta.json").write_text("{ broken")
     assert stages.running_runs(tmp_path) is None
 
 
-def test_a_host_stage_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, staged, monkeypatch):
+def test_the_sweep_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, monkeypatch):
     """MIR-11: no session daemon answers, but a session of run 0f0f0f runs on under its holder: its
-    mirror stays; one of a run that is over goes."""
-    monkeypatch.setenv("HOME", str(sb.home))  # the session daemon's folder is HOME's alone (INST-141)
+    mirror stays; one of a run that is over goes (stages.sweep, before the run's job: runs.py)."""
     held(sb.home / ".local/state/claude-sandbox/sessions", "s1", "0f0f0f")
     kept, gone = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-1e1e1e"
     for d in (kept, gone):
         d.mkdir(parents=True)
-    staged()
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
     assert kept.exists() and not gone.exists()
 
 
 def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):
     """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
     import socket
-    from services.sandbox.host import client, daemon
+    from services.sandbox.host import client
     server = socket.socket(socket.AF_UNIX)
-    server.bind(str(tmp_path / daemon.SOCKET))
+    server.bind(str(tmp_path / "daemon.sock"))
     server.listen()
     monkeypatch.setattr(client.Client, "list", lambda self: [{"run_id": "0a0a0a", "exit": None}, {"run_id": "1b1b1b", "exit": 0}])
     assert stages.running_runs(tmp_path) == {"0a0a0a"}
@@ -274,15 +279,20 @@ def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_pa
         raise client.Failed("no answer")
     monkeypatch.setattr(client.Client, "list", failing)
     assert stages.running_runs(tmp_path) is None
+    held(tmp_path, "s1", "0f0f0f")
+
+    def away(self):
+        raise client.Failed("the sandbox service does not answer at …")
+    monkeypatch.setattr(client.Client, "list", away)
+    assert stages.running_runs(tmp_path) == {"0f0f0f"}  # its folders say
     server.close()
 
 
-def test_a_host_stage_removes_the_mirrors_of_runs_that_are_over_before_any_hook(sb, staged, monkeypatch):
-    """MIR-11: before the agent's on_home, a mirror of a run with no running session is gone."""
-    monkeypatch.setattr(stages, "running_runs", lambda: set())
-    left = sb.home / ".agent-workspaces/widget-20200101-0f0f0f"
-    left.mkdir(parents=True)
-    log = sb.tmp / "log"
-    exists = f"__import__('os').path.exists({str(left)!r})"
-    staged(f"def register(api):\n    api.on_home(lambda run: {logging(log, exists)})\n")
-    assert log.read_text() == "False\n"
+def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb, monkeypatch):
+    """MIR-11: a mirror of a run with no running session is gone; the run's own stays."""
+    monkeypatch.setattr(stages, "running_runs", lambda env=None: set())
+    left, own = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-abc123"
+    for d in (left, own):
+        d.mkdir(parents=True)
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
+    assert not left.exists() and own.exists()

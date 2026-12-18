@@ -604,3 +604,94 @@ def test_agt67_a_turn_the_api_failed_is_tried_again_2_minutes_after_it_ended(tmp
         b.proc.kill()
     assert notice["text"].startswith("The API failed; trying again in "), notice
     assert notice["text"].split("trying again in ")[1].split(",")[0] in ("2 min", "3 min"), notice
+
+
+# --- AGT-90: the host side's User-Agent ----------------------------------------------------------------
+
+USER_AGENT = "claude-cli/2.1.351 (external, cli)"
+
+
+def test_agt90_the_login_refresh_carries_claude_codes_user_agent(machine, proxy, https):
+    """AGT-90: the refresh of the user's login (AGT-12) is sent with User-Agent claude-cli/2.1.351 (external, cli)."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60)
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    p.request("anthropic", "POST", "/v1/messages")
+    [sent] = https.requests(*TOKEN[::2])
+    assert sent["headers"].get("user-agent") == USER_AGENT, f"AGT-90: {sent['headers'].get('user-agent')!r}"
+
+
+def test_agt90_the_mcp_metadata_and_token_requests_carry_claude_codes_user_agent(machine, sb, https, proxy):
+    """AGT-90: a remote MCP server's authorization server metadata and token requests (AGT-29) are sent
+    with User-Agent claude-cli/2.1.351 (external, cli)."""
+    _home, done = mcp_run(machine, sb)
+    https.answer[METADATA] = (200, {"issuer": "https://auth.example.com", "token_endpoint": "https://auth.example.com/token"})
+    https.answer[MCP_TOKEN] = (200, {"access_token": "mcp-new", "refresh_token": "mcp-refresh-2", "expires_in": 3600})
+    p = proxy([done.routes["mcp-docs"]], proxy_env(machine, https))
+    p.request("mcp-docs", "POST", "/mcp")
+    sent = https.requests(*METADATA[::2]) + https.requests(*MCP_TOKEN[::2])
+    assert len(sent) == 2, https.seen
+    assert [s["headers"].get("user-agent") for s in sent] == [USER_AGENT] * 2, "AGT-90"
+
+
+def test_agt90_the_connectors_list_carries_claude_codes_user_agent(machine, sb, https):
+    """AGT-90: the list of the user's claude.ai connectors (AGT-21) is asked with User-Agent
+    claude-cli/2.1.351 (external, cli)."""
+    machine.login("claude")
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Linear"])
+    machine.run(**https.env).ok()
+    [listed] = https.requests(*CONNECTORS[::2])
+    assert listed["headers"].get("user-agent") == USER_AGENT, f"AGT-90: {listed['headers'].get('user-agent')!r}"
+
+
+def test_agt90_the_models_list_carries_claude_codes_user_agent(sb, https):
+    """AGT-90: the list of models (agent.json's models command, host/models.py) is asked with User-Agent
+    claude-cli/2.1.351 (external, cli)."""
+    import subprocess
+    import sys
+    claude_dir = sb.home / ".claude"
+    claude_dir.mkdir(exist_ok=True)
+    write_login(claude_dir)
+    https.answer[("api.anthropic.com", "GET", "/v1/models")] = (200, {"data": [{"id": "claude-x", "display_name": "X"}]})
+    script = Path(__file__).resolve().parents[2] / "host" / "models.py"
+    env = {"PATH": os.environ["PATH"], "HOME": str(sb.home), "CLAUDE_HOME_DIR": str(claude_dir),
+           "CLAUDE_HOME_MOUNT": "1", **https.env}
+    out = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=60)
+    sent = https.requests("api.anthropic.com", "/v1/models")
+    assert sent, f"the models were not asked: {out.stdout} {out.stderr}"
+    assert sent[0]["headers"].get("user-agent") == USER_AGENT, f"AGT-90: {sent[0]['headers'].get('user-agent')!r}"
+
+
+# --- AGT-91, CPX-06: a login that cannot be refreshed -------------------------------------------------
+
+def says_sign_in_again(status: int, body: bytes) -> None:
+    assert status == 502, (status, body)
+    error = json.loads(body).get("error", "")
+    low = error.lower()
+    assert "could not obtain upstream credentials" not in low, f"CPX-06: the generic message: {error!r}"
+    for words in ("claude login", "could not be refreshed", "sign in to claude again", "dashboard", "this machine"):
+        assert words in low, f"AGT-91: {words!r} not in {error!r}"
+
+
+def test_agt91_cpx06_a_refresh_that_fails_answers_502_saying_to_sign_in_to_claude_again(machine, proxy, https):
+    """AGT-91, CPX-06: the lapsed login's refresh is refused: the request is answered 502, its JSON
+    error saying the Claude login could not be refreshed and to sign in to Claude again, on the
+    dashboard or on this machine; nothing is relayed."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60)
+    https.answer[TOKEN] = (400, {"error": "invalid_grant"})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    says_sign_in_again(*p.request("anthropic", "POST", "/v1/messages"))
+    assert proxy.upstream.seen == []
+
+
+def test_agt91_cpx06_a_login_that_cannot_be_read_answers_502_saying_to_sign_in_to_claude_again(machine, proxy, https):
+    """AGT-91, CPX-06: .credentials.json no longer holds a readable login: 502 saying the Claude login
+    could not be refreshed and to sign in to Claude again, on the dashboard or on this machine."""
+    home, done = login_run(machine)
+    (home / ".credentials.json").write_text("not json")
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    says_sign_in_again(*p.request("anthropic", "POST", "/v1/messages"))
+    assert proxy.upstream.seen == []

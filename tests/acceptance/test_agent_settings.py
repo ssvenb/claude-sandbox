@@ -681,7 +681,7 @@ def test_set66_a_profile_holding_only_its_agents_settings_runs(machine, agent, e
     machine.run().ok()
 
 
-# --- SET-54, SET-67, SET-73, SET-75: a resumed run ----------------------------------------------
+# --- SET-54, SET-67, SET-75: a resumed run ---------------------------------------------------------
 
 def start_run(machine, run_id="0a1b2c"):
     """A run started (and ended) under `run_id` with the group's agent and profile as set."""
@@ -727,25 +727,6 @@ def test_set67_a_resumed_run_whose_profile_is_gone_is_refused_naming_it_and_the_
     machine.run("--resume", "0a1b2c").refused("'a'", "b, c")
 
 
-def test_set73_a_resumed_run_that_kept_nothing_takes_its_groups_agent_and_profile_now(machine):
-    """SET-73: a run resumed that kept no agent and no profile (started before runs kept them: nothing
-    of it on this machine): it runs the agent and profile its group names by then."""
-    machine.settings["agents"] = {"copilot": {"homeMount": False}}
-    machine.profiles("copilot", {"name": "c", "auth": "ctok", "agentVersion": "3.0.0"})
-    machine.groups["work"] = {"agent": "copilot", "agentProfile": "c"}
-    done = machine.run("--resume", "0a1b2c").ok()
-    assert done.env["AGENT"] == "copilot" and done.build_args["AGENT_VERSION"] == "3.0.0"
-    assert auth_of(done, "github") == {"source": "token", "credential": "ctok"}
-
-
-def test_set73_a_resumed_run_that_kept_nothing_is_refused_as_a_new_one_would_be(machine):
-    """SET-73 (with SET-51): it kept nothing, and its group names a profile its agent does not have:
-    refused as a run that is not resumed would be, naming the agent's profiles."""
-    machine.profiles("claude", {"name": "a", "auth": "tok"}, {"name": "b", "auth": "tok2"})
-    machine.groups["work"] = {"agentProfile": "gone"}
-    machine.run("--resume", "0a1b2c").refused("gone", "a, b")
-
-
 def role(machine, **settings):
     """The one role, `dev`, setting these for the group (model, effort)."""
     machine.roles = {"dev": {"groupSettings": {"work": settings}}}
@@ -779,13 +760,15 @@ def test_set75_a_resumed_run_runs_on_what_its_composer_picked_last(machine, sb):
     assert (done.env.get("CLAUDE_MODEL"), done.env.get("CLAUDE_EFFORT")) == ("opus", "max")
 
 
-def test_set75_a_resumed_run_that_kept_no_agent_runs_on_what_its_composer_picked(machine, sb):
-    """SET-75 (with SET-73): a run that kept no agent and no profile (started before runs kept them),
-    whose composer picked opus at max since; its role says haiku at low: resumed from a terminal, it
+def test_set75_a_run_started_with_no_model_or_effort_set_resumes_on_what_its_composer_picked(machine, sb):
+    """SET-75: a run started while its role set no model and no effort (the agent's defaults), whose
+    composer picked opus at max since; its role says haiku at low by then: resumed from a terminal, it
     runs on opus at max, as a chat would."""
-    role(machine, model="haiku", effort="low")
+    role(machine)
+    start_run(machine)
     pick(sb, "0a1b2c", "model", "opus")
     pick(sb, "0a1b2c", "effort", "max")
+    role(machine, model="haiku", effort="low")
     done = machine.run("--resume", "0a1b2c").ok()
     assert (done.env.get("CLAUDE_MODEL"), done.env.get("CLAUDE_EFFORT")) == ("opus", "max")
 

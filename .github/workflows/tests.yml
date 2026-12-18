@@ -448,7 +448,10 @@ jobs:
         run: |
           package=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("npmPackage", ""))' "agents/$AGENT/agent.json")
           version=
-          if [ -n "$package" ]; then version=$(npm view "$package" version) && [ -n "$version" ]; fi
+          if [ -n "$package" ]; then
+            version=$(npm view "$package" version) || exit 1
+            [ -n "$version" ] || exit 1
+          fi
           echo "version=$version" | tee -a "$GITHUB_OUTPUT"
           echo "day=$(date -u +%F)" | tee -a "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3

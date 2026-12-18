@@ -79,3 +79,45 @@ def test_the_image_is_built_with_its_layers_cached_per_agent_and_day_and_the_age
     for kind in ("cache-from", "cache-to"):
         assert f"{kind}: type=gha," in image and "scope=image-${{ matrix.agent }}-${{ steps.keys.outputs.day }}" in image
     assert "AGENT_VERSION=${{ steps.keys.outputs.version }}" in image and "npm view" in image
+
+
+def _run_keys_step(tmp_path, npm_body):
+    """Runs the image job's keys step as GitHub runs it (bash -e), with an `npm` stand-in."""
+    import os
+    import textwrap
+    image = job_text("image")
+    block = image[image.index("id: keys"):]
+    block = block[block.index("run: |\n") + len("run: |\n"):]
+    lines = []
+    for line in block.splitlines():
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line)
+    script = textwrap.dedent("\n".join(lines))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npm = bin_dir / "npm"
+    npm.write_text("#!/bin/sh\n" + npm_body + "\n")
+    npm.chmod(0o755)
+    out = tmp_path / "github_output"
+    env = dict(os.environ, AGENT="claude", GITHUB_OUTPUT=str(out),
+               PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return subprocess.run(["bash", "-e", "-c", script], cwd=REPO, env=env,
+                          capture_output=True, text=True)
+
+
+def test_the_keys_step_fails_when_npm_view_fails(tmp_path):
+    """Issue #461, proposal 4: no answer from the registry fails the job, not a stale cached CLI."""
+    assert _run_keys_step(tmp_path, "exit 1").returncode != 0
+
+
+def test_the_keys_step_fails_when_npm_view_prints_no_version(tmp_path):
+    """Issue #461, proposal 4: an empty version from the registry fails the job."""
+    assert _run_keys_step(tmp_path, "exit 0").returncode != 0
+
+
+def test_the_keys_step_passes_the_registrys_version_on(tmp_path):
+    """Issue #461, proposal 4: the registry's version becomes the cache's key."""
+    r = _run_keys_step(tmp_path, "echo 9.9.9")
+    assert r.returncode == 0, r.stderr
+    assert "version=9.9.9" in (tmp_path / "github_output").read_text()

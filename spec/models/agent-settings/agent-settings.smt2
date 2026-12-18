@@ -26,14 +26,9 @@
 (declare-const kept-agent Agent)     ; the agent a resumed run kept
 
 (declare-const resumed Bool)
-(declare-const orc-effort Bool)     ; the orchestrator's start_session started it with an `effort` (ORC-86)
-; What a resumed run kept: nothing (started before runs kept anything), its agent and profile alone
-; (started before runs kept their model and effort), or those and its model and effort.
-(declare-datatype Kept ((k-nothing) (k-agent-profile) (k-all)))
-(declare-const kept Kept)
-(assert (=> (not resumed) (= kept k-nothing)))
-(define-fun keeps () Bool (and resumed (not (= kept k-nothing))))   ; SET-54's runs
-(define-fun old-run () Bool (and resumed (= kept k-nothing)))       ; SET-73's runs
+; A resumed run kept its agent, its profile, its model and its effort: one started before runs kept
+; them kept no branch either, and SET-81 refuses to resume it (the configuration's model).
+(define-fun keeps () Bool resumed)                                  ; SET-54's runs
 (define-fun fresh () Bool (not resumed))                            ; "a run that is not resumed"
 
 ; The run's agent: the one it kept, else the group's.
@@ -44,7 +39,7 @@
 (declare-datatype Named ((p-unset) (p-found) (p-missing)))
 (declare-const group-profile Named)  ; the group's `agentProfile`, against its agent's profiles
 (declare-const kept-profile Named)   ; the profile a resumed run kept, against its agent's profiles now
-(define-fun picks-group () Bool (or fresh old-run))                 ; takes the group's agent and profile
+(define-fun picks-group () Bool fresh)                 ; takes the group's agent and profile
 (define-fun has-profile () Bool (ite keeps (= kept-profile p-found) (= group-profile p-found)))
 
 ; The run's profile's settings (none without a profile).
@@ -135,30 +130,18 @@
 (clause SET-54@777121b74be2 keeps (agent-of kept))
 (clause SET-54@777121b74be2 (and keeps (not (= kept-profile p-missing))) (profile started))
 (clause SET-67@51dfa4a4f63c (and keeps (= kept-profile p-missing)) (profile none) (run refused))
-(clause SET-73@0557aaaaaa6d old-run (agent-of group))
-(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-found)) (profile named))
-(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-unset)) (profile defaults))
-(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-missing)) (profile none) (run refused))
-(clause SET-75@9ae759ce5597 (and resumed picked-model offered) (model picked))
-(clause SET-75@9ae759ce5597 (and resumed (not picked-model) (= kept k-all) offered) (model started))
-(clause SET-75@9ae759ce5597 (and resumed picked-effort) (effort picked))
-(clause SET-75@9ae759ce5597 (and resumed (not picked-effort) (= kept k-all)) (effort started))
-(clause SET-63@c26257e93e9c (and resumed (not picked-model) (not (= kept k-all)) role-or-default) (model role))
-(clause SET-63@c26257e93e9c (and resumed (not picked-model) (not (= kept k-all)) (not role-or-default) (= agent claude))
-  (model opus-5-5))
-(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) orc-effort) (effort started))
-(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) (not orc-effort) (not (= role-effort s-unset)))
-  (effort role))
-(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) (not orc-effort) (= role-effort s-unset) (= agent claude))
-  (effort medium))
+(clause SET-75@3701c5fa935a (and resumed picked-model offered) (model picked))
+(clause SET-75@3701c5fa935a (and resumed (not picked-model) offered) (model started))
+(clause SET-75@3701c5fa935a (and resumed picked-effort) (effort picked))
+(clause SET-75@3701c5fa935a (and resumed (not picked-effort)) (effort started))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) role-or-default) (model role))
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus-5-5))
 
 ; --- Model and reasoning effort --------------------------------------------------------------------------
 
-(not-modelled SET-57@7431e634ac4a "a standalone fact: where a claude run's reasoning effort is read from; SET-59, SET-63 and SET-75 decide the run's")
-(not-modelled SET-77@6731f709958c "a standalone fact: where a run's model is read from and what it holds, taken as written (no alias check at the run: WEB-281 refuses one on saving); SET-60, SET-63 and SET-75 decide the run's")
+(not-modelled SET-57@7431e634ac4a "a standalone fact: where a claude run's reasoning effort is read from; SET-59 and SET-75 decide the run's")
+(not-modelled SET-77@6731f709958c "a standalone fact: where a run's model is read from and what it holds, taken as written (no alias check at the run: WEB-281 refuses one on saving); SET-60 and SET-75 decide the run's")
 (clause SET-59@b60ebb90ae2f (and (= agent claude) fresh (not ss-effort) (not (= role-effort s-unset))) (effort role))
 (clause SET-59@b60ebb90ae2f (and (= agent claude) fresh (not ss-effort) (= role-effort s-unset)) (effort medium))
 ; Outside the modelled sections, given a clause for SET-59's exception (Plugins › orchestrator).

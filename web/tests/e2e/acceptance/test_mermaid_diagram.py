@@ -112,7 +112,7 @@ def button_shown(tab):
     """MMD-09: the chat's header shows the Diagram button within 5 s of the turn that showed one."""
     from playwright.sync_api import TimeoutError as Late
     try:
-        button_shown(tab)
+        diagram_button(tab).first.wait_for(timeout=5000)
     except Late:
         raise AssertionError("MMD-09: the session's tool calls hold a diagram, and the chat's header has no Diagram button") from None
 

@@ -261,6 +261,9 @@ UNDECLARED = {
     "a plugin's section in settings.json": ("system", {"plugins": {"github": {"noSuchKey": 1}}}, "noSuchKey"),
     # what GH-20 ignored until it was removed: now a key no owner declares
     "token-auth's resolveRole left in settings.json": ("system", {"plugins": {"token-auth": {"resolveRole": "r"}}}, "resolveRole"),
+    # SET-23: the group's branchPrefix is the sandbox's own now, git-workspace declares none
+    "git-workspace's branchPrefix left in the group's file": ("group", {"plugins": {"git-workspace": {"branchPrefix": "old"}}},
+                                                              "branchPrefix"),
 }
 
 

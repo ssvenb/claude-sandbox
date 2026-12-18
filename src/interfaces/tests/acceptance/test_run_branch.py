@@ -111,15 +111,6 @@ def test_SET_23_SET_78_without_a_group_prefix_the_agent_manifests_branchPrefix_a
     assert seen["RUN_BRANCH"] == done.env["RUN_BRANCH"] and seen["BRANCH_PREFIX"] is None, seen
 
 
-def test_SET_23_a_branchPrefix_in_git_workspaces_section_is_not_the_prefix(probed):
-    """SET-23: the prefix is the group's own `branchPrefix`: `.plugins["git-workspace"].branchPrefix`
-    (where the plugin kept it before) does not begin the run's branch."""
-    probed.configured.groups["g"]["plugins"] = {"git-workspace": {"branchPrefix": "old"}}
-    done = probed.run("--project", "p", "--run-id", "0a1b2e")
-    assert not str(done.env.get("RUN_BRANCH", "")).startswith("old/"), done.env
-    assert done.env.get("RUN_BRANCH") in {f"{CLAUDE_PREFIX}/{d}-0a1b2e" for d in today()}, done.said
-
-
 def test_SET_23_without_any_prefix_the_agents_directory_name(machine_odd):
     """SET-23: neither the group nor the agent manifest (agent `odd`, of no `git.branchPrefix`) sets a
     prefix: the run's own branch begins with the agent's directory name."""

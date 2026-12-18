@@ -50,7 +50,7 @@
 (declare-const listen Bind)
 (define-fun off-loopback () Bool (= listen b-other))   ; ::1 is loopback (WEB-241)
 (declare-const no-cgroup Bool)       ; it cannot read its own cgroup: which unit it runs in is unknown (WEB-280)
-(declare-const unit-running Bool)    ; another unit a driver declares runs (as a user or a system unit)
+(declare-const unit-running Bool)    ; another unit a driver declares runs (as a user unit)
 (declare-const restart-fails Bool)   ; restarting it is refused or fails
 (declare-const program-gone Bool)    ; the program the server's own unit's ExecStart runs no longer exists (WEB-64)
 (assert (=> (not systemd) (not program-gone)))   ; no unit of its own without systemd
@@ -137,7 +137,7 @@
 (clause WEB-241@9bd4fc4ca00b (and update off-loopback) (bind given))
 (clause WEB-241@9bd4fc4ca00b (and update (not off-loopback)) (bind none))
 (clause WEB-271@e6374e256032 (and goes-on (not systemd)) (report restart-by-hand) (self stays))
-(clause WEB-236@200d0851df05 (and goes-on systemd (not no-cgroup) unit-running) (unit restarted))
+(clause WEB-236@13d1f7847a72 (and goes-on systemd (not no-cgroup) unit-running) (unit restarted))
 (clause WEB-237@3ca563e72e11 (and goes-on (not unit-running)) (unit left))
 (clause WEB-238@16574c51fc35 (and goes-on restart-fails) (report not-in-full))
 (clause WEB-239@2e20e9ba0cb2 (and goes-on restart-fails (not program-gone)) (self restarts))

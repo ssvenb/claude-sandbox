@@ -23,10 +23,7 @@ stateDiagram-v2
     Sysbox --> DockerGroup: Sysbox missing, no containers: install, pinned with --sysbox-version (INST-11, INST-12) · containers running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
-    DaemonJson --> Units: cache under 40 GB, no containers: set, Docker restarted (INST-39, INST-49) · containers: unchanged, said (INST-41) · enough or GC off: unchanged (INST-42)
-    Units --> [*]: no --checkout / status 0
-    Units --> [*]: checkout dir not absolute / error, no unit written (INST-85)
-    Units --> [*]: systemd not running / commands named for by hand, status 0 (INST-80)
+    DaemonJson --> [*]: cache under 40 GB, no containers: set, Docker restarted (INST-39, INST-49) · containers: unchanged, said (INST-41) · enough or GC off: unchanged (INST-42), status 0
 ```
 
 ## install.sh
@@ -51,8 +48,7 @@ stateDiagram-v2
     Drivers --> [*]: run as root / web driver not installed
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, flag ignored (INST-26, INST-54, INST-55), status 0
-    Drivers --> Unit: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64) · listen on --bind HOST, login off / loopback, login on (INST-29, INST-30, INST-102, INST-109, INST-106)
+    Drivers --> Unit: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64) · listen on --bind HOST, login off / loopback, login on (INST-29, INST-30, INST-102, INST-109)
     Unit --> [*]: user unit registered (INST-68) · repointed to this checkout, restarted unless run inside it (INST-70, INST-71) / status 0
-    Unit --> [*]: system unit registered / user unit removed (INST-72), status 0
-    Unit --> [*]: no user session, not system-capable (INST-74) or systemd not running (INST-75) / not registered, said, status 0
+    Unit --> [*]: no user session or refused (INST-74) or systemd not running (INST-75) / not registered, said, status 0
 ```

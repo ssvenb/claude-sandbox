@@ -101,16 +101,14 @@ install hook of its own does what cannot be declared.
 
 #### Systemd units
 
-- **INST-68** Where NAME has a systemd user session, install.sh shall register each unit of a driver it installs, but one registered as a system unit (INST-72), as a systemd user unit, enabled and started, that runs the unit's command in this checkout, unless systemd refuses it (INST-74).
+- **INST-68** Where NAME has a systemd user session, install.sh shall register each unit of a driver it installs as a systemd user unit, enabled and started, that runs the unit's command in this checkout, unless systemd refuses it (INST-74).
 - **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with, each character as it is (a `$` included): systemd expands no `$` in `Environment=`.
-- **INST-70** Where systemctl is installed, no system unit of that name is registered, and a driver install.sh installs has a user unit file whose command runs in another checkout, install.sh shall point it at this checkout's.
+- **INST-70** Where systemctl is installed and a driver install.sh installs has a user unit file whose command runs in another checkout, install.sh shall point it at this checkout's.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
-- **INST-72** Where a unit of a driver install.sh installs is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
-- **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
+- **INST-74** If systemd runs and install.sh cannot register a unit of a driver it installs as a user unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit of a driver it installs that INST-70 does not repoint, only say that it is not registered, with the command to start it by hand, and leave any user unit file of it as it is.
-- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall, in a run as root that INST-10 has not stopped, install its packages first and check `--checkout DIR` right after, before changing anything else.
-- **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
-- **INST-143** When `sudo ./install-host.sh --user NAME --checkout DIR` runs and finds a system unit it registered before whose driver no longer declares that it may run as a system unit (the delegation service's, ORC-76), install-host.sh shall stop it, disable it and remove it, saying so, so that its user unit (SVC-03) takes over.
+- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall, in a run as root that INST-10 has not stopped, install its packages first and check `--checkout DIR` right after, before changing anything else.
+- **INST-143** When `sudo ./install-host.sh --user NAME` runs and finds a system unit it registered before for a unit the driver manifests of its own copy declare (the delegation service's, ORC-76), install-host.sh shall stop it, disable it and remove it, saying so, so that its user unit (SVC-03) takes over.
 
 ### The host services' environment
 
@@ -408,7 +406,7 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 ```
 
 - **WEB-209** The web driver shall declare the launcher `claude-sandbox-web`, which runs `drivers/web/serve.sh`.
-- **WEB-210** The web driver shall declare the unit `claude-sandbox-web.service`, which runs `drivers/web/serve.sh` and may not run as a system unit.
+- **WEB-210** The web driver shall declare the unit `claude-sandbox-web.service`, which runs `drivers/web/serve.sh`.
 - **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
 - **WEB-243** Where Node 20.19 or later with npm is missing and install.sh was given `--yes` or the user agrees when asked, the web driver's install hook shall download the current Node 22 from nodejs.org and, where it matches its SHA-256 (SEC-78), install it into `~/.local/node`, linking its `node`, `npm` and `npx` into `~/.local/bin`.
 - **WEB-244** If Node 20.19 or later with npm is missing and install.sh was not given `--yes` and the user does not agree when asked, then the web driver's install hook shall stop with an error message naming Node 20.19 and `--skip web`.
@@ -586,7 +584,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-270** If pulling main or running `install.sh` fails under **Update and restart**, then the web UI server shall restart nothing, and the web UI shall show the failing command and the last 2000 characters of its output.
 - **WEB-241** When **Update and restart** runs `install.sh`, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29) where its `--bind` is none of `127.0.0.1`, `::1` and `localhost`, and no `--bind` where it is one of them (INST-109).
 - **WEB-271** While the web UI server does not run under systemd, when **Update and restart** has run `install.sh` without error, the web UI shall say that the server is updated and is to be restarted by hand.
-- **WEB-236** While the web UI server runs under systemd and can tell which unit it runs in (WEB-280), when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
+- **WEB-236** While the web UI server runs under systemd and can tell which unit it runs in (WEB-280), when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, before it answers and before it restarts itself.
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
 - **WEB-239** If restarting a unit under WEB-236 is refused or fails, then the web UI server shall still restart itself under systemd as WEB-64 says.
@@ -1604,7 +1602,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 
 - **ORC-58** The delegation service shall run as one long-running service per user, the systemd user unit `claude-sandbox-orchestrator.service` (ORC-76).
 - **ORC-161** If another delegation service answers in the delegation service's directory (ORC-59) already, then the delegation service shall stop with an error message and exit status 1, leaving that one running.
-- **ORC-76** The orchestrator driver shall declare the delegation service as its user unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` and may not run as a system unit (SVC-01, INST-143).
+- **ORC-76** The orchestrator driver shall declare the delegation service as its user unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` (SVC-01, INST-143).
 - **ORC-59** The delegation service shall keep its socket and its runs' sockets in `$HOME/.local/state/claude-sandbox/delegation` (SVC-10), whatever environment it and the runs are started in.
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts and none of ORC-157, ORC-160 and ORC-87 has stopped it, the orchestrator plugin shall ask the delegation service to open a socket of the run's own, and, where the service answers, mount the directory it answers with into the container.

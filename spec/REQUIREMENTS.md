@@ -1921,7 +1921,7 @@ show-mermaid --title "Request flow" docs/flow.mmd
 echo 'graph LR; A-->B' | show-mermaid
 ```
 
-- **MMD-01** The mermaid plugin shall run for every agent, switched on unless the run's configuration switches it off (`.plugins["mermaid"].enabled`, PLG-02).
+- **MMD-01** The mermaid plugin shall run, for every agent, only where the run's configuration switches it on (`.plugins["mermaid"].enabled`, PLG-02); it shall be off by default, like every other plugin (PLG-01, PLG-05).
 - **MMD-02** Where the mermaid plugin is enabled, the agent shall have in its container the command `show-mermaid [--title TEXT] [FILE]`, which reads a Mermaid diagram from `FILE`, or from its standard input where no `FILE` or `-` is given.
 - **MMD-03** When `show-mermaid` has read a diagram that none of MMD-04, MMD-05, MMD-06 refuses, it shall print on its standard output the diagram and its title (`--title`'s, else none) in one block marked as a diagram of the mermaid plugin, say that the diagram is shown in the session's chat, and exit with status 0.
 - **MMD-04** If `FILE` does not exist or cannot be read, or the diagram holds nothing but blanks, then `show-mermaid` shall stop with an error message naming the file or saying that the diagram is empty, print no diagram, and exit with status 1.

@@ -151,7 +151,7 @@ def test_AC_03_AC_08_the_login_takes_the_cookie_list_openconnect_with_hpke_print
     assert session["COOKIE"] == STRAP_COOKIE and session["FINGERPRINT"] == "pin-sha256:AbC+/="
     run = Run(dict(sb.env))
     ac.start(run, checked(sb))
-    assert run.credentials["anyconnect-session"][1]().splitlines()[0] == f"COOKIE={STRAP_COOKIE}"
+    assert run.credentials["anyconnect-session"].splitlines()[0] == f"COOKIE={STRAP_COOKIE}"
 
 
 @pytest.mark.parametrize("out, missing", [

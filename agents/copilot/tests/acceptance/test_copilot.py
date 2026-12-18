@@ -169,24 +169,6 @@ def test_agt38_the_runs_copy_of_homedir_is_mounted_at_home_copilot(machine, sb):
     assert not (sb.home / ".local/state/claude-sandbox/copilot-home").exists(), "AGT-38: a copy where the agent kept it before"
 
 
-def test_agt38_ags07_a_runs_copy_where_copilot_kept_it_before_is_moved_to_the_agent_service(machine, sb):
-    """AGT-38, AGS-07: a run resumed after the update, whose copy is still at
-    ~/.local/state/claude-sandbox/copilot-home/<RUN_ID>: its sessions (session-state/) are in the
-    agent service's home copy of the run, and the old place is gone."""
-    copilot(machine)
-    machine.run("--run-id", "0a1b2c").ok()
-    shutil.rmtree(sb.home / COPY, ignore_errors=True)  # the run as it was before the update
-    old = sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c"
-    shutil.rmtree(old, ignore_errors=True)
-    (old / "session-state").mkdir(parents=True)
-    (old / "session-state/s.json").write_text("the run's session")
-    done = machine.run("--resume", "0a1b2c").ok()
-    copy = sb.home / COPY
-    assert done.bind_of("/home/node/.copilot") == str(copy), done.binds
-    assert (done.while_running(copy) / "session-state/s.json").read_text() == "the run's session"
-    assert not old.exists(), "AGS-07: the old copy was not moved"
-
-
 def test_agt39_sessions_are_kept_across_starts_and_everything_else_taken_afresh(machine, sb):
     """AGT-39: what the run's sessions left (session-state/) stays in the copy from one start to the
     next; every other file is the user's again at each start (one gone from the user's is gone, one

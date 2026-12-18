@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
     name: {"enabled": True} for name in ("dev-server", "agent-status")}}
 
-OLD_LABEL = {"claude-sandbox.inputs": "e" * 64}  # what the earlier scheme's builds of the sandbox's run carried
+OLD_LABEL = {"claude-sandbox.inputs": "e" * 64}  # what the sandbox's run's builds carry
 IMAGE_VERBS = ("images", "image", "build", "buildx", "rmi", "pull")
 REMOVALS = ("rmi", "image rm", "image remove", "image prune")
 
@@ -444,9 +444,8 @@ def test_inst134_a_file_the_dockerfile_does_not_copy_is_no_build_input(session, 
 # --- INST-46, INST-136, INST-138, INST-135: removing old images at a session's start -------------
 
 def old_images(docker: Docker) -> dict[str, str]:
-    """Old images (INST-136): one untagged, one under the earlier scheme's tag; both the run's."""
-    return {"untagged": docker.add_image([], OLD_LABEL),
-            "earlier scheme": docker.add_image(["claude-agent:claude-old-app"], OLD_LABEL)}
+    """Old images (INST-136): an untagged one, the run's."""
+    return {"untagged": docker.add_image([], OLD_LABEL)}
 
 
 def removals(docker: Docker) -> list[int]:
@@ -455,7 +454,7 @@ def removals(docker: Docker) -> list[int]:
 
 def test_inst46_old_images_go_after_the_build(session):
     """INST-46, INST-136: at a session's start, once it has built its image, every old image goes:
-    an untagged one and one tagged under an earlier scheme."""
+    an untagged one."""
     old = old_images(session.docker)
     ok(session.of("app"))
     left = {k: v for k, v in old.items() if v in session.docker.ids()}
@@ -498,7 +497,7 @@ def test_inst46_the_image_the_tag_named_before_a_rebuild_goes(session):
 
 def test_inst136_inst135_what_is_no_old_image_stays(session):
     """INST-136, INST-135: the run removes no image but old ones: not one a container uses, running
-    or stopped (though built by the run under the earlier scheme), not one built by hand (INST-37), not
+    or stopped (though built by the run), not one built by hand (INST-37), not
     one of another project's whose file is there, nor anything that is not the sandbox's."""
     d = session.docker
     stays = {

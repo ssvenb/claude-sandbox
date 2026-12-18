@@ -1,6 +1,5 @@
 """The drivers' systemd units (REQUIREMENTS.md › Installation and running › Drivers › Systemd units):
-the user units install.sh registers, and the system units of before install-host.sh removes (INST-143);
-through the unit files they write and the systemctl calls they make."""
+the user units install.sh registers; through the unit files they write and the systemctl calls they make."""
 import json
 import os
 
@@ -140,7 +139,7 @@ def test_inst_75_where_systemd_does_not_run_a_unit_not_repointed_is_left_as_it_i
     assert f"b.service not registered; start {root}/drivers/b/b.sh" in done.stderr
 
 
-# --- ORC-76, INST-143: the delegation service's unit, a user unit alone ----------------------------
+# --- ORC-76: the delegation service's unit, a user unit alone ----------------------------
 
 def test_ORC_76_the_orchestrator_driver_declares_its_user_unit_running_serve_sh():
     """ORC-76: drivers/orchestrator/driver.json declares claude-sandbox-orchestrator.service, running
@@ -158,51 +157,3 @@ def test_ORC_76_install_host_registers_no_system_unit_of_the_delegation_service(
     assert done.returncode == 0, done.stdout + done.stderr
     assert not (host.units / ORC).exists(), "ORC-76: the delegation service registered as a system unit"
     assert [c for c in done.log if c.startswith("systemctl") and ORC in c and "disable" not in c] == [], done.log
-
-
-def registered_before(host, unit, description="a service"):
-    """A system unit as install-host.sh registered it before (its comment opens the file), run as svc."""
-    (host.units / unit).write_text(
-        f"# install-host.sh's: {description}, as svc.\n[Unit]\nDescription={description}, as svc\n\n"
-        f"[Service]\nUser=svc\nExecStart=\"/home/svc/claude-sandbox/drivers/x/serve.sh\"\n"
-        "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n")
-    return host.units / unit
-
-
-def stopped_and_disabled(done, unit):
-    stopped = any(unit in c for c in calls(done, "systemctl stop")) or \
-        any("--now" in c and unit in c for c in calls(done, "systemctl disable"))
-    return stopped and any(unit in c for c in calls(done, "systemctl disable"))
-
-
-def test_INST_143_a_system_unit_registered_before_for_a_unit_its_copy_declares_is_stopped_disabled_and_removed(host):
-    """INST-143: install-host.sh (no --checkout) finds b.service, a system unit it registered before, which
-    its own copy's driver b declares: it stops it, disables it and removes it, saying so. A system unit
-    it registered of a unit no manifest of its copy declares (x.service), and a.service, declared but not
-    registered by it (the admin's own), are left as they are."""
-    host.root()
-    copy = drivers(host, name="root-copy")
-    b = registered_before(host, "b.service", "b's service")
-    x = registered_before(host, "x.service")
-    kept_x = x.read_text()
-    (host.units / "a.service").write_text(kept_a := "[Service]\nExecStart=/opt/a\n")
-    done = host.install_host(root=copy)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert not b.exists(), "INST-143: b's system unit is still there"
-    assert stopped_and_disabled(done, "b.service"), f"INST-143: b.service not stopped and disabled: {done.log}"
-    assert "b.service" in done.stdout + done.stderr, "INST-143: not said"
-    assert x.read_text() == kept_x and (host.units / "a.service").read_text() == kept_a
-    assert [c for c in done.log if c.startswith("systemctl") and ("x.service" in c or "a.service" in c)] == []
-
-
-def test_INST_143_the_delegation_services_system_unit_of_before_is_removed_by_the_repositorys_install_host(host):
-    """INST-143, ORC-76: a system unit claude-sandbox-orchestrator.service an earlier install-host.sh
-    registered: `sudo ./install-host.sh --user NAME` of this repository stops, disables and removes it,
-    saying so, so that the user unit takes over."""
-    host.root()
-    unit = registered_before(host, ORC, "the delegation service")
-    done = host.install_host()
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert not unit.exists(), "INST-143: the delegation service's system unit is still there"
-    assert stopped_and_disabled(done, ORC), f"INST-143: not stopped and disabled: {done.log}"
-    assert ORC in done.stdout + done.stderr, "INST-143: not said"

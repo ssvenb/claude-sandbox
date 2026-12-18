@@ -182,7 +182,7 @@ def settings(tmp_path, browser, ui_dist, github):
     projects = home / "projects"  # the settings directory's (SET-31, WEB-06)
     projects.mkdir()
     for name, repo in (("proj", "https://localhost/acme/widgets.git"), ("other", "https://localhost/other/thing.git")):
-        (projects / f"{name}.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": repo}}}))
+        (projects / f"{name}.json").write_text(json.dumps({"group": "work", "repo": repo}))
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/docker").write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     (tmp_path / "bin/docker").chmod(0o755)

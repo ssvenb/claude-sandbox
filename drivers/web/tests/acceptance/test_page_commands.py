@@ -64,8 +64,8 @@ def pages(tmp_path, ui_dist):
         (root / "pages" / name).chmod(0o755)
     listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31)
     listing.mkdir(parents=True)
-    (listing / "proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"},
-                                                                                 "pages": {"enabled": True}}}))
+    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
+                                                  "plugins": {"pages": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))

@@ -1,5 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
-of › Plugins › The plugin interface (PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51)
+of › Plugins › The plugin interface (PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51),
+› The plugin interface › The provider interface (PLG-55..PLG-62)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
@@ -389,8 +390,8 @@ def register(api, _register=register):
     _register(api)
     api.command("files", ["tool.py"])
 ''', priority=10)
-    c = poll.start(plugins={"b": {"enabled": True}, "c": {"enabled": True}, "z": {"enabled": True},
-                            "git-workspace": {"repo": "https://github.com/o/r"}})
+    c = poll.start(plugins={"b": {"enabled": True}, "c": {"enabled": True}, "z": {"enabled": True}},
+                   repo="https://github.com/o/r")  # the project file's own repo (CFG-04)
     view = c.refresh(poll.project)
     assert titles(view) == ["z-0", "b-0", "c-0"], view
     assert [p for p in view["plugins"] if p in ("b", "c", "z")] == ["z", "b", "c"]
@@ -854,3 +855,217 @@ def register(api):
     view = c.refresh(poll.project)
     assert "a-0" in titles(view)
     assert any("'a'" in n and "'s'" in n and len(n) < 10000 for n in view["notes"]), [n[:200] for n in view["notes"]]
+
+
+# --- PLG-55..PLG-62, POLL-13: the provider interface --------------------------------------------------
+#
+# A provider plugin's function answers what the file `<plugin>.json` in the marks folder holds (the
+# operation's full answer where there is none; "fail" raises; {"sleep": s} sleeps first), and logs
+# each call with the argument it was given. `views.provided(project, name, arg)` is asked through
+# the driver interface's client (or the module's function, where that is where it lives).
+
+PROVIDER = '''
+def _arg(arg):
+    return arg if isinstance(arg, dict) else json.loads(arg)
+def _answer(default):
+    answer = said("{name}.json", default)
+    if answer == "fail":
+        raise RuntimeError("{name} could not do it")
+    if isinstance(answer, dict) and "sleep" in answer:
+        time.sleep(answer["sleep"])
+    return answer
+def make(view, arg):
+    a = _arg(arg)
+    mark("provided {name} forge.create-branch " + json.dumps(a, sort_keys=True))
+    return _answer({{"created": True, "message": "{name} made " + a["name"], "extra": 1}})
+def merge(view, arg):
+    a = _arg(arg)
+    mark("provided {name} forge.merge " + json.dumps(a, sort_keys=True))
+    return _answer({{"merge_commit": "abc123", "message": "{name} merged " + str(a["number"]) + " into " + a["base"]}})
+def register(api):
+    api.provide("forge.create-branch", make)
+    api.provide("forge.merge", merge)
+'''
+
+DECLARED = {"forge.create-branch": {"created", "message"}, "forge.merge": {"merge_commit", "message"}}
+
+
+def provider(poll, name, priority=50):
+    poll.plugin(name, PROVIDER.format(name=name), priority)
+
+
+def provided(c, project, name, arg):
+    """("ok", what views.provided answered) or ("error", what it said, raising)."""
+    ask = getattr(c, "provided", None) or getattr(views, "provided", None)
+    if ask is None:
+        return "missing", "the driver interface has no views.provided"
+    try:
+        return "ok", ask(project, name, arg)
+    except Exception as e:  # noqa: BLE001  whatever the driver interface raises with
+        return "error", f"{type(e).__name__}: {e}"
+
+
+def failure(outcome, name) -> str:
+    """What a provided() that did not succeed said: what it raised with, or the answer it gave in
+    place of the operation's (one without the declared fields)."""
+    kind, said = outcome
+    assert kind != "missing", said
+    if kind == "error":
+        return said
+    assert not (isinstance(said, dict) and set(said) == DECLARED[name]), f"answered as done: {said}"
+    return json.dumps(said)
+
+
+def runs_of(poll, name):
+    return [line for line in poll.log() if line.startswith("provided ") and f" {name} " in line]
+
+
+def test_PLG_56_PLG_58_views_provided_runs_the_one_enabled_providers_function_with_the_argument(poll):
+    """PLG-56, PLG-58: hub provides forge.create-branch (api.provide); `views.provided(project,
+    "forge.create-branch", {"name": "lead/x"})` runs hub's function, as the polling service's action,
+    with the argument as data, and answers the declared fields of its answer (`extra` left out)."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    outcome = provided(c, poll.project, "forge.create-branch", {"name": "lead/x"})
+    assert outcome == ("ok", {"created": True, "message": "hub made lead/x"}), outcome
+    assert runs_of(poll, "forge.create-branch") == ['provided hub forge.create-branch {"name": "lead/x"}'], poll.log()
+
+
+def test_PLG_55_PLG_58_forge_merge_takes_number_and_base_and_answers_merge_commit_and_message(poll):
+    """PLG-55, PLG-58: forge.merge with {number, base}: the provider gets both, and its answer's
+    merge_commit and message are answered."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    outcome = provided(c, poll.project, "forge.merge", {"number": 7, "base": "lead/x"})
+    assert outcome == ("ok", {"merge_commit": "abc123", "message": "hub merged 7 into lead/x"}), outcome
+    assert runs_of(poll, "forge.merge") == ['provided hub forge.merge {"base": "lead/x", "number": 7}'], poll.log()
+
+
+def test_PLG_56_a_provided_operation_is_the_plugins_action_of_that_name(poll):
+    """PLG-56: api.provide registers the function as the plugin's action of the operation's name:
+    the polling service's `action` runs it (POLL-18)."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    try:
+        said = c.action(poll.project, "hub", "forge.create-branch", json.dumps({"name": "lead/y"}))
+    except Exception as e:  # noqa: BLE001 - an action the plugin did not register is refused
+        pytest.fail(f"PLG-56: the provided operation is no action of the plugin's: {e}")
+    assert said["done"] is True, said
+    assert runs_of(poll, "forge.create-branch"), poll.log()
+
+
+def test_POLL_13_PLG_56_the_view_lists_the_operations_each_plugin_provides(poll):
+    """POLL-13: the project's view says which operations each of its plugins provides: hub both
+    forge operations, a (a lister) none."""
+    provider(poll, "hub")
+    poll.lister("a")
+    c = poll.start(["hub", "a"])
+    view = c.refresh(poll.project)
+
+    def listed(value):  # {plugin: [operations]} or {operation: plugin or [plugins]}
+        if not isinstance(value, dict):
+            return None
+        if isinstance(value.get("hub"), list):
+            return {p: set(ops) for p, ops in value.items() if isinstance(ops, list)}
+        if all(op in value for op in DECLARED):
+            by = {}
+            for op, who in value.items():
+                for p in ([who] if isinstance(who, str) else who or []):
+                    by.setdefault(p, set()).add(op)
+            return by
+        return None
+    found = [by for by in map(listed, view.values()) if by]
+    assert found, f"no part of the view lists what each plugin provides: {sorted(view)}"
+    assert found[0].get("hub") == set(DECLARED) and not found[0].get("a"), found[0]
+
+
+def test_PLG_57_providing_an_operation_the_sandbox_does_not_declare_raises_in_register(poll):
+    """PLG-57 (PLG-17): odd provides `forge.delete-repo`, which the sandbox does not declare: its
+    register raises, the view's note naming odd and the operation; a's part shows."""
+    poll.lister("a")
+    poll.plugin("odd", '''
+def register(api):
+    api.provide("forge.delete-repo", lambda view, arg: {})
+''')
+    c = poll.start(["a", "odd"])
+    view = c.refresh(poll.project)
+    assert titles(view) == ["a-0"], view
+    assert any("odd" in n and "forge.delete-repo" in n for n in view["notes"]), view["notes"]
+
+
+def test_PLG_58_PLG_59_a_provider_not_enabled_for_the_project_is_not_asked(poll):
+    """PLG-58: of hub (enabled) and lab (not enabled for the project), both providers, hub alone runs."""
+    provider(poll, "hub")
+    provider(poll, "lab")
+    c = poll.start(["hub"])
+    assert provided(c, poll.project, "forge.create-branch", {"name": "b"})[0] == "ok"
+    assert [line.split()[1] for line in runs_of(poll, "forge.create-branch")] == ["hub"], poll.log()
+
+
+def test_PLG_59_no_enabled_provider_answers_that_none_provides_it_running_nothing(poll):
+    """PLG-59: lab provides the forge operations but is not enabled for the project; a is, and
+    provides nothing: views.provided answers that none provides forge.merge, and runs nothing."""
+    provider(poll, "lab")
+    poll.lister("a")
+    c = poll.start(["a"])
+    said = failure(provided(c, poll.project, "forge.merge", {"number": 1, "base": "x"}), "forge.merge")
+    assert "forge.merge" in said and "provide" in said.lower(), said
+    assert not runs_of(poll, "forge.merge"), poll.log()
+
+
+def test_PLG_60_two_enabled_providers_are_a_configuration_error_naming_both_running_neither(poll):
+    """PLG-60: hub and lab, both enabled, both provide forge.create-branch: a configuration error naming
+    the operation and both plugins; neither runs."""
+    provider(poll, "hub")
+    provider(poll, "lab")
+    c = poll.start(["hub", "lab"])
+    said = failure(provided(c, poll.project, "forge.create-branch", {"name": "b"}), "forge.create-branch")
+    assert "forge.create-branch" in said and "hub" in said and "lab" in said, said
+    assert not runs_of(poll, "forge.create-branch"), poll.log()
+
+
+@pytest.mark.parametrize("answer, field", [
+    ({"message": "no created"}, "created"),
+    ({"created": "yes", "message": "a string"}, "created"),
+    ({"created": True, "message": 5}, "message"),
+    ({"created": True}, "message"),
+], ids=["created-missing", "created-not-a-boolean", "message-not-a-string", "message-missing"])
+def test_PLG_61_an_answer_lacking_a_declared_field_or_of_another_type_is_a_failed_provider(poll, answer, field):
+    """PLG-61: hub's answer lacks a declared field of forge.create-branch, or has one of another type:
+    views.provided answers that the provider failed, naming hub, the operation and the field."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    poll.answer("hub", answer)
+    said = failure(provided(c, poll.project, "forge.create-branch", {"name": "b"}), "forge.create-branch")
+    assert "hub" in said and "forge.create-branch" in said and field in said, said
+
+
+def test_PLG_61_a_merge_commit_that_is_no_string_is_a_failed_provider(poll):
+    """PLG-61: forge.merge answered with merge_commit 42 (no id): failed, naming hub, the operation and
+    merge_commit."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    poll.answer("hub", {"merge_commit": 42, "message": "m"})
+    said = failure(provided(c, poll.project, "forge.merge", {"number": 1, "base": "x"}), "forge.merge")
+    assert "hub" in said and "forge.merge" in said and "merge_commit" in said, said
+
+
+def test_PLG_62_a_provider_that_raises_is_answered_as_failed_with_its_message(poll):
+    """PLG-62: hub's function raises: views.provided answers that it failed, with hub's message."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    poll.answer("hub", "fail")
+    said = failure(provided(c, poll.project, "forge.create-branch", {"name": "b"}), "forge.create-branch")
+    assert "hub could not do it" in said, said
+
+
+def test_PLG_62_POLL_11_a_provider_killed_at_its_timeout_is_answered_as_failed(poll):
+    """PLG-62 (POLL-11): hub's function runs past an action's 30 s: killed, and views.provided answers
+    that it failed."""
+    provider(poll, "hub")
+    c = poll.start(["hub"])
+    poll.answer("hub", {"sleep": 60})
+    started = time.monotonic()
+    outcome = provided(c, poll.project, "forge.create-branch", {"name": "b"})
+    failure(outcome, "forge.create-branch")
+    assert time.monotonic() - started < 55, "the provider was not killed at its timeout"

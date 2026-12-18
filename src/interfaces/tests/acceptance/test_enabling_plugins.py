@@ -73,8 +73,6 @@ def test_PLG_03_a_bad_switch_aborts_the_run_whatever_agent_runs(configured, own_
     ("permissions", {"sudo": True}),
     ("permissions", {"sudo": False}),
     ("permissions", {"tools": ["apt"]}),
-    ("git-workspace", {"repo": "https://example.com/r.git"}),
-    ("git-workspace", {"baseBranch": "dev"}),
     ("project-setup", {"apt": ["curl"]}),
 ])
 def test_PLG_04_PLG_05_a_settings_enabled_plugin_runs_once_one_of_its_settings_is_given_a_value(configured, plugin, settings):
@@ -83,19 +81,20 @@ def test_PLG_04_PLG_05_a_settings_enabled_plugin_runs_once_one_of_its_settings_i
     assert plugin in ran(configured.run("--project", "p"))
 
 
-def test_PLG_04_a_setting_of_the_groups_file_runs_it_too(configured):
-    """PLG-04: the run's configuration is the project's file, its group's and its role's: git-workspace's
-    branchPrefix in groups/g.json runs it."""
-    configured.groups["g"]["plugins"] = {"git-workspace": {"branchPrefix": "team"}}
-    assert "git-workspace" in ran(configured.run("--project", "p"))
+def test_PLG_04_a_setting_of_the_groups_file_runs_it_too(configured, own_checkout):
+    """PLG-04: the run's configuration is the project's file, its group's and its role's: a
+    settings-enabled plugin's group setting in groups/g.json runs it."""
+    own_checkout.plugin("by-group", {"scope": "project", "enabledBy": "settings",
+                                     "settings": [{"key": "level", "scope": "group", "type": "string"}]})
+    configured.groups["g"]["plugins"] = {"by-group": {"level": "high"}}
+    assert "by-group" in ran(configured.run("--project", "p", command=own_checkout.command))
 
 
 @pytest.mark.parametrize("plugin, settings", [
     ("permissions", {"tools": []}),
     ("permissions", {"sudo": None}),
-    ("git-workspace", {"repo": ""}),
-    ("git-workspace", {"repo": "   "}),
-    ("git-workspace", {"baseBranch": None, "repo": " \t"}),
+    ("project-setup", {"node": "   "}),
+    ("project-setup", {"node": " \t", "apt": None}),
     ("upstream-proxy", {"routes": []}),
     ("project-setup", {"apt": [], "npm": []}),
     ("vpn", {"services": []}),
@@ -124,14 +123,13 @@ def test_PLG_43_an_empty_switch_on_a_settings_enabled_plugin_is_no_matter(config
     assert "permissions" in ran(configured.run("--project", "p"))
 
 
-SETTINGS_ENABLED = {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy",
-                    "vpn"}
+SETTINGS_ENABLED = {"token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy", "vpn"}
 
 
-def test_PLG_05_these_seven_are_enabled_by_their_settings_every_other_plugin_by_its_switch(configured):
+def test_PLG_05_these_six_are_enabled_by_their_settings_every_other_plugin_by_its_switch(configured):
     """PLG-05: a run with a setting of every other shipped plugin set (its first) but no switch runs
-    none of them; each of the seven (vpn by a service, VPN-01), given only `enabled: true`, is refused
-    for having no switch."""
+    none of them (git-workspace and orchestrator among them); each of the six (vpn by a service,
+    VPN-01), given only `enabled: true`, is refused for having no switch."""
     shipped = sorted(p.parent.name for p in (REPO / "plugins").glob("*/plugin.json"))
     others = [name for name in shipped if name not in SETTINGS_ENABLED]
     assert others, shipped
@@ -143,11 +141,26 @@ def test_PLG_05_these_seven_are_enabled_by_their_settings_every_other_plugin_by_
             sections[name] = {project_scoped[0]["key"]: "set"}
     configured.projects["p"]["plugins"] = sections
     done = configured.run("--project", "p")
+    assert "git-workspace" in others and "orchestrator" in others, others
     assert not set(ran(done)) & set(others), done.plugins
     for name in sorted(SETTINGS_ENABLED):
         configured.projects["p"]["plugins"] = {name: {"enabled": True}}
         done = configured.run("--project", "p")
         assert done.returncode != 0 and "no switch" in done.stderr, f"{name}: {done.said}"
+
+
+@pytest.mark.parametrize("settings", [{"baseBranch": "dev"}, {"branchGuard": False, "userName": "Bot"}])
+def test_PLG_05_GW_01_git_workspace_runs_by_its_switch_alone_not_by_its_settings(configured, settings):
+    """PLG-05, GW-01: git-workspace's settings set (the project's baseBranch, the group's branchGuard
+    and userName) and a repo (CFG-04) but no switch: it does not run; switched on in the project file
+    (`enabled: true`), it does, its settings refusing nothing."""
+    configured.projects["p"]["repo"] = "https://example.com/r.git"
+    for k, v in settings.items():
+        where = configured.groups["g"] if k in ("branchGuard", "userName") else configured.projects["p"]
+        where.setdefault("plugins", {}).setdefault("git-workspace", {})[k] = v
+    assert "git-workspace" not in ran(configured.run("--project", "p"))
+    configured.projects["p"].setdefault("plugins", {}).setdefault("git-workspace", {})["enabled"] = True
+    assert "git-workspace" in ran(configured.run("--project", "p"))
 
 
 # --- PLG-08, PLG-09 --------------------------------------------------------------------------------

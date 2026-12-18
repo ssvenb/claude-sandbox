@@ -25,7 +25,7 @@ def home(board):
 def project(board, name, group):
     """A project file of the settings directory: `name` in `group` (None: no group named)."""
     (home(board) / f"projects/{name}.json").write_text(json.dumps({**({"group": group} if group else {}),
-                                                                    "plugins": {"git-workspace": {"repo": f"https://github.com/o/{name}.git"}}}))
+                                                                    "repo": f"https://github.com/o/{name}.git"}))
 
 
 def said(board, **changes):
@@ -626,3 +626,85 @@ def test_WEB_278_delete_in_a_sessions_tab_header_spins_and_ignores_clicks_until_
     page.set_viewport_size({"width": 1400, "height": 800})
     hits = held(page, s, "delete")
     check_spinner(page, page.locator("button[aria-label='Delete session']"), hits)
+
+
+# --- WEB-123, WEB-207, ORC-74, WEB-181, WEB-183, WEB-282: a role that orchestrates a group --------------
+
+ORCHESTRATING = {
+    "lead": {"label": "Lead", "groupSettings": {"work": {"orchestrates": True}}},  # orchestrates work, no plugin switched on
+    # the orchestrator plugin switched on for work, but orchestrating no group
+    "helper": {"label": "Helper", "groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}},
+    "coder": {"label": "Coder"},
+}
+
+
+def roles(board, value=ORCHESTRATING):
+    (home(board) / "roles.json").write_text(json.dumps(value))
+    board.reload()
+    board.wait_for_selector(".starter .pick[aria-label='Role']")
+
+
+def test_WEB_207_WEB_282_a_role_that_orchestrates_the_group_has_no_project_or_branch_pick(board):
+    """WEB-207, WEB-282, ORC-219: lead orchestrates work (its `orchestrates`, no orchestrator plugin
+    switched on): with lead and work picked, the start box offers no project pick and no branch pick."""
+    roles(board)
+    choose(board, "Role", "Lead")
+    choose(board, "Group", "work")
+    assert pick(board, "Project") is None and board.query_selector(".starter .project") is None, \
+        "the start box offers a project for a role that orchestrates the group"
+    assert pick(board, "Branch") is None, "the start box offers a branch for a role that orchestrates the group"
+
+
+def test_WEB_123_WEB_282_a_role_with_only_the_orchestrator_plugin_switched_on_starts_the_groups_projects(board):
+    """WEB-123, WEB-282, ORC-219: helper has the orchestrator plugin switched on for work but does not
+    orchestrate it: the start box offers work's project proj and a branch, as for any other role."""
+    roles(board)
+    choose(board, "Role", "Helper")
+    choose(board, "Group", "work")
+    shown = pick(board, "Project") or (board.text_content(".starter .project") if board.query_selector(".starter .project") else None)
+    assert shown == "proj", \
+        "the start box offers no project to a role that does not orchestrate the group"
+    assert pick(board, "Branch") is not None
+
+
+def test_ORC_74_starting_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
+    """ORC-74, WEB-207, ORC-219: starting with lead (it orchestrates work) and work picked starts the
+    group's run as lead: a session of group work, of no project."""
+    roles(board)
+    choose(board, "Role", "Lead")
+    choose(board, "Group", "work")
+    board.fill(".starter textarea", "split it up")
+    opens_tab(board, lambda: board.click(".starter button[type=submit]"))
+    board.wait_for_function("fetch('/api/state').then(r => r.json()).then(s => s.sessions.length === 1)")
+    [started] = state(board)
+    assert (started["group"], started["project"], started["role"]) == ("work", "", "lead"), started
+
+
+def resolve(board, role):
+    """Resolve on proj's issue #7, as `role` (the item's own role, as github's resolveRole gives it:
+    no question asked)."""
+    lists = json.loads(board.web_json.read_text())["lists"]
+    lists[0]["items"][0]["start"]["role"] = role
+    said(board, lists=lists)
+    board.wait_for_timeout(1500)
+    roles(board)
+    board.wait_for_selector(f"{panel(board, 'proj')} :text('A bug')")
+    opens_tab(board, lambda: board.click(f"{panel(board, 'proj')} button:text-is('Resolve')"))
+    board.wait_for_function("fetch('/api/state').then(r => r.json()).then(s => s.sessions.length === 1)")
+    [started] = state(board)
+    return started
+
+
+def test_WEB_181_WEB_282_resolve_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
+    """WEB-181, WEB-282, ORC-219: Resolve runs as lead, which orchestrates work (its `orchestrates`):
+    it starts a new run of group work as lead, not a session on proj."""
+    started = resolve(board, "lead")
+    assert (started["group"], started["project"], started["role"]) == ("work", "", "lead"), started
+
+
+def test_WEB_183_WEB_282_resolve_as_a_role_with_only_the_orchestrator_plugin_switched_on_starts_a_session_on_the_project(board):
+    """WEB-183, WEB-282, ORC-219: Resolve runs as helper, which has the orchestrator plugin switched on
+    for work but does not orchestrate it: it starts a session on proj as helper."""
+    started = resolve(board, "helper")
+    assert (started["project"], started["role"]) == ("proj", "helper"), started
+    assert not started["group"], started

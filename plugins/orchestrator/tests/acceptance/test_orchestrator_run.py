@@ -21,7 +21,19 @@ BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth
 
 
 def orchestrator(**settings):
+    """The run's role orchestrates the group (ORC-219: its `orchestrates`, a setting of the sandbox's
+    own) and has the orchestrator plugin enabled for it (ORC-02)."""
+    return {**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True, **settings}}}
+
+
+def plugin_only(**settings):
+    """The orchestrator plugin enabled for the run's role, which does not orchestrate the group (ORC-220)."""
     return {**BASE, "plugins": {"orchestrator": {"enabled": True, **settings}}}
+
+
+def orchestrates_only():
+    """The run's role orchestrates the group, the orchestrator plugin not enabled for it (ORC-221)."""
+    return {**BASE, "orchestrates": True}
 
 
 @pytest.fixture
@@ -259,13 +271,61 @@ def test_ORC_216_delegation_serve_asked_on_the_runs_socket_is_refused(container,
         f"ORC-216: delegation_serve on the run's socket: {answer}"
 
 
-def test_ORC_102_the_agent_waits_up_to_900_s_for_the_orchestrator_tools(sb, short_tmp):
-    """ORC-102: the agent's stage registers the MCP server `orchestrator` with a 900 s tool timeout."""
+def mcp_servers(sb, short_tmp, **env) -> dict:
+    """The MCP servers the agent's stage registers with the orchestrator plugin enabled, its run's
+    socket there (DELEGATION_DIR), and `env`."""
     s = socket.socket(socket.AF_UNIX)
     s.bind(str(short_tmp / "sessions.sock"))
     try:
         run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
-                    DELEGATION_DIR=str(short_tmp)).ok()
+                    DELEGATION_DIR=str(short_tmp), **env).ok()
     finally:
         s.close()
-    assert json.loads(run.out.splitlines()[-1])["orchestrator"]["timeout"] == 900_000
+    last = (run.out.splitlines() or [""])[-1].strip()
+    return json.loads(last) if last else {}
+
+
+def test_ORC_102_ORC_02_the_agent_waits_up_to_900_s_for_the_orchestrator_tools(sb, short_tmp):
+    """ORC-102, ORC-02: with ORCHESTRATES=1 (ORC-219) the agent's stage registers the MCP server
+    `orchestrator` with a 900 s tool timeout."""
+    assert mcp_servers(sb, short_tmp, ORCHESTRATES="1")["orchestrator"]["timeout"] == 900_000
+
+
+@pytest.mark.parametrize("orchestrates", [None, "", "0"], ids=["unset", "empty", "zero"])
+def test_ORC_220_without_ORCHESTRATES_1_the_agent_gets_no_orchestrator_mcp_server(sb, short_tmp, orchestrates):
+    """ORC-220: the orchestrator plugin enabled for a run that has no ORCHESTRATES=1: its agent's stage
+    registers no MCP server `orchestrator`."""
+    sb.env.pop("ORCHESTRATES", None)
+    env = {} if orchestrates is None else {"ORCHESTRATES": orchestrates}
+    assert "orchestrator" not in mcp_servers(sb, short_tmp, **env)
+
+
+def test_ORC_220_a_run_not_orchestrating_asks_the_service_for_nothing_and_has_no_socket(run_sh, service):
+    """ORC-220: the orchestrator plugin enabled for the group's run of a role that does not
+    orchestrate the group: the run goes on, its container started, asking the delegation service for
+    no socket (no /run/delegation, no run's directory in the service's)."""
+    done = run_sh("--group", "test", config=plugin_only())
+    assert done.returncode == 0, done.stderr
+    assert any(c[0] == "create" for c in done.created), "the run's container was not started"
+    assert not [b for b in binds(done) if b.split(":")[1:2] == ["/run/delegation"]], binds(done)
+    sockets = [p for p in service.root.rglob("*") if p.is_socket()] if service.root.is_dir() else []
+    assert [p for p in sockets if p != service.root / "daemon.sock"] == [], sockets
+
+
+def test_ORC_220_a_run_not_orchestrating_is_not_stopped_without_the_service(run_sh, short_tmp):
+    """ORC-220: the orchestrator plugin enabled, the role not orchestrating, and no delegation service
+    answering: the run is not stopped (no ORC-63 refusal), its container started."""
+    done = run_sh("--group", "test", config=plugin_only(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    assert done.returncode == 0, done.stderr
+    assert UNIT not in done.stderr, done.stderr
+    assert any(c[0] == "create" for c in done.created), "the run's container was not started"
+
+
+def test_ORC_221_ORC_50_a_role_orchestrating_without_the_plugin_runs_the_groups_run_refusing_nothing(run_sh, short_tmp):
+    """ORC-221, ORC-50: the role orchestrates the group, the orchestrator plugin not enabled for it,
+    no delegation service answering: the group's run starts all the same (nothing refused), its
+    container with no /run/delegation, the agent with no orchestrator MCP server."""
+    done = run_sh("--group", "test", config=orchestrates_only(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    assert done.returncode == 0, done.stderr
+    assert any(c[0] == "create" for c in done.created), "the run's container was not started"
+    assert not [b for b in binds(done) if b.split(":")[1:2] == ["/run/delegation"]], binds(done)

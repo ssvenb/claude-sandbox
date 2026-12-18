@@ -1,9 +1,12 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › git-workspace: the clone or empty repo it puts in
-/workspace (GW-02, GW-03, GW-18), the run's branch it names, checks out or cuts (GW-04, GW-05, GW-07,
-GW-09, GW-19..GW-22), the identity it commits with (GW-06), and its branch guard (GW-10, GW-11,
-GW-14, GW-23). Its host stage (plugin.py) on the project's configuration, then its agent stage
-(agent-init.sh) as the boot sources it, /workspace moved into the test's directory, origin a bare
-repository of the test's own; the branch guard as git runs it, a push's exit status and message."""
+/workspace (GW-02, GW-03), the run's branch it takes from the core's RUN_BRANCH and checks out or
+cuts (GW-04, GW-05, GW-07, GW-09, GW-20..GW-22), the identity it commits with (GW-06), and its branch
+guard (GW-10, GW-11, GW-14, GW-23). Its host stage (plugin.py) on the project's configuration (its
+`repo` the sandbox's own, CFG-04; the plugin switched on by its `enabled`, GW-01), then its agent
+stage (agent-init.sh) as the boot sources it, with what the core hands every stage (REPO_URL, the
+run's branch RUN_BRANCH, SET-80, which the core works out: OWN here unless a test hands another),
+/workspace moved into the test's directory, origin a bare repository of the test's own; the branch
+guard as git runs it, a push's exit status and message."""
 import json
 import os
 import subprocess
@@ -12,7 +15,8 @@ import pytest
 from support.harness import REPO, git
 
 RUN_ID, RUN_DATE = "0a1b2c", "20261214"
-OWN = f"claude-code/{RUN_DATE}-{RUN_ID}"  # the run's own branch: claude's prefix, the run's date and id
+OWN = f"claude-code/{RUN_DATE}-{RUN_ID}"  # the run's own branch as the core names it (SET-78), handed as RUN_BRANCH
+KEPT = f"kept/20261130-{RUN_ID}"  # a run's branch the core hands that git-workspace's own naming would never give
 HOOKS = REPO / "plugins/git-workspace/bin/hooks"
 
 
@@ -54,16 +58,17 @@ def pushed_branch(origin, name, base="main"):
 @pytest.fixture
 def started(sb, relocated, origin):
     """`started(config, repo=True, target=None, after="", **env)`: git-workspace's host stage on the
-    project's `config` (its repo origin's, unless `repo` is False), then its agent stage with what
-    it handed, TARGET_BRANCH `target`, `env`, and the sh snippet `after` run in the same shell once
-    it is done: (the stage's Run, its /workspace). Without a repo, /workspace is the core's empty
-    repository, made first."""
+    project's `config` (git-workspace switched on, GW-01; its `repo` origin's, CFG-04, unless `repo`
+    is False), then its agent stage with what the core hands every stage (REPO_URL, RUN_BRANCH OWN,
+    SET-80), what the host stage handed, TARGET_BRANCH `target`, `env`, and the sh snippet `after`
+    run in the same shell once it is done: (the stage's Run, its /workspace). Without a repo,
+    /workspace is the core's empty repository, made first."""
     def run(config, repo=True, target=None, after="", **env):
         config = json.loads(json.dumps(config))
+        config.setdefault("plugins", {}).setdefault("git-workspace", {}).setdefault("enabled", True)
         if repo:
-            config.setdefault("plugins", {}).setdefault("git-workspace", {}).setdefault("repo", str(origin["path"]))
-        else:
-            config.setdefault("plugins", {}).setdefault("git-workspace", {}).setdefault("branchGuard", True)
+            config.setdefault("repo", str(origin["path"]))
+        core = {"RUN_BRANCH": OWN, **({"REPO_URL": str(origin["path"])} if repo else {})}
         if target is not None:
             config["targetBranch"] = target
         sb.config(config)
@@ -72,7 +77,7 @@ def started(sb, relocated, origin):
         if not repo and not ws.exists():
             git("init", "-q", ws, cwd=sb.tmp)
         stage = relocated("git-workspace", {"/workspace": ws}, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
-                          **{"AGENT": "claude", "RESUME": "0", **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
+                          **{"AGENT": "claude", "RESUME": "0", **core, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
                           after=after)
         return stage, ws
     return run
@@ -86,22 +91,31 @@ def branch_of(ws):
     return subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=ws, capture_output=True, text=True).stdout.strip()
 
 
-# --- GW-02, GW-03, GW-18: what /workspace is -------------------------------------------------------
+# --- GW-02, GW-03: what /workspace is --------------------------------------------------------------
 
 def test_GW_02_a_projects_repo_is_cloned_into_workspace(started, origin):
-    """GW-02: the project has a repo: /workspace is a clone of it, origin its URL."""
+    """GW-02, CFG-16: the project has a repo and git-workspace on: /workspace is a clone of it, origin its URL."""
     stage, ws = started({})
     stage.ok()
     assert git("remote", "get-url", "origin", cwd=ws).strip() == str(origin["path"])
     assert git("rev-parse", "origin/main", cwd=ws).strip() == origin["main"]
 
 
-def test_GW_03_with_no_repo_the_empty_repo_is_put_on_the_runs_own_branch(started):
-    """GW-03: no repo, no --branch: the core's empty repo in /workspace, on the run's own branch (GW-04)."""
+def test_GW_03_with_no_repo_the_empty_repo_is_put_on_the_runs_branch(started):
+    """GW-03: no repo: the core's empty repo in /workspace, on the run's branch the core hands
+    (RUN_BRANCH, SET-80), no remote."""
     stage, ws = started({}, repo=False)
     stage.ok()
     assert branch_of(ws) == OWN
     assert not subprocess.run(["git", "remote"], cwd=ws, capture_output=True, text=True).stdout.strip()
+
+
+def test_GW_03_GW_04_with_no_repo_a_branch_run_sh_names_is_the_empty_repos_branch(started):
+    """GW-03, GW-04 (GW-18 removed): no repo and RUN_BRANCH feature (run.sh --branch's): the run is not
+    stopped; the empty repo is put on feature."""
+    stage, ws = started({}, repo=False, RUN_BRANCH="feature")
+    stage.ok()
+    assert branch_of(ws) == "feature"
 
 
 def test_GW_03_a_resumed_runs_repo_with_commits_stays_on_its_branch(started, sb):
@@ -115,58 +129,78 @@ def test_GW_03_a_resumed_runs_repo_with_commits_stays_on_its_branch(started, sb)
     assert head(ws) == (before, "earlier")
 
 
-def test_GW_18_a_branch_named_for_a_project_with_no_repo_stops_the_run(started):
-    """GW-18: run.sh --branch names a branch, the project has no repo: the run stops, saying that the
-    project has no repo to have the branch."""
-    stage, _ = started({}, repo=False, RUN_BRANCH="feature")
-    assert stage.code != 0, stage.out
-    assert "feature" in stage.err and "no repo" in stage.err, stage.err
+# --- GW-04: the run's branch is the core's RUN_BRANCH ----------------------------------------------
 
-
-# --- GW-04: the run's own branch's name ------------------------------------------------------------
-
-def test_GW_04_the_groups_branch_prefix_names_the_branch(started):
-    """GW-04: the project group's branchPrefix team: team/<yyyymmdd>-<RUN_ID>, the run's creation day."""
-    stage, ws = started({"plugins": {"git-workspace": {"branchPrefix": "team"}}})
+def test_GW_04_a_new_runs_branch_is_RUN_BRANCH_not_a_name_of_its_own(started, origin):
+    """GW-04, GW-20: RUN_BRANCH kept/20261130-<RUN_ID> (not what <prefix>/<RUN_DATE>-<RUN_ID> would
+    give), the group's BRANCH_PREFIX team: the run's branch is kept/20261130-<RUN_ID>, cut from main;
+    no team/… nor claude-code/… branch is made."""
+    stage, ws = started({}, BRANCH_PREFIX="team", RUN_BRANCH=KEPT)
     stage.ok()
-    assert head(ws)[1] == f"team/{RUN_DATE}-{RUN_ID}"
+    assert head(ws) == (origin["main"], KEPT)
+    made = git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=ws).split()
+    assert made == [KEPT], made
 
 
-def test_GW_04_else_the_agents_own_branch_prefix(started):
-    """GW-04: no group branchPrefix: the agent manifest's own (claude's claude-code)."""
-    stage, ws = started({})
+def test_GW_04_with_no_repo_the_branch_is_RUN_BRANCH_not_a_name_of_its_own(started):
+    """GW-04, GW-03: no repo, RUN_BRANCH kept/20261130-<RUN_ID>, the agent's own prefix claude-code:
+    the empty repo is on kept/20261130-<RUN_ID>."""
+    stage, ws = started({}, repo=False, RUN_BRANCH=KEPT)
     stage.ok()
-    prefix = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]["branchPrefix"]
-    assert head(ws)[1] == f"{prefix}/{RUN_DATE}-{RUN_ID}"
+    assert branch_of(ws) == KEPT
 
 
-def test_GW_04_else_the_agents_name(started, sb):
-    """GW-04: neither the group nor the agent has a branch prefix: the agent's name."""
-    agents = sb.tmp / "agents"
-    (agents / "plain").mkdir(parents=True)
-    (agents / "plain/agent.json").write_text(json.dumps({"name": "plain", "git": {"userName": "Plain"}}))
-    stage, ws = started({}, AGENT="plain", AGENT_ROOT=agents)
+def test_GW_04_SET_16_a_target_naming_branch_is_expanded_with_RUN_BRANCH(started):
+    """GW-04, SET-16: RUN_BRANCH kept/20261130-<RUN_ID>, the role's target integration/{branch}: in
+    the container TARGET_BRANCH is integration/kept/20261130-<RUN_ID>."""
+    stage, _ = started({}, target="integration/{branch}", RUN_BRANCH=KEPT, after='echo "TARGET_BRANCH=$TARGET_BRANCH"')
     stage.ok()
-    assert head(ws)[1] == f"plain/{RUN_DATE}-{RUN_ID}"
+    assert f"TARGET_BRANCH=integration/{KEPT}" in stage.out.splitlines(), stage.out
 
 
-# --- GW-05, GW-19: run.sh --branch -----------------------------------------------------------------
+# --- GW-05, GW-20: origin has the run's branch, or has not -----------------------------------------
 
 @pytest.mark.parametrize("resume", ["0", "1"])
 def test_GW_05_an_existing_branch_is_checked_out_from_origin(started, origin, resume):
-    """GW-05: --branch pr, the project has a repo: origin's pr checked out and worked on, new run or
-    resumed alike."""
+    """GW-05: RUN_BRANCH pr (run.sh --branch's), the project has a repo: origin's pr checked out and
+    worked on, new run or resumed alike."""
     pushed_branch(origin, OWN)  # a branch of the run's own beside it, which a resume must not take
     stage, ws = started({}, RUN_BRANCH="pr", RESUME=resume)
     stage.ok()
     assert head(ws) == (origin["pr"], "pr")
 
 
-def test_GW_19_a_branch_origin_does_not_have_stops_the_run(started):
-    """GW-19: --branch names one origin has not: the run stops, naming it."""
-    stage, _ = started({}, RUN_BRANCH="no-such-branch")
-    assert stage.code != 0, stage.out
-    assert "no-such-branch" in stage.err, stage.err
+def test_GW_05_a_new_runs_own_branch_origin_has_is_checked_out(started, origin):
+    """GW-05: a new run whose RUN_BRANCH (the sandbox's, kept/20261130-<RUN_ID>) origin has already:
+    origin's branch checked out as it is, not cut again."""
+    pushed = pushed_branch(origin, KEPT, base="dev")
+    stage, ws = started({}, RUN_BRANCH=KEPT)
+    stage.ok()
+    assert head(ws) == (pushed, KEPT)
+
+
+def test_GW_20_a_branch_run_sh_names_that_origin_lacks_is_cut_afresh(started, origin):
+    """GW-20 (GW-19 removed): RUN_BRANCH feature-x, which origin does not have: the run is not
+    stopped; feature-x is cut afresh from the base branch (the repo's default, main)."""
+    stage, ws = started({}, RUN_BRANCH="feature-x")
+    stage.ok()
+    assert head(ws) == (origin["main"], "feature-x")
+
+
+def test_GW_20_SET_20_a_cut_branch_is_cut_from_the_projects_base_branch(started, origin):
+    """GW-20, SET-20: RUN_BRANCH feature-x, which origin lacks, the project's baseBranch trunk, the
+    target dev: feature-x cut from origin/trunk."""
+    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, target="dev", RUN_BRANCH="feature-x")
+    stage.ok()
+    assert head(ws) == (origin["trunk"], "feature-x")
+
+
+def test_GW_20_SET_20_a_cut_branch_is_else_cut_from_the_target_branch(started, origin):
+    """GW-20, SET-20: RUN_BRANCH feature-x, which origin lacks, no baseBranch, the target dev: cut
+    from origin/dev."""
+    stage, ws = started({}, target="dev", RUN_BRANCH="feature-x")
+    stage.ok()
+    assert head(ws) == (origin["dev"], "feature-x")
 
 
 # --- GW-06: the commit identity --------------------------------------------------------------------
@@ -176,22 +210,22 @@ def identity(ws):
 
 
 @pytest.mark.parametrize("settings, expected", [
-    ({"userName": "Bot", "userEmail": "bot@example.com", "branchPrefix": "team"}, ("Bot", "bot@example.com")),
-    ({"userName": "Bot", "branchPrefix": "team"}, ("Bot", "team@sandbox.local")),
-    ({"userEmail": "bot@example.com", "branchPrefix": "team"}, ("team", "bot@example.com")),
-    ({"branchPrefix": "team"}, ("team", "team@sandbox.local")),
+    ({"userName": "Bot", "userEmail": "bot@example.com"}, ("Bot", "bot@example.com")),
+    ({"userName": "Bot"}, ("Bot", "team@sandbox.local")),
+    ({"userEmail": "bot@example.com"}, ("team", "bot@example.com")),
+    ({}, ("team", "team@sandbox.local")),
 ])
 def test_GW_06_the_groups_user_name_and_email_else_its_branch_prefix(started, settings, expected):
-    """GW-06, SET-22: the group's userName and userEmail; where one is unset, its branchPrefix and
-    <branchPrefix>@sandbox.local in its place."""
-    stage, ws = started({"plugins": {"git-workspace": settings}})
+    """GW-06, SET-22: the group's userName and userEmail; where one is unset, its branchPrefix (the
+    core's BRANCH_PREFIX team, SET-23) and team@sandbox.local in its place."""
+    stage, ws = started({"plugins": {"git-workspace": settings}}, BRANCH_PREFIX="team")
     stage.ok()
     assert identity(ws) == expected
 
 
 @pytest.mark.parametrize("repo", [True, False])
 def test_GW_06_else_the_agents_own_name_and_email(started, repo):
-    """GW-06, SET-22: no userName, userEmail nor branchPrefix: the agent's own name and email (claude's git
+    """GW-06, SET-22: no userName, userEmail nor BRANCH_PREFIX: the agent's own name and email (claude's git
     userName; its userEmail, else claude@sandbox.local), with a repo or without."""
     git_of = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]
     stage, ws = started({}, repo=repo)
@@ -206,32 +240,50 @@ def gh_with_pull_request(sb, branch):
     sb.stub("gh", f'[ "$1 $2 $3" = "pr view {branch}" ] && echo "#7 https://example.com/pull/7" && exit 0\nexit 1\n')
 
 
-def test_GW_07_a_resumed_run_checks_out_its_branch_of_its_run_id(started, origin, sb):
-    """GW-07: resumed, no --branch, origin has <prefix>/<yyyymmdd>-<RUN_ID> (of the day the run was
-    created, not today's): checked out as it was, and the agent briefed that it resumes on it, naming
-    its open pull request."""
+def briefing(stage, ws):
+    """What the agent is briefed, /workspace as the container has it (the test's own path, which
+    may hold any word, put back)."""
+    return stage.prompt.replace(str(ws), "/workspace")
+
+
+def test_GW_07_a_resumed_run_checks_out_RUN_BRANCH_and_is_briefed_it_resumes(started, origin, sb):
+    """GW-07: resumed, origin has the run's branch RUN_BRANCH claude-code/20261201-<RUN_ID> (the name
+    the core kept, of the day the run was created): checked out as it was, and the agent briefed
+    that it resumes the run on it, naming its open pull request."""
     earlier = f"claude-code/20261201-{RUN_ID}"
     pushed = pushed_branch(origin, earlier)
     gh_with_pull_request(sb, earlier)
-    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1")
+    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1", RUN_BRANCH=earlier)
     stage.ok()
     assert head(ws) == (pushed, earlier)
-    assert "resum" in stage.prompt and earlier in stage.prompt, stage.prompt
+    assert "resum" in briefing(stage, ws) and earlier in stage.prompt, stage.prompt
     assert "#7" in stage.prompt, stage.prompt
+
+
+def test_GW_04_GW_07_a_resumed_run_takes_RUN_BRANCH_not_another_branch_of_its_run_id(started, origin, sb):
+    """GW-04, GW-07: resumed, RUN_BRANCH kept/20261130-<RUN_ID>; origin has it, and another branch
+    ending in the run's RUN_ID too (aaa/20261129-<RUN_ID>): RUN_BRANCH is checked out, the agent
+    briefed it resumes on it."""
+    pushed_branch(origin, f"aaa/20261129-{RUN_ID}")
+    pushed = pushed_branch(origin, KEPT)
+    stage, ws = started({}, RESUME="1", RUN_BRANCH=KEPT)
+    stage.ok()
+    assert head(ws) == (pushed, KEPT)
+    assert "resum" in briefing(stage, ws) and KEPT in stage.prompt, stage.prompt
 
 
 def test_GW_07_without_a_pull_request_none_is_named(started, origin, sb):
     """GW-07: the resumed branch has no open pull request: none named."""
     pushed_branch(origin, OWN)
     gh_with_pull_request(sb, "another-branch")
-    stage, _ = started({}, RESUME="1")
+    stage, ws = started({}, RESUME="1")
     stage.ok()
-    assert OWN in stage.prompt and "#7" not in stage.prompt, stage.prompt
+    assert "resum" in briefing(stage, ws) and OWN in stage.prompt and "#7" not in stage.prompt, stage.prompt
 
 
-def test_GW_20_a_resumed_run_that_never_pushed_starts_its_branch_afresh(started, origin):
-    """GW-20: resumed, origin has no branch of the run's RUN_ID: its own branch cut afresh from the
-    base branch, as for a new run."""
+def test_GW_20_a_resumed_run_that_never_pushed_cuts_its_branch_afresh(started, origin):
+    """GW-20: resumed, origin has no branch of RUN_BRANCH's name (it never pushed): RUN_BRANCH cut
+    afresh from the base branch, as for a new run."""
     pushed_branch(origin, "claude-code/20261201-ffffff")  # another run's
     stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, RESUME="1")
     stage.ok()
@@ -306,6 +358,15 @@ def test_GW_10_branch_guard_off_installs_no_hook(started, sb):
     """GW-10: branchGuard false: a push to main is not rejected."""
     done = guarded(started, sb, ["HEAD:main"], {"plugins": {"git-workspace": {"branchGuard": False}}})
     assert done[0][0] == "0", done[0][1]
+
+
+def test_GW_11_the_runs_branch_the_sandbox_named_is_the_one_to_push(started, sb):
+    """GW-11: RUN_BRANCH kept/20261130-<RUN_ID> (the sandbox's, SET-80, not run.sh --branch's): the
+    guard lets the agent push it, and rejects <prefix>/<RUN_DATE>-<RUN_ID> and main, naming it."""
+    done = guarded(started, sb, [f"HEAD:{KEPT}", f"HEAD:{OWN}", "HEAD:main"], RUN_BRANCH=KEPT)
+    assert done[0][0] == "0", done[0][1]
+    for code, err in done[1:]:
+        assert code == "1" and KEPT in err, err
 
 
 def test_GW_11_the_branch_named_by_run_sh_is_the_runs_branch_to_push(started, sb):

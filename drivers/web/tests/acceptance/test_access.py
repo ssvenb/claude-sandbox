@@ -660,7 +660,7 @@ def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_
 def test_WEB_252_vs_code_for_a_project_without_the_plugin_is_answered_502_naming_it(ui):
     """WEB-252: a run of a project the vs-code plugin is not enabled for: 502, the reason naming it."""
     (ui.tmp / ".config/claude-sandbox/projects/plain.json").write_text(
-        json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/plain.git"}}}))
+        json.dumps({"group": "work", "repo": "https://github.com/o/plain.git"}))
     stand_in_docker(ui)
     a_run(ui, "0b0b0b", "plain")
     got = ui("/plugins/vs-code/0b0b0b/")

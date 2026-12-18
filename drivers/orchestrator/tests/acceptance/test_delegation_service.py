@@ -8,9 +8,9 @@ holding real processes (tests/stubs/chat_run.py stands in for a run), and the ag
 container has it: the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) on the run's
 socket.
 
-Projects app (group work) and blog (group home). Roles: lead (the orchestrator's: the orchestrator
-plugin enabled for work), coder, reviewer, boss (the orchestrator enabled for work too) and homelead
-(the orchestrator enabled for home only).
+Projects app (group work) and blog (group home). Roles: lead (the orchestrator's: it orchestrates
+work, ORC-219), coder, reviewer, boss (it orchestrates work too), homelead (it orchestrates home only)
+and plugged (the orchestrator plugin enabled for work, but it orchestrates nothing).
 """
 import json
 import os
@@ -32,11 +32,18 @@ MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
 
 def orchestrating(*groups):
+    """A role that orchestrates `groups` (ORC-219: `groupSettings.<group>.orchestrates`), whether or
+    not the orchestrator plugin is enabled for it (ORC-221): here it is not."""
+    return {"groupSettings": {g: {"orchestrates": True} for g in groups}}
+
+
+def plugged(*groups):
+    """A role with the orchestrator plugin enabled for `groups` that orchestrates none of them."""
     return {"groupSettings": {g: {"plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
 
 
 ROLES = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}, "boss": orchestrating("work"),
-         "homelead": orchestrating("home")}
+         "homelead": orchestrating("home"), "plugged": plugged("work")}
 
 
 class Agent:
@@ -292,9 +299,9 @@ def test_ORC_57_read_session_returns_status_events_open_question_and_next(world)
 # --- ORC-65, ORC-73: whom it may start -----------------------------------------------------------
 
 @pytest.mark.parametrize("roles", [[], ["coder", "boss"]], ids=["roles-unset", "roles-lists-it"])
-def test_ORC_65_ORC_73_start_session_refuses_a_role_with_the_orchestrator_enabled_for_the_group(world, roles):
-    """ORC-65, ORC-73: boss has the orchestrator plugin enabled for work: refused, `roles` listing
-    it or not, and nothing started."""
+def test_ORC_65_ORC_73_start_session_refuses_a_role_that_orchestrates_the_group(world, roles):
+    """ORC-65, ORC-73, ORC-219: boss orchestrates work: refused, `roles` listing it or not, and
+    nothing started."""
     agent = world.open(roles=roles)
     refusal, failed = agent.tool("start_session", project="app", role="boss", task="lead it")
     assert failed, refusal
@@ -310,16 +317,26 @@ def test_ORC_65_ORC_73_start_session_refuses_the_orchestrators_own_role(world, r
     assert world.held.list() == []
 
 
-def test_ORC_65_ORC_73_a_role_with_the_orchestrator_enabled_for_another_group_only_may_be_started(world):
+def test_ORC_65_ORC_73_a_role_that_orchestrates_another_group_only_may_be_started(world):
     """ORC-73: homelead orchestrates group home, not work: a role like any other here."""
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="homelead", task="hi")
     assert not failed, started
 
 
-def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_has_the_orchestrator_enabled(world):
-    """ORC-65, ORC-73: a coder session it started and that ended; coder then gets the orchestrator
-    plugin enabled for work: its resume is refused, `roles` listing coder, and it stays ended."""
+@pytest.mark.parametrize("roles", [[], ["coder", "plugged"]], ids=["roles-unset", "roles-lists-it"])
+def test_ORC_65_ORC_73_ORC_219_a_role_with_the_orchestrator_plugin_enabled_that_does_not_orchestrate_may_be_started(world, roles):
+    """ORC-65, ORC-73, ORC-219: plugged has the orchestrator plugin enabled for work but its
+    `orchestrates` for work is unset (false): it does not orchestrate the group, so the orchestrator
+    may start it like any other role."""
+    agent = world.open(roles=roles)
+    started, failed = agent.tool("start_session", project="app", role="plugged", task="hi")
+    assert not failed, started
+
+
+def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestrates_the_group(world):
+    """ORC-65, ORC-73, ORC-219: a coder session it started and that ended; coder then orchestrates
+    work: its resume is refused, `roles` listing coder, and it stays ended."""
     agent = world.open(roles=["coder", "reviewer"])
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
     agent.until(started["id"], lambda r: r["session"]["status"] == "idle")

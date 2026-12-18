@@ -11,10 +11,10 @@ REPO_URL = "https://github.com/o/r.git"
 
 
 def config(*, github=True, repo="https://github.com/o/r", **plugins):
-    found = {"git-workspace": {"repo": repo}} if repo else {}
-    if github:
-        found["github"] = {"enabled": True}
-    return {"plugins": {**found, **plugins}}
+    """The project's settings: its repo the project file's own `repo` (CFG-04), the github plugin
+    switched on where `github`."""
+    found = {"github": {"enabled": True}} if github else {}
+    return {**({"repo": repo} if repo else {}), "plugins": {**found, **plugins}}
 
 
 # --- the run ------------------------------------------------------------------------------------------
@@ -162,6 +162,7 @@ def test_GH_12_the_projects_view_lists_its_open_pull_requests_with_their_ci_and_
     github.open, github.issues = OPEN, [{"number": 7, "title": "i", "url": "u7"}]
     said = viewed()
     assert said["notes"] == []
+    assert len(said["run_items"]) == 1, f"the open pull request #3 is not listed (the project's repo, CFG-04): {said}"
     [pr] = said["run_items"]
     assert (pr["ref"], pr["status"], pr["status_text"]) == ("#3", "fail", "CI: 1 of 1 checks failed")
     assert [i["ref"] for i in said["lists"][0]["items"]] == ["#7"]

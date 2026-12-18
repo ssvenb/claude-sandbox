@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's ORC-217: the example roles (examples/roles/*.json) that switch
+"""Acceptance tests of REQUIREMENTS.md's ORC-219: the example roles (examples/roles/*.json) that switch
 the mermaid plugin on: requirements-engineer, researcher and coder in the plugins of every project
 group of their groupSettings (`"mermaid": {"enabled": true}`, MMD-01's per-role switch); every other
 example role for no project group."""
@@ -19,8 +19,8 @@ def groups_of(name):
 
 
 @pytest.mark.parametrize("name", ON)
-def test_ORC_217_the_role_switches_mermaid_on_in_every_project_group(name):
-    """ORC-217: requirements-engineer, researcher and coder: each project group of their groupSettings
+def test_ORC_219_the_role_switches_mermaid_on_in_every_project_group(name):
+    """ORC-219: requirements-engineer, researcher and coder: each project group of their groupSettings
     (at least one) has plugins.mermaid.enabled true."""
     groups = groups_of(name)
     assert groups, f"{name} has no project group in its groupSettings"
@@ -30,8 +30,8 @@ def test_ORC_217_the_role_switches_mermaid_on_in_every_project_group(name):
 
 
 @pytest.mark.parametrize("name", OTHERS)
-def test_ORC_217_the_other_example_roles_switch_mermaid_on_for_no_group(name):
-    """ORC-217: every other example role (lead, quality-engineer, reviewer, …) switches mermaid on for no
+def test_ORC_219_the_other_example_roles_switch_mermaid_on_for_no_group(name):
+    """ORC-219: every other example role (lead, quality-engineer, reviewer, …) switches mermaid on for no
     project group."""
     on = [g for g, s in groups_of(name).items() if ((s.get("plugins") or {}).get("mermaid") or {}).get("enabled")]
     assert not on, f"{name} switches mermaid on for {on}"

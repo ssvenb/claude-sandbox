@@ -52,6 +52,10 @@ jobs:
       server_acceptance: ${{ steps.push.outputs.server_acceptance }}
       browser_acceptance: ${{ steps.push.outputs.browser_acceptance }}
       image_acceptance: ${{ steps.push.outputs.image_acceptance }}
+      # The parts of the core's and the plugins' jobs with tests to run (.github/ci.py's PARTS), a
+      # JSON matrix: a part with none starts no job.
+      core_parts: ${{ steps.parts.outputs.core }}
+      plugins_parts: ${{ steps.parts.outputs.plugins }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -75,6 +79,16 @@ jobs:
           changed=$(git diff --name-only "$base" HEAD)
           # A file of no component (examples/, spec/, .github/, run.sh, …) runs tests/unit: .github/ci.py (CI-18).
           printf '%s\n' "$changed" | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
+      - name: The parts with tests to run
+        id: parts
+        env:
+          CORE: ${{ steps.push.outputs.core_acceptance }}
+          PLUGINS: ${{ steps.push.outputs.plugins_acceptance }}
+          PUSH: ${{ github.event_name == 'push' }}
+        run: |
+          # On a push, of its acceptance folders (none: no job); on a pull request, of every folder.
+          if [ "$PUSH" = true ] && [ -z "$CORE" ]; then echo 'core=[]'; else echo "core=$(python3 -I .github/ci.py matrix core $CORE)"; fi | tee -a "$GITHUB_OUTPUT"
+          if [ "$PUSH" = true ] && [ -z "$PLUGINS" ]; then echo 'plugins=[]'; else echo "plugins=$(python3 -I .github/ci.py matrix plugins $PLUGINS)"; fi | tee -a "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@v3
         id: filter
         if: github.event_name == 'pull_request'
@@ -219,23 +233,21 @@ jobs:
           VITEST: ${{ needs.changes.outputs.vitest }}
         run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
 
-  # Two parts side by side, the tests of the one job they were split from, none twice and none left
-  # out: the orchestrator driver's (the delegation service, whose integration-branch tests run its
-  # tools through a polling service of their own) and the layers' (src/*). A part's `components`:
-  # the shell patterns of its components; on a push, the acceptance folders that lie in them.
+  # Parts side by side (.github/ci.py's PARTS["core"]), the tests of the one job they were split from,
+  # none twice and none left out: the orchestrator driver's (the delegation service, whose
+  # integration-branch tests run its tools through a polling service of their own) and the layers'
+  # (src/*); only the parts with tests to run (the changes job's core_parts).
   core:
     name: Core (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.core_acceptance != ''
+    if: >-
+      (needs.changes.outputs.core == 'true' || needs.changes.outputs.core_acceptance != '')
+      && needs.changes.outputs.core_parts != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: the orchestrator driver
-            components: drivers/orchestrator
-          - part: broker, orchestration, services, interfaces
-            components: src/*
+        include: ${{ fromJSON(needs.changes.outputs.core_parts) }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -249,46 +261,28 @@ jobs:
       # This part's share of them (those in its components).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.core_acceptance }}
-          COMPONENTS: ${{ matrix.components }}
+          PART: ${{ matrix.part }}
         run: |
-          if [ -n "$ACCEPTANCE" ]; then
-            set --
-            for f in $ACCEPTANCE; do
-              case "$f" in $COMPONENTS/*) set -- "$@" "$f" ;; esac
-            done
-          else
-            set -- $(python3 -I .github/ci.py folders integration acceptance -- $COMPONENTS)
-          fi
+          set -- $(python3 -I .github/ci.py share core "$PART" $ACCEPTANCE)
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi  # -rs: say why a test was skipped
 
-  # Four parts side by side, the tests of the one job they were split from, none twice and none
-  # left out: token-auth's clock test (TOK-14..TOK-16: minutes of real waiting, the longest of them)
-  # alone, upstream-proxy's tests, gcp-vm's VM lifetime tests (minutes of waiting on the broker's
-  # 10 s beat), and everything else (`take` empty: what no other part takes,
-  # whatever plugin or agent comes next). A part's `take`: folders or files, each run where the job's
-  # folders hold it; the rest runs each folder no part's `take` covers, less the files they take.
+  # Parts side by side (.github/ci.py's PARTS["plugins"]), the tests of the one job they were split
+  # from, none twice and none left out: token-auth's clock test (TOK-14..TOK-16: minutes of real
+  # waiting, the longest of them) alone, upstream-proxy's tests, gcp-vm's VM lifetime tests (minutes
+  # of waiting on the broker's 10 s beat), and everything else (`take` empty: what no other part
+  # takes, whatever plugin or agent comes next); only the parts with tests to run (plugins_parts).
   # main's protection requires no check by name (none at all), so the parts' names are free.
   plugins-agents:
     name: Plugins and agents (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.plugins == 'true' || needs.changes.outputs.plugins_acceptance != ''
+    if: >-
+      (needs.changes.outputs.plugins == 'true' || needs.changes.outputs.plugins_acceptance != '')
+      && needs.changes.outputs.plugins_parts != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: token-auth's refresh
-            take: plugins/token-auth/tests/acceptance/test_refresh.py
-          - part: upstream-proxy
-            take: plugins/upstream-proxy
-          - part: gcp-vm's VM lifetime
-            take: plugins/gcp-vm/tests/acceptance/test_lifetime.py
-          - part: the rest
-            take: ""
-    env:
-      TAKEN: >-  # every part's take
-        plugins/token-auth/tests/acceptance/test_refresh.py plugins/upstream-proxy
-        plugins/gcp-vm/tests/acceptance/test_lifetime.py
+        include: ${{ fromJSON(needs.changes.outputs.plugins_parts) }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -298,31 +292,18 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      # libfaketime: token-auth's acceptance tests move a run's clock forward, as a host that slept
-      # finds it, to see its tokens refreshed every 40 minutes (TOK-14..TOK-16).
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
-      # This part's share of them (PART_TAKE's, or the rest's).
+      # This part's share of them (its take's, or the rest's).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}
-          PART_TAKE: ${{ matrix.take }}
+          PART: ${{ matrix.part }}
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- plugins/* agents/*)}
-          set -- $(python3 -I -c '
-          import os, sys
-          def within(a, b):  # a is b, or lies in it
-              return a == b or a.startswith(b.rstrip("/") + "/")
-          folders, take, taken = sys.argv[1:], os.environ["PART_TAKE"].split(), os.environ["TAKEN"].split()
-          if take:
-              out = [t for f in folders for t in take if within(t, f) and os.path.exists(t)]
-              out += [f for f in folders for t in take if within(f, t)]
-          else:
-              out = []
-              for f in folders:
-                  if not any(within(f, t) for t in taken):
-                      out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
-          print(" ".join(dict.fromkeys(out)))
-          ' "$@")
+          set -- $(python3 -I .github/ci.py share plugins "$PART" "$@")
+          # libfaketime, where token-auth's tests are among them: its acceptance tests move a run's
+          # clock forward, as a host that slept finds it, to see its tokens refreshed every 40
+          # minutes (TOK-14..TOK-16).
+          case " $* " in *" plugins/token-auth"*) sudo apt-get update -qq && sudo apt-get install -y -qq faketime ;; esac
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   cross:
@@ -439,21 +420,7 @@ jobs:
           PART_TAKE: ${{ matrix.take }}
         run: |
           set -- ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
-          set -- $(python3 -I -c '
-          import os, sys
-          def within(a, b):  # a is b, or lies in it
-              return a == b or a.startswith(b.rstrip("/") + "/")
-          folders, take, taken = sys.argv[1:], os.environ["PART_TAKE"].split(), os.environ["TAKEN"].split()
-          if take:
-              out = [t for f in folders for t in take if within(t, f) and os.path.exists(t)]
-              out += [f for f in folders for t in take if within(f, t)]
-          else:
-              out = []
-              for f in folders:
-                  if not any(within(f, t) for t in taken):
-                      out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
-          print(" ".join(dict.fromkeys(out)))
-          ' "$@")
+          set -- $(python3 -I .github/ci.py take "$PART_TAKE" "$TAKEN" "$@")
           if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs "$@"; fi
 
   image:
@@ -471,9 +438,35 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --frozen
-      # No ENABLED_PLUGINS build arg: every plugin's install.sh runs, so each one is exercised;
-      # project-setup's recipes are a build arg its plugin.py passes (none by default): all of them.
-      - run: docker build -t claude-agent:${{ matrix.agent }} --build-arg AGENT=${{ matrix.agent }} --build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright" .
+      # The agent's CLI at its latest release, as the host resolves it (agents.py's resolve_version):
+      # AGENT_VERSION keys the Dockerfile's agent layer, so a new release rebuilds that layer and the
+      # cache never holds an old CLI. No answer from the registry fails the job rather than test a stale one.
+      - name: The agent's latest version, the day (the cache's keys)
+        id: keys
+        env:
+          AGENT: ${{ matrix.agent }}
+        run: |
+          package=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("npmPackage", ""))' "agents/$AGENT/agent.json")
+          version=
+          if [ -n "$package" ]; then version=$(npm view "$package" version) && [ -n "$version" ]; fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" | tee -a "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      # The image's layers cached per agent in GitHub's cache, a new scope each day so newer Debian
+      # packages come in at least daily. No ENABLED_PLUGINS build arg: every plugin's install.sh runs,
+      # so each one is exercised; project-setup's recipes are a build arg its plugin.py passes (none by
+      # default): all of them.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: claude-agent:${{ matrix.agent }}
+          build-args: |
+            AGENT=${{ matrix.agent }}
+            AGENT_VERSION=${{ steps.keys.outputs.version }}
+            BUILD_TOOLS=python-pip terraform ruff chromium playwright
+          cache-from: type=gha,scope=image-${{ matrix.agent }}-${{ steps.keys.outputs.day }}
+          cache-to: type=gha,mode=max,scope=image-${{ matrix.agent }}-${{ steps.keys.outputs.day }}
       - run: uv run pytest -q ${{ needs.changes.outputs.image_acceptance || 'tests/e2e' }}
         env:
           SANDBOX_E2E_IMAGE: claude-agent:${{ matrix.agent }}

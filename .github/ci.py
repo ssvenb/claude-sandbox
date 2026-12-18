@@ -10,6 +10,12 @@ integration and acceptance folders of the components a job covers (CI-05).
                                                       repository's tests/KIND), space-separated
     PULLS | ci.py base BRANCH DEFAULT BEFORE          the commit a push to BRANCH is compared with
                                                       (CI-06), PULLS the API's open pull requests
+    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins) with tests to
+                                                      run, as a JSON matrix: of the push's acceptance
+                                                      FOLDERs, else of the pull request's folders
+    ci.py share JOB PART [FOLDER...]                  that part's share of them, space-separated
+    ci.py take TAKE TAKEN FOLDER...                   the share of a part taking TAKE, of parts
+                                                      taking TAKEN (the web job's pages parts)
 
 A component (CI-01) is src/<layer>, plugins/<name>, agents/<name>, drivers/<name>, web, or tests (the
 tests across components, which count every component's change as theirs). The standard library alone.
@@ -31,6 +37,22 @@ JOBS = (
     ("plugins/", "plugins"),
     ("agents/", "plugins"),
 )
+# The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
+# core: a part's `components`, shell patterns. plugins: a part's `take`, folders or files, each run
+# where the job's folders hold it; the part whose take is empty runs the rest, less what others take.
+PARTS = {
+    "core": [
+        {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
+        {"part": "broker, orchestration, services, interfaces", "components": "src/*"},
+    ],
+    "plugins": [
+        {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},
+        {"part": "upstream-proxy", "take": "plugins/upstream-proxy"},
+        {"part": "gcp-vm's VM lifetime", "take": "plugins/gcp-vm/tests/acceptance/test_lifetime.py"},
+        {"part": "the rest", "take": ""},
+    ],
+}
+ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*")}
 NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
 
@@ -164,7 +186,52 @@ def base(branch: str, default: str, before: str, open_pulls: list, repo: str = "
     return nearest[1] if nearest else git("merge-base", f"origin/{default}", "HEAD")
 
 
+def within(a: str, b: str) -> bool:
+    """Whether path a is b, or lies in it."""
+    return a == b or a.startswith(b.rstrip("/") + "/")
+
+
+def take_share(take: str, taken: str, found, root: Path = Path(".")) -> list:
+    """A part's share of the folders: what its `take` holds of them; an empty take, each folder no
+    take of `taken` covers, less (--ignore=) the takes within it."""
+    take, taken, out = take.split(), taken.split(), []
+    if take:
+        out = [t for f in found for t in take if within(t, f) and (root / t).exists()]
+        out += [f for f in found for t in take if within(f, t)]
+    else:
+        for f in found:
+            if not any(within(f, t) for t in taken):
+                out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
+    return list(dict.fromkeys(out))
+
+
+def expand(patterns, root: Path) -> list:
+    return [str(p.relative_to(root)) for pat in patterns for p in sorted(root.glob(pat)) if p.is_dir()]
+
+
+def share(job_: str, part: dict, acceptance, root: Path = Path(".")) -> list:
+    """A part's share of its job's tests: of the push's acceptance folders, else (none given) of the
+    integration and acceptance folders of the job's components."""
+    if job_ == "core":
+        comps = expand(part["components"].split(), root)
+        if acceptance:
+            return [f for f in acceptance if any(within(f, c) for c in comps)]
+        return folders(["integration", "acceptance"], comps, root)
+    found = list(acceptance) or folders(["integration", "acceptance"], expand(ROOTS[job_], root), root)
+    return take_share(part["take"], " ".join(p["take"] for p in PARTS[job_]), found, root)
+
+
 def main(argv) -> int:
+    if argv[:1] == ["matrix"] and len(argv) > 1 and argv[1] in PARTS:
+        print(json.dumps([p for p in PARTS[argv[1]] if share(argv[1], p, argv[2:])]))
+        return 0
+    if argv[:1] == ["share"] and len(argv) > 2 and argv[1] in PARTS:
+        part = next(p for p in PARTS[argv[1]] if p["part"] == argv[2])
+        print(" ".join(share(argv[1], part, argv[3:])))
+        return 0
+    if argv[:1] == ["take"] and len(argv) > 2:
+        print(" ".join(take_share(argv[1], argv[2], argv[3:])))
+        return 0
     if argv[:1] == ["push"]:
         for name, found in push(sys.stdin).items():
             print(f"{name}={' '.join(found)}")

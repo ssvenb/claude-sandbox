@@ -49,7 +49,7 @@ from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
 from . import scopes
-from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, projects_dir, read_picked, read_pinned,
+from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, projects_dir, read_pinned,
                      without_settings)
 from .scopes import ROLE_NAME
 
@@ -259,9 +259,7 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    # One that kept neither (SET-73) still runs on what its composer picked (SET-75).
-    picked = read_picked(env, env["RUN_ID"]) if opts["resume"] and not pinned else None
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), picked=picked)
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
     # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
     # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
     created = (pinned or {}).get("created")

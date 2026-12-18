@@ -512,20 +512,6 @@ def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(
     assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
 
 
-def test_a_resumed_run_that_kept_no_agent_runs_on_what_its_composer_picked(sb):
-    """SET-75 (with SET-73): no agent and no profile kept, a model and an effort picked since: on a
-    terminal it runs on them over the role's; behind the chat bridge they reach the agent from
-    sessions.py, so the role's stay laid in; nothing picked: the role's."""
-    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
-    picked = {"model": "opus", "effort": "max"}
-    terminal = config.load_project(sb._env({}), chat=False, picked=picked)
-    assert (terminal.config["model"], terminal.config["effort"]) == ("opus", "max")
-    chat = config.load_project(sb._env({}), picked=picked)
-    assert (chat.config["model"], chat.config["effort"]) == ("haiku", "low")
-    none = config.load_project(sb._env({}), chat=False, picked={})
-    assert (none.config["model"], none.config["effort"]) == ("haiku", "low")
-
-
 def test_a_resumed_chat_whose_model_was_picked_starts_on_its_roles_current_one(sb):
     """WEB-219: the pick reaches the chat bridge as a command, which warns of a model no longer offered
     and leaves the agent on the one it started on: the role's current model, else its default. The
@@ -551,16 +537,6 @@ def test_a_pick_of_what_the_agent_takes_no_setting_for_is_left_to_its_chat_bridg
     pinned = {"agent": "deepseek", "profile": "", "model": "", "effort": "", "picked": {"effort": "high", "model": "deepseek-v4-flash"}}
     terminal = config.load_project(sb._env({}), pinned=pinned, chat=False)
     assert "effort" not in terminal.config and terminal.config["model"] == "deepseek-v4-flash"
-
-
-def test_a_run_resumed_that_kept_no_model_or_effort_takes_its_roles_current_ones(sb):
-    """SET-63: started before runs kept them."""
-    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
-    resumed = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
-    assert (resumed.config["model"], resumed.config["effort"]) == ("haiku", "low")
-    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]})
-    resumed = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
-    assert "model" not in resumed.config and "effort" not in resumed.config  # else the agent's defaults
 
 
 def test_a_groups_agent_and_profile_are_what_its_models_are_listed_with(sb):

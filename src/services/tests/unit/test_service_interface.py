@@ -664,3 +664,43 @@ def test_no_worker_leaves_a_descriptor_open(worker):
             break
         time.sleep(0.1)
     assert fds_open() <= before
+
+
+# A daemon of a service of its own (Service.main(), as a unit starts one) in HOME argv[2], whose thread
+# other than its main one is sent the SIGTERM: the kernel hands a process's signal to any of its threads.
+SIGNALLED = """
+import signal, socket, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from services.interface.server import Service
+
+class Signalled(Service):
+    def serve(self):
+        def term():
+            self.listening_now.wait()
+            time.sleep(0.3)  # the main thread in accept() by then
+            signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+        threading.Thread(target=term, daemon=True).start()
+        super().serve()
+
+s = Signalled("probe")
+s.listening_now = threading.Event()
+accept = socket.socket.accept
+def accepting(sock):
+    s.listening_now.set()
+    return accept(sock)
+socket.socket.accept = accepting
+sys.exit(s.main())
+"""
+
+
+def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
+    """systemd stops a unit with SIGTERM: the daemon ends, whichever of its threads the kernel hands
+    it to (the main one blocked in accept() is never interrupted by one another thread takes)."""
+    proc = subprocess.Popen([sys.executable, "-c", SIGNALLED, str(Path(__file__).parents[3])],
+                            env={**os.environ, "HOME": str(home)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        assert proc.wait(5) == 0
+    finally:
+        proc.kill()
+        said = proc.communicate()[0].decode(errors="replace")
+    assert "listening on" in said, said

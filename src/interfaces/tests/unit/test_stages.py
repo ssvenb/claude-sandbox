@@ -76,7 +76,7 @@ def staged(sb):
             raise
         return stage
     yield run
-    for stage, services in made:
+    for stage, services in reversed(made):  # the last first: the first started the daemons the others use
         support_stages.finished(stage, services)
 
 
@@ -473,3 +473,15 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
     finally:
         for d in started:
             d.stop()
+
+
+def test_the_staged_fixture_ends_its_stages_the_last_first_on_the_daemons_the_first_started(sb):
+    """The first stage starts the sandbox service's daemon, the second uses it; ended the first first,
+    the second's close would wait SVC-08's 10 s on a daemon stopped already."""
+    fixture = staged.__wrapped__(sb)
+    run = next(fixture)
+    for _ in range(2):
+        run(plugins={"p": "def register(api):\n    api.on_start(lambda run: run.pass_socket('s', '/run/s'))\n"}, enabled="p")
+    began = time.monotonic()
+    next(fixture, None)
+    assert time.monotonic() - began < 5

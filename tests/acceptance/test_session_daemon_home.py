@@ -88,9 +88,10 @@ def user(short_tmp):
     yield u
     for d in daemons:
         d.stop()
+    # One second at a socket, not SVC-08's 10 s: a stopped daemon's socket is left behind.
     stop = ("import sys; sys.path.insert(0, sys.argv[1])\n"
             "from interfaces.driver.host import sessions\n"
-            "held = sessions.connect(sys.argv[2]); held.spawn = False\n"
+            "held = sessions.connect(sys.argv[2]); held.spawn = False; held.service.wait = 1\n"
             "try:\n    [held.remove(s['id']) for s in held.list()]\nexcept Exception: pass\n"
             "try:\n    held.shutdown()\nexcept Exception: pass\n")
     for sock in [*short_tmp.rglob("daemon.sock")]:

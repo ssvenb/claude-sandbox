@@ -802,6 +802,9 @@ class Service:
             return 1
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: threading.Thread(target=self.stop, daemon=True).start())
+        # A handler runs in the main thread alone, once it is back in Python: a signal another thread
+        # took interrupts no accept(), so the main thread is back from it every half second.
+        self.server.settimeout(0.5)
         print(self.listening(), flush=True)
         self.serve()
         return 0

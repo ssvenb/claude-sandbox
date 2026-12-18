@@ -51,10 +51,12 @@ def test_the_agent_status_hook_writes_its_state_to_the_agents_terminal(event, sa
     or fails the agent's tool call."""
     import pty
     hook = REPO / "plugins/agent-status/bin/agent-status.py"
-    pid, fd = pty.fork()
-    if pid == 0:  # a shell on the pty, running the hook with pipes for stdio, as Claude Code does
-        os.execv("/bin/sh", ["sh", "-c", f"echo '{json.dumps(event)}' | {hook} >/dev/null 2>&1 </dev/stdin;"
-                                         " echo rc=$?"])
+    fd, tty = pty.openpty()
+    # A shell on the pty, running the hook with pipes for stdio, as Claude Code does; started by
+    # subprocess (its fork and exec in C), not pty.fork(): this process may have threads by now.
+    shell = subprocess.Popen(["/bin/sh", "-c", f"echo '{json.dumps(event)}' | {hook} >/dev/null 2>&1 </dev/stdin;"
+                                               " echo rc=$?"], stdin=tty, stdout=tty, stderr=tty, start_new_session=True)
+    os.close(tty)
     got = b""
     while True:
         try:
@@ -64,7 +66,8 @@ def test_the_agent_status_hook_writes_its_state_to_the_agents_terminal(event, sa
         if not chunk:
             break
         got += chunk
-    os.waitpid(pid, 0)
+    os.close(fd)
+    shell.wait()
     found = re.findall(rb"\x1b\]1337;SetUserVar=agent_status=([A-Za-z0-9+/=]*)(?:\x07|\x1b\\)", got)
     assert [base64.b64decode(f) for f in found] == ([said] if said else [])
     assert got.endswith(b"rc=0\r\n")

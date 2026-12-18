@@ -17,6 +17,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-xdist>=3.6",  # CI runs the tests with -n 4 --dist loadfile
     "playwright>=1.45",  # web/tests/e2e/integration; then `uv run playwright install chromium`
     "ruff==0.17.7",  # CI lints with it (the lint job)
 ]

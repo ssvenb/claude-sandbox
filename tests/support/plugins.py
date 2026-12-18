@@ -251,7 +251,7 @@ def hosted(sb):
         s.credentials = credentials
         return s
     yield run
-    for s, credentials in stages:
+    for s, credentials in reversed(stages):  # the last first: the first started the daemons the others use
         try:
             support_stages.finished(s, credentials)
         except Exception:  # noqa: BLE001 - finished by the test already

@@ -450,33 +450,40 @@ def test_a_target_starting_with_a_slash_goes_to_the_upstreams_host(served, targe
     assert urllib.parse.urlsplit(up.seen[0].full_url).netloc == "api.example.com"
 
 
-def test_a_body_over_the_cap_is_refused(served):
+def test_a_body_over_the_cap_is_refused(served, short_tmp):
     up = served(maxBodyBytes=10)
-    assert up.request("POST", "/x", body=b"x" * 11)[0].status == 413
+    assert raw(short_tmp / "r0.sock", b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\n" + b"x" * 11) \
+        .startswith(b"HTTP/1.1 413")
     assert up.request("POST", "/x", body=b"x" * 10)[0].status == 200
     assert len(up.seen) == 1
 
 
-def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served):
+def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served, short_tmp):
     """UPX-33: however the body is framed."""
     up = served(maxBodyBytes=10)
+    assert raw_chunked(short_tmp / "r0.sock", b"6\r\nxxxxxx\r\n5\r\nxxxxx\r\n0\r\n\r\n").startswith(b"HTTP/1.1 413")
     # http.client sends an iterable body chunked
-    assert up.request("POST", "/x", body=iter([b"x" * 6, b"x" * 5]))[0].status == 413
     assert up.request("POST", "/x", body=iter([b"x" * 6, b"y" * 4]))[0].status == 200
     [req] = up.seen
     assert req.data == b"xxxxxxyyyy" and up.headers()["content-length"] == "10"
     assert "transfer-encoding" not in up.headers()
 
 
-def raw_chunked(path, chunks: bytes):
-    """A chunked POST whose body is `chunks` as they are, the connection then half-closed; the
-    answer's status line."""
+def raw(path, request: bytes):
+    """`request` sent in one write, the connection then half-closed; the answer's status line. All
+    of it is sent before the proxy answers: one it refuses on its head alone (413) does not read the
+    rest, and a client still sending once it has answered and gone fails (EPIPE) to read the answer."""
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
         sock.connect(str(path))
-        sock.sendall(b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
+        sock.sendall(request)
         sock.shutdown(socket.SHUT_WR)
         return recv_all(sock).split(b"\r\n", 1)[0]
+
+
+def raw_chunked(path, chunks: bytes):
+    """A chunked POST whose body is `chunks` as they are (raw())."""
+    return raw(path, b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
 
 
 @pytest.mark.parametrize("chunks", [

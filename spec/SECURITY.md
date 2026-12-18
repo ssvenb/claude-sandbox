@@ -78,6 +78,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Web UI › Installation and launch
 
 - **SEC-78** If the Node tarball that the web driver's install hook downloads (WEB-243) does not match its SHA-256 in nodejs.org's `SHASUMS256.txt`, then the install hook shall stop with an error message and leave nothing of it in `~/.local/node`.
+- **SEC-85** The web pages shall load a plugin web part's dependencies (WEB-289) from the web UI server alone, bundled with the pages at build time, and never from another address at run time.
 
 ## Web UI › Network exposure
 

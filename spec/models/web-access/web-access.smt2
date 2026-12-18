@@ -52,6 +52,7 @@
 (declare-const allow-given Bool)  ; some --allow-host NAME
 (declare-const allow-dot Bool)    ; some --allow-host .<host>
 (declare-const built Bool)        ; web/dist holds the built pages
+(declare-const deps-ok Bool)      ; every plugin web part's own dependencies install as its lock file pins them (WEB-289, WEB-291)
 (declare-const subdomains Bool)   ; the server is serve-oauth.py's (SANDBOX_WEB_SUBDOMAINS=1)
 
 ; One request to the running server: its Host (without its port), Origin and path.
@@ -151,7 +152,8 @@
 
 (outcome hook (builds stops) install)                                ; the install hook's run
 (outcome node (installed untouched) (and install (not node-ok) consent)) ; ~/.local/node
-(outcome pages (built) false)                                        ; web/dist produced
+(outcome pages (built none) false)                                   ; web/dist produced, or none (WEB-291)
+(outcome build-exit (b1) false)                                      ; the build's exit status where it stops
 (outcome start (stops) false)                                        ; serve.sh or the server stops at its start
 (outcome serve-exit (s1 s2) (and serve (not serving)))               ; its exit status then
 (outcome sync (synced) false)                                        ; the uv environment synced
@@ -221,7 +223,10 @@
 (clause WEB-08@a515e3f69e57 (and serve uv sync-fails) (start stops) (serve-exit s1))
 (clause WEB-245@b1c8675b8e26 (and serve (not uv) (not venv)) (start stops) (serve-exit s1))
 (clause WEB-09@febea51f96de (and passes (= path p-page) (not built)) (answer r503))
-(clause WEB-10@32fb2a99540f (or (and install avail) (= ev e-build)) (pages built))
+(clause WEB-10@f64296ab4078 (and (or (and install avail) (= ev e-build)) deps-ok) (pages built))
+(not-modelled WEB-289@b456657df3b7 "what the build installs and bundles: a standalone fact, cannot conflict")
+(not-modelled WEB-290@8f35e1d90e49 "what the core's package files name: a standalone fact, cannot conflict")
+(clause WEB-291@7e1d833487c9 (and (or (and install avail) (= ev e-build)) (not deps-ok)) (pages none) (build-exit b1))
 (not-modelled WEB-11@d763930d3e7d "which page the browser shows for an address, decided in the page: no outcome of the server")
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
@@ -290,6 +295,7 @@
 ; --- SECURITY.md: Web UI › Installation and launch -------------------------------------------------------
 
 (clause SEC-78@1c208c0d87b6 (and install (not node-ok) consent (not sum-ok)) (node untouched) (hook stops))
+(not-modelled SEC-85@255dc06358cf "where the pages load plugin dependencies from: a standalone fact, cannot conflict")
 
 ; --- SECURITY.md: Web UI › Network exposure --------------------------------------------------------------
 

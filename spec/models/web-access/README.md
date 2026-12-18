@@ -34,12 +34,15 @@ stateDiagram-v2
     state "Serving" as Serving
 
     [*] --> Hook : ./install.sh
-    [*] --> Built : npm ci and npm run build in web (WEB-10)
+    [*] --> Built : npm ci and npm run build in web, plugin web parts' own dependencies bundled (WEB-10, WEB-289)
     Hook --> Built : Node 20.19 or later with npm there (WEB-212, WEB-10)
     Hook --> Downloaded : Node missing, --yes or the user agrees (WEB-243)
     Hook --> HookStopped : Node missing, no consent (WEB-244)
     Downloaded --> Built : SHA-256 matches, installed in ~/.local/node (WEB-243, WEB-212)
     Downloaded --> HookStopped : SHA-256 does not match, nothing left (SEC-78)
+    state "Build stopped, no pages, exit status 1" as BuildStopped
+    Hook --> BuildStopped : a plugin web part's dependencies not installable as its lock file pins them (WEB-291)
+    [*] --> BuildStopped : npm ci and npm run build in web, the same (WEB-291)
     [*] --> Sh : claude-sandbox-web
     Sh --> Exit1 : uv sync fails (WEB-08)
     Sh --> Exit1 : no uv and no uv environment (WEB-245)

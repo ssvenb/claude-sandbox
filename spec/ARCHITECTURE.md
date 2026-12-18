@@ -315,7 +315,9 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `install.sh` | root | image build, if the plugin is enabled |
 | `root-init.sh`, `agent-init.sh` | root, `node` | container stages (POSIX `sh`, sourced) |
 | `settings.json` | — | merged into the agent's managed policy |
-| `bin/`, `web/index.tsx`, `tests/` | — | helpers, UI part, tests (left out of the image) |
+| `bin/`, `tests/` | — | helpers, tests (left out of the image) |
+| `web/index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back (WEB-282, WEB-283) |
+| `web/package.json`, `web/package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the core's `web/package.json`, and the pages load nothing of them from elsewhere (WEB-289..WEB-291, SEC-85) |
 
 **Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`.
 

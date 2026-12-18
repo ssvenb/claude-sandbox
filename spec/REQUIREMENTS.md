@@ -421,7 +421,10 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 - **WEB-08** When `serve.sh` starts the web UI server and uv is installed, it shall first sync the checkout's uv environment with its lock file, and stop with exit status 1 if that fails.
 - **WEB-245** If uv is not installed and the checkout has no uv environment, then `serve.sh` shall stop with an error message naming uv, and exit status 1.
 - **WEB-09** If the web pages have not been built, then the web UI server shall answer a request for a page (`/`, `/chat`, `/panel`, `/page`) that SEC-75 lets through with status 503 and a text that names `./install.sh` and `npm ci && npm run build` in `web`.
-- **WEB-10** When `./install.sh` is run (its web driver's install hook, WEB-212), or `npm ci && npm run build` is run in `web`, the build shall produce, with Node 20.19 or later and npm, the web pages that the server hands out (`web/dist`).
+- **WEB-10** When `./install.sh` is run (its web driver's install hook, WEB-212), or `npm ci && npm run build` is run in `web`, and WEB-291 does not stop it, the build shall produce, with Node 20.19 or later and npm, the web pages that the server hands out (`web/dist`).
+- **WEB-289** Where a plugin's web part has a `package.json` and a `package-lock.json` of its own beside its `index.tsx` (`plugins/<name>/web/`), the build of the web pages (WEB-10) shall install the packages that `package.json` lists, as that `package-lock.json` pins them, and bundle them into the web pages, so that the plugin's web part imports them by name.
+- **WEB-290** The core's `web/package.json` and `web/package-lock.json` shall name no package that only plugins' web parts import.
+- **WEB-291** If a plugin's web part has a `package.json` but no `package-lock.json` beside it, or a package it lists cannot be installed as that lock file pins it (not to be had, or not matching the checksum the lock file gives), then the build of the web pages shall stop with an error message naming the plugin and the package, produce no web pages, and exit with status 1.
 - **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard, `/chat#<id>` the conversation of session `<id>`, `/panel#<id>/<side>` that session's left panel (`left`: what its project's plugins show, the changed files) or its right one (`right`: its side chats) in a tab of its own (WEB-97), and `/page#<id>/<plugin>/<page>`, optionally followed by `/<argument>`, a plugin's page for that session (WEB-283).
 
 ### Google sign-in
@@ -654,7 +657,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### Side chats
 
-- **WEB-89** Where the agent's bridge takes side chats (claude's does; copilot's and deepseek's do not yet), the web UI shall show right of the chat its **side chats**: questions about the conversation, asked while the agent works on, which the agent never hears of.
+- **WEB-89** Where the agent's bridge takes side chats (claude's does; copilot's and deepseek's do not yet), the web UI shall show its **side chats** beside the chat, on its right, or, while the window is narrower than 1200 px, in a tab of their own (WEB-97): questions about the conversation, asked while the agent works on, which the agent never hears of.
 - **WEB-90** Each side chat shall be a tab with a conversation of its own, in which the user can ask again or open another.
 - **WEB-91** With every side-chat question, the side chat shall be given what the run's conversation said since its last question.
 - **WEB-135** A side chat shall change nothing in the run: it only reads the files.
@@ -1931,6 +1934,7 @@ echo 'graph LR; A-->B' | show-mermaid
 - **MMD-11** While the diagram's tab is open, when the agent shows a newer diagram, the tab shall show the newer one within 3 s, without a click.
 - **MMD-12** The diagram's tab shall draw the diagram in the light or dark theme that the pages show (WEB-98, WEB-137).
 - **MMD-13** If Mermaid cannot parse or draw the diagram, then the diagram's tab shall show Mermaid's error message and the diagram's source as text in place of the drawing.
+- **MMD-15** The mermaid plugin's web part shall bring the Mermaid library it draws with as a dependency of its own (WEB-289), pinned by its own lock file, so that neither the core's `web/package.json` nor its lock file names it (WEB-290).
 - **MMD-14** If the diagram's tab is opened for a session whose tool calls hold no diagram (MMD-08), then the tab shall say that the session has shown no diagram yet, and show the newest diagram within 3 s of one being shown (MMD-11).
 
 ## The requirements' formal model

@@ -27,7 +27,6 @@ stateDiagram-v2
     Units --> [*]: no --checkout / status 0
     Units --> [*]: checkout dir not absolute / error, no unit written (INST-85)
     Units --> [*]: systemd not running / commands named for by hand, status 0 (INST-80)
-    Units --> [*]: systemd runs / system units registered (INST-77), PATH by home (INST-84, INST-86, INST-87), polkit rule or warning (INST-96, INST-98), user unit beside said (INST-79), status 0
 ```
 
 ## install.sh
@@ -53,7 +52,6 @@ stateDiagram-v2
     Drivers --> [*]: a driver's install hook fails / status 1 (INST-67)
     Drivers --> [*]: web skipped / nothing installed, flag ignored (INST-26, INST-54, INST-55), status 0
     Drivers --> Unit: web driver installed (INST-19), launchers linked unless --no-launchers (INST-63, INST-64) · listen on --bind HOST, login off / loopback, login on (INST-29, INST-30, INST-102, INST-109, INST-106)
-    Unit --> [*]: systemd runs, no user unit possible, may run as system unit, not registered as one / error (INST-73)
     Unit --> [*]: user unit registered (INST-68) · repointed to this checkout, restarted unless run inside it (INST-70, INST-71) / status 0
     Unit --> [*]: system unit registered / user unit removed (INST-72), status 0
     Unit --> [*]: no user session, not system-capable (INST-74) or systemd not running (INST-75) / not registered, said, status 0

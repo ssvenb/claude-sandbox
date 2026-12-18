@@ -52,10 +52,6 @@
 (declare-const remove-group Bool)    ; --remove-from-docker-group
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
-(declare-const units-current Bool)   ; the system units are registered as this run would write them
-(declare-const polkit Bool)          ; /etc/polkit-1/rules.d is there
-(declare-const home Bool)            ; getent passwd NAME gives NAME a home directory
-(declare-const user-unit-beside Bool) ; NAME has a user unit of a unit registered as a system unit
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
 ; install.sh's.
@@ -88,12 +84,14 @@
 (declare-const user-unit-file Bool)  ; the web unit has a user unit file
 (declare-const other-checkout Bool)  ; that user unit file's command runs in another checkout
 (declare-const may-system Bool)      ; the driver declares its unit may run as a system unit
+; WEB-210: the web driver, the model's driver, declares that its unit may not run as a system unit.
+(assert (not may-system))
 (declare-const inside Bool)          ; install.sh runs in that unit (the web UI's Update and restart)
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
 (assert (=> bind web-flag))
 (assert (=> no-python3 tools-missing))
-(assert (=> (not checkout) (and (not checkout-bad) (not checkout-relative) (not units-current))))
+(assert (=> (not checkout) (and (not checkout-bad) (not checkout-relative))))
 (assert (=> (not user-unit-file) (not other-checkout)))
 (assert (=> user-session systemd-runs))
 (assert (=> systemd-runs systemctl))
@@ -109,10 +107,9 @@
 (define-fun ih-reaches-packages () Bool (and ih root (or no-python3 (and (not manifest-bad) (not checkout-bad)))))
 ; Sysbox comes after those three alone: INST-12 installs it in a run none of them has stopped, so INST-11's
 ; "up to the first error that stops it" holds Sysbox back for those three only.
-; INST-77: registering units comes after the checks of INST-59, INST-78, INST-85, INST-104.
+; INST-80: the units step comes after the checks of INST-59, INST-78, INST-85, INST-104.
 (define-fun ih-reaches-units () Bool
   (and ih-checks-pass checkout (not checkout-relative) (not daemon-bad)))
-(define-fun ih-registers () Bool (and ih-reaches-units systemd))
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not checkout-relative) (not daemon-bad)))
 
@@ -122,7 +119,6 @@
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
   (=> remove-group (not in-group))
-  (=> (and checkout systemd) units-current)
   (not tools-missing))))
 
 ; --- install.sh: where its steps are reached ---------------------------------------------------------------
@@ -135,12 +131,9 @@
 ; INST-19: run as NAME without root and without --help, up to the first error that stops it; a
 ; driver's units are registered after its hook (INST-65).
 (define-fun web-reached () Bool (and is (not root) is-checks-pass (not env-newline) (not hook-fails) (not web-skipped)))
-; INST-73's stop, for a unit of a driver install.sh installs.
-(define-fun unit-stop () Bool
-  (and web-reached systemd-runs (or (not user-session) refuses) may-system (not system-unit)))
 ; Every stop of install.sh.
-(define-fun is-no-stop () Bool (and is-checks-pass (not env-newline) (not hook-fails) (not unit-stop)))
-(define-fun installs-web () Bool (and web-reached (not unit-stop)))
+(define-fun is-no-stop () Bool (and is-checks-pass (not env-newline) (not hook-fails)))
+(define-fun installs-web () Bool web-reached)
 ; INST-70's repoint.
 (define-fun repoints () Bool (and installs-web systemctl (not system-unit) user-unit-file other-checkout))
 ; "Its unit is a user unit": not a system one, and a user unit file there or registered now (INST-68).
@@ -174,11 +167,7 @@
 (outcome daemon-said (unchanged-containers) false)
 (outcome docker-restart (yes no) false)
 (outcome docker-group (removed as-was) (and ih-checks-pass remove-group in-group))
-(outcome system-units (registered as-was) (and ih-reaches-units (not units-current)))
-(outcome unit-path (with-local-bin system-dirs) ih-registers)
-(outcome polkit-rule (written warned) ih-registers)
-(outcome said-no-home (yes) false)
-(outcome said-user-unit (yes) false)
+(outcome system-units (as-was) false)
 (outcome named-by-hand (yes) false)
 (outcome ih-changes (none some) false)
 
@@ -223,9 +212,7 @@
 (not-modelled INST-17@ff95e7c38d28 "how install-host.sh is run (what it needs), not what a run does")
 (not-modelled INST-81@e1f4aa7743fd "a standalone fact (no driver code as root): drivers have no hook the model could run")
 (not-modelled INST-82@49bdf67f0148 "where the units come from, not whether or which: no other requirement says otherwise")
-(not-modelled INST-83@4e427173558c "what a system unit's text holds, not whether it is written")
 (clause INST-85@b62ef0594f57 (and ih checkout checkout-relative) (system-units as-was))
-(not-modelled INST-97@226cde8a8ed1 "what the polkit rule grants, not whether it is written (INST-96, INST-98 are)")
 
 ; --- install.sh ------------------------------------------------------------------------------------------
 
@@ -274,8 +261,8 @@
 
 ; --- Drivers › Systemd units -----------------------------------------------------------------------------
 
-(clause INST-68@19a0d7a27e09 (and installs-web user-session (not system-unit) (not refuses)) (user-unit registered))
-(clause INST-68@19a0d7a27e09 (and installs-web user-session (not system-unit) (not refuses) (not user-unit-file)) (is-changes some))
+(clause INST-68@f9ad62ec9296 (and installs-web user-session (not system-unit) (not refuses)) (user-unit registered))
+(clause INST-68@f9ad62ec9296 (and installs-web user-session (not system-unit) (not refuses) (not user-unit-file)) (is-changes some))
 (not-modelled INST-69@ca1fd9a56a55 "what a user unit's text holds, not whether it is written")
 (clause INST-70@8cfdc6836918 repoints
   (user-unit-command this-checkout) (is-changes some))
@@ -283,23 +270,15 @@
 (clause INST-71@01f6418dab67 (and repoints inside) (unit-restart no))
 (clause INST-72@c2deb7534b9a (and installs-web system-unit user-unit-file) (user-unit removed) (is-changes some))
 (clause INST-72@c2deb7534b9a (and installs-web system-unit (not user-unit-file)) (user-unit none))
-(clause INST-73@c008b0c3db44 unit-stop (is-stops yes))
 (clause INST-74@40f85f6c4116 (and installs-web systemd-runs (or (not user-session) refuses) (not may-system) (not system-unit))
   (user-unit none) (said-not-registered yes))
 (clause INST-75@bb532c547a99 (and installs-web (not systemd-runs) (not repoints)) (user-unit none) (said-not-registered yes))
-(clause INST-77@26a388717997 (and ih-registers (not units-current)) (system-units registered) (ih-changes some))
-(clause INST-84@2aaa12c87f09 (and ih-registers home) (unit-path with-local-bin))
-(clause INST-86@e8d7d6789fb9 (and ih-registers (not home)) (unit-path system-dirs))
-(clause INST-87@3c8913ff5c99 (and ih (not home)) (said-no-home yes))
 (clause INST-78@318db2324593 (and ih checkout checkout-bad (not no-python3))
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (system-units as-was) (ih-changes none))
 (clause INST-78@318db2324593 (and ih root checkout checkout-bad no-python3)
   (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was) (system-units as-was))
-(clause INST-79@7176f615aa08 (and ih-registers user-unit-beside) (said-user-unit yes))
 (clause INST-80@93dd8a5c4ca1 (and ih-reaches-units (not systemd)) (system-units as-was) (named-by-hand yes))
-(clause INST-96@d36a65eaaf35 (and ih-registers polkit) (polkit-rule written))
-(clause INST-98@4cb78e11fa46 (and ih-registers (not polkit)) (polkit-rule warned))
-(not-modelled INST-143@5e689765b3d2 "a system unit left from an earlier copy's manifests: the model's drivers are those of the one copy install-host.sh runs from, whose system units it registers")
+(not-modelled INST-143@5e689765b3d2 "a system unit left from an earlier copy's manifests: the model's drivers are those of the one copy install-host.sh runs from, which registers no system unit")
 
 ; --- The host services' environment ----------------------------------------------------------------------
 

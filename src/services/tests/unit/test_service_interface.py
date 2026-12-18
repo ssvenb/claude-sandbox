@@ -515,6 +515,7 @@ def test_a_job_that_fails_is_answered_with_its_kind_and_first_line(monkeypatch, 
     with pytest.raises(Error, match=message) as e:
         jobs.run(job(code), {"PATH": os.environ["PATH"]}, None, 30)
     assert e.value.kind == kind
+    assert isinstance(e.value, jobs.Failed) == ("vault" in message)  # said by the job itself (CPX-06)
 
 
 def test_a_job_past_its_timeout_is_killed_with_what_it_started(monkeypatch, tmp_path):

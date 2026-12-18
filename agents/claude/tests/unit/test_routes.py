@@ -156,6 +156,7 @@ def test_connectors_are_listed_as_claude_code_lists_them(monkeypatch):
     assert [u for u, _ in seen] == ["https://api.anthropic.com/v1/mcp_servers?limit=1000",
                                     "https://api.anthropic.com/v1/mcp_servers?limit=1000&page=p%202"]
     assert seen[0][1]["authorization"] == "Bearer tok" and seen[0][1]["anthropic-beta"] == "mcp-servers-2025-12-04"
+    assert seen[0][1]["user-agent"] == "claude-cli/2.1.351 (external, cli)"  # AGT-90
 
 
 def test_the_command_line_prints_the_plan_or_says_what_is_wrong(host, capsys):

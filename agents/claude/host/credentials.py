@@ -36,6 +36,12 @@ import urllib.request
 TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 SCOPES = ["user:profile", "user:inference", "user:sessions:claude_code", "user:mcp_servers", "user:file_upload"]
+# What every request of the claude agent's host side goes out as (AGT-90): Claude Code's own, one fixed
+# version; Cloudflare refuses urllib's default (403, error 1010).
+USER_AGENT = "claude-cli/2.1.351 (external, cli)"
+# What a provider's job fails with where the login cannot be refreshed or read (AGT-91, CPX-06).
+SIGN_IN_AGAIN = ("The Claude login could not be refreshed: sign in to Claude again, on the dashboard or on "
+                 "this machine (`claude auth login`)")
 # Renewed this long before it lapses, so a request in flight never rides an expiring token.
 MARGIN = 300
 
@@ -82,7 +88,8 @@ def left(entry: dict, now: float) -> float | None:
 
 def post(url: str, data: bytes, content_type: str, timeout: float) -> dict:
     req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"Content-Type": content_type, "Accept": "application/json"})
+                                 headers={"Content-Type": content_type, "Accept": "application/json",
+                                          "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         body = json.load(resp)
     if not isinstance(body, dict) or not isinstance(body.get("access_token"), str):
@@ -271,7 +278,8 @@ class McpServer:
     def refresh(self, entry: dict) -> dict:
         state = entry.get("discoveryState") if isinstance(entry.get("discoveryState"), dict) else {}
         issuer = state.get("authorizationServerUrl") or self.url
-        with urllib.request.urlopen(metadata_url(issuer), timeout=self.core.TIMEOUT) as resp:
+        with urllib.request.urlopen(urllib.request.Request(metadata_url(issuer), headers={"User-Agent": USER_AGENT}),
+                                    timeout=self.core.TIMEOUT) as resp:
             endpoint = json.load(resp).get("token_endpoint")
         if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
             raise ValueError(f"{issuer} names no https token endpoint")
@@ -299,7 +307,29 @@ class McpServer:
         return {"seconds": 300 if seconds is None else seconds, "files": [self.credentials, self.config]}
 
 
-SOURCES = {"token": Token, "login": Login, "mcp": McpServer}
+class ProvidedLogin:
+    """The user's login as the credential proxy's provider has it: where it cannot be read or refreshed,
+    the job fails saying to sign in to Claude again (AGT-91)."""
+
+    def __init__(self, options: dict, core):
+        if not isinstance(options.get("credentials"), str) or not options["credentials"]:
+            raise ValueError("source login names your Claude credentials file (credentials)")
+        try:
+            self.login = Login(options, core)
+        except Exception:  # noqa: BLE001 - whatever it was, the user's remedy is the same
+            raise RuntimeError(SIGN_IN_AGAIN) from None
+
+    def headers(self) -> dict:
+        try:
+            return self.login.headers()
+        except Exception:  # noqa: BLE001
+            raise RuntimeError(SIGN_IN_AGAIN) from None
+
+    def reuse(self) -> dict:
+        return self.login.reuse()
+
+
+SOURCES = {"token": Token, "login": ProvidedLogin, "mcp": McpServer}
 
 
 def provider(options: dict, core):

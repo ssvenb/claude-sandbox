@@ -124,6 +124,10 @@ def first_line(text: bytes) -> str:
     return ""
 
 
+class Failed(Error):
+    """A job that failed saying why: its message, for the user (CPX-06)."""
+
+
 def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=None, said: list | None = None):
     """Job `argv` with `env` and `token`, held to `timeout` seconds: the JSON value it printed. What
     it wrote to its standard error (its first 64 KiB) is added to `said`, where given: a warning
@@ -201,7 +205,9 @@ def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=N
     if why is not None:
         raise why
     if proc.returncode != 0:
-        raise Error("failed", first_line(err) or f"the job exited with status {proc.returncode}")
+        if first_line(err):
+            raise Failed("failed", first_line(err))
+        raise Error("failed", f"the job exited with status {proc.returncode}")
     try:
         return json.loads(bytes(out).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):

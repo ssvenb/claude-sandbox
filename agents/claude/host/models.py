@@ -47,7 +47,8 @@ def token(env: dict, core=None) -> str:
 
 def fetch(url: str, bearer: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "anthropic-version": "2023-06-01",
-                                               "anthropic-beta": OAUTH_BETA, "Accept": "application/json"})
+                                               "anthropic-beta": OAUTH_BETA, "Accept": "application/json",
+                                               "User-Agent": routes.load_credentials().USER_AGENT})
     # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
     with routes.load_core()._open(req, timeout=routes.TIMEOUT) as resp:
         body = json.load(resp)

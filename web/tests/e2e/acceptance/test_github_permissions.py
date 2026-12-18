@@ -121,7 +121,6 @@ def test_TOK_50_a_warning_names_what_gh_and_the_dashboard_need_below_read_and_sa
 def test_TOK_51_TOK_62_the_allowed_and_denied_files_show_only_while_contents_is_write(settings):
     settings.role({**GH, "permissions": {"contents": "write"}, "allowedPaths": ["docs/**"], "deniedPaths": ["docs/x/**"]})
     settings.open_role()
-    asked_about_the_groups_repos(settings)
     paths = "[data-card='group-work'] .permissions tr.paths"
     assert settings.locator(paths).count() == 2
     texts = settings.locator(paths).all_inner_texts()

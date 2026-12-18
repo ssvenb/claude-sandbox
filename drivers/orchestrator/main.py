@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The orchestrator driver: the delegation service, one daemon per user on the service interface
-(ORC-58, ORC-215), which serves the delegation contract to every orchestrator run on this machine. Its
+(ORC-58, ORC-216), which serves the delegation contract to every orchestrator run on this machine. Its
 systemd user unit claude-sandbox-orchestrator.service (install.sh registers it, ORC-76) starts it,
 never a run (ORC-60). The driver opens every run on it (open_run, with the environment the run's
 sessions run with: its starter's); a run's host stage asks it, as the plugin of the run, for a socket
@@ -498,7 +498,7 @@ def hung_up(conn):
         return True
 
 
-# The tools of ORC-55, each an op of the service's on a run's socket (ORC-215), and the Orchestrator's
+# The tools of ORC-55, each an op of the service's on a run's socket (ORC-216), and the Orchestrator's
 # method each is.
 TOOLS = {"group": "group", "start_session": "start", "list_sessions": "list", "read_session": "read",
          "send_message": "send", "answer_question": "answer", "interrupt_session": "interrupt", "stop_session": "stop",
@@ -509,7 +509,7 @@ GROUP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 
 
 class Delegation(Service):
-    """The delegation service (ORC-58, ORC-215): the runs the driver opens on it (open_run, with the
+    """The delegation service (ORC-58, ORC-216): the runs the driver opens on it (open_run, with the
     environment their sessions run with: `starter`, ORC-67), each one's socket made where its plugin
     (or the driver) asks (delegation_serve), on which its container asks the tools of ORC-55, as
     container@<run> (SVC-26). `held`: the session daemon's client."""
@@ -606,7 +606,7 @@ class Delegation(Service):
         method = TOOLS[tool]
 
         def answer(call, **args):
-            """A tool asked on the run's socket (ORC-215): its arguments checked for their shape
+            """A tool asked on the run's socket (ORC-216): its arguments checked for their shape
             (ORC-159: bad_request), then asked of the run's Orchestrator."""
             try:
                 checked = delegation.check(tool, args)

@@ -1,7 +1,7 @@
 """Layer 3, the delegation service, container side: how a run's agent reaches what serves it the
 delegation contract on the host (the host side's contract.py says what may be asked, and how): the
 socket its host stage mounted at /run/delegation, which speaks the service interface's wire (hello
-first, then a request a tool, ORC-215). A tool of a plugin's (an MCP server) asks here, and knows
+first, then a request a tool, ORC-216). A tool of a plugin's (an MCP server) asks here, and knows
 nothing of who answers.
 
     available()              whether this run has the socket

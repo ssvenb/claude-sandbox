@@ -358,7 +358,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
         proxy_service = RunCredentialProxy(stage, run, views.JOB)
         proxy_service.open()
-        # And on the delegation service where it answers (ORC-61, ORC-215): its plugins may ask it for the run's socket.
+        # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
         delegating = RunDelegation(stage.env, run)
         delegating.open()
         # The mirrors of runs that are over, before any hook (MIR-11); then the run's hooks, in its job.

@@ -2,7 +2,7 @@
 delegation contract (contract.py beside this file) with. What serves it is one daemon of this user's
 (the delegation service, the orchestrator driver's systemd user unit: ORC-58, ORC-76), never started
 by a run. The driver opened the run on it (open_run, where it answers); this asks it, as the plugin
-of the run (plugin:<name>@<run>, ORC-215), for a socket of the run's own (`delegation_serve`), and
+of the run (plugin:<name>@<run>, ORC-216), for a socket of the run's own (`delegation_serve`), and
 mounts the directory holding it read-only into the container at /run/delegation. The socket is the
 run's capability: only its container has it, and the service checks everything it is asked.
 

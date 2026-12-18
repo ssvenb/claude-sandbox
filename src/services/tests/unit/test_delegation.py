@@ -20,7 +20,7 @@ def line(op, **args):
 # --- the contract ------------------------------------------------------------------------------
 
 def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_arguments():
-    """ORC-55, ORC-215: the tools by their names, those left out that may be: None."""
+    """ORC-55, ORC-216: the tools by their names, those left out that may be: None."""
     assert contract.check("group", {}) == {}
     assert contract.check("start_session", {"project": "app", "role": "coder", "task": "Fix #12"}) == {
         "project": "app", "role": "coder", "task": "Fix #12", "branch": None, "base": None, "target": None, "effort": None}
@@ -104,7 +104,7 @@ def test_a_delete_names_a_session_and_a_wait_the_sessions_and_its_timeout_or_nei
     ("wait_sessions", {"ids": ["a/b"]}, "ids: an id"),
 ])
 def test_a_request_of_another_shape_is_a_bad_request_saying_why(op, args, message):
-    """ORC-159, ORC-215: the kind bad_request."""
+    """ORC-159, ORC-216: the kind bad_request."""
     with pytest.raises(contract.Refused, match=message) as e:
         contract.check(op, args)
     assert e.value.kind == "bad_request"
@@ -112,7 +112,7 @@ def test_a_request_of_another_shape_is_a_bad_request_saying_why(op, args, messag
 
 @pytest.mark.parametrize("op", ["shell", "start", "wait"])
 def test_a_request_naming_no_tool_is_an_unknown_op(op):
-    """ORC-215, SVC-20: an old op's name too."""
+    """ORC-216, SVC-20: an old op's name too."""
     with pytest.raises(contract.Refused, match=f"no tool '{op}'") as e:
         contract.check(op, {})
     assert e.value.kind == "unknown_op"
@@ -155,7 +155,7 @@ def served(short_tmp, monkeypatch):
 
 
 def test_the_client_asks_a_request_a_connection_hello_first_and_hands_back_its_value(served):
-    """ORC-215, SVC-15: the service interface's wire, the tool its op."""
+    """ORC-216, SVC-15: the service interface's wire, the tool its op."""
     assert served.client.available()
     assert served.client.ask("read_session", id="s1", after=None) == "read_session"
     assert served.hellos == [{"v": 1, "op": "hello", "args": {}}]
@@ -305,7 +305,7 @@ def serving(env, **kwargs):
 
 
 def test_delegation_serve_asks_for_the_runs_socket_as_the_plugin_mounts_it_and_closes_it_with_the_run(service, tmp_path):
-    """ORC-61, ORC-62, ORC-215: as plugin:<name>@<run>, with its limits; the directory answered mounted
+    """ORC-61, ORC-62, ORC-216: as plugin:<name>@<run>, with its limits; the directory answered mounted
     read-only at /run/delegation; closed (close: true) by an exit hook."""
     spec = serving({"HOME": str(tmp_path)}, max_sessions=2, roles="coder,reviewer")
     assert spec.entries == [f"mount:ro:/run/delegation:{tmp_path}/run-abc123"]

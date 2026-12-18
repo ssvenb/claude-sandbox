@@ -93,7 +93,7 @@ def integration_branch(env: dict, group: str, run_id: str, run_date: str, agent:
 
 
 class RunDelegation:
-    """The run on the delegation service (ORC-61, ORC-215), where the service answers: an optional
+    """The run on the delegation service (ORC-61, ORC-216), where the service answers: an optional
     service, whose unit is the orchestrator driver's (ORC-76). The driver opens every run on it, so
     that a run's plugin may ask it for the run's socket (delegation_serve)."""
 

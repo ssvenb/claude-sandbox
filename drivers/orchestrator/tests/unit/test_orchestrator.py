@@ -140,7 +140,7 @@ TOOL = {method: tool for tool, method in main.TOOLS.items()}  # an Orchestrator'
 
 
 def ask(orch, op, **args):
-    """A request as the run's socket brings it (its tool, ORC-215): checked for its shape, then served."""
+    """A request as the run's socket brings it (its tool, ORC-216): checked for its shape, then served."""
     return orch.handle(op, delegation.check(TOOL[op], args))
 
 
@@ -821,7 +821,7 @@ def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
     assert not hasattr(main, "subprocess")
 
 
-# --- the service: every orchestrator run's socket, on the service interface (ORC-58, ORC-215) -----------
+# --- the service: every orchestrator run's socket, on the service interface (ORC-58, ORC-216) -----------
 
 @pytest.fixture
 def home():
@@ -892,7 +892,7 @@ STARTER = {"HOME": "/s"}  # a run's starter's environment, as the driver hands i
 
 
 def test_hello_offers_delegation_serve_to_the_driver_and_a_plugin_and_the_tools_to_the_container_alone(daemon):
-    """ORC-215, SVC-15, SVC-27."""
+    """ORC-216, SVC-15, SVC-27."""
     ops = daemon.driver().client.hello()["ops"]
     assert ops["delegation_serve"]["callers"] == ["driver", "plugin"]
     assert ops["open_run"]["callers"] == ["driver"] and "starter" in ops["open_run"]["args"]
@@ -944,7 +944,7 @@ def test_a_run_opened_without_its_starters_environment_is_served_no_socket(daemo
 
 
 def test_a_plugin_of_the_run_serves_its_own_run_alone(daemon):
-    """ORC-215, SVC-31: plugin:orchestrator@<run> asks for its own run's socket; another run's is refused,
+    """ORC-216, SVC-31: plugin:orchestrator@<run> asks for its own run's socket; another run's is refused,
     as is a run not open."""
     from services.delegation.host.client import Error
     daemon.driver().open_run("abc123", os.getpid(), run_env(), starter=STARTER)
@@ -1006,7 +1006,7 @@ def test_close_takes_the_socket_and_its_directory_and_close_run_too(daemon):
 
 
 def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
-    """ORC-215, ORC-159, SVC-20, SVC-26, ORC-65: no tool: unknown_op (an old op's name too); another
+    """ORC-216, ORC-159, SVC-20, SVC-26, ORC-65: no tool: unknown_op (an old op's name too); another
     shape: bad_request; delegation_serve (whatever token): refused; a project not the group's: refused."""
     driver = daemon.driver()
     driver.open_run("abc123", os.getpid(), run_env(SANDBOX_SETTINGS_DIR="/nowhere"), starter=STARTER)

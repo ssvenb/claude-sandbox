@@ -39,7 +39,7 @@ def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_
     run = served.plugin("orchestrator", group="test").ok()
     assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
     [opened] = served.opened
-    assert opened["caller"].startswith("plugin:orchestrator@")  # ORC-215: as the plugin of the run
+    assert opened["caller"].startswith("plugin:orchestrator@")  # ORC-216: as the plugin of the run
     assert (opened["max_sessions"], opened["roles"]) == (2, ["coder", "reviewer"])
     assert "up to 2 sessions at once in the project group test, as coder,reviewer" in run.out
 
@@ -172,7 +172,7 @@ def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, 
 
 
 def test_create_branch_and_merge_pull_request_are_requests_of_the_contract(mcp, monkeypatch):
-    """ORC-55, ORC-215: each tool the delegation service's op of its name."""
+    """ORC-55, ORC-216: each tool the delegation service's op of its name."""
     asked = []
     monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or {})
     ask(mcp, "tools/call", name="create_branch", arguments={"project": "app", "base": "main"})

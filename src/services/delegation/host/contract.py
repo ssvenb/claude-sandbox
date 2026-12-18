@@ -3,7 +3,7 @@ what serves it on this machine (the delegation service, drivers/orchestrator/mai
 user, ORC-58), so neither knows the other. An orchestrator is a run whose agent starts sessions on
 the projects of its project group and talks to them.
 
-The service is on the service interface (ORC-215). The driver opens the run on it (open_run, with
+The service is on the service interface (ORC-216). The driver opens the run on it (open_run, with
 the environment the run's sessions run with: its starter's, ORC-67); the run's host stage asks it,
 as the plugin of the run, for a socket of the run's own (`delegation_serve`: serve.py beside this
 file), and mounts the directory it answers with read-only at /run/delegation in the container; it

@@ -1,5 +1,5 @@
 """Layer 3, the delegation service's typed wrappers on the service interface's client half (SVC-48):
-a function per op of its daemon (drivers/orchestrator/main.py, ORC-215), each taking the op's args
+a function per op of its daemon (drivers/orchestrator/main.py, ORC-216), each taking the op's args
 and returning its result, or raising the service's Error (.kind, .message). The standard library alone.
 
     service = Delegation(token)          token: a run's plugin's (plugin:<name>@<run>); None: the driver
@@ -76,7 +76,7 @@ class Delegation:
     def forget_run(self, run: str) -> None:
         self.client.call("forget_run", run=run)
 
-    # --- the driver's and a run's plugin's (ORC-61, ORC-62, ORC-215) -----------------------------
+    # --- the driver's and a run's plugin's (ORC-61, ORC-62, ORC-216) -----------------------------
 
     def delegation_serve(self, run: str | None = None, max_sessions: int | None = None, roles: list | None = None,
                          close: bool | None = None) -> dict:

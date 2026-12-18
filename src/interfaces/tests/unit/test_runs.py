@@ -327,7 +327,7 @@ def test_a_run_is_opened_and_closed_on_the_credential_proxy_under_its_id_with_th
 
 
 def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, orchestrate, monkeypatch):
-    """ORC-61, ORC-215: the run opened on the delegation service (where it answers) under the id the other
+    """ORC-61, ORC-216: the run opened on the delegation service (where it answers) under the id the other
     services have it by, before its hooks run, and closed once it is over."""
     seen = []
 

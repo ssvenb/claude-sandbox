@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The orchestrator's tools (agent-init.sh gives the agent them): each a request of the delegation
-contract, an op of the delegation service of its name (ORC-215), asked through the delegation
+contract, an op of the delegation service of its name (ORC-216), asked through the delegation
 service's container side, on the run's socket. What answers
 it on the host, and what it checks there, this knows nothing of."""
 import json
@@ -17,7 +17,7 @@ MARGIN = 15   # seconds a wait's answer may take beyond its timeout, and over to
 
 ID = {"type": "string", "description": "The session's id (or its run's), as list_sessions gives it."}
 
-# name (the delegation service's op, ORC-215): (what it does, its parameters, which of them it needs)
+# name (the delegation service's op, ORC-216): (what it does, its parameters, which of them it needs)
 TOOLS = {
     "group": ("The project group: its projects, the roles you may start sessions as, how many sessions "
               "may run at once and how many of yours run now.", {}, []),
@@ -89,7 +89,7 @@ def most(agent_limit=None):
     return max(0, min(WAIT, agent_limit - MARGIN))
 
 
-def call(op, props, longest=WAIT):  # op: the tool's name, the service's op (ORC-215)
+def call(op, props, longest=WAIT):  # op: the tool's name, the service's op (ORC-216)
     """A tool's handler: the request, with the arguments it declares alone; a refusal is an error result.
     A wait's timeout is at most `longest`, and that when it names none and `longest` is less than the
     contract's default."""

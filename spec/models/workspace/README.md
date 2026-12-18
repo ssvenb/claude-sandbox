@@ -33,7 +33,7 @@ stateDiagram-v2
     Built --> Provision
     Provision --> Empty : no repo, put on RUN_BRANCH unless it has commits (GW-03, GW-04)
     Provision --> Clone : repo (GW-02)
-    Clone --> Named : origin has RUN_BRANCH, new or resumed (GW-05, GW-11); resumed, briefed (GW-07)
+    Clone --> Named : origin has RUN_BRANCH, new or resumed (GW-05, GW-11) — resumed, briefed (GW-07)
     Clone --> Cut : origin has no RUN_BRANCH: new, resumed with nothing pushed, or --branch not on origin (GW-20)
     Cut --> Stopped : the branch to cut from is not on origin (GW-22)
     Cut --> Setup : from the base given (run.sh --base, GW-40), else baseBranch (GW-21), else the target branch or the default branch (GW-09)

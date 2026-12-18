@@ -29,7 +29,7 @@ stateDiagram-v2
     state "Deleted: socket closed, sessions deleted" as Deleted
 
     [*] --> Asked
-    Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03); ORCHESTRATES=1 where the role orchestrates (ORC-219)
+    Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-219)
     Off --> Plain : --group, role not orchestrating (ORC-51)
     Off --> Bare : --group or the start box, role orchestrating (ORC-221, ORC-50)
     Asked --> Idle : plugin on (ORC-03), role not orchestrating (ORC-220)

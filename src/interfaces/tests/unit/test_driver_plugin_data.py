@@ -101,25 +101,13 @@ def test_a_run_deleted_for_good_is_forgotten_on_each_service_by_each_of_its_ids(
     """SVC-36: forget_run on the credentials service and the plugin data service, each id kept; what
     failed said as "<service>: why", the others told all the same."""
     env = {"HOME": str(tmp_path)}
-    assert plugin_data.forget(env, "0a1b2c") == []  # a run that never opened on the services
-    assert services.asked == [["AgentService", "forget_run", "0a1b2c"]]  # its copy an agent kept before (AGS-05)
-    services.asked.clear()
+    assert plugin_data.forget(env, "0a1b2c") == [] and services.asked == []  # a run that never opened on the services
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-22222222")
     services.fails["Credentials"] = "no credentials service"
     assert plugin_data.forget(env, "0a1b2c") == ["credentials service: no credentials service"] * 2
     assert services.asked == [["Credentials", "forget_run", "0a1b2c-11111111"], ["PluginData", "forget_run", "0a1b2c-11111111"],
                               ["Credentials", "forget_run", "0a1b2c-22222222"], ["PluginData", "forget_run", "0a1b2c-22222222"]]
-
-
-def test_a_run_opened_on_no_service_is_forgotten_on_the_agent_service_by_its_run_id_whether_it_answers_or_not(services, tmp_path):
-    """AGS-05, SVC-50: a run of before the services (no id of it kept): the agent service told its RUN_ID,
-    to drop the copy an agent kept of it before; a service that is not there is no failure of the deletion."""
-    env = {"HOME": str(tmp_path)}
-    services.fails["AgentService"] = "no agent service"
-    assert plugin_data.forget(env, "0a1b2c") == []
-    assert services.asked == [["AgentService", "forget_run", "0a1b2c"]]
-    assert Service.made[-1].client.wait == 1.0  # not waited for as a run's start waits (SVC-08)
 
 
 def test_agents_forget_run_forgets_the_run_on_the_services_before_its_record_goes(services, tmp_path, monkeypatch):

@@ -73,8 +73,7 @@ class AgentRun(plugin_api.Run):
     # --- the run's home copy, the agent service's (AGS-02..AGS-04) -----------------------------------
 
     def agent_home(self) -> str:
-        """The run's home copy (made where there is none; one where the agent kept it before moved
-        there first, AGS-07): its path, for the agent to mount (pass_mount)."""
+        """The run's home copy (made where there is none): its path, for the agent to mount (pass_mount)."""
         return agent_service.service(self).agent_home()
 
     def agent_home_copy(self, source, target: str, exclude=()) -> None:

@@ -191,22 +191,6 @@ def test_a_word_of_a_units_command_is_taken_literally_by_systemd(word, quoted):
     assert installer.systemd_quote(word) == quoted
 
 
-def test_install_host_finds_the_system_units_it_registered_before_of_units_its_manifests_declare(tmp_path):
-    """INST-143: o.service, registered by install-host.sh and declared; x.service install-host.sh's but
-    declared by no manifest; q.service a file not install-host.sh's; r.service a link: only o.service."""
-    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh"},
-                                                    {"name": "q.service", "command": "q.sh"},
-                                                    {"name": "r.service", "command": "r.sh"}]})
-    units = tmp_path / "units"
-    units.mkdir()
-    for name in ("o.service", "x.service"):
-        (units / name).write_text("# install-host.sh's: something, as svc.\n[Unit]\n")
-    (units / "q.service").write_text("[Unit]\n")
-    (units / "r.service").symlink_to(units / "o.service")
-    assert installer.stale_system_units(found, units) == ["o.service"]
-    assert installer.stale_system_units(found, tmp_path / "none") == []
-
-
 # --- the unit this process runs in (INST-71, WEB-236) -----------------------------------------------
 
 @pytest.mark.parametrize("cgroup, own", [

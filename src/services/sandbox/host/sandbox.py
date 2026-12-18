@@ -138,7 +138,7 @@ class Host:
 
     def remove_old(self, current) -> None:
         """Removes this user's old images (INST-136): those the sandbox's run built that no tag of
-        its own names (untagged, or tagged under an earlier scheme), or whose project or project
+        its own names (untagged), or whose project or project
         group is gone (`current`), but none a container uses (Docker refuses that). Under the build
         lock; a failure is said, and stops nothing."""
         mine = str(os.getuid())

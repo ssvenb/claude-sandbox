@@ -147,13 +147,12 @@ def built(tags, agent="claude", kind="project", name="app", **labels):
 
 
 def test_old_images_are_removed_and_no_other(host):
-    """INST-136, INST-138: untagged, tagged under an earlier scheme, or of a project or group no
+    """INST-136, INST-138: untagged, or of a project or group no
     longer there; not the current tag's image of a project that is, nor another user's."""
     gone = []
     host.docker.built = [
         current := built([TAG]),
         untagged := built([]),
-        earlier := built(["claude-agent:claude-app"], agent=None),
         group := built([sandbox.image_tag("claude", "group", "team")], kind="group", name="team"),
         deleted := built([sandbox.image_tag("copilot", "project", "old")], agent="copilot", name="old"),
         built([], **{sandbox.OWNER: str(os.getuid() + 1)}),  # another user's
@@ -161,7 +160,7 @@ def test_old_images_are_removed_and_no_other(host):
     ]
     run(host, current=lambda k, n, f: gone.append((k, n, f)) or (k, n) in {("project", "app"), ("group", "team")})
     removed = [c[1] for c in host.docker.calls if c[0] == "remove"]
-    assert removed == [[i["id"] for i in (untagged, earlier, deleted, mine)]] * 2  # at the start, and once it ended
+    assert removed == [[i["id"] for i in (untagged, deleted, mine)]] * 2  # at the start, and once it ended
     assert current["id"] not in removed[0] and group["id"] not in removed[0]
     assert ("project", "old", "") in gone
 

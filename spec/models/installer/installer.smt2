@@ -253,7 +253,6 @@
 (clause INST-74@f2e985d717aa (and installs-web systemd-runs (or (not user-session) refuses))
   (user-unit none) (said-not-registered yes))
 (clause INST-75@bb532c547a99 (and installs-web (not systemd-runs) (not repoints)) (user-unit none) (said-not-registered yes))
-(not-modelled INST-143@663cb1f309a7 "a system unit an earlier install registered: the model holds no system unit, which install-host.sh no longer registers")
 
 ; --- The host services' environment ----------------------------------------------------------------------
 

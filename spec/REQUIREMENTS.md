@@ -107,7 +107,6 @@ install hook of its own does what cannot be declared.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
 - **INST-74** If systemd runs and install.sh cannot register a unit of a driver it installs as a user unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit of a driver it installs that INST-70 does not repoint, only say that it is not registered, with the command to start it by hand, and leave any user unit file of it as it is.
-- **INST-143** When `sudo ./install-host.sh --user NAME` runs and finds a system unit it registered before for a unit the driver manifests of its own copy declare (the delegation service's, ORC-76), install-host.sh shall stop it, disable it and remove it, saying so, so that its user unit (SVC-03) takes over.
 
 ### The host services' environment
 
@@ -863,7 +862,7 @@ The work is done in five parts, each a pull request with acceptance tests of its
 | 1 | The service interface (wire, server and client halves, callers, runs, jobs), the services' systemd units, the credentials service (put and remove on demand, timed credentials and token providers as jobs); netbird, github, token-auth and gcp-vm's agent key moved onto it (issue #422) | SVC-01..SVC-49 (SVC-11..SVC-13, SVC-22, SVC-29..SVC-33 and SVC-43 in [SECURITY.md](SECURITY.md)), CRED-01..CRED-13, CRED-15, PLG-21, PLG-52, TOK-58, TOK-73, VM-73, INST-08, INST-91, INST-94, INST-99 |
 | 2 | The plugin data service; dev-server's and gcp-vm's web UI items moved onto it | DATA-01..DATA-09, DATA-11, DATA-12, PLG-53 |
 | 3 | The sandbox service as one daemon (the sessions and every run's host stage, the hooks as the run's job, a plugin's sockets), the agent service as a daemon; the agents' home copies and gcp-vm's run directory moved | SBX-01..SBX-08, AGS-01..AGS-07, AGS-10, DATA-10, PLG-41, PLG-42, PLG-54, SEC-29, SEC-73, SEC-74 (removed), SEC-82, VM-58, VM-84, VM-106, INST-142, AGT-38, AGT-62 |
-| 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; one long-lived job worker per poll source instead of a process per call, and the run's container with an init process as its PID 1 (issue #454); the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-30, SEC-81, SVC-41, SVC-43, POLL-01, POLL-02 (removed), POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-216, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29, AGT-89 |
+| 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; one long-lived job worker per poll source instead of a process per call, and the run's container with an init process as its PID 1 (issue #454); the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-30, SEC-81, SVC-41, SVC-43, POLL-01, POLL-02 (removed), POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-216, INST-88, INST-90, INST-140, INST-143 (removed), UPX-24, UPX-25, UPX-41, AGT-12, AGT-29, AGT-89 |
 | 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51, SBX-09, DM-01, DM-04, DEV-103, SEC-18 |
 
 Part 1 builds the service interface and holds every service the parts move onto it to it: the
@@ -1606,7 +1605,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 
 - **ORC-58** The delegation service shall run as one long-running service per user, the systemd user unit `claude-sandbox-orchestrator.service` (ORC-76).
 - **ORC-161** If another delegation service answers in the delegation service's directory (ORC-59) already, then the delegation service shall stop with an error message and exit status 1, leaving that one running.
-- **ORC-76** The orchestrator driver shall declare the delegation service as its user unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` (SVC-01, INST-143).
+- **ORC-76** The orchestrator driver shall declare the delegation service as its user unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` (SVC-01).
 - **ORC-59** The delegation service shall keep its socket and its runs' sockets in `$HOME/.local/state/claude-sandbox/delegation` (SVC-10), whatever environment it and the runs are started in.
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts and none of ORC-157, ORC-160 and ORC-87 has stopped it, the orchestrator plugin shall ask the delegation service to open a socket of the run's own, and, where the service answers, mount the directory it answers with into the container.

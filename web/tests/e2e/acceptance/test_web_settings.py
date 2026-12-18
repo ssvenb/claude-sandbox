@@ -299,10 +299,12 @@ def test_WEB_134_an_agent_without_a_chat_bridge_is_not_offered(board):
 # --- WEB-270, WEB-271: what the page says ------------------------------------------------------------
 
 def update(page, answer=None):
-    """Clicks General › Server › Update and restart (its confirmation accepted); `answer` (status,
-    body) stands in for the server's where given. The messages the page then shows."""
+    """Clicks General › Server › Update and restart (its question, in the page, answered Update by the
+    `settings` fixture); `answer` (status, body) stands in for the server's where given. The messages
+    the page then shows (the browser's own popups, after the update: CLAUDE.md's one exception)."""
     said = []
-    page.on("dialog", lambda d: said.append(d.message))
+    page.on("dialog", lambda d: (said.append(d.message), d.accept()))
+    asked = len(page.asked)
     if answer:
         page.route("**/api/server/sync", lambda route: route.fulfill(status=answer[0], content_type="application/json",
                                                                       body=json.dumps(answer[1])))
@@ -311,10 +313,11 @@ def update(page, answer=None):
     page.click("[data-nav='server']")
     page.click("[data-card='server'] button[aria-label='Update and restart']")
     for _ in range(100):
-        if len(said) > 1:
+        if said:
             break
         page.wait_for_timeout(100)
-    return said[1:]  # after the confirmation
+    assert [q for q in page.asked[asked:] if "Update" in q], f"Update and restart asked nothing first: {page.asked}"
+    return said
 
 
 def test_WEB_270_a_failed_pull_shows_the_failing_command_and_its_output(settings, tmp_path):

@@ -66,6 +66,45 @@ def _tls(directory):
     return files
 
 
+# The web UI asks in the page itself, not in the browser's confirm(): each question an
+# [role=alertdialog] card of its own in .notices (its text in its <p>), answered with its .yes or
+# .no button. This script, in every document of a page, answers each one as it appears.
+_ANSWER = """() => {
+  if (window.__answering) return;
+  window.__answering = true;
+  const done = new WeakSet();
+  const look = () => document.querySelectorAll('[role=alertdialog]').forEach(async q => {
+    if (done.has(q)) return;
+    done.add(q);
+    const yes = await window.__answerQuestion((q.querySelector('p') || q).textContent);
+    q.querySelector(yes ? 'button.yes' : 'button.no').click();
+  });
+  new MutationObserver(look).observe(document, {childList: true, subtree: true});
+  look();
+}"""
+
+
+def answer_in_page(page, answers=None):
+    """Has `page` answer the web UI's in-page questions: `answers` (booleans) in turn, yes once none
+    are left. Returns the list of the questions asked (their text), in turn."""
+    answers = [] if answers is None else answers
+    asked = []
+
+    def answer(text):
+        asked.append(text)
+        return not answers or answers.pop(0)
+    page.expose_function("__answerQuestion", answer)
+    page.add_init_script(f"({_ANSWER})()")
+    page.evaluate(_ANSWER)  # the document already loaded, if any
+    return asked
+
+
+@pytest.fixture
+def answering():
+    """answer_in_page, for the tests: `answering(page, answers)` returns the questions asked."""
+    return answer_in_page
+
+
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as p:
@@ -156,7 +195,7 @@ def settings(tmp_path, browser, ui_dist, github):
     base = proc.stdout.readline().split()[1]
     context = browser.new_context()
     page = context.new_page()
-    page.on("dialog", lambda d: d.accept())
+    page.asked = answer_in_page(page)  # its in-page questions answered yes
     page.goto(base)
     page.wait_for_selector("button[aria-label='Roles']")
 

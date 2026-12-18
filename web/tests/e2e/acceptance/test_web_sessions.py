@@ -184,8 +184,8 @@ def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch
     said(board, branches=[{"branch": OWN, "run_id": RUN}])
     s = board.resume()
     tab = chat(board, s)
-    tab.on("dialog", lambda d: d.accept())
     tab.click("button[aria-label='Stop session']")
+    tab.click("[role=alertdialog] button.yes")  # its question, in the page: Stop
     tab.wait_for_selector("text=Session ended")
     board.wait_for_selector("ul.ended button[aria-label='Resume session']")
     board.wait_for_timeout(1500)  # the branch known to the page (the view, every second)
@@ -509,11 +509,11 @@ def test_WEB_99_no_page_scrolls_sideways_at_360_px(board):
 
 # --- Session lifecycle: a spinner while Stop or Delete runs (WEB-278) ------------------------------
 
-def page_of(board, url, answers):
-    """A page of `url` in the board's browser whose confirmations are answered `answers` in turn (yes once
-    none are left); its alerts are accepted."""
+def page_of(board, url, answers, answering):
+    """A page of `url` in the board's browser whose questions (in the page, `answering`) are answered
+    `answers` in turn (yes once none are left)."""
     page = board.context.new_page()
-    page.on("dialog", lambda d: d.accept() if d.type != "confirm" or not answers or answers.pop(0) else d.dismiss())
+    answering(page, answers)
     page.goto(url)
     return page
 
@@ -577,44 +577,44 @@ def check_spinner(page, button, hits, declinable=True):
     assert not spins(button), "the spinner stays after the request failed"
 
 
-def test_WEB_278_stop_on_a_sessions_window_spins_and_ignores_clicks_until_done(board):
+def test_WEB_278_stop_on_a_sessions_window_spins_and_ignores_clicks_until_done(board, answering):
     """WEB-278: Stop on the session's window on the dashboard."""
     s = board.resume()
-    page = page_of(board, board.base, [False])
+    page = page_of(board, board.base, [False], answering)
     hits = held(page, s, "stop")
     check_spinner(page, page.locator(".window button[aria-label='Stop session']"), hits)
 
 
-def test_WEB_278_delete_on_a_sessions_window_spins_and_ignores_clicks_until_done(board):
+def test_WEB_278_delete_on_a_sessions_window_spins_and_ignores_clicks_until_done(board, answering):
     """WEB-278: Delete on the session's window on the dashboard."""
     s = board.resume()
-    page = page_of(board, board.base, [False])
+    page = page_of(board, board.base, [False], answering)
     hits = held(page, s, "delete")
     check_spinner(page, page.locator(".window button[aria-label='Delete session']"), hits)
 
 
-def test_WEB_278_delete_in_the_ended_sessions_list_spins_and_ignores_clicks_until_done(board):
+def test_WEB_278_delete_in_the_ended_sessions_list_spins_and_ignores_clicks_until_done(board, answering):
     """WEB-278: Delete on an ended session in the ended sessions list (it asks no question first)."""
     s = board.resume()
     urllib.request.urlopen(urllib.request.Request(f"{board.base}/api/sessions/{s['id']}/stop", b"", method="POST"))
-    page = page_of(board, board.base, [])
+    page = page_of(board, board.base, [], answering)
     hits = held(page, s, "delete")
     check_spinner(page, page.locator("ul.ended button[aria-label='Delete session']").first, hits, declinable=False)
 
 
-def test_WEB_278_stop_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board):
+def test_WEB_278_stop_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board, answering):
     """WEB-278: Stop in the header of the session's tab."""
     s = board.resume()
-    page = page_of(board, f"{board.base}/chat#{s['id']}", [False])
+    page = page_of(board, f"{board.base}/chat#{s['id']}", [False], answering)
     page.set_viewport_size({"width": 1400, "height": 800})
     hits = held(page, s, "stop")
     check_spinner(page, page.locator("button[aria-label='Stop session']"), hits)
 
 
-def test_WEB_278_delete_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board):
+def test_WEB_278_delete_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board, answering):
     """WEB-278: Delete in the header of the session's tab."""
     s = board.resume()
-    page = page_of(board, f"{board.base}/chat#{s['id']}", [False])
+    page = page_of(board, f"{board.base}/chat#{s['id']}", [False], answering)
     page.set_viewport_size({"width": 1400, "height": 800})
     hits = held(page, s, "delete")
     check_spinner(page, page.locator("button[aria-label='Delete session']"), hits)

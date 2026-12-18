@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SideChats } from '@ui/components/chat/SideChats';
 import { Transcript } from '@ui/lib/transcript';
 import { inChat } from './chat';
+import { answering } from './notices';
 
 const side = (title: string, status: Transcript['status'] = 'idle') => {
   const t = new Transcript();
@@ -68,11 +69,11 @@ describe('SideChats', () => {
   });
 
   it('puts a question that could not be sent back in the field, and says why', async () => {
-    vi.stubGlobal('alert', vi.fn());
+    const { said } = answering();
     const { field } = chats(new Map(), { onAsk: vi.fn(async () => { throw new Error('agent busy'); }) });
     await ask(field, 'Why?');
     expect(field.value).toBe('Why?');
-    expect(alert).toHaveBeenCalledWith('agent busy');
+    expect(said).toContain('agent busy');
   });
 
   it('takes no question before the agent is ready, or once the session ended', () => {

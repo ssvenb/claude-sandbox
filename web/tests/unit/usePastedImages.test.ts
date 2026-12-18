@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ClipboardEvent } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PICTURE, usePastedImages } from '@ui/hooks/usePastedImages';
+import { answering } from './notices';
 
 const file = (name: string, type: string, size = 3) => {
   const f = new File(['abc'], name, { type });
@@ -11,7 +12,8 @@ const file = (name: string, type: string, size = 3) => {
 const tray = () => renderHook(() => usePastedImages()).result;
 
 describe('usePastedImages', () => {
-  beforeEach(() => { vi.stubGlobal('alert', vi.fn()); });
+  let said: string[];
+  beforeEach(() => { ({ said } = answering()); });
 
   it('knows the pictures it takes as pictures', () => {
     expect(['image/png', 'image/jpeg', 'image/gif', 'image/webp'].every(t => PICTURE.test(t))).toBe(true);
@@ -31,8 +33,8 @@ describe('usePastedImages', () => {
   it('turns down a picture over 5 MB and a file over 10 MB', async () => {
     const t = tray();
     await act(() => t.current.add([file('big.png', 'image/png', 6 << 20), file('big.bin', 'application/octet-stream', 11 << 20), file('ok.bin', '', 6 << 20)]));
-    expect(alert).toHaveBeenCalledWith('An image can be at most 5 MB.');
-    expect(alert).toHaveBeenCalledWith('A file can be at most 10 MB.');
+    expect(said).toContain('An image can be at most 5 MB.');
+    expect(said).toContain('A file can be at most 10 MB.');
     expect(t.current.held.map(p => p.name)).toEqual(['ok.bin']);
   });
 
@@ -40,7 +42,7 @@ describe('usePastedImages', () => {
     const t = tray();
     await act(() => t.current.add(Array.from({ length: 10 }, (_, k) => file(`${k}.png`, 'image/png'))));
     expect(t.current.count()).toBe(8);
-    expect(alert).toHaveBeenCalledWith('At most 8 attachments to a message.');
+    expect(said).toContain('At most 8 attachments to a message.');
   });
 
   it('hands them over and empties, takes them back, and drops one', async () => {

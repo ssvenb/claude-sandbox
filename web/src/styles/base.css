@@ -161,3 +161,34 @@ a.chip.live .lamp.up { border-color: var(--ok); background: var(--ok); animation
    (styles/dashboard.css, chat.css; index.html says which page it is, as
    `data-page` on <html>, and each of those sheets holds for its page only). */
 #root { display: contents; }
+
+/* What the UI asks and says (Notices): cards in a stack at the top of the page, over everything,
+   never a browser popup. A question: its text, then No and its yes, which is amber (red where it
+   destroys something). A message: an icon in its colour, its text, and a ✕; an error stays until
+   it is dismissed. */
+.notices { position: fixed; inset: 14px auto auto 50%; transform: translateX(-50%); z-index: 1000; margin: 0; padding: 0;
+           border: 0; background: none; overflow: visible; color: inherit;
+           width: min(460px, calc(100vw - 24px)); display: grid; gap: 8px; pointer-events: none; }
+.notice { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 14px;
+          background: var(--panel); color: var(--ink); border: 1px solid var(--rule); border-radius: 12px;
+          box-shadow: var(--shadow), 0 18px 40px -18px #0008; animation: notice .16s ease-out;
+          font-size: 14px; line-height: 1.45; }
+.notice p { margin: 0; flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice > svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.notice.error { border-color: color-mix(in srgb, var(--fail) 45%, var(--rule)); }
+.notice.error > svg { color: var(--fail); }
+.notice.info > svg { color: var(--ok); }
+.notice .dismiss { margin: -4px -4px -4px 0; padding: 4px; }
+.notice .dismiss svg { width: 14px; height: 14px; }
+.notice.ask { flex-direction: column; gap: 12px; border-color: color-mix(in srgb, var(--lamp-fill) 55%, var(--rule)); }
+.notice.ask.danger { border-color: color-mix(in srgb, var(--fail) 45%, var(--rule)); }
+.notice.ask p { font-weight: 550; }
+.notice .answers { display: flex; justify-content: flex-end; gap: 8px; align-self: stretch; }
+.notice .answers button { padding: 4px 16px; }
+.notice .answers .yes { color: var(--lamp-ink); background: var(--lamp-fill); border-color: var(--lamp-fill); font-weight: 600; }
+.notice.danger .answers .yes { color: #fff; background: var(--fail); border-color: var(--fail); }
+:root[data-theme=dark] .notice.danger .answers .yes { color: var(--panel); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .notice.danger .answers .yes { color: var(--panel); } }
+.notice .answers .yes:hover { filter: brightness(1.07); }
+@keyframes notice { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { .notice { animation: none; } }

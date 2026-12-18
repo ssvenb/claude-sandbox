@@ -9,6 +9,7 @@ import type { Group } from '../../api/types';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
 import { SheetHead } from './SheetHead';
+import { ask, DELETE } from '../../lib/notices';
 
 interface Props {
   groups: Group[];
@@ -43,10 +44,10 @@ export function ProjectGroups({ groups, onEditGroup, onEditProject, onChanged, o
     e?.preventDefault();
     if (await act(async () => (await addGroup(name.current!.value.trim())).groups) && name.current) name.current.value = '';
   };
-  const remove = (g: string) => confirm(`Delete the project group ${g}? Its settings go with it.`) && act(async () => (await deleteGroup(g)).groups);
+  const remove = async (g: string) => await ask(`Delete the project group ${g}? Its settings go with it.`, DELETE) && act(async () => (await deleteGroup(g)).groups);
   const addTo = (group: string) => async (n: string, repo: string) => act(async () => { await addProject(n, repo, group); return reread(); });
-  const removeProject = (p: string) =>
-    confirm(`Delete the project ${p}? Its file goes; its repo stays where it is.`) && act(async () => { await deleteProject(p); return reread(); });
+  const removeProject = async (p: string) =>
+    await ask(`Delete the project ${p}? Its file goes; its repo stays where it is.`, DELETE) && act(async () => { await deleteProject(p); return reread(); });
 
   return (
     <form className="sheet" onSubmit={add}>

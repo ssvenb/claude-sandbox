@@ -53,6 +53,22 @@ def browser():
         b.close()
 
 
+# Answers each in-page question (lib/notices) as it appears, by what __answerQuestion says of its text.
+_ANSWER = """() => {
+  if (window.__answering) return;
+  window.__answering = true;
+  const done = new WeakSet();
+  const look = () => document.querySelectorAll('[role=alertdialog]').forEach(async q => {
+    if (done.has(q)) return;
+    done.add(q);
+    const yes = await window.__answerQuestion((q.querySelector('p') || q).textContent);
+    q.querySelector(yes ? 'button.yes' : 'button.no')?.click();
+  });
+  new MutationObserver(look).observe(document, {childList: true, subtree: true});
+  look();
+}"""
+
+
 @pytest.fixture
 def board(tmp_path, browser, ui_dist):
     """The dashboard, in a page of its own.
@@ -131,12 +147,15 @@ def board(tmp_path, browser, ui_dist):
     answers = page.answers = []  # what to say to the "Close #3 too?" questions, in turn: yes if none left
     asked = page.asked = []
 
-    def dialog(d):
-        if d.message.startswith("Close "):
-            asked.append(d.message)
-            return d.accept() if not answers or answers.pop(0) else d.dismiss()
-        d.accept()  # the "Stop …?" confirmations
-    page.on("dialog", dialog)
+    def answer(text):
+        if text.startswith("Close "):
+            asked.append(text)
+            return not answers or answers.pop(0)
+        return True  # the "Stop …?" and "Stop and delete …?" questions
+    # The web UI asks in the page, not in confirm(): each question a [role=alertdialog] card, answered
+    # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
+    page.expose_function("__answerQuestion", answer)
+    page.add_init_script(f"({_ANSWER})()")
     page.goto(base)
     page.wait_for_selector("a .num")
     page.evaluate("document.fonts.ready")  # the web fonts are in: nothing changes its width under a test that measures

@@ -4,6 +4,7 @@ import { putAuthFile } from '../../../api/sessions';
 import type { AuthFileInfo } from '../../../api/types';
 import { BusyButton } from '../../common/BusyButton';
 import { Icon } from '../../common/Icon';
+import { ask, DELETE } from '../../../lib/notices';
 import { fileName, useAuthFiles } from '../AuthFiles';
 import type { ControlProps } from '../Control';
 
@@ -94,7 +95,7 @@ export function FileControl({ spec, name, id, parent }: ControlProps) {
               <Icon name="upload" />
             </button>
             <BusyButton className="remove icon" title={'Delete ' + label} aria-label={'Delete ' + label}
-              onClick={() => confirm(`Delete the ${label} of ${entry}?`) && put(null)}>
+              onClick={async () => await ask(`Delete the ${label} of ${entry}?`, DELETE) && put(null)}>
               <Icon name="trash" />
             </BusyButton>
           </span>

@@ -23,6 +23,8 @@ import { useDashboard } from '../hooks/useDashboard';
 import { branchesIn, endedIn, isLive, listedIn, runGroups, tiedItems } from '../lib/board';
 import { branchChoices } from '../lib/branches';
 import { roleFor, sessionFor } from '../lib/resolve';
+import { notify } from '../lib/notices';
+import { Notices } from '../components/common/Notices';
 import type { RoleInfo } from '../api/types';
 
 export default function Dashboard() {
@@ -60,7 +62,7 @@ export default function Dashboard() {
   const startItem = useCallback(async (project: string, item: Start) => {
     const choice = roleFor(item, state.roles);
     if ('error' in choice) {
-      alert(choice.error);
+      notify(choice.error);
       return;
     }
     const role = 'ask' in choice
@@ -134,6 +136,7 @@ export default function Dashboard() {
         )}
       </main>
       {asking && <RolePrompt what={asking.what} roles={asking.roles} onPick={asking.answer} />}
+      <Notices />
       <SettingsDialog settings={settings} onClose={close} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );

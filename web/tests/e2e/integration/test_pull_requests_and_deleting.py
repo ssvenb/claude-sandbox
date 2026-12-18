@@ -93,7 +93,6 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
 def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     board.resume()
     session = opens_tab(board, lambda: board.click(".window .open"))
-    session.on("dialog", lambda d: d.accept())
     code = opens_tab(session, lambda: session.click("button[aria-label='VS Code']"))  # from the session's own page
     assert f"/plugins/vs-code/{RUN}/?folder=" in code.url  # its run's own VS Code
     its_pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text('#3')"))
@@ -141,10 +140,10 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
 def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
     board.resume()
     session = opens_tab(board, lambda: board.click(".window .open"))
-    session.on("dialog", lambda d: d.accept())
     its_pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text('#3')"))
     session.wait_for_selector(".chips a.chip.fail:has-text('#3')")  # its pull request, on its own page too
     session.click("button[aria-label='Stop session']")
+    session.click("[role=alertdialog] button.yes")  # asked in the page, not in a browser popup
     session.wait_for_selector("text=Session ended")  # still open, to read how it ended
     board.wait_for_selector(".window", state="detached")  # no window: nothing runs
     board.wait_for_selector("button[aria-label='Stop session']", state="detached")
@@ -154,6 +153,7 @@ def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
     assert board.is_visible("ul.ended button[aria-label='Resume session']")
     assert not its_pr.is_closed()
     session.click("button[aria-label='Delete session']")  # its own page asks about #3 too
+    session.click("[role=alertdialog]:has-text('Close #3 too?') button.yes")
     closes(session, board)
     closes(its_pr, board)  # the dashboard heard it on the `sandbox-tabs` channel
     board.wait_for_selector(NOBODY)

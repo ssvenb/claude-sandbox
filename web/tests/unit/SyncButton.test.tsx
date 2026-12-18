@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncRow } from '@ui/components/common/SyncButton';
 import { serve } from './fixtures';
+import { answering } from './notices';
 
 let server: ReturnType<typeof serve>;
+let asked: string[];
 const press = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Update and restart' })); });
 
 describe('SyncRow', () => {
@@ -11,14 +13,18 @@ describe('SyncRow', () => {
     server = serve({ 'POST /api/server/sync': { restarting: false, failed: [] } });
     vi.stubGlobal('fetch', server.fetch);
     vi.stubGlobal('alert', vi.fn());
-    vi.stubGlobal('confirm', vi.fn(() => true));
+    ({ asked } = answering(true));
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  it('does nothing unless you say yes', async () => {
-    vi.stubGlobal('confirm', vi.fn(() => false));
+  it('does nothing unless you say yes, asked in the page', async () => {
+    const confirm = vi.fn();
+    vi.stubGlobal('confirm', confirm);
+    ({ asked } = answering(false));
     render(<SyncRow />);
     await press();
+    expect(asked).toEqual(["Update: pull main, run install.sh, restart the drivers' units and the server?\nSessions keep running: the restarted server takes them back."]);
+    expect(confirm).not.toHaveBeenCalled();
     expect(server.calls).toEqual([]);
   });
 

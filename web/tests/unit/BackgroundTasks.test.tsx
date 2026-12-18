@@ -2,6 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BackgroundTasks } from '@ui/components/chat/BackgroundTasks';
 import { inChat } from './chat';
+import { answering } from './notices';
 
 describe('BackgroundTasks', () => {
   it('is hidden while nothing runs in the background', () => {
@@ -16,12 +17,12 @@ describe('BackgroundTasks', () => {
   });
 
   it('stops a task, and offers it again with why when it could not', async () => {
-    vi.stubGlobal('alert', vi.fn());
+    const { said } = answering();
     const { actions } = inChat(<BackgroundTasks tasks={[{ id: 't1', text: 'watch' }]} />);
     actions.stopTask.mockRejectedValueOnce(new Error('no such task'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop task', hidden: true })); });
     expect(actions.stopTask).toHaveBeenCalledWith('t1');
-    expect(alert).toHaveBeenCalledWith('no such task');
+    expect(said).toContain('no such task');
     expect(screen.getByRole('button', { name: 'Stop task', hidden: true })).toHaveProperty('disabled', false);
     vi.unstubAllGlobals();
   });

@@ -1,6 +1,7 @@
 import { message } from '../../api/client';
 import type { UnitRestartFailed } from '../../api/types';
 import { getState, syncServer } from '../../api/sessions';
+import { ask } from '../../lib/notices';
 import { BusyButton } from './BusyButton';
 import { Info } from '../settings/Field';
 import { Icon } from './Icon';
@@ -13,7 +14,9 @@ const notApplied = (failed: UnitRestartFailed[]) =>
   + failed.map(f => `\n${f.unit}: ${f.message}`).join('');
 
 async function sync() {
-  if (!confirm(TITLE + '?\nSessions keep running: the restarted server takes them back.')) return;
+  if (!await ask(TITLE + '?\nSessions keep running: the restarted server takes them back.', { yes: 'Update' })) return;
+  // What the update did is told in the browser's own popups: the page reloads (or not) after them,
+  // the one exception to lib/notices (CLAUDE.md).
   try {
     const { restarting, failed } = await syncServer();
     if (!restarting) return alert((failed.length ? notApplied(failed) + '\n\n' : 'Updated. ')

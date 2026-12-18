@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
 import { serve } from './fixtures';
+import { answering } from './notices';
 
 let server: ReturnType<typeof serve>;
+let notices: ReturnType<typeof answering>;
 let tab: { location: { href: string }; close: () => void; opener?: unknown };
 const dialog = (name: string) => screen.getByRole('heading', { name, hidden: true }).closest('dialog')!;
 const button = (name: string) => screen.getAllByRole('button', { name, hidden: true });
@@ -21,7 +23,7 @@ describe('SignIn', () => {
     server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': { warning: '' },
                      'POST /api/agents/claude/sign-in/start': { url: 'https://claude.com/x' } });
     vi.stubGlobal('fetch', server.fetch);
-    vi.stubGlobal('alert', vi.fn());
+    notices = answering();
     tab = { location: { href: '' }, close: vi.fn(), opener: window };
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
   });
@@ -60,7 +62,7 @@ describe('SignIn', () => {
     await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: 'Code', hidden: true }).closest('form')!); });
     expect(server.calls).toContainEqual(['POST /api/agents/claude/sign-in', { code: 'abc' }]);
     expect(dialog('Sign in to Claude').open).toBe(false);
-    expect(alert).toHaveBeenCalledWith('Signed in on the server.');
+    expect(notices.info).toEqual(['Signed in on the server.']);
   });
 
   it("warns of the agent's follow-up that failed, signed in all the same (WEB-277)", async () => {
@@ -69,7 +71,8 @@ describe('SignIn', () => {
     fireEvent.click(button('Sign in to Claude')[0]!);
     await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: 'Code', hidden: true }).closest('form')!); });
     expect(dialog('Sign in to Claude').open).toBe(false);
-    expect(alert).toHaveBeenCalledWith('Signed in on the server, but claude: the after-sign-in hook failed: no login');
+    expect(notices.said).toEqual(['Signed in on the server, but claude: the after-sign-in hook failed: no login']);
+    expect(notices.info).toEqual([]);  // a warning: it stays until dismissed
   });
 
   it('says why the code was not taken, and stays open', async () => {

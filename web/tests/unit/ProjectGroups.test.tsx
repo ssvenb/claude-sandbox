@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Group } from '@ui/api/types';
 import { ProjectGroups } from '@ui/components/settings/ProjectGroups';
 import { serve } from './fixtures';
+import { answering } from './notices';
 
 let server: ReturnType<typeof serve>;
+let asked: string[];
 const WORK: Group[] = [{ name: 'work', projects: ['api', 'shop'] }, { name: 'home', projects: [] }];
 const show = (groups: Group[], onChanged = vi.fn()) => {
   const props = { onChanged, onEditGroup: vi.fn(), onEditProject: vi.fn(), onClose: vi.fn() };
@@ -20,7 +22,7 @@ describe('ProjectGroups', () => {
   beforeEach(() => {
     server = serve({});
     vi.stubGlobal('fetch', server.fetch);
-    vi.stubGlobal('confirm', vi.fn(() => true));
+    ({ asked } = answering(true, true, true, true));
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -64,10 +66,20 @@ describe('ProjectGroups', () => {
     server.routes['GET /api/groups'] = { groups: [{ name: 'work', projects: ['api'] }, WORK[1]!] };
     show(WORK);
     await click('Delete group work');
-    expect(confirm).toHaveBeenCalledWith('Delete the project group work? Its settings go with it.');
+    expect(asked).toEqual(['Delete the project group work? Its settings go with it.']);
     expect(screen.getByRole('alert', { hidden: true }).textContent).toContain('still used by project api');
     await click('Delete project shop');
+    expect(asked.at(-1)).toBe('Delete the project shop? Its file goes; its repo stays where it is.');
     expect(listed()).toEqual([['work', ['api']], ['home', []]]);
+  });
+
+  it('keeps a group or a project you said no to', async () => {
+    answering(false, false);
+    show(WORK);
+    await click('Delete group work');
+    await click('Delete project shop');
+    expect(server.calls).toEqual([]);
+    expect(listed()).toEqual([['work', ['api', 'shop']], ['home', []]]);
   });
 
   it('lists projects in no group last, with nothing to add to them', () => {

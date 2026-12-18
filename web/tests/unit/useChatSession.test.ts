@@ -6,9 +6,11 @@ import { useChatSession } from '@ui/hooks/useChatSession';
 import type { YouRecord } from '@ui/lib/transcript';
 import { LEAVE } from '@ui/plugins';
 import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from './fixtures';
+import { answering } from './notices';
 
 const mine = session({ id: 'ab12', run_id: 'r1' });
 let server: ReturnType<typeof serve>;
+let notices: ReturnType<typeof answering>;
 
 const snapshot = (s: Session = mine, over: Partial<Snapshot> = {}): Snapshot =>
   ({ type: 'snapshot', events: [], info: {}, todos: null, ready: true, status: 'idle', session: s, ...over });
@@ -32,8 +34,7 @@ describe('useChatSession', () => {
       'POST /api/sessions/ab12/messages': {},
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
-    vi.stubGlobal('alert', vi.fn());
-    vi.stubGlobal('confirm', vi.fn(() => true));
+    notices = answering(true, true, true);
     vi.spyOn(window, 'close').mockImplementation(() => {});
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -158,7 +159,7 @@ describe('useChatSession', () => {
     expect(result.current.transcript.chosen).toEqual({ model: 'opus', effort: 'max' });
     await flush();
     expect(result.current.transcript.chosen).toEqual({ model: 'opus' });
-    expect(alert).toHaveBeenCalledWith('the agent offers no reasoning effort max');
+    expect(notices.said).toContain('the agent offers no reasoning effort max');
   });
 
   it('is halting while an interrupt is on its way', async () => {
@@ -177,7 +178,7 @@ describe('useChatSession', () => {
     server.routes['POST /api/sessions/ab12/stop'] = {};
     const { result } = await opened();
     await act(() => result.current.stop());
-    expect(confirm).toHaveBeenCalledWith('Stop this session?');
+    expect(notices.asked).toEqual(['Stop this session?']);
     expect(server.calls.slice(-2).map(c => c[0])).toEqual(['POST /api/sessions/ab12/stop', 'GET /api/state']);
   });
 
@@ -195,6 +196,16 @@ describe('useChatSession', () => {
     other.close();
   });
 
+  it('deletes a session that has ended without asking to stop it first, as the dashboard does: only its tidy-up', async () => {
+    server.routes['GET /api/sessions/ab12/cleanup-offers'] = { offers: [{ url: 'pr/3', ask: 'Close #3 too?' }] };
+    server.routes['DELETE /api/sessions/ab12'] = {};
+    const { result, stream } = await opened();
+    await act(async () => stream.send({ type: 'exit', code: 0 }));
+    await act(() => result.current.remove());
+    expect(notices.asked).toEqual(['Close #3 too?']);
+    expect(server.calls.some(c => c[0] === 'DELETE /api/sessions/ab12')).toBe(true);
+  });
+
   it('resumes the run in this tab', async () => {
     server.routes['POST /api/sessions'] = session({ id: 'cd34' });
     const { result } = await opened();
@@ -208,7 +219,7 @@ describe('useChatSession', () => {
     server.routes['POST /api/sessions'] = new Error('no such run');
     const { result } = await opened();
     await act(() => result.current.resume());
-    expect(alert).toHaveBeenCalledWith('no such run');
+    expect(notices.said).toContain('no such run');
   });
 
   it("says why the server refused to resume the run, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
@@ -216,7 +227,7 @@ describe('useChatSession', () => {
     const { result } = await opened();
     const before = location.hash;
     await act(() => result.current.resume());
-    expect(alert).toHaveBeenCalledWith(REFUSED);
+    expect(notices.said).toContain(REFUSED);
     expect(location.hash).toBe(before);  // this ended session's page, as it was
   });
 

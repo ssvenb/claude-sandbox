@@ -1,5 +1,6 @@
 import { memo, useState, type MouseEvent } from 'react';
 import { message } from '../../api/client';
+import { notify } from '../../lib/notices';
 import type { ToolRecord } from '../../lib/transcript';
 import { verb, what } from '../../lib/tools';
 import { Icon } from '../common/Icon';
@@ -25,7 +26,7 @@ function Hold({ call, task }: { call: string; task: string }) {
     setBusy(what);
     (what === 'background' ? background(call) : stopTask(task)).catch(err => {
       setBusy(null);
-      alert(message(err));
+      notify(message(err));
     });
   };
   return (

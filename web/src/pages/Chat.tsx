@@ -15,6 +15,7 @@ import { Plan } from '../components/chat/Plan';
 import { SideChats } from '../components/chat/SideChats';
 import { Icon } from '../components/common/Icon';
 import { Gone } from '../components/common/Gone';
+import { Notices } from '../components/common/Notices';
 import { useChatSession } from '../hooks/useChatSession';
 import { useFollowScroll } from '../hooks/useFollowScroll';
 import { usePane } from '../hooks/usePane';
@@ -99,6 +100,7 @@ export default function Chat() {
             <PaneToggle side="right" what="side chats" pane={right} />
           </>
         )} />
+      <Notices />
       <Gone id="gone" hidden={!gone} />
       <main id="scroll" hidden={gone} ref={scroller} onScroll={onScroll}>
         <div className="column">

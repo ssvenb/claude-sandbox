@@ -11,6 +11,7 @@ import { Icon } from '../common/Icon';
 import { Info } from './Field';
 import { SheetHead } from './SheetHead';
 import { isObject } from './slots';
+import { ask, DELETE } from '../../lib/notices';
 
 interface Props {
   roles: ProjectConfig;
@@ -47,7 +48,7 @@ export function RolesList({ roles, onEdit, onClose }: Props) {
       onEdit(n);
     }
   };
-  const remove = (n: string) => confirm(`Delete the role ${n}?`) && act(() => deleteRole(n));
+  const remove = async (n: string) => await ask(`Delete the role ${n}?`, DELETE) && act(() => deleteRole(n));
 
   return (
     <form className="sheet" onSubmit={add}>

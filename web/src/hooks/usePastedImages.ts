@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import type { Picture } from '../api/types';
+import { notify } from '../lib/notices';
 
 export const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
 const MOST = 8, LARGEST = 5 << 20, LARGEST_FILE = 10 << 20;
@@ -38,8 +39,8 @@ export function usePastedImages(): PastedImages {
   const add = useCallback(async (files: File[]) => {
     for (const file of files) {
       const picture = PICTURE.test(file.type);
-      if (file.size > (picture ? LARGEST : LARGEST_FILE)) { alert(picture ? 'An image can be at most 5 MB.' : 'A file can be at most 10 MB.'); continue; }
-      if (now.current.length >= MOST) { alert(`At most ${MOST} attachments to a message.`); break; }
+      if (file.size > (picture ? LARGEST : LARGEST_FILE)) { notify(picture ? 'An image can be at most 5 MB.' : 'A file can be at most 10 MB.'); continue; }
+      if (now.current.length >= MOST) { notify(`At most ${MOST} attachments to a message.`); break; }
       const got = await read(file);
       if (got && now.current.length < MOST) put([...now.current, got]);
     }

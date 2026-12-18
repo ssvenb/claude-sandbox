@@ -84,7 +84,10 @@ class Provided:
                 if time.monotonic() < until and all(snapshot(f) == s for f, s in files.items()):
                     return dict(headers)
                 self.kept = None
-            said = self.ask(self.path, self.options)
+            try:
+                said = self.ask(self.path, self.options)
+            except jobs.Failed as e:  # the provider's own message, the proxy's answer (CPX-06)
+                raise proxy.Said(e.message) from None
             headers = said.get("headers") if isinstance(said, dict) else None
             if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
                 raise Error("failed", "the provider's job answered no headers")

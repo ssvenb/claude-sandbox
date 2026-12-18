@@ -97,7 +97,8 @@ def list_connectors(token: str) -> list[dict]:
     for _ in range(20):
         url = f"{API}/v1/mcp_servers?limit=1000" + (f"&page={urllib.parse.quote(page)}" if page else "")
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "anthropic-version": "2023-06-01",
-                                                   "anthropic-beta": CONNECTORS_BETA, "Accept": "application/json"})
+                                                   "anthropic-beta": CONNECTORS_BETA, "Accept": "application/json",
+                                                   "User-Agent": load_credentials().USER_AGENT})
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             body = json.load(resp)
         found += [c for c in body.get("data") or [] if isinstance(c, dict)]

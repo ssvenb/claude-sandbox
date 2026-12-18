@@ -121,6 +121,7 @@ def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, pos
     # Written by the agent service (AGS-08, AGS-09), under the lock this holds on the file's directory.
     [lock] = agent_service.locks
     assert agent_service.writes == [(str(path), "claudeAiOauth", None)] and isinstance(lock, int)
+    assert call["headers"]["user-agent"] == "claude-cli/2.1.351 (external, cli)"  # AGT-90
     # Refreshed once: the next request takes what was written; reused until 5 minutes before it lapses.
     assert login.headers() == {"Authorization": "Bearer a2"} and len(posted.calls) == 1
     reuse = login.reuse()
@@ -196,12 +197,20 @@ def test_one_refresh_at_a_time(tmp_path, posted, monkeypatch):
 
 
 @pytest.mark.parametrize("content", [None, "{}", json.dumps({"claudeAiOauth": {"accessToken": "a"}}), "garbage"])
-def test_without_a_login_there_is_no_route(tmp_path, content):
+def test_without_a_login_the_provider_fails_saying_to_sign_in_again(tmp_path, content):
+    """AGT-91."""
     path = tmp_path / ".credentials.json"
     if content is not None:
         path.write_text(content)
-    with pytest.raises(ValueError, match="there is no Claude login in"):
+    with pytest.raises(RuntimeError, match="could not be refreshed: sign in to Claude again"):
         creds.provider({"source": "login", "credentials": str(path)}, core)
+
+
+def test_without_a_login_the_routes_check_at_the_start_says_to_sign_in_on_this_machine(tmp_path, monkeypatch):
+    """AGT-85: outside the provider's job (no agent service to write through), Login's own message."""
+    monkeypatch.delattr(core, "put_login")
+    with pytest.raises(ValueError, match="there is no Claude login in .*claude-token"):
+        creds.provider({"source": "login", "credentials": str(tmp_path / ".credentials.json")}, core)
 
 
 def test_a_login_gone_since_the_start_fails_the_request(tmp_path):
@@ -209,8 +218,9 @@ def test_a_login_gone_since_the_start_fails_the_request(tmp_path):
     write_login(path, ms(3600))
     login = creds.provider({"source": "login", "credentials": str(path)}, core)
     path.write_text("{}")
-    with pytest.raises(RuntimeError, match="is gone"):
+    with pytest.raises(RuntimeError, match="could not be refreshed: sign in to Claude again"):  # AGT-91
         login.headers()
+
 
 
 def test_a_refresh_answered_without_a_token_fails_the_request(tmp_path, posted):
@@ -218,7 +228,7 @@ def test_a_refresh_answered_without_a_token_fails_the_request(tmp_path, posted):
     write_login(path, ms(60))
     login = creds.provider({"source": "login", "credentials": str(path)}, core)
     posted.answers.append({"error": "invalid_grant"})
-    with pytest.raises(ValueError, match="without an access token"):
+    with pytest.raises(RuntimeError, match="could not be refreshed: sign in to Claude again"):  # AGT-91
         login.headers()
     assert json.loads(path.read_text())["claudeAiOauth"]["accessToken"] == "a1"
 
@@ -269,6 +279,7 @@ def test_an_mcp_token_lapsed_is_refreshed_where_its_authorization_server_says(mc
     assert [c["url"] for c in posted.calls] == [
         "https://auth.example.com/.well-known/oauth-authorization-server/tenant", "https://auth.example.com/token"]
     assert posted.calls[1]["data"] == b"grant_type=refresh_token&refresh_token=mr1&client_id=cid"
+    assert [c["headers"]["user-agent"] for c in posted.calls] == ["claude-cli/2.1.351 (external, cli)"] * 2  # AGT-90
     saved = json.loads(mcp.path.read_text())["mcpOAuth"]
     assert (saved["linear|2"]["accessToken"], saved["linear|2"]["refreshToken"]) == ("m2", "mr2")
     assert saved["other|1"]["accessToken"] == "no"

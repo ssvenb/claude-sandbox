@@ -20,6 +20,7 @@ from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from services.credproxy.host.client import CredentialProxy, Error
 from services.interface import wire
+from services.interface.server import jobs
 
 KEY = b"k" * 32
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
@@ -371,6 +372,17 @@ def test_a_provider_that_fails_answers_502_relaying_nothing_and_runs_again_next_
     assert upstream.seen == [] and len(svc.jobs) == 2
     svc.answer = {"headers": {"Authorization": "Bearer p"}}
     assert get(sock)[0] == 200
+
+
+def test_a_provider_failing_with_a_message_answers_502_with_that_message(svc, upstream):
+    """CPX-06: the job's own message is the 502's error; the generic one where the job said none."""
+    svc.answer = jobs.Failed("failed", "sign in again")
+    sock = provided(svc, upstream)
+    status, body = get(sock)[:2]
+    assert status == 502 and json.loads(body) == {"error": "sign in again"}
+    svc.answer = Error("timeout", "the job ran longer than 30 s")
+    status, body = get(sock)[:2]
+    assert status == 502 and json.loads(body) == {"error": "sandbox proxy could not obtain upstream credentials"}
 
 
 def test_no_provider_is_loaded_in_the_daemons_process(svc, upstream, monkeypatch):

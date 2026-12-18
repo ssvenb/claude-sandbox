@@ -53,6 +53,8 @@ def provider(options, core):
             mode = _mode(options)
             if mode == "fail":
                 raise RuntimeError("the provider broke")
+            if mode == "said":
+                raise RuntimeError("Your login lapsed: sign in again on the dashboard")
             if mode == "slow":
                 time.sleep(120)
             return {"Authorization": "Bearer from-provider"}
@@ -325,6 +327,25 @@ def test_CPX_04_a_failing_provider_answers_502_without_relaying_and_runs_again_f
     mode.write_text("ok")
     assert request(sock, "GET", "/three").status == 200
     assert [s["path"] for s in upstream.seen] == ["/three"]
+
+
+def test_CPX_06_a_provider_failing_with_a_message_answers_502_with_that_message_in_error(
+        proxyd, tree, upstream, short_tmp):
+    """CPX-06: the route's provider job fails with a message for the user: each request needing its
+    credential is answered 502, the JSON body's `error` field that message, not the generic one."""
+    home = up(proxyd).home
+    _log, mode, auth = provided(tree, home, "agent", short_tmp)
+    mode.write_text("said")
+    opened(proxyd)
+    sock = served(home, f"agent:mine@{RUN}", "claude", [route(upstream=upstream.url, auth=auth)], run_env(home))["api"]
+    for path in ("/one", "/two"):
+        got = request(sock, "POST", path, b"{}")
+        assert got.status == 502, got
+        body = json.loads(got.body)
+        assert "Your login lapsed: sign in again on the dashboard" in body.get("error", ""), \
+            f"CPX-06: the provider's message is not the answer's error: {body}"
+        assert "could not obtain upstream credentials" not in body["error"], body
+    assert upstream.seen == []
 
 
 def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd, tree, upstream, short_tmp):

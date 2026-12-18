@@ -146,6 +146,10 @@ def credential_file(name: str, auth_file: str | None = None) -> str:
     return os.path.join(os.path.dirname(auth_file or AUTH_FILE or ""), "auth-files", name, "credential")
 
 
+class Said(Exception):
+    """A route's provider failing with a message for the user: the 502's error (CPX-06)."""
+
+
 def provide(path: str, options: dict) -> dict:
     """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
     proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
@@ -600,7 +604,7 @@ def _handler_for(route: _Route):
                 headers.update(route.injector.headers())
             except Exception as exc:  # credential problem is the host's fault, not the agent's
                 self.log_message("credential error: %s", exc)
-                self._refuse(502, "sandbox proxy could not obtain upstream credentials")
+                self._refuse(502, str(exc) if isinstance(exc, Said) else "sandbox proxy could not obtain upstream credentials")
                 return
 
             url = route.upstream + self.path

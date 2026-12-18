@@ -76,7 +76,7 @@
 (declare-const req Req)
 (declare-const lapsing Bool)      ; the access token has lapsed or lapses within 5 minutes
 (declare-const has-refresh Bool)  ; the user's Claude Code keeps a refresh token for it
-(declare-const refresh-fails Bool) ; the refresh fails
+(declare-const refresh-fails Bool) ; the refresh fails (an MCP server's, AGT-29, or the login's, AGT-91)
 
 (define-fun claude () Bool (= agent a-claude))
 (define-fun copilot () Bool (= agent a-copilot))
@@ -151,6 +151,7 @@
 (outcome connector-route (to-mcp-proxy) false)           ; the claude-connectors route
 (outcome container-lists (no) false)                     ; Claude Code in the container lists connectors
 (outcome claude-json (listed-only) false)                ; the run's ~/.claude.json's MCP servers
+(outcome login-answer (sign-in-again) (and up (= req rq-login) lapsing refresh-fails))
 (outcome refresh (refreshed sent-as-is) (and up (or (and (= req rq-login) lapsing) (and (= req rq-mcp) lapsing has-refresh))))
 
 (outcome ui (terminal-cli bridge refused) (and up (or terminal deepseek)))
@@ -211,6 +212,8 @@
 (clause AGT-11@f7997fc6a62d (and up claude by-login) (route-credential login))
 (clause AGT-12@83e049a5573c (and up (= req rq-login) lapsing) (refresh refreshed))
 (clause AGT-13@e11bbb0e57bb (and up claude by-login) (login-read every-request))
+(not-modelled AGT-90@17c894e205e9 "the User-Agent the host side sends: how its requests look, no outcome of a run")
+(clause AGT-91@8a1454631f2f (and up (= req rq-login) lapsing refresh-fails) (login-answer sign-in-again))
 (clause AGT-14@36c2943a7dce (and up claude own-cred) (container-env proxied))
 (clause AGT-15@836f150b788f (and up claude by-plugin) (api-route none) (container-env none))
 (clause AGT-85@894026f7ee00 (and loaded claude by-login (not login-ok)) (startup stops))

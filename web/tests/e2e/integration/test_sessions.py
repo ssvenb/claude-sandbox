@@ -103,8 +103,8 @@ def test_a_session_has_one_tab_with_a_lamp_in_the_colour_of_what_its_agent_does(
     board.wait_for_selector(".window.question")
     assert tab.inner_text("header .state") == "Needs you"
 
-    tab.on("dialog", lambda d: d.accept())
     tab.click("button[aria-label='Stop session']")
+    tab.click("[role=alertdialog] button.yes")  # asked in the page, not in a browser popup
     tab.wait_for_selector("text=Session ended")
     tab.wait_for_function("decodeURIComponent(document.querySelector('link[rel=icon]').href).includes('stroke')")
     assert tab.is_disabled("#input")

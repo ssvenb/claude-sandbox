@@ -27,9 +27,9 @@ def test_the_menus_sign_in_to_claude_opens_its_page_and_takes_the_code_in_a_dial
     sign_in()
     assert board.inner_text(f"{ask} .error") == ""
     code.fill("good")
-    board.once("dialog", lambda d: d.accept())  # "Signed in on the server."
     board.click(f"{ask} button[type=submit]")
     board.wait_for_selector(ask, state="hidden")
+    board.wait_for_selector(".notices [role=status]:has-text('Signed in on the server.')")  # said in the page
     assert board.is_visible("dialog[open] form h2:text-is('Agents')")  # back on the sheet it was asked from
 
 

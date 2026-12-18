@@ -347,7 +347,9 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     flat = " ".join(briefing.split())
     assert "(`gh pr checks`, `gh run`); before that, learn of its CI changes from `wait_sessions` alone" in flat  # ORC-104
     assert "not done until the pull request into its default branch has green CI on its head commit" in flat  # ORC-104
-    assert "mergeable,mergeStateStatus" in flat and "have the coder rebase the branch on that base branch" in flat  # ORC-107
+    assert "`git merge-tree --write-tree --name-only origin/BASE origin/BRANCH`" in flat  # ORC-107
+    assert "the quality engineer where every conflicted file lies under its push paths" in flat  # ORC-107
+    assert "resume it (`resume_session`) where it has ended" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
 

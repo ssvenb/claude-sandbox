@@ -293,15 +293,39 @@ def test_orc_174_the_example_requirements_engineer_commits_pushes_and_names_bran
 
 # --- integration branches (ORC-107, ORC-116, ORC-131, ORC-133, ORC-193..ORC-196) -------------------------
 
-def test_orc_107_the_example_lead_checks_each_pull_request_merges_into_its_own_base_branch():
-    """ORC-107: whether each pull request's branch merges into the pull request's base branch (the
-    default branch, or an integration branch, ORC-193) without conflicts; where not, the coder
-    rebases it on that base branch."""
+def test_orc_107_the_example_lead_finds_which_files_conflict_with_each_pull_requests_base_branch():
+    """ORC-107: for each pull request's branch, find out which files conflict where it is merged
+    into the pull request's base branch (the default branch, or an integration branch, ORC-193), for
+    example with `git merge-tree --write-tree`."""
     b = _briefing("lead")
-    said = near(b, "without conflicts")
-    assert "base branch" in said and "integration branch" in said, said
-    assert "rebase" in said, said
-    assert "rebase the branch on the default branch" not in b
+    said = near(b, "git merge-tree --write-tree")
+    assert said, "the briefing never names git merge-tree --write-tree"
+    for word in ("which files conflict", "base branch", "integration branch"):
+        assert word in said, (word, said)
+    assert "have the coder rebase the branch" not in b
+
+
+def test_orc_107_the_example_lead_picks_the_role_by_where_the_conflicted_files_lie():
+    """ORC-107: the quality engineer brings the branch up to date with that base branch where every
+    conflicted file lies under its push paths (`acceptance/` folders and `.github/`, ORC-135), the
+    coder where none does, and the lead asks the user which role does it where they lie both under
+    them and outside them."""
+    b = _briefing("lead")
+    said = near(b, "git merge-tree --write-tree", 900)
+    for word in ("bring the branch up to date", "quality engineer", "every conflicted file",
+                 "`acceptance/`", "`.github/`", "the coder", "where none does", "ask the user which role"):
+        assert word in said, (word, said)
+
+
+def test_orc_107_the_example_lead_tells_resumes_or_starts_the_roles_session_on_the_branch():
+    """ORC-107: to have a role bring the branch up to date, tell that role's session on the branch
+    where it is running, resume it (`resume_session`, ORC-80) where it has ended, and start a new
+    session of that role on the branch where it has none."""
+    b = _briefing("lead")
+    said = near(b, "git merge-tree --write-tree", 1200)
+    for word in ("where it is running", "`resume_session`", "where it has ended", "start a new session",
+                 "where it has none"):
+        assert word in said, (word, said)
 
 
 def test_orc_193_the_example_lead_creates_an_integration_branch_for_a_task_split_into_parts():

@@ -12,7 +12,10 @@ merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) 
 default branch, so a rebase onto or merge of either brings in nothing, even where $BASE_BRANCH lags
 behind the default branch; against those of them there are where some are missing; every path of
 the commit where there is none. Every path added,
-edited or deleted, and both sides of a rename. A guardrail, like the rest of the hook: `git push
+edited or deleted, and both sides of a rename. Not a path (GW-41) that git's automatic three-way
+merge of the remote branch's old tip with either of those branches merges without a conflict and
+whose pushed content (or absence) is that merge's: bringing the branch up to date by a merge or a
+rebase changes no file git merges by itself. A guardrail, like the rest of the hook: `git push
 --no-verify` skips it.
 """
 import glob
@@ -36,11 +39,16 @@ def remote_tip(remote):
     return None
 
 
+def cuts():
+    """The branch it was cut from ($BASE_BRANCH) and origin's default branch, as origin has them."""
+    return list(filter(None, [os.environ.get("BASE_BRANCH") and f"origin/{os.environ['BASE_BRANCH']}", "origin/HEAD"]))
+
+
 def merge_bases(local):
     """The pushed commit's merge bases with the branch it was cut from ($BASE_BRANCH) and with
     origin's default branch: each there is, without repeats."""
     bases = []
-    for cut in filter(None, [os.environ.get("BASE_BRANCH") and f"origin/{os.environ['BASE_BRANCH']}", "origin/HEAD"]):
+    for cut in cuts():
         found = git("merge-base", local, cut)
         if found.returncode == 0 and found.stdout.strip() not in bases:
             bases.append(found.stdout.strip())
@@ -51,6 +59,17 @@ def diff(base, local):
     """Every path changed from base to local: a rename as its old and its new path."""
     out = git("diff", "--name-only", "--no-renames", "-z", base, local).stdout
     return [p for p in out.split("\0") if p]
+
+
+def unmerged(local, tip, cut):
+    """GW-41: the paths that conflict in git's automatic merge of `tip` with `cut`, and those
+    `local` holds otherwise than that merge has them; None where git cannot merge them."""
+    merge = git("merge-tree", "--write-tree", "--name-only", "-z", tip, cut)
+    tree, _, rest = merge.stdout.partition("\0")
+    if merge.returncode not in (0, 1) or not tree:  # 1: conflicts, or a branch it cannot find
+        return None
+    conflicted = set(rest.split("\0\0", 1)[0].split("\0")) if merge.returncode else set()
+    return conflicted | set(diff(tree, local))
 
 
 def changed(local, remote):
@@ -64,6 +83,12 @@ def changed(local, remote):
     for base in bases[1:]:
         also = set(diff(base, local))
         paths = [p for p in paths if p in also]
+    tip = remote_tip(remote)
+    if tip:
+        for cut in cuts():
+            still = unmerged(local, tip, cut)
+            if still is not None:
+                paths = [p for p in paths if p in still]
     return paths
 
 

@@ -49,7 +49,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Installation and running › install-host.sh
 
 - **INST-13** The sandbox shall not require user NAME to be in the `docker` group.
-- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, remove user NAME from the `docker` group.
+- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that neither INST-10 nor INST-59 has stopped, remove user NAME from the `docker` group.
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
 

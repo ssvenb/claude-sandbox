@@ -44,8 +44,6 @@
 ; install-host.sh's.
 (declare-const no-python3 Bool)      ; the host has no python3
 (declare-const tools-missing Bool)   ; the host lacks git, jq, curl, python3 or Docker
-(declare-const checkout Bool)        ; --checkout DIR is given
-(declare-const checkout-bad Bool)    ; DIR is no claude-sandbox checkout, or lacks a unit's command
 (declare-const pin Bool)             ; --sysbox-version VERSION --sysbox-sha256 HASH
 (declare-const sysbox-ok Bool)       ; Sysbox is installed (with pin: the pinned version)
 (declare-const remove-group Bool)    ; --remove-from-docker-group
@@ -86,7 +84,6 @@
 
 (assert (=> bind web-flag))
 (assert (=> no-python3 tools-missing))
-(assert (=> (not checkout) (and (not checkout-bad))))
 (assert (=> (not user-unit-file) (not other-checkout)))
 (assert (=> user-session systemd-runs))
 (assert (=> systemd-runs systemctl))
@@ -95,12 +92,12 @@
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
-; INST-12, INST-14, INST-39 run "in a run as root that none of INST-10, INST-59, INST-78 has stopped";
-; INST-59 and INST-78 say a host without python3 gets its packages before their checks.
-(define-fun ih-checks-pass () Bool (and ih root (not manifest-bad) (not checkout-bad)))
-(define-fun ih-reaches-packages () Bool (and ih root (or no-python3 (and (not manifest-bad) (not checkout-bad)))))
-; Sysbox comes after those three alone: INST-12 installs it in a run none of them has stopped, so INST-11's
-; "up to the first error that stops it" holds Sysbox back for those three only.
+; INST-12, INST-14, INST-39 run "in a run as root that neither INST-10 nor INST-59 has stopped";
+; INST-59 says a host without python3 gets its packages before their checks.
+(define-fun ih-checks-pass () Bool (and ih root (not manifest-bad)))
+(define-fun ih-reaches-packages () Bool (and ih root (or no-python3 (not manifest-bad))))
+; Sysbox comes after those two alone: INST-12 installs it in a run neither of them has stopped, so INST-11's
+; "up to the first error that stops it" holds Sysbox back for those two only.
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not daemon-bad)))
 
@@ -186,7 +183,7 @@
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (ih-changes none))
 (clause INST-11@5528aad09b83 (and ih-reaches-packages tools-missing) (packages installed) (ih-changes some))
 (clause INST-11@5528aad09b83 (and ih-checks-pass (not sysbox-ok) (not containers)) (sysbox installed) (ih-changes some))
-(clause INST-12@acb940b8c27b (and ih-checks-pass pin (not sysbox-ok) (not containers))
+(clause INST-12@f7a13672f362 (and ih-checks-pass pin (not sysbox-ok) (not containers))
   (sysbox installed) (sysbox-version pinned) (ih-changes some))
 (clause INST-15@c16bd5855e06 (and ih containers) (docker-restart no))
 (not-modelled INST-16@912467247af3 "a standalone fact (no home directory touched): no other requirement has install-host.sh write in one")
@@ -196,7 +193,7 @@
   (docker-restart no) (ih-changes none))
 
 (not-modelled INST-13@f0bd273a705f "a standalone fact of the sandbox at large, not of an installer run")
-(clause INST-14@ef4b1253c32b (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
+(clause INST-14@1bb25dafa860 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
 (not-modelled INST-17@ff95e7c38d28 "how install-host.sh is run (what it needs), not what a run does")
 (not-modelled INST-81@e1f4aa7743fd "a standalone fact (no driver code as root): drivers have no hook the model could run")
 
@@ -256,10 +253,6 @@
 (clause INST-74@f2e985d717aa (and installs-web systemd-runs (or (not user-session) refuses))
   (user-unit none) (said-not-registered yes))
 (clause INST-75@bb532c547a99 (and installs-web (not systemd-runs) (not repoints)) (user-unit none) (said-not-registered yes))
-(clause INST-78@29715eb3f65b (and ih checkout checkout-bad (not no-python3))
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (ih-changes none))
-(clause INST-78@29715eb3f65b (and ih root checkout checkout-bad no-python3)
-  (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was))
 (not-modelled INST-143@663cb1f309a7 "a system unit an earlier install registered: the model holds no system unit, which install-host.sh no longer registers")
 
 ; --- The host services' environment ----------------------------------------------------------------------
@@ -277,7 +270,7 @@
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 
-(clause INST-39@6c9da803b6f9 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
+(clause INST-39@3e22477f257c (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
 (not-modelled INST-40@c16ef6750fb1 "what the changed file keeps, not whether it changes")
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
 (clause INST-49@5e288d47cec8 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))

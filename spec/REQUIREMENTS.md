@@ -52,7 +52,7 @@ A run's arguments are those `run.sh` takes to start or resume a run (`--project`
 
 - **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
 - **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes, but what containers running hold back (INST-41, INST-108), up to the first error that stops it.
-- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, install that pinned Sysbox version, verified against HASH, unless containers are running (INST-108).
+- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall, in a run as root that neither INST-10 nor INST-59 has stopped, install that pinned Sysbox version, verified against HASH, unless containers are running (INST-108).
 - **INST-15** install-host.sh shall restart Docker only right after finding no container running.
 - **INST-16** install-host.sh shall touch no home directory.
 - **INST-108** If containers are running when Sysbox would be installed, then install-host.sh shall leave Sysbox as it is, say so, and go on.
@@ -107,7 +107,6 @@ install hook of its own does what cannot be declared.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
 - **INST-74** If systemd runs and install.sh cannot register a unit of a driver it installs as a user unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit of a driver it installs that INST-70 does not repoint, only say that it is not registered, with the command to start it by hand, and leave any user unit file of it as it is.
-- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall, in a run as root that INST-10 has not stopped, install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-143** When `sudo ./install-host.sh --user NAME` runs and finds a system unit it registered before for a unit the driver manifests of its own copy declare (the delegation service's, ORC-76), install-host.sh shall stop it, disable it and remove it, saying so, so that its user unit (SVC-03) takes over.
 
 ### The host services' environment
@@ -152,7 +151,7 @@ names.
 
 ### Docker's build cache
 
-- **INST-39** When `/etc/docker/daemon.json` (missing, empty or whitespace only: no settings) keeps less than 40 GB of build cache and no containers are running, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, set the BuildKit garbage collector to keep 40 GB:
+- **INST-39** When `/etc/docker/daemon.json` (missing, empty or whitespace only: no settings) keeps less than 40 GB of build cache and no containers are running, install-host.sh shall, in a run as root that neither INST-10 nor INST-59 has stopped, set the BuildKit garbage collector to keep 40 GB:
 
 ```json
 { "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }

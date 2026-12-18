@@ -12,11 +12,10 @@ stateDiagram-v2
     RootCheck --> [*]: not root / refused, nothing changed (INST-10)
     RootCheck --> Rerun: same arguments, host unchanged since a status 0 run (INST-18)
     Rerun --> [*]: changes nothing (INST-18)
-    RootCheck --> Packages: root, no python3 (INST-59, INST-78)
+    RootCheck --> Packages: root, no python3 (INST-59)
     RootCheck --> Checks: root, python3 present
     Packages --> Checks: packages installed (INST-11)
     Checks --> [*]: manifest invalid / error, nothing else changed (INST-59)
-    Checks --> [*]: --checkout DIR not a checkout / error, nothing else changed (INST-78)
     Checks --> Packages2: checks pass, tools missing (INST-11)
     Checks --> Sysbox: checks pass, tools present
     Packages2 --> Sysbox: packages installed (INST-11)

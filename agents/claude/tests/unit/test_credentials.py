@@ -206,6 +206,13 @@ def test_without_a_login_the_provider_fails_saying_to_sign_in_again(tmp_path, co
         creds.provider({"source": "login", "credentials": str(path)}, core)
 
 
+def test_without_a_login_the_routes_check_at_the_start_says_to_sign_in_on_this_machine(tmp_path, monkeypatch):
+    """AGT-85: outside the provider's job (no agent service to write through), Login's own message."""
+    monkeypatch.delattr(core, "put_login")
+    with pytest.raises(ValueError, match="there is no Claude login in .*claude-token"):
+        creds.provider({"source": "login", "credentials": str(tmp_path / ".credentials.json")}, core)
+
+
 def test_a_login_gone_since_the_start_fails_the_request(tmp_path):
     path = tmp_path / ".credentials.json"
     write_login(path, ms(3600))

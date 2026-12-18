@@ -308,10 +308,14 @@ class McpServer:
 
 
 class ProvidedLogin:
-    """The user's login as the credential proxy's provider has it: where it cannot be read or refreshed,
-    the job fails saying to sign in to Claude again (AGT-91)."""
+    """The user's login as the credential proxy's provider has it: where, in its job, it cannot be read
+    or refreshed, the job fails saying to sign in to Claude again (AGT-91); a check of the routes at the
+    start says what Login says (AGT-85)."""
 
     def __init__(self, options: dict, core):
+        if not writes_back(core):
+            self.login = Login(options, core)
+            return
         if not isinstance(options.get("credentials"), str) or not options["credentials"]:
             raise ValueError("source login names your Claude credentials file (credentials)")
         try:

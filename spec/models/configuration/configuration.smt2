@@ -1,6 +1,7 @@
 ; The configuration's model (SPEC-28): which project file one run of the sandbox takes, or why it is
 ; refused; whether a plugin runs, is skipped or aborts the run, and whether it goes into the image;
-; the branch the run's branch is cut from and the one its pull requests target; and what the
+; the run's own branch name and RUN_BRANCH; the branch the run's branch is cut from and the one its
+; pull requests target; and what the
 ; permissions plugin grants, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
@@ -18,6 +19,7 @@
   "REQUIREMENTS.md: Configuration › Project file"
   "REQUIREMENTS.md: Configuration › Plugin access to configuration"
   "REQUIREMENTS.md: Settings › Target branch"
+  "REQUIREMENTS.md: Settings › Run branch"
   "REQUIREMENTS.md: Settings › Plugin settings"
   "REQUIREMENTS.md: Settings › Environment"
   "REQUIREMENTS.md: Plugins › Enabling plugins"
@@ -49,7 +51,7 @@
 (declare-const misplaced Bool)   ; a file of the configuration sets a key its owner declares for another (CFG-18)
 (declare-const undeclared Bool)  ; the group's file, the role's part or settings.json sets a key no owner declares (CFG-26)
 
-; The repo (git-workspace's `repo`): none, a git URL, or something else (a path on this machine).
+; The repo (the project file's own `repo`, CFG-04): none, a git URL, or something else (a path on this machine).
 (declare-datatype Repo ((r-none) (r-url) (r-path)))
 (declare-const repo Repo)
 (assert (=> (not pfile) (= repo r-none)))   ; a group's run has no repo (CFG-22)
@@ -60,9 +62,10 @@
 (declare-datatype PName ((git-workspace) (token-auth) (permissions) (virtualization) (project-setup)
                          (upstream-proxy) (github) (switched)))   ; switched: any other plugin
 (declare-const pname PName)
-; Enabled by its settings (`"enabledBy": "settings"`), as the manifests have it: PLG-05's list.
+; Enabled by its settings (`"enabledBy": "settings"`), as the manifests have it: PLG-05's list
+; (git-workspace is switched, PLG-05, GW-01).
 (define-fun by-settings () Bool
-  (or (= pname git-workspace) (= pname token-auth) (= pname permissions) (= pname virtualization)
+  (or (= pname token-auth) (= pname permissions) (= pname virtualization)
       (= pname project-setup) (= pname upstream-proxy)))
 ; Its `enabled` in the run's configuration: unset (absent, null or ""), on, off, or anything else.
 (declare-datatype Switch ((sw-unset) (sw-on) (sw-off) (sw-bad)))
@@ -89,19 +92,23 @@
 
 (declare-const base-set Bool)    ; the project's git-workspace `baseBranch`
 (declare-const name-set Bool)    ; the group's git-workspace `userName` / `userEmail`
-(declare-const prefix-set Bool)  ; the group's git-workspace `branchPrefix`
+(declare-const prefix-set Bool)  ; the group's `branchPrefix`, the sandbox's own setting (SET-23)
 (declare-datatype Guard ((bg-unset) (bg-on) (bg-off)))
 (declare-const bg Guard)         ; the group's git-workspace `branchGuard` (default on)
-(declare-const gw-other Bool)    ; git-workspace has a setting set besides its repo
 (assert (=> (not pfile) (not base-set)))
-(assert (=> (or base-set name-set prefix-set (not (= bg bg-unset))) gw-other))
-(declare-const gw-sw Bool)       ; git-workspace is given an `enabled` (PLG-43 aborts the run)
-(define-fun gw-runs () Bool (and (or (not (= repo r-none)) gw-other) (not gw-sw)))
-(assert (=> (= pname git-workspace) (and (= configured (or (not (= repo r-none)) gw-other))
-                                         (= gw-sw (not (= sw sw-unset))))))
+(declare-const gw-on Bool)       ; git-workspace's switch is on for the project (GW-01; off by default)
+(define-fun gw-runs () Bool gw-on)   ; available for any agent: PLG-08 never skips it
+(assert (=> (= pname git-workspace) (and (= gw-on (= sw sw-on)) (= ra ra-none))))
 (declare-const manifest-prefix Bool)   ; the agent's manifest names a `branchPrefix`
 
-(declare-const new-branch Bool)  ; the run starts a new branch of its own (no --branch, not resumed onto one)
+(declare-const new-branch Bool)  ; origin has no branch of the run's branch's name (RUN_BRANCH), so it is cut (GW-20)
+
+; --- the situation: the run's branch (Settings › Run branch) ----------------------------------------------
+
+(declare-const resumed Bool)     ; the run is resumed, not created
+(declare-const kept-branch Bool) ; the resumed run has its own branch name kept with it (SET-78)
+(assert (=> (not resumed) (not kept-branch)))
+(declare-const branch-given Bool) ; run.sh --branch names a branch
 (declare-const run-base Bool)    ; the run is given a base branch of its own (run.sh --base, GW-40)
 (declare-const pr Bool)          ; a forge plugin opens a pull request on the run's repo naming no base
 
@@ -135,7 +142,7 @@
 
 (outcome run (refused) false)
 (outcome project-file (named env none refused) true)
-(outcome workspace (empty cloned) (not (= repo r-path)))
+(outcome workspace (empty cloned nothing) (not (= repo r-path)))
 (outcome host-clone (none) false)
 (outcome config-value (value fallback) true)
 
@@ -150,7 +157,9 @@
 (outcome cut (run-base base target origin-head) (and has-repo new-branch gw-runs))
 (outcome pr-base (target repo-default) (and has-repo pr))
 (outcome identity (set prefix manifest) gw-runs)
-(outcome prefix (set manifest dir) gw-runs)
+(outcome prefix (set manifest dir) true)
+(outcome own-name (worked-out kept) (or (not resumed) kept-branch))
+(outcome run-branch (given own) true)
 (outcome guard (on) false)
 
 (outcome sudo-grant (all tools none) (and perm (not (= tools t-invalid))))
@@ -170,11 +179,12 @@
 (clause CFG-22@fa2e87853751 group-run (project-file none))
 (clause CFG-23@bcd622c853d9 (and (= start st-group) (not group-ok)) (project-file refused) (run refused))
 (clause CFG-24@5b7a4dbbded8 (= start st-both) (project-file refused) (run refused))
-(not-modelled CFG-04@76f18ecdfca1 "a standalone fact: which setting is the repo (the situation's repo)")
+(not-modelled CFG-04@1d36f0e07e95 "a standalone fact: which setting is the repo (the situation's repo)")
 (clause CFG-05@89c6f92bf9f6 (= repo r-none) (workspace empty))
 (clause CFG-08@cc64e4dec28b (= repo r-path) (run refused))
 (clause CFG-09@a78c1d338cc2 has-repo (host-clone none))
-(clause CFG-16@60b0b3772724 has-repo (workspace cloned))
+(clause CFG-16@3a73c6dee2f5 (and has-repo gw-runs) (workspace cloned))
+(clause CFG-28@37d559dde14d (and has-repo (not gw-runs)) (workspace nothing))
 (clause CFG-20@0324c5669425 (and (= start st-neither) (not pcf)) (project-file refused) (run refused))
 (clause CFG-11@26d38b41852d by-env (project-file env))
 (clause CFG-25@090084ff02da (and (= start st-neither) pcf (not pcf-ok)) (project-file refused) (run refused))
@@ -189,7 +199,7 @@
 ; --- Configuration › Plugin access to configuration -------------------------------------------------------
 
 (clause CFG-14@33a7affc3666 key-set (config-value value))
-(clause CFG-15@363b76553e96 (not key-set) (config-value fallback))
+(clause CFG-15@5e1a92129f29 (not key-set) (config-value fallback))
 
 ; --- Settings › Target branch -----------------------------------------------------------------------------
 
@@ -208,21 +218,29 @@
 
 (not-modelled SET-19@3ed3b1ccfe9f "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
 (not-modelled SET-65@a94b65fe03b0 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
-(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs run-base) (cut run-base))
-(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))
-(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) (not base-set) (or run-target (and role-target (= role-tb tb-plain)))) (cut target))
-(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) (not base-set) (not (or run-target (and role-target (= role-tb tb-plain)))))
+(clause SET-20@a28b1be8fff1 (and has-repo new-branch gw-runs run-base) (cut run-base))
+(clause SET-20@a28b1be8fff1 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))
+(clause SET-20@a28b1be8fff1 (and has-repo new-branch gw-runs (not run-base) (not base-set) (or run-target (and role-target (= role-tb tb-plain)))) (cut target))
+(clause SET-20@a28b1be8fff1 (and has-repo new-branch gw-runs (not run-base) (not base-set) (not (or run-target (and role-target (= role-tb tb-plain)))))
   (cut origin-head))
 (clause SET-21@b0f5c52596e6 (and gw-runs (not (= bg bg-off))) (guard on))
 (not-modelled SET-39@4deac610273c "a guardrail's bypass (SEC-21): no outcome of the configuration")
-(clause SET-22@ff4f6b41ff28 (and gw-runs name-set) (identity set))
-(clause SET-22@ff4f6b41ff28 (and gw-runs (not name-set) prefix-set) (identity prefix))
-(clause SET-22@ff4f6b41ff28 (and gw-runs (not name-set) (not prefix-set)) (identity manifest))
-(clause SET-23@62e8ec006a73 (and gw-runs prefix-set) (prefix set))
-(clause SET-23@62e8ec006a73 (and gw-runs (not prefix-set) manifest-prefix) (prefix manifest))
-(clause SET-23@62e8ec006a73 (and gw-runs (not prefix-set) (not manifest-prefix)) (prefix dir))
+(clause SET-22@8d3eea34cc0a (and gw-runs name-set) (identity set))
+(clause SET-22@8d3eea34cc0a (and gw-runs (not name-set) prefix-set) (identity prefix))
+(clause SET-22@8d3eea34cc0a (and gw-runs (not name-set) (not prefix-set)) (identity manifest))
 (not-modelled SET-29@d17164729f8b "a standalone fact: which host directory the ca-certs plugin reads")
 (not-modelled SET-30@76a637c500a4 "a standalone fact: where a plugin's further settings are read and shown")
+
+; --- Settings › Run branch -------------------------------------------------------------------------------
+
+(clause SET-23@42e724796be1 prefix-set (prefix set))
+(clause SET-23@42e724796be1 (and (not prefix-set) manifest-prefix) (prefix manifest))
+(clause SET-23@42e724796be1 (and (not prefix-set) (not manifest-prefix)) (prefix dir))
+(clause SET-78@52dff530980d (not resumed) (own-name worked-out))
+(clause SET-79@b49305b0aa42 (and resumed kept-branch) (own-name kept))
+(clause SET-80@fa3f2850c403 branch-given (run-branch given))
+(clause SET-80@fa3f2850c403 (not branch-given) (run-branch own))
+(clause SET-81@bee281d4c653 (and resumed (not kept-branch)) (run refused))
 
 ; --- Settings › Environment -------------------------------------------------------------------------------
 
@@ -240,7 +258,7 @@
 (clause PLG-03@46393ec04216 (and (not by-settings) (= sw sw-bad)) (run refused) (plugin off))
 (clause PLG-04@5d8f202c936d (and by-settings configured (= sw sw-unset) (not (= ra ra-other))) (plugin runs))
 (clause PLG-43@4e0f6f88bcc1 (and by-settings (not (= sw sw-unset))) (run refused) (plugin off))
-(not-modelled PLG-05@b0dcf7539bba "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests")
+(not-modelled PLG-05@0fb8ae3defe3 "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests (git-workspace and orchestrator switched)")
 (not-modelled PLG-06@b54ce19220d3 "what the project's form saves: no outcome of a run")
 (not-modelled PLG-07@f9f33e69f1ca "what the project's form shows: no outcome of a run")
 (clause PLG-08@e8c7d49dc7a8 (and switched-on (= ra ra-other)) (plugin off))

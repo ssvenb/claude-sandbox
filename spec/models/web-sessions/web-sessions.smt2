@@ -37,7 +37,7 @@
 (declare-datatype Count ((c-none) (c-one) (c-many)))
 (declare-const roles Count)          ; the roles of roles.json
 (declare-const groups Count)         ; the project groups settings.json defines
-(declare-const picked-orch Bool)     ; the picked role has the orchestrator enabled for the picked group (ORC-03)
+(declare-const picked-orch Bool)     ; the picked role orchestrates the picked group (ORC-219), as the server's RoleInfo says (WEB-282)
 (declare-const branches-ok Bool)     ; the project's branches can be listed
 (assert (=> (= roles c-none) (not picked-orch)))
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
@@ -74,7 +74,7 @@
 (declare-datatype RR ((rr-unset) (rr-held) (rr-missing)))   ; resolveRole: unset, names a role of roles.json, names none
 (declare-const resolve-role RR)
 (declare-const cancelled Bool)       ; the user cancels the role prompt
-(declare-const role-orch Bool)       ; the role it runs as has the orchestrator enabled for the project's group
+(declare-const role-orch Bool)       ; the role it runs as orchestrates the project's group (ORC-219, WEB-282)
 (define-fun resolve () Bool (= event e-resolve))
 (define-fun prompts () Bool (and resolve (= resolve-role rr-unset) (= roles c-many)))
 (define-fun has-role () Bool                              ; Resolve has a role to run as
@@ -177,10 +177,10 @@
 (clause WEB-154@9d9c21bc6a44 (and box (= groups c-many)) (group-pick offered))
 (clause WEB-154@9d9c21bc6a44 (and box (= groups c-one)) (group-pick name-shown))
 (not-modelled WEB-155@391d7dbbb092 "which projects the project pick lists: a standalone fact, cannot conflict")
-(clause WEB-207@07eb878066b4 (and box picked-orch) (project-pick none) (branch-pick none) (starts group-run))
+(clause WEB-207@3328260be09f (and box picked-orch) (project-pick none) (branch-pick none) (starts group-run))
 (clause WEB-29@d02c84a6534f (and box (= roles c-many)) (role-pick offered))
 (clause WEB-29@d02c84a6534f (and box (= roles c-one)) (role-pick label-shown))
-(clause WEB-123@6f6c30ce95f9 box-project (project-pick offered) (starts project-session))
+(clause WEB-123@92796a06f07a box-project (project-pick offered) (starts project-session))
 (clause WEB-30@b644ccbead41 box-project (branch-pick offered) (new-branch offered))
 (not-modelled WEB-148@c1fd4b4c1f3a "how the branch pick is searched: a standalone fact, cannot conflict")
 (not-modelled WEB-149@1d40c78e04c4 "the branch pick's order: a standalone fact, cannot conflict")
@@ -256,9 +256,10 @@
 (clause WEB-178@8d5baf3f703a (and prompts cancelled) (starts nothing))
 (clause WEB-179@1d44249b25d3 (and resolve (= resolve-role rr-unset) (not (= roles c-many))) (asks-role no))
 (clause WEB-180@e522844bdb83 (and resolve (= resolve-role rr-missing)) (starts nothing) (resolve-error names-role))
-(clause WEB-181@b4b6d386bb99 (and resolves role-orch) (starts group-run))
+(clause WEB-181@b53d22d1987a (and resolves role-orch) (starts group-run))
 (clause WEB-182@33039db0ff25 (and resolves role-orch) (first-message issue-task-with-project))
-(clause WEB-183@92fe9347a09f (and resolves (not role-orch)) (starts project-session))
+(clause WEB-183@8bec7b9dabd6 (and resolves (not role-orch)) (starts project-session))
+(not-modelled WEB-282@1cc0dceb1032 "where the web UI learns which groups a role orchestrates (the server's RoleInfo): a standalone fact; the situation's picked-orch and role-orch are what it learns")
 
 ; --- › Session chat ----------------------------------------------------------------------------------------
 

@@ -143,6 +143,31 @@
 (assert (=> (= change untick-read) (not (= before l-none))))
 (assert (=> (= change untick-write) (= before l-write)))
 
+; --- the situation: a forge operation the github plugin provides (GH-26) -----------------------------------
+
+; The polling service runs it for the delegation service in the project's configuration without a
+; role (TOK-54, PLG-58), where the github plugin is enabled for the project's group.
+(declare-datatype Op ((op-none) (op-create) (op-merge)))
+(declare-const op Op)
+(define-fun forge () Bool (not (= op op-none)))
+(assert (=> forge (and in-view github-on)))
+(declare-const br-on-repo Bool)    ; forge.create-branch: the repo has a branch `name` already
+(declare-const pr-base-ok Bool)    ; forge.merge: the pull request's base is `base`
+(declare-const pr-merged Bool)     ; it is merged already
+(declare-const pr-closed Bool)     ; it is closed without being merged
+(declare-const pr-draft Bool)      ; it is a draft
+(declare-const pr-ci-pass Bool)    ; its CI passes on its head commit (GH-14)
+(declare-const pr-approved Bool)   ; an approving review, no reviewer whose latest review requests changes
+(declare-const gh-refuses Bool)    ; GitHub refuses or does not answer what the operation asks (GH-32)
+(assert (=> pr-merged (and (not pr-closed) (not pr-draft))))
+(assert (=> (not (= op op-create)) (not br-on-repo)))
+(assert (=> (not (= op op-merge)) (and (not pr-base-ok) (not pr-merged) (not pr-closed) (not pr-draft) (not pr-ci-pass) (not pr-approved))))
+(assert (=> (not forge) (not gh-refuses)))
+(define-fun forge-can () Bool (and has-repo on-github gh-ok))      ; GitHub is asked at all (GH-31)
+(define-fun forge-answered () Bool (and forge forge-can (not gh-refuses)))
+(define-fun merge-bad () Bool
+  (or (not pr-base-ok) (and (not pr-merged) (or pr-closed pr-draft (not pr-ci-pass) (not pr-approved)))))
+
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
 (outcome run-stops (yes) false)
@@ -197,6 +222,9 @@
 (outcome allowed-shown (yes no) form)
 (outcome denied-shown (yes no) form)
 (outcome paths-note (shown) false)         ; the paths have no effect without a role
+(outcome provides (forge-ops) false)       ; the github plugin provides forge.create-branch and forge.merge
+(outcome forge-result (created existed merged already failed) forge)
+(outcome forge-asks (nothing) false)       ; the operation asks GitHub nothing
 
 ; --- The plugin interface › The token interface ---------------------------------------------------------
 
@@ -248,8 +276,8 @@
 (clause TOK-40@f5413e4565a3 (and in-run gh-kind contents-write (not perms-wrong) (not allowed)) (push-paths none))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) denied) (denied-paths patterns))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) (not denied)) (denied-paths none))
-(clause TOK-54@81fd9789949e (and in-view grouped) (takes-poll yes))
-(clause TOK-54@81fd9789949e (and in-view (not grouped)) (takes-poll no))
+(clause TOK-54@43a663dc010b (and in-view grouped) (takes-poll yes))
+(clause TOK-54@43a663dc010b (and in-view (not grouped)) (takes-poll no))
 (clause TOK-56@6c1fa3a6b6f8 (and in-view gh-ok has-repo) (gh-answer token) (gh-scope repo))
 (not-modelled TOK-73@a021ceff5504 "the reuse time token-auth answers with: that a view's github-token is reused 40 minutes is TOK-58's outcome (view-mint); a run's token's reuse is no outcome of the model")
 (clause TOK-57@ddb4d7d3f745 saves-poll-wrong (save refused))
@@ -313,7 +341,14 @@
   (view-lists no) (branches cannot) (view-note no-token))
 (clause GH-24@22be725a1b80 (and in-view github-on (not has-repo)) (view-lists no) (branches none) (view-note none))
 (clause GH-25@e0852ac6a5b7 (and in-view github-on api-error) (view-lists no) (branches cannot) (view-note api-error))
-(not-modelled GH-26@1cabefdeae81 "which polling actions the plugin registers for the orchestrator: a standalone fact; what they do is the orchestrator model's (ORC-181..ORC-189)")
+(clause GH-26@d0f750694aff (and in-view github-on) (provides forge-ops))
+(clause GH-27@d0a77164720f (and (= op op-create) forge-answered (not br-on-repo)) (forge-result created))
+(clause GH-27@d0a77164720f (and (= op op-create) forge-answered br-on-repo) (forge-result existed))
+(clause GH-28@c3e1efc158cd (and (= op op-merge) forge-answered pr-base-ok (not pr-merged) (not pr-closed) (not pr-draft) pr-ci-pass pr-approved) (forge-result merged))
+(clause GH-29@05c7a8e00cc2 (and (= op op-merge) forge-answered pr-base-ok pr-merged) (forge-result already))
+(clause GH-30@bf531ff9815a (and (= op op-merge) merge-bad) (forge-result failed))
+(clause GH-31@d138f132ce10 (and forge (not forge-can)) (forge-result failed) (forge-asks nothing))
+(clause GH-32@c3ac79431c0b (and forge forge-can gh-refuses) (forge-result failed))
 
 ; --- SECURITY.md: Plugins › token-auth, › github ----------------------------------------------------------
 

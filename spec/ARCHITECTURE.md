@@ -377,6 +377,32 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
    a token, or None + why  →  a timed credential's mint (api.credential) → /run/credentials/<name> (ro)
 ```
 
+### The provider interface
+
+The core declares operations, and plugins provide them, so that a driver uses a plugin's work without
+naming the plugin (rule 1). The forge operations (PLG-55) are the first:
+
+| Operation | Takes | Answers |
+|---|---|---|
+| `forge.create-branch` | `{name}` | `{created, message}` |
+| `forge.merge` | `{number, base}` | `{merge_commit, message}` |
+
+```
+ provider plugin (github)                         driver (the delegation service)
+   api.provide(name, fn)                             views.provided(project, name, arg)
+   └─ registers fn as its action `name`                 │ the project's view lists who provides what
+                                                        ▼
+   polling service: the one enabled provider's action, a job (POLL-18), as plugin:<name>
+          │   none → "nothing provides it" · two or more → a configuration error naming them
+          ▼
+   its answer, checked against the declared shape, the declared fields alone handed on
+```
+
+An operation the core does not declare is refused at `register` (PLG-57). `tests/unit/test_architecture.py`
+holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
+(`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or `web/src`; comments,
+docstrings and test code may name them (PLG-63).
+
 ### Settings
 
 ```

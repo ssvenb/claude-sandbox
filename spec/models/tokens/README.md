@@ -59,6 +59,40 @@ stateDiagram-v2
     Off --> [*]
 ```
 
+The github plugin also provides the forge operations `forge.create-branch` and `forge.merge` (GH-26),
+which the polling service runs in a project's configuration without a role for the delegation service
+(TOK-54, PLG-58).
+
+```mermaid
+stateDiagram-v2
+    state "Forge operation asked" as Op
+    state "Failed, GitHub not asked" as NoGh
+    state "Asking GitHub" as Ask
+    state "Failed with GitHub's answer in one line" as GhFail
+    state "Branch created at the default branch's head: created true" as BrCreated
+    state "Branch there already, unchanged: created false" as BrExisted
+    state "Merged with a merge commit at the checked head" as PrMerged
+    state "Merged already: its merge commit, unchanged" as PrAlready
+    state "Failed, naming each fault, nothing merged" as PrFail
+
+    [*] --> Op
+    Op --> NoGh : no repo on GitHub, or no hostTokens github-app token (GH-31)
+    Op --> Ask : otherwise (GH-26)
+    Ask --> GhFail : GitHub refuses or does not answer (GH-32)
+    Ask --> BrCreated : create-branch, no branch name on the repo (GH-27)
+    Ask --> BrExisted : create-branch, the branch on the repo (GH-27)
+    Ask --> PrMerged : merge, base is base, open, not a draft, CI passing, approved, no changes requested (GH-28)
+    Ask --> PrAlready : merge, base is base, merged already (GH-29)
+    Ask --> PrFail : merge, another base, or not merged and closed, a draft, CI not passing or not approved (GH-30)
+    NoGh --> [*]
+    GhFail --> [*]
+    BrCreated --> [*]
+    BrExisted --> [*]
+    PrMerged --> [*]
+    PrAlready --> [*]
+    PrFail --> [*]
+```
+
 The github-app token's permissions are what the minter asks for: an entry's `permissions`, as given
 (TOK-35), or else those its `access` names (TOK-36), always with `metadata: read` (TOK-37). Where the
 configuration has no repo, the minter uses the App's first installation and asks for what

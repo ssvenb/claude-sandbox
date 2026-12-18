@@ -2,7 +2,7 @@
 """Layer 3, the agent service's daemon (REQUIREMENTS.md › Services › The agent service): one per user,
 its systemd user unit's command (service.json), on the service interface (services/interface). What
 a plugin has for the agent and the agent for a plugin, per open run (AGS-01), and the files an agent
-keeps on the host: each run's home copy (AGS-02..AGS-07, AGS-10).
+keeps on the host: each run's home copy (AGS-02..AGS-06, AGS-10).
 
 Its ops, each a run's plugin's or agent's (`plugin:<name>@<run>`, `agent:<name>@<run>`), each about
 that run alone (SVC-31):
@@ -12,8 +12,7 @@ that run alone (SVC-31):
     agent_home_handed(entries)       the agent's home as handed the sandbox         (the agent's)
     agent_home_spec()                that, for a container beside the sandbox       (a plugin's)
     agent_home()                     the run's home copy, homes/<agent>/<RUN_ID> (0700), made where
-                                     there is none (one where the agent kept it before moved first,
-                                     AGS-07): its path, which the agent mounts      (the agent's)
+                                     there is none: its path, which the agent mounts (the agent's)
     agent_home_copy(source, target, exclude?)   a path of the user's copied into it as `cp -a`
                                      does, the names `exclude` lists left out, replacing `target`
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
@@ -26,8 +25,7 @@ that run alone (SVC-31):
 A path in the copy is relative, holds no `..` and leads through no link in it (bad_request, nothing
 written); what it names is replaced, never written through (AGS-10). A run's home copy is kept when the
 run closes and across the daemon's restarts (AGS-06), until the driver's forget_run (AGS-05): which
-copy is the run's is in runs/<run>/home.json, kept with it. Then the run's copy where an agent kept it
-before (AGS-07's place) goes too, whichever agent's: no agent writes a file on the host itself (SVC-50).
+copy is the run's is in runs/<run>/home.json, kept with it. No agent writes a file on the host itself (SVC-50).
 
 The standard library alone.
 """
@@ -158,11 +156,11 @@ class Agent(Service):
             self.save(run)
         return None
 
-    # --- the run's home copy (AGS-02..AGS-07, AGS-10) -----------------------------------------------
+    # --- the run's home copy (AGS-02..AGS-06, AGS-10) -----------------------------------------------
 
     def copy_of(self, call) -> Path:
-        """The run's home copy, made where there is none (AGS-02), the one where the agent kept it
-        before moved there first (AGS-07); which it is recorded with the run (AGS-05)."""
+        """The run's home copy, made where there is none (AGS-02); which it is
+        recorded with the run (AGS-05)."""
         run = self._run(call)
         agent, run_id = call.caller.name, run_id_of(run)
         if not NAME.fullmatch(agent):
@@ -178,15 +176,7 @@ class Agent(Service):
                         drop(fd, run_id)
                     finally:
                         os.close(fd)
-                old = self.before(run, agent, run_id)
-                if old is not None:
-                    shutil.move(str(old), str(copy))
-                    try:
-                        old.parent.rmdir()  # the agent's old place, where nothing else is left in it
-                    except OSError:
-                        pass
-                else:
-                    copy.mkdir(mode=0o700)
+                copy.mkdir(mode=0o700)
             os.chmod(copy, 0o700)
             record = run.dir / RECORD
             if not record.exists():
@@ -194,17 +184,6 @@ class Agent(Service):
                 tmp.write_text(json.dumps({"agent": agent, "run_id": run_id}))
                 os.replace(tmp, record)
         return copy
-
-    @staticmethod
-    def before(run, agent: str, run_id: str) -> Path | None:
-        """AGS-07: the run's copy where the agent kept it before, in the run's environment's
-        ${XDG_STATE_HOME:-$HOME/.local/state}/claude-sandbox/<agent>-home/<RUN_ID>; None where there is none."""
-        env = run.args.get("env") or {}
-        base = env.get("XDG_STATE_HOME") or (f"{env['HOME']}/.local/state" if env.get("HOME") else "")
-        if not base:
-            return None
-        old = Path(base) / "claude-sandbox" / f"{agent}-home" / run_id
-        return old if old.is_dir() and not old.is_symlink() else None
 
     def _in_home(self, call, path, make: bool):
         """The home copy's directory holding `path`'s last name (a descriptor, None where missing and
@@ -330,7 +309,6 @@ class Agent(Service):
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 
     def forgetting(self, run_id: str) -> None:
-        self.forget_before(run_id.split("-", 1)[0])
         record = self.run_dir(run_id) / RECORD
         try:
             said = json.loads(record.read_text())
@@ -345,30 +323,6 @@ class Agent(Service):
                     drop(fd, rid)
                 finally:
                     os.close(fd)
-
-
-    def forget_before(self, rid: str) -> None:
-        """AGS-05: the run's copy where an agent kept it before the service did (AGS-07's place,
-        ${XDG_STATE_HOME:-~/.local/state}/claude-sandbox/<agent>-home/<RUN_ID>), never moved here (the
-        run not resumed since), gone too, whichever agent's; no link followed."""
-        if not RUN_ID.fullmatch(rid):
-            return
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path(self.home) / ".local/state") / "claude-sandbox"
-        try:
-            names = os.listdir(base)
-        except OSError:
-            return
-        for name in names:
-            if not (name.endswith("-home") and NAME.fullmatch(name[:-len("-home")])):
-                continue
-            try:
-                fd = os.open(base / name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            except OSError:
-                continue
-            try:
-                drop(fd, rid)
-            finally:
-                os.close(fd)
 
 
 def _read_login(folder: int, name: str) -> dict:

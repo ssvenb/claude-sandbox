@@ -14,8 +14,6 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
                                                and the services (their key and user units, SVC-03..SVC-06)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
-    installer.py stale-system-units ROOT DIR   install-host.sh: the system units in DIR it registered before
-                                               of units the manifests declare (INST-143)
 """
 from __future__ import annotations
 
@@ -698,27 +696,6 @@ class Install:
         ok(f"{name}: without {f['name']} (its drop-in {dropin} removed)")
 
 
-# --- install-host.sh ----------------------------------------------------------------------------------
-
-def stale_system_units(drivers: list[Driver], unit_dir: Path) -> list[str]:
-    """INST-143: the system units install-host.sh registered before (its comment opens the file) of
-    units its own copy's manifests declare (the delegation service's, ORC-76): to be stopped, disabled
-    and removed, so that the user unit takes over. Their names are the manifests', never a directory's."""
-    found = []
-    for d in drivers:
-        for u in d.get("units"):
-            file = unit_dir / u["name"]
-            if file.is_symlink() or not file.is_file():
-                continue
-            try:
-                ours = file.read_text(errors="replace").startswith("# install-host.sh's:")
-            except OSError:
-                continue
-            if ours:
-                found.append(u["name"])
-    return found
-
-
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
@@ -737,9 +714,6 @@ def main(argv: list[str]) -> int:
             Install(root, drivers, parse(drivers, argv[2:])).run()
         elif op == "check":  # load() has checked them
             pass
-        elif op == "stale-system-units":
-            for name in stale_system_units(drivers, Path(argv[2])):
-                print(name)
         else:
             print(__doc__, file=sys.stderr)
             return 2

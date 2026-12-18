@@ -229,37 +229,6 @@ def test_a_daemon_takes_the_place_of_a_socket_one_left_behind(home):
         d.stop()
 
 
-def test_a_session_daemon_of_before_the_service_gives_way_to_it(home):
-    """INST-142: a session daemon a client started (before the sandbox service's unit) is asked to
-    leave as the service starts at its socket; its sessions run on, for the service to take back."""
-    folder = home / wire.STATE / "sessions"
-    folder.mkdir(mode=0o700)
-    old = socket.socket(socket.AF_UNIX)
-    old.bind(str(folder / wire.SOCKET))
-    old.listen(4)
-    asked = []
-
-    def answer():
-        while True:
-            try:
-                conn, _ = old.accept()
-            except OSError:
-                return
-            with conn, conn.makefile("rb") as f:
-                op = json.loads(f.readline())["op"]
-                asked.append(op)
-                conn.sendall(json.dumps({"ok": {"v": 1, "stamp": "1", "pid": 1} if op == "hello" else {}}).encode() + b"\n")
-            if op == "shutdown":
-                old.close()
-                return
-    threading.Thread(target=answer, daemon=True).start()
-    d = serve(home)
-    try:
-        assert asked == ["hello", "shutdown"] and d.client.list() == []
-    finally:
-        d.stop()
-
-
 def test_a_terminal_session_is_attached_to_both_ways(served):
     told, s = started(served, ui="terminal", title="fix it", size=[30, 100])
     assert (told["session"]["ui"], told["session"]["title"], told["session"]["status"]) == ("terminal", "fix it", "working")

@@ -8,9 +8,7 @@ agent may write anything into what it is given, and hooks, plugins or settings i
 ~/.claude would run on this machine the next time Claude starts here, and in every later sandbox.
 The copy is the run's own, so a resumed run finds its conversation in it again; nothing else of
 what the agent changed comes back to yours. The agent service keeps it (AGS-02: its homes/claude/<RUN_ID>),
-and removes it once the run is deleted for good (AGS-05); one this agent kept itself before
-(claude-sandbox/claude-home/<RUN_ID>) the service moves to its place (AGS-07), and removes one it
-never got to once the run is deleted (AGS-05): this agent writes no file on the host itself (SVC-50).
+and removes it once the run is deleted for good (AGS-05): this agent writes no file on the host itself (SVC-50).
 
 Its host stage (on_start, after the plugins', so that one bringing its own credentials, the agent
 service's agent_auth_provided, has had its say): Claude Code's credentials stay on this machine. The

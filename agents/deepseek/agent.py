@@ -41,7 +41,7 @@ def start(run):
         run.die("DeepSeek needs an API key: pick an api-key authentication (from platform.deepseek.com) as the API key "
                 "of the deepseek agent")
 
-    # The run's home copy, the agent service's (AGS-02, AGT-62); one this agent kept itself before is moved there (AGS-07).
+    # The run's home copy, the agent service's (AGS-02, AGT-62).
     run.pass_mount(run.agent_home(), "/home/node/.dsh")
 
     # The role's model for the run's project group (the sandbox's AGENT_MODEL); unset: deepseek-v4-pro (chat.mjs).

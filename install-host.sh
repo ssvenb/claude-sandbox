@@ -13,8 +13,7 @@
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
-# NAME runs sandboxes through it rather than the docker group. A system unit an older install-host.sh
-# registered for a unit the drivers declare is removed: install.sh registers it as NAME's user unit.
+# NAME runs sandboxes through it rather than the docker group.
 # It restarts Docker only right after finding no container running: with some, Sysbox and the build
 # cache are left as they are, and said.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
@@ -223,20 +222,6 @@ UNIT
   else
     warn "$USER_NAME is in the docker group, which is root on this host, and the broker does without it: run this with --remove-from-docker-group (or: gpasswd -d $USER_NAME docker)."
   fi
-fi
-
-# A system unit an older install-host.sh registered (its comment opens the file) for a unit this
-# copy's manifests declare (the delegation service's, ORC-76): stopped, disabled and removed, so that
-# its user unit takes over (INST-143). The names are the manifests', never a directory's NAME can write.
-if have systemctl && [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
-  stale=$(python3 -I "$installer" stale-system-units "$here" "$unit_dir") || exit 1
-  [ -z "$stale" ] || step "The drivers' system units of before"
-  for unit in $stale; do
-    systemctl disable --now "$unit" || true
-    rm -f "$unit_dir/$unit"
-    systemctl daemon-reload
-    ok "$unit: no longer a system unit (install.sh runs it as $USER_NAME's user unit): stopped, disabled and removed"
-  done
 fi
 
 step "Done"

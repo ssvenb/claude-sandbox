@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-07), SECURITY.md's
+"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-06), SECURITY.md's
 AGS-10, and the service-wide requirements as they hold of the agent service (SVC-02, SVC-10, SVC-15,
 SVC-27, SVC-31, SVC-36, SVC-37).
 
@@ -310,28 +310,6 @@ def test_AGS_06_a_runs_home_copy_outlasts_its_close_and_the_daemons_restart_and_
     got = logged(done)
     assert Path(answered(got, "home")) == home_copy(cred.sb)
     assert got["note_before"] == "note a", f"AGS-06: the copy's files went: {got.get('kept_before')}"
-
-
-@pytest.mark.parametrize("xdg", [False, True], ids=["default", "XDG_STATE_HOME"])
-def test_AGS_07_a_runs_home_copy_where_the_agent_kept_it_before_is_moved_to_its_place(cred, mine, xdg):
-    """AGS-07: the run has a copy at ${XDG_STATE_HOME:-~/.local/state}/claude-sandbox/mine-home/<RUN_ID>
-    (from before the update): agent_home() moves it to agent/homes/mine/<RUN_ID>, its conversations
-    and all, and the old place is gone."""
-    mine(HOME_OPS)
-    extra = {}
-    base = cred.sb.home / ".local/state"
-    if xdg:
-        base = cred.sb.tmp / "xdg-state"
-        extra["XDG_STATE_HOME"] = str(base)
-    old = base / "claude-sandbox/mine-home" / cred.sb.env["RUN_ID"]
-    (old / "conversations").mkdir(parents=True)
-    (old / "conversations/one.jsonl").write_text("what was said")
-    done = cred.ok(cred(config=mine.config, ONLY_LOOK="1", **extra))
-    got = logged(done)
-    copy = home_copy(cred.sb)
-    assert Path(answered(got, "home")) == copy
-    assert (copy / "conversations/one.jsonl").read_text() == "what was said", "AGS-07: the old copy was not moved"
-    assert not old.exists(), f"AGS-07: {old} is still there"
 
 
 AUTH_PLUGIN = COMMON + '''

@@ -160,12 +160,6 @@ class Sandbox(Service):
 
     # --- the daemon ---------------------------------------------------------------------------------
 
-    def bind(self) -> None:
-        """Its socket; a session daemon a client of before INST-142 started there, made to give way
-        first (its sessions run on under their holders, and are taken back here)."""
-        old_daemon(self.dir / wire.SOCKET)
-        super().bind()
-
     def start(self, environ=None) -> None:
         super().start(environ)
         self.sessions = held.Sessions(self.dir)
@@ -622,40 +616,6 @@ def make_data_dir(home: Path, name: str) -> str:
     finally:
         os.close(fd)
     return str(path)
-
-
-def old_daemon(sock: Path) -> None:
-    """A session daemon of before INST-142 (a client started it; its hello names no service) that
-    answers at `sock`: asked to leave, and waited for (10 s at most). Its sessions run on."""
-    def ask(op):
-        conn = socket.socket(socket.AF_UNIX)
-        conn.settimeout(5)
-        folder = os.open(sock.parent, os.O_PATH | os.O_DIRECTORY)
-        try:
-            conn.connect(f"/proc/self/fd/{folder}/{sock.name}")
-            conn.sendall(wire.encode({"v": 1, "op": op, "args": {}}))
-            with conn.makefile("rb") as f:
-                return wire.decode(f.readline() or b"null")
-        finally:
-            os.close(folder)
-            conn.close()
-    try:
-        said = ask("hello")
-    except (OSError, ValueError):
-        return
-    ok = said.get("ok") if isinstance(said, dict) else None
-    if not isinstance(ok, dict) or "stamp" not in ok or "service" in ok:
-        return
-    try:
-        ask("shutdown")
-    except (OSError, ValueError):
-        pass
-    for _ in range(100):
-        try:
-            ask("hello")
-        except (OSError, ValueError):
-            return
-        time.sleep(0.1)
 
 
 if __name__ == "__main__":

@@ -61,7 +61,6 @@ VERSION = 1
 SOCKET = "sessions.sock"           # its name in the directory mounted into the container
 CONTAINER_DIR = "/run/delegation"  # where that directory is in the container
 TEXT = 100_000                     # characters of a task or a message
-LINE = 4 * TEXT                    # bytes of a request's line
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")  # a project's or a role's name
 SID = re.compile(r"[A-Za-z0-9_-]{1,64}")                  # a session's id, a question's
 BRANCH = re.compile(r"(?![-./])(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")  # a branch's name

@@ -122,7 +122,6 @@ def chat(tmp_path, monkeypatch, session_daemon):
     # Docker answers (revive() waits on it after a restart); the rest does nothing.
     docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
-    monkeypatch.setattr(paths, "RUN", [str(stub)])
     monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")

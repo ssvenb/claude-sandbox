@@ -348,16 +348,17 @@ def test_inst_94_an_unsafe_file_stops_each_service_naming_it(home, service, how)
 
 def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
     """INST-95: neither the user units install.sh writes (this repository's drivers, a flag's drop-in
-    among them) nor the system units install-host.sh writes."""
+    among them) nor the units install-host.sh writes (the broker's)."""
     host.session()
     host.node()
     done = host.install("--bind", "box")
     assert done.returncode == 0, done.stdout + done.stderr
     host.root()
-    system = host.install_host("--checkout", REPO)
+    system = host.install_host()
     assert system.returncode == 0, system.stdout + system.stderr
     units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
-    assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf"}
+    assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
+                                       "claude-sandbox-broker.service"}
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
 
 

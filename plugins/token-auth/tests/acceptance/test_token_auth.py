@@ -284,9 +284,10 @@ def test_TOK_67_a_private_key_the_user_cannot_read_stops_the_run_naming_the_auth
     assert done.returncode != 0 and done.build is None and "'coder'" in done.stderr, done.stderr
 
 
-# --- TOK-21, TOK-33, TOK-60, TOK-69: what the token interface answers a run --------------------
+# --- TOK-21, TOK-33, TOK-60: what the token interface answers a run ---------------------------
 
 def test_TOK_21_a_runs_github_token_is_minted_on_request_scoped_to_its_repo_with_its_entrys_permissions(run, github_api):
+    """TOK-21; TOK-73: a run's requests get no reuse: two requests in a run, two tokens minted."""
     done = run.ok(run(config=run.tokens({**GH, "access": "review"}), PROBE_ASK="github-app:repo github-app:repo"))
     first, second = [a["token"] for a in done.probe]
     assert first != second  # each request minted anew
@@ -325,14 +326,7 @@ def test_TOK_60_what_the_runs_github_token_is_granted_is_answered_capped_minting
     assert github_api.minted() == []
 
 
-def test_TOK_69_a_project_groups_run_mints_its_github_token_from_the_apps_first_installation_for_every_repo(run, github_api):
-    github_api.order = [9, 7]
-    done = run.ok(run("--group", "test", config=run.tokens({**GH, "access": "write"}, repo=""), PROBE_ASK="github-app:repo"))
-    assert run.answer(done, "repo")["token"].startswith("ghs_9_")
-    assert asked_for(github_api) == [({**READ_ALL, "issues": "write"}, None)]
-
-
-# --- TOK-10: the installation that owns the repo -------------------------------------------------------
+# --- TOK-10: the installation that owns the repo (TOK-69: test_orchestrator_token.py) -----------------
 
 def test_TOK_10_a_github_app_token_comes_from_the_installation_that_owns_the_repo(run, github_api):
     github_api.order = [9, 7]  # the App's first installation is another's

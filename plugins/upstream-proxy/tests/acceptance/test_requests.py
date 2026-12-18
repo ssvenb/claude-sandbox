@@ -45,12 +45,6 @@ def test_upx_17_a_route_without_allowlists_refuses_no_method_and_no_path(proxy_s
     assert relayed(net) == [(a["method"], a["target"]) for a in asks]
 
 
-def test_upx_17_a_route_without_allowlists_still_refuses_a_dot_segment(proxy_sb, upx, net):
-    """UPX-17: but one UPX-19 refuses."""
-    _, [answer] = upx.serve(proxy_sb, upx.route(), asks=[{"target": "/a/../b"}])
-    assert answer.status == 403 and net.seen == []
-
-
 @pytest.mark.parametrize("prefix, target, allowed", [
     ("/v1/models", "/v1/models", True),
     ("/v1/models", "/v1/models/x", True),

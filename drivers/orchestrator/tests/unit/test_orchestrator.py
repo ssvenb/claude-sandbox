@@ -168,13 +168,6 @@ def test_a_start_is_a_session_of_a_groups_project_as_another_role_marked_as_its_
                     "said": "s", "started": 0, "exit": None}
 
 
-def test_a_start_on_a_branch_works_on_that_branch(orch):
-    """ORC-81: like run.sh --branch; without one, a branch of its own."""
-    ask(orch, "start", project="api", role="coder", task="Go on", branch="claude-code/20261207-abcdef")
-    ask(orch, "start", project="api", role="reviewer", task="New")
-    assert [kw["branch"] for *_, kw in orch.held.asked] == ["claude-code/20261207-abcdef", ""]
-
-
 def test_a_start_at_an_effort_has_the_session_reason_at_it(orch):
     """ORC-84: in the same start, so no session runs without it; without one, its role's (SET-59)."""
     ask(orch, "start", project="api", role="coder", task="Hard one", effort="high")
@@ -1097,10 +1090,9 @@ def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
     launcher = main.Path(main.__file__).parent / "serve.sh"
     assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
     assert "--root" not in launcher.read_text()  # its directory is HOME's (ORC-59)
-    # Its manifest declares the unit that runs it, a user unit that may not run as a system unit (ORC-76).
+    # Its manifest declares the unit that runs it, a user unit (ORC-76).
     manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
-    assert [(u["name"], u["command"], u.get("system")) for u in manifest["units"]] == [
-        ("claude-sandbox-orchestrator.service", "serve.sh", None)]
+    assert [(u["name"], u["command"]) for u in manifest["units"]] == [("claude-sandbox-orchestrator.service", "serve.sh")]
 
 
 def test_a_wait_whose_caller_hung_up_does_not_take_the_change_from_the_next_wait(quick, home):

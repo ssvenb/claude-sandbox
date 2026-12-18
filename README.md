@@ -56,11 +56,9 @@ plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/)
 every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
 has the web UI's service listen on HOST without a login, and a later run without it puts it back
 on loopback, with its login). `install.sh` never runs `install-host.sh`: it names what is missing,
-with the command. Where NAME has no
-systemd user session (the web UI a system service, say), add `--checkout DIR` (NAME's checkout):
-it registers as system units run as NAME the units a driver declares may run as one, which
-`install.sh` cannot. The orchestrator's delegation service is a user unit alone: a system unit of
-it an older `install-host.sh` registered is stopped, disabled and removed.
+with the command. The drivers' services (the web UI's, the orchestrator's delegation service) are
+NAME's systemd user units, which `install.sh` registers; a system unit of one an older
+`install-host.sh` registered is stopped, disabled and removed.
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and

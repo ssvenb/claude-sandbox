@@ -270,12 +270,16 @@ def entry_path(sb, run: str, key: str) -> str:
     return said["ok"]
 
 
-def test_SEC_73_DATA_12_the_runs_keys_host_keys_and_log_are_its_entries_only_the_user_reads(gcp, sb, short_tmp):
+def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_only_the_user_reads(gcp, sb, short_tmp):
     """SEC-73, DATA-12: after `vm up`, gcp-vm's entries of the run in the plugin data service hold the
     run's SSH key, the VM's host key and the broker's log `broker.log`, each in a file of mode 0600; the
-    run's exit hook removes them all; nothing of gcp-vm's under TMPDIR (no $TMPDIR/gcp-vm-<uid>)."""
+    run's exit hook removes them all; nothing of gcp-vm's under TMPDIR (no $TMPDIR/gcp-vm-<uid>).
+    VM-106: the broker logs to the run's entry `broker.log` while it runs, removed with the run's other
+    entries."""
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
+    assert gcp.until(lambda: gcp.entries().get("broker.log"), 10), \
+        f"VM-106: no lines of the broker's in the run's entry broker.log: {sorted(gcp.entries())}"
     key = gcp.vm("key").stdout.decode()
     entries = gcp.entries()
     texts = {k: v if isinstance(v, str) else json.dumps(v) for k, v in entries.items()}
@@ -293,19 +297,6 @@ def test_SEC_73_DATA_12_the_runs_keys_host_keys_and_log_are_its_entries_only_the
     assert gcp.entries() == {}, f"SEC-73: the run's exit hook left its entries {sorted(gcp.entries())}"
     left = sorted(str(p) for p in short_tmp.glob(f"gcp-vm-{os.getuid()}*"))
     assert left == [], f"SEC-73: gcp-vm keeps the run's files under TMPDIR: {left}"
-
-
-def test_VM_106_the_brokers_log_is_the_runs_entry_broker_log(gcp):
-    """VM-106: the broker logs to the run's entry `broker.log` of the plugin data service while it
-    runs; the run's exit hook removes it with the run's other entries (SEC-73)."""
-    stage = gcp.start()
-    try:
-        assert gcp.vm("up").returncode == 0
-        assert gcp.until(lambda: gcp.entries().get("broker.log"), 10), \
-            f"VM-106: no lines of the broker's in the run's entry broker.log: {sorted(gcp.entries())}"
-    finally:
-        stage.finish()
-    assert "broker.log" not in gcp.entries(), "VM-106: the run's entry broker.log outlived the run"
 
 
 def test_SEC_82_SBX_06_PLG_54_the_brokers_socket_is_the_sandbox_services(gcp, sb):

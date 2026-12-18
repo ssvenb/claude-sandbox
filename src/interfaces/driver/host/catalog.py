@@ -19,21 +19,13 @@ from interfaces.plugin.host.plugins import plugin_root
 from . import config
 
 
-def _read(path: Path):
-    try:
-        found = json.loads(path.read_text())
-    except (OSError, ValueError, UnicodeDecodeError):
-        return None
-    return found if isinstance(found, dict) else None
-
-
 def kernel(env=None) -> dict:
     """The sandbox's own manifest: its sections and its settings, the agents shipped to pick from."""
     return config.kernel(os.environ if env is None else env)
 
 
 def _each(root: Path, name: str) -> list[tuple[str, dict]]:
-    found = [(p.parent.name, _read(p)) for p in sorted(root.glob(f"*/{name}"))]
+    found = [(p.parent.name, config._read(p)) for p in sorted(root.glob(f"*/{name}"))]
     return [(n, m) for n, m in found if m is not None]
 
 

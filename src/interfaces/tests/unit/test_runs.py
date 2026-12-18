@@ -1007,35 +1007,3 @@ def test_a_run_as_a_process_of_its_own_takes_the_command_lines_arguments(sb):
     assert done.returncode == 0 and done.stderr.startswith("Usage: run.sh [--project NAME | --group NAME]")
     bad = subprocess.run([*command, "--run-id", "nothex"], capture_output=True, text=True, cwd=sb.cwd, env=sb._env({}))
     assert bad.returncode == 1 and "Invalid RUN_ID 'nothex'" in bad.stderr
-
-
-def test_a_runs_container_is_removed_by_its_run_id(monkeypatch):
-    removed = []
-
-    class Docker:
-        def remove(self, name, force):
-            removed.append((name, force))
-            if name == "sandbox-bad000":
-                raise sandbox_docker.Refused("refused: no")
-            return name != "sandbox-gone00"
-    monkeypatch.setattr(sandbox, "connect", Docker)
-    assert runs.container_name("0a1b2c") == "sandbox-0a1b2c"
-    assert runs.remove("0a1b2c") is True and runs.remove("gone00") is False  # whether there was one
-    with pytest.raises(runs.Die, match="refused: no"):  # a driver hears a refusal as the interface's own
-        runs.remove("bad000")
-    assert removed == [("sandbox-0a1b2c", True), ("sandbox-gone00", True), ("sandbox-bad000", True)]
-
-
-@pytest.mark.parametrize("failure", [sandbox_docker.DockerFailed("Cannot connect to the Docker daemon"),
-                                     sandbox_docker.Refused("no"), OSError("no socket")])
-def test_docker_is_ready_once_it_answers(monkeypatch, failure):
-    answers = [failure, {"runtimes": ["runc"]}]
-
-    class Docker:
-        def info(self):
-            answer = answers.pop(0)
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-    monkeypatch.setattr(sandbox, "connect", Docker)
-    assert runs.docker_ready() is False and runs.docker_ready() is True

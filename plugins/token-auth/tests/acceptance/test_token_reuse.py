@@ -20,22 +20,16 @@ def host_tokens():
     return {"token-auth": {"hostTokens": [GH]}}
 
 
-def test_TOK_73_CRED_12_a_views_github_token_is_reused_while_its_40_minutes_last(run, github_api):
+def test_TOK_73_CRED_12_TOK_58_a_views_reused_token_is_kept_in_memory_alone_never_in_a_file(run, sb, github_api,
+                                                                                            short_tmp):
     """TOK-73, CRED-12, TOK-58: a second view right after the first is answered with the same token,
-    minted once."""
-    config = run.tokens(**host_tokens())
-    first = view_token(run, config)
-    second = view_token(run, config)
-    assert second == first and len(REPO_TOKENS(github_api)) == 1, \
-        f"TOK-73: minted {len(REPO_TOKENS(github_api))} times for two views ({first}, {second})"
-
-
-def test_TOK_58_a_reused_token_is_kept_in_memory_alone_never_in_a_file(run, sb, github_api, short_tmp):
-    """TOK-58 (SECURITY.md), CRED-12: the view's reused token is in no file on this machine: not in HOME
-    (the services' directories among it), not in TMPDIR, not in the test's own directory; the
-    token-auth plugin keeps none itself."""
+    minted once. TOK-58 (SECURITY.md), CRED-12: the view's reused token is in no file on this machine:
+    not in HOME (the services' directories among it), not in TMPDIR, not in the test's own directory;
+    the token-auth plugin keeps none itself."""
     token = view_token(run, run.tokens(**host_tokens()))
-    view_token(run, run.tokens(**host_tokens()))  # reused (TOK-73)
+    second = view_token(run, run.tokens(**host_tokens()))
+    assert second == token and len(REPO_TOKENS(github_api)) == 1, \
+        f"TOK-73: minted {len(REPO_TOKENS(github_api))} times for two views ({token}, {second})"
     holding = []
     for top in {sb.tmp, sb.home, Path(short_tmp), Path(sb.env.get("TMPDIR") or short_tmp)}:
         for path in Path(top).rglob("*"):
@@ -45,14 +39,6 @@ def test_TOK_58_a_reused_token_is_kept_in_memory_alone_never_in_a_file(run, sb, 
             except OSError:
                 pass
     assert holding == [], f"TOK-58: the token is kept in {holding}"
-
-
-def test_TOK_73_a_runs_github_token_is_minted_on_each_request(run, github_api):
-    """TOK-73: a run's requests get no reuse: two requests in a run, two tokens minted."""
-    done = run.ok(run(config=run.tokens(GH), PROBE_ASK="github-app:repo github-app:repo"))
-    tokens = [a["token"] for a in done.probe if a["which"] == "repo"]
-    assert len(tokens) == 2 and tokens[0] != tokens[1], tokens
-    assert len(REPO_TOKENS(github_api)) == 2
 
 
 def test_CRED_15_a_run_is_never_answered_with_the_views_reused_token(run, github_api):

@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # The machine-wide setup that ./install.sh needs, for the user who will run it: root only.
 #
-#   sudo ./install-host.sh --user NAME [--checkout DIR] [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
+#   sudo ./install-host.sh --user NAME [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
 #
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
-#   --checkout DIR        NAME's checkout: the units the drivers' manifests (this copy's drivers/*/driver.json)
-#                         mark `system`, as system units of DIR run as NAME, for a NAME without a
-#                         systemd user session (a web UI that is a system service), and a polkit rule
-#                         letting NAME restart them (the web UI's Update and restart)
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #                         (running containers leave Sysbox as it is, and that is said)
@@ -17,23 +13,23 @@
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
-# NAME runs sandboxes through it rather than the docker group. It restarts Docker only right after
-# finding no container running: with some, Sysbox and the build cache are left as they are, and said.
+# NAME runs sandboxes through it rather than the docker group. A system unit an older install-host.sh
+# registered for a unit the drivers declare is removed: install.sh registers it as NAME's user unit.
+# It restarts Docker only right after finding no container running: with some, Sysbox and the build
+# cache are left as they are, and said.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
 # nothing from ./install.sh (no venv), so root can run it from a copy it owns rather than from the
 # service user's checkout. Safe to run again: a second run with the same arguments changes nothing.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-USER_NAME="" CHECKOUT="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
+USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
       USER_NAME=$2; shift ;;
-    --checkout) [ $# -ge 2 ] || { echo "--checkout needs a directory." >&2; usage 1 >&2; }
-      CHECKOUT=$2; shift ;;
     --remove-from-docker-group) REMOVE_FROM_DOCKER_GROUP=1 ;;
     --sysbox-version) [ $# -ge 2 ] || { echo "--sysbox-version needs a version." >&2; usage 1 >&2; }
       SYSBOX_VERSION=${2#v}; shift ;;
@@ -56,25 +52,13 @@ WARNED=0
 [ -n "$USER_NAME" ] || { echo "--user is required." >&2; usage 1 >&2; }
 id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
-if [ -n "$CHECKOUT" ]; then
-  # A system unit's command is in DIR, which NAME controls: a line break in it would add a directive of
-  # NAME's choosing to root's unit (ExecStartPre=+…, run as root whatever User= says). INST-83.
-  case $CHECKOUT in
-    *[[:cntrl:]]*) die "--checkout: the directory's path has a control character (a line break, say): refused, as it would add lines to a system unit." ;;
-  esac
-  { [ -f "$CHECKOUT/install.sh" ] && [ -d "$CHECKOUT/drivers" ]; } ||
-    die "--checkout $CHECKOUT: no claude-sandbox checkout (no install.sh and drivers/ there)."
-  CHECKOUT=$(cd "$CHECKOUT" && pwd)
-fi
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
 
-# The drivers' manifests, this copy's and never --checkout's, which NAME may write (INST-82): checked
-# before anything changes, and with --checkout, the units they mark `system` and their commands in
-# it, one a line (NAME<TAB>COMMAND). No driver's code runs here (INST-81). Read with the system's
-# python3, which a host without it gets in the packages below first.
+# The drivers' manifests, this copy's: checked before anything changes (INST-59). No driver's code
+# runs here (INST-81). Read with the system's python3, which a host without it gets in the packages
+# below first.
 installer="$here/src/interfaces/driver/host/installer.py"
-read_manifests() { SYSTEM_UNITS=$(python3 -I "$installer" system-units "$here" ${CHECKOUT:+"$CHECKOUT"}) || exit 1; }
-SYSTEM_UNITS=""
+read_manifests() { python3 -I "$installer" check "$here" || exit 1; }
 if have python3; then read_manifests; manifests_read=1; else manifests_read=0; fi
 
 step "Packages"
@@ -177,7 +161,6 @@ esac
 step "Docker broker"
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
 unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
-polkit_dir=${POLKIT_RULES_DIR:-/etc/polkit-1/rules.d}
 in_docker_group() { id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; }
 # write_if_changed <file>: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
 write_if_changed() {
@@ -242,66 +225,18 @@ UNIT
   fi
 fi
 
-# The drivers' units their manifests mark `system`, as system units, for a NAME whose install.sh
-# cannot register them as user units (no systemd user session). Each runs as NAME, the checkout's
-# command, as the user unit would; of the manifest, only its name, description, command and the
-# units it starts after (INST-83).
-if [ -n "$CHECKOUT" ]; then
-  step "The drivers' system units"
-  # A system unit registered here before whose driver no longer declares that it may run as one (the
-  # delegation service's, ORC-76): stopped, disabled and removed, so that its user unit takes over (INST-143).
-  if have systemctl && [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
-    stale=$(python3 -I "$installer" stale-system-units "$here" "$unit_dir") || exit 1
-    for unit in $stale; do
-      systemctl disable --now "$unit" || true
-      rm -f "$unit_dir/$unit"
-      systemctl daemon-reload
-      ok "$unit: no longer a system unit (its driver runs it as $USER_NAME's user unit): stopped, disabled and removed"
-    done
-  fi
-  mapfile -t units < <(printf '%s' "$SYSTEM_UNITS")
-  if [ ${#units[@]} = 0 ]; then
-    ok "no driver declares a unit that may run as a system unit"
-  elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
-    for row in "${units[@]}"; do
-      warn "No systemd here: ${row%%$'\t'*} not registered; start ${row#*$'\t'} as $USER_NAME yourself."
-    done
-  else
-    # PATH with NAME's own tools (uv, in ~/.local/bin): what the units start runs docker, uv, git and jq.
-    home=$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)
-    path="${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    # No home (INST-86, INST-87): the system directories alone, and said, since uv is not on them.
-    [ -n "$home" ] || warn "$USER_NAME has no home directory, so the system units will not find commands in ~/.local/bin (uv among them)."
-    for row in "${units[@]}"; do
-      unit=${row%%$'\t'*}
-      text=$(python3 -I "$installer" system-unit "$here" "$unit" "$CHECKOUT" "$USER_NAME" "$path") || exit 1
-      CHANGED=0
-      write_if_changed "$unit_dir/$unit" <<<"$text"
-      if [ "$CHANGED" = 1 ]; then
-        systemctl daemon-reload
-        systemctl enable --now "$unit"
-        systemctl try-restart "$unit"
-        ok "$unit (set up: $CHECKOUT, as $USER_NAME)"
-      else
-        systemctl is-active --quiet "$unit" || systemctl enable --now "$unit"
-        ok "$unit"
-      fi
-      # Read, never touched (a home directory): NAME's install.sh disables it, next time it runs.
-      if [ -n "$home" ] && [ -f "$home/.config/systemd/user/$unit" ]; then
-        warn "$USER_NAME also has a user unit $unit beside the system one: run ./install.sh as $USER_NAME, which disables it."
-      fi
-    done
-    # The web UI's Update and restart runs as NAME and restarts these units (WEB-236): polkit lets
-    # NAME restart them, nothing else (INST-96, INST-97). polkitd reads rules.d as it changes.
-    names=$(for row in "${units[@]}"; do printf '%s ' "${row%%$'\t'*}"; done)
-    if [ -d "$polkit_dir" ]; then
-      text=$(python3 -I "$installer" polkit-rule "$here" "$USER_NAME") || exit 1
-      write_if_changed "$polkit_dir/50-claude-sandbox.rules" <<<"$text"
-      ok "$USER_NAME may restart ${names% } (polkit: $polkit_dir/50-claude-sandbox.rules)"
-    else
-      warn "No polkit rules here ($polkit_dir: no polkit, or one older than 0.106): $USER_NAME cannot restart ${names% }, so Update and restart says so; after an update, run: sudo systemctl restart ${names% }"
-    fi
-  fi
+# A system unit an older install-host.sh registered (its comment opens the file) for a unit this
+# copy's manifests declare (the delegation service's, ORC-76): stopped, disabled and removed, so that
+# its user unit takes over (INST-143). The names are the manifests', never a directory's NAME can write.
+if have systemctl && [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+  stale=$(python3 -I "$installer" stale-system-units "$here" "$unit_dir") || exit 1
+  [ -z "$stale" ] || step "The drivers' system units of before"
+  for unit in $stale; do
+    systemctl disable --now "$unit" || true
+    rm -f "$unit_dir/$unit"
+    systemctl daemon-reload
+    ok "$unit: no longer a system unit (install.sh runs it as $USER_NAME's user unit): stopped, disabled and removed"
+  done
 fi
 
 step "Done"

@@ -26,16 +26,3 @@ export function useTheme(): [ThemeMode, (mode: ThemeMode) => void] {
   }, []);
   return [mode, pick];
 }
-
-/** Runs `fn` whenever the page's colours change: the switch was used, or the browser's setting changed. */
-export function useThemeChange(fn: () => void): void {
-  useEffect(() => {
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    media.addEventListener('change', fn);
-    document.addEventListener(CHANGED, fn);
-    return () => {
-      media.removeEventListener('change', fn);
-      document.removeEventListener(CHANGED, fn);
-    };
-  }, [fn]);
-}

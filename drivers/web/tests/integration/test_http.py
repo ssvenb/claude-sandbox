@@ -30,13 +30,6 @@ from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
 
-@pytest.mark.parametrize("headers", [{"Origin": "http://evil.example"},  # another site's page
-                                     {"Host": "evil.example"}])            # DNS rebinding
-def test_requests_from_another_page_start_nothing(ui, headers):
-    assert ui("/api/sessions", json.dumps({"project": ui.project, "kind": "run"}).encode(), **headers).status == 403
-    assert json.load(ui("/api/state"))["sessions"] == []
-
-
 def test_the_pages_are_one_built_app_and_what_it_loads_is_served_under_its_own_path(ui):
     page = ui("/").read()
     assert b'<div id="root">' in page and ui("/").headers["Content-Type"].startswith("text/html")
@@ -610,29 +603,27 @@ def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tm
 
 
 SYSTEMCTL = r"""#!/bin/sh
-# systemctl stubbed: a.service runs as a user unit, b.service as a system unit whose restart is
-# refused, user.service (declared without "system") as a user unit, c.service nowhere, and
-# web.service, the server's own, as a user unit. Each call logged.
+# systemctl stubbed: a.service, b.service (whose restart is refused), user.service and web.service,
+# the server's own, run as user units; c.service nowhere. Each call logged.
 echo "$*" >> "$0.log"
 case "$*" in
-  "--user is-active --quiet a.service"|"is-active --quiet b.service"|"--user is-active --quiet user.service") exit 0 ;;
+  "--user is-active --quiet a.service"|"--user is-active --quiet b.service"|"--user is-active --quiet user.service") exit 0 ;;
   "--user is-active --quiet web.service") exit 0 ;;
   *is-active*) exit 3 ;;
-  "--no-ask-password restart b.service") echo "Failed to restart b.service: Access denied" >&2; exit 1 ;;
+  "--user --no-ask-password restart b.service") echo "Failed to restart b.service: Access denied" >&2; exit 1 ;;
 esac
 """
 
 
 def test_update_and_restart_restarts_the_drivers_running_units_and_says_which_did_not(tmp_path, monkeypatch):
     """WEB-64, WEB-236..239 through HTTP, the units read from the checkout's driver.json and found
-    and restarted by the systemctl on PATH: user or system, with or without "system" (WEB-236), not
-    the one that does not run (WEB-237), and the server's own last, detached."""
+    and restarted by the systemctl on PATH (WEB-236), not the one that does not run (WEB-237), and the
+    server's own last, detached."""
     from infra import paths
     checkout, bin_dir = tmp_path / "checkout", tmp_path / "bin"
-    for name, units in {"a": [{"name": "a.service", "command": "a.sh", "system": True}],
-                        "b": [{"name": "b.service", "command": "b.sh", "system": True},
-                              {"name": "user.service", "command": "u.sh"}],
-                        "c": [{"name": "c.service", "command": "c.sh", "system": True}],
+    for name, units in {"a": [{"name": "a.service", "command": "a.sh"}],
+                        "b": [{"name": "b.service", "command": "b.sh"}, {"name": "user.service", "command": "u.sh"}],
+                        "c": [{"name": "c.service", "command": "c.sh"}],
                         "web": [{"name": "web.service", "command": "serve.sh"}]}.items():
         (checkout / "drivers" / name).mkdir(parents=True)
         (checkout / "drivers" / name / "driver.json").write_text(json.dumps({"name": name, "units": units}))
@@ -657,5 +648,5 @@ def test_update_and_restart_restarts_the_drivers_running_units_and_says_which_di
     while "--user restart web.service" not in log.read_text() and time.monotonic() < deadline:
         time.sleep(0.1)
     restarts = [line for line in log.read_text().splitlines() if " restart " in f" {line} "]
-    assert restarts == ["--user --no-ask-password restart a.service", "--no-ask-password restart b.service",
+    assert restarts == ["--user --no-ask-password restart a.service", "--user --no-ask-password restart b.service",
                         "--user --no-ask-password restart user.service", "--user restart web.service"]

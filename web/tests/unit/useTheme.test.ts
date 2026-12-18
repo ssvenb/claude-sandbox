@@ -1,14 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTheme, useThemeChange } from '@ui/hooks/useTheme';
-
-// jsdom has no matchMedia: one that never changes, to listen to.
-const media = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+import { afterEach, describe, expect, it } from 'vitest';
+import { useTheme } from '@ui/hooks/useTheme';
 
 describe('useTheme', () => {
-  beforeEach(() => vi.stubGlobal('matchMedia', () => media));
   afterEach(() => {
-    vi.unstubAllGlobals();
     delete document.documentElement.dataset.theme;
     localStorage.clear();
   });
@@ -31,17 +26,5 @@ describe('useTheme', () => {
     expect(one.result.current[0]).toBe('light');
     act(() => one.result.current[1]('dark'));
     expect(two.result.current[0]).toBe('dark');
-  });
-
-  it('runs on a change of the colours from the switch or the browser, until the component is gone', () => {
-    const fn = vi.fn();
-    const { result, unmount } = renderHook(() => { useThemeChange(fn); return useTheme(); });
-    act(() => result.current[1]('dark'));
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(media.addEventListener).toHaveBeenCalledWith('change', fn);
-    unmount();
-    expect(media.removeEventListener).toHaveBeenCalledWith('change', fn);
-    document.dispatchEvent(new Event('themechange'));
-    expect(fn).toHaveBeenCalledTimes(1);
   });
 });

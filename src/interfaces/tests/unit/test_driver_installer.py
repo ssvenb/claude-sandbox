@@ -4,7 +4,6 @@ core writes for them (ARCHITECTURE.md, "Anatomy of a driver"). install.sh and in
 it over a host of stand-ins are tests/test_install.py's."""
 import json
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -35,7 +34,7 @@ def drivers(tmp_path, **manifests):
 def test_a_manifest_is_taken_with_its_defaults():
     m = installer.check("d.json", {"units": [{"name": "u.service", "command": "serve.sh"}]})
     assert m["launchers"] == [] and m["flags"] == []
-    assert m["units"] == [{"name": "u.service", "description": "u.service", "command": "serve.sh", "after": [], "system": False}]
+    assert m["units"] == [{"name": "u.service", "description": "u.service", "command": "serve.sh", "after": []}]
     assert installer.check("d.json", WEB_LIKE)["flags"][1] == {"name": "--fast", "value": None, "help": "a switch", "unitArgs": None}
 
 
@@ -49,7 +48,6 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"units": [{"name": "u", "command": "a"}]}, "units[0].name is not a unit's name"),
     ({"units": [{"name": "u.service", "command": "../../evil"}]}, "units[0].command is not a path inside"),
     ({"units": [{"name": "u.service", "command": "a", "user": "root"}]}, "units[0] has no key user"),
-    ({"units": [{"name": "u.service", "command": "a", "system": "yes"}]}, "units[0].system is not true or false"),
     ({"units": [{"name": "u.service", "command": "a", "description": "x\nExecStartPre=/bin/evil"}]}, "units[0].description is not a line"),
     ({"units": [{"name": "u.service", "command": "a", "after": ["x y"]}]}, "units[0].after is not a unit's name"),
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
@@ -158,7 +156,7 @@ def test_main_says_a_usage_error_with_status_2_and_a_refusal_with_1(two, tmp_pat
     assert "❌ --skip nope" in capsys.readouterr().err
 
 
-# --- the units the core writes (INST-66, INST-69, INST-83) ----------------------------------------------
+# --- the units the core writes (INST-66, INST-69) ----------------------------------------------
 
 def test_a_flag_reaches_the_hook_as_its_variable():
     assert installer.flag_env("--bind") == "DRIVER_FLAG_BIND"
@@ -193,96 +191,15 @@ def test_a_word_of_a_units_command_is_taken_literally_by_systemd(word, quoted):
     assert installer.systemd_quote(word) == quoted
 
 
-def test_a_system_unit_runs_as_the_user_and_takes_only_name_description_command_and_after():
-    """INST-83."""
-    unit = installer.check("d", {"units": [{"name": "o.service", "description": "100% o", "command": "serve.sh",
-                                            "after": ["a.service"], "system": True}]})["units"][0]
-    text = installer.system_unit(unit, "/home/svc/my checkout/drivers/o/serve.sh", "svc", "/home/svc/.local/bin:/usr/bin")
-    assert text == ("# install-host.sh's: 100% o, as svc.\n[Unit]\nDescription=100%% o, as svc\nAfter=a.service\n\n"
-                    '[Service]\nUser=svc\nExecStart="/home/svc/my checkout/drivers/o/serve.sh"\n'
-                    'Environment="PATH=/home/svc/.local/bin:/usr/bin"\n'
-                    "Restart=on-failure\nRestartSec=5\n\n"
-                    "[Install]\nWantedBy=multi-user.target\n")
-
-
-def test_a_system_unit_gets_its_path_character_for_character():
-    """INST-84: NAME's ~/.local/bin with a `$` in it reaches the unit as it is; ExecStart= keeps `$$`."""
-    unit = installer.check("d", {"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})["units"][0]
-    path = "/home/a$b/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    text = installer.system_unit(unit, "/home/a$b/c/drivers/o/serve.sh", "svc", path)
-    assert f'Environment="PATH={path}"\n' in text
-    assert 'ExecStart="/home/a$$b/c/drivers/o/serve.sh"\n' in text
-
-
-@pytest.mark.parametrize("command", ["/c\nExecStartPre=+/bin/sh -c evil\n/serve.sh", "/c\r/serve.sh", "/c\x00/serve.sh"])
-def test_a_system_unit_is_not_written_with_a_command_that_would_add_lines_to_it(command):
-    """INST-83: the command is in DIR, which NAME controls; the unit is root's."""
-    unit = installer.check("d", {"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})["units"][0]
-    with pytest.raises(installer.Refused, match="control character"):
-        installer.system_unit(unit, command, "svc", "/usr/bin")
-
-
-def test_install_host_refuses_a_checkout_with_a_control_character(tmp_path):
-    """INST-83."""
-    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
-    checkout = tmp_path / "c\nExecStartPre=+x"
-    (checkout / "drivers/o").mkdir(parents=True)
-    (checkout / "drivers/o/serve.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/o/serve.sh").chmod(0o755)
-    with pytest.raises(installer.Refused, match="--checkout: .*control character"):
-        installer.system_units(found, checkout)
-
-
-@pytest.mark.parametrize("checkout", ["checkout", "+checkout", "!checkout", "./checkout", ""])
-def test_install_host_refuses_a_checkout_that_is_not_absolute(tmp_path, monkeypatch, checkout):
-    """INST-85: checked where the units' commands are built, before any unit is written, even with a
-    checkout that has the command (relative to the current directory)."""
-    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / checkout / "drivers/o").mkdir(parents=True, exist_ok=True)
-    (tmp_path / checkout / "drivers/o/serve.sh").write_text("#!/bin/sh\n")
-    (tmp_path / checkout / "drivers/o/serve.sh").chmod(0o755)
-    with pytest.raises(installer.Refused, match="--checkout .*: not an absolute path"):
-        installer.system_units(found, Path(checkout))
-
-
-def test_install_host_writes_no_system_unit_for_a_checkout_that_is_not_absolute(tmp_path, monkeypatch, capsys):
-    """INST-85: installer.py's system-unit operation, as install-host.sh calls it, refuses and prints no unit."""
-    root = tmp_path / "root"
-    drivers(root, o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "+c/drivers/o").mkdir(parents=True)
-    (tmp_path / "+c/drivers/o/serve.sh").write_text("#!/bin/sh\n")
-    (tmp_path / "+c/drivers/o/serve.sh").chmod(0o755)
-    assert installer.main(["system-unit", str(root), "o.service", "+c", "svc", "/usr/bin"]) == 1
-    out, err = capsys.readouterr()
-    assert out == "" and "not an absolute path" in err
-
-
-def test_install_host_takes_the_system_units_and_their_commands_in_the_checkout(tmp_path):
-    """INST-77, INST-78."""
-    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True},
-                                                    {"name": "p.service", "command": "p.sh"}]})
-    checkout = tmp_path / "checkout"
-    with pytest.raises(installer.Refused, match="no claude-sandbox checkout with o.service's command .no drivers/o/serve.sh"):
-        installer.system_units(found, checkout)
-    (checkout / "drivers/o").mkdir(parents=True)
-    (checkout / "drivers/o/serve.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/o/serve.sh").chmod(0o755)
-    assert [(u["name"], c) for _, u, c in installer.system_units(found, checkout)] == [
-        ("o.service", f"{checkout}/drivers/o/serve.sh")]
-
-
-def test_install_host_finds_its_system_units_whose_driver_no_longer_marks_them_system(tmp_path):
-    """INST-143: o.service, registered by install-host.sh, its driver no longer marking it `system`; p.service
-    still marked; q.service a file not install-host.sh's; r.service a link: only o.service is stale."""
+def test_install_host_finds_the_system_units_it_registered_before_of_units_its_manifests_declare(tmp_path):
+    """INST-143: o.service, registered by install-host.sh and declared; x.service install-host.sh's but
+    declared by no manifest; q.service a file not install-host.sh's; r.service a link: only o.service."""
     found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh"},
-                                                    {"name": "p.service", "command": "p.sh", "system": True},
                                                     {"name": "q.service", "command": "q.sh"},
                                                     {"name": "r.service", "command": "r.sh"}]})
     units = tmp_path / "units"
     units.mkdir()
-    for name in ("o.service", "p.service"):
+    for name in ("o.service", "x.service"):
         (units / name).write_text("# install-host.sh's: something, as svc.\n[Unit]\n")
     (units / "q.service").write_text("[Unit]\n")
     (units / "r.service").symlink_to(units / "o.service")
@@ -319,26 +236,6 @@ def test_inside_the_unit_of_the_cgroup_and_no_other(tmp_path, monkeypatch):
     (tmp_path / "cgroup").write_text("0::/system.slice/a.service\n")
     monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
     assert installer.inside("a.service") and not installer.inside("b.service")
-
-
-def test_the_polkit_rule_lets_the_user_restart_exactly_its_system_units():
-    """INST-96, INST-97: the verb restart alone, of the units named, for the user named, quoted as JSON."""
-    text = installer.polkit_rule("svc", ["a.service", 'b"c.service'])
-    assert text.startswith("// install-host.sh's:")
-    assert 'action.id == "org.freedesktop.systemd1.manage-units"' in text
-    assert 'subject.user == "svc"' in text and 'action.lookup("verb") == "restart"' in text
-    assert '["a.service", "b\\"c.service"].indexOf(action.lookup("unit")) >= 0' in text
-    assert "polkit.Result.YES" in text and text.count("action.lookup(\"verb\")") == 1
-
-
-def test_install_host_s_polkit_rule_names_the_units_it_registers(tmp_path, capsys):
-    """INST-96: installer.py's polkit-rule operation, as install-host.sh calls it."""
-    root = tmp_path / "root"
-    drivers(root, o={"units": [{"name": "o.service", "command": "serve.sh", "system": True},
-                               {"name": "u.service", "command": "serve.sh"}]})
-    assert installer.main(["polkit-rule", str(root), "svc"]) == 0
-    out = capsys.readouterr().out
-    assert '["o.service"]' in out and "u.service" not in out
 
 
 # --- the sandbox's services (SVC-02..SVC-06, SVC-29) ---------------------------------------------------

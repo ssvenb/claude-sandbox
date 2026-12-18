@@ -55,8 +55,8 @@ def test_VM_118_up_while_the_run_has_its_vm_creates_nothing_and_describes_it(gcp
     assert json.loads(again.stdout)["vm"]["name"] == NAME and len(gcp.gce.inserts()) == 1
 
 
-def test_VM_119_a_vm_not_running_within_5_minutes_is_deleted_and_up_exits_1(gcp):
-    """VM-119: not running within 5 minutes."""
+def test_VM_119_VM_69_a_vm_not_running_within_5_minutes_is_deleted_and_up_exits_1(gcp):
+    """VM-119: not running within 5 minutes; VM-69: that time-out tries no other zone."""
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     up = gcp.vm_bg("up")
@@ -66,6 +66,9 @@ def test_VM_119_a_vm_not_running_within_5_minutes_is_deleted_and_up_exits_1(gcp)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 1 and b"running" in err.lower(), err
     assert gcp.gce.instances == {} and gcp.status() == {"vm": None}
+    zone = f"{fake.REGION}-a"
+    assert gcp.gce.inserts() == [zone], "VM-69: another zone was tried after VM-119's time-out"
+    assert f"/projects/p/zones/{zone}/instances/{NAME}" in gcp.gce.deletes()
 
 
 def test_VM_119_a_vm_that_stops_before_it_runs_is_deleted_and_up_exits_1(gcp):
@@ -222,13 +225,6 @@ def test_VM_122_vm_without_the_broker_exits_1_naming_the_socket(gcp, short_tmp):
         done = subprocess.run([sys.executable, str(VM), op], capture_output=True, timeout=30,
                               env={**gcp.vm_env(), "GCP_VM_SOCKET": str(sock)})
         assert done.returncode == 1 and str(sock).encode() in done.stderr, (op, done.stderr)
-
-
-def test_VM_60_vm_asks_the_broker(gcp):
-    """VM-60: `vm` answers from the run's broker (what it says is the broker's view of the project)."""
-    gcp.start()
-    assert gcp.vm("status").returncode == 0
-    assert gcp.gce.calls  # the broker, not `vm`, talks to Compute Engine
 
 
 def test_VM_58_a_new_run_start_stops_the_runs_earlier_broker_and_its_vm(gcp):

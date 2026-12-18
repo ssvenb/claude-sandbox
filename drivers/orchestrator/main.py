@@ -61,7 +61,6 @@ wire = delegation.wire
 Error, Refused, Service = delegation.server.Error, delegation.server.Refused, delegation.server.Service
 
 MAX_SESSIONS = 3
-STATUS = ("starting", "working", "idle", "question")
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)

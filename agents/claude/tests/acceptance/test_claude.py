@@ -74,16 +74,6 @@ def test_agt06_with_no_auth_the_login_wins_over_a_plugins_credentials(machine):
     assert auth_of(done, "anthropic") == {"source": "login", "credentials": str(home / ".credentials.json")}
 
 
-def test_agt06_with_no_auth_and_no_login_a_plugins_credentials_are_used(machine):
-    """AGT-06: no auth, homeMount off, a plugin supplies the credentials: the run starts on them, with
-    no route of the claude agent's."""
-    provider_plugin(machine)
-    machine.project["plugins"] = {"creds": {"enabled": True}}
-    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
-    done = machine.run().ok()
-    assert "anthropic" not in done.routes and done.creates
-
-
 # --- AGT-09, AGT-84: the launch in a terminal, and the run's conversation --------------------------
 
 @pytest.mark.parametrize("briefing, task", [("Be careful.", "Fix the bug"), ("Be careful.", ""), ("", "Fix the bug"), ("", "")])
@@ -202,14 +192,14 @@ def test_agt11_with_no_auth_the_login_is_read_from_homedir(machine, sb):
     assert auth_of(done, "anthropic") == {"source": "login", "credentials": str(home / ".credentials.json")}
 
 
-def test_agt15_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agents(machine):
-    """AGT-15: a plugin supplies the credentials, no auth, homeMount off: no anthropic route, neither
-    ANTHROPIC_BASE_URL nor CLAUDE_CODE_OAUTH_TOKEN from the claude agent."""
+def test_agt06_agt15_with_no_auth_and_no_login_a_plugins_credentials_are_used_with_no_route_nor_placeholder_of_the_agents(machine):
+    """AGT-06: no auth, homeMount off, a plugin supplies the credentials: the run starts on them;
+    AGT-15: no anthropic route, neither ANTHROPIC_BASE_URL nor CLAUDE_CODE_OAUTH_TOKEN from the claude agent."""
     provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
     machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
     done = machine.run().ok()
-    assert "anthropic" not in done.routes
+    assert "anthropic" not in done.routes and done.creates
     assert "ANTHROPIC_BASE_URL" not in done.env and "CLAUDE_CODE_OAUTH_TOKEN" not in done.env
 
 

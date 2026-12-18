@@ -163,7 +163,7 @@
 ; Briefing instructions that bear on none of the steps above.
 (not-modelled ORC-105@db8c2db06966 "how the lead waits for and reads its sessions (wait_sessions, no sleep): no step of the cycle")
 (not-modelled ORC-106@02ca4af55072 "the lead deleting its sessions after its summary: no step of the cycle")
-(not-modelled ORC-107@e1401cbe73e4 "the lead's check for merge conflicts and which session brings the branch up to date: no step of the cycle")
+(not-modelled ORC-107@038be5bfd5c5 "the lead's check for merge conflicts and which session brings the branch up to date: no step of the cycle")
 (not-modelled ORC-196@6a5e6fd211ee "what the reviewer reviews of a pull request from an integration branch: the situation's findings")
 (not-modelled ORC-117@f8e00c5894a5 "what the reviewer counts as not blocking: the situation's findings")
 (not-modelled ORC-118@327692241a46 "what the reviewer posts in the pull request: no outcome of the cycle")

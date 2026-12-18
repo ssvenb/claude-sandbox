@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { message } from '../../api/client';
 import type { BackgroundTask } from '../../api/events';
+import { notify } from '../../lib/notices';
 import { Icon } from '../common/Icon';
 import { Spin } from '../common/Spinner';
 import { useChatActions } from './ChatContext';
@@ -13,7 +14,7 @@ function TaskRow({ task }: { task: BackgroundTask }) {
     setStopping(true);
     stopTask(task.id).catch(e => {
       setStopping(false);
-      alert(message(e));
+      notify(message(e));
     });
   };
   return (

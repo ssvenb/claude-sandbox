@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
 import type { AuthConfig, Group, Json, JsonObject, ProjectConfig } from '../../api/types';
 import { projectName } from '../../lib/session';
+import { Notices } from '../common/Notices';
 import { SyncRow } from '../common/SyncButton';
 import { AGENTS } from '../../plugins';
 import { AUTH_TITLE, AuthCards } from './AuthCards';
@@ -174,6 +175,8 @@ export function SettingsDialog(props: Props) {
   return (
     <dialog id="config" ref={dialog} onClose={onClose}>
       {settings && <Body {...props} settings={settings} />}
+      {/* While it is open, the page under it is inert: its questions and messages show in it. */}
+      {settings && <Notices />}
     </dialog>
   );
 }

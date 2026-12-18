@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent }
 import { message } from '../../api/client';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { useFollowScroll } from '../../hooks/useFollowScroll';
+import { notify } from '../../lib/notices';
 import type { Transcript } from '../../lib/transcript';
 import { Icon } from '../common/Icon';
 import { Entries, Thinking } from './Entries';
@@ -59,7 +60,7 @@ export function SideChats({ sides, ready, ended, onAsk, onClose, onInterrupt }: 
     } catch (err) {  // not sent: back in the field, to try again
       el.value = text;
       grow();
-      alert(message(err));
+      notify(message(err));
     }
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {

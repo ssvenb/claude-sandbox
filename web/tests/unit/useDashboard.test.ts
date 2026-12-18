@@ -3,9 +3,11 @@ import type { MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VIEW_EVERY, useDashboard } from '@ui/hooks/useDashboard';
 import { item, project, serve, session, state } from './fixtures';
+import { answering } from './notices';
 
 const running = session({ id: 'ab12', run_id: 'r1', items: [item({ url: 'http://port' })] });
 let server: ReturnType<typeof serve>;
+let notices: ReturnType<typeof answering>;
 // The tabs window.open gave, by name.
 let tabs: Map<string, Window & { close: ReturnType<typeof vi.fn> }>;
 const tab = () => ({ name: '', focus: vi.fn(), close: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } });
@@ -25,8 +27,7 @@ describe('useDashboard', () => {
       'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'https://pr', run_id: 'r1' })] }] }),
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
-    vi.stubGlobal('alert', vi.fn());
-    vi.stubGlobal('confirm', vi.fn(() => true));
+    notices = answering(true, true, true);
     tabs = new Map();
     vi.spyOn(window, 'open').mockImplementation((_url?: string | URL, name?: string) => {
       const w = tabs.get(name ?? '') ?? tab();
@@ -102,14 +103,14 @@ describe('useDashboard', () => {
     await act(async () => { started = await result.current.start({ project: 'demo', kind: 'run', branch: 'fix/login' }); });
     expect(started).toBe(false);  // so the start box keeps its message (DEV-85)
     expect(tabs.get('')!.close).toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith(refused);
+    expect(notices.said).toContain(refused);
   });
 
   it('stops a session once you say yes', async () => {
     server.routes['POST /api/sessions/ab12/stop'] = {};
     const result = await loaded();
     await act(() => result.current.stop(running));
-    expect(confirm).toHaveBeenCalledWith('Stop “Session r1”?');
+    expect(notices.asked).toEqual(['Stop “Session r1”?']);
     expect(server.calls.slice(-2).map(c => c[0])).toEqual(['POST /api/sessions/ab12/stop', 'GET /api/state']);
   });
 

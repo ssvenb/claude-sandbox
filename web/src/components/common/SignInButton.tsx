@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { createPortal } from 'react-dom';
 import { message } from '../../api/client';
 import { getSignInStatus, sendSignInCode, startSignIn } from '../../api/sessions';
+import { notify } from '../../lib/notices';
 
 interface Props {
   /** The agent whose `signIn` (its agent.json) the server runs: agents/<agent>. */
@@ -99,7 +100,8 @@ export function SignIn({ agent, label }: Props) {
       dialog.current!.close();
       window.dispatchEvent(new CustomEvent(DONE, { detail: agent }));
       // Signed in all the same where the agent's follow-up failed: said with it (WEB-277).
-      alert(warning ? `Signed in on the server, but ${warning}` : 'Signed in on the server.');
+      if (warning) notify(`Signed in on the server, but ${warning}`);
+      else notify('Signed in on the server.', 'info');
     } catch (err) {
       setError(message(err));
     } finally {

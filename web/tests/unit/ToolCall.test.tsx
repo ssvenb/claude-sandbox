@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ToolCall } from '@ui/components/chat/ToolCall';
 import type { ToolRecord } from '@ui/lib/transcript';
 import { inChat } from './chat';
+import { answering } from './notices';
 
 const call = (over: Partial<ToolRecord> = {}): ToolRecord => ({
   kind: 'tool', key: 1, v: 0, up: null, call: 'c1', name: 'Bash', input: { command: 'make', description: 'Builds it' },
@@ -42,12 +43,12 @@ describe('ToolCall', () => {
   });
 
   it('says why the task could not be stopped, and offers it again', async () => {
-    vi.stubGlobal('alert', vi.fn());
+    const { said } = answering();
     const { actions } = inChat(<ToolCall tool={call({ task: 't1' })} v={0} />);
     actions.stopTask.mockRejectedValueOnce(new Error('gone already'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop it' })); });
     expect(actions.stopTask).toHaveBeenCalledWith('t1');
-    expect(alert).toHaveBeenCalledWith('gone already');
+    expect(said).toContain('gone already');
     expect(screen.getByRole('button', { name: 'Stop it' })).toHaveProperty('disabled', false);
     vi.unstubAllGlobals();
   });

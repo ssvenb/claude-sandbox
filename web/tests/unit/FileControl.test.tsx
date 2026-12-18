@@ -5,6 +5,7 @@ import { AuthFilesContext, type AuthFiles } from '@ui/components/settings/AuthFi
 import { Field } from '@ui/components/settings/Field';
 import { inForm } from './controls';
 import { serve } from './fixtures';
+import { answering } from './notices';
 
 const KEY = { kind: 'OpenSSH private key', size: 2048, modified: Date.now() / 1000 };
 let server: ReturnType<typeof serve>;
@@ -25,7 +26,6 @@ describe('FileControl', () => {
     held = {};
     server = serve({ 'PUT /api/auth/work/files/privateKeyFile': { exists: true, file: KEY }, 'DELETE /api/auth/work/files/privateKeyFile': { exists: false, file: null } });
     vi.stubGlobal('fetch', server.fetch);
-    vi.stubGlobal('confirm', vi.fn(() => true));
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -54,12 +54,22 @@ describe('FileControl', () => {
   });
 
   it('deletes the file once you say yes', async () => {
+    const { asked } = answering(true);
     held['work/privateKeyFile'] = KEY;
     control({ name: 'work' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete Key' })); });
-    expect(confirm).toHaveBeenCalledWith('Delete the Key of work?');
+    expect(asked).toEqual(['Delete the Key of work?']);
     expect(server.calls.map(c => c[0])).toEqual(['DELETE /api/auth/work/files/privateKeyFile']);
     expect(held['work/privateKeyFile']).toBeNull();
+  });
+
+  it('keeps the file when you say no', async () => {
+    answering(false);
+    held['work/privateKeyFile'] = KEY;
+    control({ name: 'work' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete Key' })); });
+    expect(server.calls).toEqual([]);
+    expect(held['work/privateKeyFile']).toEqual(KEY);
   });
 
   it('takes a file dropped on it', async () => {

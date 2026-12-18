@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
 import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig } from '@ui/api/types';
+import { Notices } from '@ui/components/common/Notices';
+import { notify } from '@ui/lib/notices';
+import './notices';
 
 const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared: { ...declared, config: { group: 'work' } }, groups: ['work'] });
@@ -33,6 +36,16 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('heading', { name: 'demo' })).toBeTruthy();
     rerender(<SettingsDialog settings={null} {...props} />);
     expect(dialog.open).toBe(false);
+  });
+
+  it("shows the page's questions and messages in itself while it is open: the page under it is inert", () => {
+    const props = { onClose: vi.fn(), onSaved: vi.fn() };
+    const { rerender, container } = render(<><Notices /><SettingsDialog settings={project(1)} {...props} /></>);
+    act(() => notify('boom'));
+    expect(container.querySelector('dialog .notices')!.textContent).toBe('boom');
+    rerender(<><Notices /><SettingsDialog settings={null} {...props} /></>);
+    expect(container.querySelector('dialog .notices')).toBeNull();
+    expect(container.querySelector('.notices')!.textContent).toBe('boom');
   });
 
   it("is the sandbox's own settings without a project: your authentications and this machine's but its agents'", () => {

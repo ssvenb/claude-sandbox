@@ -6,6 +6,7 @@ import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
 import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
 import { resumeOf, startedBy } from '../lib/session';
+import { notify } from '../lib/notices';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
 import { Transcript } from '../lib/transcript';
@@ -130,7 +131,7 @@ export function useChatSession(id: string): ChatSession {
 
   const interrupt = useCallback(async () => {
     setHalting(true);
-    await server.interruptSession(id).catch(e => alert(message(e)));
+    await server.interruptSession(id).catch(e => notify(message(e)));
     setHalting(false);
   }, [id]);
 
@@ -164,13 +165,13 @@ export function useChatSession(id: string): ChatSession {
         location.hash = s.id;
         location.reload();
       } catch (e) {
-        alert(message(e));
+        notify(message(e));
       }
     },
     answer: (ask: string, reply: { answers: Answers } | { cancel: true }) => {
       transcript.answered(ask, 'cancel' in reply ? null : reply.answers);
       update();
-      server.sendAnswer(id, ask, reply).catch(e => alert(message(e)));
+      server.sendAnswer(id, ask, reply).catch(e => notify(message(e)));
     },
     send: (text: string, images: Picture[], files: Upload[]) => {
       const n = nonce();
@@ -199,13 +200,13 @@ export function useChatSession(id: string): ChatSession {
       (what === 'model' ? server.chooseModel : server.chooseEffort)(id, value).catch(e => {
         delete transcript.chosen[what];
         update();
-        alert(message(e));
+        notify(message(e));
       });
     },
     stopTask: (task: string) => server.stopTask(id, task),
     askSide: (side: string | null, text: string) => server.askSide(id, side, text),
-    closeSide: (side: string) => void server.closeSide(id, side).catch(e => alert(message(e))),
-    interruptSide: (side: string) => void server.interruptSession(id, side).catch(e => alert(message(e))),
+    closeSide: (side: string) => void server.closeSide(id, side).catch(e => notify(message(e))),
+    interruptSide: (side: string) => void server.interruptSession(id, side).catch(e => notify(message(e))),
   }), [id, transcript, poll, leave, deliver]);
 
   return { transcript, version, items, roles, startedBy: by, gone, halting, interrupt, ...actions };

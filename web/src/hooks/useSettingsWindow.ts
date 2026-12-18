@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { message } from '../api/client';
 import type { OpenSettings } from '../components/settings/SettingsDialog';
 import type { Crumb } from '../components/settings/SheetHead';
+import { notify } from '../lib/notices';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** What a window shows once it is read. */
@@ -22,7 +23,7 @@ export function useSettingsWindow() {
     } catch (e) {
       if (openings.current !== opening) return;
       setSettings(null);
-      alert(message(e));
+      notify(message(e));
     }
   }, []);
   const close = useCallback(() => { openings.current++; setSettings(null); }, []);

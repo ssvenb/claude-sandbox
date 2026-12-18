@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@ui/pages/Dashboard';
 import { fireEvent } from '@testing-library/react';
 import { item, project, REFUSED, refusal, serve, session, state } from './fixtures';
+import { shown } from './notices';
 
 describe('Dashboard', () => {
   beforeEach(() => {
@@ -175,7 +176,6 @@ describe('Dashboard', () => {
       });
       vi.stubGlobal('fetch', vi.fn(server.fetch));
       vi.stubGlobal('open', vi.fn(() => ({ close: vi.fn(), location: { replace: vi.fn() } })));
-      vi.stubGlobal('alert', vi.fn());
       render(<Dashboard />);
       return server;
     };
@@ -212,7 +212,7 @@ describe('Dashboard', () => {
     it('starts nothing on a role there is not, saying so (WEB-180)', async () => {
       const server = board('ghost');
       await resolveIt();
-      await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringMatching(/'ghost'.*General settings/)));
+      await vi.waitFor(() => expect(shown()).toEqual([expect.stringMatching(/'ghost'.*General settings/)]));  // in the page (Notices)
       expect(started(server)).toEqual([]);
     });
 
@@ -220,7 +220,7 @@ describe('Dashboard', () => {
       const server = board('coder');
       server.routes['POST /api/sessions'] = refusal();
       await resolveIt();
-      await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(REFUSED));
+      await vi.waitFor(() => expect(shown()).toEqual([REFUSED]));
       expect(started(server)).toHaveLength(1);
       const tab = vi.mocked(open).mock.results[0]!.value as { close: () => void };
       expect(tab.close).toHaveBeenCalled();  // the tab it opened for the session goes again
@@ -238,10 +238,9 @@ describe('Dashboard', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     const tab = { close: vi.fn(), location: { replace: vi.fn() } };
     vi.stubGlobal('open', vi.fn(() => tab));
-    vi.stubGlobal('alert', vi.fn());
     render(<Dashboard />);
     fireEvent.click(await screen.findByRole('button', { name: 'Resume session' }));
-    await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(REFUSED));
+    await vi.waitFor(() => expect(shown()).toEqual([REFUSED]));
     expect(server.calls.filter(([key]) => key === 'POST /api/sessions').map(([, body]) => body)).toEqual([
       { project: 'demo', kind: 'resume', run_id: 'r1' }]);
     expect(tab.close).toHaveBeenCalled();

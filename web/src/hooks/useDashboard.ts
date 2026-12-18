@@ -8,6 +8,7 @@ import type { AppState, Item, NewSession, ProjectInfo, Session } from '../api/ty
 import type { Plugins } from '../lib/board';
 import { liveItems, runItems } from '../lib/items';
 import { DASHBOARD_TAB, sessionPage, titled } from '../lib/session';
+import { notify } from '../lib/notices';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, closeTab, isFresh, itemTab, onSessionDeleted, openTab, remember, sessionTab } from '../lib/tabs';
 import { usePolling } from './usePolling';
@@ -101,7 +102,7 @@ export function useDashboard(): Dashboard {
         return true;
       } catch (e) {
         w?.close();
-        alert(message(e));  // why it was refused (a branch's demo held by another session: DEV-84)
+        notify(message(e));  // why it was refused (a branch's demo held by another session: DEV-84)
         return false;
       }
     },

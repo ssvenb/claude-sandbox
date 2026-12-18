@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectConfig } from '@ui/api/types';
 import { RolesList } from '@ui/components/settings/RolesList';
+import { answering } from './notices';
 
 const roles = (config: ProjectConfig['config']): ProjectConfig => ({ file: '/c/roles.json', exists: true, config, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] });
 
@@ -42,10 +43,20 @@ describe('RolesList', () => {
 
   it('says why a role was not deleted', async () => {
     answer(409, { error: "'coder' is still a role of app" });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { asked } = answering(true);
     render(<RolesList roles={roles({ coder: {} })} onEdit={vi.fn()} onClose={vi.fn()} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete role coder' })); });
+    expect(asked).toEqual(['Delete the role coder?']);
     expect(screen.getByRole('alert').textContent).toBe("'coder' is still a role of app");
+    expect(screen.getByRole('button', { name: 'Edit role coder' })).toBeTruthy();
+  });
+
+  it('keeps a role you said no to', async () => {
+    const fetch = answer(200, roles({}));
+    answering(false);
+    render(<RolesList roles={roles({ coder: {} })} onEdit={vi.fn()} onClose={vi.fn()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete role coder' })); });
+    expect(fetch).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Edit role coder' })).toBeTruthy();
   });
 

@@ -614,7 +614,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 #### Roles
 
 - **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
-- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
+- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03; the mermaid plugin, MMD-01), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-77), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
@@ -1721,6 +1721,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-211** The example orchestrator role shall let the orchestrator start `researcher` sessions (`roles`).
 - **ORC-212** The example orchestrator role shall brief the orchestrator to start a `researcher` session only where it needs a deeper technical analysis (such as validating a design idea, or choosing an architecture, framework or library), not as a step of the workflow of ORC-164, ORC-139, ORC-149 and ORC-121, and, where it has created an integration branch on the repository (ORC-193), with that branch as the session's `target` and `base`.
 - **ORC-213** The example orchestrator role shall brief the orchestrator to start a reviewer session on a researcher's draft pull request, its task naming it a researcher's pull request, once the researcher session reports that pull request with green CI, without checking that CI itself, and then to leave its review to the researcher and the reviewer as ORC-147 leaves a coder's to the coder and the reviewer.
+- **ORC-217** The example requirements-engineer, researcher and coding roles (`examples/roles/requirements-engineer.json`, `researcher.json`, `coder.json`) shall switch the mermaid plugin on (`"mermaid": {"enabled": true}`) in the `plugins` of every project group of their `groupSettings`, and the other example roles shall switch it on for no project group.
 - **ORC-214** The example orchestrator role shall brief the orchestrator to use a researcher's results (hand them to the user or put them into another session's task) only once its reviewer session has approved the researcher's pull request and its CI is green on its head commit.
 
 ### gcp-vm
@@ -1921,7 +1922,7 @@ show-mermaid --title "Request flow" docs/flow.mmd
 echo 'graph LR; A-->B' | show-mermaid
 ```
 
-- **MMD-01** The mermaid plugin shall run, for every agent, only where the run's configuration switches it on (`.plugins["mermaid"].enabled`, PLG-02); it shall be off by default, like every other plugin (PLG-01, PLG-05).
+- **MMD-01** The mermaid plugin shall be switched on per role and project group (`groupSettings.<group>.plugins.mermaid.enabled` in `roles.json`, PLG-02), off by default like every other plugin (PLG-01, PLG-05), and run, for every agent, only where the run's role switches it on for the run's project group.
 - **MMD-02** Where the mermaid plugin is enabled, the agent shall have in its container the command `show-mermaid [--title TEXT] [FILE]`, which reads a Mermaid diagram from `FILE`, or from its standard input where no `FILE` or `-` is given.
 - **MMD-03** When `show-mermaid` has read a diagram that none of MMD-04, MMD-05, MMD-06 refuses, it shall print on its standard output the diagram and its title (`--title`'s, else none) in one block marked as a diagram of the mermaid plugin, say that the diagram is shown in the session's chat, and exit with status 0.
 - **MMD-04** If `FILE` does not exist or cannot be read, or the diagram holds nothing but blanks, then `show-mermaid` shall stop with an error message naming the file or saying that the diagram is empty, print no diagram, and exit with status 1.

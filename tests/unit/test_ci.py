@@ -1,7 +1,9 @@
 """The tests in CI (CI-01..CI-06): .github/ci.py, which picks what a push and a pull request run, and
 the jobs of .github/workflows/tests.yml that run it."""
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -337,3 +339,56 @@ def test_a_base_with_no_origin_ref_is_passed_over(stack):
 ])
 def test_pulls_reads_one_page_or_several_in_a_row(text, heads):
     assert [p["n"] for p in ci.pulls(text)] == heads
+
+
+def push_script():
+    """The push step's `run:` script, dedented."""
+    step = job_text("changes")
+    step = step[step.index("        id: push\n"):]
+    step = step[step.index("        run: |\n") + len("        run: |\n"):]
+    lines = []
+    for line in step.splitlines():
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("branch", ["feature", "int"], ids=["a stacked branch", "an integration branch"])
+def test_with_the_api_out_of_reach_a_push_compares_with_its_merge_base_with_the_default_branch(tmp_path, branch):
+    """CI-06: `gh api` failing, the step warns, goes on as with no open pull request, and succeeds."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
+                              cwd=root, check=True, capture_output=True, text=True, env=env).stdout.strip()
+    git("init", "-q", "-b", "main")
+    (root / ".github").mkdir()
+    shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
+    git("add", ".")
+    git("commit", "-q", "-m", "main")
+    main = git("rev-parse", "HEAD")
+    for name in ("int", "feature"):  # main <- int <- feature
+        git("checkout", "-q", "-b", name)
+        (root / f"{name}.txt").write_text(name)
+        git("add", ".")
+        git("commit", "-q", "-m", name)
+        git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", main)
+    git("checkout", "-q", branch)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "gh").write_text("#!/bin/sh\necho 'gh: HTTP 502' >&2\nexit 1\n")
+    (bin_ / "gh").chmod(0o755)
+    output = tmp_path / "github_output"
+    output.write_text("")
+    env.update(DEFAULT="main", BEFORE=git("rev-parse", "HEAD~1"), GITHUB_OUTPUT=str(output), GITHUB_REF_NAME=branch,
+               GITHUB_REPOSITORY="o/r", GH_TOKEN="t", PATH=f"{bin_}:{env.get('PATH', '/usr/bin:/bin')}")
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", push_script()], cwd=root, capture_output=True,
+                          text=True, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "::warning::the open pull requests are unknown; comparing with main" in done.stdout
+    assert f"compared with {main}" in done.stdout

@@ -1,5 +1,5 @@
 """The delegation service (drivers/orchestrator) as a driver reaches it on the service interface, for
-acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-215; part 4 of the services' redesign):
+acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216; part 4 of the services' redesign):
 HOME's service on its socket ($HOME/.local/state/claude-sandbox/delegation/daemon.sock, ORC-59), the
 driver's ops, and the service run in the test's own process where what the test stands in for must
 hold in it.
@@ -36,7 +36,7 @@ class Driver:
     def call(self, op: str, args: dict):
         """The op's answer's `ok`, asserted to be one."""
         answer = self.ask(op, args)
-        assert isinstance(answer, dict) and "ok" in answer, f"ORC-215: the driver's {op} {args.get('run')} answered {answer}"
+        assert isinstance(answer, dict) and "ok" in answer, f"ORC-216: the driver's {op} {args.get('run')} answered {answer}"
         return answer["ok"]
 
     def ask(self, op: str, args: dict):
@@ -44,7 +44,7 @@ class Driver:
         try:
             w = Wire(self.socket, timeout=30)
         except OSError as e:
-            raise AssertionError(f"ORC-59, ORC-215: nothing answers at {self.socket} ({e})") from None
+            raise AssertionError(f"ORC-59, ORC-216: nothing answers at {self.socket} ({e})") from None
         with w:
             hello = w.call("hello")
             assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello answered {hello}"
@@ -99,7 +99,7 @@ class InProcess:
 
     def __init__(self, main, held, home: Path):
         assert hasattr(main, "service"), \
-            "ORC-58, ORC-215: no delegation service on the service interface (drivers/orchestrator/main.py's service())"
+            "ORC-58, ORC-216: no delegation service on the service interface (drivers/orchestrator/main.py's service())"
         self.svc = main.service(held)
         self.svc.start(dict(os.environ))
         self.thread = threading.Thread(target=self.svc.serve, daemon=True)

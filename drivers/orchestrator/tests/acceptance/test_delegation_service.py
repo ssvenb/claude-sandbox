@@ -85,7 +85,7 @@ class Agent:
 @pytest.fixture
 def world(tmp_path, short_tmp, monkeypatch, request):
     """`world.open(run_id=…, role=…, roles=…, max_sessions=…)`: a run (group work) opened on HOME's
-    delegation service by the driver and its socket served (ORC-61, ORC-215), and its agent (an
+    delegation service by the driver and its socket served (ORC-61, ORC-216), and its agent (an
     Agent) on it; `world.close(run_id)` closes the socket as a run's host stage does at its end
     (ORC-62); `world.held`: the session daemon's client; `world.driver`: the driver's side."""
     (tmp_path / "projects").mkdir()
@@ -167,7 +167,7 @@ def world(tmp_path, short_tmp, monkeypatch, request):
 
 def raw(directory, line: bytes) -> dict:
     """A request's line as anything in the container may send it on the run's socket, past the MCP
-    server's own checks, after the service interface's hello (ORC-215): the service's answer to it."""
+    server's own checks, after the service interface's hello (ORC-216): the service's answer to it."""
     import socket
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(30)
@@ -190,7 +190,7 @@ def raw(directory, line: bytes) -> dict:
 def served(short_tmp):
     """`served.start()`: HOME's delegation service as its systemd user unit starts it
     (drivers/orchestrator/serve.sh, no args), a process of its own, its output piped; `served.driver`
-    the driver's side of it (ORC-215); `served.stop(proc)`."""
+    the driver's side of it (ORC-216); `served.stop(proc)`."""
     home = short_tmp / "svc-home"  # short: a run's socket under it (ORC-59)
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",
@@ -369,7 +369,7 @@ def line(op, **args):
     return json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n"
 
 
-# ORC-159's refusals (ORC-215: one naming no tool of ORC-55 with the kind unknown_op, every other with bad_request).
+# ORC-159's refusals (ORC-216: one naming no tool of ORC-55 with the kind unknown_op, every other with bad_request).
 @pytest.mark.parametrize("request_line, kind", [
     (line("frobnicate"), "unknown_op"),                                                # no tool
     (line("start", project="app", role="coder", task="x"), "unknown_op"),             # a name of before: no tool
@@ -392,18 +392,18 @@ def line(op, **args):
     (line("start_session", project="app", role="", task="x"), "bad_request"),
 ], ids=lambda b: b if isinstance(b, str) else
    json.loads(b)["op"] + ":" + ",".join(f"{k}={str(v)[:12]}" for k, v in json.loads(b)["args"].items()))
-def test_ORC_159_ORC_215_a_malformed_request_on_the_runs_socket_is_refused(world, request_line, kind):
-    """ORC-159, ORC-215, SVC-20: past the MCP server's checks, straight on the socket: refused, a
+def test_ORC_159_ORC_216_a_malformed_request_on_the_runs_socket_is_refused(world, request_line, kind):
+    """ORC-159, ORC-216, SVC-20: past the MCP server's checks, straight on the socket: refused, a
     request naming no tool with the kind unknown_op, every other with bad_request; nothing started."""
     agent = world.open()
     answer = raw(agent.dir, request_line)
     assert "error" in answer and "ok" not in answer, answer
-    assert answer["error"].get("kind") == kind, f"ORC-215: {answer}"
+    assert answer["error"].get("kind") == kind, f"ORC-216: {answer}"
     assert world.held.list() == []
 
 
 def test_ORC_159_names_and_texts_at_their_limits_are_taken_for_their_shape(world):
-    """ORC-159, ORC-215: a 100-character name and a 100,000-character text are no malformed request:
+    """ORC-159, ORC-216: a 100-character name and a 100,000-character text are no malformed request:
     what is refused then is the project (no project of the group, ORC-65), not the request's shape:
     no kind of ORC-159's refusals (bad_request, unknown_op)."""
     agent = world.open()
@@ -483,6 +483,25 @@ def test_ORC_96_ORC_98_a_wait_with_no_change_answers_an_empty_list_once_its_time
     took = time.monotonic() - began
     assert (changed, failed) == ([], False)
     assert 1 <= took < 5
+
+
+def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
+    """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
+    `working`, with no new question and no pull request, does not count as changed: the wait runs to
+    its timeout and answers []."""
+    world.env["STUB_PACE"] = "0.4"  # the stub's turn streams its events slowly, staying `working`
+    agent = world.open()
+    sid = agent.tool("start_session", project="app", role="coder", task="long work")[0]["id"]
+    agent.until(sid, lambda r: r["session"]["status"] == "working")
+    agent.tool("wait_sessions", ids=[sid], timeout=0)  # takes in what changed up to now (ORC-99)
+    before = agent.tool("read_session", id=sid)[0]  # another tool between: the next wait waits anew (ORC-112)
+    began = time.monotonic()
+    changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=4)
+    took = time.monotonic() - began
+    after = agent.tool("read_session", id=sid, after=before["next"])[0]
+    assert after["session"]["status"] == "working" and after["events"], after  # it had new events, nothing else
+    assert (changed, failed) == ([], False), f"answered after {took:.1f}s with {changed}"
+    assert took >= 4
 
 
 def test_ORC_158_a_second_wait_answers_the_open_one_at_once_with_an_empty_list(world):

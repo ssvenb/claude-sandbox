@@ -2,7 +2,7 @@
 group's run with the orchestrator plugin (`--group test`, as the session daemon starts a run, with
 `docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service running (as its
 user unit starts it, in the run's HOME: ORC-58, ORC-59) or not; what the run's container finds on its
-socket (ORC-215); and the agent's stage, which registers its MCP server."""
+socket (ORC-216); and the agent's stage, which registers its MCP server."""
 import json
 import os
 import signal
@@ -166,7 +166,7 @@ def test_ORC_87_an_unsafe_delegation_directory_refuses_the_run_without_connectin
     assert str(root) in done.stderr, f"ORC-87: the refusal names no {root}:\n{done.stderr}"
 
 
-# What the run's container does with its socket (SVC-26, ORC-215), stood in for as the container starts:
+# What the run's container does with its socket (SVC-26, ORC-216), stood in for as the container starts:
 # each socket in the directory mounted at /run/delegation asked hello, then each request of $ASK, one
 # connection each, as anything in the container may send it; their answers into $SAID.
 CONTAINER = r"""
@@ -227,8 +227,8 @@ def container(sb, run_sh):
     return Container
 
 
-def test_ORC_215_the_runs_socket_serves_the_tools_as_service_interface_ops_of_the_container(container, run_sh, service):
-    """ORC-215, SVC-15, SVC-26: on the run's socket (the one socket in the directory mounted at
+def test_ORC_216_the_runs_socket_serves_the_tools_as_service_interface_ops_of_the_container(container, run_sh, service):
+    """ORC-216, SVC-15, SVC-26: on the run's socket (the one socket in the directory mounted at
     /run/delegation), hello answers the service interface's hello, listing the tools of ORC-55 as
     ops of the container; `group` answers {"ok": …}."""
     container.ask([{"op": "group", "args": {}}])
@@ -237,17 +237,17 @@ def test_ORC_215_the_runs_socket_serves_the_tools_as_service_interface_ops_of_th
     said = container.said()
     assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
     [[answers]] = said["answers"]
-    assert len(answers) == 2, f"ORC-215: the run's socket answered hello and group with {answers}"
+    assert len(answers) == 2, f"ORC-216: the run's socket answered hello and group with {answers}"
     hello, group = answers
     assert isinstance(hello, dict) and isinstance(hello.get("ok"), dict), f"SVC-15: hello answered {hello}"
     ops = hello["ok"].get("ops") or {}
-    assert "group" in ops and "start_session" in ops, f"ORC-215: the tools are no ops on the run's socket: {hello}"
+    assert "group" in ops and "start_session" in ops, f"ORC-216: the tools are no ops on the run's socket: {hello}"
     assert ops["start_session"]["callers"] == ["container"], ops["start_session"]
-    assert isinstance(group, dict) and "ok" in group, f"ORC-215: group answered {group}"
+    assert isinstance(group, dict) and "ok" in group, f"ORC-216: group answered {group}"
 
 
-def test_ORC_215_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):
-    """ORC-215, SVC-26, SVC-27: the container (whatever token it sends) may not call delegation_serve:
+def test_ORC_216_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):
+    """ORC-216, SVC-26, SVC-27: the container (whatever token it sends) may not call delegation_serve:
     refused with the kind `refused`."""
     container.ask([{"op": "delegation_serve", "args": {}, "token": "plugin:orchestrator@abc123.00"}])
     done = run_sh("--group", "test", config=orchestrator())
@@ -256,7 +256,7 @@ def test_ORC_215_delegation_serve_asked_on_the_runs_socket_is_refused(container,
     assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
     answer = said["answers"][0][0][-1]
     assert isinstance(answer, dict) and (answer.get("error") or {}).get("kind") == "refused", \
-        f"ORC-215: delegation_serve on the run's socket: {answer}"
+        f"ORC-216: delegation_serve on the run's socket: {answer}"
 
 
 def test_ORC_102_the_agent_waits_up_to_900_s_for_the_orchestrator_tools(sb, short_tmp):

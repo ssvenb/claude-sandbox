@@ -1,5 +1,5 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Delegation service (part 4 of the services' redesign:
-ORC-58, ORC-59, ORC-215) and › Services (SVC-10, SVC-15, SVC-27): the delegation service as its systemd
+ORC-58, ORC-59, ORC-216) and › Services (SVC-10, SVC-15, SVC-27): the delegation service as its systemd
 user unit starts it (the command drivers/orchestrator/driver.json gives, run from /, in a HOME as
 install.sh leaves it: the environment file and the service key), spoken to on its socket as any
 client of the service interface would (acceptance/services.py's Wire)."""
@@ -13,7 +13,7 @@ from acceptance.services import Wire
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
-# ORC-55: the orchestrator's tools, each an op of the service on a run's socket (ORC-215).
+# ORC-55: the orchestrator's tools, each an op of the service on a run's socket (ORC-216).
 TOOLS = ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
          "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions", "create_branch",
          "merge_pull_request"]
@@ -60,42 +60,42 @@ def test_ORC_59_no_directory_in_tmp(delegation_home):
     assert d.answers(), f"ORC-59: nothing answers at {d.socket}:\n{d.said()}"
 
 
-# --- ORC-215 --------------------------------------------------------------------------------------
+# --- ORC-216 --------------------------------------------------------------------------------------
 
-def test_ORC_215_its_ops_are_service_interface_ops_delegation_serve_for_a_runs_plugin_and_the_driver(delegation_home):
-    """ORC-215, SVC-15, SVC-27: hello lists `delegation_serve`, callable by a plugin of the run and
+def test_ORC_216_its_ops_are_service_interface_ops_delegation_serve_for_a_runs_plugin_and_the_driver(delegation_home):
+    """ORC-216, SVC-15, SVC-27: hello lists `delegation_serve`, callable by a plugin of the run and
     by the driver alone, and the run lifecycle ops (open_run, close_run) of the driver."""
     d = delegation_home.delegation()
-    assert d.running(), f"ORC-215: nothing answers at {d.socket}:\n{d.said()}"
+    assert d.running(), f"ORC-216: nothing answers at {d.socket}:\n{d.said()}"
     ops = hello(d)
-    assert "delegation_serve" in ops, f"ORC-215: no op delegation_serve: {sorted(ops)}"
+    assert "delegation_serve" in ops, f"ORC-216: no op delegation_serve: {sorted(ops)}"
     assert sorted(ops["delegation_serve"]["callers"]) == ["driver", "plugin"], ops["delegation_serve"]
     for op in ("open_run", "close_run"):
         assert op in ops and ops[op]["callers"] == ["driver"], f"SVC-34: {op}: {ops.get(op)}"
 
 
-def test_ORC_215_the_tools_are_ops_of_the_runs_container_alone(delegation_home):
-    """ORC-215, ORC-55, SVC-26: each of the orchestrator's tools is an op only `container@<run>` (a
+def test_ORC_216_the_tools_are_ops_of_the_runs_container_alone(delegation_home):
+    """ORC-216, ORC-55, SVC-26: each of the orchestrator's tools is an op only `container@<run>` (a
     request on the run's socket) may call."""
     d = delegation_home.delegation()
-    assert d.running(), f"ORC-215: nothing answers at {d.socket}:\n{d.said()}"
+    assert d.running(), f"ORC-216: nothing answers at {d.socket}:\n{d.said()}"
     ops = hello(d)
     missing = [t for t in TOOLS if t not in ops]
-    assert not missing, f"ORC-215: the tools {missing} are no ops of the service: {sorted(ops)}"
+    assert not missing, f"ORC-216: the tools {missing} are no ops of the service: {sorted(ops)}"
     for tool in TOOLS:
-        assert ops[tool]["callers"] == ["container"], f"ORC-215: {tool} callable by {ops[tool]['callers']}"
+        assert ops[tool]["callers"] == ["container"], f"ORC-216: {tool} callable by {ops[tool]['callers']}"
 
 
 @pytest.mark.parametrize("tool", ["group", "list_sessions"])
-def test_ORC_215_a_tool_called_by_the_driver_on_the_daemons_socket_is_refused(delegation_home, tool):
-    """ORC-215, SVC-27: a tool asked on the service's own socket (the driver, no token) is refused
+def test_ORC_216_a_tool_called_by_the_driver_on_the_daemons_socket_is_refused(delegation_home, tool):
+    """ORC-216, SVC-27: a tool asked on the service's own socket (the driver, no token) is refused
     with the kind `refused`, naming the caller and the op; the connection goes on serving."""
     d = delegation_home.delegation()
-    assert d.running(), f"ORC-215: nothing answers at {d.socket}:\n{d.said()}"
+    assert d.running(), f"ORC-216: nothing answers at {d.socket}:\n{d.said()}"
     with Wire(d.socket) as w:
         assert "ok" in (w.call("hello") or {})
         said = w.call(tool)
-        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"ORC-215: {tool} answered {said}"
+        assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"ORC-216: {tool} answered {said}"
         assert said["error"].get("kind") == "refused", said
         assert "driver" in said["error"].get("message", "") and tool in said["error"].get("message", ""), said
         assert w.call("ping") == {"ok": "pong"}

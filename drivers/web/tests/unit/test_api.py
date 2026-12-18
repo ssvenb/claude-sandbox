@@ -505,3 +505,14 @@ def test_a_plugins_suggestions_are_its_suggest_commands(api, monkeypatch):
 def test_an_agents_suggestions_are_its_commands(api, monkeypatch):
     monkeypatch.setattr(signin, "suggestions", lambda agent: {"servers": [agent], "connectors": "not signed in"})
     assert api.get("/api/agents/a/suggestions").json() == {"servers": ["a"], "connectors": "not signed in"}
+
+
+def test_a_plugins_page_is_served_under_a_policy_that_loads_nothing_from_elsewhere(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "DIST", tmp_path / "dist")
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/index.html").write_text("<div id=root>")
+    policy = api.get("/page").headers["Content-Security-Policy"]
+    assert "default-src 'self'" in policy and "img-src 'self' data: blob:" in policy
+    assert "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" in policy
+    for page in ("/", "/chat", "/panel"):
+        assert "Content-Security-Policy" not in api.get(page).headers

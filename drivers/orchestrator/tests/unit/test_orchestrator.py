@@ -1097,10 +1097,9 @@ def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
     launcher = main.Path(main.__file__).parent / "serve.sh"
     assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
     assert "--root" not in launcher.read_text()  # its directory is HOME's (ORC-59)
-    # Its manifest declares the unit that runs it, a user unit that may not run as a system unit (ORC-76).
+    # Its manifest declares the unit that runs it, a user unit (ORC-76).
     manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
-    assert [(u["name"], u["command"], u.get("system")) for u in manifest["units"]] == [
-        ("claude-sandbox-orchestrator.service", "serve.sh", None)]
+    assert [(u["name"], u["command"]) for u in manifest["units"]] == [("claude-sandbox-orchestrator.service", "serve.sh")]
 
 
 def test_a_wait_whose_caller_hung_up_does_not_take_the_change_from_the_next_wait(quick, home):

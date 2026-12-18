@@ -39,7 +39,7 @@ def sync(bind="127.0.0.1"):
     except OSError as e:  # which unit it runs in unknown: restarting one may kill this server before it answers
         said = (f"not restarted: this server could not tell which unit it runs in, so it restarted none, itself included:"
                 f" restart it and the drivers' other running units by hand (its cgroup: {e})")
-        return {"restarting": False, "failed": [{"unit": u, "message": said} for u in names if scope(u) is not None]}
+        return {"restarting": False, "failed": [{"unit": u, "message": said} for u in names if running(u)]}
     if mine is not None and mine[0] not in names:
         mine = None  # a unit no driver declares (systemd-run, say): not one this server restarts itself by
     failed = [{"unit": unit, "message": said} for unit in names
@@ -78,28 +78,23 @@ def missing_program(unit, where):
     return next((p for p in paths if not os.access(p, os.X_OK)), "")
 
 
-def scope(unit):
-    """Where the unit runs: ["--user"] as a user unit, [] as a system unit, None where it does not
-    run (stopped, not registered, or no systemd). Asked of each scope with is-active, as a
-    `try-restart` of a user unit that is not loaded succeeds without doing anything."""
-    for where in (["--user"], []):
-        try:
-            if _systemctl(*where, "is-active", "--quiet", unit, timeout=30).returncode == 0:
-                return where
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-    return None
+def running(unit):
+    """Whether the user unit runs (not stopped, not registered, systemd there). Asked with is-active,
+    as a `try-restart` of a unit that is not loaded succeeds without doing anything."""
+    try:
+        return _systemctl("--user", "is-active", "--quiet", unit, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def restart(unit):
     """Restarts the unit where it runs (WEB-236), leaving it be where it does not (WEB-237): None,
     or what systemd said when it refused or failed (WEB-238). Never asks for a password: a refusal
     is said, not waited on."""
-    where = scope(unit)
-    if where is None:
+    if not running(unit):
         return None
     try:
-        done = _systemctl(*where, "--no-ask-password", "restart", unit, timeout=RESTART_TIMEOUT)
+        done = _systemctl("--user", "--no-ask-password", "restart", unit, timeout=RESTART_TIMEOUT)
     except subprocess.TimeoutExpired:
         return f"systemctl restart {unit} did not finish within {RESTART_TIMEOUT} seconds"
     except OSError as e:

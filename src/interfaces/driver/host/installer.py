@@ -13,12 +13,9 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py help ROOT                     the drivers' flags, for install.sh --help
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
                                                and the services (their key and user units, SVC-03..SVC-06)
-    installer.py system-units ROOT [CHECKOUT]  install-host.sh: the manifests checked; with CHECKOUT, the
-                                               units it registers there, one a line: NAME<TAB>COMMAND
-    installer.py system-unit ROOT UNIT CHECKOUT USER PATH   install-host.sh: that system unit's text
-    installer.py polkit-rule ROOT USER         install-host.sh: the polkit rule letting USER restart them
+    installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
     installer.py stale-system-units ROOT DIR   install-host.sh: the system units in DIR it registered before
-                                               whose driver no longer marks them `system` (INST-143)
+                                               of units the manifests declare (INST-143)
     installer.py service-command ROOT NAME     the command service NAME's unit runs in ROOT, a JSON array:
                                                its command and, for a service.json with `jobs`, the driver
                                                interface's job command (unit_command, service_command)
@@ -52,7 +49,7 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 TOP_KEYS = {"name", "description", "flags", "launchers", "units"}
 LAUNCHER_KEYS = {"name", "command"}
-UNIT_KEYS = {"name", "description", "command", "after", "system"}
+UNIT_KEYS = {"name", "description", "command", "after"}
 FLAG_KEYS = {"name", "value", "help", "unitArgs"}
 
 
@@ -120,8 +117,8 @@ def _list(path, where, value):
 
 
 def _command(path, where, value, inside=True):
-    """A path relative to the driver's directory: inside it for a unit, which may run as root's
-    system unit (INST-83); a launcher's may name what is the driver's at the checkout's root."""
+    """A path relative to the driver's directory: inside it for a unit; a launcher's may name what is
+    the driver's at the checkout's root."""
     _text(path, where, value)
     parts = value.split("/")
     if not value or value.startswith("/") or "" in parts or (inside and ".." in parts):
@@ -147,11 +144,8 @@ def check(path: str, data) -> dict:
         name = _match(path, f"{where}.name", u["name"], UNIT, "a unit's name (NAME.service)")
         after = [_match(path, f"{where}.after", a, AFTER, "a unit's name")
                  for a in _list(path, f"{where}.after", u.get("after", []))]
-        if not isinstance(u.get("system", False), bool):
-            raise Refused(f"{path}: {where}.system is not true or false")
         units.append({"name": name, "description": _text(path, f"{where}.description", u.get("description", name)),
-                      "command": _command(path, f"{where}.command", u["command"]), "after": after,
-                      "system": u.get("system", False)})
+                      "command": _command(path, f"{where}.command", u["command"]), "after": after})
     unit_names = [u["name"] for u in units]
     for i, f in enumerate(_list(path, "flags", data.get("flags", []))):
         where = f"flags[{i}]"
@@ -318,7 +312,7 @@ def warn(line: str):
 
 def systemd_string(word: str, variables: bool = True) -> str:
     """One word of a unit's line, quoted, as systemd reads it: its specifiers (%) and, in a line
-    where systemd expands them (ExecStart=, not Environment=: INST-69, INST-84), its variables ($)
+    where systemd expands them (ExecStart=, not Environment=: INST-69), its variables ($)
     taken literally."""
     word = word.replace("%", "%%")
     if variables:
@@ -377,20 +371,6 @@ def user_unit(unit: dict, command: str, path: str, args=()) -> str:
     return (f"[Unit]\nDescription={unit['description'].replace('%', '%%')}\n{after}\n"
             f"[Service]\n{exec_start(command, args)}\n{environment('PATH', path)}\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
-
-
-def system_unit(unit: dict, command: str, user: str, path: str) -> str:
-    """A system unit run as USER (INST-83): of the manifest, only the unit's name (its file's),
-    description, command and the units it starts after."""
-    for what, value in (("the user's name", user), ("the PATH", path), ("the command", command)):
-        if CONTROL.search(value):  # a line break would add a directive to root's unit
-            raise Refused(f"{what} has a control character: no system unit is written with it")
-    after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
-    description = unit["description"].replace("%", "%%")
-    return (f"# install-host.sh's: {unit['description']}, as {user}.\n"
-            f"[Unit]\nDescription={description}, as {user}\n{after}\n"
-            f"[Service]\nUser={user}\nExecStart={systemd_string(command)}\n{environment('PATH', path)}\n"
-            "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n")
 
 
 def systemctl(*args) -> bool:
@@ -655,21 +635,12 @@ class Install:
                     self.no_unit_args(f)
 
     def register(self, d: Driver, u: dict):
-        """One unit, as a user unit of this checkout, or left as the system unit it is (INST-68..75)."""
+        """One unit, as a user unit of this checkout (INST-68..75)."""
         name, command = u["name"], self.command(d, u["command"])
         file = self.units / name
         start = exec_start(command)
         if not self.has_systemctl:
             warn(f"no systemd here: {name} not registered; start {command} yourself.")
-        elif systemctl("cat", name):
-            # install-host.sh's, or yours. A user unit beside it would want what it has (the
-            # delegation service's socket): the second to start would fail, and restart, forever.
-            if file.exists():
-                systemctl("--user", "disable", "--now", name)
-                file.unlink()
-                systemctl("--user", "daemon-reload")
-                warn(f"{name}: a user unit beside the system one, disabled and removed ({file})")
-            ok(f"{name} (system service)")
         elif file.is_file() and start not in file.read_text().splitlines():
             self.repoint(name, file, start)
             systemctl("--user", "daemon-reload")
@@ -685,11 +656,6 @@ class Install:
             ok(f"{name} (user service; loginctl enable-linger keeps it running while you are logged out)")
         elif not self.systemd_runs:
             warn(f"no systemd running: {name} not registered; start {command} yourself.")
-        elif u["system"]:
-            # systemd runs, but not for this user (a web UI that is a system service, say): an error,
-            # not a warning the dashboard's update would pass over.
-            cmd = " ".join(shlex.quote(w) for w in [f"{self.root}/install-host.sh", "--user", self.user, "--checkout", str(self.root)])
-            raise Refused(f"no systemd user session to register {name} with: run: sudo {cmd}")
         else:
             warn(f"no systemd user session: {name} not registered; start {command} yourself.")
 
@@ -709,13 +675,9 @@ class Install:
         return self.units / f"{f['unitArgs']['unit']}.d" / f"{f['name'][2:]}.conf"
 
     def unit_args(self, d: Driver, f: dict, value: str):
-        """A flag's arguments to its unit's command, in a drop-in of this run's (INST-29): a user unit's
-        alone; a system unit is left as it is, and said (INST-106)."""
+        """A flag's arguments to its unit's command, in a drop-in of this run's (INST-29): a user unit's alone."""
         u = d.unit(f["unitArgs"]["unit"])
         name, file = u["name"], self.units / u["name"]
-        if self.has_systemctl and systemctl("cat", name):
-            warn(f"{f['name']} not applied: {name} is a system unit (install-host.sh's), which install.sh leaves as it is.")
-            return
         if not file.is_file():
             warn(f"{f['name']} not applied: {name} is no user unit here.")
             return
@@ -741,37 +703,15 @@ class Install:
 
 # --- install-host.sh ----------------------------------------------------------------------------------
 
-def system_units(drivers: list[Driver], checkout: Path) -> list[tuple[Driver, dict, str]]:
-    """The units the manifests mark `system`, with their command in CHECKOUT, which must be absolute
-    (INST-85) and have it (INST-78)."""
-    if CONTROL.search(str(checkout)):  # NAME's, and the units' commands are in it (INST-83)
-        raise Refused("--checkout: the directory's path has a control character (a line break, say): refused, "
-                      "as it would add lines to a system unit")
-    if not checkout.is_absolute():  # here, where the commands are built: one starting + or ! would be a prefix (INST-85)
-        raise Refused(f"--checkout {checkout}: not an absolute path: refused, as the system units' commands "
-                      "are built from it")
-    found = []
-    for d in drivers:
-        for u in d.get("units"):
-            if not u["system"]:
-                continue
-            command = posixpath.normpath(f"{checkout}/drivers/{d.name}/{u['command']}")
-            if not (os.path.isfile(command) and os.access(command, os.X_OK)):
-                raise Refused(f"--checkout {checkout}: no claude-sandbox checkout with {u['name']}'s command "
-                              f"(no drivers/{d.name}/{u['command']})")
-            found.append((d, u, command))
-    return found
-
-
 def stale_system_units(drivers: list[Driver], unit_dir: Path) -> list[str]:
-    """INST-143: the system units install-host.sh registered before (its comment opens the file) whose
-    driver declares them still, but no longer as units that may run as system units (the delegation
-    service's, ORC-76): to be stopped, disabled and removed, so that the user unit takes over."""
+    """INST-143: the system units install-host.sh registered before (its comment opens the file) of
+    units its own copy's manifests declare (the delegation service's, ORC-76): to be stopped, disabled
+    and removed, so that the user unit takes over. Their names are the manifests', never a directory's."""
     found = []
     for d in drivers:
         for u in d.get("units"):
             file = unit_dir / u["name"]
-            if u["system"] or file.is_symlink() or not file.is_file():
+            if file.is_symlink() or not file.is_file():
                 continue
             try:
                 ours = file.read_text(errors="replace").startswith("# install-host.sh's:")
@@ -780,21 +720,6 @@ def stale_system_units(drivers: list[Driver], unit_dir: Path) -> list[str]:
             if ours:
                 found.append(u["name"])
     return found
-
-
-def polkit_rule(user: str, units: list[str]) -> str:
-    """A polkit rule letting USER restart these system units, and do nothing else with them or any
-    other (INST-96, INST-97): the web UI's Update and restart, as USER (WEB-236). JSON-quoted."""
-    return ("// install-host.sh's: lets " + user + " restart the claude-sandbox system units run as "
-            + user + " (Update and restart), and nothing else.\n"
-            "polkit.addRule(function (action, subject) {\n"
-            '  if (action.id == "org.freedesktop.systemd1.manage-units" &&\n'
-            f"      subject.user == {json.dumps(user)} &&\n"
-            '      action.lookup("verb") == "restart" &&\n'
-            f'      {json.dumps(units)}.indexOf(action.lookup("unit")) >= 0) {{\n'
-            "    return polkit.Result.YES;\n"
-            "  }\n"
-            "});\n")
 
 
 def main(argv: list[str]) -> int:
@@ -813,27 +738,13 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(flags_help(drivers))
         elif op == "install":
             Install(root, drivers, parse(drivers, argv[2:])).run()
-        elif op == "system-units":
-            if len(argv) > 2:
-                for _, u, command in system_units(drivers, Path(argv[2])):
-                    print(f"{u['name']}\t{command}")
+        elif op == "check":  # load() has checked them
+            pass
         elif op == "service-command":  # the command a service's unit runs, as a JSON array (its tests start it so)
             print(json.dumps(unit_command(root, argv[2])))
         elif op == "stale-system-units":
             for name in stale_system_units(drivers, Path(argv[2])):
                 print(name)
-        elif op == "system-unit":
-            unit, checkout, user, path = argv[2:6]
-            for d, u, command in system_units(drivers, Path(checkout)):
-                if u["name"] == unit:
-                    sys.stdout.write(system_unit(u, command, user, path))
-                    return 0
-            raise Refused(f"no driver declares the system unit {unit}")
-        elif op == "polkit-rule":
-            if CONTROL.search(argv[2]):  # the comment's line: a line break would add code to root's rule
-                raise Refused("the user's name has a control character: no polkit rule is written with it")
-            names = [u["name"] for d in drivers for u in d.get("units") if u["system"]]
-            sys.stdout.write(polkit_rule(argv[2], names))
         else:
             print(__doc__, file=sys.stderr)
             return 2

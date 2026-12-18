@@ -75,8 +75,6 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
     agent_py.write_text(agent_py.read_text() + FAILING_HOOK)
     page = board.base + "/?claude-signin"  # where the stand-in claude sends you to sign in: a page that loads
     claude(tmp_path, page)
-    said = []  # what the page says in its own dialogs (alert, confirm), besides what it shows
-    board.on("dialog", lambda d: said.append(d.message))
 
     board.reload()
     ask = board.locator(ASK)
@@ -90,12 +88,11 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
 
     shown = ""
     for _ in range(100):  # up to 10 s for the warning
-        shown = warning_shown(board) or next((m for m in said if BROKE in m and "claude" in m.lower()), "")
+        shown = warning_shown(board)  # in the page itself (its notices), not in a browser popup
         if shown:
             break
         board.wait_for_timeout(100)
-    assert shown, (f"no warning naming claude and {BROKE!r} on the dashboard; the page said {said}, "
-                   f"showing: {board.inner_text('body')[:1500]}")
+    assert shown, f"no warning naming claude and {BROKE!r} on the dashboard, showing: {board.inner_text('body')[:1500]}"
 
     assert (tmp_path / ".signed-in").exists(), "the server's claude was signed out"
     calls = (tmp_path / "claude-calls").read_text().split("\n")

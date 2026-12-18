@@ -16,9 +16,6 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
     installer.py stale-system-units ROOT DIR   install-host.sh: the system units in DIR it registered before
                                                of units the manifests declare (INST-143)
-    installer.py service-command ROOT NAME     the command service NAME's unit runs in ROOT, a JSON array:
-                                               its command and, for a service.json with `jobs`, the driver
-                                               interface's job command (unit_command, service_command)
 """
 from __future__ import annotations
 
@@ -740,8 +737,6 @@ def main(argv: list[str]) -> int:
             Install(root, drivers, parse(drivers, argv[2:])).run()
         elif op == "check":  # load() has checked them
             pass
-        elif op == "service-command":  # the command a service's unit runs, as a JSON array (its tests start it so)
-            print(json.dumps(unit_command(root, argv[2])))
         elif op == "stale-system-units":
             for name in stale_system_units(drivers, Path(argv[2])):
                 print(name)

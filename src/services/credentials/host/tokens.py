@@ -24,7 +24,6 @@ from __future__ import annotations
 import re
 
 WHICH = ("repo", "all", "granted", "host")
-TOKENS = ("repo", "all", "granted")  # what is a token: the rest ("host") is not, and says none
 REUSE_MAX = 3300  # seconds a provider's answer may be reused for, at most (CRED-12)
 # A host name (github.com, a GitHub Enterprise Server's, with a port): dotted labels, the last of
 # letters alone, or localhost. A token is no such thing (ghs_…, ya29.…: digits in its last part).

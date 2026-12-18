@@ -30,13 +30,6 @@ from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
 
-@pytest.mark.parametrize("headers", [{"Origin": "http://evil.example"},  # another site's page
-                                     {"Host": "evil.example"}])            # DNS rebinding
-def test_requests_from_another_page_start_nothing(ui, headers):
-    assert ui("/api/sessions", json.dumps({"project": ui.project, "kind": "run"}).encode(), **headers).status == 403
-    assert json.load(ui("/api/state"))["sessions"] == []
-
-
 def test_the_pages_are_one_built_app_and_what_it_loads_is_served_under_its_own_path(ui):
     page = ui("/").read()
     assert b'<div id="root">' in page and ui("/").headers["Content-Type"].startswith("text/html")

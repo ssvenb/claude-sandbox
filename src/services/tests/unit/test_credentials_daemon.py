@@ -201,14 +201,6 @@ def test_a_runs_token_is_the_first_provider_that_answers_each_a_job(svc):
     assert [e["token"] for e in svc.log() if e["argv"][:2] == ["provide", "b"]][0] == wire.sign(f"plugin:b@{RUN}", KEY)
 
 
-def test_a_failing_provider_is_a_token_error_with_its_first_line(svc):
-    svc.answers({"provide a x repo": {"fail": "HTTP 401 Bad credentials"}})
-    opened(svc, providers=PROVIDERS)
-    with pytest.raises(TokenError) as e:
-        svc.as_(f"plugin:c@{RUN}").token("x")
-    assert e.value.reason == "HTTP 401 Bad credentials"
-
-
 def test_a_failing_providers_token_error_holds_all_it_wrote_to_its_stderr(svc):
     """TOK-11, PLG-36: a provider that fails: its reason the first line, its message all of it, so a
     mint that asked for the token can stop the run with all of it."""

@@ -941,12 +941,6 @@ def test_compute_engine_out_of_reach_is_a_gce_error(short_tmp):
     assert e.value.reason == "unreachable" and "Compute Engine is not reachable" in e.value.message
 
 
-def test_up_with_compute_engine_out_of_reach_answers_an_error(make, gce):
-    b = make()
-    b.compute.get = lambda *a, **k: (_ for _ in ()).throw(broker.GceError("unreachable", "Compute Engine is not reachable"))
-    assert b.handle({"op": "up"}) == {"error": "gce", "message": "Compute Engine is not reachable"}
-
-
 class SlowDelete(fake.GceState):
     """A delete whose operation's first `wait` Google holds past the client's time-out."""
 

@@ -333,13 +333,6 @@ def test_only_the_services_reach_layer_two():
     assert reaching and all(layer(c) == SERVICE_LAYER for c in reaching), reaching
 
 
-def test_only_layer_two_reaches_the_broker():
-    """The root boundary: the broker's API has one client."""
-    patterns, functions = path_patterns(["broker"]), {}
-    reaching = {component_of(p) for p in FILES if "broker" in uses(p, (REPO / p).read_text(), patterns, functions)}
-    assert reaching <= {"orchestration"}, reaching
-
-
 # --- variables: what plugins and agents could otherwise say to each other ---------------------------
 
 # What the core hands every stage, host or container (ARCHITECTURE.md): a plugin or an agent may

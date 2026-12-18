@@ -1014,7 +1014,7 @@ sockets (UPX-03, AGT-10), its control (`serve`, `stop`) is on the service interf
 - **CPX-03** Where a route names a provider (an agent's or a plugin's code that gives the route its credential: claude's and copilot's logins, AGT-11, AGT-46), the credential proxy shall run it as a job (SVC-41), as the agent or plugin of the run that served the route, only to obtain the credential, and reuse that credential for the time the job's answer gives, but not once a file the answer names (the user's login file) has changed, so that a new login takes effect with the next request (AGT-13).
 - **CPX-04** If a route's provider job fails or runs longer than 30 s, then the credential proxy shall answer each request that needs its credential with 502 without relaying it (UPX-34), and run the provider again for the next such request.
 - **CPX-05** The credential proxy shall run no provider in its own process: each runs as a job (SVC-41).
-- **CPX-06** If a route's provider job fails with a message for the user, then the credential proxy shall answer each request that needs its credential with 502 and that message as the response's body, instead of its generic one (`sandbox proxy could not obtain upstream credentials`).
+- **CPX-06** If a route's provider job fails with a message for the user, then the credential proxy shall answer each request that needs its credential with 502 and that message in its JSON body's `error` field, in place of the generic `sandbox proxy could not obtain upstream credentials`.
 
 
 ## Polling service

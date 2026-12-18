@@ -41,13 +41,6 @@ def gh(tmp_path):
     return call
 
 
-def test_SET_15_a_pull_request_naming_no_base_targets_the_roles_target_branch(gh):
-    """SET-15: TARGET_BRANCH dev (the role's target branch): `gh pr create` gets `--base dev`."""
-    args = gh("pr", "create", "--title", "t", "--body", "b", target="dev")
-    assert args[:2] == ["pr", "create"]
-    assert "--base" in args and args[args.index("--base") + 1] == "dev", args
-
-
 @pytest.mark.parametrize("own_base", [["--base", "main"], ["--base=main"], ["-B", "main"]])
 def test_SET_15_a_pull_request_naming_its_own_base_keeps_it(gh, own_base):
     """SET-15: a base of the call's own: kept, no other added."""

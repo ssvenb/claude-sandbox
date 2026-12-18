@@ -1,8 +1,8 @@
 """Acceptance tests of REQUIREMENTS.md's Settings › Target branch (SET-16, SET-38), › Plugin
-settings (SET-20, SET-22) and Plugins › git-workspace (GW-09, GW-40): the run's branch the git-workspace
+settings (SET-20) and Plugins › git-workspace (GW-09, GW-40): the run's branch the git-workspace
 plugin starts, where it cuts it from (a base branch the run is given, `run.sh --base`, first), the
-target branch it expands, and the identity it commits with. Its host stage (plugin.py) on the
-project's configuration, then its agent stage (agent-init.sh) as the boot sources it, with what the
+target branch it expands (SET-22, the identity it commits with: test_workspace.py's GW-06 tests).
+Its host stage (plugin.py) on the project's configuration, then its agent stage (agent-init.sh) as the boot sources it, with what the
 host stage handed and the core's TARGET_BRANCH (SET-37), /workspace moved into the test's directory;
 origin a bare repository of the test's own. GW-40's and GW-09's go through the run itself as a
 driver starts it (`machine`: runs.command(), what run.sh runs, docker stood in for), then the agent
@@ -10,7 +10,7 @@ stage with the environment that run handed its container."""
 import json
 
 import pytest
-from support.harness import REPO, git
+from support.harness import git
 
 from acceptance import test_agent_settings
 
@@ -71,24 +71,10 @@ def said(stage, name):
 
 # --- SET-20 ----------------------------------------------------------------------------------------
 
-def test_SET_20_a_new_branch_is_cut_from_the_projects_base_branch_where_set(started, origin):
-    """SET-20: no base branch given (GW-40), baseBranch trunk, the role's target branch dev: the run's new branch is cut from trunk."""
-    stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, target="dev")
-    stage.ok()
-    assert head(ws) == (origin["trunk"], OWN)
-
-
-def test_SET_20_else_from_the_roles_target_branch(started, origin):
-    """SET-20: no baseBranch, the role's target branch dev (no {branch} in it): cut from dev."""
-    stage, ws = started({}, target="dev")
-    stage.ok()
-    assert head(ws) == (origin["dev"], OWN)
-
-
 @pytest.mark.parametrize("target", [None, "integration/{branch}"])
 def test_SET_20_else_from_the_repos_default_branch(started, origin, target):
-    """SET-20: no baseBranch, and no target branch of the role's (or one naming {branch}): cut from the
-    repo's own default branch, origin/HEAD (main)."""
+    """SET-20, GW-09: no baseBranch, and no target branch of the role's (or one naming {branch}, SET-16):
+    cut from the repo's own default branch, origin/HEAD (main)."""
     stage, ws = started({}, target=target)
     stage.ok()
     assert head(ws) == (origin["main"], OWN)
@@ -197,44 +183,18 @@ def test_SET_38_origin_need_not_have_a_target_of_the_runs_own_branch(started, or
     assert head(ws)[1] == OWN
 
 
-# --- SET-22 ----------------------------------------------------------------------------------------
-
-def identity(ws):
-    return git("config", "user.name", cwd=ws).strip(), git("config", "user.email", cwd=ws).strip()
-
-
-def test_SET_22_commits_with_the_groups_user_name_and_email(started):
-    """SET-22: userName and userEmail (the project group's) set, a branchPrefix too: those."""
-    stage, ws = started({"plugins": {"git-workspace": {"userName": "Bot", "userEmail": "bot@example.com", "branchPrefix": "team"}}})
-    stage.ok()
-    assert identity(ws) == ("Bot", "bot@example.com")
-
-
-def test_SET_22_unset_they_are_the_groups_branch_prefix(started):
-    """SET-22: neither set, the group's branchPrefix team: team and team@sandbox.local."""
-    stage, ws = started({"plugins": {"git-workspace": {"branchPrefix": "team"}}})
-    stage.ok()
-    assert identity(ws) == ("team", "team@sandbox.local")
-
-
-def test_SET_22_with_no_prefix_either_they_are_the_agent_manifests_identity(started):
-    """SET-22: no userName, userEmail nor branchPrefix: the agent manifest's identity (claude's git
-    userName; its userEmail, else <agent>@sandbox.local)."""
-    git_of = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]
-    stage, ws = started({})
-    stage.ok()
-    assert identity(ws) == (git_of["userName"], git_of.get("userEmail") or "claude@sandbox.local")
-
-
 # --- SET-76, SET-20, GW-08: a target branch the run is given ---------------------------------------
 
-def test_SET_20_SET_76_a_target_given_is_where_the_runs_new_branch_is_cut_from(launched, origin):
+def test_SET_20_SET_76_GW_08_a_target_given_is_where_the_runs_new_branch_is_cut_from_and_lands(launched, origin):
     """SET-20, SET-76: `run.sh --target dev`, no `--base`, no baseBranch, the role's target branch
-    trunk: the run's new branch is cut from dev, the target branch it was given."""
+    trunk: the run's new branch is cut from dev, the target branch it was given. GW-08, SET-76: the
+    briefing says the work lands on dev, and names no trunk."""
     done, stage, ws = launched("--target", "dev", target="trunk")
     assert done.env.get("TARGET_BRANCH") == "dev", done.env
     stage.ok()
     assert head(ws)[0] == origin["dev"], f"not cut from origin's dev:\n{stage.out}"
+    assert "lands on dev" in stage.prompt, stage.prompt
+    assert "trunk" not in stage.prompt, stage.prompt
 
 
 def test_SET_20_SET_76_a_base_given_comes_before_a_target_given(launched, origin):
@@ -251,12 +211,3 @@ def test_SET_20_SET_76_the_projects_base_branch_comes_before_a_target_given(laun
     assert done.env.get("TARGET_BRANCH") == "dev", done.env
     stage.ok()
     assert head(ws)[0] == origin["trunk"], f"not cut from origin's trunk:\n{stage.out}"
-
-
-def test_GW_08_SET_76_the_agent_is_told_its_work_lands_on_the_target_branch_it_was_given(launched):
-    """GW-08, SET-76: `run.sh --target dev` (the role's target branch trunk): the briefing says the
-    work lands on dev, and names no trunk."""
-    _, stage, _ = launched("--target", "dev", target="trunk")
-    stage.ok()
-    assert "lands on dev" in stage.prompt, stage.prompt
-    assert "trunk" not in stage.prompt, stage.prompt

@@ -791,35 +791,7 @@ def test_set75_a_resumed_run_that_kept_no_agent_runs_on_what_its_composer_picked
 
 
 # --- SET-59, SET-60: a new claude run's effort and model ----------------------------------------
-
-def launched(sb, env: dict) -> list:
-    """Claude Code's argv as the container's launch stage starts it, with the container's `env`."""
-    out = sb.tmp / "argv"
-    sb.stub("fake-agent", f'printf "%s\\0" "$@" >"{out}"\n')
-    container_stage(sb, {**env, "AGENT_LAUNCH_CMD": "fake-agent"}, "agent_run_stage launch").ok()
-    return out.read_text().split("\0")[:-1]
-
-
-def flag(argv, name):
-    return argv[argv.index(name) + 1] if name in argv else None
-
-
-def test_set59_set60_a_new_claude_run_starts_at_the_roles_effort_on_the_roles_model(machine, sb):
-    """SET-59, SET-60, SET-77: the role sets effort high and model claude-sonnet-5-5 for the group:
-    Claude Code starts at high, on claude-sonnet-5-5, as written."""
-    role(machine, model="claude-sonnet-5-5", effort="high")
-    done = machine.run().ok()
-    argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("high", "claude-sonnet-5-5")
-
-
-def test_set59_set60_without_the_roles_a_new_claude_run_starts_at_medium_on_claude_opus_5_5(machine, sb):
-    """SET-59, SET-60: the role sets neither (or there is no role): Claude Code starts at medium, on
-    claude-opus-5-5 (no alias), whatever the user's own Claude settings say."""
-    done = machine.run().ok()
-    argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("medium", "claude-opus-5-5")
-
+# (in a terminal: agents/claude/tests/acceptance/test_claude.py's AGT-09 tests)
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 @pytest.mark.parametrize("settings, expected", [({"model": "claude-sonnet-5-5", "effort": "high"}, ("high", "claude-sonnet-5-5")),

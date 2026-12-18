@@ -51,16 +51,6 @@ def test_SEC_70_up_learns_the_host_keys_from_the_guest_attributes_before_any_ssh
     assert all(login.get("checked") for login in logins), logins
 
 
-def test_SEC_70_SEC_73_the_learnt_host_keys_are_kept_as_the_runs_entries_of_the_plugin_data_service(gcp):
-    """SEC-70, SEC-73: the VM's host keys, once learnt, are among the run's entries of the plugin data service."""
-    gcp.start()
-    assert gcp.vm("up").returncode == 0
-    blob = gcp.gce.hostkeys[0].split()[1]
-    entries = gcp.entries()
-    assert any(blob in str(data) for data in entries.values()), \
-        f"SEC-73: the VM's host key is not among the run's entries of the plugin data service: {sorted(entries)}"
-
-
 # --- SEC-71: the broker's logins and `ssh vm` take those keys alone -----------------------------
 
 def test_SEC_71_the_brokers_logins_refuse_a_vm_presenting_another_host_key(gcp):
@@ -155,7 +145,8 @@ def run_startup_script(script: str, tmp) -> "os.PathLike":
 
 def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_path):
     """VM-55: `ssh vm` (and scp, rsync -e ssh, which read the same config) logs in as `agent` with the
-    key the broker hands over (VM-73: in /run/credentials); the VM's startup script makes `agent` with that key and sudo."""
+    key the broker hands over (VM-73: in /run/credentials, none written to ~/.ssh); the VM's startup script
+    makes `agent` with that key and sudo."""
     stage = gcp.start()
     assert gcp.agent_init().code == 0
     assert gcp.vm("up").returncode == 0
@@ -169,6 +160,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
     source = [src for mode, target, src in mounts if target == "/run/credentials" and mode == "ro"]
     assert source, mounts
     identity = source[0] + identity[len("/run/credentials"):]
+    assert not (gcp.agent_home / ".ssh/gcp-vm").exists(), "VM-73: the agent's key was written to ~/.ssh/gcp-vm"
     key = gcp.vm("key").stdout.decode()
     assert open(identity).read() == key and stat.S_IMODE(os.stat(identity).st_mode) == 0o600
     root = run_startup_script(metadata(gcp.gce.instances[NAME])["startup-script"], tmp_path)

@@ -75,31 +75,15 @@ def test_upx_03_each_route_is_a_socket_mounted_read_only_and_bridged_to_its_port
 
 # --- variables (UPX-05, UPX-06) ----------------------------------------------------------------
 
+# --- variables, and which containers (UPX-05, UPX-06, UPX-10, UPX-11) ------------------------------
+
 @pytest.mark.parametrize("containers", ["sandbox", "siblings", "both", None])
-def test_upx_05_06_a_routes_variables_are_set_in_each_container_it_is_for(proxy_sb, upx, containers):
-    """UPX-05: containerEnv set in each container the route is for, each ${VAR} replaced by its value
+def test_upx_05_06_10_a_route_and_its_variables_are_handed_to_the_containers_its_containers_names(
+        proxy_sb, upx, containers):
+    """UPX-10: sandbox → the sandbox, siblings → the run's other containers, both (or not set) → both.
+    UPX-05: containerEnv set in each container the route is for, each ${VAR} replaced by its value
     in the run's environment (empty where unset). UPX-06: each credentialEnv variable set to the
     placeholder proxied-on-the-host there."""
-    extra = {"containers": containers} if containers else {}
-    sibling = []
-    run, _ = upx.serve(proxy_sb, upx.route(containerEnv={"API_URL": "http://127.0.0.1:18080",
-                                                           "DEPLOYMENT": "${UPX_DEPLOYMENT}-x",
-                                                           "UNSET": "a${UPX_NOT_SET}b", "BOTH": "${UPX_DEPLOYMENT}${UPX_DEPLOYMENT}"},
-                                           credentialEnv=["OPENAI_API_KEY", "OTHER_KEY"], **extra),
-                       during=lambda stage: sibling.extend(sibling_takes(stage)), UPX_DEPLOYMENT="gpt")
-    run.ok()
-    expected = {"API_URL": "http://127.0.0.1:18080", "DEPLOYMENT": "gpt-x", "UNSET": "ab", "BOTH": "gptgpt",
-                "OPENAI_API_KEY": "proxied-on-the-host", "OTHER_KEY": "proxied-on-the-host"}
-    for_sandbox, for_siblings = containers in ("sandbox", "both", None), containers in ("siblings", "both", None)
-    assert run.env == (expected if for_sandbox else {})
-    assert sibling_env(sibling) == (expected if for_siblings else {})
-
-
-# --- which containers (UPX-10, UPX-11) ---------------------------------------------------------
-
-@pytest.mark.parametrize("containers", ["sandbox", "siblings", "both", None])
-def test_upx_10_a_route_is_handed_to_the_containers_its_containers_names(proxy_sb, upx, containers):
-    """UPX-10: sandbox → the sandbox, siblings → the run's other containers, both (or not set) → both."""
     extra = {"containers": containers} if containers else {}
     sibling, served = [], []
 
@@ -109,13 +93,22 @@ def test_upx_10_a_route_is_handed_to_the_containers_its_containers_names(proxy_s
         if MOUNT in sibling_mounts(sibling):
             sources.append(sibling_mounts(sibling)[MOUNT][0])
         served.extend(upx.ask(os.path.join(source, "api.sock"), target="/v1").status for source in sources)
-    run, _ = upx.serve(proxy_sb, upx.route(**extra), during=during)
+    run, _ = upx.serve(proxy_sb, upx.route(containerEnv={"API_URL": "http://127.0.0.1:18080",
+                                                           "DEPLOYMENT": "${UPX_DEPLOYMENT}-x",
+                                                           "UNSET": "a${UPX_NOT_SET}b", "BOTH": "${UPX_DEPLOYMENT}${UPX_DEPLOYMENT}"},
+                                           credentialEnv=["OPENAI_API_KEY", "OTHER_KEY"], **extra),
+                       during=during, UPX_DEPLOYMENT="gpt")
     run.ok()
+    for_sandbox, for_siblings = containers in ("sandbox", "both", None), containers in ("siblings", "both", None)
     sandbox_has = [m for m in run.mounts if m.split(":")[1] == MOUNT]
     siblings_have = sibling_mounts(sibling).get(MOUNT)
-    assert bool(sandbox_has) == (containers in ("sandbox", "both", None))
-    assert bool(siblings_have) == (containers in ("siblings", "both", None))
+    assert bool(sandbox_has) == for_sandbox
+    assert bool(siblings_have) == for_siblings
     assert served and set(served) == {200}  # each one handed is the route's socket
+    expected = {"API_URL": "http://127.0.0.1:18080", "DEPLOYMENT": "gpt-x", "UNSET": "ab", "BOTH": "gptgpt",
+                "OPENAI_API_KEY": "proxied-on-the-host", "OTHER_KEY": "proxied-on-the-host"}
+    assert run.env == (expected if for_sandbox else {})
+    assert sibling_env(sibling) == (expected if for_siblings else {})
 
 
 def test_upx_11_the_sandbox_and_the_siblings_each_have_their_own_routes(proxy_sb, upx, net):
@@ -190,18 +183,6 @@ def in_the_credential_proxy(sb, run) -> str:
     return source
 
 
-def test_upx_24_cpx_01_a_runs_routes_are_a_route_set_of_its_own_in_the_credential_proxy(proxy_sb, upx, net):
-    """UPX-24, CPX-01: the run's routes are served by the one credential proxy, as a route set of the
-    run's own: the sockets mounted read-only at /run/credential-proxy/upstream-proxy lie in a run
-    directory of its own in the credential proxy's directory, and no host proxy of the run's own is
-    started (nothing of the run's in TMPDIR)."""
-    run, answers = upx.serve(proxy_sb, upx.route(), asks=[{"target": "/v1"}])
-    run.ok()
-    assert answers[0].status == 200
-    in_the_credential_proxy(proxy_sb, run)
-    assert upx.dirs(proxy_sb) == [], f"UPX-24: a host proxy of the run's own: {upx.dirs(proxy_sb)}"
-
-
 @pytest.mark.parametrize("differs", [None, "routes", "REPO_URL"])
 def test_upx_24_runs_with_the_same_or_other_routes_never_share_a_route_set(proxy_sb, upx, net, still_running, differs):
     """UPX-24: a run starting while another of the project still goes, with the same routes and the
@@ -224,13 +205,17 @@ def test_upx_24_runs_with_the_same_or_other_routes_never_share_a_route_set(proxy
     assert in_the_credential_proxy(proxy_sb, later) != in_the_credential_proxy(proxy_sb, first)
 
 
-def test_upx_24_a_runs_route_set_is_served_until_the_run_ends(proxy_sb, upx, net):
-    """UPX-24, CPX-01: while the run goes its route set is served; once it ended (closed), its socket is
-    no longer served."""
+def test_upx_24_cpx_01_a_runs_routes_are_a_route_set_of_its_own_served_until_the_run_ends(proxy_sb, upx, net):
+    """UPX-24, CPX-01: the run's routes are served by the one credential proxy, as a route set of the
+    run's own: the sockets mounted read-only at /run/credential-proxy/upstream-proxy lie in a run
+    directory of its own in the credential proxy's directory, and no host proxy of the run's own is
+    started (nothing of the run's in TMPDIR). While the run goes its route set is served; once it ended
+    (closed), its socket is no longer served."""
     first, answers = upx.serve(proxy_sb, upx.route(), asks=[{"target": "/during"}])
     first.ok()
     assert answers[0].status == 200
     in_the_credential_proxy(proxy_sb, first)
+    assert upx.dirs(proxy_sb) == [], f"UPX-24: a host proxy of the run's own: {upx.dirs(proxy_sb)}"
     gone = os.path.join(sockets_of(first), "api.sock")
     with pytest.raises(OSError):
         upx.ask(gone, target="/after", timeout=5)

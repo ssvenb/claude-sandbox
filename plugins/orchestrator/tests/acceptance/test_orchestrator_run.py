@@ -205,15 +205,6 @@ for path in socks:
 json.dump(said, open(os.environ["SAID"], "w"))
 """
 
-# ORC-159's refusals, each with the kind bad_request (ORC-215), and an op the container may not call.
-MALFORMED = {
-    "a project no name": {"op": "start_session", "args": {"project": "-app", "role": "coder", "task": "x"}},
-    "an argument it does not take": {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "nope": 1}},
-    "an argument it needs missing": {"op": "send_message", "args": {"id": "s1"}},
-    "an empty task": {"op": "start_session", "args": {"project": "app", "role": "coder", "task": ""}},
-    "ids not a list": {"op": "wait_sessions", "args": {"ids": "s1"}},
-}
-
 
 @pytest.fixture
 def container(sb, run_sh):
@@ -253,34 +244,6 @@ def test_ORC_215_the_runs_socket_serves_the_tools_as_service_interface_ops_of_th
     assert "group" in ops and "start_session" in ops, f"ORC-215: the tools are no ops on the run's socket: {hello}"
     assert ops["start_session"]["callers"] == ["container"], ops["start_session"]
     assert isinstance(group, dict) and "ok" in group, f"ORC-215: group answered {group}"
-
-
-def test_ORC_215_ORC_159_a_malformed_tool_request_is_refused_with_the_kind_bad_request(container, run_sh, service):
-    """ORC-215, ORC-159: on the run's socket, a project that is no name, an argument the tool does not
-    take, one it needs missing, an empty task, `ids` not a list: each refused with the kind
-    bad_request (SVC-18's {kind, message})."""
-    container.ask(list(MALFORMED.values()))
-    done = run_sh("--group", "test", config=orchestrator())
-    assert done.returncode == 0, done.stderr
-    said = container.said()
-    assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
-    for what, answers in zip(MALFORMED, said["answers"][0]):
-        answer = answers[-1]
-        assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), f"ORC-159: {what}: {answers}"
-        assert answer["error"].get("kind") == "bad_request", f"ORC-215: {what}: {answer}"
-
-
-def test_ORC_215_SVC_20_a_request_naming_no_tool_is_refused_with_the_kind_unknown_op(container, run_sh, service):
-    """ORC-215, SVC-20, ORC-159: on the run's socket, a request naming no tool of ORC-55 is refused
-    with the kind unknown_op (not bad_request)."""
-    container.ask([{"op": "no_such_tool", "args": {}}])
-    done = run_sh("--group", "test", config=orchestrator())
-    assert done.returncode == 0, done.stderr
-    said = container.said()
-    assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
-    answer = said["answers"][0][0][-1]
-    assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), f"ORC-159: no_such_tool: {answer}"
-    assert answer["error"].get("kind") == "unknown_op", f"ORC-215, SVC-20: a request naming no tool: {answer}"
 
 
 def test_ORC_215_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):

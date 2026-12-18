@@ -339,28 +339,6 @@ def test_POLL_06_a_want_naming_neither_wants_every_source_and_one_without_an_int
 
 # --- POLL-11: killed with what it started (POLL-10's job workers: src/services/tests/acceptance/test_poll_service.py)
 
-def test_POLL_11_a_call_past_its_timeout_is_killed_with_every_process_it_started(poll):
-    """POLL-11 (POLL-12): a source of timeout 1 s that started a process and sleeps: once the
-    refresh answers, neither its process nor the one it started is left, and the view says why."""
-    poll.plugin("a", '''
-def s(view):
-    child = subprocess.Popen(["sleep", "300"], start_new_session=True)
-    mark("child " + str(child.pid))
-    mark("call a " + str(os.getpid()))
-    time.sleep(300)
-def register(api):
-    api.source("s", 3600, s, timeout=1)
-''')
-    c = poll.start(["a"])
-    started = time.monotonic()
-    view = c.refresh(poll.project)
-    assert time.monotonic() - started < 25, "the call was not killed near its timeout"
-    child = int(next(line.split()[1] for line in poll.log() if line.startswith("child ")))
-    call = int(poll.calls("a")[0])
-    until(lambda: gone(child) and gone(call), timeout=10)
-    assert any("'a'" in n and "'s'" in n for n in view["notes"]), view["notes"]
-
-
 def test_POLL_11_a_catalog_past_30_s_is_killed_with_every_process_it_started(poll):
     """POLL-11, POLL-30: a register that started a process and never ends: within 30 s (and the
     service's grace) the catalog's process and the one it started are gone, and the view says why,

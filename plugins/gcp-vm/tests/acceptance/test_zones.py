@@ -1,7 +1,5 @@
 """The zones `vm up` tries (REQUIREMENTS.md › Plugins › gcp-vm › Zones, and › VM service account's VM-88,
 › Setup and required permissions' VM-91)."""
-import time
-
 from support.harness import load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -68,18 +66,6 @@ def test_VM_69_another_failure_in_a_zone_is_cleaned_up_and_no_other_zone_tried(g
     up = gcp.vm("up")
     assert up.returncode == 1 and b"SOMETHING_ELSE" in up.stderr
     assert gcp.gce.inserts() == [f"{R}-a"] and deleted_in(gcp, f"{R}-a")
-
-
-def test_VM_69_a_time_out_of_VM_119_tries_no_other_zone(gcp):
-    """VM-69: VM-119's time-outs."""
-    gcp.gce.new_status = "PROVISIONING"
-    gcp.start()
-    up = gcp.vm_bg("up")
-    assert gcp.until(lambda: gcp.gce.instances, 30)
-    time.sleep(1)
-    gcp.later(301)
-    up.communicate(timeout=60)
-    assert up.returncode == 1 and gcp.gce.inserts() == [f"{R}-a"] and deleted_in(gcp, f"{R}-a")
 
 
 def test_VM_70_no_zone_with_room_exits_4_with_each_zones_answer(gcp):

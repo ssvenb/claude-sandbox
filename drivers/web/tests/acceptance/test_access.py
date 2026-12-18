@@ -377,7 +377,7 @@ UPGRADE = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Versi
 
 def test_WEB_09_unbuilt_pages_are_answered_503_naming_how_to_build_them(server, tmp_path):
     """WEB-09: a checkout whose web pages are not built (no web/dist): a request for a page (/,
-    /chat) that SEC-75 lets through is answered 503 with a text naming ./install.sh and
+    /chat, /panel, /page) that SEC-75 lets through is answered 503 with a text naming ./install.sh and
     `npm ci && npm run build` in web; one SEC-75 refuses stays 403."""
     made = checkout(tmp_path / "checkout")
     shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
@@ -385,11 +385,27 @@ def test_WEB_09_unbuilt_pages_are_answered_503_naming_how_to_build_them(server, 
     assert not (made.root / "web/dist").exists()
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
-    for path in ("/", "/chat"):
+    for path in ("/", "/chat", "/panel", "/page"):
         status, said, _ = ask(started.port, path)
         assert status == 503, (path, status, said)
         assert "./install.sh" in said and "npm ci && npm run build" in said and "web" in said, said
     assert ask(started.port, "/", host="evil.example")[0] == 403
+
+
+def test_WEB_11_panel_and_page_are_answered_with_the_pages_as_chat_is(server, tmp_path):
+    """WEB-11: the web UI picks its page by the address: /panel (a session's panel in a tab of its own)
+    and /page (a plugin's page for a session) are answered as / and /chat are, with the built pages'
+    index.html, the page picked by the browser from the rest of the address."""
+    made = checkout(tmp_path / "checkout")
+    shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (made.root / "web/dist").mkdir(parents=True)
+    (made.root / "web/dist/index.html").write_text("<!doctype html><title>the pages</title><div id=root></div>")
+    started = server("--port", 0, main=made.root / "drivers/web/main.py")
+    assert started.port, started.said
+    for path in ("/", "/chat", "/panel", "/page"):
+        status, said, _ = ask(started.port, path)
+        assert (status, said) == (200, "<!doctype html><title>the pages</title><div id=root></div>"), (path, status, said[:300])
 
 
 # --- Demo servers behind sign-in -------------------------------------------------------------------

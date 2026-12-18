@@ -23,9 +23,12 @@ MARK = re.compile(rb"\x1b\]1337;SetUserVar=agent_status=([A-Za-z0-9+/=]*)\x07")
 def on_terminal(event) -> tuple[list[bytes], bytes]:
     """The hook run with `event` by a shell on a terminal (the pty), its stdio pipes as Claude Code
     has them: the statuses the terminal got, and all it got."""
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execv("/bin/sh", ["sh", "-c", f"printf '%s' '{json.dumps(event)}' | {HOOK} 2>&1 | cat >/dev/null; echo rc=$?"])
+    fd, tty = pty.openpty()
+    # Started by subprocess (its fork and exec in C), not pty.fork(): this process may have threads
+    # by now (the webhook's server), where a fork in Python warns of deadlocks.
+    shell = subprocess.Popen(["/bin/sh", "-c", f"printf '%s' '{json.dumps(event)}' | {HOOK} 2>&1 | cat >/dev/null; echo rc=$?"],
+                             stdin=tty, stdout=tty, stderr=tty, start_new_session=True)
+    os.close(tty)
     got = b""
     while True:
         try:
@@ -35,7 +38,8 @@ def on_terminal(event) -> tuple[list[bytes], bytes]:
         if not chunk:
             break
         got += chunk
-    os.waitpid(pid, 0)
+    os.close(fd)
+    shell.wait()
     return [base64.b64decode(m) for m in MARK.findall(got)], got
 
 

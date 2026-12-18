@@ -247,7 +247,6 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     # Deleted at once.
     board.click("button[aria-label='Roles']")
     board.click("button[aria-label='Delete role coder']")
-    board.click("[role=alertdialog]:has-text('Delete the role coder?') button.yes")
     board.wait_for_selector("button[aria-label='Delete role coder']", state="detached")
     assert list(json.loads(roles.read_text())) == ["reviewer"]
 
@@ -313,14 +312,11 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.wait_for_selector("[aria-label='Group play'] button[aria-label='Delete project other']")
     assert json.loads((board.project.parent / ".config/claude-sandbox/projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "https://github.com/o/other.git"}}}
     board.click("button[aria-label='Delete group play']")
-    board.click("[role=alertdialog] button.yes")
     board.wait_for_selector("dialog .error:has-text('still used by project other')")  # a group with a project stays
     board.click("button[aria-label='Delete project other']")
-    board.click("[role=alertdialog] button.yes")
     board.wait_for_selector("button[aria-label='Delete project other']", state="detached")
     assert not (board.project.parent / ".config/claude-sandbox/projects/other.json").exists()
     board.click("button[aria-label='Delete group play']")
-    board.click("[role=alertdialog] button.yes")
     board.wait_for_selector("[aria-label='Group play']", state="detached")
     assert json.loads(settings.read_text())["groups"] == ["work", "home"]
 

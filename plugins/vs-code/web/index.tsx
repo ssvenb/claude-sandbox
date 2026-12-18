@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react';
 import { message } from '@ui/api/client';
 import { BusyButton } from '@ui/components/common/BusyButton';
+import { notify } from '@ui/lib/notices';
 import { LEAVE, type PluginUI } from '@ui/plugins';
 import './vscode.css';
 
@@ -33,7 +34,7 @@ export default {
         w?.location.replace(url);
       } catch (e) {
         w?.close();
-        alert(message(e));
+        notify(message(e));
       }
     };
     return {

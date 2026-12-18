@@ -4,8 +4,10 @@ import type { Session } from '@ui/api/types';
 import { LEAVE } from '@ui/plugins';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
+import { answering } from '../../../../web/tests/unit/notices';
 
 const URL = '/plugins/vs-code/0a1b2c/?folder=%2Fhome%2Fme%2Fmirror';  // its run's VS Code
+let said: string[];
 let tab: { close: ReturnType<typeof vi.fn>; location: { replace: ReturnType<typeof vi.fn> } };
 
 const button = (s: Session | null) => {
@@ -20,7 +22,7 @@ describe('vs-code', () => {
   beforeEach(() => {
     tab = { close: vi.fn(), location: { replace: vi.fn() } };
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
-    vi.stubGlobal('alert', vi.fn());
+    said = answering().said;
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -47,14 +49,14 @@ describe('vs-code', () => {
     render(<>{button(session({ workspace: '/home/me/mirror' })).actions}</>);
     await press();
     expect(tab.close).toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith('code is not installed');
+    expect(said).toEqual(['code is not installed']);  // in the page, not in a browser popup
   });
 
   it('says what VS Code answered when it said nothing more', async () => {
     vi.stubGlobal('fetch', async () => new Response('Bad gateway', { status: 502 }));
     render(<>{button(session({ workspace: '/home/me/mirror' })).actions}</>);
     await press();
-    expect(alert).toHaveBeenCalledWith('VS Code answered 502');
+    expect(said).toEqual(['VS Code answered 502']);  // in the page, not in a browser popup
   });
 
   it('closes its tab as the page goes away with its session', async () => {

@@ -37,9 +37,10 @@ def show(tmp_path):
 
 @pytest.fixture
 def run_sh(sb, short_tmp):
-    """run(agent, plugins): run.sh as the session daemon starts it, the run's configuration's
-    `plugins` section `plugins` (None: none at all), agent `agent`: the finished run (.returncode,
-    .said) and the plugins it ran (.plugins: the container's ENABLED_PLUGINS)."""
+    """run(agent, groups): run.sh as the session daemon starts it, of project group "test", as role
+    "r", whose roles.json entry has `groups` as its groupSettings (None: none at all), agent `agent`:
+    the finished run (.returncode, .said) and the plugins it ran (.plugins: the container's
+    ENABLED_PLUGINS)."""
     from interfaces.driver.host import runs
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
@@ -49,15 +50,22 @@ def run_sh(sb, short_tmp):
     auth.chmod(0o600)
     sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
-    def run(agent, plugins):
+    def run(agent, groups):
         config = {"agentVersion": "1.2.3", "agent": agent,
                   "agents": {"claude": {"homeMount": False, "auth": "tok"}, "copilot": {"homeMount": False, "auth": "cp"},
                              "deepseek": {"auth": "ds"}}}
-        if plugins is not None:
-            config["plugins"] = plugins
         sb.config(config)
-        done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
-                              text=True, timeout=120, check=False)
+        roles_file = sb.tmp / "roles.json"
+        roles = json.loads(roles_file.read_text()) if roles_file.exists() else {}
+        roles["r"] = {**roles.get("test", {}), **({"groupSettings": groups} if groups is not None else {})}
+        roles_file.write_text(json.dumps(roles))
+        settings_file = sb.tmp / "settings.json"
+        system = json.loads(settings_file.read_text())
+        system["groups"] = sorted({*system.get("groups", []), "other"})
+        settings_file.write_text(json.dumps(system))
+        (sb.tmp / "groups/other.json").write_text("{}")
+        done = subprocess.run([*runs.command(), "--role", "r"], cwd=sb.cwd, env=sb._env({"AGENT": agent}),
+                              capture_output=True, text=True, timeout=120, check=False)
         created = FakeDocker(sb.tmp / "fake-docker").created()
         env = dict(e.split("=", 1) for e in created[-1]["Env"]) if created else {}
         return types.SimpleNamespace(returncode=done.returncode, said=done.stdout + done.stderr,

@@ -220,6 +220,39 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_the_orchestrator_saved
     assert groups["work"]["plugins"]["orchestrator"].get("enabled") in (False, None)
 
 
+def plugin_switch(page, group, plugin):
+    """The switch in the role form's section for `group` that enables `plugin`."""
+    name = f"groupSettings.{group}.plugins.{plugin}.enabled"
+    found = page.query_selector(f"[data-card='group-{group}'] [name='{name}']") or page.query_selector(
+        f"[data-card='group-{group}'] [aria-checked][aria-label*='{plugin}' i]")
+    assert found, f"no switch for the {plugin} plugin in the role form's section for group {group}"
+    return found
+
+
+def test_WEB_275_the_role_form_has_a_switch_per_group_for_mermaid_saved_to_group_settings(settings):
+    """WEB-275 (MMD-01): groups work and home; coder has mermaid on for work: the section of each group
+    has mermaid's switch beside the orchestrator's, on for work and off for home; switching home's on
+    and work's off and saving writes groupSettings.<group>.plugins.mermaid.enabled."""
+    home = settings.roles_file.parent
+    (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    (home / "groups/home.json").write_text("{}")
+    settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))
+    open_role(settings)
+    settings.click("[data-nav='group-work']")
+    orchestrator_switch(settings, "work")
+    work = plugin_switch(settings, "work", "mermaid")
+    assert work.get_attribute("aria-checked") == "true"
+    work.click()
+    settings.click("[data-nav='group-home']")
+    home_switch = plugin_switch(settings, "home", "mermaid")
+    assert home_switch.get_attribute("aria-checked") == "false"
+    home_switch.click()
+    save(settings)
+    groups = json.loads(settings.roles_file.read_text())["coder"]["groupSettings"]
+    assert groups["home"]["plugins"]["mermaid"]["enabled"] is True
+    assert groups["work"]["plugins"]["mermaid"].get("enabled") in (False, None)
+
+
 # --- WEB-191 -----------------------------------------------------------------------------------------
 
 def test_WEB_191_saving_a_role_whose_model_is_no_longer_listed_saves_it_without_that_model(board):

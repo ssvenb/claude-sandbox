@@ -21,21 +21,28 @@ def no_diagram(done):
 
 # --- MMD-01 ----------------------------------------------------------------------------------------
 
+ON = {"plugins": {"mermaid": {"enabled": True}}}
+
+
 @pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
-def test_MMD_01_switched_on_the_plugin_runs_for_every_agent(run_sh, agent):
-    """MMD-01: `.plugins["mermaid"].enabled` true in the run's configuration: the run runs mermaid,
-    whatever agent it runs."""
-    done = run_sh(agent, {"mermaid": {"enabled": True}})
+def test_MMD_01_switched_on_by_the_role_for_the_group_the_plugin_runs_for_every_agent(run_sh, agent):
+    """MMD-01: the run's role switches mermaid on for the run's project group (roles.json's
+    groupSettings.test.plugins.mermaid.enabled true): the run runs mermaid, whatever agent it runs."""
+    done = run_sh(agent, {"test": ON})
     assert done.returncode == 0 and done.started, done.said
     assert "mermaid" in done.plugins, f"{agent}: ran {done.plugins}\n{done.said}"
 
 
-@pytest.mark.parametrize("plugins", [None, {"mermaid": {"enabled": False}}, {"mermaid": {}}])
-def test_MMD_01_not_switched_on_the_plugin_does_not_run(run_sh, plugins):
-    """MMD-01: off by default, like every other plugin (PLG-01, PLG-05): no switch, or one turned off,
-    and the run does not run mermaid. The plugin is there to be switched on (plugins/mermaid)."""
-    assert (REPO / "plugins/mermaid/plugin.json").is_file(), "there is no mermaid plugin (plugins/mermaid/plugin.json)"
-    done = run_sh("claude", plugins)
+@pytest.mark.parametrize("groups", [None, {"test": {"plugins": {"mermaid": {"enabled": False}}}}, {"other": ON}],
+                         ids=["no switch", "switched off", "on for another group"])
+def test_MMD_01_not_switched_on_by_the_role_for_the_group_the_plugin_does_not_run(run_sh, groups):
+    """MMD-01: off by default (PLG-01, PLG-05): the role has no switch, has it off, or has it on only
+    for another project group: the run does not run mermaid. The plugin is there to be switched on
+    (plugins/mermaid), per role (its manifest's scope role, as the orchestrator plugin's)."""
+    manifest = REPO / "plugins/mermaid/plugin.json"
+    assert manifest.is_file(), "there is no mermaid plugin (plugins/mermaid/plugin.json)"
+    assert json.loads(manifest.read_text()).get("scope") == "role", "the mermaid plugin is not switched on per role"
+    done = run_sh("claude", groups)
     assert done.returncode == 0 and done.started, done.said
     assert "mermaid" not in done.plugins, done.plugins
 

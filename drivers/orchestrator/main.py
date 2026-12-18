@@ -187,7 +187,7 @@ class Orchestrator:
     def send(self, id, text):
         s = self._own(id)
         self.held.prompt(s["id"], text)
-        return self.view(self.held.get(s["id"]))
+        return self._acted(self.view(self.held.get(s["id"])), "working")
 
     def answer(self, id, question, answers):
         s = self._own(id)
@@ -196,7 +196,7 @@ class Orchestrator:
             raise delegation.Refused(f"question {question!r} is not open (answered already, by a person on the dashboard?)",
                                      "conflict")
         self.held.tell(s["id"], {"type": "answer", "id": question, "answers": answers})
-        return self.view(self.held.get(s["id"]))
+        return self._acted(self.view(self.held.get(s["id"])), "working")
 
     def interrupt(self, id):
         s = self._own(id)
@@ -220,7 +220,7 @@ class Orchestrator:
                                     branch=meta.get("branch", ""), parent=self.run_id, env=self.env,
                                     effort=meta.get("effort", ""),  # at the effort it was started at, unless its composer picked one since (held.run)
                                     base=meta.get("base", ""), target=meta.get("target", ""))  # and on its base and target again (ORC-179)
-        return self.view(started["session"])
+        return self._acted(self.view(started["session"]), "starting")
 
     def delete(self, id):
         """Stopped if it runs and gone from the session list, as the dashboard's Delete does; its
@@ -361,11 +361,21 @@ class Orchestrator:
             for run_id, s in self._latest(listed).items():
                 self.seen[run_id] = self._state(s)
 
+    def _acted(self, view, status):
+        """The orchestrator's own send, answer or resume on a session (ORC-217): the `status` it turns
+        to and no open question taken as seen, its pull request's CI left as it was seen. The view."""
+        with self.seen_lock:
+            before = self.seen.get(view["run_id"])
+            if before is not None:
+                self.seen[view["run_id"]] = (view["id"], status, None, before[3])
+        return view
+
     def _changed(self, s):
         before, now = self.seen.get(s["run_id"]), self._state(s)
         if before is None:
             return True  # started since
-        if before[3] is UNKNOWN and now[3] is not UNKNOWN:  # its CI known now: seen as it is, not as a change
+        if (before[3] is UNKNOWN and now[3] is not UNKNOWN) or (  # its CI known now: seen as it is, not as a change
+                isinstance(now[3], tuple) and now[3][1] == "pending" and before[3] != now[3]):  # turning pending alone (ORC-97)
             before = self.seen[s["run_id"]] = (*before[:3], now[3])  # (id, status, question, CI)
         return before[:3] != now[:3] or (now[3] is not UNKNOWN and before[3] != now[3])
 
@@ -404,6 +414,9 @@ class Orchestrator:
             projects[0] |= {(s.get("meta") or {}).get("project", "") for s in latest.values()} - {""}
             with self.seen_lock:
                 changed = [s for s in latest.values() if self._changed(s)]
+                for r, s in self._latest(listed).items():  # the others' CI turning pending: seen too (ORC-97)
+                    if r not in latest and isinstance(p := self._pull(s), tuple) and p[1] == "pending":
+                        self._changed(s)
             if gone():
                 return []  # nobody reads this answer: what changed stays for the next wait
             if again is not None and not changed:  # the same message's second wait: the answer it could not read

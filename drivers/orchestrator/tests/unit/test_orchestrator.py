@@ -1238,3 +1238,54 @@ def test_without_its_runs_date_it_knows_no_integration_branch_and_asks_nothing(a
     acting.run_date = ""
     refused(acting, "branch", "failed", "integration branch", project="app")
     assert acting.actions.asked == []
+
+
+def test_ci_turning_pending_is_no_change_and_the_same_result_again_is_one(orch, quick):
+    """ORC-97: fail counts, pending alone does not, fail again after it does."""
+    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "fail"))
+    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["fail"]
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "fail"))
+    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["fail"]
+
+
+def test_a_pending_seen_while_waiting_on_another_session_makes_the_same_result_count(orch, quick):
+    """ORC-97: a pending no answer reported, then the same result again, counts."""
+    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+    orch.held.add("s2", "222222", exit=0, events=3)
+    orch.polling_.set("app", pulls("fix/x", "fail"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    assert ask(orch, "wait", ids=["s2"], timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "fail"))
+    assert [e["pull"]["ci"] for e in ask(orch, "wait", ids=["s1"], timeout=5)] == ["fail"]
+
+
+@pytest.mark.parametrize("op, args, status", [("send", {"text": "hi"}, "working"), ("resume", {}, "starting")])
+def test_the_status_after_its_own_action_is_no_change_but_the_next_is(orch, quick, op, args, status):
+    """ORC-217: send_message's working, resume_session's starting are taken as seen; idle after is a change."""
+    orch.held.add("s1", "111111", status="idle", exit=None if op == "send" else 0)
+    settled(orch)
+    sid = ask(orch, op, id="s1", **args)["id"]
+    orch.held.sessions[sid].update(status=status, exit=None)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.held.sessions[sid]["status"] = "idle"
+    assert [e["status"] for e in ask(orch, "wait", timeout=1)] == ["idle"]
+
+
+def test_its_own_action_leaves_an_unreported_ci_result_a_change(orch, quick):
+    """ORC-217: send_message takes status and question as seen, not the pull request's CI."""
+    orch.held.add("s1", "111111", status="idle", branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "ok"))
+    ask(orch, "send", id="s1", text="hi")
+    orch.held.sessions["s1"]["status"] = "working"
+    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["ok"]

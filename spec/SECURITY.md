@@ -31,36 +31,31 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-15** The sandbox shall mount the credential proxy's sockets read-only, so that no sandbox can put itself between another sandbox and the proxy.
 - **SEC-16** The sandbox shall keep the socket of a demo-only route in a directory no sandbox mounts.
 - **SEC-17** The user who runs the sandboxes shall not be in the `docker` group (which is root on the host); see [the Docker broker](ARCHITECTURE.md#the-docker-broker).
-- **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` and nothing else of it, read-only if the user says so.
-- **DM-04** If the project's name is empty, `.` or `..`, or holds a `/` (a name that would make its data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` itself, a path outside it or a directory inside another project's), then the data-mounts plugin shall refuse to start the sandbox with an error message.
+- **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the run's container the project's own directory under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` and nothing else of it, read-only if the user says so, and the run's sibling containers that same directory read-only, all but the VS Code container, which gets nothing of it (SBX-09, WEB-142).
+- **DM-04** If the run's project name is empty, `.` or `..`, or holds a `/` or a NUL (a name that would make its data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` itself, a path outside it or a directory inside another project's), then the sandbox service shall refuse the data-mounts plugin's `pass_data_dir` call (SBX-09), making and mounting nothing, and the run shall stop with an error message before its container starts.
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount nothing under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` into the run's container.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
 - **SEC-28** The sandbox shall run plugin and agent code on the host (a `plugin.py`, an `agent.py`) only from the plugins and agents of the checkout it runs from, honouring no environment variable that names another place, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
-- **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's host-stage process, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's.
-- **SEC-30** The polling service shall import no plugin code itself: each source and action call shall run in a process of its own (POLL-10), killed at its timeout, so that a plugin's call can neither hold the service nor read another project's view or tokens from its memory.
+- **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's job (SBX-01), one process per run that the sandbox service starts, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's or with a service daemon.
+- **SEC-30** The polling service shall import no plugin code itself: it shall run each project's catalog and each action in a job of its own, and each source's calls in that source's job worker (POLL-10), a process apart from the service and from every other worker, and kill a worker or job at its call's timeout, so that a plugin's call can neither hold the service nor read another plugin's or project's view or tokens from its memory.
 
 ## Installation and running › The host services' environment
 
 - **INST-93** install.sh shall write the environment file (`~/.config/claude-sandbox/environment`) readable and writable by the user alone (mode 0600).
-- **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
+- **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server and each service daemon (SVC-01) shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
 - **INST-95** Each service that loads the environment file shall read it itself, as the user; no unit shall have systemd read it (`EnvironmentFile=`), which reads it as root and would hand the user the `NAME=VALUE` lines of any root-only file the path is made to point at.
-- **INST-140** If the value of `PATH`, `SANDBOX_SETTINGS_DIR` or `SANDBOX_DELEGATION_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
+- **INST-140** If the value of `PATH` or `SANDBOX_SETTINGS_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
 
 ## Installation and running › install-host.sh
 
 - **INST-13** The sandbox shall not require user NAME to be in the `docker` group.
-- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, remove user NAME from the `docker` group.
+- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that neither INST-10 nor INST-59 has stopped, remove user NAME from the `docker` group.
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
-- **INST-82** install-host.sh shall take the units it registers from the driver manifests of the copy it runs from, never from `--checkout DIR`, which NAME can write.
-- **INST-83** install-host.sh shall write each system unit of a driver to run as NAME (`User=NAME`), taking nothing from the driver's manifest but the unit's name, description, command (a path inside the driver's directory) and the units it starts after.
-- **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
-- **INST-97** The polkit rule install-host.sh writes (INST-96) shall grant NAME only the verb `restart` of `org.freedesktop.systemd1.manage-units`, only for the system units its own copy's manifests mark `system`, which already run as NAME: not start, stop, enable or any other unit, and with the user and units JSON-quoted.
 
 ## Installation and running › install.sh
 
 - **INST-30** Where `--bind HOST` is given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, run its service without a login (the server's `--insecure-no-login`, WEB-14).
-- **INST-106** Where `--bind` is given to install.sh, the web driver is not skipped and its unit is a system unit, install.sh shall say that `--bind` is not applied and go on.
 - **INST-102** Where `--bind` is not given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, run its service with the login on, whatever an earlier run was given: the web UI is off loopback without a login only while the last run of install.sh that passed its checks was given `--bind`.
 
 ## Authentications › The authentication file
@@ -128,7 +123,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **TOK-18** The sandbox shall deliver each of a run's tokens in a file of its own in a host directory only the user can reach (mode 0700), mounted read-only at `/run/credentials` in the container.
 
 - **TOK-55** The token-auth plugin shall never answer a run with a role from `hostTokens`, nor a configuration without a role from a role's `tokens`.
-- **TOK-58** The token-auth plugin shall keep a configuration-without-a-role's github-app token (TOK-56) at most 40 minutes, reusing it in that time, in a directory only the user can reach (0700, the token's file 0600).
+- **TOK-58** The credentials service shall keep a configuration without a role's github-app token (TOK-56) at most 40 minutes (TOK-73), reusing it in that time, in its memory alone (CRED-12): the token-auth plugin keeps no token itself.
 - **TOK-59** The token interface shall hand a plugin a token alone, never the authentication it is minted from (an App's private key, a service account's credentials, the authentication file).
 - **SEC-35** The token-auth plugin shall answer a request for the host its github-app tokens are for (`host`) with a host name alone, never a token, since that answer enters the container as it is (`GITHUB_HOST`).
 
@@ -136,9 +131,49 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **GH-22** The github plugin shall hand the container only the run's tokens (GH-03), never a token of a configuration without a role (`hostTokens`).
 
+## Services › Service daemons
+
+- **SVC-11** If a service daemon's directory (SVC-10) or `$HOME/.local/state/claude-sandbox` is a link, is not a directory, is not the user's own, or (the service's own directory) is open to its group or others, then the service daemon shall refuse to start, naming the directory and what is wrong, with exit status 1, without listening there.
+- **SVC-12** Each service daemon shall listen on its own socket (`daemon.sock`) with mode 0600, in its directory (mode 0700).
+- **SVC-13** The sandbox shall never mount a service's own socket (`daemon.sock`) or the service's directory into a container: a container reaches a service only through a run socket of its run (SVC-39), and reads only the files a service hands it in a directory of the run's own, mounted read-only (SVC-40).
+
+## Services › The service interface's wire
+
+- **SVC-22** If a client's request is a line longer than 1 MiB, then the service daemon shall refuse it with the kind `too_large` and end the client's connection.
+
+## Services › Callers
+
+- **SVC-29** The sandbox shall make a caller's token its identity (SVC-25) followed by `.` and the HMAC-SHA256 of the identity under the user's service key in lowercase hexadecimal; install.sh shall write the service key, 32 random bytes, to `$HOME/.local/state/claude-sandbox/service.key` (mode 0600) where it is missing, and keep one that is there.
+- **SVC-30** If the service key is missing, is a link, is not the user's own or is open to its group or others, then each service daemon shall refuse to start, naming the file and `./install.sh`, with exit status 1.
+- **SVC-31** If a caller of a run (`plugin:<name>@<run>`, `agent:<name>@<run>`, `container@<run>`) sends a request about another run, or one while its run is not open on the service, then the service daemon shall refuse it with the kind `refused`, naming the caller and the op.
+- **SVC-32** The sandbox's code shall hand a token to a job or to a process a plugin or an agent starts (the gcp-vm broker) only in its environment (`SANDBOX_SERVICE_TOKEN`) or on a file descriptor it inherits, never on its command line (rule 29 of [ARCHITECTURE.md](ARCHITECTURE.md#rules)).
+- **SVC-33** The sandbox shall treat callers' identities among the user's own plugins and agents (which run as the same user and can read each other's tokens) as a guardrail that keeps each to its own run, data and credentials, not as a boundary; the boundaries are the user's own sockets (SVC-12) and the run sockets, which give a container's request the identity `container@<run>` alone (SVC-26), whatever token it carries.
+
+## Services › Jobs
+
+- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; any other job: over its whole life), then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `too_large`.
+- **SEC-81** No service daemon shall import plugin or agent code or call it in its own process: it shall run each such call as a job (SVC-41), so that a plugin's call can neither hold the service nor read another run's or project's state or tokens from its memory.
+
+## Services › The credentials service
+
+- **CRED-15** The credentials service shall never answer a request with a token it reuses (CRED-12) from another configuration: not a run with another run's token or with a configuration without a role's, nor a configuration without a role with a run's.
+
+## Services › The plugin data service
+
+- **DATA-11** If a caller asks for an entry of another plugin, or of a run its identity does not allow (DATA-05), then the plugin data service shall refuse the request with the kind `refused`, naming the caller and the op.
+- **DATA-12** The plugin data service shall keep each entry in a file readable and writable by the user alone (mode 0600), in directories only the user can reach (mode 0700).
+
+## Services › The agent service
+
+- **AGS-10** If a path the agent's code gives for a run's home copy (AGS-03, AGS-04) is absolute, holds `..`, or leads through a link inside the copy, then the agent service shall refuse the request with the kind `bad_request`, writing nothing: what the agent left in the copy (a link out of it, say) is replaced, never written through.
+
+## Services › The sandbox service
+
+- **SEC-82** The gcp-vm plugin shall have the sandbox service make the broker's socket (`run.pass_socket`, SBX-06), and bind no socket on the host itself.
+
 ## Polling service
 
-- **POLL-23** The polling service shall listen on a unix socket (mode 0600) in a directory only the user can reach (`$XDG_STATE_HOME/claude-sandbox/poll`, by default `~/.local/state/claude-sandbox/poll`, mode 0700), and, where that directory is a link, not a directory, not the user's own or open to other users, refuse to start, naming the directory and what is wrong, with exit status 1.
+- **POLL-23** The polling service shall listen on a unix socket (mode 0600) in a directory only the user can reach (`$HOME/.local/state/claude-sandbox/poll`, mode 0700, whatever `XDG_STATE_HOME` says, SVC-10), and, where that directory is a link, not a directory, not the user's own or open to other users, refuse to start, naming the directory and what is wrong, with exit status 1.
 - **POLL-24** The sandbox shall never mount the polling service's socket or its directory into a container.
 - **POLL-25** The polling service shall take from a client nothing but a project's name, a plugin's, a source's or an action's name, an interval and an action's argument; it shall refuse a project that is not one of its projects directory, a plugin not enabled for the project and a source or action the plugin did not register, and hand an action's argument to the action as data, never as a flag or shell text.
 - **SEC-44** If a client's request is a line longer than 1 MiB, then the polling service shall refuse it and end the client's connection.
@@ -164,12 +199,8 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Plugins › orchestrator
 
 - **ORC-56** The orchestrator's tools shall reach the host only over a socket mounted read-only at `/run/delegation`, which is the run's capability and which nothing else has.
-- **ORC-87** If the delegation service's directory in `/tmp` is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
+- **ORC-87** If the delegation service's directory (ORC-59) is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
 
-  Residual risk: as anyone may make `/tmp/claude-sandbox-delegation-<uid>` first, another local user can deny a user the
-  orchestrator (the service refuses to start there, ORC-87 refuses every run) until root removes the directory, which
-  both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
-  not where a systemd system service and a login shell agree (ORC-59).
 - **ORC-111** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
 - **ORC-190** If the pull request `merge_pull_request` names has a base other than the orchestrator's integration branch on that project (ORC-180), the repo's default branch among them, then the delegation service shall refuse the request without merging it, taking that branch's name from the orchestrator run's own record on the host, never from the socket.
 - **ORC-191** The delegation service shall create no branch but an orchestrator's integration branch (ORC-180), at the head commit of the repo's default branch, and shall never move, reset or delete a branch.
@@ -183,14 +214,13 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **VM-107** The gcp-vm plugin shall give the agent no Google identity of its own that can create VMs; what the roles of the `vmAuth` account allow is the user's responsibility.
 - **SEC-69** If `vm up` is to create a VM and `vmAuth`'s `serviceAccount` is the `auth` authentication's own, then the broker shall create none and have `vm up` exit 1 with an error message saying that the VM may not carry the broker's identity, before it lists the zones.
 - **VM-108** The broker shall run its quota check on every `vm up` that would create a VM, before it creates one, with no way for the agent to skip it.
-- **VM-73** The broker shall make its own SSH key once per run, which never leaves the host, and the agent's anew for each VM it creates, which the gcp-vm plugin hands the sandbox only in a file of its own in `/run/credentials`, mounted read-only (SEC-10), from the VM's creation until its deletion, since Google deletes the VM within 5 hours (VM-82).
+- **VM-73** The broker shall make its own SSH key once per run, which never leaves the host, and the agent's anew for each VM it creates, which it hands the sandbox only through the credentials service (`put_credential`, CRED-02) as a file of its own in `/run/credentials`, mounted read-only (SEC-10), put at the VM's creation and removed (`remove_credential`, CRED-03) at its deletion, since Google deletes the VM within 5 hours (VM-82).
 - **VM-74** The broker shall put both keys into the VM's `startup-script` metadata, which creates at every boot the users `agent` (with sudo) and `broker`, each with its key as its `~/.ssh/authorized_keys`, so that access works with OS Login on or off (not the `ssh-keys` metadata, nor `enable-oslogin=FALSE`, which `constraints/compute.requireOsLogin` refuses).
 - **VM-75** The broker shall block project-wide SSH keys on the VM.
 - **SEC-70** When `vm up` creates the VM, the broker shall learn the VM's SSH host keys, before any SSH login to it, from the guest attributes (`hostkeys/`) that the VM's guest agent publishes.
 - **SEC-71** The broker's SSH logins to the VM and the agent's `ssh vm` shall accept only the host keys the broker learnt for the VM, and refuse a VM that presents another.
 - **SEC-72** If the broker cannot learn the VM's host keys within the 5 minutes of VM-119, or the VM presents another host key at `vm up`'s first login, then the broker shall delete the VM and have `vm up` exit 1 with an error message naming the problem.
-- **SEC-73** The gcp-vm plugin shall keep the run's SSH keys, the VM's host keys, the broker's log and its socket in the run's directory `$TMPDIR/gcp-vm-<uid>/<RUN_ID>`, which only the user can enter, and delete that directory in the run's exit hook.
-- **SEC-74** If `$TMPDIR/gcp-vm-<uid>` is a symbolic link, not a directory or not the user's, then the run shall stop with an error message saying to remove it, before anything is written in it.
+- **SEC-73** The gcp-vm plugin shall keep the run's SSH keys, the VM's host keys and the broker's log as the run's entries of the plugin data service (DATA-01), readable by the user alone (DATA-12), and remove them in the run's exit hook; the broker's socket is the sandbox service's (SEC-82).
 
 ## Plugins › vpn
 

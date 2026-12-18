@@ -36,7 +36,6 @@
 (declare-const vmauth-ok Bool)       ; … and its authentication has a serviceAccount …@….gserviceaccount.com (VM-115)
 (declare-const sa-self Bool)         ; … and that serviceAccount is the `auth` authentication's own (SEC-69)
 (declare-const ssh-host Bool)        ; `ssh` is on the host's PATH (VM-97)
-(declare-const root-ok Bool)         ; $TMPDIR/gcp-vm-<uid> is a directory of the user's, not a symbolic link (SEC-74)
 (declare-const earlier Bool)         ; a broker of the same run still runs (VM-58)
 (declare-const token-ok Bool)        ; the broker obtains its Google access token (VM-116)
 (declare-const resume-gce-ok Bool)   ; Compute Engine answers the broker's look for the run's VM from before (VM-116)
@@ -55,10 +54,10 @@
 (assert (=> found resumed))                    ; only a resumed run has a VM of its RUN_ID from before
 (assert (=> found-running found))
 
-; Where the host stage stops the run before it starts the broker: VM-111..VM-115, VM-97, SEC-74.
+; Where the host stage stops the run before it starts the broker: VM-111..VM-115, VM-97.
 (define-fun pre-stop () Bool
   (or (not sa-ok) (not region-ok) (not project-known) cred-unreadable (and vmauth-set (not vmauth-ok))
-      (not ssh-host) (not root-ok)))
+      (not ssh-host)))
 (define-fun started () Bool (and enabled (not pre-stop)))                 ; the broker is started
 (define-fun dies () Bool (or broker-dies (not token-ok) (not resume-gce-ok))) ; it exits during its start
 (define-fun on () Bool (and started (not dies) (not socket-late)))        ; the run went on, its container with the socket
@@ -194,7 +193,7 @@
 (outcome status-quota (runs-vm-quota) false)            ; the status tool's look at the quota
 (outcome status-advice (start-again poll start-later) false) ; what it tells the agent to do next
 (outcome broker-exits (yes) false)                      ; the broker exits at the run's end
-(outcome run-dir (deleted) false)                       ; the run's directory, keys, host keys and log
+(outcome run-dir (deleted) false)                       ; the run's plugin data entries: keys, host keys and log
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm -------------------------------------------------------------------
 
@@ -232,8 +231,8 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Broker ----------------------------------------------------------
 
-(clause VM-58@4551d0dbdfeb started (broker started))
-(clause VM-58@4551d0dbdfeb (and started earlier) (earlier-broker stopped))
+(clause VM-58@73fcdd471ff9 started (broker started))
+(clause VM-58@73fcdd471ff9 (and started earlier) (earlier-broker stopped))
 (not-modelled VM-60@3d94b702d0dc "a command on the agent's PATH: a standalone fact, cannot conflict")
 (clause VM-111@5542a672acca (and enabled (not sa-ok)) (startup stops) (broker none))
 (clause VM-112@d023d1183c2e (and enabled (not region-ok)) (startup stops) (broker none))
@@ -292,8 +291,8 @@
 (clause VM-81@fe8ceda513d9 (and (= op o-run-end) has-vm) (vm-after none))
 (not-modelled VM-82@4e50072be34f "Google's deletion after 5 hours is a property of every VM created; what the broker does once it is gone is VM-126")
 (clause VM-83@ff6a03e234ec (and on orphans) (sweep deletes))
-(clause VM-84@b7ea1858119a (and on found found-running keys-kept) (left-vm kept))
-(clause VM-84@b7ea1858119a (and on found (not (and found-running keys-kept))) (left-vm deleted))
+(clause VM-84@91325fc4a66e (and on found found-running keys-kept) (left-vm kept))
+(clause VM-84@91325fc4a66e (and on found (not (and found-running keys-kept))) (left-vm deleted))
 (not-modelled VM-85@f7b86252ff4d "a property of every VM's boot disk: cannot conflict")
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › VM service account ----------------------------------------------
@@ -314,7 +313,7 @@
 (not-modelled VM-104@8629370d962d "what the VM image must hold: a precondition, not the sandbox's behaviour")
 (not-modelled VM-96@2bdff13b86c7 "which machine types work: a precondition, not the sandbox's behaviour")
 (not-modelled VM-105@407200192eb9 "an organization policy: a precondition in Google Cloud")
-(not-modelled VM-106@b8547245dcc6 "where the broker's log is; that it goes with the run's directory is SEC-73's outcome")
+(not-modelled VM-106@af9e119fb569 "where the broker's log is kept (the run's plugin data); that it goes with the run's other entries is SEC-73's outcome")
 
 ; --- SECURITY.md: Plugins › gcp-vm -----------------------------------------------------------------------
 
@@ -324,12 +323,11 @@
 (clause VM-107@2507ba2c550d on (agent-identity none-of-its-own))
 (clause SEC-69@0adc027cad27 self-refused (vm-exit e1) (vm-after none))
 (clause VM-108@e6c49c691a42 checking (quota-checked before-create))
-(not-modelled VM-73@ccd5eb88fce4 "the run's two SSH keys and where they go: a standalone fact, cannot conflict")
+(not-modelled VM-73@cccfa430eb5a "the run's two SSH keys and where they go: a standalone fact, cannot conflict")
 (not-modelled VM-74@2b7e7fe03615 "the startup script's contents: a property of every VM created")
 (not-modelled VM-75@f90a5f02d26a "a metadata value of every VM created: cannot conflict")
 (clause SEC-70@e8fea2d7f6d9 created (hostkeys from-guest-attributes))
 (clause SEC-71@cbfeaef23080 (and relays other-hostkey) (agent-login refused))
 (clause SEC-71@cbfeaef23080 (and probing other-hostkey) (broker-login refused))
 (clause SEC-72@296a214fbed2 (and creating (= ends r-hostkey)) (vm-exit e1) (vm-after none))
-(clause SEC-73@33b46e2770df (and (= op o-run-end) hook) (run-dir deleted))
-(clause SEC-74@026a21830883 (and enabled (not root-ok)) (startup stops) (broker none))
+(clause SEC-73@4bfa4bdb9f11 (and (= op o-run-end) hook) (run-dir deleted))

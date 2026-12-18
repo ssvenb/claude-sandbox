@@ -73,6 +73,10 @@ class Token:
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
 
+    def reuse(self) -> dict:
+        """The credential proxy reuses it (CPX-03) until your authentications file changes."""
+        return {"seconds": 300, "files": [self.core.AUTH_FILE] if self.core.AUTH_FILE else []}
+
 
 class Login:
     """The login of your Copilot CLI, from its config.json."""
@@ -96,6 +100,10 @@ class Login:
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
+
+    def reuse(self) -> dict:
+        """The credential proxy reuses it (CPX-03) until the config file changes (a new login)."""
+        return {"seconds": 300, "files": [self.path]}
 
 
 SOURCES = {"token": Token, "login": Login}

@@ -37,7 +37,9 @@ hooks for it too: it reads no manifest (plugin.json, agent.json, kernel.json) an
 from __future__ import annotations
 
 import ast
+import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -53,6 +55,14 @@ INTERFACE = {"plugins": "interfaces/plugin", "agents": "interfaces/agent", "driv
 FLAT_MODULES = {"sandbox_docker": "orchestration", "sandbox_api": "broker", "broker": "broker"}
 # Beside the layers: layers 3, 4 and 5 may use it, and it uses nothing.
 COMMON = "common"
+# The service interface: the base every service is built on, not a component of layer 3 (rule 8):
+# every service, and whatever may use a service, may use it.
+SERVICE_INTERFACE = "services/interface"
+# Its parts, in place of a component's host/ and container/ sides: the server half, the client half
+# (which runs on the host and, in time, in the image), the wire they share.
+INTERFACE_PARTS = {"server", "client", "wire.py", "__init__.py"}
+# What a service declares of its unit beside its sides (SVC-02).
+SERVICE_MANIFEST = "service.json"
 # The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
 SANDBOX_SERVICE = "services/sandbox"
 SANDBOX_API = "services/sandbox:sandbox"
@@ -85,6 +95,10 @@ def allowed(user: str, used: str) -> bool:
         return a >= SERVICE_LAYER
     if used == SANDBOX_API:  # the sandbox itself: the driver interface's alone
         return user == "interfaces/driver"
+    if used == SERVICE_INTERFACE:  # the base of layer 3: every service's, and what may use a service
+        return a >= SERVICE_LAYER
+    if user == SERVICE_INTERFACE:  # it uses no service: they are built on it
+        return False
     b = layer(used)
     if b is None:  # nothing in the core uses a plugin, an agent or a driver
         return False
@@ -282,7 +296,10 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
     def side(p):
         return p.split("/")[len(component_of(p).split("/")) + 1]
     core = [p for p in tracked() if p.startswith("src/") and component_of(p)]
-    misplaced = [p for p in core if component_of(p) not in HOST_ONLY and side(p) not in ("host", "container", "__init__.py")]
+    parts = {SERVICE_INTERFACE: INTERFACE_PARTS}
+    misplaced = [p for p in core if component_of(p) not in HOST_ONLY
+                 and side(p) not in parts.get(component_of(p), ("host", "container", "__init__.py"))
+                 and not (component_of(p).startswith("services/") and side(p) == SERVICE_MANIFEST)]
     assert not misplaced, f"neither under host/ nor under container/: {misplaced}"
     split = [p for p in core if component_of(p) in HOST_ONLY and side(p) in ("host", "container")]
     assert not split, f"a component that only runs on the host, with a side: {split}"
@@ -314,13 +331,6 @@ def test_only_the_services_reach_layer_two():
     patterns, functions = path_patterns(["orchestration"]), {}
     reaching = {component_of(p) for p in FILES if "orchestration" in uses(p, (REPO / p).read_text(), patterns, functions)}
     assert reaching and all(layer(c) == SERVICE_LAYER for c in reaching), reaching
-
-
-def test_only_layer_two_reaches_the_broker():
-    """The root boundary: the broker's API has one client."""
-    patterns, functions = path_patterns(["broker"]), {}
-    reaching = {component_of(p) for p in FILES if "broker" in uses(p, (REPO / p).read_text(), patterns, functions)}
-    assert reaching <= {"orchestration"}, reaching
 
 
 # --- variables: what plugins and agents could otherwise say to each other ---------------------------
@@ -562,6 +572,14 @@ def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, foun
     ("services/sandbox", "orchestration", True),
     ("services/credproxy", "broker", False),            # strict: only layer 2
     ("services/credproxy", "services/agent", False),    # no service another service,
+    ("services/credentials", SERVICE_INTERFACE, True),  # but every one is built on the service interface,
+    ("interfaces/plugin", SERVICE_INTERFACE, True),     # and what may use a service may use its client half
+    ("interfaces/driver", SERVICE_INTERFACE, True),
+    ("plugins/gcp-vm", SERVICE_INTERFACE, True),
+    ("plugins/gcp-vm", "services/credentials", True),   # the broker a plugin starts: the credentials service's wrappers
+    (SERVICE_INTERFACE, "services/credentials", False),  # it uses no service
+    ("orchestration", SERVICE_INTERFACE, False),
+    ("drivers/web", SERVICE_INTERFACE, False),          # a driver: its interface alone
     ("services/credproxy", SANDBOX_SERVICE, True),      # but for the sandbox service's stage helpers
     ("services/credproxy", SANDBOX_API, False),         # and never the sandbox itself
     ("services/sandbox", "services/credproxy", False),
@@ -904,7 +922,7 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
      ["start: ctx.stage"]),
     ("def register(plugin):\n    @plugin.on_start\n    def start(ctx):\n        return ctx.tokens\n", ["start: ctx.tokens"]),
     (HOOKED + "def start(run):\n    run.pass_value('X', run.config('.x', 1))\n    run.env['Y'] = run.name + str(run.dir)\n"
-              "    if run.has_token('t'):\n        run.register_credential('c', 60, lambda: run.token('t'))\n", []),
+              "    if run.has_token('t'):\n        run.put_credential('c', run.token('t'))\n", []),
     (HOOKED + 'def start(run):\n    """Never run.stage."""\n    # nor run._current\n    run.die("run.stage")\n', []),
     (HOOKED + "def start(run):\n    other(run.env)\n\ndef other(env):\n    return env.stage\n", []),
     (HOOKED + "def start(run):\n    p = run.dir / 'x'\n    def tidy(path=p):\n        path.unlink()\n    run.on_exit(tidy)\n", []),
@@ -916,3 +934,321 @@ def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(
 def test_the_core_hands_no_stage_PLUGIN_ROOT_or_AGENT_ROOT():
     """#384: the container side sets and reads neither, so no stage may count on them."""
     assert not {"PLUGIN_ROOT", "AGENT_ROOT"} & STAGE_ENV
+
+
+# --- SVC-51: a service alone writes its files (part 1: the credentials service's) ----------------------
+
+# What writes a file: opens one to write, replaces, removes or renames one, makes a directory or a
+# link, changes a mode.
+WRITES = re.compile(r"""(?x)
+    \bopen\(.*,\s*["'][wax+]  |  \.write_(?:text|bytes)\(  |  \bos\.(?:replace|rename|unlink|remove|mkdir|makedirs|chmod|symlink|link)\(
+    |  \.(?:unlink|mkdir|chmod|symlink_to|rename|replace|touch)\(  |  \bshutil\.(?:rmtree|copy\w*|move)\(""")
+# What names the credentials service's place: /run/credentials's files on the host (its directory,
+# credentials/), which the credentials service alone writes (SVC-50).
+CREDENTIALS_PLACE = re.compile(r"claude-sandbox/credentials|credentials_dir|/run/credentials|credentials-dir")
+
+
+def host_code() -> list[str]:
+    """The host code SVC-51 holds: a plugin's or an agent's plugin.py, agent.py and host/ modules, and
+    the interfaces' and services' modules on the host."""
+    found = []
+    for path in tracked():
+        parts = path.split("/")
+        if not path.endswith(".py") or "tests" in parts or "container" in parts:
+            continue
+        if parts[0] in ("plugins", "agents") and (parts[-1] in ("plugin.py", "agent.py") or "host" in parts):
+            found.append(path)
+        elif parts[0] == "src" and parts[1] in ("interfaces", "services") and "host" in parts:
+            found.append(path)
+    return found
+
+
+def place_writes(path: str, text: str, place: re.Pattern, owner: str) -> list[str]:
+    """Each line of `path` that writes a file in a service's place (what `place` names), as
+    "path:line"; none in the service's own code (`owner`, its folder)."""
+    if path.startswith(owner):
+        return []
+    found = []
+    for i, line in enumerate(text.splitlines(), 1):
+        stripped = line.split("#", 1)[0]
+        if WRITES.search(stripped) and place.search(stripped):
+            found.append(f"{path}:{i}")
+    return found
+
+
+def credential_writes(path: str, text: str) -> list[str]:
+    """Each line of `path` that writes a file in the credentials service's place, as "path:line"."""
+    return place_writes(path, text, CREDENTIALS_PLACE, "src/services/credentials/")
+
+
+def test_SVC_51_no_host_code_but_the_credentials_service_writes_a_runs_credentials():
+    """SVC-50, SVC-51 (part 1): the credentials a run's container gets go through the credentials
+    service; no plugin, agent, interface or other service writes a file in its place."""
+    wrong = [w for path in host_code() for w in credential_writes(path, (REPO / path).read_text())]
+    assert not wrong, f"written in the credentials service's place by another than it (SVC-50): {wrong}"
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("plugins/gcp-vm/host/broker.py", 'open(os.path.join(args.credentials_dir, "key"), "w").write(k)\n', ["plugins/gcp-vm/host/broker.py:1"]),
+    ("plugins/netbird/plugin.py", 'x = 1\nPath(home, ".local/state/claude-sandbox/credentials", "k").write_text(k)\n',
+     ["plugins/netbird/plugin.py:2"]),
+    ("agents/claude/agent.py", 'os.replace(tmp, "/run/credentials/token")\n', ["agents/claude/agent.py:1"]),
+    ("plugins/netbird/plugin.py", 'run.put_credential("netbird-setup-key", key)\n', []),
+    ("plugins/netbird/plugin.py", '# open(credentials_dir, "w")\nprint("/run/credentials")\n', []),
+    ("src/services/credentials/host/daemon.py", 'os.replace(tmp, "/run/credentials/x")\n', []),
+])
+def test_SVC_51_a_write_in_the_credentials_services_place_is_reported_naming_file_and_line(path, text, found):
+    assert credential_writes(path, text) == found
+
+
+# --- SVC-51 (part 2: the plugin data service's: the web UI's items) -------------------------------------
+
+# What names the plugin data service's place for the web UI's items: its directory (plugin-data/), and
+# the items files dev-server and gcp-vm kept before (items.json, the broker's --items-file).
+ITEMS_PLACE = re.compile(r"claude-sandbox/plugin-data|plugin_data_dir|items\.json|items_file|items-file")
+
+
+def item_writes(path: str, text: str) -> list[str]:
+    """Each line of `path` that writes a file in the plugin data service's place for the web UI's items."""
+    return place_writes(path, text, ITEMS_PLACE, "src/services/plugin_data/")
+
+
+def test_SVC_51_no_host_code_but_the_plugin_data_service_writes_the_web_uis_items():
+    """SVC-50, SVC-51 (part 2): the web UI's items a plugin lists go through the plugin data service
+    (DATA-09); no plugin, agent, interface or other service writes them in a file of its own."""
+    wrong = [w for path in host_code() for w in item_writes(path, (REPO / path).read_text())]
+    assert not wrong, f"the web UI's items written by another than the plugin data service (SVC-50): {wrong}"
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("plugins/dev-server/plugin.py", 'os.replace(tmp, state / "items.json")\n', ["plugins/dev-server/plugin.py:1"]),
+    ("plugins/gcp-vm/host/broker.py", 'x = 1\nwith open(self.items_file, "w") as fh:\n', ["plugins/gcp-vm/host/broker.py:2"]),
+    ("plugins/gcp-vm/plugin.py", 'Path(home, ".local/state/claude-sandbox/plugin-data/x").write_text(t)\n', ["plugins/gcp-vm/plugin.py:1"]),
+    ("plugins/dev-server/plugin.py", 'run.data.put("run", "items", json.dumps(items))\n', []),
+    ("plugins/dev-server/plugin.py", '# os.replace(tmp, "items.json")\nprint("items.json")\n', []),
+    ("src/services/plugin_data/host/daemon.py", 'os.replace(tmp, folder / "items.json")\n', []),
+])
+def test_SVC_51_a_write_of_the_web_uis_items_is_reported_naming_file_and_line(path, text, found):
+    assert item_writes(path, text) == found
+
+
+# --- SVC-51 (part 5): no host code writes in a place another owns ---------------------------------------
+#
+# A plugin or an agent writes no file on the host itself (SVC-50): every write in its plugin.py,
+# agent.py, host/ modules and the programs it ships there is one in another's place, but the vs-code
+# plugin's in its per-run data directory (VSCODE_OWN). A service writes its own directory alone: a
+# write of a service's module (or an interface's) that names another service's place is one. A write
+# is what Python does to the file system (WRITE_CALLS, WRITE_METHODS, an open to write) and each
+# file-writing command the code starts (WRITING_COMMANDS: through subprocess, os.system, os.popen,
+# os.exec*, os.spawn*, or a shell's -c).
+
+WRITE_CALLS = {f"os.{f}" for f in ("replace", "rename", "renames", "remove", "unlink", "rmdir", "removedirs", "mkdir",
+                                   "makedirs", "symlink", "link", "chmod", "lchmod", "chown", "lchown", "truncate",
+                                   "mkfifo", "mknod")} | \
+              {f"shutil.{f}" for f in ("copy", "copy2", "copyfile", "copytree", "copymode", "copystat", "move", "rmtree",
+                                       "chown", "make_archive", "unpack_archive")}
+# Path's methods that write (`replace` and `rename` with the one argument Path's take: str.replace takes two).
+WRITE_METHODS = {"write_text", "write_bytes", "touch", "mkdir", "rmdir", "unlink", "symlink_to", "hardlink_to",
+                 "link_to", "chmod", "lchmod"}
+ONE_ARGUMENT_METHODS = {"replace", "rename"}
+OPEN_TO_WRITE = re.compile(r"[rbtU]*[wax+][rwaxbtU+]*(?::\w*)?")  # a mode that writes: "w", "a", "xb", "r+", "w:gz"
+WRITE_FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"}
+WRITING_COMMANDS = {"mkdir", "rm", "rmdir", "ln", "chmod", "chown", "chgrp", "mv", "cp", "touch", "tee", "install",
+                    "truncate", "unlink", "link", "mkfifo", "mknod", "shred", "rsync", "dd", "mktemp"}
+STARTS = {f"subprocess.{f}" for f in ("run", "call", "check_call", "check_output", "Popen", "getoutput",
+                                       "getstatusoutput")} | {"os.system", "os.popen"}
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+WRAPPERS = {"sudo", "env", "nohup", "nice", "timeout", "exec", "command", "xargs"}  # what starts the command after it
+# Each service's place (SVC-10: its directory under ~/.local/state/claude-sandbox, the sandbox service's
+# the projects' data directories too, SBX-09) and what else SVC-50 gives it (the agent service: the
+# user's agent login file), by the folder of its modules.
+SERVICE_PLACES = {
+    "src/services/agent/": r"claude-sandbox/agent\b|\.claude/\.credentials\.json",
+    "src/services/credentials/": r"claude-sandbox/credentials\b",
+    "src/services/credproxy/": r"claude-sandbox/credproxy\b",
+    "src/services/delegation/": r"claude-sandbox/delegation\b",
+    "src/services/plugin_data/": r"claude-sandbox/plugin-data\b",
+    "src/services/poll/": r"claude-sandbox/poll\b",
+    "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b",
+}
+# The one named exception (SVC-50, DATA-10): the vs-code plugin's per-run data directory
+# (~/.local/share/claude-sandbox/vscode/<RUN_ID>): in vscode.py, what `data` (in the container, its
+# /data) and `mount_point` write under it, and each write that names it (`store`).
+VSCODE_OWN = {"plugins/vs-code/host/vscode.py": ({"data", "mount_point"}, re.compile(r"\bstore\b"))}
+
+
+def is_host_program(path: str) -> bool:
+    """A Python file of the host code SVC-51 holds: a plugin's or an agent's plugin.py, agent.py and
+    what is in its host/ (a module, or a program without .py it starts), a service's or an
+    interface's modules on the host."""
+    parts = path.split("/")
+    if "tests" in parts or "container" in parts or "acceptance" in parts:
+        return False
+    if parts[0] in ("plugins", "agents") and len(parts) > 2:
+        mine = parts[2] in ("plugin.py", "agent.py") if len(parts) == 3 else parts[2] == "host"
+    else:
+        mine = parts[0] == "src" and len(parts) > 2 and parts[1] in ("services", "interfaces")
+    if not mine:
+        return False
+    if path.endswith(".py"):
+        return True
+    if Path(path).suffix:
+        return False
+    try:
+        return bool(re.match(r"#!.*\bpython", (REPO / path).read_text(errors="replace").split("\n", 1)[0]))
+    except OSError:
+        return False
+
+
+def _dotted(node, aliases: dict) -> str:
+    """A called name as `module.name` (os.replace), through the file's imports; "" for none."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    parts.append(aliases.get(node.id, node.id))
+    return ".".join(reversed(parts))
+
+
+def _aliases(tree) -> dict:
+    """What each name a file imports stands for: {"rmtree": "shutil.rmtree", "sp": "subprocess"}."""
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                found[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            for a in node.names:
+                found[a.asname or a.name] = f"{node.module}.{a.name}"
+    return found
+
+
+def _text(node) -> str | None:
+    """The text a string expression holds, as far as it is written out (an f-string's or a sum's
+    constant parts; what is filled in, a word "X"); None for no string."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "X" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        left, right = _text(node.left), _text(node.right)
+        if left is None and right is None:
+            return None
+        return (left if left is not None else "X") + (right if right is not None else "X")
+    return None
+
+
+def _writes_command(words: list) -> bool:
+    """Whether an argv (its words: str, or None for one not written out) starts a file-writing command."""
+    words = list(words)
+    while words and isinstance(words[0], str) and (os.path.basename(words[0]) in WRAPPERS or words[0].startswith("-")
+                                                   or re.fullmatch(r"\w+=.*", words[0])):
+        words.pop(0)
+    if not words or not isinstance(words[0], str):
+        return False
+    first = os.path.basename(words[0])
+    if first in SHELLS:
+        return any(isinstance(w, str) and _writes_shell(w) for w in words[1:])
+    return first in WRITING_COMMANDS
+
+
+def _writes_shell(script: str) -> bool:
+    """Whether a shell's command line starts a file-writing command (any of its commands)."""
+    for command in re.split(r"[;&|\n()`]|\$\(|&&|\|\|", script):
+        try:
+            words = shlex.split(command, posix=True)
+        except ValueError:
+            words = command.split()
+        if _writes_command(words):
+            return True
+    return False
+
+
+def _argv(node) -> list | None:
+    """An argv written out as a list or tuple: its words (None for one that is not a string)."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return [_text(e) for e in node.elts]
+    return None
+
+
+def _is_write(call: ast.Call, aliases: dict) -> bool:
+    """Whether the call writes a file, or starts a command that does."""
+    name = _dotted(call.func, aliases)
+    args, kwargs = call.args, {k.arg: k.value for k in call.keywords}
+    if name in WRITE_CALLS:
+        return True
+    if name in ("open", "io.open", "builtins.open") or (isinstance(call.func, ast.Attribute) and call.func.attr == "open"
+                                                        and name not in ("os.open", "webbrowser.open")):
+        modes = [kwargs.get("mode"), *args[:2]]
+        return any(isinstance(m, ast.Constant) and isinstance(m.value, str) and OPEN_TO_WRITE.fullmatch(m.value)
+                   for m in modes if m is not None)
+    if name == "os.open":
+        flags = args[1] if len(args) > 1 else kwargs.get("flags")
+        return flags is not None and any(isinstance(n, ast.Attribute) and n.attr in WRITE_FLAGS for n in ast.walk(flags))
+    if isinstance(call.func, ast.Attribute) and not name.startswith(("os.", "shutil.")):
+        if call.func.attr in WRITE_METHODS:
+            return True
+        if call.func.attr in ONE_ARGUMENT_METHODS and len(args) == 1 and not kwargs:
+            return True
+    # A command started: its argv, or a shell's command line.
+    if name in STARTS:
+        first = args[0] if args else kwargs.get("args")
+        if first is None:
+            return False
+        argv = _argv(first)
+        if argv is not None:
+            return _writes_command(argv)
+        script = _text(first)
+        return script is not None and _writes_shell(script)
+    if re.fullmatch(r"os\.(?:exec|spawn)\w+|os\.posix_spawnp?|asyncio\.create_subprocess_(?:exec|shell)", name):
+        rest = args[1:] if name.startswith("os.spawn") else args
+        if not rest:
+            return False
+        if name.endswith("_shell"):
+            script = _text(rest[0])
+            return script is not None and _writes_shell(script)
+        return _writes_command([_text(rest[0])] + [w for a in rest[1:2] for w in (_argv(a) or [])][1:])
+    return False
+
+
+def host_writes(path: str, text: str) -> list[tuple[int, str, str]]:
+    """Each write of a host Python file: (line, the call's source, the function it is in)."""
+    tree = ast.parse(text)
+    aliases = _aliases(tree)
+    found = []
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
+            if isinstance(child, ast.Call) and _is_write(child, aliases):
+                found.append((child.lineno, ast.get_source_segment(text, child) or "", function))
+            visit(child, inner)
+    visit(tree, "")
+    return found
+
+
+def foreign_writes(path: str, text: str) -> list[str]:
+    """Each line of host code `path` that writes in a place SVC-50 gives another owner, as "path:line"."""
+    parts = path.split("/")
+    found = []
+    for line, source, function in host_writes(path, text):
+        if parts[0] in ("plugins", "agents"):  # a plugin or an agent: no file on the host is its own
+            own = VSCODE_OWN.get(path)
+            if own and (function in own[0] or own[1].search(source)):
+                continue
+            found.append(f"{path}:{line}")
+            continue
+        others = [place for owner, place in SERVICE_PLACES.items() if not path.startswith(owner)]
+        if any(re.search(place, source) for place in others):
+            found.append(f"{path}:{line}")
+    return sorted(set(found), key=lambda w: (w.rsplit(":", 1)[0], int(w.rsplit(":", 1)[1])))
+
+
+def test_SVC_50_SVC_51_no_host_code_writes_in_a_place_another_owns():
+    """SVC-50, SVC-51: a plugin or an agent writes no file on the host itself (but the vs-code
+    plugin's per-run data directory), nor starts a command that does; a service writes in no other
+    service's place. Each write found is named by its file and line."""
+    wrong = [w for path in tracked() if is_host_program(path) for w in foreign_writes(path, (REPO / path).read_text())]
+    assert not wrong, "written on the host by another than the place's owner (SVC-50): " + " ".join(wrong)

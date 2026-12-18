@@ -8,7 +8,7 @@ import stat
 import pytest
 from support.harness import REPO
 
-from acceptance.installers import ME, calls, changes, file_hosts
+from acceptance.installers import ME, calls, changes, drivers_units, file_hosts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
@@ -57,14 +57,14 @@ def test_inst_19_install_sh_installs_the_environment_and_every_driver(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert [c for c in calls(done, "uv sync") if f"--project {REPO}" in c]
     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox", "claude-sandbox-web"]
-    assert sorted(p.name for p in host.user_units().glob("*.service")) == [
-        "claude-sandbox-orchestrator.service", WEB]
+    assert [n for n in drivers_units(host.user_units()) if n.endswith(".service")] == [
+        "claude-sandbox-orchestrator.service", WEB]  # beside the services' (SVC-03)
     assert "npm run build" in done.log  # the web driver's hook
 
 
 def test_inst_20_install_sh_installs_nothing_machine_wide(host):
     """INST-20: nothing but the user's own: no sudo, no package manager, no system unit or system
-    systemd call, nothing written outside HOME (the units, daemon.json, the broker, polkit)."""
+    systemd call, nothing written outside HOME (the units, daemon.json, the broker)."""
     ready(host)
     host.cache("2GB")
     host.without("sysbox-runc")
@@ -121,7 +121,7 @@ def test_inst_26_a_skipped_driver_gets_nothing(host):
     done = host.install("--skip", "web", "--skip", "orchestrator")
     assert done.returncode == 0, done.stdout + done.stderr
     assert sorted(p.name for p in host.bin().iterdir()) == ["claude-sandbox"]
-    assert not host.user_units().exists() or list(host.user_units().iterdir()) == []
+    assert drivers_units(host.user_units()) == []  # the services' units aside (SVC-03)
     assert [c for c in done.log if c.startswith("npm") or WEB in c or "orchestrator" in c] == []
 
 
@@ -214,7 +214,7 @@ def test_inst_51_a_project_without_a_group_stops_before_changing_anything(host):
     assert done.log == [] and not host.home.exists()
 
 
-# --- INST-29, INST-109; SECURITY.md: INST-30, INST-102, INST-106 -----------------------------------
+# --- INST-29, INST-109; SECURITY.md: INST-30, INST-102 --------------------------------------------
 
 def test_inst_29_inst_30_bind_has_the_web_service_listen_on_host_without_a_login(host):
     """INST-29, INST-30: the web unit (a user unit) runs its server with --bind HOST and
@@ -240,14 +240,3 @@ def test_inst_109_inst_102_without_bind_the_web_service_is_on_loopback_with_its_
     assert f"systemctl --user restart {WEB}" in done.log
     fresh = host.install()
     assert fresh.returncode == 0 and effective_exec_start(host, WEB) == f"{REPO}/drivers/web/serve.sh"
-
-
-def test_inst_106_bind_with_the_web_unit_a_system_unit_is_said_not_applied_and_the_run_goes_on(host):
-    """INST-106."""
-    ready(host)
-    host.stub("systemctl", f'case "$1 $2" in "cat {WEB}") exit 0 ;; "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
-    done = host.install("--bind", "box.vpn.example")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "--bind" in done.stderr and "not applied" in done.stderr
-    assert not (host.user_units() / f"{WEB}.d").exists() and not (host.user_units() / WEB).exists()
-    assert (host.user_units() / "claude-sandbox-orchestrator.service").exists()  # gone on

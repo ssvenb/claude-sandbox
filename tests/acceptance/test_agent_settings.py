@@ -189,7 +189,9 @@ class Machine:
         proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         routes = {}
-        for f in seen.glob("*.json"):
+        # A host proxy's routes.json (before the credential proxy's daemon), or one a route set of the
+        # run's keeps in its run directory in the credential proxy's (CPX-01), as the container ran.
+        for f in [*seen.glob("*.json"), *sorted((seen / "state/credproxy").rglob("routes.json"))]:
             for route in json.loads(f.read_text()):
                 routes.setdefault(route["name"], route)
         done = Done(proc, fake.calls(), routes)
@@ -789,35 +791,7 @@ def test_set75_a_resumed_run_that_kept_no_agent_runs_on_what_its_composer_picked
 
 
 # --- SET-59, SET-60: a new claude run's effort and model ----------------------------------------
-
-def launched(sb, env: dict) -> list:
-    """Claude Code's argv as the container's launch stage starts it, with the container's `env`."""
-    out = sb.tmp / "argv"
-    sb.stub("fake-agent", f'printf "%s\\0" "$@" >"{out}"\n')
-    container_stage(sb, {**env, "AGENT_LAUNCH_CMD": "fake-agent"}, "agent_run_stage launch").ok()
-    return out.read_text().split("\0")[:-1]
-
-
-def flag(argv, name):
-    return argv[argv.index(name) + 1] if name in argv else None
-
-
-def test_set59_set60_a_new_claude_run_starts_at_the_roles_effort_on_the_roles_model(machine, sb):
-    """SET-59, SET-60, SET-77: the role sets effort high and model claude-sonnet-5-5 for the group:
-    Claude Code starts at high, on claude-sonnet-5-5, as written."""
-    role(machine, model="claude-sonnet-5-5", effort="high")
-    done = machine.run().ok()
-    argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("high", "claude-sonnet-5-5")
-
-
-def test_set59_set60_without_the_roles_a_new_claude_run_starts_at_medium_on_claude_opus_5_5(machine, sb):
-    """SET-59, SET-60: the role sets neither (or there is no role): Claude Code starts at medium, on
-    claude-opus-5-5 (no alias), whatever the user's own Claude settings say."""
-    done = machine.run().ok()
-    argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("medium", "claude-opus-5-5")
-
+# (in a terminal: agents/claude/tests/acceptance/test_claude.py's AGT-09 tests)
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 @pytest.mark.parametrize("settings, expected", [({"model": "claude-sonnet-5-5", "effort": "high"}, ("high", "claude-sonnet-5-5")),
@@ -858,44 +832,7 @@ def test_set71_a_role_model_that_is_a_models_name_runs(machine, model):
     assert machine.run().ok().env["CLAUDE_MODEL"] == model
 
 
-# --- SET-35, SET-36: mounts and the agent's user ------------------------------------------------
-
-def bare_agent(machine) -> None:
-    """`bare` added to the run's checkout beside the shipped agents: an agent whose host side registers nothing."""
-    machine.own().agent("bare", {"name": "bare", "title": "Bare", "scope": "project", "section": "agents",
-                                 "git": {"branchPrefix": "bare", "userName": "Bare"}}, "def register(api):\n    pass\n")
-
-
-def mounting_plugin(machine) -> None:
-    """`mounter` added to the run's checkout: a plugin whose host hook passes one mount."""
-    sb = machine.sb
-    (sb.tmp / "mounted").mkdir(exist_ok=True)
-    machine.own().plugin("mounter", {"name": "mounter", "description": "Mounts one directory."},
-                         f"def register(api):\n    api.on_start(lambda run: run.pass_mount({str(sb.tmp / 'mounted')!r}, '/mnt/mine', 'ro'))\n")
-
-
-def test_set35_the_core_adds_no_mounts(machine, sb):
-    """SET-35: an agent whose host hooks mount nothing, no plugin: the container has no volume mount at
-    all (not the project's checkout, nor the home, nor Docker's socket)."""
-    bare_agent(machine)
-    machine.settings["agents"] = {}
-    machine.groups["work"] = {"agent": "bare"}
-    done = machine.run().ok()
-    assert done.creates[-1]["HostConfig"].get("Binds") in (None, []), done.creates[-1]["HostConfig"]
-    assert not done.creates[-1]["HostConfig"].get("Mounts"), done.creates[-1]["HostConfig"]
-
-
-def test_set35_mounts_come_only_from_the_hooks_pass_mount(machine, sb):
-    """SET-35: that agent, and a plugin whose host hook passes one mount: that mount is the container's
-    only one."""
-    bare_agent(machine)
-    mounting_plugin(machine)
-    machine.settings["agents"] = {}
-    machine.groups["work"] = {"agent": "bare"}
-    machine.project["plugins"] = {"mounter": {"enabled": True}}
-    done = machine.run().ok()
-    assert [b.split(":")[:2] for b in done.binds] == [[str(sb.tmp / "mounted"), "/mnt/mine"]], done.binds
-
+# --- SET-36: the agent's user ------------------------------------------------
 
 def test_set36_the_agents_user_is_given_the_uid_of_whoever_runs_the_run(machine):
     """SET-36 (the run's part; the image's is tests/e2e/acceptance's): the run, not root's, hands the

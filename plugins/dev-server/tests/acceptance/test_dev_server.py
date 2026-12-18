@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
+"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
 DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from common.host import Die
@@ -33,8 +34,20 @@ def passed(stage) -> dict:
 
 
 def items(sb):
-    path = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    return json.loads(path.read_text()) if path.exists() else []
+    """The runs' demos as the web UI gets them: dev-server's source `demos`, as the polling service runs
+    it (a job of the project's configuration without a role), its `live` items (DEV-60, DATA-09)."""
+    from support.harness import host_config
+    from support.plugins import job, view_env
+    env = sb._env({})
+    projects = host_config.projects_dir(env)
+    projects.mkdir(parents=True, exist_ok=True)
+    config = json.loads(Path(env["PROJECT_CONFIG_FILE"]).read_text()) if env.get("PROJECT_CONFIG_FILE") else {}
+    config.setdefault("plugins", {}).setdefault("dev-server", {})["enabled"] = True  # its source runs where it is on
+    (projects / "project.json").unlink(missing_ok=True)
+    (projects / "project.json").write_text(json.dumps(config))
+    said = job(view_env(sb, {}), "source", "project", "dev-server", "demos", "30")
+    assert "ok" in said, f"dev-server's source failed: {said}"
+    return (said["ok"] or {}).get("live", [])
 
 
 @pytest.fixture
@@ -261,6 +274,59 @@ def test_DEV_92_a_starting_demo_removes_the_demos_whose_runs_container_is_not_ru
     assert sorted(removed) == ["sandbox-demo-0a1b2c", "sandbox-demo-222222"]
 
 
+# --- DATA-09: the demo's item in the plugin data service ---------------------------------------------
+
+def test_DATA_09_the_demos_item_is_the_runs_entry_items_in_the_plugin_data_service_not_an_items_json(sb, run, docker):
+    """DATA-09: the run's demo item (DEV-60) is kept as the run's entry `items` of dev-server in the
+    plugin data service (scope run; JSON text, the list of the run's items, each with its run_id), as
+    dev-server's polling job finds it (DATA-05), and its source `demos` reads it back from there; no
+    items.json of dev-server's own. Once the run's container is gone (DEV-61), the item is gone from
+    the entry and from the source."""
+    from acceptance.services import run_entries
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    [item] = items(sb)
+    own = sorted(str(p) for p in sb.home.rglob("items.json*"))
+    assert own == [], f"DATA-09: dev-server writes an items file of its own: {own}"
+    kept = {run: json.loads(text) for (run, key), text in run_entries(sb.home, "dev-server").items() if key == "items"}
+    assert [run for run in kept if run.startswith("abc123-")], f"DATA-09: no entry `items` of the run: {kept}"
+    assert [i for listed in kept.values() for i in listed] == [item], f"DATA-09: the entry is not what the source shows: {kept}"
+    stage.finish()
+    assert items(sb) == []
+    left = {run: json.loads(text) for (run, key), text in run_entries(sb.home, "dev-server").items() if key == "items"}
+    assert not [i for listed in left.values() for i in listed], f"DEV-61, DATA-09: the item is still kept: {left}"
+    assert not list(sb.home.rglob("items.json*")), "DATA-09: dev-server wrote an items file of its own"
+
+
+def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_file_of_dev_servers_own(sb, run, docker):
+    """DATA-10 (SVC-50): what dev-server keeps on the host (its demo's log, what the demo's start says)
+    is kept in the plugin data service, as dev-server's entry of the run (found by its polling job,
+    DATA-05): no file of its own under ~/.local/state/claude-sandbox (its old dev-server/<RUN_ID>.log)
+    or anywhere else in HOME outside the services' directories, while the run lasts and after."""
+    from acceptance.services import STATE, run_entries
+    services = [sb.home / STATE / d for d in ("plugin-data", "credentials", "sessions", "agent")]
+    settings = {"command": COMMAND, "port": 5173}
+    sb.config({"plugins": {"dev-server": settings}})  # the settings files run() writes first, the test's own: before
+    before = {p for p in sb.home.rglob("*") if p.is_file()}
+    stage = run(settings)
+    until(lambda: items(sb), "the demo's link")
+    [item] = items(sb)
+
+    def own_files():
+        return sorted(str(p) for p in sb.home.rglob("*") if p.is_file() and p not in before
+                      and not any(d == p or d in p.parents for d in services)
+                      and not {"projects", ".agent-workspaces"} & set(p.relative_to(sb.home).parts))
+    assert not (sb.home / STATE / "dev-server").exists(), \
+        f"DATA-10: dev-server keeps a directory of its own: {sorted(map(str, (sb.home / STATE / 'dev-server').rglob('*')))}"
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
+    logs = {key: text for (r, key), text in run_entries(sb.home, "dev-server").items()
+            if r.startswith("abc123-") and key != "items"}
+    assert any(item["url"] in text for text in logs.values()), \
+        f"DATA-10: the demo's log (its link said) is no entry of the run's in the plugin data service: {logs}"
+    stage.finish()
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
+
+
 # --- DEV-55, DEV-57, DEV-99: the demo container's entrypoint ---------------------------------------
 
 @pytest.fixture
@@ -347,19 +413,50 @@ def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories
 
 # --- DEV-103: the project's data in the demo container --------------------------------------------
 
-@pytest.mark.parametrize("data_settings, sandbox_mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro")],
+@pytest.mark.parametrize("data_settings", [{}, {"readOnly": False}, {"readOnly": True}],
                          ids=["readOnly unset", "readOnly false", "readOnly true"])
-def test_DEV_103_the_demo_mounts_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings, sandbox_mode):
-    """DEV-103: a run with a demo (DEV-74) and data-mounts enabled: the demo container mounts the
-    project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is unset,
-    false or true; the sandbox's own /data keeps the mode DM-02 gives it."""
+def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings):
+    """DEV-103, SBX-09, SEC-18: a run with a demo (DEV-74) and data-mounts enabled: the demo container
+    gets the project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is
+    unset, false or true, and nothing else at /data. (What the run's own container gets, and the mode
+    DM-02 gives it, is src/services/tests/acceptance/test_data_dir.py's: the sandbox service mounts it.)"""
     sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "data-mounts": data_settings}})
     stage = hosted("data-mounts dev-server", SANDBOX_DEMO="1")
     until(lambda: items(sb), "the demo's link")
     stage.finish()
     data = sb.home / ".local/share/claude-sandbox/data/project"
-    assert f"mount:{sandbox_mode}:/data:{data}" in stage.spec.entries, stage.spec.entries
     [created] = docker.created()
     binds = created["HostConfig"].get("Binds") or []
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
     assert at_data == [f"{data}:/data:ro"], binds
+
+
+PASSES_DATA = """
+def register(api):
+    api.on_start(lambda run: run.pass_data_dir("/elsewhere", False))
+"""
+
+
+def test_DEV_103_SBX_09_the_demo_gets_the_data_directory_through_the_sandbox_services_sibling_mount(sb, hosted, docker, tmp_path):
+    """DEV-103, SBX-09: the demo's data mount is the sandbox service's, not dev-server's: a plugin of the
+    run that is no sibling and not data-mounts calls run.pass_data_dir("/elsewhere", False) (read-write
+    for the run's container); the demo container gets the project's data directory read-only at
+    /elsewhere, and nothing at /data (dev-server mounts nothing of it itself)."""
+    import shutil
+    root = tmp_path / "plugins"
+    shutil.copytree(PLUGIN, root / "dev-server", ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
+    (root / "asks-data").mkdir()
+    (root / "asks-data/plugin.json").write_text(json.dumps({"name": "asks-data", "title": "asks-data", "scope": "project",
+                                                             "priority": 15}))
+    (root / "asks-data/plugin.py").write_text(PASSES_DATA)
+    sb.roots(root)
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "asks-data": {"enabled": True}}})
+    stage = hosted("asks-data dev-server", SANDBOX_DEMO="1")
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    data = sb.home / ".local/share/claude-sandbox/data/project"
+    [created] = docker.created()
+    binds = created["HostConfig"].get("Binds") or []
+    assert [b for b in binds if b.split(":")[1:2] == ["/elsewhere"]] == [f"{data}:/elsewhere:ro"], \
+        f"SBX-09: the demo container does not get the project's data directory read-only at /elsewhere: {binds}"
+    assert [b for b in binds if b.split(":")[1:2] == ["/data"]] == [], f"DEV-103: dev-server mounts /data itself: {binds}"

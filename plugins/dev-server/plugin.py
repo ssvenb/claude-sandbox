@@ -23,18 +23,18 @@ it to anything else is refused (DEV-94).
     on_start      DEV_SERVER_COMMAND for the sandbox; the demo container, started in the background
                   once the run's container runs; the exit hook removes it
     demos         each run's demo, as `live` items (every 2 s): a button in its session's chat, and a
-                  demo tag on its branch's heading in the dashboard's running now (WEB-229)
+                  demo tag on its branch's heading in the dashboard's running now (WEB-229), as the
+                  runs' host stages keep them: each run's entry `items` in the plugin data service (DATA-09)
 """
-import fcntl
 import json
 import os
 import re
 import threading
-from pathlib import Path
 
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
 DEMO = re.compile(r"sandbox-demo-([0-9a-f]{6})")
+ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
 
 
 def register(api):
@@ -47,25 +47,17 @@ def text(value) -> str:
     return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def state_dir(env) -> Path:
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/dev-server"
+LOG = "demo.log"  # the run's entry of the plugin data service the demo's start is said in (DATA-10)
 
 
-def publish(state: Path, run_id: str, item: dict | None = None) -> None:
-    """The run's link for the web UI (its chat's button, its branch's tag), or none: one file for
-    every run, rewritten under a lock, whole (the source reads it whole or not at all)."""
-    with open(state / "items.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            items = json.loads((state / "items.json").read_text())
-        except (OSError, ValueError):
-            items = []
-        items = [i for i in items if not (isinstance(i, dict) and i.get("run_id") == run_id)] if isinstance(items, list) else []
-        if item:
-            items.append(item)
-        tmp = state / f"items.json.{os.getpid()}.tmp"
-        tmp.write_text(json.dumps(items) + "\n")
-        os.replace(tmp, state / "items.json")
+def publish(run, item: dict | None = None) -> None:
+    """The run's link for the web UI (its chat's button, its branch's tag), or none: the run's entry
+    `items` in the plugin data service (DATA-09), the list of the run's items as JSON, put whole (the
+    source reads it whole or not at all), removed with None."""
+    if item:
+        run.data.put("run", ITEMS, json.dumps([item]))
+    else:
+        run.data.remove("run", ITEMS)
 
 
 # --- the run ---------------------------------------------------------------------------------------
@@ -126,8 +118,6 @@ def start(run):
     via_web = run.env.get("SANDBOX_WEB_SUBDOMAINS") or ""
     bind = "127.0.0.1" if via_web else run.env.get("SANDBOX_WEB_BIND") or "127.0.0.1"
     host = "{host}" if bind in ("0.0.0.0", "127.0.0.1") else run.env.get("SANDBOX_WEB_NAME") or bind
-    state = state_dir(run.env)
-    state.mkdir(parents=True, exist_ok=True)
     run_id = run.env["RUN_ID"]
     name = f"sandbox-demo-{run_id}"
 
@@ -142,44 +132,52 @@ def start(run):
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
 
     # In the background: the image is built and the container started only after the host stages.
-    log = state / f"{run_id}.log"
+    # Its log is the run's entry LOG of the plugin data service (DATA-10): no file of the plugin's own.
     stop = threading.Event()
 
     def demo():
-        with open(log, "a") as out:
-            def say(line):
-                print(line, file=out, flush=True)
+        def say(line):
             try:
-                leftovers(run, say)
-                while True:
-                    image = running_image(run, f"sandbox-{run_id}")
-                    if image or stop.wait(2):
-                        break
-                if stop.is_set():
-                    return
-                run.sandbox_docker("run", {**request, "image": image, "detach": True})
-                if stop.is_set():  # the run ended meanwhile: its exit hook may have looked already
-                    remove(run, name)
-                    return
-                ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
-                published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
-                url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
-                publish(state, run_id, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
-                                        "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
-                say(f"🧪 dev-server: {url}")
-            except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
-                say(f"dev-server: {e or type(e).__name__}")
+                run.data.append("run", LOG, line)
+            except Exception:  # noqa: BLE001 - the service gone (the run's process killed): nowhere to say it
+                pass
+        try:
+            leftovers(run, say)
+            while True:
+                image = running_image(run, f"sandbox-{run_id}")
+                if image or stop.wait(2):
+                    break
+            if stop.is_set():
+                return
+            run.sandbox_docker("run", {**request, "image": image, "detach": True})
+            if stop.is_set():  # the run ended meanwhile: its exit hook may have looked already
+                remove(run, name)
+                return
+            ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
+            published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
+            url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
+            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
+                          "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
+            say(f"🧪 dev-server: {url}")
+        except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
+            say(f"dev-server: {e or type(e).__name__}")
 
     thread = threading.Thread(target=demo, name=f"dev-server-{run_id}", daemon=True)
     thread.start()
-    print(f"🧪 dev-server: starts with the container (log: {log})", flush=True)
+    print(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)", flush=True)
 
     def tidy():
         stop.set()
         thread.join(30)
         remove(run, name)
-        log.unlink(missing_ok=True)
-        publish(state, run_id)
+        try:
+            run.data.remove("run", LOG)
+        except Exception:  # noqa: BLE001 - the service may be gone; the entry goes with the run (forget_run)
+            pass
+        try:
+            publish(run)
+        except Exception as e:  # noqa: BLE001 - the service may be gone; its item goes with the run (forget_run)
+            print(f"⚠️  dev-server: the demo's link stays listed: {e}", flush=True)
     run.on_exit(tidy)
 
 
@@ -223,9 +221,14 @@ def leftovers(run, say) -> None:
 # --- the project's view ----------------------------------------------------------------------------
 
 def demos(view):
-    """Each run's demo while it runs: what the runs' host stages last wrote, each with its `run_id`."""
-    try:
-        found = json.loads((state_dir(view.env) / "items.json").read_text())
-    except (OSError, ValueError):  # no demo yet
-        return {}
-    return {"live": [i for i in found if isinstance(i, dict)] if isinstance(found, list) else []}
+    """Each run's demo while it runs: the runs' entries `items` (DATA-09), each item with its `run_id`."""
+    found = []
+    for run, keys in view.data.list("run").items():
+        if ITEMS not in keys:
+            continue
+        try:
+            listed = json.loads(view.data.get("run", ITEMS, run=run) or "[]")
+        except ValueError:  # not ours to read
+            continue
+        found += [i for i in listed if isinstance(i, dict)] if isinstance(listed, list) else []
+    return {"live": found}

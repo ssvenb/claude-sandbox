@@ -135,12 +135,14 @@ def test_agt57_a_model_dsh_does_not_offer_is_warned_of_by_name_and_dshs_default_
 # --- AGT-62: the run's DeepSeek Harness home ------------------------------------------------------------
 
 def test_agt62_the_runs_dsh_home_is_kept_on_the_host_until_the_run_is_deleted_for_good(machine, sb):
-    """AGT-62: ~/.dsh is the run's own, kept at ~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>
-    across its starts, and gone once the run is deleted for good (AGT-79)."""
+    """AGT-62: ~/.dsh is the run's own, kept by the agent service as the run's home copy (AGS-02:
+    ~/.local/state/claude-sandbox/agent/homes/deepseek/<RUN_ID>) across its starts, and gone once the
+    run is deleted for good (AGT-79, AGS-05); nothing at deepseek-home/<RUN_ID>, where it was before."""
     deepseek(machine)
     done = machine.run("--chat", "--run-id", "0a1b2c").ok()
-    home = sb.home / ".local/state/claude-sandbox/deepseek-home/0a1b2c"
-    assert done.bind_of("/home/node/.dsh") == str(home)
+    home = sb.home / ".local/state/claude-sandbox/agent/homes/deepseek/0a1b2c"
+    assert done.bind_of("/home/node/.dsh") == str(home), done.binds
+    assert not (sb.home / ".local/state/claude-sandbox/deepseek-home").exists(), "AGT-62: a home where the agent kept it before"
     (home / "sandbox-session").write_text("session-1")
     done = machine.run("--chat", "--resume", "0a1b2c").ok()
     assert done.bind_of("/home/node/.dsh") == str(home) and (home / "sandbox-session").read_text() == "session-1"

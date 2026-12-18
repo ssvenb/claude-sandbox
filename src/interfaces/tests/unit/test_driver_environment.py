@@ -31,9 +31,9 @@ def test_the_file_is_the_users_config_of_the_sandbox(home):
 
 
 def test_its_path_and_settings_win_over_those_inherited_and_a_setting_it_lacks_is_unset(home):
-    """INST-90: PATH, SANDBOX_SETTINGS_DIR and SANDBOX_DELEGATION_DIR."""
-    write(home, "PATH=/env/bin:/usr/bin\nSANDBOX_SETTINGS_DIR=/p a/b=c $HOME\n")
-    env = {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", "SANDBOX_DELEGATION_DIR": "/gone", "OTHER": "kept"}
+    """INST-90: PATH and SANDBOX_SETTINGS_DIR; SANDBOX_DELEGATION_DIR is no name of the file (INST-88, ORC-59)."""
+    write(home, "PATH=/env/bin:/usr/bin\nSANDBOX_SETTINGS_DIR=/p a/b=c $HOME\nSANDBOX_DELEGATION_DIR=/file\n")
+    env = {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", "OTHER": "kept"}
     assert environment.load(env) == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME"}
     assert env == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME", "OTHER": "kept"}
 
@@ -109,11 +109,11 @@ def test_a_service_that_is_refused_ends_saying_why(home, capsys):
 
 def run_script(home, *argv, **env):
     return subprocess.run([sys.executable, "-I", SCRIPT, *argv], capture_output=True, text=True, timeout=30,
-                          env={"HOME": str(home), "PATH": "/inherited", "SANDBOX_DELEGATION_DIR": "/old", **env})
+                          env={"HOME": str(home), "PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", **env})
 
 
 def test_as_a_script_it_becomes_the_command_with_the_files_environment(home, tmp_path):
-    write(home, "PATH=/env/bin\nSANDBOX_SETTINGS_DIR=/p\n")
+    write(home, "PATH=/env/bin\nSANDBOX_SETTINGS_DIR=/p\nSANDBOX_DELEGATION_DIR=/file\n")
     show = tmp_path / "show.py"
     show.write_text("import os, sys\nprint(sys.argv[1:], os.getpid(), os.environ['PATH'], os.environ['SANDBOX_SETTINGS_DIR'],"
                     " 'SANDBOX_DELEGATION_DIR' in os.environ)\n")

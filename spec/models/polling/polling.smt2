@@ -17,7 +17,7 @@
   "SECURITY.md: Polling service")
 
 (declare-datatype Ev ((e-run) (e-catalog) (e-call) (e-request) (e-compose) (e-schedule)
-                      (e-change) (e-gone) (e-idle) (e-start) (e-page)))
+                      (e-change) (e-gone) (e-start) (e-page)))
 (declare-const ev Ev)
 (define-fun in-run () Bool (= ev e-run))
 (define-fun in-cat () Bool (= ev e-catalog))
@@ -47,7 +47,7 @@
 (declare-const resumed Bool)       ; the run is resumed (--resume)
 (declare-const existing Bool)      ; a directory under ~/.agent-workspaces ends in the run's -<RUN_ID>
 (declare-const empty-fails Bool)   ; that directory cannot be emptied
-(declare-const sigkill Bool)       ; the run's process is killed with SIGKILL: no on_exit hook runs
+(declare-const sigkill Bool)       ; the run's job is killed (SBX-05, or by hand): no on_exit hook runs
 (declare-const remove-fails Bool)  ; the mirror cannot be removed in full when the container is gone
 (declare-const orphan Bool)        ; at the run's start, a mirror of a run with no running session in the session daemon of the same HOME exists
 (declare-const orphan-fails Bool)  ; that mirror cannot be removed in full
@@ -78,7 +78,10 @@
 (declare-const call-long Bool)     ; it runs longer than its timeout
 (declare-const call-big Bool)      ; it answers more than 64 MiB
 (declare-const no-part Bool)       ; it answers what is no part of a view (PLG-23)
-(assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part))))
+(declare-const no-worker Bool)     ; no job worker of the source runs when its call is due
+(declare-const worker-dies Bool)   ; the source's job worker exits or is killed of its own accord under the call
+(assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part no-worker worker-dies))))
+(assert (=> worker-dies call-fails))   ; a worker that dies under a call fails it
 (define-fun call-ok () Bool (and in-call (not call-fails) (not call-long) (not call-big) (not no-part)))
 
 ; --- the situation: a client's request ------------------------------------------------------------------
@@ -86,7 +89,6 @@
 ; hello (the first, with the client's paths), get, subscribe, want, refresh, action, or a line over 1 MiB.
 (declare-datatype Op ((o-hello) (o-get) (o-subscribe) (o-want) (o-refresh) (o-action) (o-long)))
 (declare-const op Op)
-(declare-const none-runs Bool)     ; no polling service runs when the client asks for it
 (declare-const paths-differ Bool)  ; hello: the client's SANDBOX_SETTINGS_DIR resolves elsewhere
 (declare-const known Bool)         ; the project is one of its projects directory
 (declare-const first-ask Bool)     ; no client asked about the project before
@@ -98,7 +100,7 @@
 (declare-const action-long Bool)   ; it runs longer than 30 s
 (declare-const action-big Bool)    ; it answers more than 64 MiB
 (assert (=> (not in-req) (and (= op o-hello)
-  (not (or none-runs paths-differ known first-ask bad-plugin bad-name arg-long late action-fails action-long action-big)))))
+  (not (or paths-differ known first-ask bad-plugin bad-name arg-long late action-fails action-long action-big)))))
 (define-fun about () Bool (and in-req (not (= op o-hello)) (not (= op o-long))))  ; asks about a project
 (assert (=> paths-differ (and in-req (= op o-hello))))
 (assert (=> (not about) (not known)))
@@ -139,9 +141,7 @@
 
 ; --- the situation: the rest of the polling service, and a page command --------------------------------
 
-(declare-const idle60 Bool)        ; no client has been connected for 60 s
 (declare-const dir-unsafe Bool)    ; its directory is a link, no directory, not the user's or open to others
-(assert (=> (not (= ev e-idle)) (not idle60)))
 (assert (=> (not (= ev e-start)) (not dir-unsafe)))
 (declare-const has-mirror Bool)    ; the run has a mirror on this machine
 (declare-const declared Bool)      ; the plugin declared the page command asked for
@@ -175,13 +175,17 @@
 (outcome reg-note (named) false)
 (outcome others (shown) false)
 ; Calls (a catalog, a source's, an action's).
-(outcome own-process (yes) false)
+(outcome runs-in (worker own-job) false)    ; a source's call: its source's job worker; a catalog, an action: a job of its own
+(outcome worker (started) false)            ; a new job worker of the source is started for the call
+(outcome next-call (fresh-worker) false)    ; the source's next call goes to a new job worker
+(outcome other-workers (untouched) false)   ; a timeout kills no other source's job worker
+(outcome old-workers (drained) false)       ; the old catalog's workers end once their running calls return
+(outcome worker-end (ended) false)          ; the source's job worker is ended with what it started
 (outcome timeout (declared thirty) (or in-cat in-call action-runs))
 (outcome killed (yes) false)
 (outcome result (new kept) in-call)
 (outcome call-note (named) false)
 ; Requests.
-(outcome service (started exits) false)
 (outcome client (refused) false)
 (outcome conn (ended) false)
 (outcome polled (from-now stops) false)
@@ -231,8 +235,7 @@
 
 ; --- Polling service ---------------------------------------------------------------------------------------
 
-(clause POLL-01@aebde424f0a3 (and in-req none-runs) (service started))
-(clause POLL-02@c73cfd8e3d24 (and (= ev e-idle) idle60) (service exits))
+(not-modelled POLL-01@3e6393ec0e20 "that the service is the user's one systemd unit, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
 (clause POLL-03@c0f6eeaabae3 (and about first-ask) (polled from-now))
 (clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
 (clause POLL-27@cd786d90b9fe (= ev e-gone) (view dropped) (subscribers told-gone))
@@ -245,9 +248,18 @@
 (clause POLL-08@367b0a9e6e92 (and in-sched want-interval (< named 2)) (want-seconds two))
 (clause POLL-08@367b0a9e6e92 (and in-sched want-interval (> named 3600)) (want-seconds max))
 (not-modelled POLL-09@6113de57be89 "one call of a source at a time: timing, no outcome of one event")
-(clause POLL-10@63b6ce15c3f5 (or in-cat in-call action-runs) (own-process yes))
-(clause POLL-11@1dcec473205f (or in-cat action-runs) (timeout thirty))
-(clause POLL-11@1dcec473205f (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
+(clause POLL-10@d6d5ef9c8515 in-call (runs-in worker))
+(clause POLL-10@d6d5ef9c8515 (or in-cat action-runs) (runs-in own-job))
+(clause POLL-33@095a87bc2410 (and in-call no-worker) (worker started))
+(clause POLL-34@cfea09b141df (= ev e-change) (old-workers drained))
+(clause POLL-11@632da723e600 (or in-cat action-runs) (timeout thirty))
+(clause POLL-11@632da723e600 (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
+(clause POLL-11@632da723e600 (and in-call call-long) (other-workers untouched))
+(clause POLL-35@18144f73509b (and in-call (or worker-dies call-long call-big)) (next-call fresh-worker))
+(not-modelled POLL-36@f09c517bf7c9 "when the host's process table is read for what a job or worker left behind: no outcome of the model's events")
+; A schedule with no open want naming the source: its worker ends once its running call has returned.
+(clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
+(clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
 (clause POLL-12@e38879e97c01 (and in-call (not call-ok)) (result kept) (call-note named))
 (not-modelled POLL-13@33b2632bf610 "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
 (clause POLL-14@ec9bdfa12c08 (and takes (= op o-get)) (answer view-now))
@@ -265,6 +277,8 @@
 (clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
 (clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
+(not-modelled POLL-31@eb41faca62f7 "that each catalog, action and source's job worker is a job of the service interface's job runner: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
+(not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
 
 ; --- Plugins › The plugin interface ----------------------------------------------------------------------
 
@@ -274,9 +288,12 @@
 (not-modelled PLG-18@bb99141ec4ac "the order of the host stages: no outcome of the model")
 (not-modelled PLG-19@99734e4892ae "the order of after_host_stages: no outcome of the model")
 (not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
-(not-modelled PLG-41@4dcad62fd8da "timing of a signal's exit hooks: no outcome of the model")
-(not-modelled PLG-42@8dd81978493f "timing of the process's end after a signal: no outcome of the model")
-(not-modelled PLG-21@c568950fb9ad "which helpers a host hook is given: a standalone fact")
+(not-modelled PLG-41@a7e50b836313 "timing of a signal's exit hooks: no outcome of the model")
+(not-modelled PLG-42@dacbeb21479c "timing of the job's and the process's end after a signal: no outcome of the model")
+(not-modelled PLG-21@140d307a2b47 "which helpers a host hook is given: a standalone fact")
+(not-modelled PLG-52@995ab1faab58 "that a timed credential may be declared in register(api): a standalone fact; its mints are the credentials service's (CRED-06)")
+(not-modelled PLG-53@081784e2c502 "which plugin data helpers hooks, sources and actions are given: a standalone fact")
+(not-modelled PLG-54@953009d42361 "a helper a host hook is given: a standalone fact; the socket is the sandbox service's (SBX-06)")
 (clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
 (clause PLG-23@a8417e337483 call-ok (result new))
 (clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))
@@ -300,8 +317,8 @@
 
 ; --- SECURITY.md: Polling service ------------------------------------------------------------------------
 
-(clause POLL-23@f6e324be07f1 (and (= ev e-start) (not dir-unsafe)) (start listens))
-(clause POLL-23@f6e324be07f1 (and (= ev e-start) dir-unsafe) (start refused) (exit-status one))
+(clause POLL-23@761daa13ee66 (and (= ev e-start) (not dir-unsafe)) (start listens))
+(clause POLL-23@761daa13ee66 (and (= ev e-start) dir-unsafe) (start refused) (exit-status one))
 (not-modelled POLL-24@c3ed39164d7c "what a container is given: a standalone fact, no outcome of the model")
 (clause POLL-25@19f0ac040551 (and about (or (not known) bad-plugin bad-name)) (answer refused))
 (clause SEC-44@f61affc2f39c (and in-req (= op o-long)) (conn ended))

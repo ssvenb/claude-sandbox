@@ -13,8 +13,9 @@ import urllib.request
 
 import pytest
 from support.browser import DOCKER, RUN, tool
+from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
-from support.poll import leave, write_whole
+from support.poll import Daemon, write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
@@ -97,6 +98,10 @@ def board(tmp_path, browser, ui_dist):
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
+    # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
+    daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
+    # HOME's polling service, as its unit has it answer (POLL-01), its jobs the stand-in's.
+    polling = Daemon(tmp_path, env, job=[sys.executable, "-I", str(sandbox / "poll_job.py")], root=sandbox).start()
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -165,8 +170,7 @@ def board(tmp_path, browser, ui_dist):
         time.sleep(0.05)
     proc.terminate()
     proc.wait(10)
-    # The session daemon the server started outlives it, as it should: this test's goes with the test.
-    sys.path.insert(0, str(REPO / "src"))
-    from services.sandbox.host import client as session_client
-    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
-    leave(env)  # and the polling service
+    # The session daemon outlives the server, as it should: this test's goes with the test.
+    if daemon is not None:
+        daemon.stop()
+    polling.stop()  # and the polling service

@@ -182,7 +182,7 @@ def identity(ws):
     ({"branchPrefix": "team"}, ("team", "team@sandbox.local")),
 ])
 def test_GW_06_the_groups_user_name_and_email_else_its_branch_prefix(started, settings, expected):
-    """GW-06: the group's userName and userEmail; where one is unset, its branchPrefix and
+    """GW-06, SET-22: the group's userName and userEmail; where one is unset, its branchPrefix and
     <branchPrefix>@sandbox.local in its place."""
     stage, ws = started({"plugins": {"git-workspace": settings}})
     stage.ok()
@@ -191,7 +191,7 @@ def test_GW_06_the_groups_user_name_and_email_else_its_branch_prefix(started, se
 
 @pytest.mark.parametrize("repo", [True, False])
 def test_GW_06_else_the_agents_own_name_and_email(started, repo):
-    """GW-06: no userName, userEmail nor branchPrefix: the agent's own name and email (claude's git
+    """GW-06, SET-22: no userName, userEmail nor branchPrefix: the agent's own name and email (claude's git
     userName; its userEmail, else claude@sandbox.local), with a repo or without."""
     git_of = json.loads((REPO / "agents/claude/agent.json").read_text())["git"]
     stage, ws = started({}, repo=repo)
@@ -241,21 +241,14 @@ def test_GW_20_a_resumed_run_that_never_pushed_starts_its_branch_afresh(started,
 # --- GW-09, GW-21, GW-22: where the run's own branch is cut from -----------------------------------
 
 def test_GW_09_cut_from_origins_branch_of_the_target_branch(started, origin):
-    """GW-09: no baseBranch, the run's target branch dev: cut from origin/dev."""
+    """GW-09, SET-20: no baseBranch, the run's target branch dev (no {branch} in it): cut from origin/dev."""
     stage, ws = started({}, target="dev")
     stage.ok()
     assert head(ws) == (origin["dev"], OWN)
 
 
-def test_GW_09_a_target_naming_branch_cuts_from_the_default_branch(started, origin):
-    """GW-09: the target names {branch} (SET-16): cut from the repo's default branch, main."""
-    stage, ws = started({}, target="integration/{branch}")
-    stage.ok()
-    assert head(ws) == (origin["main"], OWN)
-
-
 def test_GW_21_the_projects_base_branch_wins_over_the_target(started, origin):
-    """GW-21: baseBranch trunk, the target dev: cut from origin/trunk."""
+    """GW-21, SET-20: baseBranch trunk, no base branch given (GW-40), the target dev: cut from origin/trunk."""
     stage, ws = started({"plugins": {"git-workspace": {"baseBranch": "trunk"}}}, target="dev")
     stage.ok()
     assert head(ws) == (origin["trunk"], OWN)

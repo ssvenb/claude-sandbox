@@ -35,7 +35,7 @@
 (declare-const enabled-set Bool)   ; the role sets groupSettings.<group>.plugins.orchestrator.enabled for the run's group
 (declare-const enabled-true Bool)  ; and sets it true
 (declare-const settings-bad Bool)  ; maxSessions not a whole number from 1 on, or roles not a list (ORC-160)
-(declare-const dir-bad Bool)       ; the service's directory in /tmp is not the user's own, a link or open to others (ORC-87)
+(declare-const dir-bad Bool)       ; the service's directory (ORC-59, under HOME) is not the user's own, a link or open to others (ORC-87)
 (declare-const answers Bool)       ; the delegation service answers
 (assert (=> (not enabled-set) (not enabled-true)))
 (define-fun orch-role () Bool (and enabled-set enabled-true))
@@ -236,16 +236,16 @@
 
 ; --- › Delegation service -----------------------------------------------------------------------------
 
-(clause ORC-58@34ad39267e12 (and svc-start (not svc-dir-bad) (not another)) (service serves))
+(clause ORC-58@0df271f298b7 (and svc-start (not svc-dir-bad) (not another)) (service serves))
 (clause ORC-161@1f0db129098a (and svc-start another) (service stops))
-(not-modelled ORC-76@d59fb1167c85 "the driver's unit declaration: the installer's model (SPEC-09) registers it")
-(not-modelled ORC-59@44e5dc1561f5 "where the service listens, a standalone fact")
+(not-modelled ORC-76@c73fbf7e6a74 "the driver's user unit declaration: the installer's model (SPEC-09) registers it")
+(not-modelled ORC-59@c839a07ad84b "where the service listens (fixed under HOME), a standalone fact")
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@06a3ec52965c goes-on (asks yes))
 (clause ORC-61@06a3ec52965c (and goes-on answers) (mounted yes))
 (clause ORC-62@666b0f03e86f (and ending (not host-gone)) (closed-by plugin))
 (clause ORC-77@1b535d2b638f (and ending host-gone) (closed-by service))
-(clause ORC-63@e28a6ed6db24 (and orch-start (not answers)) (startup stops))
+(clause ORC-63@3b71a40c7590 (and orch-start (not answers)) (startup stops))
 (clause ORC-160@f2dffa6c15a8 (and orch-start settings-bad) (startup stops))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
@@ -262,6 +262,7 @@
 (clause ORC-184@531bd2db1c52 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
 (clause ORC-184@531bd2db1c52 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
+(not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
 
@@ -282,7 +283,7 @@
 ; --- SECURITY.md: Plugins › orchestrator ----------------------------------------------------------------
 
 (clause ORC-56@f7c04f0e21f9 (and goes-on answers) (mount-mode read-only))
-(clause ORC-87@fe13f971adc1 (and orch-start (not settings-bad) dir-bad) (startup stops) (asks no))
+(clause ORC-87@94ba3a810395 (and orch-start (not settings-bad) dir-bad) (startup stops) (asks no))
 (not-modelled ORC-111@a2166c1f1081 "what a wait wants of the polling service: the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))

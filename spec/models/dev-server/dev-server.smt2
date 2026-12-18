@@ -147,7 +147,7 @@
 (clause DEV-65@a8d4f5c21bbe demo (demo-gets siblings))
 (clause DEV-66@1ede15c151ef (and demo (= home-setting sw-true)) (agent-home mounted))
 (clause DEV-95@dc3d515bcf69 (and enabled (not refused) (= home-setting sw-bad)) (startup stops))
-(clause DEV-103@5c512e41e5bf (and demo dm-on) (demo-data read-only))
+(clause DEV-103@0e15fddd21a7 (and demo dm-on) (demo-data read-only))
 (not-modelled DEV-72@2e10db56b06f "nothing is taken back from the demo's copy of the home: a standalone property of the copy, no outcome of a run")
 
 ; --- Which roles get a demo -------------------------------------------------------------------------------------

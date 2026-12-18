@@ -167,3 +167,70 @@ def test_the_spec_keeps_what_the_services_keep_of_the_run():
     spec = Spec()
     spec.state.setdefault("x", []).append(1)
     assert spec.state == {"x": [1]} and Spec().state == {}
+
+
+# --- the run's job's spec: each helper the sandbox service's op too (SBX-03, SBX-08) -----------------
+
+class FakeService:
+    """The sandbox service as the job reaches it: each call [identity, op, args]; `refuse` an op's refusal."""
+
+    def __init__(self, calls, identity, refuse=None):
+        self.calls, self.identity, self.refuse = calls, identity, refuse or {}
+
+    def call(self, op, /, **args):
+        self.calls.append([self.identity, op, args])
+        if op in self.refuse:
+            from services.interface.client import Error
+            raise Error("bad_request", self.refuse[op])
+        return "printed" if op == "sandbox_docker" else None
+
+
+class Hook(Helpers):
+    def identity(self):
+        return "plugin:demo@r"
+
+
+def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_it_is(tmp_path):
+    from services.sandbox.host.spec import RemoteSpec
+    calls = []
+    spec = RemoteSpec(lambda identity: FakeService(calls, identity or "agent:a@r"))
+    h = Hook(spec, "Plugin 'demo'", {"PATH": os.environ["PATH"], "SET": "v"})
+    with spec.own("demo", "Plugin 'demo'"):
+        h.pass_env("SET", "UNSET")
+        h.pass_mount(tmp_path, "/data", "ro")
+        h.sibling_pass("pass_value", "S", 1)
+        h.pass_build_arg("B", 2)
+    assert h.sandbox_docker("spec", ["env:A=1"]) == "printed"
+    assert spec.entries == ["env:SET=v", f"mount:ro:/data:{tmp_path}"] and spec.siblings == ["env:S=1"]  # its own copy
+    assert calls == [
+        ["agent:a@r", "turn", {"owner": "demo", "label": "Plugin 'demo'", "siblings": True}],
+        ["plugin:demo@r", "pass_env", {"values": {"SET": "v"}}],
+        ["plugin:demo@r", "pass_mount", {"host_path": str(tmp_path), "container_path": "/data", "mode": "ro"}],
+        ["plugin:demo@r", "sibling_pass", {"helper": "pass_value", "args": ["S", "1"]}],
+        ["plugin:demo@r", "pass_build_arg", {"name": "B", "value": "2"}],
+        ["agent:a@r", "turn", {}],
+        ["plugin:demo@r", "sandbox_docker", {"op": "spec", "entries": ["env:A=1"]}]]
+
+
+def test_what_the_sandbox_service_refuses_stops_the_run_with_its_message():
+    from services.sandbox.host.spec import RemoteSpec
+    spec = RemoteSpec(lambda identity: FakeService([], identity, {"pass_value": "Plugin 'demo': no"}))
+    with pytest.raises(Refused, match="Plugin 'demo': no"):
+        Hook(spec, "Plugin 'demo'", {}).pass_value("X", "1")
+
+
+def test_a_spec_is_taken_back_as_it_was_left(tmp_path):
+    """SVC-37: what a restarted daemon takes a run's spec back from."""
+    spec = Spec()
+    h = helpers(spec=spec)
+    with spec.own("one", "Plugin 'one'"):
+        h.pass_value("A", "1")
+        h.sibling_pass("pass_value", "B", "2")
+    spec.begin("two", "Plugin 'two'", False)
+    h.pass_build_arg("C", "3")
+    again = Spec.load(json.loads(json.dumps(spec.dump())))
+    assert (again.entries, again.siblings, again.build) == (spec.entries, spec.siblings, spec.build)
+    assert again.owner == spec.owner and again.staged("one") and not again.staged("two")
+    assert again.spec_of("one") == ["env:B=2"]
+    again.end()
+    assert again.staged("two")

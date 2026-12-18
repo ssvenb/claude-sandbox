@@ -7,8 +7,10 @@ adds it to Claude Code's requests and refreshes it (start). A copy, not the dire
 agent may write anything into what it is given, and hooks, plugins or settings it left in your own
 ~/.claude would run on this machine the next time Claude starts here, and in every later sandbox.
 The copy is the run's own, so a resumed run finds its conversation in it again; nothing else of
-what the agent changed comes back to yours. The copies live at claude-sandbox/claude-home/<RUN_ID>,
-and go once the run is deleted (forget_run).
+what the agent changed comes back to yours. The agent service keeps it (AGS-02: its homes/claude/<RUN_ID>),
+and removes it once the run is deleted for good (AGS-05); one this agent kept itself before
+(claude-sandbox/claude-home/<RUN_ID>) the service moves to its place (AGS-07), and removes one it
+never got to once the run is deleted (AGS-05): this agent writes no file on the host itself (SVC-50).
 
 Its host stage (on_start, after the plugins', so that one bringing its own credentials, the agent
 service's agent_auth_provided, has had its say): Claude Code's credentials stay on this machine. The
@@ -25,7 +27,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -44,7 +45,6 @@ SANDBOX_VARIABLES = ("DISABLE_AUTOUPDATER", "ENABLE_CLAUDEAI_MCP_SERVERS")
 def register(api):
     api.on_home(home)
     api.on_start(start)
-    api.forget_run(forget)
 
 
 def _home_mount(run) -> bool:
@@ -61,74 +61,35 @@ def _config_dir(env) -> Path:
     return Path(env.get("CLAUDE_HOME_DIR") or f"{env.get('HOME', '')}/.claude")
 
 
-def _copies(env) -> Path:
-    """Where every run's copy of your Claude config is on this machine."""
-    return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/claude-home"
-
-
 def home(run):
     if not _home_mount(run):
         return
     source = _config_dir(run.env)
     if not source.is_dir():
         run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
-    copy = _copies(run.env) / run.env["RUN_ID"]
+    # The run's copy is the agent service's (AGS-02): it makes it, and writes in it, through no link.
+    copy = Path(run.agent_home())
 
     # Every start: your current settings, none of what a previous container of this run left beside
     # its conversations. Your credentials stay out, and so do your other projects' conversations; the
     # memory of /workspace comes in, and what the agent writes to it stays in the copy.
-    copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _real_dir(copy)
-    copy.chmod(0o700)
-    _prune(copy)
-    try:
-        for entry in sorted(source.iterdir()):
-            if entry.name not in KEPT_OUT:
-                _copy(entry, copy / entry.name)
-    except OSError:
-        run.die(f"could not copy {source} to {copy}")
-    _real_dir(copy / "projects")
-    _real_dir(copy / "projects/-workspace")
-    _remove(copy / "projects/-workspace/memory")
+    run.agent_home_prune(["projects"])
+    for entry in sorted(source.iterdir()):
+        if entry.name not in KEPT_OUT:
+            run.agent_home_copy(entry, entry.name)
+    # A directory that is really one: whatever else the agent left there (a link out of the copy, say)
+    # goes first; the service writes through no link anyway (AGS-10).
+    for path in ("projects", "projects/-workspace"):
+        if os.path.islink(copy / path) or (os.path.lexists(copy / path) and not (copy / path).is_dir()):
+            run.agent_home_remove(path)
+    run.agent_home_remove("projects/-workspace/memory")
     memory = source / "projects/-workspace/memory"
     if memory.is_dir():
-        _copy(memory, copy / "projects/-workspace/memory")
+        run.agent_home_copy(memory, "projects/-workspace/memory")
 
     run.pass_mount(copy, "/home/node/.claude")
     # Once the container is gone, the copy shrinks to the run's conversations.
-    run.on_exit(lambda: _prune(copy))
-
-
-def _real_dir(path: Path) -> None:
-    """A directory at `path` that is really one: whatever else the agent left there (a symlink out of
-    the copy, say) goes first, so nothing written into it lands elsewhere on this machine."""
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    path.mkdir(parents=True, exist_ok=True)
-
-
-def _prune(copy: Path) -> None:
-    """All but the run's own conversations (projects/) goes, so the next start copies it afresh."""
-    for entry in copy.iterdir():
-        if entry.name != "projects":
-            _remove(entry)
-
-
-def _remove(path: Path) -> None:
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    elif path.exists():
-        shutil.rmtree(path)
-
-
-def _copy(source: Path, target: Path) -> None:
-    """As `cp -a`: a link as a link, a directory with all it holds, each with its modes and times."""
-    if source.is_symlink():
-        os.symlink(os.readlink(source), target)
-    elif source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
-    else:
-        shutil.copy2(source, target, follow_symlinks=False)
+    run.on_exit(lambda: run.agent_home_prune(["projects"]))
 
 
 def start(run):
@@ -197,9 +158,3 @@ def _routes(run, args) -> str:
 def _compact(value) -> str:
     """As jq -c writes it."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-
-
-def forget(run_id):
-    """The run is gone for good: its copy of your Claude config, with its conversations, goes too.
-    Nothing else keeps it, and it would pile up run after run."""
-    _remove(_copies(os.environ) / run_id)

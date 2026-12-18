@@ -16,8 +16,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 **Layers** (see [Layers](#layers))
 
 7. **A layer uses only the one below it.** The one exception: layer 5 may use layer 3.
-8. **Components of one layer do not use each other.** The only exception: every component may use the sandbox service's stage helpers.
-9. **The sandbox service is two things, told apart by the file.** Its stage helpers are for everyone; the sandbox itself (`stage.py`, `sandbox.py`, the session daemon) is the driver interface's alone.
+8. **Components of one layer do not use each other.** No service daemon calls another (SVC-01). The service interface (`src/services/interface`) is the base of layer 3, not a component of it: every service is built on it, and a plugin, an agent or the driver interface reaches any service through its client wrappers on it.
+9. **The sandbox service's ops are told apart by their callers.** Its run helpers (`pass_*`, `pass_socket`, `sibling_pass`, `workspace_mirror`, …) are for a run's plugins and agent; its sessions and runs (`open_run`, start, attach, stop, …) are the driver interface's alone (each op declares its callers, SVC-27).
 10. **An implementation uses its interface and what that may use.**
 11. **`src/common` is beside the layers.** Layers 3–5 may use it; it uses nothing.
 12. **Host and container sides are apart** (`host/`, `container/`). The image copies only `container/`.
@@ -28,9 +28,9 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 **Host processes and sessions**
 
-15. **All host services take their environment from one file** (`~/.config/claude-sandbox/environment`). A missing, linked or foreign-owned file stops the service; systemd never reads it.
-16. **A session's conversation lives in the daemon**; drivers keep none of it.
-17. **A session's process belongs to its holder**, so a daemon restart or crash ends no session.
+15. **All host services (the web server and every service daemon) take their environment from one file** (`~/.config/claude-sandbox/environment`). A missing, linked or foreign-owned file stops the service; systemd never reads it.
+16. **A session's conversation lives in the sandbox service** (the session daemon); drivers keep none of it.
+17. **A session's process belongs to its holder, a run's hooks to its run job**, each in a systemd scope of its own, so a service daemon's restart or crash ends no session and no run (SVC-38).
 18. **One run, one session.**
 19. **Stopping belongs to the daemon**, through `sandbox.py`.
 20. **The session daemon is agent-agnostic.** It knows only the events in `chat-wire.mjs`.
@@ -39,7 +39,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 21. **A plugin's host side is `plugin.py` alone, an agent's `agent.py` alone.** A plugin with `host.sh` or `web.sh`, or an agent with `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, is refused.
 22. **What a plugin has for the agent goes through the agent service** (`src/services/agent`).
-23. **Long-lived credentials never enter the container.** Short-lived tokens are minted on the host and mounted read-only (`/run/credentials`). The one deliberate exception is the vpn plugin's AnyConnect session cookie, which the server may keep valid beyond 24 hours (SEC-79); the login it comes from stays on the host.
+23. **Long-lived credentials never enter the container.** Short-lived tokens are minted on the host and mounted read-only (`/run/credentials`); the credentials service alone writes them, a plugin puts, removes or declares them. The one deliberate exception is the vpn plugin's AnyConnect session cookie, which the server may keep valid beyond 24 hours (SEC-79); the login it comes from stays on the host.
 24. **A plugin gets another's tokens only through the token interface**, which names neither plugin; with no provider it goes on without.
 25. **Plugin files are root-owned and read-only in the image** (`/opt/plugins`; `bin/` 555, the rest 444). They are guardrails, not a boundary.
 26. **Never set an agent's `userEmail` to an address you don't control.**
@@ -52,6 +52,12 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 30. **The web server has its own three layers** (`drivers/web`: `api/` → `domain/` → `infra/`). Modules are referenced by module name, and `async` stays at the edge.
 31. **Container scripts use the standard library only.** Host code runs in the uv environment (`pyproject.toml`, `uv.lock`).
 32. **The host is Python; only the installation is bash.** `install.sh`, `install-host.sh` and what they run (a driver's `setup.sh`, `configure-build-cache.sh`) are bash; the launchers `run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` are POSIX `sh` that start Python; nothing else on the host is a shell script. The container side may be either.
+
+**The services** (see [The service interface](#the-service-interface))
+
+33. **Every service is one systemd daemon per user on the service interface** (`src/services/<name>/`, its user unit in `service.json`; the delegation service's in the orchestrator driver's `driver.json`): one wire, one set of error kinds, callers named by token, runs opened and closed by the driver interface. No gateway stands in front of them, and none runs without systemd.
+34. **A service alone writes its files** (`$HOME/.local/state/claude-sandbox/<dir>`). Everyone else asks it through its client wrappers: a run's credentials the credentials service, the web UI's items and a plugin's private state the plugin data service, an agent's home copies and the user's agent login the agent service. One named exception, to revisit later: the vs-code plugin writes its per-run data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`, its `settings.json`) itself, the VS Code sibling container's read-write working directory (DATA-10, SVC-50). `tests/unit/test_architecture.py` checks it (SVC-51): a guardrail, like rule 25, not OS isolation.
+35. **Plugin and agent code runs in a service only as a job process**: one process per call (a run's hooks: one per run; a polling source's calls: one long-lived job worker per source, its calls one at a time), in a session of its own, killed at its timeout, with the command layer 5 names. A service still knows no plugin.
 
 ## Layers
 
@@ -68,8 +74,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
  ║     runs: start · resume · remove · the same as a process of its own                                    ║
- ║     sessions: the session daemon's client      views: the polling service's client, and its jobs        ║
- ║                                                (a project's catalog, one source or action call each)    ║
+ ║     runs: open_run · close_run · forget_run on every service; the services' client wrappers             ║
+ ║     the job commands the services run: run job · mint · provider · catalog · source · action            ║
  ╚══════════════╤══════════════════════════════════════╤══════════════════════════════════╤════════════════╝
                 │ loads                                │ loads                            │ relaxed:
                 ▼                                      ▼                                  │ uses L3
@@ -86,36 +92,41 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║  │  upstream-proxy → routes   …        │  ║  ║                                   ║     │
  ║  └─────────────────────────────────────┘  ║  ║                                   ║     │
  ╚════════╤══════════════════════════════════╝  ╚════════╤══════════════════════════╝     │
-          │ the services; of sandbox,                    │ the same                       │ of sandbox,
-          ▼ its stage helpers alone                      ▼                                ▼ the sandbox too
+          │ every service, through                       │ the same                       │ every service,
+          ▼ its client wrappers                          ▼                                ▼ its driver ops too
  ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L3  SERVICES                 src/services/<name>/{host,container}/                                      ║
+ ║ L3  SERVICES      src/services/<name>/{host,container}/ · one daemon per user each, a systemd user unit ║
+ ║                   (service.json) · no service calls another · no gateway in front of them               ║
  ║ ┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐ ║
- ║ │ sandbox                                                                                             │ ║
- ║ │  stage helpers (for layers 4 and 5 and the services below)                                          │ ║
- ║ │    spec.py: pass_* · sibling_pass · on_exit · after_host_stages · die                               │ ║
- ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script                           │ ║
- ║ │    container/chat-wire.mjs: the chat events every agent's bridge speaks                             │ ║
- ║ │  the sandbox itself (for layer 5 alone)                                                             │ ║
- ║ │    stage.py: a run's host stage as one Python process, alive while the run is (the agent.py and     │ ║
- ║ │      plugin.py hooks in it; no shell)                                                               │ ║
- ║ │    sandbox.py: the run's image and container, built · started · removed                             │ ║
- ║ │    the session daemon (daemon.py · sessions.py · client.py · holder.py): one process per            │ ║
- ║ │      user and HOME, every held run and its conversation, for whichever driver asks                  │ ║
+ ║ │ service interface   src/services/interface/  (the base every service is built on; not a service)    │ ║
+ ║ │  server/  socket (0700, the user's own) · lifecycle · hello · ping · typed and stream ops with      │ ║
+ ║ │           validated args · one set of error kinds · callers by token (driver · plugin:<n>@<run> ·   │ ║
+ ║ │           agent:<n>@<run> · plugin:<n> · container@<run>), each op declaring its callers ·          │ ║
+ ║ │           open_run / close_run / forget_run (a run's state gone when its process dies) · its own    │ ║
+ ║ │           state dir · a run's read-only dir or run socket for its container · the job runner        │ ║
+ ║ │  client/  standard library only: the one way in for every caller (hooks, jobs, a plugin's own       │ ║
+ ║ │           process, the driver interface, the web server, the container side); typed wrappers        │ ║
+ ║ │  wire     {"v":1,"op","args","token"} → {"ok"} | {"error":{kind,message}}; streams: {"ok":snapshot}, │ ║
+ ║ │           {"event"}…, {"end":true}; hello first; JSON alone, language-neutral                       │ ║
  ║ └─────────────────────────────────────────────────────────────────────────────────────────────────────┘ ║
- ║ ┌────────────────┐ ┌──────────────────┐ ┌─────────────────────┐ ┌────────────────┐ ┌──────────────────┐ ║
- ║ │ agent          │ │ credentials      │ │ credproxy           │ │ delegation     │ │ poll             │ ║
- ║ │ plugins say,   │ │ register, mint,  │ │ host/ proxy.py      │ │ the contract:  │ │ the polling      │ ║
- ║ │ the agent gets:│ │ refresh, mount at│ │  routes · auth      │ │ an orchestrator│ │ service: one     │ ║
- ║ │ briefing,      │ │ /run/credentials;│ │  providers; keys    │ │ asks, the host │ │ process per user;│ ║
- ║ │ policy, launch │ │ the token        │ │  never leave the    │ │ serves;        │ │ jobs on intervals│ ║
- ║ │ wrapper, home, │ │ interface:       │ │  host               │ │ delegation_    │ │ with timeouts ·  │ ║
- ║ │ who it is; its │ │ provide_token ·  │ │ container/          │ │ serve; its     │ │ cache · compose  │ ║
- ║ │ SDK, CLI       │ │ token            │ │  forward.py         │ │ client         │ │ get · subscribe ·│ ║
- ║ │                │ │                  │ │                     │ │                │ │ want · refresh · │ ║
- ║ │                │ │                  │ │                     │ │                │ │ action           │ ║
- ║ └────────────────┘ └──────────────────┘ └─────────────────────┘ └────────────────┘ └──────────────────┘ ║
- ║       (no service talks to another, but for the sandbox service's stage helpers)                        ║
+ ║ ┌───────────────────────┐ ┌───────────────────────┐ ┌───────────────────────┐ ┌───────────────────────┐ ║
+ ║ │ sandbox               │ │ agent                 │ │ credentials           │ │ plugin data           │ ║
+ ║ │ (the session daemon)  │ │ plugins say, the      │ │ put · remove · timed  │ │ the web UI's items ·  │ ║
+ ║ │ every session and its │ │ agent gets (auth      │ │ mints as jobs · token │ │ a plugin's private    │ ║
+ ║ │ conversation · a      │ │ provided, home        │ │ providers as jobs,    │ │ state (keys, known    │ ║
+ ║ │ run's host stage: its │ │ handed) · per-run     │ │ cached ·              │ │ hosts, pids, logs,    │ ║
+ ║ │ hooks as the run's    │ │ home copies · the     │ │ /run/credentials (ro) │ │ caches), per run or   │ ║
+ ║ │ job · pass_* ·        │ │ user's agent login    │ │                       │ │ per plugin            │ ║
+ ║ │ pass_socket ·         │ │ file (AGS-08)         │ │                       │ │                       │ ║
+ ║ │ sandbox.py            │ │                       │ │                       │ │                       │ ║
+ ║ └───────────────────────┘ └───────────────────────┘ └───────────────────────┘ └───────────────────────┘ ║
+ ║ ┌────────────────────────────────┐ ┌────────────────────────────────┐ ┌───────────────────────────────┐ ║
+ ║ │ credproxy                      │ │ delegation                     │ │ poll                          │ ║
+ ║ │ serve(routes) · stop: a route  │ │ the orchestrator's run         │ │ views: get · subscribe · want │ ║
+ ║ │ set per run; its data plane    │ │ sockets; its tools as ops of   │ │ · refresh · action; a job     │ ║
+ ║ │ stays HTTP; providers as jobs  │ │ container@<run>                │ │ worker per source             │ ║
+ ║ └────────────────────────────────┘ └────────────────────────────────┘ └───────────────────────────────┘ ║
+ ║       (the Docker broker, layer 1, is no service of these and stays as it is)                           ║
  ╚════════════════════════════════════════════════════╤════════════════════════════════════════════════════╝
                                                       │ ONLY L3 uses L2 (strict)
                                                       ▼
@@ -142,39 +153,54 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 | New code | Goes in |
 |----------|---------|
-| something every driver needs from a held run | session daemon + the driver interface's `sessions` |
+| something every driver needs from a held run | the sandbox service's sessions + the driver interface's `sessions` |
 | a new Docker operation or container field | layer 2 |
-| something a plugin needs from Docker (a new `pass_*`) | the sandbox service's stage helpers |
-| building, starting or ending a sandbox | the sandbox service itself |
-| something several plugins or agents need (credential, proxy, agent word) | a new service under `src/services/<name>/{host,container}` |
+| something a plugin needs from Docker (a new `pass_*`) | an op of the sandbox service, for a run's plugins and agent |
+| building, starting or ending a sandbox | the sandbox service |
+| something every service needs (an error kind, a caller, a job kind's handling) | the service interface (`src/services/interface`) |
+| something several plugins or agents need (credential, proxy, agent word, kept state) | an op of the service that owns it, or a new service under `src/services/<name>/{host,container}` on the service interface, with its `service.json` |
+| a file a plugin or an agent keeps on the host | an op of the service that owns it (credentials, plugin data, agent), never a write of its own (rule 34) |
 | a new stage or manifest key | the plugin or agent interface |
 | what a run is, or its configuration | the driver interface |
+| a new kind of job a service runs plugin code in | the driver interface's job command (rule 35) |
 | a new way to start runs | `drivers/<name>/` |
 
 ### Host processes
 
 ```
  web UI server (drivers/web)     delegation service (drivers/orchestrator)    run.sh (drivers/cli)
-   │ sessions · views              │ sessions · views (wait_sessions)            │ sessions
-   │                               │      ▲ /run/delegation/<run>: a run's own   │ (in a terminal:
-   │                               │      │ socket, mounted into its container   │  its shell's env)
+   │ every service: the driver     │ sessions · views (wait_sessions)            │ sessions
+   │                               │      ▲ a run's socket, mounted into its     │ (in a terminal:
+   │                               │      │ container at /run/delegation         │  its shell's env)
    ▼                               ▼      │                                      ▼
- session daemon   $HOME/.local/state/claude-sandbox/sessions/daemon.sock (fixed, not XDG_STATE_HOME) ─── holder.py, one per session
-   └─ a run as a process of its own: its host stage (stage.py), its image, its container
- polling service  ~/.local/state/claude-sandbox/poll/daemon.sock (still follows XDG_STATE_HOME)
-   └─ one process per call: the driver interface's job (a project's catalog; one source; one action)
-      on the project's configuration without a role, under its plugin's timeout
+ systemd user units, one daemon per user each, every one at $HOME/.local/state/claude-sandbox/<dir>/daemon.sock
+ (fixed, not XDG_STATE_HOME), on the service interface:
+   sandbox      sessions/     ── holder.py, one per session; the run as a process of its own (runs.command()):
+                                 its image, its container; its run job: the run's hooks, one process
+   agent        agent/        ── per-run home copies; the user's agent login file
+   credentials  credentials/  ── a run's /run/credentials; jobs: timed mints, token providers
+   plugin data  plugin-data/  ── each plugin's entries, per run or per plugin
+   credproxy    credproxy/    ── a route set per run, its sockets at /run/credential-proxy/<name>; jobs: providers
+   delegation   delegation/   ── the orchestrator runs' sockets (its unit is the orchestrator driver's)
+   poll         poll/         ── jobs: a project's catalog; one action; a worker per source, its calls one at a time
+ every job and every holder in a systemd scope of its own: a daemon's restart ends none of them
 ```
 
-The session daemon and the polling service are started on demand and exit a minute after their last client.
+Every service daemon is a systemd user unit, enabled and started by install.sh (SVC-03; lingering on, SVC-04); a client
+never starts one (SVC-08), and without systemd no run starts. A caller is the driver (no token, on the daemon's own
+socket), a run's plugin or agent (`plugin:<name>@<run>`, `agent:<name>@<run>`), a polling job (`plugin:<name>`) or a
+run's container (`container@<run>`, on a run socket); a token is the identity and its HMAC under the user's service key
+(`$HOME/.local/state/claude-sandbox/service.key`, SVC-29), handed in the environment (`SANDBOX_SERVICE_TOKEN`) or on an
+inherited descriptor, never on a command line.
 
-### The session daemon
+<a id="the-session-daemon"></a>
+### The sandbox service
 
 ```
  driver (the web UI's server, run.sh)                the driver interface's sessions.py, terminal.py
-      │  start · list · attach · prompt · tell · stop · remove · watch
-      ▼                                             one JSON line a request, on
- session daemon   daemon.py, sessions.py           $HOME/.local/state/claude-sandbox/sessions/daemon.sock (fixed, not XDG_STATE_HOME)
+      │  start · list · attach · prompt · tell · stop · remove · watch          (ops for the driver alone)
+      ▼
+ sandbox service   daemon.py, sessions.py          $HOME/.local/state/claude-sandbox/sessions/daemon.sock
       │  every session: who it is (its run, its starter's project, role and branch),
       │  and a chat's conversation: its events folded, the prompts typed before its agent
       │  was ready, the question that is open, its side chats
@@ -182,23 +208,76 @@ The session daemon and the polling service are started on demand and exit a minu
  holder.py, one per session    keeps what the process prints, takes what it is sent; on pipes (a
       │                        chat) or on a terminal of its own (a run started in a terminal)
       ▼
- the run, as a process of its own (runs.command()): the host stage, the image, the container
+ the run, as a process of its own (runs.command()) ── open_run on every service it needs
+      │   ▲ the run's spec, once after_host_stages are done
+      ▼   │
+ sandbox service ── the run's job (one process; the run's agent.py and plugin.py hooks, each with its own
+      │             token; their run.pass_* · pass_socket · put_credential · data … go back over the wire)
+      ▼
+ the run's process builds the image and starts the container (sandbox.py); when the container is gone or
+ the run's process ends, the run job runs the on_exit hooks and ends (SBX-04)
 ```
 
 There are two kinds of session: a *chat* (on pipes, conversation understood) and a *terminal* (raw bytes, kept by the holder).
+
+## The service interface
+
+```
+ caller (the driver interface · a run's job · a mint or provider job · a polling job ·
+         a process a plugin starts · the container, on a run socket)
+   │  client half (src/services/interface/client: standard library only; on the host and in the image),
+   │  each service's typed wrappers on it
+   ▼  one JSON line a request, over the service's unix socket
+ {"v":1,"op":"put","args":{"name":"vm-key","data":"…"},"token":"plugin:gcp-vm@<run>.<hmac>"}
+   → {"ok":…}  |  {"error":{"kind":"refused","message":"plugin:gcp-vm@<run> may not call forget_run"}}
+   stream:  {"ok":<snapshot>}  {"event":…}…  {"end":true}            first request on a connection: hello
+   ▼
+ server half (src/services/interface/server): every service daemon is built on it
+   ├─ the socket (0600 in its 0700 state dir) · hello · ping · ops typed, args validated before the op runs
+   ├─ errors: bad_request · unknown_op · refused · not_found · conflict · too_large · timeout · failed
+   ├─ callers: no token on the daemon's own socket = the driver; a token = plugin:<n>@<run> ·
+   │  agent:<n>@<run> · plugin:<n> (HMAC under the user's service key); a run socket = container@<run>;
+   │  each op declares its callers, a refusal names caller and op
+   ├─ runs: open_run (id, process, environment, what the service needs) · close_run · forget_run;
+   │  a run's state goes when it closes or its process dies (noticed within 10 s); taken back on restart
+   ├─ its state dir $HOME/.local/state/claude-sandbox/<dir>, which it alone writes · a run's read-only
+   │  directory or run socket for its container
+   └─ the job runner: one process per job, own session, own systemd scope, the command layer 5 names,
+      the run's environment (a run's job) or the daemon's less the sandbox's settings (a polling job),
+      its token in SANDBOX_SERVICE_TOKEN or on an inherited descriptor, killed at its timeout or 64 MiB
+```
+
+The wire is language-neutral (JSON values alone, ops described by `hello`), so a service or a client may be
+written in another language without changing its callers.
+
+| Who writes it | What | Where (under `$HOME/.local/state/claude-sandbox/`) |
+|---|---|---|
+| sandbox service | sessions, holders' files, a run's spec, plugins' run sockets | `sessions/` |
+| agent service | the agents' per-run home copies; the user's agent login file (its own place, under a lock) | `agent/` |
+| credentials service | a run's credentials (`/run/credentials`, ro), refresh logs | `credentials/` |
+| plugin data service | the web UI's items, plugins' keys, known hosts, pid files, logs, caches | `plugin-data/` |
+| credential proxy | a run's route sets' sockets (`/run/credential-proxy/<name>`, ro) | `credproxy/` |
+| delegation service | the orchestrator runs' sockets (`/run/delegation`, ro), its record of runs | `delegation/` |
+| polling service | its socket alone (views in memory) | `poll/` |
+| install.sh | the environment file (`~/.config/claude-sandbox/environment`), the service key | `service.key` |
 
 ## How a run boots
 
 ```
 run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/runs.py, Python)
   ├─ loads the project's file, resolves the agent and the enabled plugins, validates config + capabilities
-  ├─ the host stage (the sandbox service's stage.py: one Python process, no shell, alive until the container is
-  │  gone; the on_exit hooks run then, or within 5 s of a HUP/INT/TERM, PLG-41)
+  ├─ opens the run on the services it needs (open_run: its id, its process, its environment, what each needs:
+  │  the credentials service the timed credentials and token providers the catalog declares); mounts the
+  │  credentials service's run directory at /run/credentials (ro)
+  ├─ the host stage: the sandbox service's run job (one Python process, no shell, alive until the container is
+  │  gone or the run's process ends; the on_exit hooks run then, or within 5 s of a HUP/INT/TERM, PLG-41)
   │    ├─ the agent's agent.py on_home hooks, each enabled plugin's host stage in priority order (its plugin.py's
-  │    │  on_start hooks), then the agent's agent.py on_start hooks, all in this process, add to the sandbox's spec
-  │    ├─ runs what they left for after (after_host_stages), in the order registered
-  │    └─ mints the credentials they registered (asking the token interface's providers where a
-  │       plugin registered a token another provides), mounts them at /run/credentials (ro), refreshes them
+  │    │  on_start hooks), then the agent's agent.py on_start hooks, all in this process, each with its own
+  │    │  token, add to the run's spec in the sandbox service over the wire
+  │    └─ runs what they left for after (after_host_stages), in the order registered
+  ├─ the credentials service mints the timed credentials (each mint a job; asking the token interface's
+  │  providers, each a job too, where a plugin's mint asks for a token another provides) and refreshes them;
+  │  a plugin puts and removes others at any time (put_credential, remove_credential)
   ├─ the sandbox service (src/services/sandbox/host/sandbox.py), handed the build args and the spec:
   │    docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
   └─ sandbox.create + sandbox.start (the Docker broker, or your docker) → entrypoint.sh (root; layer 2)
@@ -244,14 +323,27 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 
 | Registration | Runs |
 |---|---|
-| `on_start`, `after_host_stages`, `on_exit` | in the run's host stage; handed `run` |
-| `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service; handed `view` |
+| `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
+| `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
+| `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
 | `tie(jq)`, `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
-| `provide_token(type, mint, gives?, answers=…)` | through the token interface |
+| `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
 
-`run` offers `pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `agent_home_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credentials_dir`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config`, `token`, `has_token`, `die` and `env`.
-`view` offers `config`, `env`, `repo`, `token` and `note`.
+`run` offers, each a call of the service that owns it on the service interface as `plugin:<name>@<run>`:
+
+| Service | Helpers |
+|---|---|
+| sandbox | `pass_env`, `pass_value`, `pass_mount`, `pass_data_dir` (the project's data directory, which the sandbox service names, makes where missing and mounts: no host path from the hook, SBX-09), `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket` (a listening socket the sandbox service makes and mounts read-only, handed as a descriptor, SBX-06), `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker` |
+| credentials | `put_credential(name, data)`, `remove_credential(name)` (CRED-02, CRED-03), `token`, `has_token` |
+| plugin data | `data.put`, `data.get`, `data.list`, `data.remove`, `data.append`, `data.path` (DATA-02..DATA-04) |
+| agent | `agent_home_spec`, `agent_auth_provide` |
+| credential proxy | `credential_proxy_serve` |
+| delegation | `delegation_serve` |
+| none (the run job's own) | `config`, `die`, `env`, and `token_fd()`: the plugin's token for a process it starts (the gcp-vm broker), on an inherited descriptor |
+
+There is no `register_credential` and no `credentials_dir`: a plugin puts, removes or declares its credentials, and the credentials service alone writes `/run/credentials`.
+`view` offers `config`, `env`, `repo`, `token`, `data` and `note`, as `plugin:<name>`.
 
 The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`, `agent_mcp_tool_limit`, `agent_launch_wrap` and `agent_identity`.
 
@@ -265,7 +357,7 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 | `after_sign_in` | by the driver interface (`agents.py`), after a sign-in on the dashboard |
 | `forget_run` | by the driver interface, once a run is deleted; handed its RUN_ID |
 
-`run` is a `plugin.py`'s, plus `agent_auth_provided`. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
+`run` is a `plugin.py`'s, as `agent:<name>@<run>`, plus `agent_auth_provided` and the agent service's home copy helpers `agent_home()`, `agent_home_copy(source, target, exclude)`, `agent_home_put(path, data)`, `agent_home_remove(path)` and `agent_home_prune(keep)` (AGS-02..AGS-04); an agent writes no file of the run's itself. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
 
 ### The token interface
 
@@ -275,10 +367,12 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
    view.token(type)                                     │
           │                                             │
           ▼                                             ▼
-   credentials service: tokens.py (L3)  ── only providers enabled in the request's configuration answer
-          │                                 (a run's: its role · a view's: without role, hostTokens)
+   credentials service (L3, its daemon)  ── only providers enabled in the request's configuration answer
+          │                                  (a run's: its role · a view's: without role, hostTokens);
+          │                                  each mint a job, its answer reused for the time it gives,
+          │                                  per configuration (CRED-12, CRED-15)
           ▼
-   a token, or None + why  →  register_credential → /run/credentials/<name> (ro)
+   a token, or None + why  →  a timed credential's mint (api.credential) → /run/credentials/<name> (ro)
 ```
 
 ### Settings
@@ -322,27 +416,40 @@ An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_d
 
 ```
  HOST                                                       CONTAINER
- credential_proxy_serve NAME ROUTES                         credential_proxy_forward (before agent stages)
-   proxy.py: one proxy per route set,      unix sockets       forward.py: each socket → its loopback port
-   adds the credential, enforces       ─── /run/credential-proxy/NAME (ro) ───►  agent sees containerEnv,
-   allowMethods / allowPaths                                   credentialEnv = "proxied-on-the-host"
+ credential_proxy_serve NAME ROUTES (+ the run's env)       credential_proxy_forward (before agent stages)
+   └─ the credential proxy's daemon (one per user, on the
+      service interface): a route set per run,  unix sockets     forward.py: each socket → its loopback port
+      adds the credential, enforces       ─── /run/credential-proxy/NAME (ro) ───►  agent sees containerEnv,
+      allowMethods / allowPaths; HTTP data plane                 credentialEnv = "proxied-on-the-host"
+        │ auth.provider (an agent's or plugin's code): a job per mint, its credential reused for the
+        ▼ time its answer gives, until a file it names changes (CPX-03)
+      provider job ── a refreshed user login → the agent service writes it (AGS-08)
 ```
+
+A route set lives from its run's `serve` until `stop` or the run's close; its `${VAR}`s and proxy variables come
+from the run's environment handed with `serve` (CPX-02). `auth.credential` is read by the proxy itself from the
+authentication file for each request (UPX-29); only `auth.provider` is plugin or agent code, and runs as a job.
 
 Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` + `auth.options`, `stream`, `brief` and `containers`.
 
 ## The polling service
 
 ```
- web UI server ──────┐   driver interface `views`:
- delegation service ─┘   hello · get · subscribe · want · refresh · action   (one JSON line a request)
+ web UI server ──────┐   driver interface `views` (the driver alone):
+ delegation service ─┘   hello · get · subscribe · want · refresh · action   (the service interface's wire)
           ▼
- polling service (L3)   ~/.local/state/claude-sandbox/poll/daemon.sock (0700)
+ polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
    cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → tie → map
-          │ one process per call, own session, killed at its timeout
+          │ the service interface's job runner, own session, own scope:
+          │   catalog P, action P PLUGIN NAME ARG: a short-lived job each
+          │   worker P PLUGIN NAME: one long-lived job worker per source of a project with open wants,
+          │     its calls one at a time · a timeout kills that worker alone
+          │   after a new catalog, old workers finish their running call and end
+          │   leftover processes swept only when a job or worker ends or is killed
           ▼
- views.py job: paths · catalog P · source P PLUGIN NAME SECONDS · action P PLUGIN NAME ARG
+ views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG
           ▼
- plugin.py  (supervised by in_process)
+ plugin.py  (supervised by in_process; as plugin:<name>: view.token → credentials, view.data → plugin data)
 ```
 
 ## The web server
@@ -383,11 +490,12 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Agent user takes the host uid | `entrypoint.sh` (`HOST_UID`) |
 | Chat bridge per agent, one event set | `agents/<name>/chat.mjs` → `chat-wire.mjs` |
 | Claude retries a failed turn (AGT-67..73) | `agents/claude/chat.mjs` |
-| Agent home copies without credentials | `agents/{claude,copilot}/agent.py` (`on_home`) |
-| Agent credential-proxy routes | `agents/<name>/host/routes.py`, `host/credentials.py` |
+| Agent home copies without credentials | `agents/{claude,copilot}/agent.py` (`on_home`: what to copy and keep out) → the agent service's copy ops (AGS-02..AGS-04) |
+| Agent credential-proxy routes | `agents/<name>/host/routes.py`, `host/credentials.py` (a provider: a job of the credential proxy; a refreshed login written by the agent service) |
 | Plugin build selection | `ENABLED_PLUGINS` build arg |
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
-| Demo lock per branch (DEV-80..92) | session daemon, `sessions.demo_locks` |
+| Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation` |
-| gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run |
+| gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |
 | VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |
+| dev-server's and gcp-vm's web UI items | entries of the run in the plugin data service, read back by their sources (DATA-09) |

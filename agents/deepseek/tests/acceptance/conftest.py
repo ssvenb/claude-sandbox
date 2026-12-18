@@ -5,3 +5,5 @@
                 as it is
 """
 from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

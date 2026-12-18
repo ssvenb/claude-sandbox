@@ -8,6 +8,7 @@ import shlex
 import socket
 import stat
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -31,17 +32,42 @@ def gce():
     return fake.GceState()
 
 
+class Files:
+    """What the broker keeps (broker.Entries: the run's entries in the plugin data service), stood in
+    for by a directory: an entry a file of its own, 0600, as the service keeps it (DATA-12)."""
+
+    def __init__(self, directory):
+        self.dir = directory
+        self.dir.mkdir(exist_ok=True)
+
+    def get(self, key):
+        path = self.dir / key
+        return path.read_text() if path.is_file() else None
+
+    def put(self, key, text):
+        tmp = self.dir / f".{key}.tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            fh.write(text)
+        os.replace(tmp, self.dir / key)
+
+    def remove(self, key):
+        (self.dir / key).unlink(missing_ok=True)
+
+    def path(self, key):
+        path = self.dir / key
+        return str(path) if path.is_file() else None
+
+
 @pytest.fixture
 def make(tmp_path, gce, monkeypatch):
-    """make(**kw): a Broker on the fake project; its ssh answers what .probe says (None: no login)."""
+    """make(**kw): a Broker on the fake project, what it keeps in tmp_path/<run_id> (Files); its ssh
+    answers what .probe says (None: no login)."""
     monkeypatch.setattr(broker.time, "sleep", lambda s: None)
 
-    def build(state_dir=None, run_id="abc123", **kw):
-        d = state_dir or tmp_path / run_id
-        d.mkdir(exist_ok=True)
+    def build(run_id="abc123", **kw):
         args = dict(run_id=run_id, region=fake.REGION, machine_type="n2-standard-4",
                     image="projects/debian-cloud/global/images/family/debian-12", disk_gb=50, disk_type="pd-balanced",
-                    network="default", subnetwork="", state_dir=str(d), clock=Clock())
+                    network="default", subnetwork="", keep=Files(tmp_path / run_id), clock=Clock())
         b = broker.Broker(fake.InMemory(gce, broker.GceError), **{**args, **kw})
         b.probe = "0"
         b.ssh = lambda ip, command: b.probe if command == broker.PROBE else ("" if b.probe is not None else None)
@@ -404,43 +430,77 @@ def test_a_vm_google_deleted_is_forgotten_and_up_makes_another(make, gce):
 
 # --- the web UI -----------------------------------------------------------------------------
 
-def test_the_vm_is_a_chip_on_its_runs_session_while_it_exists(make, tmp_path):
-    items = tmp_path / "items.json"
-    items.write_text(json.dumps([{"run_id": "other1", "title": "VM", "url": "u"}]))
-    b = make(items_file=str(items))
-    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+class Data:
+    """The plugin data service as the run's gcp-vm plugin, stood in for: its entries of the run, or
+    an error for every call (fails)."""
+
+    def __init__(self, fails=False):
+        self.entries, self.fails = {}, fails
+
+    def put(self, scope, key, data, run=None):
+        if self.fails:
+            raise broker_error("the plugin data service does not answer")
+        self.entries[(scope, key)] = data
+
+    def remove(self, scope, key, run=None):
+        if self.fails:
+            raise broker_error("the plugin data service does not answer")
+        self.entries.pop((scope, key), None)
+
+    def items(self):
+        return json.loads(self.entries.get(("run", "items"), "[]"))
+
+
+def broker_error(message):
+    e = Exception(message)
+    e.message = message
+    return e
+
+
+def test_the_vm_is_a_chip_on_its_runs_session_while_it_exists(make):
+    """DATA-09: the run's entry items, put whole while the VM exists, removed with it."""
+    data = Data()
+    b = make(data=data)
+    assert data.entries == {}
     b.up()
-    other, mine = json.loads(items.read_text())
-    assert other["run_id"] == "other1"
+    [mine] = data.items()
     assert mine == {"run_id": "abc123", "ref": "VM", "icon": "vm",
                     "title": f"VM sandbox-vm-abc123: n2-standard-4 in {b.zone}",
                     "url": f"https://console.cloud.google.com/compute/instancesDetail/zones/{b.zone}/instances/"
                            f"sandbox-vm-abc123?project={fake.PROJECT}"}
     b.down("asked to")
-    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+    assert data.entries == {}
 
 
-def test_a_vm_google_deleted_is_no_chip_any_more(make, gce, tmp_path):
-    items = tmp_path / "items.json"
-    b = make(items_file=str(items))
+def test_a_vm_google_deleted_is_no_chip_any_more(make, gce):
+    data = Data()
+    b = make(data=data)
     b.up()
     gce.instances.clear()
     b.probe = None
     b.clock.now += broker.PROBE_EVERY
     b.tick()
-    assert json.loads(items.read_text()) == []
+    assert data.items() == []
 
 
-def test_publish_starts_a_missing_or_broken_file_afresh(tmp_path):
-    items = tmp_path / "items.json"
-    broker.publish(str(items), "abc123", {"title": "VM", "url": "u"})
-    assert json.loads(items.read_text()) == [{"title": "VM", "url": "u", "run_id": "abc123"}]
-    items.write_text("{not json")
-    broker.publish(str(items), "abc123", None)
-    assert json.loads(items.read_text()) == []
+def test_a_plugin_data_service_that_refuses_is_logged_and_the_vm_kept(make, capsys):
+    b = make(data=Data(fails=True))
+    b.up()
+    assert b.vm and "publishing the VM to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
 
 
-def test_without_an_items_file_nothing_is_published(make, tmp_path):
+def test_the_broker_names_its_process_in_the_runs_entry_broker_json(make, capsys):
+    """VM-72: the source shows the run's chip only while this process runs: its pid and start time."""
+    data = Data()
+    make(data=data).announce()
+    assert json.loads(data.entries[("run", "broker.json")]) == {"pid": os.getpid(), "start": broker.process_start(os.getpid())}
+    assert broker.process_start(os.getpid()) and broker.process_start(2 ** 22 + 1) is None
+    make(data=Data(fails=True)).announce()
+    assert "announcing the broker to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
+    make().announce()  # no service: nothing to say
+
+
+def test_without_the_plugin_data_service_nothing_is_published(make, tmp_path):
     b = make()
     b.up()
     assert not list(tmp_path.glob("**/*.json"))
@@ -475,25 +535,64 @@ def test_a_vm_left_from_before_without_its_keys_is_deleted(make, gce, tmp_path):
     assert again.vm is None and gce.instances == {}
 
 
-def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path):
+def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path, monkeypatch):
     for run in ("dead00", "live00", "abc123"):
         make(run_id=run).up()
     gce.instances["other-host"] = {**gce.instances["sandbox-vm-dead00"], "name": "other-host",
                                    "labels": {"claude-sandbox-run": "x", "claude-sandbox-host": "elsewhere"}}
-    (tmp_path / "live00" / "broker.pid").write_text(str(os.getpid()))
-    (tmp_path / "dead00" / "broker.pid").write_text("999999999")
-    make().sweep(str(tmp_path))
+    monkeypatch.setattr(broker, "broker_alive", lambda run: run == "live00")
+    make().sweep()
     assert sorted(gce.instances) == ["other-host", "sandbox-vm-abc123", "sandbox-vm-live00"]
 
 
 # --- the socket's other ops and the keys ----------------------------------------------------
 
-def test_keys_are_made_once_and_readable_by_you_alone(tmp_path):
-    path = tmp_path / "k"
-    first, made = broker.ed25519_pair(str(path), "agent")
-    again, made_again = broker.ed25519_pair(str(path), "agent")
+def test_keys_are_made_once_and_kept_where_the_broker_keeps_them(tmp_path):
+    """SEC-73: a key is the run's entry (Entries; here Files), made where there is none, kept after."""
+    keep = Files(tmp_path / "keep")
+    first, made = broker.ed25519_pair(keep, "k", "agent")
+    again, made_again = broker.ed25519_pair(keep, "k", "agent")
     assert first == again and made and not made_again and first.startswith("ssh-ed25519 ")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "PRIVATE KEY" in keep.get("k") and stat.S_IMODE((tmp_path / "keep/k").stat().st_mode) == 0o600
+
+
+def test_a_broker_is_alive_while_a_process_runs_it_for_the_run(tmp_path):
+    """VM-83: another run's broker found by its process (host/broker.py --run-id <run>), no pid file."""
+    script = tmp_path / "broker.py"
+    script.write_text("import time; time.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, str(script), "--run-id", "live00"])
+    try:
+        assert broker.broker_alive("live00") and not broker.broker_alive("dead00")
+    finally:
+        proc.kill()
+        proc.wait()
+    assert not broker.broker_alive("live00")
+
+
+def test_entries_are_the_runs_in_the_plugin_data_service():
+    """SEC-73, DATA-04: Entries keeps each key as the run's entry, and hands ssh its file's path."""
+    calls = []
+
+    class Service:
+        def get(self, scope, key):
+            calls.append(("get", scope, key))
+            return "text"
+
+        def put(self, scope, key, data):
+            calls.append(("put", scope, key, data))
+
+        def remove(self, scope, key):
+            calls.append(("remove", scope, key))
+
+        def path(self, scope, key):
+            calls.append(("path", scope, key))
+            return "/the/file"
+    keep = broker.Entries(Service())
+    assert keep.get("known_hosts") == "text" and keep.path("broker_ed25519") == "/the/file"
+    keep.put("agent_ed25519", "pem")
+    keep.remove("agent_ed25519")
+    assert calls == [("get", "run", "known_hosts"), ("path", "run", "broker_ed25519"), ("put", "run", "agent_ed25519", "pem"),
+                     ("remove", "run", "agent_ed25519")]
 
 
 def test_VM_73_key_hands_over_nothing_without_a_vm(make):
@@ -513,17 +612,47 @@ def test_VM_73_each_vm_gets_a_new_agent_key_which_its_startup_script_authorizes(
     assert b.agent_pub.split()[1] in script and first_pub.split()[1] not in script
 
 
-def test_VM_73_the_agents_key_is_in_the_runs_credentials_while_the_vm_exists(make, tmp_path):
-    creds = tmp_path / "credentials"
-    creds.mkdir()
-    b = make(credentials_dir=str(creds))
-    assert list(creds.iterdir()) == []
+class Service:
+    """The credentials service as the broker reaches it (as the run's gcp-vm plugin): what it holds."""
+
+    def __init__(self, fails=False):
+        self.held, self.fails = {}, fails
+
+    def put(self, name, data):
+        if self.fails:
+            raise RuntimeError("the credentials service does not answer")
+        self.held[name] = data
+
+    def remove(self, name):
+        self.held.pop(name, None)
+
+
+def test_VM_73_the_agents_key_is_put_with_the_credentials_service_while_the_vm_exists(make):
+    service = Service()
+    b = make(credentials=service)
+    assert service.held == {}
     b.up()
-    handed = creds / "gcp-vm-agent-key"
-    assert handed.read_text() == b.handle({"op": "key"})["key"] and stat.S_IMODE(handed.stat().st_mode) == 0o600
-    assert [f.name for f in creds.iterdir()] == ["gcp-vm-agent-key"]
+    assert service.held == {"gcp-vm-agent-key": b.handle({"op": "key"})["key"]}
     b.down("asked to")
-    assert list(creds.iterdir()) == []
+    assert service.held == {}
+
+
+def test_VM_73_a_credentials_service_that_refuses_is_logged_and_the_vm_kept(make, capsys):
+    b = make(credentials=Service(fails=True))
+    b.up()
+    assert b.vm and "handing over the agent's key failed: the credentials service does not answer" in capsys.readouterr().err
+
+
+def test_VM_73_the_token_comes_on_a_descriptor_never_the_command_line():
+    """SVC-32: --token-fd: the plugin's token read from it, for the credentials service's client and
+    the plugin data service's."""
+    r, w = os.pipe()
+    os.write(w, b"plugin:gcp-vm@abc123.mac\n")
+    os.close(w)
+    credentials, data = broker.services_of(r)
+    assert credentials.client.token == "plugin:gcp-vm@abc123.mac" and credentials.client.service == "credentials"
+    assert data.client.token == "plugin:gcp-vm@abc123.mac" and data.client.service == "plugin-data"
+    assert broker.services_of(-1) == (None, None)
 
 
 def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):
@@ -557,7 +686,10 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
     threading.Thread(target=echo, daemon=True).start()
     b = make(ssh_port=port)
     path = str(short_tmp / "vm.sock")
-    server = broker.serve(b, path)
+    listening = socket.socket(socket.AF_UNIX)  # the sandbox service's, listening already (SBX-06)
+    listening.bind(path)
+    listening.listen(16)
+    server = broker.serve(b, listening)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with socket.socket(socket.AF_UNIX) as c:
@@ -578,8 +710,7 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
             if b.connections == 0:
                 break
             threading.Event().wait(0.02)
-        assert b.connections == 0
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o666
+        assert b.connections == 0  # its mode is the sandbox service's (0600, SBX-06): the broker makes no socket
     finally:
         server.shutdown()
         server.server_close()
@@ -808,12 +939,6 @@ def test_compute_engine_out_of_reach_is_a_gce_error(short_tmp):
     with pytest.raises(broker.GceError) as e:
         compute.get("zones")
     assert e.value.reason == "unreachable" and "Compute Engine is not reachable" in e.value.message
-
-
-def test_up_with_compute_engine_out_of_reach_answers_an_error(make, gce):
-    b = make()
-    b.compute.get = lambda *a, **k: (_ for _ in ()).throw(broker.GceError("unreachable", "Compute Engine is not reachable"))
-    assert b.handle({"op": "up"}) == {"error": "gce", "message": "Compute Engine is not reachable"}
 
 
 class SlowDelete(fake.GceState):

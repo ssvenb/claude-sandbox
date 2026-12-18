@@ -5,17 +5,23 @@ Runs on the HOST, one per run: its host stage (plugin.py) starts it, and it ends
 gcp-service-account authentication, which never enters the container, so the agent cannot make
 a second VM or get past the quota check.
 
-Usage: broker.py --state-dir DIR --run-id ID --project P --region R [options, see main()]
+Usage: broker.py --socket-fd N --token-fd N --run-id ID --project P --region R [options, see main()]
 
 `up` tries the region's zones that are UP, in name order, and creates the VM in the first with room
 for the machine type; it answers "capacity" only when none has. The VM's zone is in `status`.
 
-DIR holds the broker's pid, its log and two SSH keys: broker_ed25519, the broker's own (made on
-first start, kept for a resumed run), which the agent never sees, and agent_ed25519, the agent's,
-made anew for each VM it creates (VM-73); and known_hosts, the VM's SSH host keys, learnt from its guest
-attributes before any login to it, which the broker's logins and the agent's `ssh vm` take alone.
-DIR/sandbox/vm.sock, which the container gets at /run/gcp-vm, takes one JSON request per
-connection, {"op": ...}, and answers one JSON line:
+What it keeps is the run's entries in the plugin data service (DATA-10, SEC-73), put as the run's
+gcp-vm plugin (its token on --token-fd, SVC-32), which the plugin's exit hook removes: two SSH keys,
+broker_ed25519, the broker's own (made on first start, kept for a resumed run), which the agent never
+sees, and agent_ed25519, the agent's, made anew for each VM it creates (VM-73); known_hosts, the VM's
+SSH host keys, learnt from its guest attributes before any login to it, which the broker's logins and
+the agent's `ssh vm` take alone (ssh reads the keys and known_hosts at the files the service keeps them
+in, DATA-04); its log, broker.log (VM-106); and broker.json, its process (VM-72). It writes no file on
+the host itself.
+
+Its socket is the sandbox service's (SEC-82, SBX-06): the listening socket the plugin's host stage
+asked for (run.pass_socket), inherited on --socket-fd; the container gets it at /run/gcp-vm/vm.sock.
+It takes one JSON request per connection, {"op": ...}, and answers one JSON line:
 
   up      the run's VM, created if there is none, once its SSH answers: {"vm": {...}}; or
           {"error": "quota" | "capacity" | "gce", "message": ..., "blocking": [...]}
@@ -34,21 +40,23 @@ The VM is deleted
   - when the run ends (SIGTERM, or the run's process, --owner-pid, gone);
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
-  - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
+  - by a later broker on this host, which deletes this host's VMs whose run has no broker left
+    (none of its processes runs host/broker.py for that run).
 
-With --credentials-dir (the run's, mounted read-only at /run/credentials), the agent's key is there
-as gcp-vm-agent-key (0600) from the VM's creation until its deletion, and nowhere else in the
-sandbox (VM-73); `ssh vm` logs in with it.
+With --token-fd (the descriptor its run's plugin.py hands it the plugin's token on: SVC-32), the
+agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
+gcp-vm-agent-key from the VM's creation, and removed (CRED-03) at its deletion; nowhere else in the
+sandbox (VM-73). `ssh vm` logs in with it.
 
-With --items-file, the VM is also a chip on the run's session in the web UI while it exists (its source
-`vms` reads it every 2 s): the file holds every run's, rewritten under a lock (items-file.lock).
+With --token-fd too, the VM is a chip on the run's session in the web UI while it exists: the run's
+entry `items` in the plugin data service (DATA-09), put as the plugin of the run, which its source
+`vms` reads back every 2 s.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import datetime
-import fcntl
 import hashlib
 import hmac
 import http.client
@@ -77,6 +85,12 @@ READY_TIMEOUT = 300    # for a new VM's SSH to take the broker's key
 TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH in by
 RUN_LABEL, HOST_LABEL = "claude-sandbox-run", "claude-sandbox-host"
 AGENT_USER, BROKER_USER = "agent", "broker"
+ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
+# The run's entry naming the broker's process ({"pid", "start"}): its chip is shown only while that
+# process runs (VM-72), since one the run's process outlived (SIGKILL) cannot remove it any more.
+BROKER_ENTRY = "broker.json"
+LOG = "broker.log"  # the run's entry the broker logs to (VM-106)
+BROKER_KEY, AGENT_KEY, KNOWN_HOSTS = "broker_ed25519", "agent_ed25519", "known_hosts"  # the run's entries (SEC-73)
 CREDENTIAL = "gcp-vm-agent-key"  # the agent's key, as /run/credentials/<this> (VM-73)
 TIMEOUT = 60
 
@@ -94,8 +108,18 @@ CAPACITY_MESSAGE = re.compile(r"RESOURCE_POOL_EXHAUSTED|STOCKOUT|enough resource
                               r"not available in zone", re.IGNORECASE)
 
 
+_log_to = []  # the plugin data service as the run's gcp-vm plugin, once the broker has it: where it logs (VM-106)
+
+
 def log(msg: str) -> None:
-    print(f"{datetime.datetime.now().isoformat(timespec='seconds')} {msg}", file=sys.stderr, flush=True)
+    """A line of the broker's log: the run's entry broker.log (VM-106), and its standard error."""
+    line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {msg}"
+    print(line, file=sys.stderr, flush=True)
+    for data in _log_to:
+        try:
+            data.append("run", LOG, line)
+        except Exception:  # noqa: BLE001 - the service gone: said on stderr alone
+            pass
 
 
 class HostKeyError(Exception):
@@ -199,41 +223,52 @@ class Compute:
             raise err
 
 
-def ed25519_pair(path: str, comment: str) -> tuple[str, bool]:
-    """The OpenSSH public key of the key at path, made there (0600) if missing; and whether it was."""
+class Entries:
+    """What the broker keeps (its keys, known_hosts): the run's entries in the plugin data service,
+    `data` the service as the run's gcp-vm plugin (DATA-02, DATA-04). get(key) its text or None;
+    put(key, text); remove(key); path(key) the file the service keeps it in (0600, DATA-12), for ssh,
+    which only reads it, or None."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def get(self, key: str) -> str | None:
+        return self.data.get("run", key)
+
+    def put(self, key: str, text: str) -> None:
+        self.data.put("run", key, text)
+
+    def remove(self, key: str) -> None:
+        self.data.remove("run", key)
+
+    def path(self, key: str) -> str | None:
+        return self.data.path("run", key)
+
+
+def ed25519_pair(keep, key: str, comment: str) -> tuple[str, bool]:
+    """The OpenSSH public key of the key `key` that `keep` holds, made there if missing; and whether it was."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ed25519
     made = False
-    if not os.path.exists(path):
+    pem = keep.get(key)
+    if pem is None:
         pem = ed25519.Ed25519PrivateKey.generate().private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption())
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pem)
+            serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()).decode()
+        keep.put(key, pem)
         made = True
-    with open(path, "rb") as fh:
-        key = serialization.load_ssh_private_key(fh.read(), password=None)
-    public = key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+    private = serialization.load_ssh_private_key(pem.encode(), password=None)
+    public = private.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
     return f"{public.decode()} {comment}", made
 
 
-def publish(path: str, run_id: str, item: dict | None) -> None:
-    """The run's item in the web UI's live items file at path (plugin.py's source `vms` reads it), or none with None;
-    the other runs' left as they are."""
-    with open(path + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            with open(path) as fh:
-                items = json.load(fh)
-        except (OSError, ValueError):
-            items = []
-        items = [i for i in items if isinstance(i, dict) and i.get("run_id") != run_id] if isinstance(items, list) else []
-        if item:
-            items.append({**item, "run_id": run_id})
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w") as fh:
-            json.dump(items, fh)
-        os.replace(tmp, path)  # the web server reads it whole or not at all
+def publish(data, run_id: str, item: dict | None) -> None:
+    """The run's item for the web UI (plugin.py's source `vms` reads it), or none with None: the run's
+    entry `items` in the plugin data service (DATA-09), the list of the run's items as JSON, put whole;
+    `data` the service as the run's gcp-vm plugin."""
+    if item:
+        data.put("run", ITEMS, json.dumps([{**item, "run_id": run_id}]))
+    else:
+        data.remove("run", ITEMS)
 
 
 def host_id() -> str:
@@ -241,36 +276,51 @@ def host_id() -> str:
     return hashlib.sha256(f"{socket.gethostname()}:{os.getuid()}".encode()).hexdigest()[:12]
 
 
-def broker_alive(state_root: str, run_id: str) -> bool:
+def process_start(pid: int) -> str | None:
+    """When process `pid` started (its stat's starttime), None where it does not run: a pid taken
+    again by another process is not the broker's."""
     try:
-        with open(os.path.join(state_root, run_id, "broker.pid")) as fh:
-            os.kill(int(fh.read().strip()), 0)
-        return True
-    except (OSError, ValueError):
-        return False
+        fields = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return None if fields[0] in ("Z", "X") else fields[19]
+
+
+def broker_alive(run_id: str) -> bool:
+    """Whether a broker of the run runs on this host: a process of host/broker.py with `--run-id
+    run_id` (not this one)."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        if int(pid) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                args = fh.read().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith(b"broker.py") for a in args) and b"--run-id" in args \
+                and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] and process_start(int(pid)):
+            return True
+    return False
 
 
 class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
-                 disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
-                 vm_service_account: str = "", service_account: str = "", ssh_port: int = 22, items_file: str = "",
-                 credentials_dir: str = "", clock=time.monotonic):
+                 disk_gb: int, disk_type: str, network: str, subnetwork: str, keep,
+                 vm_service_account: str = "", service_account: str = "", ssh_port: int = 22,
+                 credentials=None, data=None, clock=time.monotonic):
         self.compute, self.run_id, self.region = compute, run_id, region
         self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
         self.network, self.subnetwork = network, subnetwork
         self.vm_service_account, self.service_account = vm_service_account, service_account
-        self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
-        self.items_file = items_file
-        self.credential = os.path.join(credentials_dir, CREDENTIAL) if credentials_dir else ""
+        self.keep, self.ssh_port, self.clock = keep, ssh_port, clock  # keep: its keys and known_hosts (Entries)
+        self.credentials = credentials  # the credentials service, as the run's gcp-vm plugin: put, remove
+        self.data = data  # the plugin data service, as the run's gcp-vm plugin: the run's entry items
         self.name = f"sandbox-vm-{run_id}"
         self.host = host_id()
-        self.broker_key = os.path.join(state_dir, "broker_ed25519")
-        self.agent_key = os.path.join(state_dir, "agent_ed25519")
-        self.broker_pub, made_broker = ed25519_pair(self.broker_key, BROKER_USER)
-        self.agent_pub, made_agent = ed25519_pair(self.agent_key, AGENT_USER)
+        self.broker_pub, made_broker = ed25519_pair(keep, BROKER_KEY, BROKER_USER)
+        self.agent_pub, made_agent = ed25519_pair(keep, AGENT_KEY, AGENT_USER)
         self.fresh_keys = made_broker or made_agent
-        self.known_hosts = os.path.join(state_dir, "known_hosts")
         self.hostkeys: list[str] = []    # the VM's, "type base64", learnt from its guest attributes
         self._vm: dict | None = None     # {name, ip, machineType, zone, deletedBy}
         self.busy = threading.Lock()     # one up or down at a time
@@ -284,6 +334,21 @@ class Broker:
     def vm(self) -> dict | None:
         return self._vm
 
+    @property
+    def broker_key(self) -> str:
+        """The file the broker's own key is kept in, for ssh."""
+        return self.keep.path(BROKER_KEY) or "/dev/null"
+
+    @property
+    def known_hosts(self) -> str:
+        """The file the VM's host keys are kept in, for ssh: none known, an empty one (never /dev/null,
+        which ssh would take as no file of the broker's at all)."""
+        path = self.keep.path(KNOWN_HOSTS)
+        if path is None:
+            self.keep.put(KNOWN_HOSTS, "")
+            path = self.keep.path(KNOWN_HOSTS)
+        return path
+
     @vm.setter
     def vm(self, vm: dict | None) -> None:
         """The VM, shown on the run's session in the web UI while there is one; its host keys forgotten with it."""
@@ -291,39 +356,43 @@ class Broker:
         if not vm:
             self._forget_hostkeys()
         self._hand_over_key(bool(vm))
-        if self.items_file:
+        if self.data is not None:
             try:
-                publish(self.items_file, self.run_id, self.item())
-            except OSError as e:
-                log(f"publishing the VM to the web UI failed: {e}")
+                publish(self.data, self.run_id, self.item())
+            except Exception as e:  # noqa: BLE001 - the service's error or its socket's: said, the VM kept
+                log(f"publishing the VM to the web UI failed: {getattr(e, 'message', None) or e}")
+
+    def announce(self) -> None:
+        """The broker's process as the run's entry broker.json, before it shows any VM: the source
+        shows the run's chip only while this process runs (VM-72). A run whose process is gone (a
+        SIGKILL) is closed on the plugin data service before the broker sees it (SVC-34, VM-81), so
+        the broker's removal of the chip is refused then; its exit ends the chip all the same."""
+        if self.data is None:
+            return
+        try:
+            self.data.put("run", BROKER_ENTRY, json.dumps({"pid": os.getpid(), "start": process_start(os.getpid())}))
+        except Exception as e:  # noqa: BLE001 - said; the chip then shows while the entry items says so
+            log(f"announcing the broker to the web UI failed: {getattr(e, 'message', None) or e}")
 
     def _hand_over_key(self, present: bool) -> None:
-        """The agent's key in the run's credentials while there is a VM, gone with it (VM-73)."""
-        if not self.credential:
+        """The agent's key in the run's credentials while there is a VM, gone with it (VM-73): put with
+        the credentials service, and removed."""
+        if self.credentials is None:
             return
         try:
             if not present:
-                os.unlink(self.credential)
+                self.credentials.remove(CREDENTIAL)
                 return
-            tmp = self.credential + ".tmp"
-            with open(self.agent_key, "rb") as src:
-                key = src.read()
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(key)
-            os.replace(tmp, self.credential)
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            log(f"handing over the agent's key failed: {e}")
+            key = self.keep.get(AGENT_KEY)
+            if key is not None:
+                self.credentials.put(CREDENTIAL, key)
+        except Exception as e:  # noqa: BLE001 - the service's refusal, or its being out of reach: said
+            log(f"handing over the agent's key failed: {getattr(e, 'message', None) or e}")
 
     def _new_agent_key(self) -> None:
         """A new key for the agent, for the VM about to be created (VM-73)."""
-        try:
-            os.unlink(self.agent_key)
-        except FileNotFoundError:
-            pass
-        self.agent_pub, _ = ed25519_pair(self.agent_key, AGENT_USER)
+        self.keep.remove(AGENT_KEY)
+        self.agent_pub, _ = ed25519_pair(self.keep, AGENT_KEY, AGENT_USER)
 
     def item(self) -> dict | None:
         """The VM as the web UI draws it (models.Item): a chip opening it in the Cloud console."""
@@ -354,8 +423,7 @@ class Broker:
             if op == "key":
                 if not self.vm:
                     return {"error": "request", "message": "there is no VM: run `vm up` first"}
-                with open(self.agent_key) as fh:
-                    return {"key": fh.read()}
+                return {"key": self.keep.get(AGENT_KEY) or ""}
         except GceError as e:
             return {"error": e.kind, "message": e.message}
         return {"error": "request", "message": f"unknown op {op!r}"}
@@ -583,7 +651,7 @@ class Broker:
 
     def _learn_hostkeys(self, ip: str) -> None:
         """The VM's SSH host keys, from the guest attributes its guest agent publishes (hostkeys/),
-        kept in DIR/known_hosts for the broker's logins to ip (SEC-70)."""
+        kept as the run's entry known_hosts for the broker's logins to ip (SEC-70, SEC-73)."""
         deadline = self.clock() + READY_TIMEOUT
         while not (keys := self._published_hostkeys()):
             if self.clock() > deadline:
@@ -614,17 +682,14 @@ class Broker:
         salt = os.urandom(20)
         digest = hmac.new(salt, host.encode(), hashlib.sha1).digest()
         name = f"|1|{base64.b64encode(salt).decode()}|{base64.b64encode(digest).decode()}"
-        tmp = f"{self.known_hosts}.tmp"
-        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-            fh.write("".join(f"{name} {k}\n" for k in self.hostkeys))
-        os.replace(tmp, self.known_hosts)
+        self.keep.put(KNOWN_HOSTS, "".join(f"{name} {k}\n" for k in self.hostkeys))
 
     def _forget_hostkeys(self) -> None:
         self.hostkeys = []
         try:
-            os.unlink(self.known_hosts)
-        except FileNotFoundError:
-            pass
+            self.keep.remove(KNOWN_HOSTS)
+        except Exception as e:  # noqa: BLE001 - the service gone: said; the VM goes all the same
+            log(f"forgetting the host keys failed: {getattr(e, 'message', None) or e}")
 
     def _wait_ready(self, ip: str) -> None:
         """Until the broker's own key logs in: the startup script has put both keys in place. A host
@@ -691,11 +756,8 @@ class Broker:
         if not inst:
             return
         self.zone = inst.get("zone", "").rsplit("/", 1)[-1]
-        try:
-            with open(self.known_hosts) as fh:
-                self.hostkeys = [" ".join(line.split()[1:3]) for line in fh if len(line.split()) >= 3]
-        except OSError:
-            self.hostkeys = []
+        known = self.keep.get(KNOWN_HOSTS) or ""
+        self.hostkeys = [" ".join(line.split()[1:3]) for line in known.splitlines() if len(line.split()) >= 3]
         ip = next((a.get("natIP") for n in inst.get("networkInterfaces", [])
                    for a in n.get("accessConfigs", []) if a.get("natIP")), None)
         if self.fresh_keys or not self.hostkeys or inst.get("status") != "RUNNING":
@@ -708,13 +770,13 @@ class Broker:
             self._adopt(ip, datetime.datetime.fromisoformat(created).isoformat(timespec="seconds") if created else None)
             log(f"{self.name} kept from before")
 
-    def sweep(self, state_root: str) -> None:
+    def sweep(self) -> None:
         """Delete this host's VMs whose run has no broker left (a host restart, a killed broker)."""
         listing = self.compute.get("aggregated/instances", filter=f"labels.{HOST_LABEL}={self.host}")
         for scope in (listing.get("items") or {}).values():
             for inst in scope.get("instances", []):
                 run = inst.get("labels", {}).get(RUN_LABEL, "")
-                if not run or run == self.run_id or broker_alive(state_root, run):
+                if not run or run == self.run_id or broker_alive(run):
                     continue
                 zone = inst.get("zone", "").rsplit("/", 1)[-1]
                 log(f"sweeping {inst['name']} in {zone}: its run {run} has no broker")
@@ -795,7 +857,9 @@ def relay(a: socket.socket, b: socket.socket) -> None:
     t.join()
 
 
-def serve(broker: Broker, path: str) -> socketserver.ThreadingUnixStreamServer:
+def serve(broker: Broker, listening: socket.socket) -> socketserver.ThreadingUnixStreamServer:
+    """The broker's server on `listening`, a socket listening already (the sandbox service's, SEC-82):
+    it binds none itself."""
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
             line = self.rfile.readline(65536)
@@ -830,17 +894,31 @@ def serve(broker: Broker, path: str) -> socketserver.ThreadingUnixStreamServer:
                 upstream.close()
                 broker.closed()
 
-    if os.path.exists(path):
-        os.unlink(path)
-    server = socketserver.ThreadingUnixStreamServer(path, Handler)
+    server = socketserver.ThreadingUnixStreamServer(None, Handler, bind_and_activate=False)
+    server.socket.close()
+    server.socket = listening
+    server.server_address = listening.getsockname()
     server.daemon_threads = True
-    os.chmod(path, 0o666)  # the agent's uid need not be yours
     return server
+
+
+def services_of(fd: int):
+    """The credentials service and the plugin data service as the plugin of the run, its token read
+    from descriptor `fd` (SVC-32), through the service interface's client half (this checkout's):
+    (credentials, data), (None, None) without one."""
+    if fd < 0:
+        return None, None
+    with os.fdopen(fd, "rb") as f:
+        token = f.read().decode().strip()
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
+    from services.credentials.host.client import Credentials
+    from services.plugin_data.host.client import PluginData
+    return Credentials(token), PluginData(token)
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--state-dir", required=True)
+    p.add_argument("--socket-fd", type=int, required=True, help="the listening socket the sandbox service made (SBX-06)")
     p.add_argument("--run-id", required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--region", required=True, help="the VM goes in the first of its zones with room")
@@ -854,36 +932,41 @@ def main(argv=None) -> int:
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's process (its host stage's): the run ends with it")
-    p.add_argument("--credentials-dir", default="", help="the run's credentials (/run/credentials): the agent's key goes there")
-    p.add_argument("--items-file", default="", help="the web UI's live items file (plugin.py's source reads it) the VM is shown in")
+    p.add_argument("--token-fd", type=int, required=True, help="a descriptor the plugin's token is on: the agent's key goes to "
+                                                               "the credentials service with it (/run/credentials); its keys, "
+                                                               "known_hosts, log and chip to the plugin data service (the run's entries)")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
 
+    listening = socket.socket(fileno=args.socket_fd)
+    credentials, data = services_of(args.token_fd)
+    _log_to.append(data)
     try:
         token = google_token(args.service_account, args.credential_file)
         token()
     except Exception as e:  # noqa: BLE001 - google-auth's errors are many; each ends the start the same way
-        print(f"gcp-vm: no Google token{' for ' + args.service_account if args.service_account else ''} "
-              f"(gcloud auth application-default login? roles/iam.serviceAccountTokenCreator?): {e}", file=sys.stderr)
+        log(f"gcp-vm: no Google token{' for ' + args.service_account if args.service_account else ''} "
+            f"(gcloud auth application-default login? roles/iam.serviceAccountTokenCreator?): {e}")
         return 2
-    broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,
-                    machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
-                    disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
-                    state_dir=args.state_dir, vm_service_account=args.vm_service_account,
-                    service_account=args.service_account, ssh_port=args.ssh_port,
-                    items_file=args.items_file, credentials_dir=args.credentials_dir)
+    try:
+        broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,
+                        machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
+                        disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
+                        keep=Entries(data), vm_service_account=args.vm_service_account,
+                        service_account=args.service_account, ssh_port=args.ssh_port,
+                        credentials=credentials, data=data)
+    except Exception as e:  # noqa: BLE001 - the plugin data service's refusal, or its being out of reach
+        log(f"gcp-vm: the run's keys cannot be kept in the plugin data service: {getattr(e, 'message', None) or e}")
+        return 2
+    broker.announce()
     try:
         broker.resume()
     except GceError as e:
-        print(f"gcp-vm: {e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}",
-              file=sys.stderr)
+        log(f"gcp-vm: {e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}")
         return 2
 
-    sandbox = os.path.join(args.state_dir, "sandbox")
-    os.makedirs(sandbox, exist_ok=True)
-    os.chmod(sandbox, 0o755)
-    server = serve(broker, os.path.join(sandbox, "vm.sock"))
+    server = serve(broker, listening)
     stop = threading.Event()
 
     def end(why: str):
@@ -895,8 +978,7 @@ def main(argv=None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=end, args=("the run ended",)).start())
 
     def watch():
-        threading.Thread(target=lambda: _quietly(broker.sweep, os.path.dirname(args.state_dir.rstrip("/"))),
-                         daemon=True).start()
+        threading.Thread(target=lambda: _quietly(broker.sweep), daemon=True).start()
         while not stop.wait(TICK):
             if args.owner_pid and not _alive(args.owner_pid):
                 end("the run's process is gone")

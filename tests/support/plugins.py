@@ -2,10 +2,14 @@
 plugins, and the project's view (the polling service's jobs, composed as it composes them)."""
 import http.server
 import json
+import os
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -19,10 +23,11 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages as driver_stages, views
 from interfaces.plugin.host import api, plugins as plugin_interface
 from services.poll.host import daemon
+from support import stages as support_stages
 
 
 @pytest.fixture
-def github(sb):
+def github(sb, request):
     """A fake GitHub API for the github plugin's github.py (GITHUB_API_URL), and a GitHub App whose minter
     (.mint, token-auth's github-app/mint.py in a copy of the plugins, sb.tmp/plugins, the test's
     checkout's: Sandbox.own_checkout) says token "tok":
@@ -86,17 +91,69 @@ def github(sb):
     api.key = key
     sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     api.checkout = sb.own_checkout(plugins_dir=plugins)
+    # HOME's services (the polling service's jobs among them) run from the test's checkout, whose
+    # token-auth mints the stand-in's token (SEC-28: a job runs plugin code from its daemon's checkout).
+    pending = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
+    if pending is not None:
+        pending.root = api.checkout.root
     yield api
     server.shutdown()
 
 
 def job(env: dict, *argv: str) -> dict:
     """A job of the driver interface's, as the polling service runs it: a process of its own, with
-    `env`; its one line, {"ok": …} or {"error": why}."""
+    `env`; its one line, {"ok": …} or {"error": why}. `source P PLUGIN NAME SECONDS` is one call of
+    that source's job worker (POLL-10: worker_call)."""
+    if argv[:1] == ("source",) and len(argv) == 5:
+        return worker_call(env, *argv[1:4], float(argv[4]))
     done = subprocess.run([*views.JOB, *argv], env=env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
+
+
+def worker_call(env: dict, project: str, plugin: str, source: str, timeout: float = 30) -> dict:
+    """One call of the source's job worker (`views.py job worker P PLUGIN NAME`), as the polling
+    service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
+    error where it could not load the plugin or its source; {"error": "timed out after N s"} where
+    the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=env, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    lines = selectors.DefaultSelector()
+    lines.register(proc.stdout, selectors.EVENT_READ)
+    buffer = bytearray()
+
+    def said(within):
+        """Its next line, or None once `within` seconds passed without one."""
+        end = time.monotonic() + within
+        while b"\n" not in buffer:
+            if time.monotonic() >= end or not lines.select(end - time.monotonic()):
+                return None
+            chunk = os.read(proc.stdout.fileno(), 1 << 16)
+            if not chunk:
+                return {"error": "the worker ended without an answer"}
+            buffer.extend(chunk)
+        line, _, rest = bytes(buffer).partition(b"\n")
+        buffer[:] = rest
+        return json.loads(line)
+
+    try:
+        ready = said(180)
+        if ready is None or "ready" not in ready:
+            return ready or {"error": "the worker did not get ready"}
+        proc.stdin.write(b"{}\n")
+        proc.stdin.flush()
+        answer = said(timeout)
+        return answer if answer is not None else {"error": f"timed out after {timeout:g} s"}
+    finally:
+        lines.close()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait(30)
+        proc.stdin.close()
+        proc.stdout.close()
 
 
 def view_of(env: dict, project: str = "project") -> dict:
@@ -115,7 +172,7 @@ def view_of(env: dict, project: str = "project") -> dict:
         except ValueError as e:
             part, note = None, str(e)
         sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}"))
-    return {**daemon.Daemon.compose_from(catalog, sources, None), "catalog": catalog}
+    return {**daemon.Poll.compose_from(catalog, sources, None), "catalog": catalog}
 
 
 def view_env(sb, env: dict) -> dict:
@@ -142,6 +199,18 @@ def viewed(sb):
     return view
 
 
+class Hosted(Stage):
+    """A run's stage as `hosted` runs it: its finish() runs its exit hooks, then closes the run on the
+    services, as runs.py closes it once its job's exit hooks ran (SBX-04: its sockets go)."""
+    credentials = None
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            support_stages.closed(self.credentials)
+
+
 @pytest.fixture
 def hosted(sb):
     """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from the
@@ -162,24 +231,29 @@ def hosted(sb):
         stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-        s = Stage(stage_env)
-        stages.append(s)
-        tokens = api.tokens_of(loaded, root, s.env, without_role=False)
+        s = Hosted(stage_env)
+        real = agents.resolve_agent(env) if agent_home else None
+        agent_api = agents.load(real) if agent_home else None
+        credentials = s.credentials = support_stages.on_the_service(s, agent_api, loaded)
+        stages.append((s, credentials))
         try:
             if agent_home:
-                real = agents.resolve_agent(env)
-                agents.home_stage(agents.load(real), s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), tokens, enabled))
-            api.plugins_host_stage(s.spec, enabled, loaded, root, s.env, tokens)
+                agents.home_stage(agent_api, s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), enabled))
+            api.plugins_host_stage(s.spec, enabled, loaded, root, s.env)
             s.after_host_stages()
+            if credentials.opened is not None:  # the first mints, as runs.py has them (TOK-09)
+                credentials.mint()
+            support_stages.minted(s, credentials)
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)
-            s.finish()
+            support_stages.finished(s, credentials)
             raise
+        s.credentials = credentials
         return s
     yield run
-    for s in stages:
+    for s, credentials in stages:
         try:
-            s.finish()
+            support_stages.finished(s, credentials)
         except Exception:  # noqa: BLE001 - finished by the test already
             pass
 
@@ -236,7 +310,7 @@ def register(api):
 
 
 @pytest.fixture
-def polled(sb):
+def polled(sb, request):
     """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
     (a source "pulls", an action "close", a command), tier (ties by branch, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
@@ -253,7 +327,11 @@ def polled(sb):
     (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
-    sb.own_checkout(plugins_dir=root)
+    made = sb.own_checkout(plugins_dir=root)
+    # HOME's services (the polling service's jobs among them) run from the test's checkout (SEC-28).
+    pending = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
+    if pending is not None:
+        pending.root = made.root
 
     def write(name, file, text):
         (root / name / file).write_text(text)

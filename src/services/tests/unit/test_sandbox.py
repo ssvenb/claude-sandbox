@@ -89,7 +89,7 @@ def test_a_run_builds_the_sessions_image_and_starts_its_container_attached(host)
                      "build_args": {"AGENT": "claude", "ENABLED_PLUGINS": "demo"}}
     assert create == {"name": "sandbox-0a1b2c", "image": image, "env": {"RUN_ID": "0a1b2c", "FROM_STAGE": "1"},
                       "mounts": [], "features": ["tun"], "ports": [], "interactive": True, "tty": True,
-                      "remove": True, "host_gateway": True}
+                      "remove": True, "host_gateway": True, "init": True}  # AGT-89: an init process as PID 1
     assert (cid, start) == ("c" * 64, {"attach": True, "interactive": True})
 
 

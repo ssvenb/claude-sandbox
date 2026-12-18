@@ -1,0 +1,322 @@
+"""The services' systemd user units and the service key, as install.sh installs them (REQUIREMENTS.md ›
+Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07, the polling service's POLL-01,
+the credential proxy's CPX-01 and the delegation service's ORC-58, ORC-76; SECURITY.md: SVC-29), over a host of stand-ins
+(installers.py): the unit files install.sh writes and the systemctl and loginctl calls it makes."""
+import os
+import shutil
+import stat
+import time
+
+import pytest
+from support.harness import REPO
+
+from acceptance.installers import ME, calls, drivers, systemd_value
+from acceptance.services import AGENT, CREDPROXY, POLL, SANDBOX, data_folder, manifest, manifest_file
+
+pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
+
+UNIT = (manifest() or {}).get("name", "claude-sandbox-credentials.service")
+DATA_UNIT = (manifest(data_folder()) or {}).get("name", "claude-sandbox-plugin-data.service")
+
+
+def no_systemd(host):
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
+    host.systemd.rmdir()
+
+
+# --- SVC-03 ----------------------------------------------------------------------------------------
+
+def test_SVC_03_install_sh_registers_the_credentials_services_user_unit_enabled_and_started(host):
+    """SVC-03, SVC-02: the unit service.json names, running its command in this checkout with
+    install.sh's PATH (as INST-69), enabled and started after the drivers' units."""
+    assert manifest() is not None, "SVC-02: src/services/credentials/service.json is missing"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / UNIT
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/credentials/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {UNIT}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {UNIT}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+def test_SVC_03_install_sh_registers_the_plugin_data_services_user_unit_enabled_and_started(host):
+    """SVC-03, SVC-02 (part 2): the plugin data service's unit, as its service.json names it, running its
+    command in this checkout with install.sh's PATH, enabled and started after the drivers' units."""
+    assert manifest(data_folder()) is not None, f"SVC-02: src/services/{data_folder()}/service.json is missing"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / DATA_UNIT
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{data_folder()}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {DATA_UNIT}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {DATA_UNIT}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+@pytest.mark.parametrize("folder", [SANDBOX[0], AGENT[0]], ids=["sandbox", "agent"])
+def test_SVC_03_SBX_07_install_sh_registers_the_sandbox_and_agent_services_user_units_enabled_and_started(host, folder):
+    """SVC-03, SVC-02 (part 3), SBX-07: the sandbox service's unit (the session daemon's) and the agent
+    service's, as their service.json names them, each running its command in this checkout with
+    install.sh's PATH, enabled and started after the drivers' units."""
+    found = manifest(folder)
+    assert found is not None, f"SVC-02: {manifest_file(folder)} is missing"
+    name = found["name"]
+    others = {(manifest(f) or {}).get("name") for f in ("credentials", data_folder(), SANDBOX[0], AGENT[0]) if f != folder}
+    assert name not in others, f"SVC-02: {name} is another service's unit too"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / name
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{folder}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {name}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {name}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+@pytest.mark.parametrize("folder", [POLL[0], CREDPROXY[0]], ids=["poll", "credproxy"])
+def test_SVC_03_POLL_01_CPX_01_install_sh_registers_the_polling_service_and_credential_proxy_user_units(host, folder):
+    """SVC-03, SVC-02 (part 4), POLL-01, CPX-01: the polling service's unit and the credential proxy's,
+    as their service.json names them, each running its command in this checkout with install.sh's
+    PATH, enabled and started after the drivers' units."""
+    found = manifest(folder)
+    assert found is not None, f"SVC-02: {manifest_file(folder)} is missing"
+    name = found["name"]
+    others = {(manifest(f) or {}).get("name") for f in ("credentials", data_folder(), SANDBOX[0], AGENT[0], POLL[0],
+                                                         CREDPROXY[0]) if f != folder}
+    assert name not in others, f"SVC-02: {name} is another service's unit too"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / name
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{folder}/" in start, start
+    # POLL-31, SVC-41, CPX-05: its jobs run the command the driver interface names, which the installer
+    # (layer 5) adds to the unit's command; service.json says only that it runs jobs, naming no path of
+    # the driver interface's (ARCHITECTURE rule 7).
+    assert found.get("jobs") is True and "src/interfaces" not in manifest_file(folder).read_text(), \
+        f"the service's jobs: service.json declares \"jobs\": true and names no path of the driver interface: {found}"
+    assert f"{root}/src/interfaces/driver/host/views.py job" in start.replace('"', ""), \
+        f"POLL-31, SVC-41: the unit's command is not followed by the driver interface's job command: {start}"
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {name}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {name}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+ORC = "claude-sandbox-orchestrator.service"
+
+
+def with_the_orchestrator_driver(host):
+    """A checkout whose one driver is the repository's orchestrator driver: its driver.json as it is,
+    a serve.sh."""
+    return host.checkout(orchestrator=((REPO / "drivers/orchestrator/driver.json").read_text(), {"serve.sh": ""}))
+
+
+def test_ORC_58_SVC_03_install_sh_registers_the_delegation_service_as_a_user_unit_enabled_and_started(host):
+    """ORC-58, SVC-03, ORC-76: the delegation service is the user unit claude-sandbox-orchestrator.service,
+    running the orchestrator driver's serve.sh in this checkout, enabled and started."""
+    host.session()
+    root = with_the_orchestrator_driver(host)
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / ORC
+    assert unit.is_file(), f"ORC-58: no {unit}"
+    [start] = [it for it in unit.read_text().splitlines() if it.startswith("ExecStart=")]
+    assert f"{root}/drivers/orchestrator/serve.sh" in start, start
+    assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
+
+
+def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
+    """ORC-76, INST-74: where install.sh cannot register the delegation service's user unit, it says
+    so and goes on (exit 0), naming no `sudo ./install-host.sh`."""
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # no user session
+    root = with_the_orchestrator_driver(host)
+    done = host.install(root=root)
+    said = done.stdout + done.stderr
+    assert "install-host.sh" not in said, f"ORC-76: the delegation service's unit is offered as a system unit:\n{said}"
+    assert done.returncode == 0, f"ORC-76: install.sh stopped over the delegation service's unit:\n{said}"
+    assert ORC in said and "not registered" in said, said
+
+
+# --- SVC-04 ----------------------------------------------------------------------------------------
+
+def test_SVC_04_without_lingering_install_sh_stops_naming_enable_linger_before_any_service_unit(host):
+    """SVC-04."""
+    host.session()
+    host.linger("no")
+    done = host.install(root=drivers(host))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"sudo loginctl enable-linger {ME}" in done.stdout + done.stderr
+    assert not (host.user_units() / UNIT).exists()
+    assert not [c for c in done.log if UNIT in c], done.log
+
+
+# --- SVC-05 ----------------------------------------------------------------------------------------
+
+def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_and_goes_on(host):
+    """SVC-05: no unit; said that the services need systemd and no run starts without them; exit 0."""
+    no_systemd(host)
+    done = host.install(root=drivers(host))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.user_units() / UNIT).exists()
+    assert not [c for c in done.log if UNIT in c], done.log
+    said = (done.stdout + done.stderr).lower()
+    assert "no run" in said and [line for line in said.splitlines() if "systemd" in line and "services" in line], \
+        f"SVC-05: not said that the services need systemd and no run starts without them:\n{done.stdout}{done.stderr}"
+
+
+# --- SVC-06 ----------------------------------------------------------------------------------------
+
+def own_src(root):
+    """The checkout's src/ a copy of its own (not a link to this one's), to change a service's file in."""
+    (root / "src").unlink()
+    shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+
+
+def running_since(host, started: float):
+    """systemctl --user: the units install.sh registered there, each active, started at `started`
+    (as `show` says it, every way it may be asked)."""
+    stamp = time.strftime("%a %Y-%m-%d %H:%M:%S UTC", time.gmtime(started))
+    usec = int(started * 1_000_000)
+    host.stub("systemctl", 'case "$1 $2" in\n'
+                           '  "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;;\n'
+                           '  "--user is-active") echo active ;;\n'
+                           '  "--user show") for p in ActiveEnterTimestamp ExecMainStartTimestamp StateChangeTimestamp '
+                           f'InactiveExitTimestamp; do echo "$p={stamp}"; echo "${{p}}Realtime={usec}"; done; '
+                           'echo ActiveState=active; echo SubState=running ;;\n'
+                           '  cat*) exit 1 ;;\n'
+                           'esac\n')
+
+
+def test_SVC_06_a_running_daemon_whose_files_changed_since_it_started_is_restarted(host):
+    """SVC-06: an update changes the service's files after its daemon started: restarted."""
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    for f in (root / "src/services/credentials").rglob("*.py"):
+        f.write_text(f.read_text() + "\n# changed\n")
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"systemctl --user restart {UNIT}" in done.log, done.log
+
+
+def test_SVC_06_the_plugin_data_daemon_whose_files_changed_is_restarted_and_the_credentials_one_not(host):
+    """SVC-06 (part 2): an update changes the plugin data service's files alone: its unit restarted,
+    the credentials service's left running."""
+    assert manifest(data_folder()) is not None, f"SVC-02: src/services/{data_folder()}/service.json is missing"
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    changed = list((root / "src/services" / data_folder()).rglob("*.py"))
+    assert changed, f"no code in src/services/{data_folder()}"
+    for f in changed:
+        f.write_text(f.read_text() + "\n# changed\n")
+    data_dir = root / "src/services" / data_folder()
+    for f in (root / "src/services").rglob("*"):  # the other services' and the interface's: from before it started
+        if f.is_file() and data_dir not in f.parents:
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"systemctl --user restart {DATA_UNIT}" in done.log, done.log
+    assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
+
+
+def test_SVC_06_the_sandbox_daemon_whose_files_changed_is_restarted_and_the_others_not(host):
+    """SVC-06 (part 3): an update changes the sandbox service's files alone: its unit (the session
+    daemon's) restarted, the credentials service's left running."""
+    found = manifest(SANDBOX[0])
+    assert found is not None, f"SVC-02: {manifest_file(SANDBOX[0])} is missing"
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    folder = root / "src/services" / SANDBOX[0]
+    changed = list(folder.rglob("*.py"))
+    for f in changed:
+        f.write_text(f.read_text() + "\n# changed\n")
+    for f in (root / "src/services").rglob("*"):
+        if f.is_file() and folder not in f.parents:
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"systemctl --user restart {found['name']}" in done.log, done.log
+    assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
+
+
+def test_SVC_06_a_running_daemon_whose_files_are_unchanged_is_not_restarted(host):
+    """SVC-06: nothing changed since it started: left running."""
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    time.sleep(1.1)
+    running_since(host, time.time())
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.user_units() / UNIT).exists()
+    assert calls(done, f"systemctl --user restart {UNIT}") == []
+
+
+# --- SVC-29 ----------------------------------------------------------------------------------------
+
+def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_alone_and_keeps_it(host):
+    """SVC-29 (SECURITY.md): $HOME/.local/state/claude-sandbox/service.key, 32 bytes, 0600, where it is
+    missing; kept as it is by the next run."""
+    host.session()
+    root = drivers(host)
+    assert host.install(root=root).returncode == 0
+    key = host.home / ".local/state/claude-sandbox/service.key"
+    assert key.is_file() and not key.is_symlink(), f"SVC-29: no {key}"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600 and key.stat().st_uid == os.getuid()
+    first = key.read_bytes()
+    assert len(first) == 32 and first != bytes(32)
+    assert host.install(root=root).returncode == 0
+    assert key.read_bytes() == first, "SVC-29: a second run replaced the key"
+    other = host.tmp / "home2"  # another user's HOME (Host.env's HOME is host.home): a key of its own
+    other.mkdir()
+    first_home, host.home = host.home, other
+    try:
+        done = host.install(root=root)
+    finally:
+        host.home = first_home
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (other / ".local/state/claude-sandbox/service.key").read_bytes() != first, "the key is not random"

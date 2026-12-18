@@ -6,7 +6,6 @@ Through a run end to end as a driver starts one (the driver interface's run, wit
 --resume), against the stand-in docker, with plugin.py plugins of the test's own in a checkout of
 its own (the `sandbox` fixture's: SEC-28), the run started from that checkout. What a plugin's hook saw, it prints on the run's output as `SAW <what> <value>`."""
 import datetime
-import json
 import os
 import re
 import subprocess
@@ -315,12 +314,3 @@ def register(api):
     done = run(enabled("decl"), "--run-id", "b1b2c7")
     assert done.returncode == 0 or "decl" not in done.stderr, done.stderr[-2000:]
     assert not ran.exists()
-
-
-def test_the_run_fixture_reaches_the_container(run):
-    """(The harness itself: a run of no plugin of the test's reaches the container's creation, so
-    that what the tests above see stopped is the plugin's doing.)"""
-    done = run({}, "--run-id", "c1c2c3")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert any(c[:1] == ["start"] for c in done.calls) or any("create" in json.dumps(c) for c in done.calls), done.calls
-

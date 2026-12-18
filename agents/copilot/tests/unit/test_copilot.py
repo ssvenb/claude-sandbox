@@ -9,6 +9,9 @@ import pytest
 from support.harness import stub_agent
 
 
+
+COPY = ".local/state/claude-sandbox/agent/homes/copilot/abc123"  # the run's home copy, the agent service's (AGS-02)
+
 def test_copilot_is_prepared_for_an_unattended_boot(sb):
     run = sb.sh('agent_run_stage agent-init\necho "$COPILOT_AUTO_UPDATE $COPILOT_HOME $COPILOT_ALLOW_ALL"',
                 AGENT="copilot").ok()
@@ -87,7 +90,7 @@ def copilot(sb, during=None, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
             seen.append(json.loads(open(found).read()))
         if during is not None:
             during(stage)
@@ -160,7 +163,7 @@ def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
     (home / "session-state").mkdir(parents=True)
     (home / "session-state/other.json").write_text("a session of yours")
     (home / "config.json").write_text(json.dumps(LOGIN))
-    copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
+    copy = sb.home / COPY
 
     def agent(stage):  # what the container finds in its copy, and writes into it
         (sb.tmp / "seen").write_text((copy / "config.json").read_text())
@@ -193,7 +196,7 @@ def test_copilot_home_is_copied_from_the_directory_named(proxied):
     custom = sb.tmp / "elsewhere"
     custom.mkdir()
     (custom / "config.json").write_text(json.dumps(LOGIN))
-    copy = sb.tmp / "state/claude-sandbox/copilot-home/abc123"
+    copy = sb.home / COPY  # the agent service's, under HOME whatever XDG_STATE_HOME says
     run = copilot(sb, lambda stage: (sb.tmp / "seen").write_text((copy / "config.json").read_text()), routes=True,
                   COPILOT_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.mounts[0] == f"{copy}:/home/node/.copilot" and "gho_secret" not in (sb.tmp / "seen").read_text()
@@ -205,7 +208,7 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
     (sb.home / ".copilot").mkdir()
     (sb.home / ".copilot/config.json").write_text("{not json")
-    copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
+    copy = sb.home / COPY
     seen = []
     run = copilot(sb, lambda stage: seen.extend(p.name for p in copy.iterdir()), COPILOT_AUTH="pat",
                   SANDBOX_SETTINGS_DIR=file.parent).ok()
@@ -213,12 +216,13 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
 
 
-def test_copilot_registers_its_home_its_host_stage_and_its_forget_run_hook():
-    """AGT-74: what register(api) registered is all the sandbox takes of the agent."""
+def test_copilot_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent. SVC-50: no
+    forget_run hook: the agent service drops the run's copies, the one kept before it too (AGS-05)."""
     from interfaces.agent.host import agents
     from support.harness import REPO
     api = agents.load(agents.Agent("copilot", REPO / "agents/copilot", {}))
-    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 1]
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 0]
     assert api.afters == api.exits == api.sign_ins == []
 
 
@@ -229,21 +233,6 @@ def test_copilot_refusing_names_the_agent(proxied):
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
     died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("❌ Agent 'copilot': ")
     assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
-
-
-def test_copilot_forget_run_deletes_the_runs_home_copy_alone(proxied):
-    """#86, AGT-79: once the run is gone for good (agent.py's forget_run, run by a driver), so is its copy."""
-    import subprocess
-    import sys
-    from support.harness import REPO
-    sb = proxied
-    state = sb.tmp / "state"
-    homes = state / "claude-sandbox/copilot-home"
-    (homes / "abc123/session-state").mkdir(parents=True)
-    (homes / "def456").mkdir()  # another run's
-    done = subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/copilot"),
-                           "forget_run", "abc123"], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state)})
-    assert done.returncode == 0 and sorted(p.name for p in homes.iterdir()) == ["def456"]
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

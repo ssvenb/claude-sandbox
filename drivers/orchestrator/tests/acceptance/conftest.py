@@ -34,7 +34,11 @@ service calls after an action, POLL-18) is answered 404 too.
 import json
 import os
 import re
+import shutil
+import signal
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -44,7 +48,11 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, host_environment, load
 
-from interfaces.driver.host import delegation, sessions
+from acceptance.services import SANDBOX, STATE, Wire, prepare, service_daemon
+from acceptance.services import until as waiting
+from acceptance.delegation_service import InProcess, run_env
+
+from interfaces.driver.host import sessions
 
 main = load("drivers/orchestrator/main.py")
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -217,7 +225,7 @@ class FakeGitHub:
 
 
 @pytest.fixture
-def orchestrator(sb, github, short_tmp, monkeypatch):
+def orchestrator(sb, github, short_tmp, monkeypatch, request):
     """The whole way (the module's docstring): `.agent.tool(name, **args)` → (its answer, whether it
     is an error); `.github` the stand-in GitHub, project app (group work) its repo o/app; `.group`
     the group's file's settings, `.project` app's, `.write()` writes them again; `.answers` every
@@ -226,7 +234,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     gh = FakeGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
     settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
-    home = sb.tmp / "orch-home"
+    home = short_tmp / "orch-home"  # short: the run's socket under it (ORC-59) is a path the MCP server connects to
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
@@ -238,6 +246,13 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
+    daemon = request.getfixturevalue("credentials_service")
+    if daemon is not None:  # the credentials daemon (its service key) in the HOME these tests run with
+        daemon.extra.update({n: os.environ[n] for n in ("HOME", "SANDBOX_SETTINGS_DIR", "GITHUB_API_URL")})
+        # Answering before this fixture connects to HOME's session daemon (the sandbox service's,
+        # INST-142), not only once the test's body runs: else the delegation service's first call
+        # waits out the client's 10 s for a service that does not answer (SVC-08).
+        daemon.start(wait=True)
 
     w = types.SimpleNamespace(github=gh, answers=[])
     w.group = {"plugins": {"github": {"enabled": True}, "git-workspace": {"branchPrefix": PREFIX},
@@ -257,15 +272,13 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     w.write = write
     write()
 
-    held = sessions.connect(sb.tmp / "sessions")
-    service = main.Service(held, short_tmp)
-    control = main.Control(str(short_tmp / delegation.SERVICE), service)
-    threading.Thread(target=control.serve_forever, daemon=True).start()
-    where = {"SANDBOX_DELEGATION_DIR": str(short_tmp)}
-    # The run's host stage's environment, as it opens the run's socket: the run's id and the day it was created among it.
-    env = {**os.environ, "RUN_ID": RUN_ID, "RUN_DATE": RUN_DATE, "AGENT": "claude"}
-    opened = delegation.ask_service("open", {"run_id": RUN_ID, "group": "work", "role": "lead", "owner_pid": os.getpid(),
-                                             "max_sessions": 3, "roles": [], "env": env}, where)
+    # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
+    # service's, which the autouse fixture starts in this HOME where the checkout declares it.
+    held = sessions.connect()
+    service = InProcess(main, held, home)
+    # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
+    env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude")
+    opened = {"dir": service.driver.open(RUN_ID, env)}
     import subprocess
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                             env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": opened["dir"]})
@@ -303,15 +316,22 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     w.agent = types.SimpleNamespace(tool=tool, rpc=rpc, dir=opened["dir"])
     w.integration, w.main_head, w.host_token, w.run_id, w.run_date = INTEGRATION, MAIN_HEAD, HOST_TOKEN, RUN_ID, RUN_DATE
     w.said, w.until = said, until
+
+    def restart_polling():
+        """HOME's polling daemon started again, as its unit starts it, with the environment the test
+        has made by now (a GITHUB_API_URL it set, say): its actions run with the daemon's (POLL-21)."""
+        from acceptance.services import POLL, Daemon
+        if daemon is None or daemon.poll is None:
+            return
+        daemon.poll.stop()
+        daemon.poll = Daemon(home, dict(os.environ), name=POLL[1], root=daemon.root, folder=POLL[0]).start()
+    w.restart_polling = restart_polling
     w.dir = opened["dir"]
     w.env = env
     yield w
     proc.stdin.close()
     proc.wait(10)
-    for run_id in list(service.runs):
-        delegation.ask_service("close", {"run_id": run_id}, where)
-    control.shutdown()
-    control.server_close()
+    service.stop()
     leave(dict(os.environ))
     held.spawn = False
     try:
@@ -319,6 +339,95 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     except Exception:
         pass
     gh.close()
+
+
+# --- the delegation service as its user unit starts it (part 4: ORC-58, ORC-59, ORC-76) -------------------
+
+DRIVER = REPO / "drivers/orchestrator"
+UNIT = "claude-sandbox-orchestrator.service"
+DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
+
+
+def unit_command() -> list[str]:
+    """The unit's command, as driver.json declares it (ORC-76): a path in the driver's folder."""
+    [unit] = [u for u in json.loads((DRIVER / "driver.json").read_text())["units"] if u["name"] == UNIT]
+    return [str(DRIVER / unit["command"])]
+
+
+class Delegation:
+    """The delegation service started as its unit starts it, in HOME `home` with `env`; its output in
+    a file (no descriptor kept), its process group ended by stop()."""
+
+    def __init__(self, home: Path, env: dict):
+        self.home, self.env, self.proc = home, env, None
+        self.out = home / f"delegation-{id(self)}.out"
+
+    @property
+    def socket(self) -> Path:
+        return self.home / DIRECTORY / "daemon.sock"
+
+    def start(self, **extra) -> "Delegation":
+        with open(self.out, "w") as out:
+            self.proc = subprocess.Popen(unit_command(), cwd="/", env={**self.env, **extra}, stdin=subprocess.DEVNULL,
+                                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        return self
+
+    def said(self) -> str:
+        return self.out.read_text(errors="replace") if self.out.exists() else ""
+
+    def answers(self) -> bool:
+        try:
+            with Wire(self.socket, timeout=5) as w:
+                return "ok" in (w.call("hello") or {})
+        except (OSError, ValueError):
+            return False
+
+    def ended(self, within: float = 30):
+        """Its exit status once it ended within `within` s, else None."""
+        waiting(lambda: self.proc.poll() is not None, within, 0.2)
+        return self.proc.poll()
+
+    def running(self, within: float = 20) -> bool:
+        """Whether it answers at HOME's socket within `within` s (False at once once it ended, or once
+        it says it serves elsewhere: the code before part 4, in /tmp)."""
+        waiting(lambda: self.proc.poll() is not None or self.answers() or "serving" in self.said(), within, 0.2)
+        return self.answers()
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                self.proc.wait(10)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.proc.wait(10)
+
+
+@pytest.fixture
+def delegation_home():
+    """A HOME with a short path, as install.sh leaves it for the services (the environment file, the
+    service key), its session daemon (the sandbox service's) answering; everything started in it
+    stopped at the end."""
+    path = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
+    env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}
+    env.update(HOME=str(path), CLAUDE_SANDBOX_BROKER="")
+    prepare(path, env)
+    sandbox = service_daemon(path, SANDBOX, env)
+    started = []
+
+    def delegation(**extra):
+        d = Delegation(path, env).start(**extra)
+        started.append(d)
+        return d
+    yield type("Home", (), {"path": path, "env": env, "delegation": staticmethod(delegation)})
+    for d in started:
+        d.stop()
+    if sandbox is not None:
+        sandbox.stop()
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def said(answer) -> str:
@@ -333,3 +442,5 @@ def until(check, within=10.0):
             return True
         time.sleep(0.05)
     return check()
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

@@ -24,7 +24,6 @@ import urllib.parse
 VERSION = 1
 OWNER = "claude-sandbox.owner"  # set by whoever creates a container or builds an image: whose it is (the caller's uid)
 INPUTS = "claude-sandbox.inputs"  # what every image the sandbox's run builds carries: an image it built
-LABEL_PREFIX = "claude-sandbox."  # the only labels a request may set
 IMAGE_TAG = re.compile(r"(claude-agent|claude-sandbox-[a-z0-9._-]+)(:[A-Za-z0-9_.-]{1,128})?\Z")
 IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")

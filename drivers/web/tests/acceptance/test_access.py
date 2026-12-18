@@ -22,6 +22,7 @@ import pytest
 from support.harness import REPO, checkout, host_environment
 from support.web import FAKE_DOCKER
 
+from acceptance.services import POLL, SANDBOX, service_daemon
 from interfaces.driver.host import views
 from services.sandbox.host import client as session_client
 
@@ -29,6 +30,20 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 
 # --- the server, started as its unit starts it -----------------------------------------------------
+
+POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may start again from a checkout of its own
+
+
+def polling_from(home: Path, root: Path) -> None:
+    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
+    from acceptance.services import Daemon, manifest
+    old = POLLING.pop(home, None)
+    if old is not None:
+        old.stop()
+    if manifest(POLL[0], root) is not None:
+        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+
 
 @pytest.fixture
 def home():
@@ -41,7 +56,15 @@ def home():
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "projects/proj.json").write_text(json.dumps({"group": "work"}))
     host_environment(path, {"PATH": os.environ["PATH"]})
+    # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer
+    # (INST-142: no process of the sandbox starts one).
+    sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
+    # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
+    POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
     yield path
+    for d in (sandbox, POLLING.pop(path, None)):
+        if d is not None:
+            d.stop()
     state = path / ".local/state/claude-sandbox"
     for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
                  lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
@@ -389,19 +412,29 @@ class Demo(BaseHTTPRequestHandler):
 @pytest.fixture
 def demo(home):
     """A demo of run 0a1b2c's port 3000, published on this machine at 127.0.0.1:<its port>, as the
-    dev-server plugin says it is (its `live` item in its state file): the project has dev-server on."""
+    dev-server plugin says it is (DATA-09: its `live` item in the run's entry `items` of the plugin data
+    service, JSON text of the run's items, put as plugin:dev-server@<run> while the run is open, its
+    daemon answering in `home`): the project has dev-server on."""
+    from acceptance.services import ask as ask_service, data_daemon
     served = ThreadingHTTPServer(("127.0.0.1", 0), Demo)
     threading.Thread(target=served.serve_forever, daemon=True).start()
     (home / ".config/claude-sandbox/projects/proj.json").write_text(
         json.dumps({"group": "work", "plugins": {"dev-server": {"enabled": True}}}))
-    state = home / ".local/state/claude-sandbox/dev-server"
-    state.mkdir(parents=True)
+    data = data_daemon(home, {**os.environ, "HOME": str(home), "PATH": os.environ["PATH"]})
     port = served.server_address[1]
-    (state / "items.json").write_text(json.dumps([{
-        "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
-        "upstream": ["127.0.0.1", port], "title": "The run's checkout"}]))
-    yield port
-    served.shutdown()
+    run = "0a1b2c-00000000"
+    try:
+        opened = ask_service(home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(home), "PATH": os.environ["PATH"]}})
+        assert "ok" in opened, f"open_run: {opened}"
+        put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
+            "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
+            "upstream": ["127.0.0.1", port], "title": "The run's checkout"}])}, f"plugin:dev-server@{run}")
+        assert "ok" in put, f"DATA-09: dev-server's item not kept: {put}"
+        yield port
+    finally:
+        served.shutdown()
+        if data is not None:
+            data.stop()
 
 
 @pytest.fixture
@@ -458,16 +491,25 @@ def test_WEB_23_behind_sign_in_a_demo_is_published_on_loopback_alone(sb, hosted)
     docker = sb.docker(ports={"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]})
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config({"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173}}})
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    for bind in ("127.0.0.1", "0.0.0.0"):
-        s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
-        for _ in range(200):
-            if items.exists() and "abc123" in items.read_text():
-                break
-            time.sleep(0.1)
-        [item] = json.loads(items.read_text())
-        s.finish()
-        assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
+    from acceptance.services import data_daemon, run_entries
+
+    def items():  # DATA-09: the runs' entries `items` of dev-server in the plugin data service
+        return [i for (_, key), text in run_entries(sb.home, "dev-server").items() if key == "items"
+                for i in json.loads(text)]
+    data = data_daemon(sb.home, sb._env({}))
+    try:
+        for bind in ("127.0.0.1", "0.0.0.0"):
+            s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_SUBDOMAINS="1")
+            for _ in range(200):
+                if [i for i in items() if i.get("run_id") == "abc123"]:
+                    break
+                time.sleep(0.1)
+            [item] = items()
+            s.finish()
+            assert item["url"] == "//abc123-5173.{hostport}/" and item["upstream"][0] == "127.0.0.1"
+    finally:
+        if data is not None:
+            data.stop()
     for create in docker.created():
         assert create["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]}
     assert len(docker.created()) == 2
@@ -530,6 +572,8 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
     assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
     assert f"{store}/settings.json:/data/data/User/settings.json:ro" in sources.values()
+    # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
+    assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
     guarded = [p for p in Path(sock).parents if p.stat().st_uid == os.getuid() and stat.S_IMODE(p.stat().st_mode) == 0o700]
     assert guarded and all(p != Path("/tmp") for p in guarded), [(str(p), oct(p.stat().st_mode)) for p in Path(sock).parents]
@@ -548,6 +592,36 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert not os.path.exists(sock), "its server's socket is left: the server was not stopped"
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
+
+
+def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
+    """WEB-142, SBX-09, SEC-18: even for a run of a project with data-mounts switched on and a project
+    data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
+    project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
+    anything under data/ (its /data stays its own data directory)."""
+    listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
+    config = json.loads(listing.read_text())
+    config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}
+    listing.write_text(json.dumps(config))
+    data = ui.tmp / ".local/share/claude-sandbox/data"
+    for name in ("proj", "other"):
+        (data / name).mkdir(parents=True)
+        (data / name / "kept").write_text(name)
+    data.chmod(0o700)
+    ui.viewed()
+    docker = stand_in_docker(ui)
+    a_run(ui)
+    got = ui("/plugins/vs-code/0a1b2c/")
+    assert got.status == 200, got.read()
+    created = json.loads(Path(f"{docker}.create").read_text())
+    binds = created["HostConfig"]["Binds"]
+    at_project_data = [b for b in binds if b.split(":")[1:2] == ["/project-data"]]
+    assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
+    under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
+    assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
+    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
+    assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"
 
 
 def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_the_reason(ui):
@@ -611,6 +685,7 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
         {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
     (home / ".agent-workspaces/proj-20261112-0a1b2c").mkdir(parents=True)
+    polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
     status, said, _ = ask(started.port, "/api/sessions", method="POST", body={"project": "proj", "kind": "resume", "run_id": "0a1b2c"})

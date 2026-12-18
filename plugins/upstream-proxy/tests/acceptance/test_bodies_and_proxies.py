@@ -5,6 +5,7 @@ reaches (conftest.py's stand-in network)."""
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -54,9 +55,18 @@ def test_upx_39_a_chunked_body_of_many_chunks_with_extensions_and_trailers_is_re
 def send_raw(sock, data: bytes, timeout: float = 10) -> bytes:
     """`data` sent over the route's socket as it is, the socket's sending side shut after it (the
     client has nothing more to send); what comes back until the proxy closes or `timeout`."""
+    import tempfile
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
-        s.connect(str(sock))
+        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
+        # credential proxy's run directories lie deep in HOME (CPX-01).
+        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
+        link.symlink_to(Path(sock).parent)
+        try:
+            s.connect(str(link / Path(sock).name))
+        finally:
+            link.unlink()
+            link.parent.rmdir()
         try:
             s.sendall(data)
             s.shutdown(socket.SHUT_WR)

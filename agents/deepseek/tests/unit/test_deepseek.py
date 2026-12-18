@@ -5,8 +5,6 @@ import json
 import os
 import shutil
 import signal
-import subprocess
-import sys
 
 import pytest
 from support.harness import REPO
@@ -48,7 +46,7 @@ def deepseek(sb, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
             seen.append(json.loads(open(found).read()))
     run = sb.agent(meanwhile, AGENT="deepseek", **env)
     run.routes = seen[0] if seen else None
@@ -109,26 +107,22 @@ def test_deepseeks_api_url_is_configurable(proxied):
     assert run.routes[0]["upstream"] == "http://gw:8080/p"
 
 
-def test_deepseeks_home_is_kept_per_run_and_forgotten_with_it(proxied):
+def test_deepseeks_home_is_the_runs_home_copy_in_the_agent_service(proxied):
+    """AGT-62: the run's DSH_HOME is its home copy, the agent service's (AGS-02), which drops it once the
+    run is deleted for good (AGS-05)."""
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
-    state = sb.tmp / "state"
-    run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent, XDG_STATE_HOME=state).ok()
-    homes = state / "claude-sandbox/deepseek-home"
-    assert f"{homes}/abc123:/home/node/.dsh" in run.mounts
-    (homes / "def456").mkdir()  # another run's
-    # AGT-79: agent.py's forget_run, as the driver interface runs it (the agent interface's hooks.py).
-    subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/deepseek"),
-                    "forget_run", "abc123"], check=True,
-                   env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state)})
-    assert sorted(p.name for p in homes.iterdir()) == ["def456"]
+    run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent).ok()
+    copy = sb.home / ".local/state/claude-sandbox/agent/homes/deepseek/abc123"  # the agent service's (AGS-02)
+    assert f"{copy}:/home/node/.dsh" in run.mounts and copy.is_dir()
 
 
-def test_deepseek_registers_its_host_stage_and_its_forget_run_hook():
-    """AGT-74: what register(api) registered is all the sandbox takes of the agent: no home of its own."""
+def test_deepseek_registers_its_host_stage_and_no_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent: no home of its own,
+    and no forget_run hook (SVC-50: the agent service drops the run's copies, AGS-05)."""
     from interfaces.agent.host import agents
     api = agents.load(agents.Agent("deepseek", REPO / "agents/deepseek", {}))
-    assert [len(api.homes), len(api.starts), len(api.forgets)] == [0, 1, 1]
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [0, 1, 0]
 
 
 def test_deepseek_refusing_names_the_agent(proxied):

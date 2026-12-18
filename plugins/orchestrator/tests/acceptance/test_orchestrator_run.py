@@ -1,11 +1,16 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Orchestrator runs and › Delegation service: a project
 group's run with the orchestrator plugin (`--group test`, as the session daemon starts a run, with
-`docker` stood in for: tests/stubs/fake_docker.py), the user's orchestrator service running
-(drivers/orchestrator/serve.sh) or not; and the agent's stage, which registers its MCP server."""
+`docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service running (as its
+user unit starts it, in the run's HOME: ORC-58, ORC-59) or not; what the run's container finds on its
+socket (ORC-216); and the agent's stage, which registers its MCP server."""
 import json
 import os
+import signal
 import socket
 import subprocess
+import threading
+import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker, host_environment
@@ -37,27 +42,49 @@ def run_sh(sb, short_tmp):
     return run
 
 
+DELEGATION = ".local/state/claude-sandbox/delegation"  # ORC-59: the delegation service's directory in HOME
+UNIT = "claude-sandbox-orchestrator.service"
+
+
 @pytest.fixture
-def service(sb, short_tmp):
-    """The user's orchestrator service, as its systemd unit starts it, at short_tmp/d."""
-    root = short_tmp / "d"
-    host_environment(sb.home, os.environ)
-    proc = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh", "--root", root], stdout=subprocess.PIPE, text=True,
-                            env={**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
-    assert "serving the delegation contract" in proc.stdout.readline()
-    proc.root = root
+def service(sb):
+    """The user's delegation service, as its systemd user unit starts it (ORC-58, ORC-76: the command
+    drivers/orchestrator/driver.json gives, run from /) in the run's HOME, with the environment file
+    and service key install.sh leaves there; `.root` its directory (ORC-59). Its output in a file, its
+    process group ended at the end."""
+    host_environment(sb.home, {"PATH": os.environ["PATH"]})
+    [unit] = [u for u in json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"] if u["name"] == UNIT]
+    out = sb.tmp / "delegation.out"
+    env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}
+    with open(out, "w") as o:
+        proc = subprocess.Popen([str(REPO / "drivers/orchestrator" / unit["command"])], cwd="/", stdin=subprocess.DEVNULL,
+                                stdout=o, stderr=subprocess.STDOUT, start_new_session=True,
+                                env={**env, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
+    root = sb.home / DELEGATION
+    end = time.monotonic() + 20
+    while time.monotonic() < end and proc.poll() is None and not (root / "daemon.sock").exists() \
+            and "serving" not in out.read_text():
+        time.sleep(0.1)
+    proc.root, proc.out = root, out
     yield proc
-    proc.terminate()
-    proc.wait(10)
+    if proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(10)
 
 
-def test_ORC_61_a_group_run_has_the_service_open_its_socket_and_mounts_its_directory(run_sh, service):
-    """ORC-61: the service answers: its directory for the run, mounted into the container."""
-    done = run_sh("--group", "test", config=orchestrator(), SANDBOX_DELEGATION_DIR=str(service.root))
-    assert done.returncode == 0, done.stderr
+def binds(done):
     [create] = [c[2] for c in done.created if c[0] == "create"]
-    run_id = dict(e.split("=", 1) for e in create["Env"])["RUN_ID"]
-    assert f"{service.root}/{run_id}:/run/delegation:ro" in create["HostConfig"]["Binds"]
+    return create["HostConfig"]["Binds"]
+
+
+def test_ORC_61_ORC_59_a_group_run_has_the_service_open_its_socket_in_HOMEs_directory_and_mounts_it(run_sh, service):
+    """ORC-61, ORC-59, SVC-39: the service answers: the run's own directory in the service's
+    directory in HOME ($HOME/.local/state/claude-sandbox/delegation/…), mounted read-only at
+    /run/delegation; never the service's directory itself (SVC-13)."""
+    done = run_sh("--group", "test", config=orchestrator())
+    assert done.returncode == 0, done.stderr
+    [source] = [b.split(":")[0] for b in binds(done) if b.split(":")[1:] == ["/run/delegation", "ro"]]
+    assert Path(source).parent == service.root, f"ORC-59: the run's socket is not in {service.root}: {source}"
 
 
 @pytest.mark.parametrize("settings", [{"maxSessions": 0}, {"maxSessions": -2}, {"maxSessions": 1.5}, {"maxSessions": "many"},
@@ -65,24 +92,171 @@ def test_ORC_61_a_group_run_has_the_service_open_its_socket_and_mounts_its_direc
                          ids=["max-0", "max-negative", "max-fraction", "max-text", "roles-text", "roles-object"])
 def test_ORC_160_ORC_61_bad_limits_stop_the_run_before_its_container_and_open_no_socket(run_sh, service, settings):
     """ORC-160: maxSessions no whole number from 1 on, or roles no list: an error message, the run
-    stopped before its container starts; ORC-61: no socket asked for."""
-    done = run_sh("--group", "test", config=orchestrator(**settings), SANDBOX_DELEGATION_DIR=str(service.root))
+    stopped before its container starts; ORC-61: no socket asked for (no socket in the service's
+    directory but its own)."""
+    done = run_sh("--group", "test", config=orchestrator(**settings))
     assert done.returncode != 0
     assert done.stderr.strip()
     assert done.created == []
-    assert [p.name for p in service.root.iterdir() if p.name not in ("service.sock", "state")] == []
-    assert not any((service.root / "state").glob("*.json"))
+    sockets = [p for p in service.root.rglob("*") if p.is_socket()] if service.root.is_dir() else []
+    assert [p for p in sockets if p != service.root / "daemon.sock"] == []
 
 
-def test_ORC_63_without_the_service_the_run_stops_naming_how_to_start_it(run_sh, short_tmp):
-    """ORC-63: the service does not answer: an error naming the systemd service
-    claude-sandbox-orchestrator and `sudo ./install-host.sh --user NAME --checkout DIR`, before the
-    container starts."""
+def test_ORC_63_without_the_service_the_run_stops_naming_its_user_unit_and_install_sh(run_sh, short_tmp):
+    """ORC-63: the service does not answer: an error naming the systemd user unit
+    claude-sandbox-orchestrator.service and `./install.sh`, before the container starts."""
     done = run_sh("--group", "test", config=orchestrator(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
     assert done.returncode != 0
-    assert "claude-sandbox-orchestrator" in done.stderr
-    assert "sudo ./install-host.sh --user NAME --checkout DIR" in done.stderr
+    assert UNIT in done.stderr, done.stderr
+    assert "./install.sh" in done.stderr, done.stderr
     assert done.created == []
+
+
+class Planted:
+    """A socket listening in `folder` as daemon.sock, counting the connections it is offered."""
+
+    def __init__(self, folder: Path, short: Path):
+        self.server = socket.socket(socket.AF_UNIX)
+        (link := short / "planted").symlink_to(folder)  # AF_UNIX paths are capped near 108 bytes
+        self.server.bind(str(link / "daemon.sock"))
+        self.server.listen(8)
+        self.server.settimeout(0.2)
+        self.connections = 0
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
+
+    def _accept(self):
+        while not self.stopped.is_set():
+            try:
+                conn, _ = self.server.accept()
+            except (socket.timeout, OSError):
+                continue
+            self.connections += 1
+            conn.close()
+
+    def close(self):
+        self.stopped.set()
+        self.thread.join(5)
+        self.server.close()
+
+
+@pytest.mark.parametrize("how", ["a link", "open to others"])
+def test_ORC_87_an_unsafe_delegation_directory_refuses_the_run_without_connecting(run_sh, sb, short_tmp, how):
+    """ORC-87 (SECURITY.md): the delegation service's directory in HOME (ORC-59) a link, or open to
+    other users, with something listening there: the run is refused, naming the directory, before
+    its container starts, and nothing connects to what listens there."""
+    root = sb.home / DELEGATION
+    root.parent.mkdir(parents=True, exist_ok=True)
+    if how == "a link":
+        (real := sb.tmp / "real-delegation").mkdir(mode=0o700)
+        root.symlink_to(real)
+        planted = Planted(real, short_tmp)
+    else:
+        root.mkdir()
+        root.chmod(0o777)
+        planted = Planted(root, short_tmp)
+    try:
+        done = run_sh("--group", "test", config=orchestrator())
+    finally:
+        planted.close()
+    assert done.returncode != 0
+    assert done.created == []
+    assert planted.connections == 0, "ORC-87: the run connected to what listens in an unsafe directory"
+    assert str(root) in done.stderr, f"ORC-87: the refusal names no {root}:\n{done.stderr}"
+
+
+# What the run's container does with its socket (SVC-26, ORC-216), stood in for as the container starts:
+# each socket in the directory mounted at /run/delegation asked hello, then each request of $ASK, one
+# connection each, as anything in the container may send it; their answers into $SAID.
+CONTAINER = r"""
+import json, os, socket, stat, sys
+[c] = json.load(open(os.path.join(os.environ["FAKE_DOCKER"], "containers.json")))[-1:]
+binds = c["create"]["HostConfig"]["Binds"] if isinstance(c.get("create"), dict) else []
+[source] = [b.split(":")[0] for b in binds if b.split(":")[1:2] == ["/run/delegation"]] or [None]
+said = {"source": source, "answers": []}
+socks = [os.path.join(source, f) for f in sorted(os.listdir(source))
+         if stat.S_ISSOCK(os.lstat(os.path.join(source, f)).st_mode)] if source else []
+said["sockets"] = socks
+def ask(path, request):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(30)
+    # Through its directory's descriptor: the host path of HOME's run directory (ORC-59, ORC-61) may be
+    # longer than AF_UNIX's 108 bytes, as the container's /run/delegation never is.
+    fd = os.open(os.path.dirname(path), os.O_PATH)
+    try:
+        s.connect(f"/proc/self/fd/{fd}/{os.path.basename(path)}")
+        f = s.makefile("rb")
+        out = []
+        for line in request:
+            s.sendall(json.dumps(line).encode() + b"\n")
+            got = f.readline()
+            out.append(json.loads(got) if got.strip() else None)
+        f.close()
+        return out
+    except Exception as e:
+        return [f"{type(e).__name__}: {e}"]
+    finally:
+        os.close(fd)
+        s.close()
+for path in socks:
+    hello = {"v": 1, "op": "hello", "args": {}}
+    said["answers"].append([ask(path, [hello, r]) for r in json.load(open(os.environ["ASK"]))])
+json.dump(said, open(os.environ["SAID"], "w"))
+"""
+
+
+@pytest.fixture
+def container(sb, run_sh):
+    """The run's container, as it starts, asks its socket what `container.ask` holds (requests:
+    {"op", "args"}); `container.said()` what it found and was answered."""
+    import sys
+    (sb.tmp / "container.py").write_text(CONTAINER)
+    sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "container.py"}"\n')
+    sb.env.update(ASK=str(sb.tmp / "ask.json"), SAID=str(sb.tmp / "said.json"))
+
+    class Container:
+        @staticmethod
+        def ask(requests):
+            (sb.tmp / "ask.json").write_text(json.dumps([{"v": 1, **r} for r in requests]))
+
+        @staticmethod
+        def said():
+            file = sb.tmp / "said.json"
+            return json.loads(file.read_text()) if file.exists() else {}
+    return Container
+
+
+def test_ORC_216_the_runs_socket_serves_the_tools_as_service_interface_ops_of_the_container(container, run_sh, service):
+    """ORC-216, SVC-15, SVC-26: on the run's socket (the one socket in the directory mounted at
+    /run/delegation), hello answers the service interface's hello, listing the tools of ORC-55 as
+    ops of the container; `group` answers {"ok": …}."""
+    container.ask([{"op": "group", "args": {}}])
+    done = run_sh("--group", "test", config=orchestrator())
+    assert done.returncode == 0, done.stderr
+    said = container.said()
+    assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
+    [[answers]] = said["answers"]
+    assert len(answers) == 2, f"ORC-216: the run's socket answered hello and group with {answers}"
+    hello, group = answers
+    assert isinstance(hello, dict) and isinstance(hello.get("ok"), dict), f"SVC-15: hello answered {hello}"
+    ops = hello["ok"].get("ops") or {}
+    assert "group" in ops and "start_session" in ops, f"ORC-216: the tools are no ops on the run's socket: {hello}"
+    assert ops["start_session"]["callers"] == ["container"], ops["start_session"]
+    assert isinstance(group, dict) and "ok" in group, f"ORC-216: group answered {group}"
+
+
+def test_ORC_216_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):
+    """ORC-216, SVC-26, SVC-27: the container (whatever token it sends) may not call delegation_serve:
+    refused with the kind `refused`."""
+    container.ask([{"op": "delegation_serve", "args": {}, "token": "plugin:orchestrator@abc123.00"}])
+    done = run_sh("--group", "test", config=orchestrator())
+    assert done.returncode == 0, done.stderr
+    said = container.said()
+    assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
+    answer = said["answers"][0][0][-1]
+    assert isinstance(answer, dict) and (answer.get("error") or {}).get("kind") == "refused", \
+        f"ORC-216: delegation_serve on the run's socket: {answer}"
 
 
 def test_ORC_102_the_agent_waits_up_to_900_s_for_the_orchestrator_tools(sb, short_tmp):

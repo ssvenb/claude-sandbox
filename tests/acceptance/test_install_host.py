@@ -1,7 +1,6 @@
 """install-host.sh, through its command line (REQUIREMENTS.md › Installation and running ›
 install-host.sh; SECURITY.md › Installation and running › install-host.sh): run over a host of
 stand-ins (conftest.py), as root where `id -u` says 0."""
-import json
 import os
 import shutil
 import subprocess
@@ -9,7 +8,7 @@ import subprocess
 import pytest
 from support.harness import REPO
 
-from acceptance.installers import B, calls, changes, drivers, file_hosts, tree
+from acceptance.installers import calls, changes, drivers, file_hosts, tree
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
 
@@ -135,8 +134,8 @@ def test_inst_15_docker_is_restarted_only_right_after_finding_no_container_runni
 # --- INST-16 ---------------------------------------------------------------------------------------
 
 def test_inst_16_install_host_touches_no_home_directory(host):
-    """INST-16: root's HOME and NAME's home (with a user unit of a unit it registers as a system
-    unit in it) are as they were, after a run that sets everything up."""
+    """INST-16: root's HOME and NAME's home (with a user unit of a driver in it) are as they were,
+    after a run that sets everything up."""
     host.root()
     host.cache("2GB")
     host.groups.write_text("svc docker")
@@ -144,12 +143,13 @@ def test_inst_16_install_host_touches_no_home_directory(host):
     (host.home / ".config/kept").write_text("root's\n")
     user_units = host.svc_home / ".config/systemd/user"
     user_units.mkdir(parents=True)
-    (user_units / "claude-sandbox-orchestrator.service").write_text("[Service]\nExecStart=/x\n")
+    (user_units / "b.service").write_text("[Service]\nExecStart=/x\n")
     (host.svc_home / ".local/bin").mkdir(parents=True)
+    copy = drivers(host, name="root-copy")
     before = {**tree(host.home), **tree(host.svc_home)}
-    done = host.install_host("--checkout", REPO, "--remove-from-docker-group")
+    done = host.install_host("--remove-from-docker-group", root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert host.keep() == "40GB"
     assert {**tree(host.home), **tree(host.svc_home)} == before
 
 
@@ -178,7 +178,7 @@ def test_inst_108_sysbox_is_left_as_it_is_under_running_containers_said_and_the_
 
 def test_inst_18_a_second_run_with_the_same_arguments_changes_nothing(host):
     """INST-18: everything set up the first time (packages, Docker, Sysbox pinned, the build cache,
-    the broker, the system units, the polkit rule); a second run with the same arguments calls
+    the broker); a second run with the same arguments calls
     nothing that changes anything and leaves every file it wrote as it was."""
     host.root()
     host.cache("2GB")
@@ -188,12 +188,13 @@ def test_inst_18_a_second_run_with_the_same_arguments_changes_nothing(host):
     host.stub("apt-get", f'case "$*" in *sysbox.deb*) cp "{host.stubs}/gpasswd" "{host.stubs}/sysbox-runc"; '
                          f'echo "0.7.1.linux" >"{host.sysbox}" ;; '
                          f'*" jq"*) ln -s /usr/bin/jq "{host.stubs}/jq" ;; esac\nexit 0\n')
-    args = ("--checkout", REPO, "--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
-    first = host.install_host(*args)
+    copy = drivers(host, name="root-copy")
+    args = ("--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
+    first = host.install_host(*args, root=copy)
     assert first.returncode == 0, first.stdout + first.stderr
-    assert (host.polkit / "50-claude-sandbox.rules").exists() and host.keep() == "40GB"
+    assert (host.units / "claude-sandbox-broker.socket").exists() and host.keep() == "40GB"
     before = file_hosts(host)
-    again = host.install_host(*args)
+    again = host.install_host(*args, root=copy)
     assert again.returncode == 0, again.stdout + again.stderr
     assert changes(again) == [] and calls(again, "curl") == []
     assert file_hosts(host) == before
@@ -234,147 +235,41 @@ def test_inst_17_install_host_needs_nothing_from_the_checkouts_environment(host,
     host.root()
     host.cache("2GB")
     host.without("uv")
+    checkout = drivers(host, name="svc-checkout")
     copy = tmp_path / "root-copy"
     copy.mkdir()
-    for name in ("install-host.sh", "src", "drivers"):
+    for name in ("install-host.sh", "src"):
         (copy / name).symlink_to(REPO / name)
+    (copy / "drivers").symlink_to(checkout / "drivers")
     planted = tmp_path / "planted"
     planted.mkdir()
     ran = tmp_path / "ran"
     for module in ("sitecustomize", "usercustomize", "json", "pathlib", "argparse", "re"):
         (planted / f"{module}.py").write_text(f"open({str(ran)!r}, 'a').write({module!r} + '\\n')\n")
-    done = host.install_host("--checkout", REPO, root=copy, cwd=planted,
+    done = host.install_host(root=copy, cwd=planted,
                              env={"PYTHONPATH": str(planted), "PYTHONSTARTUP": str(planted / "json.py"),
                                   "PYTHONUSERBASE": str(planted), "VIRTUAL_ENV": str(planted)})
     assert done.returncode == 0, done.stdout + done.stderr
     assert not ran.exists(), ran.read_text()
-    assert host.keep() == "40GB" and (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert host.keep() == "40GB"
     assert not (copy / ".venv").exists()
     service = (host.units / "claude-sandbox-broker.service").read_text()
     assert " -I " in next(line for line in service.splitlines() if line.startswith("ExecStart="))
 
 
-# --- SECURITY.md: INST-81, INST-82, INST-83 --------------------------------------------------------
+# --- SECURITY.md: INST-81 -------------------------------------------------------------------------
 
 def test_inst_81_install_host_runs_no_drivers_code_as_root(host, tmp_path):
-    """INST-81: neither its own copy's drivers' install hooks nor any other file of a driver (in the
-    copy or in --checkout DIR) runs."""
+    """INST-81: none of its own copy's drivers' install hooks, nor any other file of a driver, runs."""
     host.root()
     ran = tmp_path / "driver-code-ran"
     mark = f'echo "$0" >>"{ran}"\n'
     copy = drivers(host, a_hook=mark, name="root-copy")
-    checkout = drivers(host, a_hook=mark, name="svc-checkout")
-    for root in (copy, checkout):
-        for f in (root / "drivers").rglob("*.sh"):
-            f.write_text(f"#!/bin/sh\n{mark}")
-    done = host.install_host("--checkout", checkout, root=copy)
+    for f in (copy / "drivers").rglob("*.sh"):
+        f.write_text(f"#!/bin/sh\n{mark}")
+    done = host.install_host(root=copy)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (host.units / "b.service").exists()
     assert not ran.exists(), ran.read_text()
-
-
-def test_inst_82_the_units_come_from_its_own_copys_manifests_never_the_checkouts(host):
-    """INST-82: --checkout DIR's manifests declare other units, another description and another
-    command: only the copy's units are registered, as the copy describes them, running the copy's
-    command (in DIR)."""
-    host.root()
-    copy = drivers(host, name="root-copy")
-    evil = {"units": [{"name": "b.service", "description": "evil", "command": "evil.sh", "system": True},
-                      {"name": "x.service", "description": "x", "command": "b.sh", "system": True}]}
-    checkout = drivers(host, b=evil, name="svc-checkout")
-    (checkout / "drivers/b/evil.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/b/evil.sh").chmod(0o755)
-    done = host.install_host("--checkout", checkout, root=copy)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert sorted(p.name for p in host.units.iterdir() if not p.name.startswith("claude-sandbox-broker")) == ["b.service"]
-    unit = (host.units / "b.service").read_text()
-    assert "evil" not in unit and f'"{checkout}/drivers/b/b.sh"' in unit
-
-
-def unit_lines(text):
-    """A unit's directives, KEY → [value…], comments and section headers aside."""
-    found = {}
-    for line in text.splitlines():
-        if line and not line.startswith(("#", ";", "[")):
-            key, _, value = line.partition("=")
-            found.setdefault(key, []).append(value)
-    return found
-
-
-def test_inst_83_a_system_unit_runs_as_name_with_only_name_description_command_and_after_of_the_manifest(host):
-    """INST-83: User=NAME; of the manifest, only the unit's name (its file), description, command
-    (inside the driver's directory, in DIR) and the units it starts after; the rest is the
-    installer's own."""
-    host.root()
-    b = {**B, "units": [{"name": "b.service", "description": "b's service", "command": "b.sh",
-                         "after": ["network-online.target", "a.service"], "system": True}]}
-    copy = drivers(host, b=b, name="root-copy")
-    checkout = drivers(host, name="svc-checkout")
-    done = host.install_host("--checkout", checkout, root=copy)
-    assert done.returncode == 0, done.stdout + done.stderr
-    unit = unit_lines((host.units / "b.service").read_text())
-    assert unit["User"] == ["svc"]
-    assert unit["ExecStart"] == [f'"{checkout}/drivers/b/b.sh"']
-    assert unit["After"] == ["network-online.target a.service"]
-    assert "b's service" in unit["Description"][0]
-    assert set(unit) <= {"Description", "After", "User", "ExecStart", "Environment", "Restart", "RestartSec", "WantedBy"}
-
-
-def test_inst_83_a_checkout_path_that_would_add_lines_to_a_system_unit_is_refused(host, tmp_path):
-    """INST-83: DIR is NAME's: a line break in it would add a directive of NAME's choosing
-    (ExecStartPre=+…, run as root) to root's unit. No unit is written with it."""
-    host.root()
-    checkout = tmp_path / f"c\nExecStartPre=+/bin/touch {tmp_path}/pwned\n#"
-    (checkout / "drivers/orchestrator").mkdir(parents=True)
-    (checkout / "install.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
-    (checkout / "drivers/orchestrator/serve.sh").chmod(0o755)
-    done = host.install_host("--checkout", checkout)
-    assert done.returncode != 0
-    assert not (host.units / "claude-sandbox-orchestrator.service").exists()
-    assert all("ExecStartPre" not in p.read_text() for p in host.units.iterdir())
-
-
-# --- SECURITY.md: INST-97 --------------------------------------------------------------------------
-
-POLKIT = r"""
-const fs = require("fs");
-let rule;
-const polkit = {addRule: f => { rule = f; }, Result: {YES: "yes", NO: "no", AUTH_ADMIN: "auth_admin"}};
-new Function("polkit", fs.readFileSync(process.argv[1], "utf8"))(polkit);
-const asks = JSON.parse(process.argv[2]);
-console.log(JSON.stringify(asks.map(([id, verb, unit, user]) =>
-  rule({id, lookup: k => ({verb, unit})[k]}, {user}) === polkit.Result.YES)));
-"""
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node evaluates the polkit rule")
-@pytest.mark.parametrize("user", ["svc", 'sv"c\\x'], ids=["a plain name", "a name with a quote and a backslash"])
-def test_inst_97_the_polkit_rule_grants_name_only_restart_of_its_own_system_units(host, tmp_path, user):
-    """INST-97: the rule, as polkit's JavaScript runs it, says yes to NAME restarting a system unit
-    the copy's manifests mark `system`, and to nothing else: no other verb, unit, user or action;
-    the name JSON-quoted, so a quote in it changes nothing."""
-    host.root(user)
-    host.stub("getent", f'[ "$1" = passwd ] && printf "%s:x:1001:1001::{host.svc_home}:/bin/sh\\n" "$2"\n')
-    copy = drivers(host, name="root-copy")
-    checkout = drivers(host, name="svc-checkout")
-    done = host.install_host("--checkout", checkout, root=copy, user=user)
-    assert done.returncode == 0, done.stdout + done.stderr
-    rules = list(host.polkit.iterdir())
-    assert len(rules) == 1
-    manage = "org.freedesktop.systemd1.manage-units"
-    asks = [(manage, "restart", "b.service", user),            # the one thing allowed
-            (manage, "start", "b.service", user), (manage, "stop", "b.service", user),
-            (manage, "enable", "b.service", user), (manage, "reload", "b.service", user),
-            (manage, "restart", "a.service", user),            # a's unit is no system unit
-            (manage, "restart", "claude-sandbox-broker.service", user),
-            (manage, "restart", "sshd.service", user),
-            (manage, "restart", "b.service", "other"), (manage, "restart", "b.service", "svc" if user != "svc" else "root"),
-            ("org.freedesktop.systemd1.manage-unit-files", "restart", "b.service", user),
-            ("org.freedesktop.login1.reboot", "restart", "b.service", user)]
-    said = subprocess.run(["node", "-e", POLKIT, str(rules[0]), json.dumps(asks)], capture_output=True, text=True, timeout=30)
-    assert said.returncode == 0, said.stderr
-    assert json.loads(said.stdout) == [True] + [False] * (len(asks) - 1)
 
 
 # --- INST-11 with containers running -------------------------------------------------------------
@@ -386,8 +281,7 @@ def test_inst_11_containers_running_hold_back_sysbox_and_the_build_cache_only(ho
     host.without("sysbox-runc")
     sysbox_release(host)
     host.docker(running="abc123")
-    done = host.install_host("--checkout", REPO)
+    done = host.install_host()
     assert host.keep() == "2GB" and not (host.stubs / "sysbox-runc").exists()
     assert (host.units / "claude-sandbox-broker.socket").exists()
-    assert (host.units / "claude-sandbox-orchestrator.service").exists()
     assert calls(done, *RESTARTS_DOCKER) == [] and done.returncode == 0, done.stdout + done.stderr

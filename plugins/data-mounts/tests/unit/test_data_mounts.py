@@ -1,43 +1,47 @@
-"""plugins/data-mounts: the project's own data directory."""
+"""plugins/data-mounts: it asks the sandbox service for the project's data directory (DM-01, DM-02,
+SBX-09); what the service names, makes and mounts is src/services/tests/unit/test_data_dir.py's."""
 import pytest
 from support.harness import load
 
-# --- data-mounts ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("config, mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro"),
-                                          ({"readOnly": "true"}, "ro"), ({"readOnly": 1}, "rw"), ({"readOnly": 1.0}, "rw"),
-                                          ({"readOnly": "True"}, "rw")])
-def test_data_mounts_the_projects_own_directory(sb, config, mode):
-    sb.config({"plugins": {"data-mounts": config}})  # the file is project.json → project "project"
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    assert sb.plugin("data-mounts").ok().mounts == [f"{data}:/data" + (":ro" if mode == "ro" else "")]
-    assert data.is_dir()
+class Run:
+    """A run of the plugin API that records what the hook calls; `readOnly` its setting."""
 
+    def __init__(self, settings, answer="/d/project"):
+        self.settings, self.answer, self.calls = settings, answer, []
 
-def test_data_mounts_names_the_directory_after_the_repo_without_a_project_file(sb):
-    data = sb.tmp / "xdg/claude-sandbox/data/my-repo"
-    run = sb.plugin("data-mounts", REPO_URL="https://github.com/me/my-repo.git",
-                    XDG_DATA_HOME=sb.tmp / "xdg")
-    assert run.ok().mounts == [f"{data}:/data"]
+    def config(self, key, default=None):
+        return self.settings.get(key.lstrip("."), default)
 
+    def pass_data_dir(self, container_dir, read_only=False):
+        self.calls.append((container_dir, read_only))
+        return self.answer
 
-@pytest.mark.parametrize("url", ["..", "/x/.git", ".git", ".", "/", "//", "/x/..", "../"])
-def test_data_mounts_refuses_a_name_that_is_no_directory_of_its_own(sb, url):
-    """SEC-18, DM-04: the project's own directory and nothing else, never data/ itself or its parent."""
-    sb.plugin("data-mounts", REPO_URL=url).dies("cannot name a data directory after")
-    assert not (sb.home / ".local/share/claude-sandbox/data").exists()
+    def __getattr__(self, name):
+        raise AssertionError(f"data-mounts calls run.{name}")
 
 
-@pytest.mark.parametrize("path, name", [("a/b/c.json", "c.json"), ("a/b/", "b"), ("b", "b"), ("/", "/"), ("", ""),
-                                        ("git@github.com:me/repo.git", "repo.git")])
-def test_data_mounts_names_it_as_basename_does(path, name):
-    assert load("plugins/data-mounts/plugin.py").basename(path) == name
+def started(settings, answer="/d/project"):
+    hooks = []
+
+    class Api:
+        def on_start(self, fn):
+            hooks.append(fn)
+    load("plugins/data-mounts/plugin.py").register(Api())
+    run = Run(settings, answer)
+    [hook] = hooks
+    hook(run)
+    return run
 
 
-@pytest.mark.parametrize("config", [{}, {"readOnly": False}, {"readOnly": True}])
-def test_data_mounts_hands_a_sibling_data_read_only_whatever_read_only_says(sb, config):
-    """DEV-103: the demo container gets /data read-only, whatever readOnly gives the sandbox."""
-    sb.config({"plugins": {"data-mounts": config}})
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    run = sb.plugin("data-mounts", during=lambda stage: print(*stage.spec.spec_of("data-mounts"), sep="\n")).ok()
-    assert run.out.splitlines()[-1] == f"mount:ro:/data:{data}"
+@pytest.mark.parametrize("config, read_only", [({}, False), ({"readOnly": False}, False), ({"readOnly": True}, True),
+                                               ({"readOnly": "true"}, True), ({"readOnly": 1}, False),
+                                               ({"readOnly": 1.0}, False), ({"readOnly": "True"}, False)])
+def test_data_mounts_asks_for_the_projects_data_directory_at_data(config, read_only, capsys):
+    assert started(config).calls == [("/data", read_only)]
+    assert capsys.readouterr().out == f"📁 data-mounts: /d/project → /data ({'ro' if read_only else 'rw'})\n"
+
+
+def test_data_mounts_says_so_where_the_service_hands_no_path(capsys):
+    started({}, answer=None)
+    assert "the project data directory → /data (rw)" in capsys.readouterr().out

@@ -4,7 +4,8 @@ requests with their CI, its branches, a run's demo), as the polling service (ser
 it, one view per project however many drivers look; and the jobs that service runs, the only place
 it meets a plugin (SEC-30).
 
-    v = connect()                       the polling service of this user (started when none answers)
+    v = connect()                       the polling service of this user: its unit's daemon in HOME
+                                        (POLL-01; none is ever started here, SVC-08)
     v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
     h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
     w = Watch(v, changed); w.want(projects); w.view(P); w.close()
@@ -15,13 +16,25 @@ it meets a plugin (SEC-30).
                                                        directories, resolved (POLL-22)
     python -I views.py job catalog P                   project P's plugins, sources, filters,
                                                        declarations; the files they were read from
-    python -I views.py job source P PLUGIN NAME SECONDS   one source's part of the view
+    python -I views.py job worker P PLUGIN NAME        the source's job worker (POLL-10): the plugin
+                                                       loaded once, then a call a line on its input,
+                                                       each answered by a line (the service interface's
+                                                       jobs.Worker); its part of the view, run in this
+                                                       process, which the service kills at the call's
+                                                       timeout with whatever it started (POLL-11)
     python -I views.py job action P PLUGIN NAME ARG    one action, ARG as data (POLL-25)
+    python -I views.py job view-provide P PLUGIN TYPE WHICH   a token of P's configuration without a role
+                                                       from PLUGIN's provider (CRED-11), for the
+                                                       credentials service
+    python -I views.py job mint|provide|gives …        a run's job of the credentials service's, with
+                                                       the run's environment (credentials.py)
+    python -I views.py job stage RUN PID               the run's job of the sandbox service's: its
+                                                       hooks, with the run's environment (stages.py)
 
 A job prints one JSON line, {"ok": …} or {"error": why}. It works on project P's configuration
 without a role (POLL-04), from the service's own environment less every setting of the sandbox's
-(POLL-21), in a supervised process of its own which is killed, with whatever it started, at the
-call's timeout (the plugin interface's in_process: POLL-10, POLL-11).
+(POLL-21); a catalog's or an action's in a supervised process of its own which is killed, with
+whatever it started, at the call's timeout (the plugin interface's in_process: POLL-10, POLL-11).
 """
 from __future__ import annotations
 
@@ -36,18 +49,17 @@ if __name__ == "__main__":  # a job, as a process of its own: the core's package
 
 from common.host import SANDBOX, Die  # noqa: E402
 from interfaces.agent.host.agents import resolve_agent  # noqa: E402
-from interfaces.driver.host import environment  # noqa: E402
 from interfaces.driver.host.auth import apply_auth  # noqa: E402
 from interfaces.driver.host.scopes import settings_dir  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
+from interfaces.driver.host import credentials, stages  # noqa: E402
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
-from services.sandbox.host.sessions import scope  # noqa: E402
 
 Failed, Refused = _client.Failed, _client.Refused
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
@@ -67,19 +79,12 @@ class Views(_client.Client):
     """The polling service, as a driver asks it."""
     Failed, Refused = Failed, Refused
 
-    def _prefix(self):
-        return scope()
-
-    def _command(self, script):
-        """A service started here reads the host services' environment file itself before it is one
-        (INST-90, INST-91, INST-94), and refuses to start without a safe one."""
-        return [sys.executable, "-I", str(Path(environment.__file__).resolve()), "polling service", *script]
-
 
 def connect(folder=None, env=None) -> Views:
-    """The polling service of this user, its socket in ~/.local/state/claude-sandbox/poll (or
-    `folder`), greeted with this process's settings directory (or `env`'s: POLL-22)."""
-    return Views(folder, job=JOB, hello=identity(env))
+    """The polling service of this user, its socket in $HOME/.local/state/claude-sandbox/poll (of
+    `env`'s HOME, or `folder`), greeted with this process's settings directory (or `env`'s: POLL-22).
+    No client starts one: its systemd user unit's answers (POLL-01, SVC-08)."""
+    return Views(folder, job=JOB, hello=identity(env), env=env)
 
 
 def kept(last, view):
@@ -259,17 +264,16 @@ class Context:
         return found
 
     def loaded(self, name: str):
-        """Plugin `name`'s plugin.py loaded and the view's token interface (runs.view_plugin); (None,
-        None) for a plugin without one."""
+        """Plugin `name`'s plugin.py loaded (runs.view_plugin); None for a plugin without one."""
         p = self.plugin(name)
-        return view_plugin(self.enabled, self.root, self.env, p) if p.python else (None, None)
+        return view_plugin(p, self.root) if p.python else None
 
 
 def catalog(name: str, environ_: dict | None = None) -> dict:
     """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
     that raises is a note naming the plugin: PLG-17)."""
     ctx = Context(name, environ_)
-    plugins, sources = [], []
+    plugins, sources, loaded = [], [], {}
     for p in ctx.enabled:
         entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": []}
         if p.python:
@@ -278,39 +282,105 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             except Die as e:
                 entry["notes"].append(str(e))
             else:
+                loaded[p.name] = api
                 entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions))
                 sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
                             for n, s in api.sources.items()]
         plugins.append(entry)
     return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
+            # The token providers of the configuration without a role, for the credentials service (CRED-13).
+            "providers": providers_of(loaded),
             # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
             "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
 
 
-def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -> dict:
-    """One source of project `name`'s plugin: its part of the view (PLG-23). What fails raises."""
-    ctx = Context(name, environ_)
-    api, tokens = ctx.loaded(plugin)
-    if api is None or source_ not in api.sources:
-        raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
-    view = view_env(api, ctx.env, tokens)
-    result = api.sources[source_].fn(view)
-    if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
-        raise Die(f"returned {type(result).__name__}, not its part of the view.")
-    out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
-    out["notes"] = [*map(str, view.notes), *out["notes"]]
-    return out
+def worker(name: str, plugin: str, source_: str) -> int:
+    """Project `name`'s plugin's source `source_`'s job worker (POLL-10): its plugin loaded once, in
+    this process, then each call a line on its standard input answered by a line on its standard
+    output, {"ok": its part of the view} or {"error": why}, after a first line {"ready": true}
+    ({"error": why}, and its end, where the plugin or its source could not be had). What the plugin's
+    code prints, and what it starts reads and writes, are nothing of the calls': its standard output
+    goes to the standard error, its input is /dev/null. It is the subreaper of what its calls start,
+    so that the service that ends it ends that too (POLL-11, POLL-36)."""
+    calls = os.fdopen(os.dup(0), "rb")
+    answers = os.dup(1)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    _prctl()(36, 1)  # PR_SET_CHILD_SUBREAPER: an orphan of a call's is this worker's, killed with it
+
+    def say(value) -> None:
+        try:
+            data = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
+        except (TypeError, ValueError) as e:
+            data = json.dumps({"error": f"returned what is not JSON ({e})"}).encode() + b"\n"
+        while data:
+            data = data[os.write(answers, data):]
+
+    try:
+        ctx = Context(name)
+        api = ctx.loaded(plugin)
+        if api is None or source_ not in api.sources:
+            raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
+    except BaseException as e:  # noqa: BLE001 - whatever it was, the service says it
+        say({"error": str(e) or type(e).__name__})
+        return 0
+    say({"ready": True})
+    for _ in calls:
+        try:
+            view = view_env(api, ctx.env, name, JOB)
+            result = api.sources[source_].fn(view)
+            if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
+                raise Die(f"returned {type(result).__name__}, not its part of the view.")
+            out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
+            out["notes"] = [*map(str, view.notes), *out["notes"]]
+            said = {"ok": out}
+        except BaseException as e:  # noqa: BLE001 - whatever it was, the service says it
+            said = {"error": str(e) or type(e).__name__}
+        for stream in (sys.stdout, sys.stderr):
+            stream.flush()
+        say(said)
+        _reap()
+    return 0
+
+
+def _reap() -> None:
+    """The ended processes this worker adopted (a subreaper's), reaped between two calls."""
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
 
 
 def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None = None):
     """One action of project `name`'s plugin with `arg`, as data (PLG-27): returns where it did
     it, with what the action returned (JSON, None for nothing), raises with what failed (PLG-28)."""
     ctx = Context(name, environ_)
-    api, tokens = ctx.loaded(plugin)
+    api = ctx.loaded(plugin)
     fn = api and api.actions.get(action_)
     if fn is None:
         raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
-    return fn(view_env(api, ctx.env, tokens), arg)
+    return fn(view_env(api, ctx.env, name, JOB), arg)
+
+
+def view_provide(name: str, plugin: str, kind: str, which: str):
+    """A token of project `name`'s configuration without a role from `plugin`'s provider of type
+    `kind` (CRED-11): what the credentials service runs for a polling job's token request."""
+    ctx = Context(name)
+    found = ctx.plugin(plugin)
+    if not found.python:
+        raise Die(f"Plugin '{plugin}' provides no {kind} tokens.")
+    api = load(found, ctx.root)
+    fn = next((mint for k, mint, _, _ in api.providers if k == kind), None)
+    if fn is None:
+        raise Die(f"Plugin '{plugin}' provides no {kind} tokens.")
+    env = {k: v for k, v in ctx.env.items() if k not in ("RUN_ID", "RUN_DATE", "RESUME")}
+    return credentials.provided(fn(credentials.request(plugin, ctx.root / plugin, kind, which, env, without_role=True)))
 
 
 def job(argv: list[str]) -> dict:
@@ -318,7 +388,7 @@ def job(argv: list[str]) -> dict:
     or runs a plugin's code runs supervised, under the call's timeout."""
     kind, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
-        if kind in ("catalog", "source", "action"):  # a plugin's code reads os.environ too (POLL-21)
+        if kind in ("catalog", "action"):  # a plugin's code reads os.environ too (POLL-21)
             bare = without_settings(dict(os.environ), declared(os.environ))
             os.environ.clear()
             os.environ.update(bare)
@@ -326,8 +396,6 @@ def job(argv: list[str]) -> dict:
             return {"ok": identity()}
         if kind == "catalog" and len(args) == 1:
             return {"ok": in_process(lambda: catalog(args[0]), TIMEOUT)}
-        if kind == "source" and len(args) == 4:
-            return {"ok": in_process(lambda: source(*args[:3]), float(args[3]))}
         if kind == "action" and len(args) == 4:
             done = in_process(lambda: action(*args), TIMEOUT)
             return {"ok": {} if done is None else done}
@@ -338,9 +406,24 @@ def job(argv: list[str]) -> dict:
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] != "job":
-        print("usage: views.py job paths | catalog P | source P PLUGIN NAME SECONDS | action P PLUGIN NAME ARG", file=sys.stderr)
+        print("usage: views.py job paths | catalog P | worker P PLUGIN NAME | action P PLUGIN NAME ARG",
+              file=sys.stderr)
         return 2
     os.chdir(SANDBOX)
+    if argv[1:2] and argv[1] in credentials.RUN_JOBS:  # a run's job: the run's environment, as it is
+        return credentials.run_job(argv[1:])
+    if argv[1:2] == ["stage"]:  # the run's job of the sandbox service (SBX-01): its hooks, with the run's environment
+        return stages.job(argv[2:])
+    if argv[1:2] == ["worker"] and len(argv) == 5:  # a source's job worker (POLL-10), the service's environment less the sandbox's settings (POLL-21)
+        bare = without_settings(dict(os.environ), declared(os.environ))
+        os.environ.clear()
+        os.environ.update(bare)
+        return worker(*argv[2:])
+    if argv[1:2] == ["view-provide"] and len(argv) == 6:  # the configuration without a role (POLL-21)
+        bare = without_settings(dict(os.environ), declared(os.environ))
+        os.environ.clear()
+        os.environ.update(bare)
+        return credentials.answer_job(lambda: view_provide(*argv[2:]))
     sys.stdout.write(json.dumps(job(argv[1:]), separators=(",", ":"), ensure_ascii=False) + "\n")
     sys.stdout.flush()
     return 0

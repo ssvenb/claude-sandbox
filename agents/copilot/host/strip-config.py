@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Copilot CLI's config.json without its credentials, for the run's copy of ~/.copilot (agent.py's home):
 
-    strip-config.py ~/.copilot/config.json RUN_COPY/config.json
+    strip-config.py ~/.copilot/config.json -          (the JSON on stdout: the agent service puts it)
 
 Drops the tokens a plain-text login keeps there (copilotTokens, copilot_tokens) and those of MCP
-servers (authTokens). Exits 1, writing nothing, when the file is not JSON it can read.
+servers (authTokens). Exits 1, printing nothing, when the file is not JSON it can read. It writes no
+file (SVC-50): the JSON goes to stdout alone, `-` its one destination.
 """
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -21,9 +21,10 @@ def main(src: str, dst: str) -> int:
     data = read_config(src)
     if not data and Path(src).read_text(encoding="utf-8", errors="replace").strip() not in ("", "{}"):
         return 1
-    kept = {k: v for k, v in data.items() if k not in SECRETS}
-    with open(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as fh:
-        json.dump(kept, fh, indent=2)
+    if dst != "-":
+        print("strip-config.py: writes to stdout alone (-)", file=sys.stderr)
+        return 2
+    json.dump({k: v for k, v in data.items() if k not in SECRETS}, sys.stdout, indent=2)
     return 0
 
 

@@ -1,8 +1,8 @@
 # The upstream-proxy's model
 
 `upstream-proxy.smt2` models REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins ›
-upstream-proxy (SPEC-33): how the sandbox's run checks a route at its start and starts, shares and
-stops the host proxy, and how the proxy relays or refuses a request on the route.
+upstream-proxy (SPEC-33): how the sandbox's run checks a route at its start and has the one credential
+proxy serve and stop its own route set, and how the proxy relays or refuses a request on the route.
 
 The diagram shows one run, whichever driver started it, and one request on one of its routes. Each
 transition is labelled with its condition and the requirements whose clauses give it. Which
@@ -14,8 +14,7 @@ stateDiagram-v2
     state "Plugin not run" as Idle
     state "Checking the routes" as Checking
     state "Checking the credential" as Credential
-    state "Starting the host proxy" as Starting
-    state "Sharing the running proxy" as Sharing
+    state "The credential proxy serving the run's route set" as Serving
     state "Run stopped with an error message" as Stopped
     state "Container running, route reachable" as Up
     state "Request on the route" as Request
@@ -25,8 +24,7 @@ stateDiagram-v2
     state "Answered with 502" as R502
     state "Relayed with the credential" as Relayed
     state "Upstream's answer handed back" as Answered
-    state "Proxy stopped" as ProxyStopped
-    state "Proxy left to the other runs" as ProxyKept
+    state "The run's route set stopped" as RoutesStopped
 
     [*] --> Idle : no routes, grants or not (UPX-02)
     [*] --> Checking : routes not empty (UPX-01)
@@ -35,10 +33,8 @@ stateDiagram-v2
     Checking --> Credential : routes valid
     Credential --> Stopped : entry missing, of another type or lacking a field, or the file open to others (UPX-08)
     Credential --> Stopped : GCP token cannot be minted (UPX-23)
-    Credential --> Starting : no run has the proxy running (UPX-24)
-    Credential --> Sharing : another run has it running (UPX-24, UPX-25)
-    Starting --> Up : sockets mounted read-only (UPX-03)
-    Sharing --> Up : sockets mounted read-only (UPX-03)
+    Credential --> Serving : the credential proxy serves the run's own route set, the run's environment (UPX-24, UPX-25)
+    Serving --> Up : sockets mounted read-only (UPX-03)
     Up --> Request : a client calls the route's port
     Request --> R403 : method or path not listed (UPX-16, UPX-18)
     Request --> R403 : a dot segment, on every route (UPX-19)
@@ -47,16 +43,14 @@ stateDiagram-v2
     Request --> R502 : credential cannot be read or minted (UPX-34)
     Request --> Relayed : permitted (UPX-16, UPX-17), own auth headers dropped (UPX-36), the whole body, chunked or not (UPX-39)
     Relayed --> R502 : upstream unreachable or silent (UPX-35)
-    Relayed --> Answered : to the route's upstream alone (UPX-20), through the host's HTTP(S)_PROXY where set (UPX-41), a 3xx not followed (UPX-21, UPX-38)
+    Relayed --> Answered : to the route's upstream alone (UPX-20), through the serving run's HTTP(S)_PROXY where set (UPX-41), a 3xx not followed (UPX-21, UPX-38)
     R403 --> Up
     R413 --> Up
     R400 --> Up
     R502 --> Up
     Answered --> Up
-    Up --> ProxyStopped : run ends, the last to use it (UPX-24)
-    Up --> ProxyKept : run ends, another still shares it (UPX-24)
-    ProxyStopped --> [*]
-    ProxyKept --> [*]
+    Up --> RoutesStopped : run stops them or closes (UPX-24)
+    RoutesStopped --> [*]
     Stopped --> [*]
     Idle --> [*]
 ```

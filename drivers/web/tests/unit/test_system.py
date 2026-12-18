@@ -37,10 +37,9 @@ class Systemd:
                   "system": f"0::/system.slice/{own and own[0]}"}[own and own[1]]
         (tmp_path / "cgroup").write_text(cgroup + "\n")
         monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
-        for name, units in {"orchestrator": [{"name": "a.service", "command": "serve.sh", "system": True}],
+        for name, units in {"orchestrator": [{"name": "a.service", "command": "serve.sh"}],
                             "web": [{"name": WEB, "command": "serve.sh"}],
-                            "other": [{"name": "b.service", "command": "b.sh", "system": True},
-                                      {"name": "c.service", "command": "c.sh", "system": False}]}.items():
+                            "other": [{"name": "b.service", "command": "b.sh"}, {"name": "c.service", "command": "c.sh"}]}.items():
             (tmp_path / "drivers" / name).mkdir(parents=True)
             (tmp_path / "drivers" / name / "driver.json").write_text(json.dumps({"name": name, "units": units}))
         monkeypatch.setattr(paths, "ROOT", tmp_path)
@@ -106,24 +105,17 @@ def test_a_step_that_fails_says_what_it_printed(monkeypatch, out, err):
 
 # --- WEB-236..239: the units the drivers declare -------------------------------------------------
 
-def test_web_236_restarts_each_running_unit_in_the_scope_it_runs_in(monkeypatch, tmp_path):
-    """WEB-236: a.service runs as a user unit, b.service as a system unit, c.service (declared
-    without "system") as a user unit: each is restarted there; the server's own is not, it restarts
-    itself detached after the answer."""
-    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user", "b.service": "system", "c.service": "user"})
+def test_web_236_restarts_each_running_unit(monkeypatch, tmp_path):
+    """WEB-236: a.service and c.service run, b.service does not: each running one is restarted as the
+    user unit it is (INST-71 restarts one only when its command changes); the server's own is not, it
+    restarts itself detached after the answer. Only is-active is asked whether one runs: a `try-restart`
+    of a unit that is not loaded succeeds and does nothing."""
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user", "c.service": "user"})
     assert system.sync() == {"restarting": True, "failed": []}
+    assert ["--user", "is-active", "--quiet", "b.service"] in sd.calls
     assert sd.restarts() == [["--user", "--no-ask-password", "restart", "a.service"],
-                             ["--no-ask-password", "restart", "b.service"],
                              ["--user", "--no-ask-password", "restart", "c.service"]]
     assert sd.spawned == [system.later("systemctl", "--user", "restart", WEB)]
-
-
-def test_web_236_a_user_unit_declared_without_system_is_restarted(monkeypatch, tmp_path):
-    """WEB-236: not only the units that may run as system units (INST-71 restarts a user unit only
-    when its command changes)."""
-    sd = Systemd(monkeypatch, tmp_path, active={"c.service": "user"})
-    system.sync()
-    assert sd.restarts() == [["--user", "--no-ask-password", "restart", "c.service"]]
 
 
 def test_web_236_237_the_servers_own_unit_is_skipped_and_restarted_last_detached(monkeypatch, tmp_path):
@@ -175,15 +167,6 @@ def test_web_236_in_no_declared_unit_every_running_unit_is_restarted_but_not_the
     assert sd.spawned == []
 
 
-def test_web_236_a_system_unit_is_not_taken_for_a_user_unit_that_is_not_loaded(monkeypatch, tmp_path):
-    """WEB-236: a `systemctl --user try-restart` of a unit that is not loaded succeeds and does
-    nothing; the system unit is found with is-active and restarted as one."""
-    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "system"})
-    system.sync()
-    assert ["--user", "is-active", "--quiet", "a.service"] in sd.calls
-    assert sd.restarts() == [["--no-ask-password", "restart", "a.service"]]
-
-
 def test_web_236_the_units_restart_before_the_server_answers_and_restarts_itself(monkeypatch, tmp_path):
     sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
     order = []
@@ -196,7 +179,7 @@ def test_web_236_the_units_restart_before_the_server_answers_and_restarts_itself
 
 @pytest.mark.parametrize("missing", [False, True])
 def test_web_237_a_unit_that_does_not_run_is_left_alone_and_no_failure(monkeypatch, tmp_path, missing):
-    """WEB-237: stopped or not registered (is-active fails in both scopes), or no systemctl at all."""
+    """WEB-237: stopped or not registered (is-active fails), or no systemctl at all."""
     sd = Systemd(monkeypatch, tmp_path, missing=missing)
     assert system.sync() == {"restarting": True, "failed": []}
     assert sd.restarts() == [] and len(sd.spawned) == 1
@@ -206,8 +189,8 @@ def test_web_238_239_a_refused_restart_is_said_and_the_server_restarts_all_the_s
     """WEB-238: the unit and systemd's message are in the answer; WEB-239: the server still restarts;
     the other units are restarted too."""
     denied = "Failed to restart a.service: Access denied"
-    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "system", "b.service": "user"},
-                 refused={("system", "a.service"): denied})
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user", "b.service": "user"},
+                 refused={("user", "a.service"): denied})
     assert system.sync() == {"restarting": True, "failed": [{"unit": "a.service", "message": denied}]}
     assert ["--user", "--no-ask-password", "restart", "b.service"] in sd.restarts()
     assert sd.spawned == [system.later("systemctl", "--user", "restart", WEB)]
@@ -227,7 +210,7 @@ def test_web_238_a_restart_that_hangs_counts_as_failed(monkeypatch, tmp_path):
 
 
 def test_web_236_not_under_systemd_no_unit_is_restarted(monkeypatch, tmp_path):
-    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user", "b.service": "system"})
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user", "b.service": "user"})
     monkeypatch.delenv("INVOCATION_ID")
     assert system.sync() == {"restarting": False, "failed": []}
     assert sd.calls == [] and sd.spawned == []

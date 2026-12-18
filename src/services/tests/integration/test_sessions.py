@@ -1,6 +1,7 @@
-"""The session daemon as a process of its own (src/services/sandbox/host/daemon.py, started by its
-client), its sessions real processes under their holders: a stand-in run.sh from boot to its end,
-through a daemon that leaves, one that is replaced, and a machine that goes down.
+"""The session daemon as a process of its own (the sandbox service's daemon, src/services/sandbox/host/
+daemon.py, started as its unit starts it: acceptance/services.py's Daemon), its sessions real
+processes under their holders: a stand-in run.sh from boot to its end, through a daemon that stops
+and starts again (a restart of its unit, an update), and a machine that goes down.
 """
 import json
 import os
@@ -22,17 +23,24 @@ STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent s
 
 @pytest.fixture
 def held(tmp_path, monkeypatch):
-    """A client of a daemon of this test's own (started on first use), and sessions on the stub:
-    `held.start(run_id)`, `held.until(id, test)` (asked of the session's snapshot)."""
+    """A client of the sandbox service's daemon of this test's own HOME (a short path, as install.sh
+    leaves it), and sessions on the stub: `held.start_run(run_id)`, `held.until(id, test)` (asked of
+    the session's snapshot), `held.daemon` (stop() and start() it: a restart of its unit)."""
+    import shutil
+    import tempfile
+    from acceptance.services import SANDBOX, Daemon, prepare
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
     # It waits for as long as a file `docker-hold` lies in the test's folder: a Docker slow to answer.
     docker.write_text(f'#!/bin/sh\nwhile [ -e "{tmp_path}/docker-hold" ]; do sleep 0.02; done\necho "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    path = f"{tmp_path}/bin:/usr/bin:/bin"
+    monkeypatch.setenv("PATH", path)
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")  # the stand-in docker, never a host's broker
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
-    c = client.Client(tmp_path / "sessions")
+    home = Path(tempfile.mkdtemp(prefix="ss-", dir="/tmp"))
+    prepare(home, {"PATH": path})
+    service = Daemon(home, {**os.environ, "HOME": str(home)}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+    c = client.Client(env={**os.environ, "HOME": str(home)})
     env = {**os.environ, "STUB_BOOT": "0.05", "STUB_DIR": str(tmp_path)}
 
     def start(run_id="0a1b2c", kind="--run-id", **more):
@@ -46,20 +54,22 @@ def held(tmp_path, monkeypatch):
                 return snapshot
             time.sleep(0.02)
         raise AssertionError(f"still {snapshot['status']}: {snapshot['events'][-3:]}")
-    c.start_run, c.until, c.tmp = start, until, tmp_path
+    c.start_run, c.until, c.tmp, c.daemon = start, until, tmp_path, service
     yield c
     try:
+        if service.proc is None or service.proc.poll() is not None:
+            service.start()
         for s in c.list():
             c.remove(s["id"])
         for _ in range(250):
-            if not any((tmp_path / "sessions").glob("*/pid")):
+            if not any(c.dir.glob("*/pid")):
                 break
             time.sleep(0.02)
     finally:
         (tmp_path / "docker-hold").unlink(missing_ok=True)
         (tmp_path / "hold").unlink(missing_ok=True)
-        c.spawn = False
-        c.shutdown()
+        service.stop()
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def prompts(c):
@@ -70,17 +80,18 @@ def prompts(c):
 
 
 def pid_of(c):
-    return c.call("hello")["pid"]
+    return c.daemon.proc.pid
 
 
-def test_a_client_starts_the_daemon_once_however_many_ask_at_once(held):
-    pids = []
-    threads = [threading.Thread(target=lambda: pids.append(client.Client(held.dir).call("hello")["pid"])) for _ in range(8)]
+def test_every_client_of_a_home_reaches_its_one_daemon(held):
+    """INST-141, INST-142: clients at once, each answered by the service's daemon of the HOME."""
+    said = []
+    threads = [threading.Thread(target=lambda: said.append(client.Client(env=held.env).call("hello")["service"])) for _ in range(8)]
     for t in threads:
         t.start()
     for t in threads:
         t.join(20)
-    assert len(pids) == 8 and len(set(pids)) == 1 and pids[0] != os.getpid()
+    assert said == ["sandbox"] * 8
     assert (held.dir / "daemon.sock").exists() and (held.dir.stat().st_mode & 0o777) == 0o700  # yours alone
 
 
@@ -124,10 +135,10 @@ def test_a_session_runs_on_through_a_daemon_that_leaves_and_one_that_takes_its_p
     held.prompt(s["id"], "change it")
     held.until(s["id"], lambda snap: snap["ready"])
     first = pid_of(held)
-    held.shutdown()  # an update, say: perhaps mid-turn
-    assert not (held.dir / "daemon.sock").exists()
+    held.daemon.stop()  # an update, say: perhaps mid-turn
+    held.daemon.start()
     back = held.until(s["id"], lambda snap: snap["status"] == "idle" and any(e["type"] == "turn" for e in snap["events"]))
-    assert pid_of(held) != first  # another daemon, started as it was asked
+    assert pid_of(held) != first  # another daemon
     kinds = [e["type"] for e in back["events"]]
     assert kinds.count("user") == 1 and kinds.count("turn") == 1  # what it said meanwhile is caught up on, once
     assert next(e for e in back["events"] if e.get("id") == "a1")["text"].startswith("Done with “change it”.")
@@ -136,24 +147,11 @@ def test_a_session_runs_on_through_a_daemon_that_leaves_and_one_that_takes_its_p
     held.until(s["id"], lambda snap: snap["status"] == "question")
     held.stop(s["id"])
     held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
-    held.shutdown()
+    held.daemon.stop()
+    held.daemon.start()
     again = held.get(s["id"])  # an ended one stays listed, to read and resume
     assert again["exit"] is not None and again["title"] == "change it" and not again["lost"]
     assert held.snapshot(s["id"])["events"][-1]["type"] == "exit"
-
-
-def test_a_daemon_of_other_code_makes_way_for_one_of_the_clients(held, monkeypatch):
-    """An update: the running daemon is the old code, and no session ends for it being replaced."""
-    s = held.start_run()["session"]
-    held.until(s["id"], lambda snap: snap["ready"])
-    old = pid_of(held)
-    monkeypatch.setattr(daemon, "stamp", lambda: "newer code")  # this client's
-    updated = client.Client(held.dir)
-    assert updated.get(s["id"])["exit"] is None and updated.call("hello")["pid"] != old
-    with pytest.raises(ProcessLookupError):
-        for _ in range(100):
-            os.kill(old, 0)
-            time.sleep(0.02)
 
 
 def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_nothing(held):
@@ -189,7 +187,7 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
     folder = held.dir / s["id"]
     child = int((folder / "pid").read_text())
     holder = int(Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1])  # its child's parent
-    os.kill(pid_of(held), signal.SIGKILL)  # a reboot: the daemon, the holder and the sandbox go at once, without a word
+    held.daemon.kill()  # a reboot: the daemon, the holder and the sandbox go at once, without a word
     os.kill(holder, signal.SIGKILL)  # before its child, so it cannot say how that ended
     os.killpg(child, signal.SIGKILL)
     for _ in range(250):
@@ -199,7 +197,8 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
         except ProcessLookupError:
             break
     assert not (folder / "exit").exists()
-    back = held.get(s["id"])  # the next daemon, started as it is asked
+    held.daemon.start()
+    back = held.get(s["id"])  # the next daemon
     assert (back["exit"], back["lost"], back["title"]) == (-1, True, "long")
     resumed = held.start_run(kind="--resume")["session"]
     held.until(resumed["id"], lambda snap: len(prompts(held)) == 2)
@@ -210,15 +209,14 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
     s = held.start_run()["session"]
     held.until(s["id"], lambda snap: snap["ready"])
     held.prompt(s["id"], "now exit")
-    held.spawn = False
-    held.shutdown()
+    held.daemon.stop()
     for _ in range(250):
         if (held.dir / s["id"] / "exit").exists():
             break
         time.sleep(0.02)
     else:
         raise AssertionError("the session never ended")
-    held.spawn, held.checked = True, False
+    held.daemon.start()
     # Its holder may still wait to tell a daemon how it ended (none listened as it did): the next
     # one's pump hears it, as the answers to the first questions go out.
     back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]
@@ -230,14 +228,22 @@ DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
 
 @pytest.fixture
 def served(tmp_path, monkeypatch):
-    """The daemon in this process (to hold its first start in the making), its sessions real processes
-    under their holders, asked over its socket by clients of their own, as different drivers ask it."""
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    """The daemon in this process (to hold its first start in the making), in a HOME of its own, its
+    sessions real processes under their holders, asked over its socket by clients of their own, as
+    different drivers ask it."""
+    import shutil
+    import tempfile
+    from acceptance.services import prepare
+    path = f"{tmp_path}/bin:/usr/bin:/bin"
+    monkeypatch.setenv("PATH", path)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/docker").write_text("#!/bin/sh\n")
     (tmp_path / "bin/docker").chmod(0o755)
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    held = daemon.Daemon(sessions.Sessions(tmp_path / "sessions"))
+    home = Path(tempfile.mkdtemp(prefix="sv-", dir="/tmp"))
+    prepare(home, {"PATH": path})
+    held = daemon.Sandbox()
+    held.start({"HOME": str(home), "PATH": path})
     threading.Thread(target=held.serve, daemon=True).start()
     env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
 
@@ -245,7 +251,7 @@ def served(tmp_path, monkeypatch):
         return c.start(argv=[sys.executable, str(STUB), "--run-id", run_id, "--chat"], cwd=tmp_path, env=env, run_id=run_id,
                        key=f"app/{run_id}", meta={"project": "app", "role": "coder"}, locks=DEMO,
                        prompt={"text": f"build it, {run_id}"})
-    held.start, held.client = start, lambda: client.Client(tmp_path / "sessions", spawn=False)
+    held.start_run, held.client = start, lambda: client.Client(env={**os.environ, "HOME": str(home)})
     yield held
     for s in held.sessions.live():
         s.stop()
@@ -254,7 +260,8 @@ def served(tmp_path, monkeypatch):
             if s.exit is not None:
                 break
             time.sleep(0.02)
-    held.close()
+    held.stop()
+    shutil.rmtree(home, ignore_errors=True)
 
 
 def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
@@ -277,7 +284,7 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
 
     def one(run_id):
         try:
-            results[run_id] = served.start(served.client(), run_id)["session"]
+            results[run_id] = served.start_run(served.client(), run_id)["session"]
         except sessions.Conflict as e:
             results[run_id] = e
         arrived.set()
@@ -294,10 +301,10 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
     asking = served.client()
     assert [s["run_id"] for s in asking.list()] == ["aaaaaa"]  # nothing of the refused one
     with pytest.raises(sessions.Conflict, match="run aaaaaa"):  # nor of a third, later
-        served.start(served.client(), "cccccc")
+        served.start_run(served.client(), "cccccc")
     asking.stop(results["aaaaaa"]["id"])
     for _ in range(500):
         if asking.get(results["aaaaaa"]["id"])["exit"] is not None:
             break
         time.sleep(0.02)
-    assert served.start(served.client(), "cccccc")["new"]  # the holder ended: the branch is free
+    assert served.start_run(served.client(), "cccccc")["new"]  # the holder ended: the branch is free

@@ -28,12 +28,20 @@ def test_GH_02_where_the_github_plugin_is_enabled_for_a_run_its_image_installs_g
     assert "github" not in done.build_args["ENABLED_PLUGINS"].split()
 
 
-def test_GH_03_the_runs_github_tokens_are_minted_as_its_credentials_and_mounted_read_only(run):
+def test_GH_03_CRED_01_CRED_06_the_runs_github_tokens_are_minted_as_the_credentials_services_and_mounted_read_only(run, sb):
+    """GH-03: the run's github tokens are minted as its credentials and mounted read-only at
+    /run/credentials; on the credentials service (CRED-06): they are timed credentials the service
+    mints, in the run's directory of the credentials service's own
+    ($HOME/.local/state/claude-sandbox/credentials, CRED-01)."""
+    from pathlib import Path
     done = run(config(**TOKENS))
     assert done.returncode == 0, done.stderr
     assert any(b.endswith(":/run/credentials:ro") for b in done.binds)
     assert done.seen == {"github-token": "tok", "github-token-all": "tok", "github-permissions": "tok"}
     assert "🔑 Credentials: github-token github-token-all github-permissions" in done.stdout  # refreshed as the run's (TOK-14)
+    [source] = [Path(b.split(":")[0]) for b in done.binds if b.split(":")[1] == "/run/credentials"]
+    service = Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials"
+    assert service in source.parents, f"CRED-01: /run/credentials is {source}, not a run's directory in {service}"
 
 
 def test_GH_03_TOK_69_a_project_groups_run_gets_its_github_tokens_mounted_too(run):

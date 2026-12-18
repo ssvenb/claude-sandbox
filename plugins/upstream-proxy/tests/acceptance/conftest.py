@@ -325,9 +325,21 @@ class _Unix(http.client.HTTPConnection):
         self.unix = path
 
     def connect(self):
+        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
+        # credential proxy's run directories lie deep in HOME (CPX-01).
+        import tempfile
+        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
+        link.symlink_to(Path(self.unix).parent)
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.connect(self.unix)
+        try:
+            self.sock.connect(str(link / Path(self.unix).name))
+        except OSError:
+            self.sock.close()
+            raise
+        finally:
+            link.unlink()
+            link.parent.rmdir()
 
 
 @dataclass
@@ -440,3 +452,5 @@ def run_sh(sb, short_tmp):
         created = FakeDocker(sb.tmp / "fake-docker").created()
         return done, (created[-1] if created else None)
     return run
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

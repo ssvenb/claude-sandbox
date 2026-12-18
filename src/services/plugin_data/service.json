@@ -1,0 +1,5 @@
+{
+  "name": "claude-sandbox-plugin-data.service",
+  "description": "claude-sandbox plugin data service (what plugins keep on the host: the web UI's items and their own state, per run or per plugin)",
+  "command": "host/daemon.py"
+}

@@ -25,31 +25,15 @@ def posts(api):
 # --- NB-02 -----------------------------------------------------------------------------------------
 
 @needs_tun
-def test_NB_02_the_peer_is_named_sandbox_RUN_ID_by_default(sb, api, nb_pat, services, make_netbird):
-    """NB-02: no hostname: the run's peer, and so the key minted for it, is named sandbox-<RUN_ID>."""
-    nb_pat(api)
-    services(make_netbird())
-    sb.plugin("vpn").ok()
-    assert [p["body"]["name"] for p in posts(api)] == ["sandbox-abc123"], api.calls()
-
-
-@needs_tun
-def test_NB_02_the_peer_is_named_by_the_services_hostname(sb, api, nb_pat, services, make_netbird):
-    """NB-02: the NetBird service's hostname set: the peer, and the key minted for it, take that name."""
-    nb_pat(api)
-    services(make_netbird(hostname="my-peer"))
-    sb.plugin("vpn").ok()
-    assert [p["body"]["name"] for p in posts(api)] == ["my-peer"], api.calls()
-
-
-@needs_tun
 def test_NB_02_the_container_enrols_as_its_own_peer_with_the_runs_key_under_its_name(sb, api, nb_pat, services,
                                                                                   make_netbird, hosted, booted):
-    """NB-02: the container's root stage brings the NetBird client up with the setup key minted for the
-    run and the peer's name (sandbox-<RUN_ID> by default)."""
+    """NB-02: no hostname: the run's peer, and so the key minted for it, is named sandbox-<RUN_ID>; the
+    container's root stage brings the NetBird client up with the setup key minted for the run and that
+    name."""
     nb_pat(api)
     services(make_netbird())
     boot = booted(hosted("vpn"))
+    assert [p["body"]["name"] for p in posts(api)] == ["sandbox-abc123"], api.calls()
     boot.run.ok()
     assert boot.up is not None, f"netbird up never ran:\n{boot.run.out}\n{boot.run.err}"
     assert boot.up[boot.up.index("--setup-key") + 1] == "MINTED-KEY-k1"
@@ -58,10 +42,12 @@ def test_NB_02_the_container_enrols_as_its_own_peer_with_the_runs_key_under_its_
 
 @needs_tun
 def test_NB_02_the_container_enrols_under_the_services_hostname(sb, api, nb_pat, services, make_netbird, hosted, booted):
-    """NB-02: with the service's hostname, the container's peer takes that name."""
+    """NB-02: the NetBird service's hostname set: the peer, and the key minted for it, take that name,
+    and so does the container's peer."""
     nb_pat(api)
     services(make_netbird(hostname="my-peer"))
     boot = booted(hosted("vpn"))
+    assert [p["body"]["name"] for p in posts(api)] == ["my-peer"], api.calls()
     boot.run.ok()
     assert boot.up is not None, f"netbird up never ran:\n{boot.run.out}\n{boot.run.err}"
     assert boot.up[boot.up.index("--hostname") + 1] == "my-peer"
@@ -317,10 +303,14 @@ def test_NB_06_a_netbird_setup_key_stops_the_run_saying_to_use_a_netbird_pat(sb,
 
 
 @needs_tun
-def test_NB_14_SEC_10_the_minted_setup_key_is_a_file_of_its_own_in_run_credentials_never_a_variable(
+def test_NB_14_SEC_10_CRED_02_the_minted_setup_key_is_a_file_of_its_own_in_run_credentials_never_a_variable(
         sb, api, nb_pat, services, make_netbird, hosted):
     """NB-14, SEC-10: the setup key minted from the netbird-pat reaches the container only as a file
-    of its own in /run/credentials (mounted read-only), never as a variable."""
+    of its own in /run/credentials (mounted read-only), never as a variable. CRED-02: it is put with
+    the credentials service: the /run/credentials mounted read-only is the run's credentials directory
+    under $HOME/.local/state/claude-sandbox/credentials, and the key's file there is its owner's alone
+    (mode 0600)."""
+    from pathlib import Path
     from support.plugins import credentials_of
     nb_pat(api)
     services(make_netbird())
@@ -333,6 +323,13 @@ def test_NB_14_SEC_10_the_minted_setup_key_is_a_file_of_its_own_in_run_credentia
     files = [n for n, v in credentials_of(stage).items() if v.strip() == minted[0]]
     assert len(files) == 1, f"NB-14: no file of /run/credentials holds the setup key alone: {credentials_of(stage)}"
     assert any(e.startswith("mount:ro:/run/credentials:") for e in entries)
+    root = (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
+    mounts = [Path(e.rsplit(":", 1)[1]) for e in entries if e.startswith("mount:ro:/run/credentials:")]
+    served = [m for m in mounts if m.resolve().is_relative_to(root)]
+    assert served, f"CRED-02: /run/credentials is not the credentials service's directory under {root}: {mounts}"
+    files = [f for m in served for f in m.iterdir() if f.read_text().strip() == minted[0]]
+    assert len(files) == 1, f"CRED-02: the credentials service's directory holds no file of the setup key alone: {served}"
+    assert files[0].stat().st_mode & 0o777 == 0o600, f"CRED-02: {files[0]} is not mode 0600"
 
 
 # --- NB-12, NB-13 ----------------------------------------------------------------------------------
@@ -365,3 +362,4 @@ def test_NB_13_an_enrolled_peer_briefs_the_agent_on_its_name_and_the_meshs_hosts
     assert "reachable by their NetBird name" in brief, brief
     assert "access polic" in brief, brief
     assert "not reachable" not in brief.lower()
+

@@ -10,35 +10,26 @@ from support.harness import REPO
 
 
 @pytest.fixture
-def served(sb, short_tmp):
-    """A stand-in for the delegation service at short_tmp: it keeps each open's arguments
-    (served.opened) and answers with a directory of the run's."""
-    import socket
-    import threading
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(short_tmp / "service.sock"))
-    server.listen()
+def served(sb, short_tmp, monkeypatch):
+    """A stand-in for the delegation service (its client's Delegation): it keeps each delegation_serve's
+    arguments and the caller's identity (served.opened) and answers with a directory of the run's."""
+    from services.delegation.host import client
     sb.opened = []
 
-    def loop():
-        while True:
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            with conn:
-                request = json.loads(conn.makefile("rb").readline())
-                if request["op"] == "open":
-                    sb.opened.append(request["args"])
-                    (short_tmp / request["args"]["run_id"]).mkdir(exist_ok=True)
-                conn.sendall(json.dumps({"ok": {"dir": str(short_tmp / request["args"]["run_id"])}}).encode() + b"\n")
-    threading.Thread(target=loop, daemon=True).start()
-    starter = sb.tmp / "starter.json"
-    starter.write_text(json.dumps({"HOME": "/h"}))
-    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test",
+    class Delegation:
+        def __init__(self, token=None, env=None, wait=None):
+            self.token = token
+
+        def delegation_serve(self, **args):
+            if not args.get("close"):
+                sb.opened.append({"caller": self.token, **{k: v for k, v in args.items() if v is not None}})
+            (short_tmp / "run-abc123").mkdir(exist_ok=True)
+            return {} if args.get("close") else {"dir": str(short_tmp / "run-abc123")}
+    monkeypatch.setattr(client, "Delegation", Delegation)
+    monkeypatch.setattr(client, "sign", lambda identity, env=None: identity)
+    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test",
                   SANDBOX_SETTINGS_DIR=str(sb.tmp))  # where sb.config writes roles.json (SET-31)
     yield sb
-    server.close()
 
 
 def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_its_limits(served):
@@ -48,8 +39,8 @@ def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_
     run = served.plugin("orchestrator", group="test").ok()
     assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
     [opened] = served.opened
-    assert (opened["group"], opened["role"], opened["max_sessions"], opened["roles"], opened["env"]) == (
-        "test", "test", 2, ["coder", "reviewer"], {"HOME": "/h"})
+    assert opened["caller"].startswith("plugin:orchestrator@")  # ORC-216: as the plugin of the run
+    assert (opened["max_sessions"], opened["roles"]) == (2, ["coder", "reviewer"])
     assert "up to 2 sessions at once in the project group test, as coder,reviewer" in run.out
 
 
@@ -74,15 +65,16 @@ def test_a_projects_run_as_a_role_that_orchestrates_its_group_stops_naming_the_g
     assert served.opened == []
 
 
-def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, short_tmp):
-    """ORC-63: the orchestrator driver's unit, which install.sh registers, or install-host.sh --checkout's."""
-    starter = sb.tmp / "starter.json"
-    starter.write_text(json.dumps({"HOME": "/h"}))
-    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
+def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monkeypatch):
+    """ORC-63: the orchestrator driver's user unit, which ./install.sh registers."""
+    from services.delegation.host import client
+    from support.harness import host_environment
+    host_environment(sb.home, {"PATH": "/bin"})  # the service key, which install.sh writes
+    monkeypatch.setattr(client.Client, "_dial", lambda self: (_ for _ in ()).throw(client.Unreachable("failed", "no")))
+    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
     run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")
-    run.dies("install.sh registers it as the systemd user service claude-sandbox-orchestrator")
-    run.dies("sudo ./install-host.sh --user NAME --checkout DIR")
+    run.dies("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers")
 
 
 def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):
@@ -169,26 +161,26 @@ def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, 
     asked = []
     monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or {"id": "s1"})
     result = ask(mcp, "tools/call", name="send_message", arguments={"id": "s1", "text": "hi", "extra": "dropped"})["result"]
-    assert asked == [("send", {"id": "s1", "text": "hi"})] and json.loads(result["content"][0]["text"]) == {"id": "s1"}
+    assert asked == [("send_message", {"id": "s1", "text": "hi"})] and json.loads(result["content"][0]["text"]) == {"id": "s1"}
     assert result["isError"] is False
 
     def refuse(op, over=None, **args):
-        raise mcp.delegation.Refused("not yours", "not-found")
+        raise mcp.delegation.Refused("not yours", "not_found")
     monkeypatch.setattr(mcp.delegation, "ask", refuse)
     assert ask(mcp, "tools/call", name="stop_session", arguments={"id": "x"})["result"] == {
-        "content": [{"type": "text", "text": "Refused (not-found): not yours"}], "isError": True}
+        "content": [{"type": "text", "text": "Refused (not_found): not yours"}], "isError": True}
 
 
 def test_create_branch_and_merge_pull_request_are_requests_of_the_contract(mcp, monkeypatch):
-    """ORC-55: create_branch is the contract's branch, merge_pull_request its merge."""
+    """ORC-55, ORC-216: each tool the delegation service's op of its name."""
     asked = []
     monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or {})
     ask(mcp, "tools/call", name="create_branch", arguments={"project": "app", "base": "main"})
     ask(mcp, "tools/call", name="merge_pull_request", arguments={"project": "app", "number": 5, "base": "main"})
     ask(mcp, "tools/call", name="start_session", arguments={"project": "app", "role": "coder", "task": "t", "base": "b",
                                                             "target": "t"})
-    assert asked == [("branch", {"project": "app"}), ("merge", {"project": "app", "number": 5}),
-                     ("start", {"project": "app", "role": "coder", "task": "t", "base": "b", "target": "t"})]
+    assert asked == [("create_branch", {"project": "app"}), ("merge_pull_request", {"project": "app", "number": 5}),
+                     ("start_session", {"project": "app", "role": "coder", "task": "t", "base": "b", "target": "t"})]
 
 
 def test_a_wait_and_a_delete_are_requests_of_the_contract(mcp, monkeypatch):
@@ -198,7 +190,7 @@ def test_a_wait_and_a_delete_are_requests_of_the_contract(mcp, monkeypatch):
     ask(mcp, "tools/call", name="wait_sessions", arguments={})
     ask(mcp, "tools/call", name="wait_sessions", arguments={"ids": ["s1"], "timeout": 30})
     ask(mcp, "tools/call", name="delete_session", arguments={"id": "s1"})
-    assert asked == [("wait", {}), ("wait", {"ids": ["s1"], "timeout": 30}), ("delete", {"id": "s1"})]
+    assert asked == [("wait_sessions", {}), ("wait_sessions", {"ids": ["s1"], "timeout": 30}), ("delete_session", {"id": "s1"})]
 
 
 def test_for_an_agent_that_gives_a_tool_call_60_s_a_wait_is_answered_within_them(mcp, monkeypatch):

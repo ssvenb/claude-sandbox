@@ -15,14 +15,19 @@ plugin (PLG-14):
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
         api.provide_token("github-app", mint, gives)   # the token interface: tokens of a type, for others
+        api.credential("github-token", 2400, minted)   # a timed credential: minted by the credentials service
 
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
         run.pass_value("GH_HOST", run.config(".host", "github.com"))
-        if run.has_token("github-app"):  # an enabled plugin provides them (PLG-35: else none, no failure)
-            run.register_credential("github-token", 2400, lambda: run.token("github-app", "repo"))
+        run.put_credential("vm-key", key)   # a file of /run/credentials, until removed (remove_credential)
+        run.data.put("run", "items", text)  # an entry of the plugin's in the plugin data service (PLG-53)
+
+    def minted(run):                     # a job of the credentials service's, for each run: the credential,
+        return run.token("github-app")   # None for none (a JobRun: its env, config, token)
 
     def pulls(view):                     # the view's context (View): the project's, without a role
         token = view.token("github-app") # None: there is none, and a note says why
+        kept = view.data.list("run")     # the plugin's entries of every run: {run: [key, …]}
         return {"run_items": [...], "notes": [...]}
 
     def mint(request):                   # a provider's: the token alone, None for none of that type here
@@ -41,10 +46,16 @@ views.py: SEC-30), each in a process of its own (in_process), killed past its ti
 view's context (view_env); what a source returns is made its plugin's part of the view (part), for
 the polling service's composer (PLG-23).
 
-A plugin's token providers (provide_token) answer `run.token` and `view.token` through the
-credentials service's token interface (tokens.py), in the configuration they are asked in: the
-run's (plugins_host_stage) or the project's without a role (tokens_of(..., without_role=True)), only
-the enabled plugins' of it (PLG-33, PLG-34).
+A plugin's credentials and tokens are the credentials service's (layer 3): `run.put_credential`
+and `run.remove_credential` ask it, as the plugin of the run (`plugin:<name>@<run>`, its token under
+the user's service key); a timed credential (`api.credential`) it mints itself, a job of the driver
+interface's for each run (JobRun); and its token providers (provide_token) answer `run.token` and
+`view.token` there, each mint a job too, in the configuration they are asked in: the run's, or the
+project's without a role, only the enabled plugins' of it (PLG-33, PLG-34, CRED-11).
+
+What a plugin keeps on the host is the plugin data service's (layer 3): `run.data` and `view.data`
+(Data) put, get, list, remove, append to its entries and give their files' paths, as the plugin of
+the run or as its polling job (`plugin:<name>`), each on the plugin's own entries alone (PLG-53).
 """
 from __future__ import annotations
 
@@ -62,11 +73,12 @@ from pathlib import Path
 
 from common.host import Die
 from services.agent.host import service as agent_service
-from services.credentials.host import credentials
-from services.credentials.host.tokens import WHICH, Request, TokenError, Tokens
+from services.credentials.host.client import DEFAULT_TIMEOUT, Credentials, Error as ServiceError, own_token, sign, wrong_declaration
+from services.credentials.host.tokens import WHICH, TokenError
 from services.credproxy.host import serve as credproxy
 from services.delegation.host import serve as delegation
-from services.sandbox.host.spec import Helpers, Refused
+from services.plugin_data.host.client import PluginData
+from services.sandbox.host.spec import Helpers, Refused, tell
 
 from . import mirror
 from .plugins import PLUGIN_PY, Plugin
@@ -76,6 +88,46 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a source's, an action's, a c
 SOURCE_SECONDS, SOURCE_TIMEOUT = (2, 3600), (1, 120)  # a source's interval and timeout: whole seconds (PLG-24, PLG-26)
 TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), and an action's
 PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
+OPEN = "credentials.open"  # in a run's spec's state: what opens the run on the credentials service, where it is not yet
+SERVICE_RUN = "credentials.run"  # in a run's spec's state: the run's id on the services (its RUN_ID and its key's digest)
+DATA_OPEN = "plugin-data.open"  # in a run's spec's state: what opens the run on the plugin data service, where it is not yet
+
+
+class Data:
+    """A plugin's entries in the plugin data service (PLG-53, DATA-02..DATA-04), as the caller `open()`
+    reaches it as (a PluginData): those of a run (scope "run") or the plugin's own ("plugin"). `run`
+    names the run, the run's id on the services: a run's hooks leave it out (their own run), a
+    source or an action (the plugin's polling job) names it for an entry of a run, but for `list` of
+    the scope "run", which without it answers every run's: {run: [key, …]}. What the service refuses
+    raises its error (.kind, .message)."""
+
+    def __init__(self, open_):
+        self._open = open_
+
+    def put(self, scope: str, key: str, data: str, run: str | None = None) -> None:
+        """`data` (text) kept under `key`, replacing an entry of that key in one step (DATA-02)."""
+        self._open().put(scope, key, data, run)
+
+    def get(self, scope: str, key: str, run: str | None = None) -> str | None:
+        """The entry's data, None where there is none."""
+        return self._open().get(scope, key, run)
+
+    def list(self, scope: str, prefix: str | None = None, run: str | None = None):
+        """The scope's keys, sorted; with `prefix`, those that start with it."""
+        return self._open().list(scope, prefix, run)
+
+    def remove(self, scope: str, key: str, run: str | None = None) -> None:
+        """The entry gone; none there: nothing changes."""
+        self._open().remove(scope, key, run)
+
+    def append(self, scope: str, key: str, line: str, run: str | None = None) -> None:
+        """`line` added at the entry's end, the entry made where there is none (a log, DATA-03)."""
+        self._open().append(scope, key, line, run)
+
+    def path(self, scope: str, key: str, run: str | None = None) -> str | None:
+        """The file the entry is kept in, for a host program that reads one (DATA-04), which the
+        plugin only reads; None where there is no entry."""
+        return self._open().path(scope, key, run)
 
 
 class Api:
@@ -94,6 +146,7 @@ class Api:
         self.server_argv: list | None = None     # its server's argv
         self.on_status_argv: list | None = None  # its status command's argv
         self.providers: list = []  # [(type, mint, gives)]: the token types it provides
+        self.credentials: list = []  # [(name, interval, mint, timeout)]: its timed credentials (PLG-52)
 
     def on_start(self, fn):
         """`fn(run)` in the run's host stage, in the plugin's turn (priority, then name)."""
@@ -174,9 +227,11 @@ class Api:
 
     def provide_token(self, kind: str, mint, gives=None, answers=("repo",)):
         """Tokens of the authentication type `kind` for other plugins (PLG-33): `mint(request)`
-        returns the token alone (a str), never what it is minted from (TOK-59), or None where it
-        gives none of that type in the request's configuration; what it raises is a failed mint
-        (PLG-36). `gives(request)`, optional, says without minting whether it would answer. The
+        returns the token alone (a str), never what it is minted from (TOK-59), or {"token": it,
+        "reuse": seconds} where the credentials service may answer later requests of the same
+        configuration with it that long (CRED-12), or None where it gives none of that type in the
+        request's configuration; what it raises is a failed mint (PLG-36). Each mint is a job of the
+        credentials service's (CRED-11). `gives(request)`, optional, says without minting whether it would answer. The
         request (services.credentials.host.tokens.Request): `type`, `which` ("repo", "all",
         "granted", "host"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
         `without_role` (the project's view, not a run). `answers`: which of those it answers, "repo"
@@ -192,6 +247,16 @@ class Api:
                 or not set(answers) <= set(WHICH):
             raise Die(f"Plugin '{self.name}': provide_token '{kind}' answers some of {', '.join(WHICH)}, not {answers!r}.")
         self.providers.append((kind, mint, gives, tuple(answers)))
+        return mint
+
+    # --- timed credentials ------------------------------------------------------------------------
+
+    def credential(self, name: str, interval, mint, timeout=DEFAULT_TIMEOUT):
+        """A timed credential (PLG-52): `mint(run)` (run: a JobRun, its configuration, environment and
+        token) run by the credentials service as a job of its own for each run the plugin runs in, first
+        once every host stage is done, then every `interval` seconds (60 to 86400), killed after
+        `timeout` (1 to 120): what it returns (text) is /run/credentials/<name>, None none (CRED-06)."""
+        self.credentials = declare_credential(f"Plugin '{self.name}'", self.credentials, name, interval, mint, timeout)
         return mint
 
     def _name(self, what: str, name, taken: dict) -> None:
@@ -219,6 +284,19 @@ class Source:
 
     def __init__(self, name: str, seconds: int, timeout: int, fn):
         self.name, self.seconds, self.timeout, self.fn = name, seconds, timeout, fn
+
+
+def declare_credential(who: str, declared: list, name, interval, mint, timeout) -> list:
+    """`declared` with the timed credential `name`, held to CRED-04 and CRED-07: what is wrong raises,
+    naming `who` and the credential (PLG-16)."""
+    wrong = wrong_declaration(name, interval, timeout)
+    if wrong:
+        raise Die(f"{who}: {wrong}.")
+    if not callable(mint):
+        raise Die(f"{who}: timed credential '{name}' takes a function, not {mint!r}.")
+    if any(n == name for n, *_ in declared):
+        raise Die(f"{who}: declares the timed credential '{name}' twice.")
+    return [*declared, (name, int(interval), mint, int(timeout))]
 
 
 def _function(name: str, what: str, fn):
@@ -260,43 +338,29 @@ def load(plugin: Plugin, root: Path) -> Api:
     return api
 
 
-def plugins_host_stage(spec, enabled: list[Plugin], loaded: dict, root: Path, env: dict, tokens: Tokens) -> None:
+def plugins_host_stage(spec, enabled: list[Plugin], loaded: dict, root: Path, env: dict) -> None:
     """Each enabled plugin's host stage (`enabled`: the run's, in priority order, ties by name), in
     the run's spec `spec`: its plugin.py's (`loaded`: {name: its Api}) later hooks registered, then
-    its on_start hooks run, all in this process (SEC-29), with the stage's environment `env`; the
-    run's token interface `tokens` (tokens_of) answers them. Which entries each one added is the spec's
-    to keep, for plugin_spec. A plugin without a plugin.py hands nothing, but has its turn all the
-    same: a sibling still takes its container stages (plugin_siblings)."""
+    its on_start hooks run, all in this process (SEC-29), with the stage's environment `env`. Which
+    entries each one added is the spec's to keep, for plugin_spec. A plugin without a plugin.py hands
+    nothing, but has its turn all the same: a sibling still takes its container stages (plugin_siblings)."""
     for plugin in enabled:
         with spec.own(plugin.name, f"Plugin '{plugin.name}'"):
             if plugin.name in loaded:
-                _host_stage(loaded[plugin.name], root / plugin.name, env, tokens, spec, enabled)
+                _host_stage(loaded[plugin.name], root / plugin.name, env, spec, enabled)
 
 
-def tokens_of(loaded: dict, root: Path, env: dict, without_role: bool) -> Tokens:
-    """The token interface of one configuration (its environment `env`): the providers of its
-    enabled plugin.py ones (`loaded`, in priority order), each handed its own environment and section."""
-    tokens = Tokens(without_role)
-    for name, api in loaded.items():
-        own = {k: v for k, v in env.items() if not (without_role and k in RUN_ONLY)}
-        own.update(PLUGIN_NAME=name, PLUGIN_DIR=str(root / name))
-
-        def request_of(kind, which, own=own, name=name):
-            def config(filter=".", default=None):
-                try:
-                    return plugin_config(own, name, filter, default)
-                except ValueError as e:
-                    raise Die(str(e)) from None
-            return Request(kind, which, dict(own), without_role, config)
-        for kind, mint, gives, answers in api.providers:
-            tokens.provide(f"Plugin '{name}'", kind, mint, request_of, gives, answers)
-    return tokens
+def providers_of(loaded: dict) -> list[dict]:
+    """The token providers of a configuration's enabled plugin.py ones (`loaded`, in priority order),
+    as the credentials service learns them (CRED-13): {plugin, type, answers, gives}."""
+    return [{"plugin": name, "type": kind, "answers": list(answers), "gives": gives is not None}
+            for name, api in loaded.items() for kind, _, gives, answers in api.providers]
 
 
-def _host_stage(api: Api, directory: Path, env: dict, tokens: Tokens, spec, enabled: list) -> None:
+def _host_stage(api: Api, directory: Path, env: dict, spec, enabled: list) -> None:
     """One plugin.py's turn in the host stage (it owns the spec meanwhile): its later hooks
     registered, in their order among everybody's, then its on_start ones."""
-    run = Run(spec, api.name, directory, {**env, "PLUGIN_NAME": api.name, "PLUGIN_DIR": str(directory)}, tokens, enabled)
+    run = Run(spec, api.name, directory, {**env, "PLUGIN_NAME": api.name, "PLUGIN_DIR": str(directory)}, enabled)
     for fn in api.afters:
         run.after_host_stages(partial(fn, run))
     for fn in api.exits:
@@ -316,15 +380,70 @@ class Run(Helpers):
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
     the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
-    then. `token` and `has_token` ask the token interface, in the run's configuration."""
+    then. `put_credential`, `remove_credential`, `token` and `has_token` ask the credentials service,
+    as the plugin of the run (`kind`: or the agent); `data` is its entries in the plugin data service."""
 
-    def __init__(self, spec, name: str, directory: Path, env: dict, tokens: Tokens, plugins=(), who: str = ""):
+    def __init__(self, spec, name: str, directory: Path, env: dict, plugins=(), who: str = "", kind: str = "plugin"):
         super().__init__(spec, who or f"Plugin '{name}'", env)
         self.name = name
         self.dir = Path(directory)
-        self.tokens = _tokens(tokens, without_role=False)
+        self.kind = kind
         self.plugins = list(plugins)  # the run's enabled plugins, in priority order
         self.env["WORKSPACE_MIRROR"] = mirror.current(self)
+
+    # --- the credentials service, as the plugin (or the agent) of the run --------------------------
+
+    def _identity(self) -> str:
+        return f"{self.kind}:{self.name}@{self.spec.state.get(SERVICE_RUN) or self.env.get('RUN_ID', '')}"
+
+    def identity(self) -> str:
+        """The caller its hooks' helpers are on the services: `plugin:<name>@<run>` (or the agent's)."""
+        return self._identity()
+
+    def _credentials(self) -> Credentials:
+        """The credentials service as this plugin of the run (SVC-25), the run opened on it first
+        where it is not yet."""
+        opener = self.spec.state.get(OPEN)
+        if opener is not None:
+            opener()
+        try:
+            return Credentials(sign(self._identity(), self.env), self.env)
+        except ServiceError as e:
+            self.die(e.message)
+
+    def _ask(self, what: str, fn):
+        try:
+            return fn(self._credentials())
+        except TokenError:
+            raise
+        except ServiceError as e:
+            raise ServiceError(e.kind, f"{what}: {e.message}") from None
+
+    @property
+    def data(self) -> Data:
+        """The plugin's entries in the plugin data service, as the plugin of the run (PLG-53)."""
+        return Data(self._plugin_data)
+
+    def _plugin_data(self) -> PluginData:
+        """The plugin data service as this plugin of the run (SVC-25), the run opened on it first
+        where it is not yet."""
+        opener = self.spec.state.get(DATA_OPEN)
+        if opener is not None:
+            opener()
+        try:
+            return PluginData(sign(self._identity(), self.env), self.env)
+        except ServiceError as e:
+            self.die(e.message)
+
+    def put_credential(self, name: str, data: str) -> None:
+        """`data` (text) as /run/credentials/<name>, replacing one of that name in one step, in place
+        once this returns (CRED-02). What the service refuses raises its error (.kind, .message):
+        a bad name or data (CRED-04), another's credential (CRED-05)."""
+        self._ask("put_credential", lambda c: c.put(name, data))
+
+    def remove_credential(self, name: str) -> None:
+        """/run/credentials/<name> gone; none there: nothing changes (CRED-03)."""
+        self._ask("remove_credential", lambda c: c.remove(name))
 
     def token(self, kind: str, which: str = "repo") -> str | None:
         """A token of the authentication type `kind` for the run (`which`: "repo", "all",
@@ -332,12 +451,27 @@ class Run(Helpers):
         none does (PLG-35). What a provider that fails said is raised (TokenError: its message all of
         it, its `reason` the first line, PLG-36), so a credential minted with it fails as its first
         mint or a refresh does."""
-        return self.tokens.token(kind, which)
+        if which not in WHICH:
+            raise ValueError(f"a token is one of {', '.join(WHICH)}, not {which!r}")
+        return self._ask("token", lambda c: c.token(kind, which))
 
     def has_token(self, kind: str) -> bool:
-        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing: what
-        to ask before registering a credential minted from one (GH-11)."""
-        return self.tokens.gives(kind)
+        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing (GH-11)."""
+        return self._ask("has_token", lambda c: c.has_token(kind))
+
+    def token_fd(self) -> int:
+        """The plugin's token for a process it starts (the gcp-vm broker), on a descriptor that
+        process inherits (SVC-32: never on its command line): the read end of a pipe holding it,
+        which the caller hands the process (pass_fds) and closes."""
+        token = self._credentials().client.token
+        opener = self.spec.state.get(DATA_OPEN)  # the process may keep entries with it too (the broker's items)
+        if opener is not None:
+            opener()
+        r, w = os.pipe()
+        os.write(w, token.encode())
+        os.close(w)
+        os.set_inheritable(r, True)
+        return r
 
     def config(self, filter: str = ".", default=None):
         """A value of the plugin's own section of the run's configuration (`.plugins["<name>"]`),
@@ -368,12 +502,18 @@ class Run(Helpers):
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""
+        remote = self.spec.remote(self)
+        if remote is not None:  # the sandbox service's op (SBX-08)
+            return tell(remote, "plugin_siblings")
         return [p.name for p in self.plugins if p.sibling and self.spec.staged(p.name)]
 
     def plugin_spec(self, *names: str) -> list[str]:
         """What those plugins' host stages hand a sibling: the entries they passed through
         sibling_pass, or, a plugin that never called it, those it handed the sandbox. Only a plugin
         whose host stage ran already (an enabled one of a lower priority)."""
+        remote = self.spec.remote(self)
+        if remote is not None:  # the sandbox service's op (SBX-08)
+            return tell(remote, "plugin_spec", names=[str(n) for n in names])
         for name in names:
             if not self.spec.staged(name):
                 raise Refused(f"{self.who} wants what '{name}' hands the sandbox, but '{name}' is not enabled or comes after it.")
@@ -389,19 +529,9 @@ class Run(Helpers):
         """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
         its path, in env["WORKSPACE_MIRROR"] too."""
         self.env["WORKSPACE_MIRROR"] = mirror.workspace_mirror(self)
+        if self.spec.remote(self) is not None:  # the run's, as the sandbox service keeps it (SBX-08)
+            self._tell("workspace_mirror", path=self.env["WORKSPACE_MIRROR"])
         return self.env["WORKSPACE_MIRROR"]
-
-    def register_credential(self, name: str, interval: int, mint) -> None:
-        """`mint()` minted into /run/credentials/<name> once every host stage is done, and every
-        `interval` seconds after (the credentials service's)."""
-        credentials.register_credential(self, name, interval, mint)
-
-    def credentials_dir(self) -> str:
-        """The run's one directory of credentials (register_credential's), mounted read-only at
-        /run/credentials and removed with the run, made by the first that asks: its path on this
-        machine, for a plugin that writes and removes a credential of its own there as the run goes
-        on (the gcp-vm broker's agent key, VM-73)."""
-        return str(credentials.credentials_dir(self)[0])
 
     def credential_proxy_serve(self, instance: str, routes) -> str:
         """The core credential proxy for these routes (a list, or its JSON): its directory."""
@@ -441,26 +571,40 @@ class View:
     """The view's context, handed to a plugin.py's sources and actions: the project's configuration
     without a role. `env` is as a run's hooks have it, without a run (no RUN_ID); `repo` the core's
     REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project;
-    `token(type)` a token of the project's configuration without a role."""
+    `token(type)` a token of the project's configuration without a role, which the credentials
+    service answers for the polling job of the plugin (`plugin:<name>`) of project `project`, running
+    the driver interface's jobs (`job`) for it; `data` the plugin's entries in the plugin data service."""
 
-    def __init__(self, name: str, directory: Path, env: dict, tokens: Tokens):
+    def __init__(self, name: str, directory: Path, env: dict, project: str = "", job: list | None = None):
         self.name = name
         self.dir = Path(directory)
         self.env = {k: v for k, v in env.items() if k not in RUN_ONLY} | {"PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)}
         self.repo = self.env.get("REPO_URL") or ""
         self.notes: list[str] = []
-        self.tokens = _tokens(tokens, without_role=True)
+        self.project, self.job = project, list(job or [])
+
+    @property
+    def data(self) -> Data:
+        """The plugin's entries in the plugin data service, as its polling job (`plugin:<name>`):
+        those of every run, naming the run, and its own (PLG-53, DATA-05)."""
+        return Data(lambda: PluginData(self._token(), self.env))
+
+    def _token(self) -> str:
+        """Its polling job's token: the one the job runner handed it (SVC-45), else signed anew."""
+        return own_token(self.env) or sign(f"plugin:{self.name}", self.env)
 
     def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
         """A token of the authentication type `kind` for the project's configuration without a role,
         from a plugin enabled in it that provides them: the token alone. None where there is none
         (PLG-35) or its provider failed (PLG-36), and a note says why (its first line of complaint),
         unless `note` is false (another source of the plugin's says it)."""
+        if which not in WHICH:
+            raise ValueError(f"a token is one of {', '.join(WHICH)}, not {which!r}")
         try:
-            token = self.tokens.token(kind, which)
-            why = self.tokens.why(kind)
-        except TokenError as e:
-            token, why = None, e.reason
+            said = Credentials(self._token(), self.env).answer(kind, which, self.project, self.job)
+            token, why = said["token"], said.get("why") or ""
+        except ServiceError as e:
+            token, why = None, TokenError(self.name, e.message).reason
         if token is None and note:
             self.note(f"Plugin '{self.name}': no {kind} token for the project: {why}")
         return token
@@ -479,18 +623,42 @@ class View:
         self.notes.append(str(text))
 
 
-def _tokens(tokens, without_role: bool) -> Tokens:
-    """The token interface a context is handed: one of the configuration it is made in, never a
-    stand-in that would answer "no token" for want of it (PLG-34)."""
-    if not isinstance(tokens, Tokens):
-        raise TypeError(f"a plugin's context takes the token interface of its configuration (tokens_of), not {tokens!r}")
-    if tokens.without_role != without_role:
-        raise ValueError("a run's context takes a run's token interface, a view's one without a role (tokens_of)")
-    return tokens
+def view_env(api: Api, env: dict, project: str = "", job: list | None = None) -> View:
+    return View(api.name, api.dir if api.dir is not None else Path(), env, project, job)
 
 
-def view_env(api: Api, env: dict, tokens: Tokens) -> View:
-    return View(api.name, api.dir if api.dir is not None else Path(), env, tokens)
+class JobRun:
+    """The run's context a timed credential's mint is handed (CRED-06), in a job of the credentials
+    service's: the run's configuration and environment (`env`, `config`), the plugin's (or agent's)
+    `name` and `dir`, and the token interface as the plugin of the run (`token`, `has_token`)."""
+
+    def __init__(self, name: str, directory: Path, env: dict, kind: str = "plugin"):
+        self.name, self.dir, self.kind = name, Path(directory), kind
+        self.env = {**env, "PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)} if kind == "plugin" else dict(env)
+        self.who = f"{kind.capitalize()} '{name}'"
+
+    def _credentials(self) -> Credentials:
+        return Credentials(own_token(self.env) or sign(f"{self.kind}:{self.name}@{self.env.get('RUN_ID', '')}", self.env), self.env)
+
+    def token(self, kind: str, which: str = "repo") -> str | None:
+        """As Run.token: the token, None where no provider answers; TokenError where it failed."""
+        if which not in WHICH:
+            raise ValueError(f"a token is one of {', '.join(WHICH)}, not {which!r}")
+        return self._credentials().token(kind, which)
+
+    def has_token(self, kind: str) -> bool:
+        return self._credentials().has_token(kind)
+
+    def config(self, filter: str = ".", default=None):
+        try:
+            return plugin_config(self.env, self.name, filter, default)
+        except ValueError as e:
+            raise Die(str(e)) from None
+
+    plugin_config = config
+
+    def die(self, message: str):
+        raise Die(f"{self.who}: {message}")
 
 
 def part(name: str, result, who: str, directory: Path | None = None, declares_on_status: bool = False) -> dict:

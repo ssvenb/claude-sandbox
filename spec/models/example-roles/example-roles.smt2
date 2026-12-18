@@ -176,6 +176,7 @@
 (not-modelled ORC-132@75e774b8fff3 "what the coder's task leaves out: no step of the cycle")
 (not-modelled ORC-131@b490e71eb41e "what the coder implements first: no step of the cycle")
 (not-modelled ORC-124@d5eb794461e8 "the coder's scope: no step of the cycle")
+(not-modelled ORC-218@663d2ad732fe "the coder waiting for the review after opening its draft: no step of the cycle")
 (not-modelled ORC-125@7a3e8977c883 "how the coder fixes findings: the fix that ORC-152 has it do")
 (not-modelled ORC-126@e41652932b7f "what the coder's final message holds: no step of the cycle")
 (not-modelled ORC-133@87a21ddbacf1 "the quality engineer's acceptance tests: no step of the review cycle")

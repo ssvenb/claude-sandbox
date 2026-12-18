@@ -54,8 +54,10 @@ TOOLS = {
     "resume_session": ("Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
     "delete_session": ("Delete a session: stopped if it still runs, and gone from the session list. Its "
                        "branch and its pull request stay as they are.", {"id": ID}, ["id"]),
-    "wait_sessions": ("Wait until one of your sessions changes (another status, a new question, or another "
-                      "CI status of the open pull request on its branch; new events alone do not count) since the last answer to a wait, or "
+    "wait_sessions": ("Wait until one of your sessions changes (another status, a new question, or the "
+                      "open pull request's CI on its branch finishing as `ok` or `fail`, also with the same result again; "
+                      "new events alone, CI turning `pending` alone, and a session turning `working` or `starting` after "
+                      "your own send_message, answer_question or resume_session to it do not count) since the last answer to a wait, or "
                       "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
                       "`after` for read_session), and the pull request's CI where it has one; [] when none changed. "
                       "Send at most one wait_sessions call per message, never several in parallel: wait on several "

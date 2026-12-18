@@ -67,7 +67,7 @@
 (clause INST-46@d7e1f400f5c7 runsh (start-removal yes))
 (clause INST-46@d7e1f400f5c7 (and built image-exists (not old-in-use)) (old-image removed))
 (clause INST-46@d7e1f400f5c7 (and built image-exists old-in-use) (old-image kept))
-(not-modelled INST-136@6c7aa64652ce "which images are old, not when they are removed (INST-46, INST-137 are)")
+(not-modelled INST-136@2c25cdf0139f "which images are old, not when they are removed (INST-46, INST-137 are)")
 (clause INST-137@03c5baa1482e (and starts (not other-build-at-end)) (end-removal yes))
 (clause INST-137@03c5baa1482e (and starts other-build-at-end) (end-removal deferred))
 (not-modelled INST-135@a42bac95340c "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")

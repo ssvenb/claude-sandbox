@@ -4,7 +4,7 @@
 running sessions and projects, › Dashboard: plugin-provided project content, › Session chat, › Session
 start-up, › Side chats, › Layout and appearance and › Session lifecycle (SPEC-41). A situation is one
 event of the web UI: the start box used, an issue's **Resolve**, a pull request placed on the
-dashboard, a file's diff opened, a model picked in the composer, or a session opened, stopped,
+dashboard, a file's diff opened in a tab of its own, a panel laid out, a model picked in the composer, or a session opened, stopped,
 deleted, resumed or found when the server starts.
 
 Each transition is labelled with its trigger and the requirements whose clauses give it.
@@ -67,14 +67,15 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     state "Changed files listed, container runs" as Listed
-    state "Diff over the chat" as Over
+    state "Diff in a tab of its own, chat left as it was" as Over
     state "Binary note" as Binary
     state "Too large note" as Large
     state "Could not be fetched" as Failed
     state "First 1000 rows" as Rows
 
     [*] --> Listed : git-workspace on (WEB-126)
-    Listed --> Over : a file clicked (WEB-195)
+    Listed --> Over : a file clicked (WEB-195, WEB-283)
+    Over --> Over : the same file clicked again, its tab to the front and drawn anew as it is now (WEB-284, WEB-201)
     Over --> Binary : marked binary, no request (WEB-204)
     Over --> Large : over 10,000 lines, no request (WEB-205)
     Over --> Failed : the request fails (WEB-175)
@@ -83,6 +84,24 @@ stateDiagram-v2
     Large --> [*]
     Failed --> [*]
     Rows --> [*]
+```
+
+## Panels in a narrow window
+
+```mermaid
+stateDiagram-v2
+    state "Chat, panels beside it" as Beside
+    state "Chat alone, panel buttons in the header" as Narrow
+    state "Panel in a tab of its own, full width" as PanelTab
+    state "No such session said" as NoSession
+
+    [*] --> Beside : window at least 1200 px (WEB-93)
+    [*] --> Narrow : window narrower than 1200 px (WEB-97)
+    Narrow --> PanelTab : a panel's button clicked, its tab opened or brought to the front, chat left as it was (WEB-97, WEB-287)
+    PanelTab --> NoSession : opened for a session the server does not have (WEB-285)
+    PanelTab --> [*]
+    Beside --> [*]
+    NoSession --> [*]
 ```
 
 ## A session's lifecycle

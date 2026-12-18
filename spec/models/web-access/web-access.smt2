@@ -64,7 +64,7 @@
   (hk-other)))
 (declare-const hk HostKind)
 (declare-const origin-bad Bool)   ; an Origin other than http(s)://<its Host>
-(declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; /, /chat; under /plugins/vs-code/; the rest
+(declare-datatype Path ((p-page) (p-vscode) (p-other)))   ; /, /chat, /panel, /page; under /plugins/vs-code/; the rest
 (declare-const path Path)
 (declare-const published Bool)    ; a live session publishes the demo's run and port
 ; What the server finds for a request for a run's VS Code: its server answers; the project's view has
@@ -220,9 +220,9 @@
 (clause WEB-08@a515e3f69e57 (and serve uv (not sync-fails)) (sync synced))
 (clause WEB-08@a515e3f69e57 (and serve uv sync-fails) (start stops) (serve-exit s1))
 (clause WEB-245@b1c8675b8e26 (and serve (not uv) (not venv)) (start stops) (serve-exit s1))
-(clause WEB-09@b9df1361437a (and passes (= path p-page) (not built)) (answer r503))
+(clause WEB-09@febea51f96de (and passes (= path p-page) (not built)) (answer r503))
 (clause WEB-10@32fb2a99540f (or (and install avail) (= ev e-build)) (pages built))
-(not-modelled WEB-11@72da3dd88109 "which page the browser shows for an address, decided in the page: no outcome of the server")
+(not-modelled WEB-11@d763930d3e7d "which page the browser shows for an address, decided in the page: no outcome of the server")
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
 

@@ -54,3 +54,9 @@
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 (exempt "SECURITY.md: Services › The service interface's wire"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+
+; The mermaid plugin (REQUIREMENTS.md and SECURITY.md: Plugins › mermaid), not modelled yet.
+(exempt "REQUIREMENTS.md: Plugins › mermaid"
+  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
+(exempt "SECURITY.md: Plugins › mermaid"
+  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")

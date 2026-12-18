@@ -12,7 +12,7 @@
 ;     works on its head branch;
 ;   - an ended session's row: its RUN_ID, whether a session of its run runs;
 ;   - an issue's Resolve: resolveRole, how many roles there are, the user's answer to the role prompt;
-;   - the changed-files list and a file's diff: the run's container, the file, the window's width;
+;   - the changed-files list and a file's diff (in a tab of its own): the run's container, the file, the window's width;
 ;   - a model or effort picked in the composer;
 ;   - a session opened, stopped, deleted, its tab closed, resumed, or found at the server's start.
 
@@ -147,7 +147,7 @@
 (outcome resolve-error (names-role) false)
 (outcome first-message (issue-task issue-task-with-project) false)
 (outcome changes-list (shown) false)
-(outcome diff-pane (over-chat) false)
+(outcome diff-pane (own-tab) false)                              ; where a clicked file's diff is shown
 (outcome diff-body (binary-note too-large-note failed-note first-1000-rows) diff)
 (outcome diff-layout (side-by-side one-column) (and asked (not fetch-fails)))
 (outcome pick-answer (applied refused-400) pick)
@@ -164,7 +164,7 @@
 (outcome early-input (reaches-agent) false)
 (outcome model-warning (names-model) false)
 (outcome runs-on (role-model agent-default) (and resume (not offered)))
-(outcome panels (beside over) (= event e-layout))
+(outcome panels (beside own-tab) (= event e-layout))             ; a panel beside the chat, or in a tab of its own
 (outcome side-chats (shown) false)
 (outcome run-sh (refused) false)
 (outcome web-offers-agent (no) false)
@@ -231,14 +231,13 @@
 (clause WEB-126@8d9492247422 (and (= event e-changes) gw container) (changes-list shown))
 (not-modelled WEB-192@c71c72e6dc22 "what the list shows of a file: a standalone fact, cannot conflict")
 (not-modelled WEB-193@c91b02fc1726 "what the list shows of a binary file: a standalone fact, cannot conflict")
-(not-modelled WEB-194@ae7a07b08885 "how often the list is refreshed: a standalone fact, cannot conflict")
-(clause WEB-195@71f8f021998c diff (diff-pane over-chat))
+(not-modelled WEB-194@f925cd05377c "how often the list is refreshed: a standalone fact, cannot conflict")
+(clause WEB-195@9c9ab1028b48 diff (diff-pane own-tab))
 (not-modelled WEB-196@285942a36da2 "the base a diff is taken against: a standalone fact, cannot conflict")
-(not-modelled WEB-197@c861106fe678 "closing the diff: a standalone fact, cannot conflict")
 (not-modelled WEB-198@080f8ee5bab6 "a diff's context lines: a standalone fact, cannot conflict")
 (clause WEB-199@599c8712bc1a (and asked (not fetch-fails) wide) (diff-layout side-by-side))
 (clause WEB-200@dd31dd21bc91 (and asked (not fetch-fails) (not wide)) (diff-layout one-column))
-(not-modelled WEB-201@ab3387cf190b "the diff kept as clicked: a standalone fact, cannot conflict")
+(not-modelled WEB-201@168b19e9989b "the diff kept as at the last click: a standalone fact, cannot conflict")
 (clause WEB-202@7fbf02b5ca43 (and asked (not fetch-fails)) (diff-body first-1000-rows))
 (not-modelled WEB-203@bbdea999d751 "the button for more rows: a standalone fact, cannot conflict")
 (clause WEB-204@c6aabc4397c0 (and diff binary) (diff-body binary-note))
@@ -280,6 +279,10 @@
 (clause WEB-219@5e22b596c9b8 (and resume (not offered) (not role-model)) (runs-on agent-default))
 (not-modelled WEB-82@cd9f22bb8d4e "interrupting the agent: a standalone fact, cannot conflict")
 (not-modelled WEB-83@1346932e1b07 "how a session's tab is reused: a standalone fact, cannot conflict")
+(not-modelled WEB-282@4014f55aff05 "what a plugin's page part is given: a standalone fact, cannot conflict")
+(not-modelled WEB-283@60c2d7019caa "where a plugin's page is shown: a standalone fact, cannot conflict")
+(not-modelled WEB-284@6e0a67397a93 "how a plugin page's tab is reused: a standalone fact, cannot conflict")
+(not-modelled WEB-285@48bea66711eb "what a tab of an unknown session says: a standalone fact, cannot conflict")
 (not-modelled WEB-84@92bb4a751046 "what kind of session the web UI starts: no outcome of the model (a session it starts is a chat)")
 (clause WEB-272@2b6f0ce88d77 (and (= event e-open) (not chat)) (tab-shows attach-notice))
 (clause WEB-133@d165c4ce77a2 (and (= event e-run-sh-chat) (not has-chat-mjs)) (run-sh refused))
@@ -308,7 +311,9 @@
 (not-modelled WEB-95@3c0c90008997 "putting a panel away: a standalone fact, cannot conflict")
 (not-modelled WEB-273@ee724b2deffb "the button that brings a panel back: a standalone fact, cannot conflict")
 (not-modelled WEB-96@9fddcb2c53f2 "what the browser remembers: a standalone fact, cannot conflict")
-(clause WEB-97@13aada36a594 (and (= event e-layout) (not wide)) (panels over))
+(clause WEB-97@9e14993b2f64 (and (= event e-layout) (not wide)) (panels own-tab))
+(not-modelled WEB-287@5207eb877f8a "how a panel's own tab is laid out: a standalone fact, cannot conflict")
+(not-modelled WEB-288@893d14e88cb2 "nothing over the chat: a summary of WEB-195, WEB-97 and WEB-283, whose clauses and marks decide each")
 (not-modelled WEB-98@5e00d353c7be "the theme: WEB-98 and WEB-137 each cover a state of the switch, no other outcome")
 (not-modelled WEB-137@2190b5e5c6b1 "the theme: WEB-98 and WEB-137 each cover a state of the switch, no other outcome")
 (not-modelled WEB-99@6eabf36ac930 "the pages' width: a standalone fact, cannot conflict")
@@ -323,7 +328,7 @@
 (not-modelled WEB-103@6e24af0fa369 "a resumed chat carries on: WEB-105's clauses give what comes back, WEB-140 and WEB-141 the rest")
 (clause WEB-140@8b11a368aa79 (and resume mid) (told-agent resume-tag))
 (clause WEB-141@8d52eab12ddf (and resume typed) (early-input reaches-agent))
-(clause WEB-104@ceec7580f644 (= event e-delete) (session removed))
+(clause WEB-104@bc3b9665f3aa (= event e-delete) (session removed))
 (not-modelled WEB-278@d72e279b4cc6 "a spinner while Stop or Delete runs: a standalone fact, cannot conflict")
 (clause WEB-105@23afb8cb4b52 resume (branch-back yes))
 (clause WEB-105@23afb8cb4b52 (and resume mounted) (conversation restored))

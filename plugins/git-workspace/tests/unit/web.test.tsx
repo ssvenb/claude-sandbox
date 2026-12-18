@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Changes, type ChangedFile } from '../../web/Changes';
+import { DiffPage } from '../../web/DiffPage';
 import { FileDiff, rows as diffRows } from '../../web/FileDiff';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
@@ -40,20 +41,30 @@ describe('git-workspace', () => {
     expect(result.current.bar).toBe(false);
   });
 
-  it("shows a clicked file's diff over the chat, until it is closed", async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    server.routes['GET /api/sessions/ab12/plugins/git-workspace/commands/diff?arg=b.ts'] = { result: '@@ -1 +1 @@\n-x\n+y\n' };
+  it("opens a clicked file's diff in a tab of its own, its page diff for the session and the file (WEB-195)", async () => {
+    const w = { focus: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } };
+    const open = vi.spyOn(window, 'open').mockReturnValue(w as unknown as Window);
     const { result } = changes();
     await vi.waitFor(() => expect(result.current.aside).toBeTruthy());
-    expect(result.current.over).toBeFalsy();
+    expect(result.current).not.toHaveProperty('over');
     const list = render(<>{result.current.aside}</>);
     fireEvent.click(within(list.container).getByText('b.ts'));
-    list.unmount();
-    await vi.waitFor(() => expect(result.current.over).toBeTruthy());
-    render(<>{result.current.over}</>);
-    await vi.waitFor(() => expect(screen.getByRole('region', { name: 'Diff of b.ts' }).textContent).toContain('y'));
-    fireEvent.click(screen.getByRole('button', { name: 'Close the diff' }));
-    await vi.waitFor(() => expect(result.current.over).toBeFalsy());
+    expect(open).toHaveBeenCalledWith('', 'page-ab12-git-workspace-diff-b.ts');
+    expect(w.location.replace).toHaveBeenCalledWith('/page#ab12/git-workspace/diff/b.ts');
+    expect(ui.pages?.diff).toBe(DiffPage);
+    open.mockRestore();
+  });
+
+  it("opens the changed files in a tab of their own from the header's button (WEB-97)", async () => {
+    const w = { focus: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } };
+    const open = vi.spyOn(window, 'open').mockReturnValue(w as unknown as Window);
+    const { result } = changes();
+    await vi.waitFor(() => expect(result.current.bar).toBeTruthy());
+    render(<>{result.current.bar}</>);
+    fireEvent.click(screen.getByRole('button', { name: '2 changed files' }));
+    expect(open).toHaveBeenCalledWith('', 'panel-ab12-left');
+    expect(w.location.replace).toHaveBeenCalledWith('/panel#ab12/left');
+    open.mockRestore();
   });
 
   it('asks again every few seconds while the tab is in view', async () => {
@@ -115,7 +126,7 @@ describe('FileDiff', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
   });
   afterEach(() => vi.unstubAllGlobals());
-  const show = (f = file('f', 1, 2)) => render(<FileDiff session="ab12" file={f} onClose={() => {}} />);
+  const show = (f = file('f', 1, 2)) => render(<FileDiff session="ab12" file={f} />);
   const table = (el: Element) => [...el.querySelectorAll('tr')].map(r => [...r.children].map(c => c.textContent).join('|'));
 
   it('reads hunks after the file header, a line starting with --- or +++ inside one being a line', () => {
@@ -176,7 +187,37 @@ describe('FileDiff', () => {
   it('asks once: the file stays as it was when clicked', async () => {
     const el = show();
     await vi.waitFor(() => expect(el.container.querySelector('table')).toBeTruthy());
-    el.rerender(<FileDiff session="ab12" file={file('f', 9, 9)} onClose={() => {}} />);
+    el.rerender(<FileDiff session="ab12" file={file('f', 9, 9)} />);
     expect(server.calls.length).toBe(1);
+  });
+});
+
+describe('DiffPage', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const narrow = () => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+
+  it("draws the file's diff as the changed-files list has it, its tab named after the file (WEB-195, WEB-201)", async () => {
+    narrow();
+    const server = serve({
+      [ROUTE]: { result: [file('web/b.ts', 1, 1)] },
+      'GET /api/sessions/ab12/plugins/git-workspace/commands/diff?arg=web%2Fb.ts': { result: '@@ -1 +1 @@\n-x\n+y\n' },
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const setTitle = vi.fn();
+    render(<DiffPage session={session({ id: 'ab12' })} arg="web/b.ts" tools={[]} setTitle={setTitle} />);
+    await vi.waitFor(() => expect(screen.getByRole('region', { name: 'Diff of web/b.ts' }).textContent).toContain('y'));
+    expect(setTitle).toHaveBeenCalledWith('b.ts');
+    expect(screen.queryByRole('button', { name: 'Close the diff' })).toBeNull();
+  });
+
+  it('asks for the diff of a file the list no longer has all the same', async () => {
+    narrow();
+    const server = serve({
+      [ROUTE]: { result: [] },
+      'GET /api/sessions/ab12/plugins/git-workspace/commands/diff?arg=gone.py': { result: '@@ -1 +0,0 @@\n-x\n' },
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    render(<DiffPage session={session({ id: 'ab12' })} arg="gone.py" tools={[]} setTitle={() => {}} />);
+    await vi.waitFor(() => expect(screen.getByRole('region', { name: 'Diff of gone.py' }).textContent).toContain('x'));
   });
 });

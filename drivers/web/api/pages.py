@@ -13,6 +13,8 @@ PAGE = {"response_class": HTMLResponse, "include_in_schema": False}
 
 @router.get("/", **PAGE)
 @router.get("/chat", **PAGE)
+@router.get("/panel", **PAGE)
+@router.get("/page", **PAGE)
 def page():
     """The pages are one React app: its index.html for each (it picks the page by its path)."""
     try:

@@ -1,0 +1,8 @@
+{
+  "name": "mermaid",
+  "title": "Mermaid diagrams",
+  "description": "Lets the agent show the user a Mermaid diagram: its command show-mermaid [--title TEXT] [FILE] prints the diagram in a marked block, which the session's conversation carries like any tool call's output. The chat's header then has a Diagram button that opens the newest diagram, drawn, in a tab of its own, which follows the agent's newer diagrams. Nothing of the diagram passes through the host but the conversation. Security: a diagram is the agent's text; its tab runs none of its scripts, click handlers or links and loads nothing from elsewhere. Switched on per role and project group.",
+  "scope": "role",
+  "priority": 50,
+  "requiredEnv": []
+}

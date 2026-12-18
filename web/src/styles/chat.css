@@ -239,38 +239,34 @@
   #gone b { display: block; color: var(--ink); font-size: 22px; font-weight: 650; margin-bottom: 6px; }
   #gone[hidden] { display: none; }
 
-  /* What a plugin shows in place of the chat (plugins.ts, ChatParts.over): on a desk over it, in
-     its place in the grid, the chat kept scrolled where it was underneath; on a smaller screen instead of it. */
-  #over { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
-  body:has(#over) :is(#scroll, #dock) { display: none; }
-
   /* The panels beside the chat (components/chat/Pane): on the left what the project's plugins show
      (plugins.ts, ChatParts.aside), on the right the side chats. What a panel holds is an
-     aside.side: a popover under the header's button, and on a desk the panel itself, as wide as the
-     reader drags its edge, put away from the tab on that edge and brought back from the
-     header's, which is there only while it is away.
+     aside.side: on a desk the panel itself, as wide as the reader drags its edge, put away from the
+     tab on that edge and brought back from the header's, which is there only while it is away; on a
+     smaller screen not in the chat's tab at all, but in a tab of its own (pages/Panel, WEB-97).
+     Nothing is drawn over the chat (WEB-288).
      shortcut: the left panel is one column for one plugin's aside, a second would sit beside the first. */
-  .pane { display: contents; }
+  .pane { display: none; }
   .splitter, .pane > .pane-hide, header .pane-toggle { display: none; }
-  aside.side { inset: auto; top: 58px; right: 10px; margin: 0; width: min(420px, calc(100vw - 20px)); max-height: 70dvh;
-               padding: 0; color: var(--ink); border: 1px solid var(--rule); border-radius: 14px;
-               background: var(--panel); box-shadow: var(--shadow); flex-direction: column; }
-  aside.side:popover-open { display: flex; animation: drop .15s ease-out; }
+  aside.side { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; color: var(--ink); }
   header .side-toggle .lamp { margin-left: -2px; }
+
+  /* A session's tab of its own (components/chat/TabFrame: a panel, WEB-287, or a plugin's page,
+     WEB-283): its header, then what it shows across the tab's whole width, at every width. */
+  &[data-tab] body { display: flex; flex-direction: column; }
+  &[data-tab] #tab { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; background: var(--page); }
+  &[data-tab] #tab[hidden] { display: none; }
+  &[data-tab] #tab > .none { margin: 0; padding: 24px 20px; color: var(--muted); }
   @media (min-width: 1200px) {
     body { display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; }
     header, #gone { grid-column: 1 / -1; }
     #scroll, #dock { grid-column: 2; }
     #scroll { grid-row: 2; }
     #dock { grid-row: 3; }
-    #over { grid-column: 2; grid-row: 2 / 4; z-index: 1; }
-    body:has(#over) :is(#scroll, #dock) { display: block; visibility: hidden; }
     .pane { display: flex; position: relative; grid-row: 2 / 4; width: var(--pane); max-width: 40vw; min-width: 0; background: var(--page); }
     .pane.left { grid-column: 1; border-right: 1px solid var(--rule); }
     .pane.right { grid-column: 3; border-left: 1px solid var(--rule); }
     .pane.shut, .pane:not(:has(aside)) { display: none; }
-    aside.side { display: flex; position: static; flex: 1; min-width: 0; width: auto; height: auto; max-height: none; overflow: hidden;
-                 border: 0; border-radius: 0; box-shadow: none; background: none; }
     /* The edge that is dragged: wider to aim at than the line it shows, which lights up under the
        pointer, the keyboard's focus and the drag. */
     .splitter { display: block; position: absolute; top: 0; bottom: 0; width: 11px; z-index: 2; cursor: col-resize; touch-action: none; outline: 0; }
@@ -347,5 +343,5 @@
     .composer .bar button.halt + button.round { margin-left: 0; }
     .tool > summary { padding: 9px 12px; }
   }
-  @media (prefers-reduced-motion: reduce) { .you.sending, .sent-state, .tool .hold { animation: none; } .say.streaming > :last-child::after, header.open .extra, aside.side:popover-open { animation: none; } #changes .folder svg, .splitter::after { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .you.sending, .sent-state, .tool .hold { animation: none; } .say.streaming > :last-child::after, header.open .extra, #changes .folder svg, .splitter::after { transition: none; } }
 }

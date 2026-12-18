@@ -1,5 +1,7 @@
-// One app, two pages, picked by the address: "/" the dashboard, "/chat#<id>" a session's
-// conversation. drivers/web/api/pages.py serves the same index.html for each.
+// One app, its pages picked by the address (WEB-11): "/" the dashboard, "/chat#<id>" a session's
+// conversation, "/panel#<id>/<side>" one of its panels and "/page#<id>/<plugin>/<page>[/<arg>]" a
+// plugin's page for it, each in a tab of its own. drivers/web/api/pages.py serves the same
+// index.html for each.
 import { lazy, StrictMode, Suspense, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from './pages/Dashboard';
@@ -14,6 +16,8 @@ import './styles/chat.css';
 const PAGES: Record<string, ComponentType> = {
   '/': Dashboard,
   '/chat': lazy(() => import('./pages/Chat')),
+  '/panel': lazy(() => import('./pages/Panel')),
+  '/page': lazy(() => import('./pages/PluginPage')),
 };
 const Page = PAGES[location.pathname] ?? PAGES['/']!;
 

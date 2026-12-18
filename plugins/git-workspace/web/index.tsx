@@ -1,13 +1,14 @@
-// The files a run's checkout changed, beside its chat on a desk and behind a header button on a
-// smaller screen: what host/changes.py says (its command, api.command in ../plugin.py), asked again every few
-// seconds while the tab is in view. A click on one shows its diff over the chat (FileDiff).
+// The files a run's checkout changed, beside its chat on a desk and, on a smaller screen, in a tab
+// of its own from a header button (the session's left panel, WEB-97): what host/changes.py says (its
+// command, api.command in ../plugin.py), asked again every few seconds while the tab is in view. A
+// click on one opens its diff in a tab of its own (its page `diff`, WEB-195).
 import { useEffect, useState } from 'react';
 import { askPlugin } from '@ui/api/sessions';
 import type { Session } from '@ui/api/types';
 import { usePolling } from '@ui/hooks/usePolling';
-import type { PluginUI } from '@ui/plugins';
+import { openPage, openPanel, type PluginUI } from '@ui/plugins';
 import { Changes, type ChangedFile } from './Changes';
-import { FileDiff } from './FileDiff';
+import { DiffPage } from './DiffPage';
 import './changes.css';
 
 const FILES = (
@@ -34,16 +35,16 @@ function useChangedFiles(session: Session | null): ChangedFile[] | null {
 export default {
   useChat(session) {
     const files = useChangedFiles(session);
-    const [open, setOpen] = useState<ChangedFile | null>(null);  // as it was when clicked
     if (!files || !session) return {};
     return {
       bar: files.length > 0 && (
-        <button className="icon files side-toggle" popoverTarget="changes" aria-label={`${files.length} changed files`} title="Changed files">
+        <button className="icon files side-toggle" onClick={() => openPanel(session.id, 'left')}
+          aria-label={`${files.length} changed files`} title="Changed files">
           {FILES}<span>{files.length}</span>
         </button>
       ),
-      aside: <Changes files={files} onOpen={setOpen} />,
-      over: open && <FileDiff key={open.path} session={session.id} file={open} onClose={() => setOpen(null)} />,
+      aside: <Changes files={files} onOpen={f => openPage(session.id, 'git-workspace', 'diff', f.path)} />,
     };
   },
+  pages: { diff: DiffPage },
 } satisfies PluginUI;

@@ -470,12 +470,12 @@ def test_no_get_starts_an_agents_sign_in(api, monkeypatch):
 
 def test_the_pages_are_the_built_apps_index_or_how_to_build_it(api, monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "DIST", tmp_path / "dist")
-    for page in ("/", "/chat"):
+    for page in ("/", "/chat", "/panel", "/page"):
         got = api.get(page)
         assert got.status_code == 503 and got.headers["Content-Type"].startswith("text/plain") and "npm ci && npm run build" in got.text
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist/index.html").write_text("<div id=root>")
-    assert api.get("/").text == api.get("/chat").text == "<div id=root>"
+    assert api.get("/").text == api.get("/chat").text == api.get("/panel").text == api.get("/page").text == "<div id=root>"
     assert api.get("/chat").headers["Content-Type"].startswith("text/html")
     assert api.get("/session").status_code == 404  # a terminal's page, gone with the terminals
 

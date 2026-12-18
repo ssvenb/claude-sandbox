@@ -1,0 +1,8 @@
+{
+  "name": "sandbox-plugin-mermaid-web",
+  "private": true,
+  "description": "The mermaid plugin's web part's own dependencies (WEB-289, MMD-15): installed as package-lock.json pins them by the web build, and bundled into the pages.",
+  "dependencies": {
+    "mermaid": "12.4.1"
+  }
+}

@@ -80,8 +80,8 @@ function Items({ of, onOpen }: { of: Folder; onOpen: (f: ChangedFile) => void })
       ))}
       {of.files.map(f => (
         <li key={f.path} className="file" title={f.path}>
-          {/* Its diff, over the chat; on a smaller screen the list's popover makes way for it. */}
-          <button popoverTarget="changes" popoverTargetAction="hide" onClick={() => onOpen(f)}>
+          {/* Its diff, in a tab of its own (WEB-195). */}
+          <button onClick={() => onOpen(f)}>
             <span className={'st ' + f.status} title={STATUS[f.status] ?? f.status}>{f.status}</span>
             <span className="name">{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>
             {f.added === null ? <span className="n">binary</span> : <Lines added={f.added} removed={f.removed ?? 0} />}
@@ -92,12 +92,13 @@ function Items({ of, onOpen }: { of: Folder; onOpen: (f: ChangedFile) => void })
   );
 }
 
-/** What the session's checkout changed, as a tree of folders: beside the chat on a desk, from the
- *  header's button (a popover) on a smaller screen. A click on a file opens its diff (onOpen). */
+/** What the session's checkout changed, as a tree of folders: beside the chat on a desk, in a tab
+ *  of its own (the session's left panel) from the header's button on a smaller screen. A click on a
+ *  file opens its diff (onOpen). */
 export function Changes({ files, onOpen = () => {} }: { files: ChangedFile[]; onOpen?: (f: ChangedFile) => void }) {
   const root = tree(files);
   return (
-    <aside id="changes" className="side" popover="auto" aria-label="Changed files">
+    <aside id="changes" className="side" aria-label="Changed files">
       <div className="head">
         <b>Changed files</b>
         {files.length > 0 && <Lines added={root.added} removed={root.removed} />}

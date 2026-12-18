@@ -175,6 +175,12 @@ export class Transcript {
     }
   }
 
+  /** Its tool calls, subagents' too, in the conversation's order (WEB-282): what went in and what
+   *  came back of each. */
+  toolCalls(): { id: string; name?: string; input?: ToolInput; output: string; error: boolean; done: boolean }[] {
+    return [...this.tools.values()].map(t => ({ id: t.call, name: t.name, input: t.input, output: t.out, error: t.error, done: t.done }));
+  }
+
   /** The answer given here to a question, shown in its place once it is settled. */
   answered(id: string, answers: Answers): void {
     const a = this.asks.get(id);

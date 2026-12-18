@@ -20,6 +20,9 @@
                 ]
               }
             ]
+          },
+          "mermaid": {
+            "enabled": true
           }
         }
       }

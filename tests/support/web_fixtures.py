@@ -34,8 +34,9 @@ def ui(tmp_path, ui_dist):
     project.mkdir()
     listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), HOME's default
     listing.mkdir(parents=True)
-    # A plugin is off until switched on: VS Code by the project, git-workspace by its group's settings.
-    (listing / "proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}}))
+    # A plugin is off until switched on: VS Code and git-workspace by the project (GW-01); its repo the project file's own (CFG-04).
+    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
+                                                   "plugins": {"git-workspace": {"enabled": True}, "vs-code": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir()
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))

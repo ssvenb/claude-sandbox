@@ -3,7 +3,7 @@ export function NoProjects({ file }: { file?: string }) {
   return (
     <div className="empty">
       <b>No projects yet</b>
-      Add one in the menu's Projects, or a file per project to {file}: <code>my-app.json</code> holding <code>{'{"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/me/my-app"}}}'}</code>,
+      Add one in the menu's Projects, or a file per project to {file}: <code>my-app.json</code> holding <code>{'{"group": "work", "repo": "https://github.com/me/my-app"}'}</code>,
       a git URL.
     </div>
   );

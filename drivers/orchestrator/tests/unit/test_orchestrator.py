@@ -237,21 +237,21 @@ def test_a_start_outside_its_group_or_as_its_own_role_is_refused(orch, project, 
 
 
 def orchestrating(orch, role, *groups):
-    """`role` in the orch's roles.json with the orchestrator plugin enabled for `groups`."""
+    """`role` in the orch's roles.json, orchestrating `groups` (its `orchestrates`, ORC-219)."""
     path = Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json"
     roles = json.loads(path.read_text())
-    roles[role] = {"groupSettings": {g: {"plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
+    roles[role] = {"groupSettings": {g: {"orchestrates": True} for g in groups}}
     path.write_text(json.dumps(roles))
 
 
 @pytest.mark.parametrize("allowed", [(), ("coder", "boss")], ids=["roles-unset", "roles-lists-it"])
-def test_a_role_with_the_orchestrator_enabled_for_its_group_is_neither_offered_nor_started(orch, allowed):
+def test_a_role_that_orchestrates_its_group_is_neither_offered_nor_started(orch, allowed):
     """ORC-65, ORC-73: boss orchestrates work: refused, even where its roles list it; homelead
     orchestrates home only: a role like any other here."""
     orchestrating(orch, "boss", "work")
     orchestrating(orch, "homelead", "home")
     orch.allowed = allowed
-    refused(orch, "start", "refused", "'boss' has the orchestrator plugin enabled for the group 'work'",
+    refused(orch, "start", "refused", "'boss' orchestrates the group 'work'",
             project="app", role="boss", task="x")
     assert orch.held.asked == []
     assert "boss" not in [r["name"] for r in ask(orch, "group")["roles"]]
@@ -260,11 +260,20 @@ def test_a_role_with_the_orchestrator_enabled_for_its_group_is_neither_offered_n
 
 
 def test_a_session_whose_role_now_orchestrates_its_group_is_not_resumed(orch):
-    """ORC-65, ORC-73: its role got the orchestrator enabled for work since it was started."""
+    """ORC-65, ORC-73: its role orchestrates work since it was started."""
     orch.held.add("s1", "111111", exit=0, project="api", role="coder")
     orchestrating(orch, "coder", "work")
-    refused(orch, "resume", "refused", "'coder' has the orchestrator plugin enabled", id="s1")
+    refused(orch, "resume", "refused", "'coder' orchestrates the group", id="s1")
     assert orch.held.asked == []
+
+
+def test_a_role_with_the_orchestrator_plugin_enabled_that_does_not_orchestrate_is_started(orch):
+    """ORC-219: the orchestrator plugin's switch alone makes no orchestrator: such a role is one it may start."""
+    path = Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json"
+    roles = json.loads(path.read_text())
+    roles["plugged"] = {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}}
+    path.write_text(json.dumps(roles))
+    assert ask(orch, "start", project="app", role="plugged", task="x")["role"] == "plugged"
 
 
 def test_only_the_roles_it_is_given_may_be_started_when_it_is_given_some(orch):
@@ -896,17 +905,17 @@ def test_hello_offers_delegation_serve_to_the_driver_and_a_plugin_and_the_tools_
 
 def test_a_runs_socket_is_in_a_directory_of_its_own_in_homes_and_serves_the_tools_as_its_container(daemon, home):
     """ORC-59, ORC-61, SVC-26, SVC-39: open_run, then delegation_serve: the run's socket (0600) alone in
-    run-<run> (0700) in HOME's delegation directory; the run's Orchestrator with its group, role, day,
-    agent and limits, its sessions run with `starter` (ORC-67)."""
+    run-<run> (0700) in HOME's delegation directory; the run's Orchestrator with its group, role, own
+    branch (RUN_BRANCH, ORC-180) and limits, its sessions run with `starter` (ORC-67)."""
     driver = daemon.driver()
-    driver.open_run("abc123", os.getpid(), run_env(RUN_CREATED="20261210", AGENT="claude"), starter={"HOME": "/s"})
+    driver.open_run("abc123", os.getpid(), run_env(RUN_BRANCH="lead/20261210-abc123", AGENT="claude"), starter={"HOME": "/s"})
     folder = Path(driver.delegation_serve(run="abc123", max_sessions=2, roles=["coder"])["dir"])
     assert folder == home / ".local/state/claude-sandbox/delegation/run-abc123"
     assert os.listdir(folder) == [delegation.SOCKET]
     assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / delegation.SOCKET).st_mode & 0o777) == 0o600
     orch = daemon.svc.orchestrators["abc123"]
-    assert (orch.run_id, orch.group, orch.role, orch.max, orch.allowed, orch.env, orch.run_date, orch.agent) == \
-        ("abc123", "work", "lead", 2, ("coder",), {"HOME": "/s"}, "20261210", "claude")
+    assert (orch.run_id, orch.group, orch.role, orch.max, orch.allowed, orch.env, orch.branch_name) == \
+        ("abc123", "work", "lead", 2, ("coder",), {"HOME": "/s"}, "lead/20261210-abc123")
     assert container(folder / delegation.SOCKET, {"op": "list_sessions", "args": {}}) == [{"ok": []}]
 
 
@@ -1168,14 +1177,15 @@ def test_a_connection_is_hung_up_once_its_other_end_closed_it():
 
 # --- its integration branches (ORC-180..ORC-192) -----------------------------------------------------------
 
-class Actions:
-    """The polling service as an action asks it: each answer as a test has it; what it was asked."""
+class Provided:
+    """The driver interface's views as views.provided asks it: each answer as a test has it (an
+    exception raised); what it was asked."""
 
     def __init__(self, answer=None):
-        self.asked, self.answer = [], answer or {"done": True, "message": "", "result": {}}
+        self.asked, self.answer = [], answer
 
-    def action(self, project, plugin, name, arg=""):
-        self.asked.append((project, plugin, name, arg))
+    def provided(self, project, name, arg):
+        self.asked.append((project, name, arg))
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -1183,61 +1193,66 @@ class Actions:
 
 @pytest.fixture
 def acting(orch, tmp_path):
-    """orch, its run created on 2026-12-10, its group's branchPrefix lead; `.actions` the polling service."""
-    (tmp_path / "groups").mkdir()
-    (tmp_path / "groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchPrefix": "lead"}}}))
-    orch.run_date = "20261210"
-    orch.actions = Actions()
-    orch.polling = lambda env: orch.actions
+    """orch, its run's own branch lead/20261210-abc123 as the sandbox kept it; project app with a repo;
+    `.forge` the driver interface's views.provided."""
+    (tmp_path / "projects/app.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/app"}))
+    orch.branch_name = "lead/20261210-abc123"
+    orch.forge = Provided()
+    orch.polling = lambda env: orch.forge
     return orch
 
 
-def test_create_branch_has_the_polling_service_run_the_github_plugins_action_with_its_integration_branch(acting):
-    """ORC-180, ORC-181, ORC-183: the branch its run's own branch is named; the github plugin's
-    create-branch, run by the polling service on the project."""
-    acting.actions.answer = {"done": True, "message": "", "result": {"branch": "lead/20261210-abc123", "created": True,
-                                                                      "message": "created\nat main's head", "token": "t"}}
+def test_create_branch_asks_for_the_forge_operation_with_its_integration_branch(acting):
+    """ORC-180, ORC-181, ORC-183: the branch its run's own branch is named, asked of forge.create-branch
+    on the project through the driver interface, naming no plugin."""
+    acting.forge.answer = {"created": True, "message": "created\nat main's head"}
     assert ask(acting, "branch", project="app") == {"project": "app", "branch": "lead/20261210-abc123", "created": True,
-                                                    "message": "created at main's head"}  # one line; nothing else of its answer
-    assert acting.actions.asked == [("app", "github", "create-branch", "lead/20261210-abc123")]
+                                                    "message": "created at main's head"}  # one line
+    assert acting.forge.asked == [("app", "forge.create-branch", {"name": "lead/20261210-abc123"})]
 
 
-def test_merge_has_the_polling_service_run_merge_pr_into_its_integration_branch(acting):
+def test_create_branch_answered_created_false_says_it_existed_already(acting):
+    """ORC-182."""
+    acting.forge.answer = {"created": False, "message": "it is there"}
+    said = ask(acting, "branch", project="app")
+    assert said["created"] is False and "already" in said["message"] and "it is there" in said["message"]
+
+
+def test_merge_asks_for_the_forge_operation_into_its_integration_branch(acting):
     """ORC-186, ORC-190: the base is its run's record's, never the socket's."""
-    acting.actions.answer = {"done": True, "message": "", "result": {"merge_commit": "d" * 40, "message": "merged"}}
+    acting.forge.answer = {"merge_commit": "d" * 40, "message": "merged"}
     assert ask(acting, "merge", project="app", number=5) == {"project": "app", "number": 5, "base": "lead/20261210-abc123",
                                                              "merge_commit": "d" * 40, "message": "merged"}
-    [(project, plugin, name, arg)] = acting.actions.asked
-    assert (project, plugin, name, json.loads(arg)) == ("app", "github", "merge-pr", {"number": 5, "base": "lead/20261210-abc123"})
-    acting.actions.answer = {"done": True, "message": "", "result": {"merge_commit": "not a sha"}}
-    assert ask(acting, "merge", project="app", number=5)["merge_commit"] is None
+    assert acting.forge.asked == [("app", "forge.merge", {"number": 5, "base": "lead/20261210-abc123"})]
 
 
 @pytest.mark.parametrize("answer, kind, match", [
-    ({"done": False, "message": "pull request #5 is not merged:\nit is a draft", "result": None}, "refused",
-     "^pull request #5 is not merged: it is a draft$"),
-    ({"done": False, "message": "", "result": None}, "refused", "the github plugin's action failed"),
-    (views.Refused("Plugin 'github' is not enabled for project 'app'."), "refused", "github' is not enabled"),
+    (views.ProviderFailed("Plugin 'hub' failed forge.merge: it is a draft\nand red"), "failed",
+     "^Plugin 'hub' failed forge.merge: it is a draft and red$"),
+    (views.NotProvided("No plugin enabled for project 'app' provides forge.merge."), "refused", "provides"),
+    (views.Refused("Plugin 'hub' is not enabled for project 'app'."), "refused", "is not enabled"),
     (views.Failed("no polling service answers"), "failed", "the polling service: no polling service answers"),
 ])
-def test_what_the_action_refuses_or_cannot_do_is_a_refusal_in_one_line(acting, answer, kind, match):
-    """ORC-184, ORC-188, ORC-189."""
-    acting.actions.answer = answer
+def test_what_the_provider_or_the_driver_interface_refuses_is_a_refusal_in_one_line(acting, answer, kind, match):
+    """ORC-184, ORC-189."""
+    acting.forge.answer = answer
     for op, args in (("branch", {}), ("merge", {"number": 5})):
         refused(acting, op, kind, match, project="app", **args)
 
 
-def test_create_branch_and_merge_outside_its_group_ask_nothing(acting):
-    """ORC-181, ORC-186: a project of its group alone."""
+def test_create_branch_and_merge_outside_its_group_or_without_a_repo_ask_nothing(acting, tmp_path):
+    """ORC-181, ORC-184, ORC-186: a project of its group alone, and one with a repo."""
     refused(acting, "branch", "refused", "not a project of the group", project="blog")
     refused(acting, "merge", "refused", "not a project of the group", project="blog", number=5)
-    assert acting.actions.asked == []
+    refused(acting, "branch", "refused", "has no repo", project="api")
+    refused(acting, "merge", "refused", "has no repo", project="api", number=5)
+    assert acting.forge.asked == []
 
 
-def test_without_its_runs_date_it_knows_no_integration_branch_and_asks_nothing(acting):
-    acting.run_date = ""
+def test_without_its_runs_branch_it_knows_no_integration_branch_and_asks_nothing(acting):
+    acting.branch_name = ""
     refused(acting, "branch", "failed", "integration branch", project="app")
-    assert acting.actions.asked == []
+    assert acting.forge.asked == []
 
 
 def test_ci_turning_pending_is_no_change_and_the_same_result_again_is_one(orch, quick):

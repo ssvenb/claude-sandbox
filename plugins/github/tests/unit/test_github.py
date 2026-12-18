@@ -164,9 +164,9 @@ POLL = {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}
 
 def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **more):
     """A project of a group that switches github on (GH-01) and gives the view token-auth's hostTokens."""
-    plugins_ = {"git-workspace": {"repo": repo}, **({"github": {"enabled": True}} if github_ else {}),
+    plugins_ = {"git-workspace": {"enabled": True}, **({"github": {"enabled": True}} if github_ else {}),
                 **({"token-auth": token_auth} if token_auth else {}), **more}
-    sb.config({"plugins": plugins_})
+    sb.config({"repo": repo, "plugins": plugins_})
 
 
 def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties_them_to_runs(sb, github, viewed):

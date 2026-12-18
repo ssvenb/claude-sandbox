@@ -1,6 +1,6 @@
-"""plugins/github: the actions an orchestrator's integration branch is created and merged into with
-(create-branch, merge-pr: GH-26, ORC-181..ORC-191) and github.py's REST calls under them, run
-in-process against a stand-in GitHub REST API (requests faked)."""
+"""plugins/github: the forge operations it provides (forge.create-branch, forge.merge: GH-26..GH-32,
+PLG-64, PLG-65) and github.py's REST calls under them, run in-process against a stand-in GitHub REST
+API (requests faked)."""
 import json
 import re
 
@@ -99,6 +99,10 @@ def merge_arg(number=5, base="lead/20261210-abc123"):
     return json.dumps({"number": number, "base": base})
 
 
+def create_arg(name):
+    return json.dumps({"name": name})
+
+
 # --- github.py ---------------------------------------------------------------------------------------
 
 def test_the_rest_calls_ask_github_for_the_branch_the_pull_request_and_its_ci_and_merge_at_the_head(gh, github):
@@ -149,54 +153,56 @@ def test_a_list_is_read_page_by_page(monkeypatch, github):
     assert [u.rsplit("&", 1)[1] for u in asked] == ["page=1", "page=2"]
 
 
-# --- create-branch -------------------------------------------------------------------------------------
+# --- forge.create-branch ----------------------------------------------------------------------------
 
 def test_create_branch_creates_the_branch_at_the_default_branchs_head(gh, plugin):
-    """ORC-181."""
-    said = plugin.create_branch(View(), "lead/20261210-abc123")
-    assert said["branch"] == "lead/20261210-abc123" and said["created"] is True and MAIN in said["message"]
+    """GH-27, PLG-65: {created, message} alone; its argument as data or as JSON."""
+    said = plugin.create_branch(View(), create_arg("lead/20261210-abc123"))
+    assert set(said) == {"created", "message"} and said["created"] is True and MAIN in said["message"]
     assert gh.branches["lead/20261210-abc123"] == MAIN
+    assert plugin.create_branch(View(), {"name": "lead/y"})["created"] is True
 
 
 def test_create_branch_leaves_a_branch_that_is_there_already(gh, plugin):
-    """ORC-182: said, nothing written."""
+    """GH-27: said, nothing written."""
     gh.branches["lead/x"] = "b" * 40
-    said = plugin.create_branch(View(), "lead/x")
+    said = plugin.create_branch(View(), create_arg("lead/x"))
     assert said["created"] is False and "already" in said["message"]
     assert [c for c in gh.calls if c[0] != "GET"] == [] and gh.branches["lead/x"] == "b" * 40
 
 
 @pytest.mark.parametrize("view, arg, says", [
-    (View(), "a..b", "not a branch's name"),
-    (View(), "-x", "not a branch's name"),
-    (View(repo=""), "lead/x", "no repo"),
-    (View(token=None), "lead/x", "no github-app token"),
+    (View(), create_arg("a..b"), "not a branch's name"),
+    (View(), create_arg("-x"), "not a branch's name"),
+    (View(), "lead/x", "not an operation's argument"),
+    (View(repo=""), create_arg("lead/x"), "no repo"),
+    (View(token=None), create_arg("lead/x"), "no github-app token"),
 ])
 def test_create_branch_refuses_what_it_cannot_act_on_asking_github_nothing(gh, plugin, view, arg, says):
-    """ORC-184."""
+    """GH-31."""
     with pytest.raises(ValueError, match=says):
         plugin.create_branch(view, arg)
     assert gh.calls == []
 
 
 def test_create_branch_says_what_github_refused_in_one_line(gh, plugin):
-    """ORC-189."""
+    """GH-32."""
     gh.fail[("POST", r"/repos/o/r/git/refs")] = (403, "Resource not accessible by integration")
     with pytest.raises(ValueError, match="GitHub: .*HTTP 403 Resource not accessible by integration"):
-        plugin.create_branch(View(), "lead/x")
+        plugin.create_branch(View(), create_arg("lead/x"))
 
 
-# --- merge-pr ------------------------------------------------------------------------------------------
+# --- forge.merge ---------------------------------------------------------------------------------------
 
 def test_merge_pr_merges_with_a_merge_commit_at_the_head_it_checked(gh, plugin):
-    """ORC-186."""
+    """GH-28: {merge_commit, message} alone."""
     said = plugin.merge_pr(View(), merge_arg())
-    assert said["merge_commit"] == "d" * 40 and said["number"] == 5
+    assert set(said) == {"merge_commit", "message"} and said["merge_commit"] == "d" * 40
     assert gh.calls[-1][:3] == ("PUT", "/repos/o/r/pulls/5/merge", {"merge_method": "merge", "sha": HEAD})
 
 
 def test_merge_pr_answers_one_merged_already_with_its_merge_commit(gh, plugin):
-    """ORC-187."""
+    """GH-29."""
     gh.pull.update(state="closed", merged=True, merge_commit_sha="e" * 40)
     said = plugin.merge_pr(View(), merge_arg())
     assert said["merge_commit"] == "e" * 40 and "already" in said["message"]
@@ -204,10 +210,10 @@ def test_merge_pr_answers_one_merged_already_with_its_merge_commit(gh, plugin):
 
 
 def test_merge_pr_refuses_a_pull_request_into_another_base(gh, plugin):
-    """ORC-190: whatever else it is, merged or not."""
+    """PLG-64, GH-30: whatever else it is, merged or not."""
     for merged in (False, True):
         gh.pull.update(base={"ref": "main"}, merged=merged)
-        with pytest.raises(ValueError, match="base is main, not the integration branch lead/20261210-abc123"):
+        with pytest.raises(ValueError, match="base is main, not lead/20261210-abc123"):
             plugin.merge_pr(View(), merge_arg())
     assert [c for c in gh.calls if c[0] != "GET"] == []
 
@@ -224,9 +230,10 @@ def test_merge_pr_refuses_a_pull_request_into_another_base(gh, plugin):
     ({}, [{"user": {"login": "ann"}, "state": "APPROVED"}, {"user": {"login": "ann"}, "state": "DISMISSED"}], None,
      ["no approving review"]),
     ({"draft": True}, [], [], ["draft", "CI", "no approving review"]),
+    ({"draft": True, "base": {"ref": "main"}}, None, None, ["base is main", "draft"]),
 ])
 def test_merge_pr_refuses_naming_each_reason(gh, plugin, pull, reviews, checks, says):
-    """ORC-188: nothing merged."""
+    """GH-30: nothing merged."""
     gh.pull.update(pull)
     gh.reviews = gh.reviews if reviews is None else reviews
     gh.checks = gh.checks if checks is None else checks
@@ -238,33 +245,41 @@ def test_merge_pr_refuses_naming_each_reason(gh, plugin, pull, reviews, checks, 
 
 
 def test_merge_pr_takes_a_latest_approval_after_changes_requested(gh, plugin):
-    """ORC-186: a reviewer's latest review counts; a comment after an approval leaves it."""
+    """GH-28: a reviewer's latest review counts; a comment after an approval leaves it."""
     gh.reviews = [{"user": {"login": "bob"}, "state": "CHANGES_REQUESTED"}, {"user": {"login": "bob"}, "state": "APPROVED"},
                   {"user": {"login": "bob"}, "state": "COMMENTED"}]
     assert plugin.merge_pr(View(), merge_arg())["merge_commit"] == "d" * 40
 
 
-@pytest.mark.parametrize("arg", ["5", "{}", json.dumps({"number": "5", "base": "x"}), json.dumps({"number": True, "base": "x"}),
-                                 json.dumps({"number": 0, "base": "x"}), json.dumps({"number": 5, "base": "a..b"}), "[1]"])
+@pytest.mark.parametrize("arg", ["{}", json.dumps({"number": "5", "base": "x"}), json.dumps({"number": True, "base": "x"}),
+                                 json.dumps({"number": 0, "base": "x"}), json.dumps({"number": 5, "base": "a..b"})])
 def test_merge_pr_refuses_an_argument_that_is_no_number_and_base(gh, plugin, arg):
     with pytest.raises(ValueError, match="not a pull request's number and base"):
         plugin.merge_pr(View(), arg)
     assert gh.calls == []
 
 
+@pytest.mark.parametrize("arg", ["5", "[1]", "not json"])
+def test_merge_pr_refuses_an_argument_that_is_no_object(gh, plugin, arg):
+    with pytest.raises(ValueError, match="not an operation's argument"):
+        plugin.merge_pr(View(), arg)
+    assert gh.calls == []
+
+
 def test_merge_pr_says_what_github_refused(gh, plugin):
-    """ORC-189: a conflict, a push since the check."""
+    """GH-32: a conflict, a push since the check."""
     gh.fail[("PUT", r"/repos/o/r/pulls/5/merge")] = (409, "Head branch was modified")
     with pytest.raises(ValueError, match="HTTP 409 Head branch was modified"):
         plugin.merge_pr(View(), merge_arg())
 
 
-def test_the_plugin_registers_both_actions(plugin):
-    """GH-26."""
+def test_the_plugin_provides_both_forge_operations(plugin):
+    """GH-26: forge.create-branch and forge.merge, through api.provide; close-pr its own action."""
     registered = {}
 
     class Api:
         def __getattr__(self, name):
             return lambda *a: registered.setdefault(name, []).append(a[0])
     plugin.register(Api())
-    assert registered["action"] == ["close-pr", "create-branch", "merge-pr"]
+    assert registered["action"] == ["close-pr"]
+    assert registered["provide"] == ["forge.create-branch", "forge.merge"]

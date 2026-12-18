@@ -38,20 +38,30 @@ def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_
 
 
 
-def test_an_orchestrators_integration_branch_is_its_runs_own_branchs_name(tmp_path):
-    """ORC-180 (GW-04): <prefix>/<yyyymmdd>-<RUN_ID>, the prefix the group's branchPrefix, else its
-    agent's manifest's, else its agent's name."""
+def test_a_projects_repo_is_its_files_own_repo(tmp_path):
+    """CFG-04, ORC-184: the project file's `repo`, the sandbox's own; "" for none, or a file that cannot be read."""
+    projects = tmp_path / "projects"
+    projects.mkdir()
+    for name, own in {"app": {"group": "work", "repo": " https://github.com/o/app "}, "none": {"group": "work"},
+                      "old": {"plugins": {"git-workspace": {"repo": "https://github.com/o/old"}}}, "odd": {"repo": 5}}.items():
+        (projects / f"{name}.json").write_text(json.dumps(own))
+    (projects / "broken.json").write_text("{")
     env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
-    (tmp_path / "groups").mkdir()
-    group = tmp_path / "groups/work.json"
-    group.write_text(json.dumps({"plugins": {"git-workspace": {"branchPrefix": "lead"}}}))
-    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "lead/20261210-abc123"
-    group.write_text(json.dumps({"agent": "copilot"}))
-    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "copilot/20261210-abc123"
-    # The run's own agent (a resumed run keeps it) over the group's current one.
-    assert delegation.integration_branch(env, "work", "abc123", "20261210", "claude") == "claude-code/20261210-abc123"
-    group.unlink()  # no group file: claude's
-    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "claude-code/20261210-abc123"
+    assert [delegation.repo(env, n) for n in ("app", "none", "old", "odd", "broken", "missing")] == [
+        "https://github.com/o/app", "", "", "", "", ""]
+
+
+def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):
+    """ORC-219: its `orchestrates` per group, the sandbox's own setting; the orchestrator plugin's switch
+    alone makes no orchestrator."""
+    (tmp_path / "roles.json").write_text(json.dumps({
+        "lead": {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}, "lab": {"orchestrates": "yes"}}},
+        "plugged": {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}},
+        "coder": {}}))
+    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
+    assert delegation.orchestrates({"groupSettings": {"work": {"orchestrates": True}, "home": {}}}) == ["work"]
+    assert delegation.orchestrators(env, "work") == {"lead"} and delegation.orchestrators(env, "lab") == {"lead"}
+    assert delegation.orchestrators(env, "home") == set()
 
 
 # --- a run on the delegation service (ORC-61, ORC-87) --------------------------------------------

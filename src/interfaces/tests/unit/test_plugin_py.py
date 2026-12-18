@@ -101,6 +101,9 @@ def test_register_is_handed_the_api_and_what_it_registers_is_kept_in_order(sb):
      "Plugin 'p': provide_token 'x' answers some of repo, all, granted, host, not 'host'."),
     ("def register(api):\n    api.provide_token('x', print, answers=['repo', 'key'])\n", "Plugin 'p': provide_token 'x' answers some of"),
     ("def register(api):\n    api.on_start('start')\n", "Plugin 'p': on_start takes a function, not 'start'."),
+    ("def register(api):\n    api.provide('forge.delete-repo', print)\n",
+     "Plugin 'p': provides the operation 'forge.delete-repo', which the sandbox does not declare"),  # PLG-57
+    ("def register(api):\n    api.provide('forge.merge', 'merge')\n", "Plugin 'p': action 'forge.merge' takes a function"),
     ("def register(api) oops\n", "Plugin 'p': register(api) failed: "),
     ("raise KeyError('x')\n", "Plugin 'p': register(api) failed: 'x'"),
     ("x = 1\n", "Plugin 'p': its plugin.py has no register(api)."),
@@ -114,6 +117,19 @@ def test_a_register_that_fails_stops_the_run_naming_the_plugin_and_why(sb, sourc
     with pytest.raises(Die) as e:
         api.load(plugins.discover(root)[0], root)
     assert str(e.value).startswith(message)
+
+
+def test_a_provided_operation_is_an_action_of_its_name_and_listed_as_provided(sb):
+    """PLG-55, PLG-56: api.provide registers the function as the plugin's action of the operation's name."""
+    root = sb.tmp / "plugins"
+    (root / "p").mkdir(parents=True)
+    (root / "p/plugin.json").write_text("{}")
+    (root / "p/plugin.py").write_text("def make(view, arg):\n    return arg\n"
+                                      "def register(api):\n    api.provide('forge.create-branch', make)\n    api.provide('forge.merge', make)\n")
+    loaded = api.load(plugins.discover(root)[0], root)
+    assert loaded.provides == ["forge.create-branch", "forge.merge"]
+    assert sorted(loaded.actions) == ["forge.create-branch", "forge.merge"] and loaded.actions["forge.merge"](None, 1) == 1
+    assert set(api.OPERATIONS) == {"forge.create-branch", "forge.merge"}
 
 
 @pytest.mark.parametrize("files", [["plugin.py", "host.sh"], ["plugin.py", "web.sh"], ["host.sh"], ["web.sh"]])

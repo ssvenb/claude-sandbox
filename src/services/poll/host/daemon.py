@@ -648,7 +648,9 @@ class Poll(Service):
         if not described:
             view["notes"].append(NOT_DESCRIBED)
         return {**view, "agent": catalog.get("agent", ""), "plugins": [e["name"] for e in catalog["plugins"]],
-                "repo": catalog.get("repo", ""), "described": described}
+                "repo": catalog.get("repo", ""), "described": described,
+                # The operations each of its plugins provides (POLL-13, PLG-56): {plugin: [operation, …]}.
+                "provides": {e["name"]: list(e["provides"]) for e in catalog["plugins"] if e.get("provides")}}
 
 
 if __name__ == "__main__":

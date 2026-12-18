@@ -36,7 +36,7 @@ from .scopes import ROLE_NAME
 
 Failed = _client.Failed
 
-# A per-run branch (git-workspace's, GW-04: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
+# A run's own branch (the sandbox's, SET-78: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
 PER_RUN = re.compile(r".+/[0-9]{8}-([0-9a-f]{6})")
 
 

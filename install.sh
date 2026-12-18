@@ -162,7 +162,7 @@ if [ -n "$GROUP" ]; then
     [ -e "$file" ] && continue
     # A project's repo is a git URL, cloned in the container alone: the checkout's origin.
     url=$(git -C "$project" remote get-url origin 2>/dev/null) || die "--project $project: no git checkout with an 'origin' remote."
-    jq -n --arg group "$GROUP" --arg repo "$url" '{group: $group, plugins: {"git-workspace": {repo: $repo}}}' >"$file"
+    jq -n --arg group "$GROUP" --arg repo "$url" '{group: $group, repo: $repo}' >"$file"
   done
   ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
@@ -192,5 +192,5 @@ python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"
 say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
-say "    echo '{\"group\": \"work\", \"plugins\": {\"git-workspace\": {\"repo\": \"https://github.com/owner/repo\"}}}' > ~/.config/claude-sandbox/projects/my-app.json"
-say "    # git-workspace's \"repo\": a git URL; then start a run of it with --project my-app (the commands above)"
+say "    echo '{\"group\": \"work\", \"repo\": \"https://github.com/owner/repo\", \"plugins\": {\"git-workspace\": {\"enabled\": true}}}' > ~/.config/claude-sandbox/projects/my-app.json"
+say "    # its \"repo\": a git URL, which git-workspace (switched on) clones; then start a run of it with --project my-app (the commands above)"

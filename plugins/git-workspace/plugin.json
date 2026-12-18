@@ -1,20 +1,10 @@
 {
   "name": "git-workspace",
   "title": "Git workspace",
-  "description": "Clones the project's repo (its \"repo\", REPO_URL) into /workspace (for a project with no repo, the core starts an empty one there) and puts the agent on its own <prefix>/<date>-<RUN_ID> branch (or the existing branch run.sh --branch names: a pull request's), committing under the agent's own git identity, resuming an existing one when asked. Optionally keeps the agent on that branch. Who works on the repo (the branch prefix, the commit author, the branch guard) is not set in a project: it is its project group's, shared by every project in it. The base branch is the project's; where the work lands is the core's (TARGET_BRANCH, a role's targetBranch per project group), which it cuts from unless the project names a base branch.",
+  "description": "Clones the project's repo (its \"repo\", the sandbox's own setting, REPO_URL) into /workspace (for a project with no repo, the core starts an empty one there) and puts the agent on the run's branch (RUN_BRANCH, which the sandbox names: the run's own <prefix>/<date>-<RUN_ID>, or the branch run.sh --branch names), checking it out where origin has it and cutting it otherwise, committing under the agent's own git identity. Optionally keeps the agent on that branch. Off by default: switched on per project. Who works on the repo (the commit author, the branch guard) is not set in a project: it is its project group's, shared by every project in it. The base branch is the project's; where the work lands is the core's (TARGET_BRANCH, a role's targetBranch per project group), which it cuts from unless the project names a base branch.",
   "scope": "project",
   "priority": 20,
-  "enabledBy": "settings",
   "settings": [
-    {
-      "key": "repo",
-      "env": "REPO_URL",
-      "type": "string",
-      "label": "Repository",
-      "description": "The repo the agent works on: a git URL (cloned only in the container). Setting it, or any other setting of this plugin, runs this plugin. Empty: the sandbox's empty repo in the container.",
-      "placeholder": "https://github.com/owner/repo",
-      "monospace": true
-    },
     {
       "key": "branchGuard",
       "scope": "group",
@@ -24,19 +14,11 @@
       "default": true
     },
     {
-      "key": "branchPrefix",
-      "scope": "group",
-      "type": "string",
-      "label": "Branch prefix",
-      "description": "Leading segment of each run's branch, <prefix>/<date>-<id>. Default: the agent's own prefix.",
-      "placeholder": "claude-code"
-    },
-    {
       "key": "userName",
       "scope": "group",
       "type": "string",
       "label": "Commit author name",
-      "description": "Name the agent's commits are authored under. Default: the branch prefix when one is set, else the agent's own (Claude Code, GitHub Copilot CLI).",
+      "description": "Name the agent's commits are authored under. Default: the group's branch prefix when one is set, else the agent's own (Claude Code, GitHub Copilot CLI).",
       "placeholder": "Claude Code"
     },
     {
@@ -44,7 +26,7 @@
       "scope": "group",
       "type": "string",
       "label": "Commit author email",
-      "description": "Email the agent's commits are authored under. Default: <branch prefix>@sandbox.local when a prefix is set, else <agent>@sandbox.local.",
+      "description": "Email the agent's commits are authored under. Default: <branch prefix>@sandbox.local when the group sets a branch prefix, else <agent>@sandbox.local.",
       "placeholder": "claude@sandbox.local"
     },
     {

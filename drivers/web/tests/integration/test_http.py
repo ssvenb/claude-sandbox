@@ -147,7 +147,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),  # noqa: E731
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}})
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}, "vs-code": {"enabled": True}}})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
     assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
@@ -158,8 +158,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert claude["takes"] == ["model", "effort"] and not any(s["key"] in ("model", "effort") for s in claude["settings"])
     assert {s["key"]: s["scope"] for s in got["kernel"]["settings"] if s.get("agentTakes")} == {"model": "role", "effort": "role"}
 
-    config = {"group": "work",
-              "plugins": {"git-workspace": {"repo": "https://github.com/o/r"}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
+    config = {"group": "work", "repo": "https://github.com/o/r",
+              "plugins": {"git-workspace": {"enabled": True}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
                           "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
@@ -178,7 +178,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
                 {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
-                {"effort": "high"}, {"model": "opus"},  # a role's (SET-57, SET-77)
+                {"effort": "high"}, {"model": "opus"}, {"orchestrates": True},  # a role's (SET-57, SET-77, ORC-219)
+                {"branchPrefix": "bot"},  # a group's (SET-23)
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
@@ -188,10 +189,10 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)  # noqa: E731
     got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
-    assert role("coder", {"plugins": {"git-workspace": {"repo": "u"}}}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
+    assert role("coder", {"repo": "u"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
     assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
-    for git in ({"baseBranch": "main"}, {"branchPrefix": "coder"}):  # the project's; the group's
-        assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": git}}}}).status == 400
+    assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"baseBranch": "main"}}}}}).status == 400  # the project's
+    assert role("coder", {"groupSettings": {"work": {"branchPrefix": "coder"}}}).status == 400  # the group's (SET-23)
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder", "orchestrates": []}, {"name": "reviewer", "orchestrates": []}]
@@ -219,12 +220,13 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     assert [g["name"] for g in json.load(group("play", "DELETE"))["groups"]] == ["work", "home"]
 
     # A group's own settings: who works on the repo, for every project of it whatever its role.
-    git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
+    git = {"userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
     settings_of = lambda name, body=None: ui(f"/api/groups/{name}", None if body is None else json.dumps(body).encode(),  # noqa: E731
                                              None if body is None else "PUT")
     assert json.load(settings_of("work"))["config"] == {"plugins": {"git-workspace": {"branchGuard": True}}}  # the fixture's
-    got = json.load(settings_of("work", {"plugins": {"git-workspace": git}}))
+    got = json.load(settings_of("work", {"branchPrefix": "coder", "plugins": {"git-workspace": git}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"]["git-workspace"] == git
+    assert got["config"]["branchPrefix"] == "coder"  # the sandbox's own, the group's (SET-23)
     assert json.load(settings_of("home"))["config"] == {}
     assert settings_of("work", {"plugins": {"git-workspace": {"baseBranch": "main"}}}).status == 400  # the project's
     assert settings_of("work", {"plugins": {"token-auth": {"tokens": []}}}).status == 400  # a role's
@@ -296,7 +298,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert post("/api/projects", {"name": "new", "repo": new}).status == 400  # in no group
     assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 400  # a git URL alone
     assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 201
-    assert json.loads((ui.tmp / ".config/claude-sandbox/projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": new}}}
+    assert json.loads((ui.tmp / ".config/claude-sandbox/projects/new.json").read_text()) == {"group": "work", "repo": new}
     assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
     assert json.load(ui("/api/state"))["project_groups"]["new"] == "work"
     assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]

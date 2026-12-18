@@ -7,6 +7,8 @@ it meets a plugin (SEC-30).
     v = connect()                       the polling service of this user: its unit's daemon in HOME
                                         (POLL-01; none is ever started here, SVC-08)
     v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
+    v.provided(P, name, arg)            an operation the core declares (forge.create-branch, forge.merge),
+                                        run as the one enabled provider's action (PLG-58)
     h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
     w = Watch(v, changed); w.want(projects); w.view(P); w.close()
                                         projects' views as the service pushes them, wanted
@@ -56,7 +58,7 @@ from interfaces.driver.host.config import (apply_settings, check_repo, declared,
 from interfaces.driver.host import credentials, stages  # noqa: E402
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
+from interfaces.plugin.host.api import OPERATIONS, TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
@@ -64,7 +66,7 @@ from services.poll.host.daemon import signature  # noqa: E402
 Failed, Refused = _client.Failed, _client.Refused
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
 # The core's, which a view has none of or takes from the project alone: never the service's environment's.
-CORE = ("REPO_URL", "PUSH_PATHS", "PUSH_DENIED_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
+CORE = ("REPO_URL", "RUN_BRANCH", "PUSH_PATHS", "PUSH_DENIED_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
         "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_STARTER_ENV", "SANDBOX_DEMO")
 
 
@@ -75,9 +77,61 @@ def identity(env=None) -> dict:
     return {"settings_dir": str(settings_dir(env).resolve()), "projects_dir": str(projects_dir(env).resolve())}
 
 
+class NotProvided(Refused):
+    """No plugin enabled for the project provides the operation asked for (PLG-59), or more than one
+    does (PLG-60): nothing was run."""
+
+
+class ProviderFailed(Failed):
+    """The provider of an operation failed: it raised, said it failed, was killed at its timeout
+    (PLG-62), or answered what is not of the operation's declared shape (PLG-61)."""
+
+
 class Views(_client.Client):
     """The polling service, as a driver asks it."""
     Failed, Refused = Failed, Refused
+    NotProvided, ProviderFailed = NotProvided, ProviderFailed
+
+    def provided(self, project: str, name: str, arg):
+        """The operation `name` the core declares (OPERATIONS, PLG-55) on `project`, with `arg` (data):
+        the declared fields of the answer of the one plugin enabled for the project that provides it,
+        which the polling service runs as its action (PLG-58). NotProvided where none or more than one
+        provides it (PLG-59, PLG-60), ProviderFailed where it failed (PLG-61, PLG-62)."""
+        if name not in OPERATIONS:
+            raise NotProvided(f"{name!r} is no operation the sandbox declares (it declares: {', '.join(OPERATIONS)}).")
+        view = self.get(project)
+        if not isinstance(view, dict) or not isinstance(view.get("provides"), dict):
+            view = self.refresh(project)  # its catalog not in yet: waited for (POLL-17)
+        provides = view.get("provides") if isinstance(view, dict) else None
+        if not isinstance(provides, dict):
+            raise Failed(f"what project '{project}'s plugins provide is not known yet: " + "; ".join(map(str, view.get("notes") or [])))
+        found = [p for p, ops in provides.items() if isinstance(ops, list) and name in ops]
+        if not found:
+            raise NotProvided(f"No plugin enabled for project '{project}' provides {name}.")
+        if len(found) > 1:
+            raise NotProvided(f"A configuration error: more than one plugin enabled for project '{project}' provides "
+                              f"{name} ({', '.join(sorted(found))}): switch all but one off.")
+        plugin = found[0]
+        done = self.action(project, plugin, name, json.dumps(arg, separators=(",", ":")))
+        if not isinstance(done, dict) or not done.get("done"):
+            message = done.get("message") if isinstance(done, dict) else None
+            raise ProviderFailed(" ".join(f"Plugin '{plugin}' failed {name}: {message or 'it said nothing'}".split()))
+        return answer_of(plugin, name, done.get("result"))
+
+
+def answer_of(plugin: str, name: str, result) -> dict:
+    """The declared fields of a provider's answer to the operation `name` (PLG-55), each of its type;
+    ProviderFailed naming the plugin, the operation and the field otherwise (PLG-61)."""
+    if not isinstance(result, dict):
+        raise ProviderFailed(f"Plugin '{plugin}' failed {name}: it answered {type(result).__name__}, not an object"
+                             f" with {', '.join(OPERATIONS[name])}.")
+    for field, kind in OPERATIONS[name].items():
+        value = result.get(field)
+        if field not in result or not isinstance(value, kind) or (kind is not bool and isinstance(value, bool)):
+            said = "lacks" if field not in result else f"has a {type(value).__name__} as"
+            raise ProviderFailed(f"Plugin '{plugin}' failed {name}: its answer {said} {field}"
+                                 f" (a {'boolean' if kind is bool else 'string'}).")
+    return {field: result[field] for field in OPERATIONS[name]}
 
 
 def connect(folder=None, env=None) -> Views:
@@ -275,7 +329,7 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
     ctx = Context(name, environ_)
     plugins, sources, loaded = [], [], {}
     for p in ctx.enabled:
-        entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": []}
+        entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": [], "provides": []}
         if p.python:
             try:
                 api = load(p, ctx.root)
@@ -283,7 +337,8 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
                 entry["notes"].append(str(e))
             else:
                 loaded[p.name] = api
-                entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions))
+                entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions),
+                             provides=list(api.provides))
                 sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
                             for n, s in api.sources.items()]
         plugins.append(entry)

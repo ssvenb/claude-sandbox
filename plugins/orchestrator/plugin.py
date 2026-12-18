@@ -1,7 +1,8 @@
 """orchestrator's host side: this run's socket, which the delegation service's delegation_serve asks
 the user's delegation service for (it runs on its own: claude-sandbox-orchestrator.service),
 read-only at /run/delegation in the container (ORC-56). The limits are the role's for the run's
-project group."""
+project group. Only a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-219)
+gets one (ORC-220)."""
 import json
 import re
 
@@ -16,11 +17,9 @@ def register(api):
 
 
 def start(run):
-    if run.env.get("PROJECT_CONFIG_FILE"):
-        # A project's run as a role that orchestrates its group: the group's run is the orchestrator (ORC-157).
-        group, role = run.env.get("SANDBOX_GROUP", ""), run.env.get("SANDBOX_ROLE", "")
-        run.die(f"the role {role} has the orchestrator plugin enabled for the project group {group}: "
-                f"start the group's run instead (run.sh --group {group} --role {role}).")
+    if run.env.get("ORCHESTRATES") != "1":
+        # The role does not orchestrate the run's group (ORC-219): no tools, nothing asked, nothing refused (ORC-220).
+        return
     most = scalar(run.config(".maxSessions", 3)) or "3"
     if not re.fullmatch(r"[0-9]+", most) or int(most) < 1:
         run.die(f"maxSessions is a number from 1 on (got: {most}).")

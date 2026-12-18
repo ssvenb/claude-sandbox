@@ -1252,3 +1252,170 @@ def test_SVC_50_SVC_51_no_host_code_writes_in_a_place_another_owns():
     service's place. Each write found is named by its file and line."""
     wrong = [w for path in tracked() if is_host_program(path) for w in foreign_writes(path, (REPO / path).read_text())]
     assert not wrong, "written on the host by another than the place's owner (SVC-50): " + " ".join(wrong)
+
+
+# --- the core names no plugin (PLG-63) ------------------------------------------------------------
+
+# Where the core's code lives, and which of its files are code (Python, TypeScript, JavaScript).
+CORE_ROOTS = ("src/", "drivers/", "web/src/")
+SCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+
+
+def plugin_names(root: Path = REPO) -> list[str]:
+    return sorted(p.parent.name for p in (root / "plugins").glob("*/plugin.json"))
+
+
+def is_test_code(path: str) -> bool:
+    return "tests" in path.split("/") or ".test." in Path(path).name
+
+
+def core_code_files() -> list[str]:
+    return [p for p in tracked() if p.startswith(CORE_ROOTS) and not is_test_code(p)
+            and (Path(p).suffix in SCRIPT_SUFFIXES or is_python(p))]
+
+
+def python_literals(text: str) -> list[tuple[int, str]]:
+    """Each string literal of a Python file but its docstrings: (line, its value)."""
+    tree = ast.parse(text)
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstrings.add(id(first.value))
+    return [(n.lineno, n.value) for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
+
+
+# A `/` after one of these (or at the start) opens a regular expression literal, not a division.
+_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^") | {""}
+
+
+def script_literals(text: str) -> list[tuple[int, str]]:
+    """Each string literal of a TypeScript or JavaScript file (a template literal's text parts each
+    one), comments left out: (line, its text)."""
+    found, i, n, line = [], 0, len(text), 1
+    braces: list[int] = []  # for each `${` open in a template: the depth of braces inside it
+    last = ""  # the last significant character of code
+
+    def string(i: int, quote: str) -> int:
+        nonlocal line
+        start, buf = line, []
+        while i < n:
+            c = text[i]
+            if c == "\\" and i + 1 < n:
+                buf.append(text[i + 1])
+                line += text[i + 1] == "\n"
+                i += 2
+                continue
+            if c == quote:
+                found.append((start, "".join(buf)))
+                return i + 1
+            if quote == "`" and text.startswith("${", i):
+                found.append((start, "".join(buf)))
+                braces.append(0)
+                return i + 2
+            line += c == "\n"
+            buf.append(c)
+            i += 1
+        found.append((start, "".join(buf)))
+        return i
+
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c.isspace():
+            i += 1
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            line += text.count("\n", i, end)
+            i = end
+        elif c in "'\"`":
+            i = string(i + 1, c)
+            last = c
+        elif c == "/" and (last in _REGEX_AFTER or re.search(r"\b(?:return|typeof|case|in|of)\s*$", text[max(0, i - 12):i])):
+            i += 1
+            in_class = False
+            while i < n and text[i] != "\n":
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == "[":
+                    in_class = True
+                elif text[i] == "]":
+                    in_class = False
+                elif text[i] == "/" and not in_class:
+                    break
+                i += 1
+            i += 1
+            last = "/"
+        elif c == "{" and braces:
+            braces[-1] += 1
+            i += 1
+            last = c
+        elif c == "}" and braces:
+            if braces[-1] == 0:
+                braces.pop()
+                i = string(i + 1, "`")
+                last = "`"
+            else:
+                braces[-1] -= 1
+                i += 1
+                last = c
+        else:
+            last = c
+            i += 1
+    return found
+
+
+def plugin_paths(names) -> re.Pattern:
+    """A path to a plugin's section of the settings: `plugins.<name>`, `plugins["<name>"]`, or
+    `"plugins": {"<name>"` in JSON text."""
+    alt = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(?<![\w-])plugins\.({alt})(?![\w-])"
+                      rf"|(?<![\w-])plugins\[\s*[\"'`]({alt})[\"'`]\s*\]"
+                      rf"|\"plugins\"\s*:\s*\{{\s*\"({alt})\"")
+
+
+def names_a_plugin(path: str, text: str, names) -> list[tuple[int, str]]:
+    """Each string literal of a core file that is a plugin's name or holds a path to its section of
+    the settings: (line, the plugin)."""
+    literals = python_literals(text) if is_python(path) or path.endswith(".py") else script_literals(text)
+    paths, found = plugin_paths(names), []
+    for line, value in literals:
+        if value in names:
+            found.append((line, value))
+        else:
+            found += [(line, next(g for g in m.groups() if g)) for m in paths.finditer(value)]
+    return sorted(set(found))
+
+
+def test_PLG_63_the_core_names_no_plugin_in_a_string_literal():
+    """PLG-63 (rule 1): no string literal of the code under src/, drivers/ or web/src is a plugin's name or
+    holds a path to a plugin's section of the settings; comments, docstrings and test code may name them."""
+    names = set(plugin_names())
+    wrong = [f"{path}:{line}: names the plugin {plugin}" for path in core_code_files()
+             for line, plugin in names_a_plugin(path, (REPO / path).read_text(), names)]
+    assert not wrong, "the core names a plugin (PLG-63):\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("src/x.py", 'X = "github"\n', [(1, "github")]),
+    ("src/x.py", 'X = f"{a}.plugins.git-workspace.repo"\n', [(1, "git-workspace")]),
+    ("src/x.py", """X = '.plugins["vs-code"].enabled'\n""", [(1, "vs-code")]),
+    ("src/x.py", """X = '{"plugins": {"github": {}}}'\n""", [(1, "github")]),
+    ("src/x.py", '"""github, plugins.orchestrator"""\nX = 1  # "github"\n', []),
+    ("src/x.py", 'X = "githubx"\nY = "plugins.githubx"\nZ = "plugins/github"\n', []),
+    ("web/src/x.ts", 'const a = "github"; // "vs-code"\n/* "orchestrator" */\n', [(1, "github")]),
+    ("web/src/x.ts", "const a = `x.${b}.plugins.orchestrator.enabled`;\n", [(1, "orchestrator")]),
+    ("web/src/x.ts", "const a = `${`github`}`;\nconst b = x / 2; const c = 'vpn';\n", [(1, "github"), (2, "vpn")]),
+    ("web/src/x.ts", "const r = /[\"']/g;\nconst s = 'github';\n", [(2, "github")]),
+])
+def test_a_plugin_named_in_a_literal_is_seen_and_in_a_comment_is_not(path, text, found):
+    assert names_a_plugin(path, text, {"github", "git-workspace", "vs-code", "orchestrator", "vpn"}) == found

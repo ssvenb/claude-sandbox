@@ -713,3 +713,13 @@ def test_without_a_job_command_it_refuses_to_start_naming_install_sh(monkeypatch
     with pytest.raises(Refused, match="install.sh"):
         daemon.Poll().start({})
 
+
+
+def test_the_view_says_which_operations_each_plugin_provides():
+    """POLL-13, PLG-56: {plugin: [operation, …]} from the catalog, for those that provide any."""
+    catalog = {"agent": "claude", "repo": "", "notes": [], "checkout": "",
+               "plugins": [{"name": "hub", "provides": ["forge.create-branch", "forge.merge"]},
+                           {"name": "a", "provides": []}, {"name": "old"}]}
+    view = daemon.Poll.compose_from(catalog, [], None)
+    assert view["provides"] == {"hub": ["forge.create-branch", "forge.merge"]}
+    assert "provides" not in daemon.Poll.compose_from(None, [], None)  # no catalog yet

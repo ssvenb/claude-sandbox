@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import types
+from pathlib import Path
 
 import pytest
 
@@ -402,7 +403,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert len(run_id) == 6 and int(run_id, 16) >= 0
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
     assert env == {"RUN_ID": run_id, "RUN_DATE": today, "RESUME": "0", "AGENT": "claude", "HOST_UID": str(os.getuid()),
-                   "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1"}
+                   "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1", "RUN_BRANCH": f"claude-code/{today}-{run_id}"}  # SET-78, SET-80
     body = create[2]
     assert create[1] == f"sandbox-{run_id}" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
     assert body["OpenStdin"] and body["Tty"] and body["HostConfig"]["AutoRemove"]
@@ -526,6 +527,7 @@ def test_an_image_whose_label_is_its_inputs_digest_is_not_built_again(orchestrat
 
 
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
+    orchestrate("--run-id", "0a1b2c")  # created first: it keeps its branch, so it may be resumed (SET-81)
     orchestrate("--resume", "0a1b2c", "--chat")
     [create] = docker(orchestrate, "create")
     # A chat has no terminal: its stdio is the bridge's wire.
@@ -537,7 +539,7 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     assert {"RUN_ID=0a1b2c", "RESUME=0", "AGENT_TASK=Fix #7: it's \"broken\""} <= set(create[2]["Env"])
     assert create[1] == "sandbox-0a1b2c"
     orchestrate()
-    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=", "RUN_BRANCH=")) for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=")) for a in docker(orchestrate, "create")[0][2]["Env"])
 
 
 def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_whatever_its_group_and_role_say_now(sb, orchestrate, capsys):
@@ -631,8 +633,75 @@ def test_a_resumed_run_keeps_the_day_it_was_created_as_run_created(sb, orchestra
     assert orchestrate("--resume", "0a1b2c", config=BASE) == 0
     env = orchestrate.stages[0].env
     assert (env["RUN_DATE"], env["RUN_CREATED"]) == ("20261211", "20261210")
-    assert orchestrate("--resume", "0d0d0d", config=BASE) == 0  # one that kept nothing: today's
-    assert orchestrate.stages[0].env["RUN_CREATED"] == "20261211"
+
+
+class Day(datetime.datetime):
+    """The day a test says it is (UTC)."""
+    today_ = "2026-12-10"
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.datetime.fromisoformat(cls.today_ + "T12:00:00+00:00")
+
+
+def test_SET_78_SET_80_a_new_run_names_its_own_branch_once_and_hands_it_every_stage(sb, orchestrate, monkeypatch):
+    """SET-78: <prefix>/<yyyymmdd>-<RUN_ID>, the prefix the group's branchPrefix (BRANCH_PREFIX, SET-23),
+    kept with the run; RUN_BRANCH and BRANCH_PREFIX in the host stages and the container."""
+    monkeypatch.setattr(runs.datetime, "datetime", Day)
+    Day.today_ = "2026-12-10"
+    assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": "team"}) == 0
+    env = orchestrate.stages[0].env
+    assert (env["RUN_BRANCH"], env["BRANCH_PREFIX"]) == ("team/20261210-0a1b2c", "team")
+    assert {"RUN_BRANCH=team/20261210-0a1b2c", "BRANCH_PREFIX=team"} <= set(docker(orchestrate, "create")[0][2]["Env"])
+    assert config.kept_branch(sb._env({}), "0a1b2c") == "team/20261210-0a1b2c"
+
+
+def test_SET_23_without_a_group_prefix_the_agents_own_and_no_BRANCH_PREFIX(orchestrate, monkeypatch):
+    monkeypatch.setattr(runs.datetime, "datetime", Day)
+    Day.today_ = "2026-12-10"
+    assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": " "}) == 0
+    env = orchestrate.stages[0].env
+    assert env["RUN_BRANCH"] == "claude-code/20261210-0a1b2c" and "BRANCH_PREFIX" not in env
+    assert not any(a.startswith("BRANCH_PREFIX=") for a in docker(orchestrate, "create")[0][2]["Env"])
+
+
+def test_SET_79_SET_80_a_resumed_run_takes_its_kept_branch_and_branch_wins_over_it(orchestrate, monkeypatch):
+    """SET-79: resumed another day, its prefix changed since: the branch it kept. SET-80: --branch's over it."""
+    monkeypatch.setattr(runs.datetime, "datetime", Day)
+    Day.today_ = "2026-12-10"
+    assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": "one"}) == 0
+    Day.today_ = "2026-12-11"
+    assert orchestrate("--resume", "0a1b2c", config={**BASE, "branchPrefix": "two"}) == 0
+    assert orchestrate.stages[0].env["RUN_BRANCH"] == "one/20261210-0a1b2c"
+    assert orchestrate("--resume", "0a1b2c", "--branch", "fix/y", config=BASE) == 0
+    assert orchestrate.stages[0].env["RUN_BRANCH"] == "fix/y"
+
+
+def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys):
+    """SET-81: nothing kept, or a record from before runs kept their branch: refused before any stage."""
+    (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/runs").mkdir(parents=True, exist_ok=True)
+    config.pinned_file(sb._env({}), "0e0e0e").write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261201"}))
+    for run_id in ("0d0d0d", "0e0e0e"):
+        assert orchestrate("--resume", run_id, config=BASE) == 1
+        assert "created before runs kept their branch, so it cannot be resumed" in capsys.readouterr().err
+    assert orchestrate.stages == [] and docker(orchestrate, "create") == []
+
+
+def test_ORC_219_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orchestrate):
+    """ORC-219: the role's `orchestrates` for the group (here the configuration's own) on: ORCHESTRATES=1
+    for every stage; off: none."""
+    assert orchestrate("--group", "test", config={**BASE, "orchestrates": True}) == 0
+    assert orchestrate.stages[0].env["ORCHESTRATES"] == "1"
+    assert "ORCHESTRATES=1" in docker(orchestrate, "create")[0][2]["Env"]
+    assert orchestrate("--group", "test", config={**BASE, "orchestrates": False}) == 0
+    assert "ORCHESTRATES" not in orchestrate.stages[0].env
+    assert not any(a.startswith("ORCHESTRATES=") for a in docker(orchestrate, "create")[0][2]["Env"])
+
+
+def test_ORC_157_a_projects_run_as_a_role_that_orchestrates_its_group_is_refused_naming_the_groups_run(orchestrate, capsys):
+    assert orchestrate(config={**BASE, "orchestrates": True}) == 1
+    assert "start the group's run instead (run.sh --group test --role test)" in capsys.readouterr().err
+    assert orchestrate.stages == [] and docker(orchestrate, "create") == []
 
 
 def test_target_hands_the_stages_its_branch_as_target_branch_over_the_roles(orchestrate):

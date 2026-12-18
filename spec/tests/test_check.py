@@ -163,6 +163,7 @@ def test_spec_28_the_configurations_model_names_the_configuration_sections():
         "REQUIREMENTS.md: Configuration › Project file",
         "REQUIREMENTS.md: Configuration › Plugin access to configuration",
         "REQUIREMENTS.md: Settings › Target branch",
+        "REQUIREMENTS.md: Settings › Run branch",
         "REQUIREMENTS.md: Settings › Plugin settings",
         "REQUIREMENTS.md: Settings › Environment",
         "REQUIREMENTS.md: Plugins › Enabling plugins",
@@ -190,6 +191,7 @@ def test_spec_31_the_polling_model_names_the_mirror_polling_service_and_plugin_i
         "REQUIREMENTS.md: Workspace mirror",
         "REQUIREMENTS.md: Polling service",
         "REQUIREMENTS.md: Plugins › The plugin interface",
+        "REQUIREMENTS.md: Plugins › The plugin interface › The provider interface",
         "REQUIREMENTS.md: Plugins › The plugin interface › No bash host side",
         "SECURITY.md: Polling service",
     ]

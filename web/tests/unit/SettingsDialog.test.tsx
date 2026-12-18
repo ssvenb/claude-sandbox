@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
 import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
-import type { ProjectConfig } from '@ui/api/types';
+import type { ProjectConfig, RoleInfo } from '@ui/api/types';
 import { Notices } from '@ui/components/common/Notices';
 import { notify } from '@ui/lib/notices';
 import './notices';
@@ -185,13 +185,14 @@ describe('SettingsDialog', () => {
 });
 
 describe('rolesOf', () => {
-  it('says the project groups each role has the orchestrator plugin switched on for (ORC-03, ORC-83)', () => {
-    const on = (enabled: unknown) => ({ plugins: { orchestrator: { enabled } } });
+  it('takes the project groups each role orchestrates from the server\'s answer, reading no role setting (WEB-282, ORC-83)', () => {
     const roles = { config: {
-      lead: { groupSettings: { work: on(true), home: on('Yes'), lab: on(false), x: on(1) } },
-      plain: { groupSettings: { work: {} } },
+      lead: { groupSettings: { work: { orchestrates: true } } },
+      plugged: { groupSettings: { work: { plugins: { orchestrator: { enabled: true } } } } },
       coder: {},
     } } as unknown as ProjectConfig;
-    expect(rolesOf(roles).roleOrchestrates).toEqual({ lead: ['work', 'home', 'x'] });
+    expect(rolesOf(roles).roleOrchestrates).toEqual({});
+    const info = [{ name: 'lead', orchestrates: ['work', 'home'] }, { name: 'coder', orchestrates: [] }] as RoleInfo[];
+    expect(rolesOf(roles, info).roleOrchestrates).toEqual({ lead: ['work', 'home'] });
   });
 });

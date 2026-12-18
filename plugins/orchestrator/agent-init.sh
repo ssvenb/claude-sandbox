@@ -2,6 +2,8 @@
 # Agent stage: the orchestrator's tools, an MCP server the agent starts itself (bin/orchestrator-mcp,
 # which asks the host's delegation server through the delegation service), and its briefing on them.
 
+# Only a run whose role orchestrates its project group (the core's ORCHESTRATES=1, ORC-219) gets them (ORC-220).
+[ "${ORCHESTRATES:-}" = 1 ] || return 0
 [ -S "${DELEGATION_DIR:-/run/delegation}/sessions.sock" ] || { echo "⚠️  orchestrator: no delegation socket; no orchestrator tools" >&2; return 0; }
 # wait_sessions is a long poll of up to 600 s: the agent waits for it longer than that (ORC-102); an
 # agent that cannot be told to (agent_mcp_tool_limit) gets waits short enough for it instead.

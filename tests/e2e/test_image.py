@@ -51,8 +51,11 @@ class Boot:
 
 
 def run_args(plugins, probe, env):
+    """The container's environment: the core's (the run's branch among it, RUN_BRANCH: the run's own
+    unless `env` names another, SET-80), the plugins' and `env`."""
     env = {"ENABLED_PLUGINS": plugins, "AGENT_LAUNCH_CMD": "fake-agent", "AGENT": AGENT,
-           "RUN_ID": "abc123", "RUN_DATE": "20260102", "RESUME": "0", "E2E_PROBE": probe, **env}
+           "RUN_ID": "abc123", "RUN_DATE": "20260102", "RESUME": "0", "E2E_PROBE": probe,
+           "RUN_BRANCH": f"{PREFIX}/20260102-{env.get('RUN_ID', 'abc123')}", **env}
     return [arg for k, v in env.items() for arg in ("-e", f"{k}={v}")]
 
 
@@ -229,10 +232,11 @@ def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image):
 
 def test_an_explicit_branch_prefix_is_also_the_identity(image):
     b = boot(image, "git-workspace", GIT_PROBE, REPO_URL="/srv/origin.git", BASE_BRANCH="main",
-             BRANCH_PREFIX="feature")
+             BRANCH_PREFIX="feature", RUN_BRANCH="feature/20260102-abc123")  # the core names the branch by it (SET-23)
     assert b.out.splitlines()[:3] == ["feature/20260102-abc123", "feature", "feature@sandbox.local"]
     b = boot(image, "git-workspace", GIT_PROBE, REPO_URL="/srv/origin.git", BASE_BRANCH="main",
-             BRANCH_PREFIX="feature", GIT_USER_NAME="Bot", GIT_USER_EMAIL="bot@x")  # the project's identity wins
+             BRANCH_PREFIX="feature", RUN_BRANCH="feature/20260102-abc123",
+             GIT_USER_NAME="Bot", GIT_USER_EMAIL="bot@x")  # the project's identity wins
     assert b.out.splitlines()[:3] == ["feature/20260102-abc123", "Bot", "bot@x"]
 
 
@@ -244,7 +248,7 @@ def test_without_a_base_branch_the_clones_default_branch_is_cut_from(image):
 
 def test_resume_finds_the_runs_branch_and_its_pull_request(image):
     b = boot(image, "git-workspace", GIT_PROBE, REPO_URL="/srv/origin.git", BASE_BRANCH="main",
-             RESUME=1, RUN_ID="dead01")
+             RESUME=1, RUN_ID="dead01", RUN_BRANCH="claude-code/20251231-dead01")  # the name the core kept (SET-79)
     assert b.out.splitlines()[0] == "claude-code/20251231-dead01"   # the day it was created
     assert b.out.splitlines()[3] == "previous work"
     assert "resuming an existing sandbox run (RUN_ID=dead01) on its existing branch claude-code/20251231-dead01" \

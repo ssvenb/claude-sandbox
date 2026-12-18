@@ -1,5 +1,7 @@
 {
   "group": "work",
+  "repo": "https://github.com/owner/repo",
+  "branchPrefix": "sandbox",
   "groups": [
     "work"
   ],
@@ -30,8 +32,7 @@
       "kvm": true
     },
     "git-workspace": {
-      "repo": "https://github.com/owner/repo",
-      "branchPrefix": "sandbox"
+      "enabled": true
     },
     "upstream-proxy": {
       "routes": [

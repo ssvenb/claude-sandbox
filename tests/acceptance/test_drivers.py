@@ -27,14 +27,14 @@ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_de
     assert sorted(c.split()[1] for c in calls(done, "hook ")) == ["a", "b"]
 
 
-def test_inst_57_inst_58_install_host_registers_only_the_system_units_the_manifests_declare(host):
-    """INST-57, INST-58: install-host.sh, with --checkout: b's unit, which may run as a system unit;
-    not a's (a user unit's alone), nothing of c."""
+def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_declare(host):
+    """INST-57, INST-58: install-host.sh, from a copy with drivers a and b (their units user units)
+    and c (no manifest): no unit of any of them, no hook run."""
     host.root()
     root = drivers(host)
-    done = host.install_host("--checkout", root, root=root)
+    done = host.install_host(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert sorted(p.name for p in host.units.iterdir() if not p.name.startswith("claude-sandbox-broker")) == ["b.service"]
+    assert sorted(p.name for p in host.units.iterdir() if not p.name.startswith("claude-sandbox-broker")) == []
     assert calls(done, "hook ") == []
 
 

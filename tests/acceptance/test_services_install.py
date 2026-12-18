@@ -158,9 +158,8 @@ def test_ORC_58_SVC_03_install_sh_registers_the_delegation_service_as_a_user_uni
 
 
 def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
-    """ORC-76, INST-74 (not INST-73): the delegation service's unit may not run as a system unit, so
-    where install.sh cannot register it as a user unit it says so and goes on (exit 0), naming no
-    `sudo ./install-host.sh`."""
+    """ORC-76, INST-74: where install.sh cannot register the delegation service's user unit, it says
+    so and goes on (exit 0), naming no `sudo ./install-host.sh`."""
     host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # no user session
     root = with_the_orchestrator_driver(host)
     done = host.install(root=root)

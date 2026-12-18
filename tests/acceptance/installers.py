@@ -4,7 +4,7 @@ install-host.sh and install.sh run as they are, so that nothing here changes the
 Every command the installers would change the machine with (a package manager, systemctl, docker,
 usermod, …) is a stub that logs its call; every other command is the system's. install-host.sh
 "runs as root" where `id -u` says 0 (`host.root()`); the service user is `svc` (or the name given).
-The directories it writes (systemd's units, the broker's copy, polkit's rules, daemon.json) are
+The directories it writes (systemd's units, the broker's copy, daemon.json) are
 pointed into the test's own directory by the variables the scripts read for them.
 """
 import json
@@ -19,7 +19,6 @@ CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-g
               "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id", "getent",
               "node", "npm", "loginctl"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
-SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 class Host:
@@ -58,8 +57,6 @@ class Host:
         self.units = tmp_path / "units"
         self.units.mkdir()
         self.broker = tmp_path / "broker"
-        self.polkit = tmp_path / "polkit-rules"  # polkit's rules.d, as polkit 0.106 and later have it
-        self.polkit.mkdir()
         self.docker()
         # Root's systemctl: a socket is active once enabled; docker.service is there.
         self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active-$3" ] ;; '
@@ -88,7 +85,7 @@ class Host:
 
     def session(self):
         """A systemd user session (systemctl --user answers), without any unit registered yet,
-        and no system unit of any name."""
+        and no system unit of any name (`systemctl cat` finds none)."""
         self.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
 
     def linger(self, on: str):
@@ -108,7 +105,7 @@ class Host:
         return {**(extra or {}), "HOME": str(self.home), "PATH": f"{self.stubs}:{self.system}",
                 "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
                 "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
-                "SANDBOX_BROKER_DIR": str(self.broker), "POLKIT_RULES_DIR": str(self.polkit)}
+                "SANDBOX_BROKER_DIR": str(self.broker)}
 
     def run(self, *args, env=None, cwd=None):
         self.logfile.write_text("")
@@ -212,7 +209,7 @@ def tree(root: Path) -> dict:
 def file_hosts(host, *extra) -> dict:
     """What install-host.sh writes on the host stood in for."""
     snap = {}
-    for root in (host.units, host.broker, host.polkit, host.daemon.parent, *extra):
+    for root in (host.units, host.broker, host.daemon.parent, *extra):
         snap.update(tree(root))
     return snap
 
@@ -224,12 +221,12 @@ A = {"name": "a",
      "units": [{"name": "a.service", "description": "a's service", "command": "serve.sh"}]}
 B = {"flags": [{"name": "--b-switch", "help": "b's switch"}],
      "launchers": [{"name": "b-cmd", "command": "b.sh"}],
-     "units": [{"name": "b.service", "description": "b's service", "command": "b.sh", "system": True}]}
+     "units": [{"name": "b.service", "description": "b's service", "command": "b.sh"}]}
 
 
 def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
     """A checkout with drivers `a` (a hook, a flag to its unit, a launcher, a user unit), `b` (a
-    switch, a launcher, a unit that may run as a system unit) and `c` (no manifest). Each hook says
+    switch, a launcher, a user unit) and `c` (no manifest). Each hook says
     in the log what it was run with: its driver, SANDBOX*, INSTALL_*, DRIVER_FLAG_*, and `linked`
     where a's launcher is linked already."""
     said = (f'echo "hook $(basename "$(dirname "$0")") $(id -un) $(env | grep -E "^(SANDBOX|INSTALL_|DRIVER_FLAG_)" | sort | tr "\\n" " ")'

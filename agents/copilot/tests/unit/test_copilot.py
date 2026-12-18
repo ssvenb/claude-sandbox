@@ -216,12 +216,13 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
 
 
-def test_copilot_registers_its_home_its_host_stage_and_its_forget_run_hook():
-    """AGT-74: what register(api) registered is all the sandbox takes of the agent."""
+def test_copilot_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent. SVC-50: no
+    forget_run hook: the agent service drops the run's copies, the one kept before it too (AGS-05)."""
     from interfaces.agent.host import agents
     from support.harness import REPO
     api = agents.load(agents.Agent("copilot", REPO / "agents/copilot", {}))
-    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 1]
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 0]
     assert api.afters == api.exits == api.sign_ins == []
 
 
@@ -232,22 +233,6 @@ def test_copilot_refusing_names_the_agent(proxied):
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
     died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("❌ Agent 'copilot': ")
     assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
-
-
-def test_copilot_forget_run_deletes_the_copy_it_kept_before_the_agent_service_alone(proxied):
-    """#86, AGT-79: once the run is gone for good (agent.py's forget_run, run by a driver), so is a copy
-    it kept itself before the agent service kept them (the service removes its own: AGS-05)."""
-    import subprocess
-    import sys
-    from support.harness import REPO
-    sb = proxied
-    state = sb.tmp / "state"
-    homes = state / "claude-sandbox/copilot-home"
-    (homes / "abc123/session-state").mkdir(parents=True)
-    (homes / "def456").mkdir()  # another run's
-    done = subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/copilot"),
-                           "forget_run", "abc123"], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state)})
-    assert done.returncode == 0 and sorted(p.name for p in homes.iterdir()) == ["def456"]
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

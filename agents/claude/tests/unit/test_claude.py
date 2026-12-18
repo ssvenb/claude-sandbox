@@ -443,35 +443,13 @@ def test_claudes_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sdk
 
 
 
-def forget_run(env, *args):
-    """The agent's forget_run hooks, as the driver interface runs them (the agent interface's hooks.py)."""
-    import subprocess
-    import sys
-    from support.harness import REPO
-    return subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/claude"),
-                           "forget_run", *args], env=env, capture_output=True, text=True)
-
-
-def test_claude_forget_run_deletes_the_copy_it_kept_before_the_agent_service_alone(sb, claude_home):
-    """#86, AGT-79: once the run is gone for good (agent.py's forget_run, run by a driver), so is a copy
-    it kept itself before the agent service kept them (the service removes its own: AGS-05)."""
-    homes = sb.home / ".local/state/claude-sandbox/claude-home"
-    (homes / "abc123/projects").mkdir(parents=True)
-    (homes / "def456").mkdir()  # another run's
-    env = {"PATH": os.environ["PATH"], "HOME": str(sb.home)}
-    assert forget_run(env, "abc123").returncode == 0
-    assert sorted(p.name for p in homes.iterdir()) == ["def456"] and claude_home.is_dir()
-    # No RUN_ID: it deletes nothing (rather than every run's).
-    assert forget_run(env).returncode != 0
-    assert (homes / "def456").is_dir()
-
-
-def test_claude_registers_its_home_its_host_stage_and_its_forget_run_hook():
-    """AGT-74: what register(api) registered is all the sandbox takes of the agent."""
+def test_claude_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent. SVC-50: no
+    forget_run hook: the agent service drops the run's copies, the one kept before it too (AGS-05)."""
     from interfaces.agent.host import agents
     from support.harness import REPO
     api = agents.load(agents.Agent("claude", REPO / "agents/claude", {}))
-    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 1]
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 0]
     assert api.afters == api.exits == api.sign_ins == []
 
 

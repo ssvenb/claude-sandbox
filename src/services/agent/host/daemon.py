@@ -26,7 +26,8 @@ that run alone (SVC-31):
 A path in the copy is relative, holds no `..` and leads through no link in it (bad_request, nothing
 written); what it names is replaced, never written through (AGS-10). A run's home copy is kept when the
 run closes and across the daemon's restarts (AGS-06), until the driver's forget_run (AGS-05): which
-copy is the run's is in runs/<run>/home.json, kept with it.
+copy is the run's is in runs/<run>/home.json, kept with it. Then the run's copy where an agent kept it
+before (AGS-07's place) goes too, whichever agent's: no agent writes a file on the host itself (SVC-50).
 
 The standard library alone.
 """
@@ -329,6 +330,7 @@ class Agent(Service):
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 
     def forgetting(self, run_id: str) -> None:
+        self.forget_before(run_id.split("-", 1)[0])
         record = self.run_dir(run_id) / RECORD
         try:
             said = json.loads(record.read_text())
@@ -343,6 +345,30 @@ class Agent(Service):
                     drop(fd, rid)
                 finally:
                     os.close(fd)
+
+
+    def forget_before(self, rid: str) -> None:
+        """AGS-05: the run's copy where an agent kept it before the service did (AGS-07's place,
+        ${XDG_STATE_HOME:-~/.local/state}/claude-sandbox/<agent>-home/<RUN_ID>), never moved here (the
+        run not resumed since), gone too, whichever agent's; no link followed."""
+        if not RUN_ID.fullmatch(rid):
+            return
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path(self.home) / ".local/state") / "claude-sandbox"
+        try:
+            names = os.listdir(base)
+        except OSError:
+            return
+        for name in names:
+            if not (name.endswith("-home") and NAME.fullmatch(name[:-len("-home")])):
+                continue
+            try:
+                fd = os.open(base / name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            except OSError:
+                continue
+            try:
+                drop(fd, rid)
+            finally:
+                os.close(fd)
 
 
 def _read_login(folder: int, name: str) -> dict:

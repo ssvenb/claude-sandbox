@@ -6,7 +6,7 @@ in config.json is taken out of the copy, and stays on this machine, where the cr
 it to Copilot's requests (start). A copy, not the directory itself: whatever the agent wrote into
 your own ~/.copilot (an MCP server, a hook) would run on this machine the next time Copilot starts
 here. The copy is the run's own, so a resumed run finds its session in it again (session-state/);
-nothing of it comes back to yours. It goes once the run is deleted (forget_run).
+nothing of it comes back to yours. The agent service removes it once the run is deleted (AGS-05).
 
 Its host stage (on_start, after the plugins', so that one bringing its own credentials, the agent
 service's agent_auth_provided, has had its say): Copilot CLI's GitHub token stays on this machine.
@@ -20,8 +20,6 @@ token-auth mints are NOT accepted, hence its own authentication.
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +34,6 @@ KEPT_OUT = ("session-state", "config.json")  # of your config: never copied whol
 def register(api):
     api.on_home(home)
     api.on_start(start)
-    api.forget_run(forget)
 
 
 def _home_mount(run) -> bool:
@@ -51,11 +48,6 @@ def _home_mount(run) -> bool:
 
 def _config_dir(env) -> Path:
     return Path(env.get("COPILOT_HOME_DIR") or f"{env.get('HOME', '')}/.copilot")
-
-
-def _copies(env) -> Path:
-    """Where every run's copy of your Copilot config was on this machine before the agent service kept them."""
-    return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/copilot-home"
 
 
 def home(run):
@@ -86,13 +78,6 @@ def home(run):
     run.on_exit(lambda: run.agent_home_prune(["session-state"]))
 
 
-def _remove(path: Path) -> None:
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
-        path.unlink()
-    elif path.exists():
-        shutil.rmtree(path)
-
-
 def start(run):
     env = run.env
     if env.get("COPILOT_AUTH"):
@@ -114,10 +99,3 @@ def start(run):
     if done.stderr:
         print(done.stderr, end="", file=sys.stderr, flush=True)
     run.credential_proxy_serve("copilot", json.loads(done.stdout))
-
-
-def forget(run_id):
-    """The run is gone for good: the agent service removes its copy, sessions and all (AGS-05); one
-    this agent kept itself before the service did, never moved there (the run not resumed since),
-    goes too."""
-    _remove(_copies(os.environ) / run_id)

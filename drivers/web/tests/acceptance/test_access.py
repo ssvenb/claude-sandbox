@@ -572,6 +572,8 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
     assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
     assert f"{store}/settings.json:/data/data/User/settings.json:ro" in sources.values()
+    # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
+    assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
     guarded = [p for p in Path(sock).parents if p.stat().st_uid == os.getuid() and stat.S_IMODE(p.stat().st_mode) == 0o700]
     assert guarded and all(p != Path("/tmp") for p in guarded), [(str(p), oct(p.stat().st_mode)) for p in Path(sock).parents]
@@ -590,6 +592,36 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert not os.path.exists(sock), "its server's socket is left: the server was not stopped"
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
+
+
+def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
+    """WEB-142, SBX-09, SEC-18: even for a run of a project with data-mounts switched on and a project
+    data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
+    project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
+    anything under data/ (its /data stays its own data directory)."""
+    listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
+    config = json.loads(listing.read_text())
+    config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}
+    listing.write_text(json.dumps(config))
+    data = ui.tmp / ".local/share/claude-sandbox/data"
+    for name in ("proj", "other"):
+        (data / name).mkdir(parents=True)
+        (data / name / "kept").write_text(name)
+    data.chmod(0o700)
+    ui.viewed()
+    docker = stand_in_docker(ui)
+    a_run(ui)
+    got = ui("/plugins/vs-code/0a1b2c/")
+    assert got.status == 200, got.read()
+    created = json.loads(Path(f"{docker}.create").read_text())
+    binds = created["HostConfig"]["Binds"]
+    at_project_data = [b for b in binds if b.split(":")[1:2] == ["/project-data"]]
+    assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
+    under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
+    assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
+    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
+    assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"
 
 
 def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_the_reason(ui):

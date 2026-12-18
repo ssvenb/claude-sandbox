@@ -1,11 +1,15 @@
 """Issue #461, proposals 4 and 7 (no requirement changes): .github/ci.py's split of the Core and
 Plugins jobs into parts, only the parts with tests to run started; faketime only where token-auth's
-tests run; the image's layers cached per agent and day, with the agent's latest CLI."""
+tests run; the image's layers cached per agent and day, with the agent's latest CLI. Proposals 2 and
+5: the Unit, Core, Plugins and Across jobs' tests in four pytest-xdist workers (each job's XDIST,
+which set empty runs them one after another), the Web jobs' serial."""
 import importlib.util
 import json
 import re
 import subprocess
 import sys
+
+import pytest
 
 from support.harness import REPO
 
@@ -121,3 +125,57 @@ def test_the_keys_step_passes_the_registrys_version_on(tmp_path):
     r = _run_keys_step(tmp_path, "echo 9.9.9")
     assert r.returncode == 0, r.stderr
     assert "version=9.9.9" in (tmp_path / "github_output").read_text()
+
+
+# --- the tests in parallel (issue #461, proposals 2 and 5) ------------------------------------------
+
+XDIST = "-n 4 --dist loadfile"
+PARALLEL = ("unit", "core", "plugins-agents", "cross")
+
+
+@pytest.mark.parametrize("job", PARALLEL)
+def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
+    """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on each pytest run."""
+    text = job_text(job)
+    assert re.search(r"\n    env:\n(      #.*\n)*      XDIST: -n 4 --dist loadfile\n", text), "no job-level XDIST"
+    runs = re.findall(r"uv run pytest [^;\n]*", text)
+    assert runs and all(r.rstrip().endswith(" $XDIST") for r in runs), runs
+    assert text.count("-n 4") == 1 and text.count("--dist") == 1, "the flags anywhere but XDIST"
+
+
+@pytest.mark.parametrize("job", ("web", "image", "spec"))
+def test_the_web_image_and_model_check_jobs_stay_serial(job):
+    """Issue #461, proposal 2: the browser pages and drivers/web's server one test after another."""
+    text = job_text(job)
+    assert "XDIST" not in text and "--dist" not in text and "xdist" not in text
+    assert not re.search(r"pytest [^\n|;]*( -n |--numprocesses)", text)
+
+
+def _run_cross_step(tmp_path, xdist):
+    """The Across components job's test step, as GitHub runs it (bash -e), with XDIST as given and a
+    `uv` stand-in that prints the arguments it was given."""
+    import os
+    import textwrap
+    text = job_text("cross")
+    block = text[text.index("ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}"):]
+    block = block[block.index("run: |\n") + len("run: |\n"):]
+    lines = []
+    for line in block.splitlines():
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "uv").write_text('#!/bin/sh\necho "$*"\n')
+    (bin_dir / "uv").chmod(0o755)
+    env = dict(os.environ, ACCEPTANCE="tests/acceptance", XDIST=xdist, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    done = subprocess.run(["bash", "-e", "-c", textwrap.dedent("\n".join(lines))], cwd=REPO, env=env,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.split()
+
+
+def test_a_jobs_xdist_set_empty_runs_its_tests_one_after_another(tmp_path):
+    """Issue #461, proposal 2: the per-job switch: XDIST's flags reach pytest; XDIST empty, none do."""
+    assert _run_cross_step(tmp_path, XDIST) == ["run", "pytest", "-q", "-rs", "tests/acceptance", *XDIST.split()]
+    assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "tests/acceptance"]

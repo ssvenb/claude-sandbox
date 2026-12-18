@@ -239,7 +239,7 @@
 
 (clause ORC-58@0df271f298b7 (and svc-start (not svc-dir-bad) (not another)) (service serves))
 (clause ORC-161@1f0db129098a (and svc-start another) (service stops))
-(not-modelled ORC-76@c73fbf7e6a74 "the driver's user unit declaration: the installer's model (SPEC-09) registers it")
+(not-modelled ORC-76@07c686e0f436 "the driver's user unit declaration: the installer's model (SPEC-09) registers it")
 (not-modelled ORC-59@c839a07ad84b "where the service listens (fixed under HOME), a standalone fact")
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@06a3ec52965c goes-on (asks yes))

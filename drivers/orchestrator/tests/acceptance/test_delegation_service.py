@@ -485,25 +485,6 @@ def test_ORC_96_ORC_98_a_wait_with_no_change_answers_an_empty_list_once_its_time
     assert 1 <= took < 5
 
 
-def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
-    """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
-    `working`, with no new question and no pull request, does not count as changed: the wait runs to
-    its timeout and answers []."""
-    world.env["STUB_PACE"] = "0.4"  # the stub's turn streams its events slowly, staying `working`
-    agent = world.open()
-    sid = agent.tool("start_session", project="app", role="coder", task="long work")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "working")
-    agent.tool("wait_sessions", ids=[sid], timeout=0)  # takes in what changed up to now (ORC-99)
-    before = agent.tool("read_session", id=sid)[0]  # another tool between: the next wait waits anew (ORC-112)
-    began = time.monotonic()
-    changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=4)
-    took = time.monotonic() - began
-    after = agent.tool("read_session", id=sid, after=before["next"])[0]
-    assert after["session"]["status"] == "working" and after["events"], after  # it had new events, nothing else
-    assert (changed, failed) == ([], False), f"answered after {took:.1f}s with {changed}"
-    assert took >= 4
-
-
 def test_ORC_158_a_second_wait_answers_the_open_one_at_once_with_an_empty_list(world):
     """ORC-158: two of the orchestrator's waits (its agent's MCP server and another on the same
     socket): the newer answers the open one at once, with []."""

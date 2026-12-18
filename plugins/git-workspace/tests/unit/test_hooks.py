@@ -236,3 +236,50 @@ def test_denied_paths_alone_run_the_check(tmp_path):
     env = {k: v for k, v in denied(env, ["src/**"]).items() if k != "PUSH_PATHS"}
     commit(work, env, ("src/x.py", "edited"))
     assert push(work, env).returncode
+
+
+# --- a clean automatic merge with the base (GW-41): what git merges by itself does not count ---------
+
+def diverged(tmp_path, main_edit):
+    """src/x.py is 1..4 on main; the branch edits its first line and is pushed; then main edits it
+    as `main_edit` says: its last line (merges cleanly) or its first (conflicts). Only docs/** may
+    be pushed."""
+    work, env = paths_clone(tmp_path, ["docs/**"])
+    commit(work, BASE, ("src/x.py", "1\n2\n3\n4\n"))
+    git("push", "-q", "--no-verify", "origin", "HEAD:main", cwd=work, env=BASE)
+    git("fetch", "-q", "origin", cwd=work, env=BASE)
+    git("branch", "-q", "-f", "main", "origin/main", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "branch\n2\n3\n4\n"))
+    git("push", "-q", "--no-verify", "origin", BRANCH, cwd=work, env=BASE)
+    git("switch", "-q", "main", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "1\n2\n3\nmain\n" if main_edit == "last" else "main\n2\n3\n4\n"))
+    git("push", "-q", "origin", "main", cwd=work, env=BASE)
+    git("switch", "-q", BRANCH, cwd=work, env=BASE)
+    return work, env
+
+
+@pytest.mark.parametrize("bring_in", ["rebase", "merge"])
+def test_a_path_git_merges_by_itself_does_not_count(tmp_path, bring_in):
+    """GW-41: src/x.py holds both the branch's and main's edits, as git's clean merge has it."""
+    work, env = diverged(tmp_path, "last")
+    git(bring_in, "-q", "main", cwd=work, env=BASE)
+    done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_path_whose_content_is_not_the_clean_merges_counts(tmp_path):
+    """GW-41: src/x.py merges cleanly, but what is pushed differs from that merge."""
+    work, env = diverged(tmp_path, "last")
+    git("merge", "-q", "main", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "branch\n2\n3\nother\n"))
+    done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode and "Outside them: src/x.py" in done.stderr
+
+
+def test_a_conflicted_path_counts_however_it_is_resolved(tmp_path):
+    """GW-41: src/x.py conflicts in the merge with main, so it counts once resolved."""
+    work, env = diverged(tmp_path, "first")
+    git("merge", "-q", "main", cwd=work, env=BASE, check=False)
+    commit(work, BASE, ("src/x.py", "both\n2\n3\n4\n"))
+    done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode and "Outside them: src/x.py" in done.stderr

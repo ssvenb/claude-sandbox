@@ -686,3 +686,10 @@ def test_the_examples_readme_names_every_example_role_and_the_draft_step():
     for path in EXAMPLES.glob("roles/*.json"):
         assert f"| {path.stem}" in readme or f"`{path.stem}`" in readme, path.stem
     assert readme.index("DRAFT pull request") < readme.index("`gh pr ready`") < readme.index("`gh pr ready --undo`")
+
+
+def test_the_example_coder_waits_for_the_review_once_it_opened_its_draft():
+    """ORC-218."""
+    finishing = " ".join(_section(_briefing("coder"), "## Finishing", None).split())
+    assert ("Once you have opened a draft pull request, do not end your turn: wait for the reviewer's review of "
+            "its head commit") in finishing

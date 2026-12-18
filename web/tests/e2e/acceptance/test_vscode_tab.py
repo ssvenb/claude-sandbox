@@ -10,7 +10,7 @@ BUTTON = "button[aria-label='VS Code']"
 def session_page(board):
     board.resume()
     page = ui.opens_tab(board, lambda: board.click(".window .open"))
-    page.said = []  # what it says in a browser popup (alert), if it still uses one
+    page.said = []  # what it says in a browser popup (alert, confirm): nothing, it says it in the page
     page.on("dialog", lambda d: (page.said.append(d.message), d.accept()))
     page.wait_for_selector(BUTTON)
     return page
@@ -48,12 +48,13 @@ def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_p
     ui.closes(tab, board, within=30)
     said = []
     for _ in range(100):
-        # In the page itself (its notices, an error: role=alert), or in a browser popup.
-        said = page.locator(".notices [role=alert]").all_inner_texts() + page.said
-        if said:
+        # In the page itself (its notices, an error: role=alert), not in a browser popup.
+        said = page.locator(".notices [role=alert]").all_inner_texts()
+        if said or page.said:
             break
         page.wait_for_timeout(100)
-    assert said and said[0].strip(), "no error shown"
+    assert not page.said, f"the error was shown in a browser popup, not in the page: {page.said}"
+    assert said and said[0].strip(), "no error shown in the page"
     assert "exited" in said[0], said  # the reason the server gave (WEB-252)
 
 

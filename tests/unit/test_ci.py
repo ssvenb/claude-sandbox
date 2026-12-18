@@ -193,7 +193,7 @@ def test_on_a_push_the_unit_job_runs_the_unit_folders():
     """CI-03."""
     unit = job_text("unit")
     assert "if: needs.changes.outputs.unit != '' || needs.changes.outputs.vitest != ''" in unit
-    assert "run: uv run pytest -q -rs $UNIT" in unit and "npm test --prefix web -- $VITEST" in unit
+    assert "run: uv run pytest -q -rs $UNIT $XDIST\n" in unit and "npm test --prefix web -- $VITEST" in unit
 
 
 def test_on_a_push_the_path_filters_say_nothing_so_no_integration_test_runs():

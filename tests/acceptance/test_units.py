@@ -144,7 +144,7 @@ def test_inst_75_where_systemd_does_not_run_a_unit_not_repointed_is_left_as_it_i
 
 def test_ORC_76_the_orchestrator_driver_declares_its_user_unit_running_serve_sh():
     """ORC-76: drivers/orchestrator/driver.json declares claude-sandbox-orchestrator.service, running
-    serve.sh."""
+    serve.sh (SVC-01: one daemon per user, under systemd's user manager)."""
     units = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"]
     [unit] = [u for u in units if u.get("name") == ORC]
     assert unit["command"] == "serve.sh", unit

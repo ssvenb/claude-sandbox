@@ -207,7 +207,7 @@
 (clause ORC-96@395171864cef (and blocks (= first f-change)) (wait-when on-change))
 (clause ORC-96@395171864cef (and blocks (= first f-timeout)) (wait-when on-timeout))
 (not-modelled ORC-97@0f52bf105ee8 "what counts as a change (status, question or PR CI finishing, not new events or CI turning pending alone): the situation's changed-at-call and first")
-(not-modelled ORC-217@abddc3b38ab3 "what the orchestrator's own send_message, answer_question or resume_session marks as seen: the situation's changed-at-call")
+(not-modelled ORC-217@62b44e176f20 "what the orchestrator's own send_message, answer_question or resume_session marks as seen: the situation's changed-at-call")
 (not-modelled ORC-110@6d7c878d551b "where a wait takes a pull request's CI from: no outcome of a request")
 (clause ORC-98@11c80d4b296d (and wait-ok changed-at-call) (wait-content changes))
 (clause ORC-98@11c80d4b296d (and blocks (= first f-change)) (wait-content changes))

@@ -387,7 +387,7 @@ def test_spec_47_the_ci_model_names_the_tests_in_ci_section():
 def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its_code_and_its_workflow():
     workflow = (REPO / ".github/workflows/tests.yml").read_text()
     spec = workflow[workflow.index("            spec:\n"):]
-    spec = spec[:spec.index("\n            #")] if "\n            #" in spec else spec[:spec.index("\n\n")]
+    spec = re.match(r"            spec:\n(?:              - .*\n)*", spec).group(0)
     assert re.findall(r"- (\S+)", spec) == ["spec/**", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"]
     job = workflow[workflow.index("\n  spec:\n"):]
     job = job[:job.index("\n\n  ", 1)] if "\n\n  " in job[1:] else job

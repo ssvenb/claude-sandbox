@@ -265,9 +265,11 @@ def pr(head, base, repo="o/r"):
 def stack(tmp_path, monkeypatch):
     """A repository with origin/ refs: main <- a (1 commit) <- b (1 commit) <- feature (1 commit, HEAD);
     `other` forks main at the same point as a. Returns name -> commit."""
-    run = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    def run(*a):
+        return subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
     run("init", "-q", "-b", "main")
-    run("config", "user.email", "t@t"); run("config", "user.name", "t")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
     shas = {}
 
     def commit(name):
@@ -275,10 +277,11 @@ def stack(tmp_path, monkeypatch):
         shas[name] = run("rev-parse", "HEAD")
         run("update-ref", f"refs/remotes/origin/{name}", "HEAD")
     commit("main")
-    run("branch", "other"); run("checkout", "-q", "other"); commit("other"); run("checkout", "-q", "main")
-    run("checkout", "-q", "-b", "a"); commit("a")
-    run("checkout", "-q", "-b", "b"); commit("b")
-    run("checkout", "-q", "-b", "feature"); run("commit", "-q", "--allow-empty", "-m", "f")
+    for name in ("other", "a", "b"):  # other forks main; a, b stack on main
+        run("checkout", "-q", "-b", name, "main" if name in ("other", "a") else "HEAD")
+        commit(name)
+    run("checkout", "-q", "-b", "feature")
+    run("commit", "-q", "--allow-empty", "-m", "f")
     monkeypatch.chdir(tmp_path)
     return shas
 

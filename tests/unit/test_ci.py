@@ -1,7 +1,9 @@
 """The tests in CI (CI-01..CI-06): .github/ci.py, which picks what a push and a pull request run, and
 the jobs of .github/workflows/tests.yml that run it."""
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -162,18 +164,26 @@ def test_a_draft_pull_request_runs_no_integration_stage():
     """CI-05: on a draft the integration jobs' outputs say nothing, so each of them skips; marking it
     ready for review (`ready_for_review`) runs the stage. SPEC-10: the model check still runs."""
     changes = job_text("changes")
-    for name in ci.NAMES:
+    combined = {"image", "cross"}
+    for name in set(ci.NAMES) - combined:
         assert f"{name}: ${{{{ !github.event.pull_request.draft && steps.filter.outputs.{name} || '' }}}}" in changes, name
+    for name in combined:  # CI-20, CI-21: `broad` only into the default branch; `kept` everywhere
+        assert (f"{name}: ${{{{ !github.event.pull_request.draft && (steps.filter.outputs.{name} == 'true'"
+                f" || steps.kept.outputs.{name} == 'true' || github.base_ref == github.event.repository.default_branch"
+                f" && steps.filter.outputs.broad == 'true') || '' }}}}") in changes, name
     assert "spec: ${{ steps.filter.outputs.spec }}" in changes
     for key in ("core", "plugins-agents", "cross", "web", "image"):
         assert re.search(r"needs\.changes\.outputs\.\w+ == 'true'", job_text(key)), key
 
 
-def test_a_push_takes_its_changes_against_the_default_branch():
-    """CI-06."""
+def test_a_push_takes_its_changes_against_the_branch_it_is_based_on():
+    """CI-06: the open pull requests decide the base, through `ci.py base`."""
     changes = job_text("changes")
     assert "if: github.event_name == 'push'" in changes
-    assert 'if [ "$GITHUB_REF_NAME" = "$DEFAULT" ]; then base=$BEFORE; else base=$(git merge-base "origin/$DEFAULT" HEAD); fi' in changes
+    assert "GH_TOKEN: ${{ github.token }}" in changes
+    assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100"' in changes
+    assert 'python3 -I .github/ci.py base "$GITHUB_REF_NAME" "$DEFAULT" "$BEFORE"' in changes
+    assert 'git diff --name-only "$base" HEAD' in changes
     assert "python3 -I .github/ci.py push" in changes and '"$GITHUB_OUTPUT"' in changes
     for name in ("unit", "vitest", *(f"{n}_acceptance" for n in ci.NAMES)):
         assert f"{name}: ${{{{ steps.push.outputs.{name} }}}}" in changes
@@ -245,3 +255,140 @@ def test_a_push_changing_nothing_runs_no_unit_tests(tmp_path, lines):
     root = tree(tmp_path, "src/broker/tests/unit/test_a.py", "tests/unit/test_architecture.py")
     got = ci.push(lines, root)
     assert got["unit"] == [] and got["vitest"] == []
+
+
+# --- ci.base, ci.pulls (CI-06) ------------------------------------------------------------------------
+
+def pr(head, base, repo="o/r"):
+    return {"head": {"ref": head, "repo": {"full_name": repo}}, "base": {"ref": base}}
+
+
+@pytest.fixture
+def stack(tmp_path, monkeypatch):
+    """A repository with origin/ refs: main <- a (1 commit) <- b (1 commit) <- feature (1 commit, HEAD);
+    `other` forks main at the same point as a. Returns name -> commit."""
+    def run(*a):
+        return subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    run("init", "-q", "-b", "main")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    shas = {}
+
+    def commit(name):
+        run("commit", "-q", "--allow-empty", "-m", name)
+        shas[name] = run("rev-parse", "HEAD")
+        run("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    commit("main")
+    for name in ("other", "a", "b"):  # other forks main; a, b stack on main
+        run("checkout", "-q", "-b", name, "main" if name in ("other", "a") else "HEAD")
+        commit(name)
+    run("checkout", "-q", "-b", "feature")
+    run("commit", "-q", "--allow-empty", "-m", "f")
+    monkeypatch.chdir(tmp_path)
+    return shas
+
+
+def test_a_branch_that_is_a_pull_requests_base_takes_before(stack):
+    assert ci.base("a", "main", "BEFORE", [pr("b", "a")]) == "BEFORE"
+
+
+def test_the_default_branch_takes_before(stack):
+    assert ci.base("main", "main", "BEFORE", []) == "BEFORE"
+
+
+def test_with_no_pull_request_the_default_branch_is_the_base(stack):
+    assert ci.base("feature", "main", "X", []) == stack["main"]
+
+
+def test_its_own_pull_requests_nearest_base_wins(stack):
+    pulls = [pr("feature", "main"), pr("feature", "a"), pr("feature", "b")]
+    assert ci.base("feature", "main", "X", pulls) == stack["b"]
+
+
+def test_without_its_own_the_nearest_open_pull_requests_base_wins(stack):
+    assert ci.base("feature", "main", "X", [pr("x", "a"), pr("y", "main")]) == stack["a"]
+
+
+def test_of_two_as_near_the_default_branch_wins_then_the_first_by_name(stack):
+    # `other`'s and main's merge base with HEAD are the same commit: as near.
+    assert ci.base("feature", "main", "X", [pr("feature", "other"), pr("feature", "main")]) == stack["main"]
+    assert ci.base("feature", "zz", "X", [pr("feature", "other"), pr("feature", "main")]) == stack["main"]
+
+
+def test_of_two_as_near_not_the_default_the_first_by_name_wins(monkeypatch):
+    merge_bases = {"origin/m1": "sha-m1", "origin/m2": "sha-m2"}
+    monkeypatch.setattr(ci, "git", lambda *a: "3" if a[0] == "rev-list" else merge_bases[a[1]])
+    assert ci.base("feature", "main", "X", [pr("feature", "m2"), pr("feature", "m1")]) == "sha-m1"
+
+
+def test_a_forks_pull_request_of_the_same_branch_name_does_not_count(stack):
+    pulls = [pr("feature", "b", repo="fork/r"), pr("feature", "a")]
+    assert ci.base("feature", "main", "X", pulls, repo="o/r") == stack["a"]
+
+
+def test_a_base_with_no_origin_ref_is_passed_over(stack):
+    assert ci.base("feature", "main", "X", [pr("feature", "gone"), pr("feature", "a")]) == stack["a"]
+    assert ci.base("feature", "main", "X", [pr("feature", "gone")]) == stack["main"]
+
+
+@pytest.mark.parametrize("text, heads", [
+    ("", []),
+    ("[]", []),
+    ('[{"n": 1}, {"n": 2}]', [1, 2]),
+    ('[{"n": 1}][{"n": 2}]\n[]\n[{"n": 3}]\n', [1, 2, 3]),
+])
+def test_pulls_reads_one_page_or_several_in_a_row(text, heads):
+    assert [p["n"] for p in ci.pulls(text)] == heads
+
+
+def push_script():
+    """The push step's `run:` script, dedented."""
+    step = job_text("changes")
+    step = step[step.index("        id: push\n"):]
+    step = step[step.index("        run: |\n") + len("        run: |\n"):]
+    lines = []
+    for line in step.splitlines():
+        if line.strip() and not line.startswith("          "):
+            break
+        lines.append(line[10:])
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("branch", ["feature", "int"], ids=["a stacked branch", "an integration branch"])
+def test_with_the_api_out_of_reach_a_push_compares_with_its_merge_base_with_the_default_branch(tmp_path, branch):
+    """CI-06: `gh api` failing, the step warns, goes on as with no open pull request, and succeeds."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+    def git(*a):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
+                              cwd=root, check=True, capture_output=True, text=True, env=env).stdout.strip()
+    git("init", "-q", "-b", "main")
+    (root / ".github").mkdir()
+    shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
+    git("add", ".")
+    git("commit", "-q", "-m", "main")
+    main = git("rev-parse", "HEAD")
+    for name in ("int", "feature"):  # main <- int <- feature
+        git("checkout", "-q", "-b", name)
+        (root / f"{name}.txt").write_text(name)
+        git("add", ".")
+        git("commit", "-q", "-m", name)
+        git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", main)
+    git("checkout", "-q", branch)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "gh").write_text("#!/bin/sh\necho 'gh: HTTP 502' >&2\nexit 1\n")
+    (bin_ / "gh").chmod(0o755)
+    output = tmp_path / "github_output"
+    output.write_text("")
+    env.update(DEFAULT="main", BEFORE=git("rev-parse", "HEAD~1"), GITHUB_OUTPUT=str(output), GITHUB_REF_NAME=branch,
+               GITHUB_REPOSITORY="o/r", GH_TOKEN="t", PATH=f"{bin_}:{env.get('PATH', '/usr/bin:/bin')}")
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", push_script()], cwd=root, capture_output=True,
+                          text=True, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "::warning::the open pull requests are unknown; comparing with main" in done.stdout
+    assert f"compared with {main}" in done.stdout

@@ -17,6 +17,7 @@
 (declare-datatype Event ((e-push) (e-pr)))
 (declare-const event Event)
 (declare-const draft Bool)          ; the pull request is a draft
+(declare-const into-trunk Bool)     ; the pull request is into the default branch
 
 ; What the event changes (CI-06, CI-07).
 (declare-const c-code Bool)         ; c's files outside its acceptance/ folders
@@ -29,6 +30,7 @@
 (declare-const pins Bool)           ; pyproject.toml, uv.lock (no component's)
 (declare-const tests-wf Bool)       ; .github/workflows/tests.yml (no component's)
 (declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, Dockerfile, …)
+(declare-const pas Bool)            ; a file under plugins/, agents/ or src/services/, their tests included
 (declare-const dep Bool)            ; a component c's tests depend on is among those it changes
 (declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code
 (declare-const m-changed Bool)      ; m is among the Markdown files it changes and leaves in place (CI-15)
@@ -48,6 +50,8 @@
 (define-fun m-checked () Bool (or m-changed (and mermaid-wf m-readme)))
 
 (assert (=> draft pr))
+(assert (=> into-trunk pr))
+(assert (=> pas (or c-code a-kept acc-other o-code)))   ; files of a plugin, an agent or the services layer
 (assert (=> dep (or o-code t-code harness acc-other)))   ; another component it changes
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
@@ -56,6 +60,7 @@
 (outcome cross-unit (runs none) true)              ; the unit tests across components (tests/unit/)
 (outcome c-integration (runs none) (or push draft (and ready (or c-changed dep shared))))
 (outcome a-acceptance (runs none) (or push draft (and ready (or c-changed dep shared))))  ; folder a's tests
+(outcome x-integration (runs none) (or push draft (and ready into-trunk pas)))  ; the image's tests and the integration and acceptance tests across components
 (outcome lint (runs) true)
 (outcome lint-check (failed) lint-finding)
 (outcome m-parse (runs) m-checked)                  ; m's Mermaid blocks parsed
@@ -65,7 +70,7 @@
 
 (not-modelled CI-01@4a9f9629cf89 "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@30848788eed9 "the tests' layout: a standalone fact, cannot conflict")
-(not-modelled CI-06@639299d72992 "what a push changes: the situation's change variables, no outcome")
+(not-modelled CI-06@c24238a0b5c8 "what a push changes: the situation's change variables, no outcome")
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
 ; On a push.
@@ -76,14 +81,16 @@
 (clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
 (clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
 (clause CI-04@0c87a5789e53 (and push a-kept) (a-acceptance runs))
-(clause CI-10@654e33310e91 push (c-integration none))
+(clause CI-10@654e33310e91 push (c-integration none) (x-integration none))
 (clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
 
 ; On a pull request event.
 (clause CI-05@193a88195253 (and ready (or c-changed dep)) (c-integration runs) (a-acceptance runs))
 (clause CI-05@193a88195253 ready (c-unit none) (cross-unit none))
+(not-modelled CI-20@3fa651121792 "what the image's tests and the tests across components depend on off the default branch: the situation's dep variable, no outcome")
+(clause CI-21@7a8a0aab23a3 (and ready into-trunk pas) (x-integration runs))
 (clause CI-12@2deceda33856 (and ready shared) (c-integration runs) (a-acceptance runs))
-(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none))
+(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none))
 
 ; On every event.
 (clause CI-13@ac864d494ded true (lint runs))

@@ -35,7 +35,8 @@ stateDiagram-v2
     Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
     NoUnit --> Acc : (CI-04, CI-10)
     Cross --> Acc : (CI-04, CI-10)
-    Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05), of every component on shared files (CI-12), no unit tests (CI-05)
+    Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), no unit tests (CI-05)
+    Ready --> Integ : into the default branch with plugin, agent or service files changed, the image tests and the tests across components (CI-21)
     Draft --> Nothing : (CI-11)
     Acc --> Checks
     Integ --> Checks
@@ -55,3 +56,14 @@ A push that changes a file of no component outside the shared test harness (`exa
 components (CI-18) and no component's unit tests but those of the components it changes (CI-08). One that
 changes the shared test harness runs every component's unit tests (CI-17). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
+
+What a push changes (CI-06) is taken on the default branch and on an integration branch (the base branch
+of an open pull request) against the branch's head before the push, and on any other branch against its
+merge base with the branch it is based on: its open pull request's base, else the nearest branch that is
+an open pull request's base, else the default branch.
+
+On a pull request into another branch than the default one, the image's tests do not depend on the files
+`.dockerignore` keeps out of the image or on `src/services/` outside its `container/` parts, and the tests
+across components not on a plugin's or an agent's tests (CI-20). On a pull request into the default branch
+a change to a plugin's, an agent's or a service's files, their tests included, runs the image's tests and
+the tests across components (CI-21).

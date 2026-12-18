@@ -34,10 +34,13 @@ jobs:
       # A draft pull request runs no integration stage (CI-05); the model check it does (SPEC-10).
       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
       plugins: ${{ !github.event.pull_request.draft && steps.filter.outputs.plugins || '' }}
-      cross: ${{ !github.event.pull_request.draft && steps.filter.outputs.cross || '' }}
+      # The image's and the tests across components': on a pull request into the default branch also any
+      # change to plugins/, agents/ or src/services/ (CI-21); into another branch, only what the image
+      # holds and, for the tests across components, no plugin's or agent's tests (CI-20).
+      cross: ${{ !github.event.pull_request.draft && (steps.filter.outputs.cross == 'true' || steps.kept.outputs.cross == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
       server: ${{ !github.event.pull_request.draft && steps.filter.outputs.server || '' }}
       browser: ${{ !github.event.pull_request.draft && steps.filter.outputs.browser || '' }}
-      image: ${{ !github.event.pull_request.draft && steps.filter.outputs.image || '' }}
+      image: ${{ !github.event.pull_request.draft && (steps.filter.outputs.image == 'true' || steps.kept.outputs.image == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
       spec: ${{ steps.filter.outputs.spec }}
       # On a push: the unit folders (pytest's, the page test runner's) and each job's acceptance/
       # folders, space-separated; empty on a pull request.
@@ -53,15 +56,22 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}  # the branch's history and the default branch's, for the merge base
-      # What the branch changes against the default branch; on the default branch, what the push does (CI-06).
+      # CI-06: on the default branch and on an open pull request's base (an integration branch), what the
+      # push does; on any other branch, what it changes against the branch it is based on (its pull
+      # request's base, else the nearest open pull request's base, else the default branch).
       - name: The tests this push runs
         id: push
         if: github.event_name == 'push'
         env:
           DEFAULT: ${{ github.event.repository.default_branch }}
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_NAME" = "$DEFAULT" ]; then base=$BEFORE; else base=$(git merge-base "origin/$DEFAULT" HEAD); fi
+          # The API out of reach: as with no open pull request, the default branch (more tests, never fewer).
+          pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100") \
+            || { echo "::warning::the open pull requests are unknown; comparing with $DEFAULT"; pulls='[]'; }
+          base=$(printf '%s' "$pulls" | python3 -I .github/ci.py base "$GITHUB_REF_NAME" "$DEFAULT" "$BEFORE")
+          echo "compared with $base"
           changed=$(git diff --name-only "$base" HEAD)
           # A file of no component (examples/, spec/, .github/, run.sh, …) runs tests/unit: .github/ci.py (CI-18).
           printf '%s\n' "$changed" | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
@@ -99,12 +109,11 @@ jobs:
               - plugins/**
               - agents/**
             # tests/integration: run.sh end to end with the real plugins, the manifests, every agent's
-            # launch and chat bridge, and the architecture's rules over all of it.
+            # launch and chat bridge, and the architecture's rules over all of it. The plugins' and
+            # agents' files but their tests: the kept step's.
             cross:
               - *shared
               - *core_code
-              - plugins/**
-              - agents/**
               - drivers/**
               - Dockerfile
               - install.sh
@@ -134,17 +143,18 @@ jobs:
               - src/interfaces/driver/host/**
               - plugins/*/web/**
               - agents/*/web/**
-            # What the image is built from, and its boot tests.
+            # What the image is built from, and its boot tests; the files it copies in: the kept step's.
             image:
               - *shared
               - Dockerfile
               - .dockerignore
               - tests/e2e/**
-              - src/orchestration/container/**
-              - src/services/**
-              - src/interfaces/*/container/**
+            # Into the default branch, any change to a plugin, an agent or a service, their tests
+            # included, runs the image's tests and the tests across components (CI-21).
+            broad:
               - plugins/**
               - agents/**
+              - src/services/**
             # The requirements' model check (SPEC-10): the requirements, the models, the check's own
             # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow;
             # drafts included, on no other pull request and on no push.
@@ -153,6 +163,23 @@ jobs:
               - pyproject.toml
               - uv.lock
               - .github/workflows/tests.yml
+      # The files the image takes and those of the plugins and agents but their tests: a file counts
+      # where it matches every pattern of a filter (CI-20; .dockerignore keeps the rest out of the image).
+      - uses: dorny/paths-filter@v3
+        id: kept
+        if: github.event_name == 'pull_request'
+        with:
+          predicate-quantifier: every
+          filters: |
+            image:
+              - '{src/orchestration/container/**,src/services/*/container/**,src/interfaces/*/container/**,plugins/**,agents/**}'
+              - '!{plugins,agents}/*/tests/**'
+              - '!**/.env*'
+              - '!**/__pycache__/**'
+              - '!**/*.private-key.pem'
+            cross:
+              - '{plugins,agents}/**'
+              - '!{plugins,agents}/*/tests/**'
 
   lint:
     name: Lint (ruff)

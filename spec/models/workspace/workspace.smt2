@@ -142,6 +142,7 @@
 (clause GW-12@d29b38640b68 (and push outside) (push-result rejected))
 (not-modelled GW-13@87c60d929500 "what a changed path is: the situation's outside and denied-hit")
 (not-modelled GW-14@e6b98aa8af3d "what the changes are taken against (remote tip and merge base, intersected): the situation's outside and denied-hit")
+(not-modelled GW-41@5c4efb4e9a4d "which paths a clean automatic merge with the base brings in, not counted as changed: the situation's outside and denied-hit")
 (clause GW-15@c9c406a65595 (and push outside) (names-outside every-one))
 (clause GW-16@fc44eec8994c (and push denied-hit) (push-result rejected))
 (clause GW-17@ae6c10a61d2a (and push denied-hit) (names-denied every-one))

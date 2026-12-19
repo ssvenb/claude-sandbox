@@ -245,7 +245,7 @@ def test_ORC_236_the_runs_own_branch_is_created_too_and_again_on_resume(forge):
     assert again.returncode == 0, f"exit {again.returncode}:\n{again.stderr}"
     asked = forge.calls()
     assert [c["arg"].get("name") for c in asked] == [branch, branch], asked
-    assert asked[1]["containers_before"] == 1, asked
+    assert asked[1]["containers_before"] == 0, asked  # each run starts on a fresh stand-in docker (Configured.run)
 
 
 def test_ORC_237_a_failing_provider_stops_the_run_with_its_message_in_one_line(forge):

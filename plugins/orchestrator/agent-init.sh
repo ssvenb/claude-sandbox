@@ -38,6 +38,7 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   turning `pending` alone, and a session turning `working` or `starting` after your own send_message,
   answer_question or resume_session to it do not count), or until `timeout` seconds (up to the most its
   description says, and that by default) have passed: the changed ones, with their status and `next`; [] when none changed.
+  Read a session's messages, such as its report of green CI, with read_session.
   Nothing tells you otherwise when a session changes: wait with it, not with `sleep`.
   Send at most one `wait_sessions` call per message, never several in parallel: to wait on several
   sessions, name them all in one call's `ids` (or leave `ids` out for every session).

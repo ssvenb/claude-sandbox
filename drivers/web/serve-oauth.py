@@ -108,10 +108,10 @@ def main(argv: list[str]) -> int:
                                           "--skip-provider-button", f"--cookie-domain=.{host}",
                                           f"--redirect-url=https://{host}/oauth2/callback",
                                           *listen,
-                                          f"--upstream=http://127.0.0.1:{upstream}/", *rest,
-                                          "--cookie-name=_oauth2_proxy",
+                                          f"--upstream=http://127.0.0.1:{upstream}/",
                                           # Longer than the server waits for a plugin server's first start (WEB-300).
-                                          "--upstream-timeout=200s"], env=env))
+                                          "--upstream-timeout=200s", *rest,
+                                          "--cookie-name=_oauth2_proxy"], env=env))
         # Either one ending ends both, so a supervisor (systemd's Restart=) sees it and starts them
         # again. A system unit run as a user (User=) gets no systemd scope for its sessions: give it
         # KillMode=process, or a restart stops them.

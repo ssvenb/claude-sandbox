@@ -9,10 +9,12 @@ afterEach(() => {
   snapshot().notices.forEach(n => dismiss(n.id));
 });
 
-/** Answers the UI's questions with `replies` in turn (no, once they run out). `asked` holds the
+/** Answers the UI's questions with `replies` in turn (no, once they run out): a question with
+ *  options of its own (choose) takes a reply naming one of them, true as its first, false as its
+ *  no; such a question is in `asked` with its options, as "text [no|option|…]". `asked` holds the
  *  questions, `said` the messages, `info` those of them that are information, not errors. It
  *  takes over from the one called before it in the test. */
-export function answering(...replies: boolean[]) {
+export function answering(...replies: (boolean | string)[]) {
   stops.splice(0).forEach(s => s());
   const asked: string[] = [], said: string[] = [], info: string[] = [];
   const seen = new Set<number>();
@@ -23,7 +25,11 @@ export function answering(...replies: boolean[]) {
       if (n.kind === 'ask') {
         asked.push(n.text);
         const yes = replies.shift() ?? false;
-        queueMicrotask(() => n.answer(yes));
+        queueMicrotask(() => n.answer(yes === true));
+      } else if (n.kind === 'choose') {
+        asked.push(`${n.text} [${[n.no, ...n.options].join('|')}]`);
+        const reply = replies.shift() ?? false;
+        queueMicrotask(() => n.answer(reply === true ? n.options[0]! : reply === false ? null : reply));
       } else {
         said.push(n.text);
         if (n.kind === 'info') info.push(n.text);

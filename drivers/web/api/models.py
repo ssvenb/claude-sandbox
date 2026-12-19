@@ -293,9 +293,11 @@ class Sessions(Shape):
 
 
 class Offer(Shape):
-    """What deleting a session offers to tidy up with it, a yes/no each."""
+    """What deleting a session offers to tidy up with it: with `option`, a further option of the delete
+    dialog of that label (WEB-294); without one, a yes/no notice asking `ask` (WEB-297)."""
     url: str
     ask: str
+    option: Optional[str] = None
     ref: Optional[str] = None
     title: Optional[str] = None
 

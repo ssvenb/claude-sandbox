@@ -62,7 +62,9 @@ _ANSWER = """() => {
     if (done.has(q)) return;
     done.add(q);
     const yes = await window.__answerQuestion((q.querySelector('p') || q).textContent);
-    q.querySelector(yes ? 'button.yes' : 'button.no')?.click();
+    const button = typeof yes === 'string' ? [...q.querySelectorAll('button')].find(b => b.textContent === yes)
+      : q.querySelector(yes ? 'button.yes' : 'button.no');
+    button?.click();
   });
   new MutationObserver(look).observe(document, {childList: true, subtree: true});
   look();
@@ -133,7 +135,7 @@ def board(tmp_path, browser, ui_dist):
         "run_items": [
             {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
              "status": "fail", "status_text": "CI: 1 of 2 checks failed",
-             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
+             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "3", "option": "Close session and PR"}},
             {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
              "note": "Merged", "status": "done", "status_text": "Merged"},
             {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "branch": "fix/by-hand", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
@@ -144,14 +146,17 @@ def board(tmp_path, browser, ui_dist):
 
     context = browser.new_context()
     page = context.new_page()
-    answers = page.answers = []  # what to say to the "Close #3 too?" questions, in turn: yes if none left
+    answers = page.answers = []  # what to say to the "Close #5 too?" questions, in turn: yes if none left
+    picks = page.picks = []  # what to pick in the delete dialogs (WEB-294), in turn: Close Session if none left
     asked = page.asked = []
 
     def answer(text):
         if text.startswith("Close "):
             asked.append(text)
             return not answers or answers.pop(0)
-        return True  # the "Stop …?" and "Stop and delete …?" questions
+        if text == "Delete this session?":
+            return picks.pop(0) if picks else "Close Session"
+        return True  # the "Stop …?" questions
     # The web UI asks in the page, not in confirm(): each question a [role=alertdialog] card, answered
     # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
     page.expose_function("__answerQuestion", answer)

@@ -81,7 +81,8 @@ def stop_session(sid: str):
 
 @router.get("/api/sessions/{sid}/cleanup-offers", response_model=m.Offers)
 def cleanup_offers(sid: str):
-    """What its page asks about before deleting it, one yes/no each. Its project's view refreshed
+    """What its page offers to tidy up before deleting it: an option of the delete dialog each that
+    names one (PLG-66), else a yes/no each. Its project's view refreshed
     first (WEB-234): the pull request a run opened a moment ago is offered too, and one closed or
     merged since is not. A project group's has no plugins, so nothing."""
     s = session(sid)
@@ -91,7 +92,8 @@ def cleanup_offers(sid: str):
     with state.lock:
         found = plugins.offers(s, said)
     return {"offers": [{k: i.get(k) for k in ("url", "ref", "title")}
-                       | {"ask": str(i["on_delete"].get("ask") or f"Tidy up {i.get('ref') or i.get('title')} too?")}
+                       | {"ask": str(i["on_delete"].get("ask") or f"Tidy up {i.get('ref') or i.get('title')} too?"),
+                          "option": str(i["on_delete"]["option"]) if i["on_delete"].get("option") else None}
                        for i in found]}
 
 

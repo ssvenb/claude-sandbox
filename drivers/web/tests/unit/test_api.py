@@ -324,9 +324,12 @@ def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch
     described, fresh = [], {"run_items": []}
     monkeypatch.setattr(plugins, "refresh", lambda project: described.append(project) or fresh)
     monkeypatch.setattr(plugins, "offers", lambda s, said=None: pytest.fail("not the refreshed view") if said is not fresh else [
-        {"url": "u3", "ref": "#3", "on_delete": {"ask": "Close #3?"}}, {"url": "u4", "title": "PR 4", "on_delete": {}}])
+        {"url": "u3", "ref": "#3", "on_delete": {"ask": "Close #3?"}}, {"url": "u4", "title": "PR 4", "on_delete": {}},
+        {"url": "u5", "ref": "#5", "on_delete": {"option": "Close session and PR"}}])
     assert api.get("/api/sessions/c1/cleanup-offers").json() == {"offers": [
-        {"url": "u3", "ref": "#3", "title": None, "ask": "Close #3?"}, {"url": "u4", "ref": None, "title": "PR 4", "ask": "Tidy up PR 4 too?"}]}
+        {"url": "u3", "ref": "#3", "title": None, "ask": "Close #3?", "option": None},
+        {"url": "u4", "ref": None, "title": "PR 4", "ask": "Tidy up PR 4 too?", "option": None},
+        {"url": "u5", "ref": "#5", "title": None, "ask": "Tidy up #5 too?", "option": "Close session and PR"}]}  # PLG-66
     assert described == ["proj"]
 
 

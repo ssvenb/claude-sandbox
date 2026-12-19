@@ -110,7 +110,7 @@ export function useDashboard(): Dashboard {
       if (await stopAfterAsking(s, `Stop “${titled(s)}”?`)) await refresh();
     },
     remove: async (s: Session) => {
-      if (!await deleteAfterAsking(s, `Stop and delete “${titled(s)}”?`)) return;
+      if (!await deleteAfterAsking(s)) return;
       closeTabs(s);
       announceDeleted(s);
       await refresh();

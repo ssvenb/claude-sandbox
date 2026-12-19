@@ -7,12 +7,14 @@ JSON list of glob patterns (`*` within a directory, `**` any number of them).
     push-paths < pre-push's lines     exit 1, naming each path denied and each outside the push
                                       paths; else 0
 
-What a push changes (GW-14): what changed against what the remote branch has and against each
-merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and with origin's
-default branch, so a rebase onto or merge of either brings in nothing, even where $BASE_BRANCH lags
-behind the default branch; against those of them there are where some are missing; every path of
-the commit where there is none. Every path added,
-edited or deleted, and both sides of a rename. Not a path (GW-41) that git's automatic three-way
+What a push changes (GW-14): what changed against what the remote branch has (its tip, fetched
+first where the branch moved on since this clone last fetched it, so commits others pushed to it
+do not count as the run's; git itself then refuses a push that is not a fast-forward) and
+against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and
+with origin's default branch, so a rebase onto or merge of either brings in nothing, even where
+$BASE_BRANCH lags behind the default branch; against those of them there are where some are
+missing; every path of the commit where there is none. Every path added, edited or deleted, and
+both sides of a rename. Not a path (GW-41) that git's automatic three-way
 merge of the remote branch's old tip with either of those branches merges without a conflict and
 whose pushed content (or absence) is that merge's: bringing the branch up to date by a merge or a
 rebase changes no file git merges by itself. A guardrail, like the rest of the hook: `git push
@@ -32,11 +34,19 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def remote_tip(remote):
-    """The remote branch's old tip, where the remote has it and so does this clone; else None."""
-    if not ZERO.fullmatch(remote) and git("cat-file", "-e", f"{remote}^{{commit}}").returncode == 0:
-        return remote
-    return None
+def remote_tip(remote, ref):
+    """The remote branch's old tip (`remote`, pre-push's remote sha), where the remote has it and so
+    does this clone, fetching the branch (`ref`) first where the clone lacks it (the branch moved on
+    since its last fetch); else None."""
+    if ZERO.fullmatch(remote):
+        return None
+    if not has(remote):
+        git("fetch", "-q", "origin", ref)
+    return remote if has(remote) else None
+
+
+def has(sha):
+    return git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
 def cuts():
@@ -72,10 +82,11 @@ def unmerged(local, tip, cut):
     return conflicted | set(diff(tree, local))
 
 
-def changed(local, remote):
+def changed(local, ref, remote):
     """GW-14: the paths changed against the remote tip and against each merge base, those of them
     there are; else every path the commit holds."""
-    bases = [b for b in [remote_tip(remote), *merge_bases(local)] if b]
+    tip = remote_tip(remote, ref)
+    bases = [b for b in [tip, *merge_bases(local)] if b]
     if not bases:
         out = git("ls-tree", "-r", "-z", "--name-only", local).stdout
         return [p for p in out.split("\0") if p]
@@ -83,7 +94,6 @@ def changed(local, remote):
     for base in bases[1:]:
         also = set(diff(base, local))
         paths = [p for p in paths if p in also]
-    tip = remote_tip(remote)
     if tip:
         for cut in cuts():
             still = unmerged(local, tip, cut)
@@ -114,8 +124,8 @@ def main():
         parts = line.split()
         if len(parts) != 4 or ZERO.fullmatch(parts[1]):  # a branch deleted changes no file
             continue
-        _, local, _, remote = parts
-        for path in changed(local, remote):
+        _, local, ref, remote = parts
+        for path in changed(local, ref, remote):
             if any(d.match(path) for d in denied):
                 if path not in inside:
                     inside.append(path)

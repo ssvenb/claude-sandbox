@@ -1,14 +1,15 @@
 name: mermaid
 
 # The Mermaid diagrams in Markdown must render on GitHub: each ```mermaid block of every Markdown file a
-# push or pull request changes is parsed with Mermaid's own parser (pinned), and a `;` in a state
-# diagram's transition label (which Mermaid silently cuts into a stray state) fails too.
+# push or a pull request that is not a draft changes (CI-14) is parsed with Mermaid's own parser (pinned),
+# and a `;` in a state diagram's transition label (which Mermaid silently cuts into a stray state) fails
+# too. What a push changes is CI-06's (.github/ci.py changed), a pull request's against its base (CI-07,
+# CI-15). No `paths:` filter: GitHub's own diff for it is not CI-06's (a new branch, a force-push), so the
+# job decides from the files itself.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['**/*.md', '.github/workflows/mermaid.yml']
   push:
-    paths: ['**/*.md', '.github/workflows/mermaid.yml']
 
 permissions:
   contents: read
@@ -22,31 +23,33 @@ concurrency:
 jobs:
   mermaid:
     name: Mermaid diagrams render
+    # A draft's events parse no Mermaid block (CI-14, CI-16); marked ready for review, it is checked.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       # The files go from step to step as a NUL-separated list in a file, never pasted into a command:
       # a name may hold spaces or `$(…)` (#395).
       - name: Changed Markdown files with a mermaid block
         id: files
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          DEFAULT: ${{ github.event.repository.default_branch }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=$(git merge-base "origin/$DEFAULT" HEAD)
+          changed="$RUNNER_TEMP/changed"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -c core.quotePath=false diff --name-only --no-renames "$BASE"...HEAD >"$changed"  # CI-07
+          else
+            python3 -I .github/ci.py changed "$GITHUB_REF_NAME" "$BEFORE" >"$changed"  # CI-06
           fi
           list="$RUNNER_TEMP/mermaid-files"
           {
-            git diff -z --name-only --diff-filter=d "$BASE"...HEAD -- '*.md'
+            grep '\.md$' "$changed" | tr '\n' '\0' || true
             # A change to this check re-checks every model README too (CI-16).
-            if git diff --name-only "$BASE"...HEAD | grep -qx .github/workflows/mermaid.yml; then
+            if grep -qx .github/workflows/mermaid.yml "$changed"; then
               printf '%s\0' spec/models/*/README.md
             fi
           } | sort -zu | while IFS= read -r -d '' f; do
@@ -55,6 +58,10 @@ jobs:
           done >"$list"
           tr '\0' '\n' <"$list" | sed 's/^/File: /'
           if [ -s "$list" ]; then echo "list=$list" >>"$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.files.outputs.list != ''
+        with:
+          node-version: "22"
       - name: Install Mermaid's parser (pinned)
         if: steps.files.outputs.list != ''
         run: |

@@ -153,7 +153,7 @@ def folders(kinds, roots, root: Path = Path(".")) -> list:
 
 
 def git(*args) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 def has_commit(sha: str) -> bool:

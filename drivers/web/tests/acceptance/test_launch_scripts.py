@@ -75,7 +75,8 @@ def alive(pid: int) -> bool:
 # ---------------------------------------------------------------- serve-oauth.py
 
 class OAuth:
-    """serve-oauth.py, copied beside a stand-in serve.sh, with a stand-in oauth2-proxy on its PATH.
+    """serve-oauth.py, copied beside a stand-in serve.sh (the checkout's src/ beside them, as a
+    checkout has it), with a stand-in oauth2-proxy on its PATH.
     Each writes its argv (a line) and its pid to the record directory; then serve.sh sleeps and
     oauth2-proxy ends with PROXY_EXIT (both overridable by SERVER_DO / PROXY_DO)."""
 
@@ -85,6 +86,9 @@ class OAuth:
         self.dir = tmp / "drivers/web"
         self.dir.mkdir(parents=True)
         shutil.copy(WEB / "serve-oauth.py", self.dir / "serve-oauth.py")
+        # What it imports beside it, as in the checkout it runs from: the checkout's src/ (common.host,
+        # the driver interface: LOG-01).
+        (tmp / "src").symlink_to(WEB.parents[1] / "src", target_is_directory=True)
         stub(self.dir / "serve.sh", 'printf "%s\\n" "$@" >"$REC/server"\n'
                                     'echo $$ >"$REC/server.pid"\n'
                                     'eval "${SERVER_DO:-exec sleep 60}"\n')

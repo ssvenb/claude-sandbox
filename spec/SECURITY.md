@@ -243,3 +243,16 @@ the web UI's own origin, which can start sessions and change settings.
 
 - **SEC-83** If a diagram holds HTML, a script, a click handler or a link, then the mermaid plugin's diagram tab (MMD-10) shall run none of it, show any HTML as text, and follow no link of the diagram's.
 - **SEC-84** The mermaid plugin's diagram tab shall load nothing for the diagram from an address other than the web UI server's (no script, font, style or image from elsewhere).
+
+## Logging
+
+What the sandbox's diagnostics (REQUIREMENTS.md, [Logging](REQUIREMENTS.md#logging)) hold is read
+later, by whoever reads the user's journal or a run's log files, and kept with no end date (they are
+not rotated): no line of them, at any level, debug included, shall hold a secret or the user's
+content.
+
+- **SEC-86** The sandbox shall write no secret's value (a token, a cookie, a setup key, a password, a private key, the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header, a credential file's contents) to its diagnostics (the journal, a terminal's diagnostic lines, `broker.log`, `demo.log`, a run's refresh log) at any level, debug included, and shall name a credential there by its name and its path alone.
+- **SEC-87** When the sandbox writes a URL to its diagnostics, it shall leave out its query string, its fragment and any user name or password in it (`https://host/path`), at any level, debug included.
+- **SEC-88** The sandbox shall write to its diagnostics no body of a request or of a response that passes through the credential proxy (its forwarder in the container included) or the upstream proxy, at any level, debug included.
+- **SEC-89** The sandbox shall write to its diagnostics no user content (a chat message, a prompt, the agent's answer, an image, a workspace file's contents), at any level, debug included.
+- **SEC-90** When the sandbox writes an external command's line or the last lines of its standard error to its diagnostics (LOG-24), it shall replace in them each secret value it handed the command (in an argument, an environment variable or a file) with `***`, and write none of the command's environment.

@@ -60,3 +60,17 @@
   "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
 (exempt "SECURITY.md: Plugins › mermaid"
   "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
+
+; Logging (REQUIREMENTS.md and SECURITY.md: Logging): conventions, not modelled.
+(exempt "REQUIREMENTS.md: Logging › User output"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: Logging › Diagnostics"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: Logging › When to log"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: Logging › Repeated failures"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: Logging › Shell scripts"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "SECURITY.md: Logging"
+  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")

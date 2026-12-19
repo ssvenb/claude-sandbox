@@ -47,7 +47,7 @@
 (define-fun only-acceptance () Bool (and (not any-code) (not nocomp)))  ; every file it changes, none included
 (define-fun shared () Bool (or conftest harness pins tests-wf))
 (define-fun c-changed () Bool (or c-code a-kept))
-(define-fun m-checked () Bool (or m-changed (and mermaid-wf m-readme)))
+(define-fun m-checked () Bool (and (not draft) (or m-changed (and mermaid-wf m-readme))))
 
 (assert (=> draft pr))
 (assert (=> into-trunk pr))
@@ -63,7 +63,7 @@
 (outcome x-integration (runs none) (or push draft (and ready into-trunk pas)))  ; the image's tests and the integration and acceptance tests across components
 (outcome lint (runs) true)
 (outcome lint-check (failed) lint-finding)
-(outcome m-parse (runs) m-checked)                  ; m's Mermaid blocks parsed
+(outcome m-parse (runs none) (or m-checked draft))                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
@@ -95,9 +95,10 @@
 ; On every event.
 (clause CI-13@ac864d494ded true (lint runs))
 (clause CI-13@ac864d494ded lint-finding (lint-check failed))
-(clause CI-14@f689f2c2a627 m-changed (m-parse runs))
-(clause CI-14@f689f2c2a627 (and m-changed m-bad) (mermaid-check failed))
-(not-modelled CI-15@adce5137a742 "what a push changes for the Mermaid check: the situation's m-changed, no outcome")
-(clause CI-16@fd67c2c443cd (and mermaid-wf m-readme) (m-parse runs))
-(clause CI-16@fd67c2c443cd (and mermaid-wf m-readme m-bad) (mermaid-check failed))
+(clause CI-14@e7ac560a91eb (and (not draft) m-changed) (m-parse runs))
+(clause CI-14@e7ac560a91eb draft (m-parse none))
+(clause CI-14@e7ac560a91eb (and (not draft) m-changed m-bad) (mermaid-check failed))
+(not-modelled CI-15@6e6b190a76ad "what a push changes for the Mermaid check: the situation's m-changed, no outcome")
+(clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme) (m-parse runs))
+(clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme m-bad) (mermaid-check failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")

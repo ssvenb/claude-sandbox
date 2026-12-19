@@ -2044,9 +2044,9 @@ On a pull request, every unit test and the integration stage:
 On every push and pull request, the checks beside the tests:
 
 - **CI-13** When a branch is pushed to, or a pull request, a draft included, is opened, reopened, pushed to or marked ready for review, CI shall check the repository's Python code against the lint rules of `pyproject.toml`, and fail that run's check where a rule finds something.
-- **CI-14** When a push or a pull request, a draft included, changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, and fail that run's check where a block does not parse or a state diagram's transition label holds a `;`.
-- **CI-15** CI shall take what a push changes, for the Mermaid check, as what it changes against the branch's head before the push, or, where the branch is new, against its merge base with the default branch.
-- **CI-16** When a push or a pull request changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.
+- **CI-14** When a push changes a Markdown file, or a pull request that is not a draft is opened, reopened, pushed to or marked ready for review and changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, fail that run's check where a block does not parse or a state diagram's transition label holds a `;`, and parse no Mermaid block for a draft pull request's event.
+- **CI-15** CI shall take what a push changes, for the Mermaid check, as CI-06 takes it for the tests, and what a pull request changes as CI-07 takes it.
+- **CI-16** When a push, or a pull request that is not a draft as CI-14 names its events, changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.
 
 A superseded run:
 

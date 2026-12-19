@@ -38,9 +38,12 @@ stateDiagram-v2
     Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), every unit test (CI-05)
     Ready --> Integ : into the default branch with plugin, agent or service files changed, the image tests and the tests across components (CI-21)
     Draft --> Nothing : (CI-11)
+    state "Lint check only" as Lint
     Acc --> Checks
     Integ --> Checks
-    Nothing --> Checks
+    Nothing --> Lint : a draft, no Mermaid check (CI-14)
+    Lint --> Failed : a lint finding (CI-13)
+    Lint --> Passed : no lint finding (CI-13)
     Checks --> Failed : a lint finding (CI-13), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
     Checks --> Passed : no lint finding, every checked Mermaid block parses (CI-13, CI-14, CI-16)
     Failed --> [*]
@@ -48,8 +51,9 @@ stateDiagram-v2
 ```
 
 The lint check runs on every push and pull request event, drafts included (CI-13). The Mermaid check
-parses the Mermaid blocks of each Markdown file the run changes (CI-14), and of every model's README
-when it changes the Mermaid check's workflow (CI-16).
+runs on a push and on a pull request event that is not a draft, on no draft (CI-14): it parses the Mermaid
+blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every
+model's README when the run changes the Mermaid check's workflow (CI-16).
 
 A push that changes a file of no component outside the shared test harness (`examples/`, `spec/`,
 `.github/`, `run.sh`, `install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across

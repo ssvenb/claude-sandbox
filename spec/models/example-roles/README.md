@@ -21,6 +21,7 @@ stateDiagram-v2
     state "Quality engineer" as QE
     state "Coder: draft pull request" as Draft
     state "Researcher: draft pull request of research/" as RDraft
+    state "Lead: wait_sessions reports CI ok" as CiOk
     state "Coder reports draft, CI green" as Report
     state "Reviewer reviews the head commit" as Verdict
     state "Coder fixes the requested changes" as Fix
@@ -46,7 +47,8 @@ stateDiagram-v2
     QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
     Draft --> Draft : CI red: fix and push (ORC-175)
     Draft --> Report : CI green on the head commit (ORC-162)
-    Report --> Verdict : lead starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-104)
+    Report --> CiOk : the coder keeps waiting (ORC-218), its message no change for wait_sessions (ORC-97), its CI ok is
+    CiOk --> Verdict : lead reads the session (read_session), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-104)
     Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)
     Verdict --> Stopped : the third request of changes (ORC-153)
     Verdict --> Ready : draft, no blocking finding, CI green: a comment (ORC-119), coder marks ready (ORC-145)

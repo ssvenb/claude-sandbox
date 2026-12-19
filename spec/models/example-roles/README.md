@@ -47,7 +47,7 @@ stateDiagram-v2
     QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
     Draft --> Draft : CI red: fix and push (ORC-175)
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
-    Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230)
+    Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's too: ORC-207)
     CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
     Draft --> Report : CI green on the head commit (ORC-162)
     Report --> CiOk : the coder keeps waiting (ORC-218), its message no change for wait_sessions (ORC-97), its CI ok is

@@ -85,7 +85,7 @@
 (assert (=> (and coder-review (= seen v-comment)) draft))
 (assert (=> coder-ci (not (= ci pending))))
 
-(declare-const cannot-fix Bool)   ; the coder cannot get its CI green itself (ORC-230)
+(declare-const cannot-fix Bool)   ; the author cannot get its CI green itself (ORC-230, ORC-207)
 (declare-const stuck Bool)         ; its sessions stopped at a third request of changes, or neither moves
 (declare-const pr-int Bool)        ; the pull request targets an integration branch (a part's, ORC-193)
 (declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
@@ -144,13 +144,14 @@
 (clause ORC-146@c7dfa574456a (and by-coder coder-ci (not draft) (= ci red)) (undo-ready yes))
 
 ; The researcher: its pull request through CI and review as the coder's (ORC-207).
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (<= n 2)) (coder-does fix))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (= n 3)) (coder-does stop))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-comment)) (coder-does mark-ready))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-approve)) (coder-does finish))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci (= ci red)) (ci-does fix))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci draft (= ci green)) (ci-does report))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci (not draft) (= ci red)) (undo-ready yes))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-request) (<= n 2)) (coder-does fix))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-request) (= n 3)) (coder-does stop))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-comment)) (coder-does mark-ready))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-approve)) (coder-does finish))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (= ci red) (not cannot-fix)) (ci-does fix))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (= ci red) cannot-fix) (ci-does report-stuck) (coder-ends-turn yes))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci draft (= ci green)) (ci-does report))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (not draft) (= ci red)) (undo-ready yes))
 
 ; The lead.
 (clause ORC-121@8ac5382d81d1 (and by-coder lead-ci-ok) (lead-reads read-session) (lead-checks-ci no))

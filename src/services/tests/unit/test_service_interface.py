@@ -272,9 +272,9 @@ def test_a_run_opened_and_closed_is_one_info_line_each_and_an_abandoned_start_on
     lines(served, HELLO, req("close_run", {"run": "0a1b2c", "why": "its first mint failed: 502"}))
     said = [line.split(" ", 1)[1] for line in capsys.readouterr().err.splitlines()]
     assert [s for s in said if s.startswith("INFO ") and "0a1b2c" in s] == [
-        "INFO probe service: run 0a1b2c: opened (process %d)" % os.getpid(), "INFO probe service: run 0a1b2c: closed"], said
+        "INFO service: run 0a1b2c: opened (process %d)" % os.getpid(), "INFO service: run 0a1b2c: closed"], said
     assert [s for s in said if s.startswith("ERROR ")] == [
-        "ERROR probe service: run 0a1b2c: its start is abandoned: its first mint failed: 502"], said
+        "ERROR service: run 0a1b2c: its start is abandoned: its first mint failed: 502"], said
 
 def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the_run(served):
     """SVC-26, SVC-39, SVC-35: a run socket (0600) in a directory of the run's own (0700): every request on

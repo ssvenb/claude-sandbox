@@ -225,11 +225,11 @@ def own_checkout(sb, monkeypatch, credentials_service):  # noqa: F811  the fixtu
 
 
 # The sandbox's container, stood in for: what the run mounted at /run/credentials, as the container
-# would find it (each file's content and mode, the directory's mode, the mount's), and the run's
-# refresh log on this machine (beside it, or in the credentials service's directory),
-# copied to $SEEN before the "container" ends.
+# would find it (each file's content and mode, the directory's mode, the mount's), copied to $SEEN
+# before the "container" ends. Refreshes are logged in the credentials service's journal (TOK-17,
+# TOK-74), no refresh log.
 SEEN = r"""
-import glob, json, os, stat, sys
+import json, os, stat, sys
 [c] = json.load(open(os.path.join(os.environ["FAKE_DOCKER"], "containers.json")))[-1:]
 binds = c["create"]["HostConfig"]["Binds"] if "create" in c and isinstance(c["create"], dict) else []
 seen = {"binds": binds}
@@ -240,11 +240,6 @@ for b in binds:
         seen["owner"] = os.stat(source).st_uid
         seen["files"] = {f: {"text": open(os.path.join(source, f)).read(), "mode": oct(stat.S_IMODE(os.stat(os.path.join(source, f)).st_mode))}
                          for f in sorted(os.listdir(source))}
-        logs = [os.path.join(os.path.dirname(source), "refresh.log")] + glob.glob(
-            os.path.join(os.environ["HOME"], ".local/state/claude-sandbox/credentials/**/refresh.log"), recursive=True)
-        logs = [log for log in logs if os.path.exists(log)]
-        seen["log"] = open(logs[0]).read() if logs else None
-        seen["log_path"] = logs[0] if logs else None
 json.dump(seen, open(os.environ["SEEN"], "w"))
 """
 

@@ -82,3 +82,10 @@ def test_with_tls_files_oauth2_proxy_serves_https_alone(monkeypatch):
 def test_without_tls_files_oauth2_proxy_serves_plain_http(monkeypatch):
     cmd = proxy_argv(monkeypatch, ["--host", "h"])
     assert "--http-address=0.0.0.0:4180" in cmd and not any(a.startswith("--https-address") for a in cmd)
+
+
+@pytest.mark.parametrize("argv", [["--host", "h"], ["--host", "h", "--", "--cookie-expire=1h"]])
+def test_oauth2_proxy_waits_200s_for_the_server(monkeypatch, argv):
+    """WEB-300: serve-oauth.py's own --upstream-timeout=200s, the last word on it."""
+    cmd = proxy_argv(monkeypatch, argv)
+    assert [a for a in cmd if a.startswith("--upstream-timeout")] == ["--upstream-timeout=200s"]

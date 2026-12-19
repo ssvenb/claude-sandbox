@@ -232,8 +232,9 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
     role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}}
-    assert parts["project"]["plugins"]["git-workspace"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
-    assert parts["group"]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the group's
+    assert parts["project"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
+    assert parts["project"]["plugins"]["git-workspace"]["enabled"]  # switched on per project (GW-01)
+    assert parts["group"]["branchPrefix"]  # who works on the repo is the group's (SET-23)
     assert "git-workspace" not in role["groupSettings"][group]["plugins"]
 
     def check():
@@ -320,6 +321,7 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_and_quali
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "quality-engineer", "requirements-engineer", "researcher", "reviewer"]
     lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]
     plugins = lead["groupSettings"]["personal"]["plugins"]
+    assert lead["groupSettings"]["personal"]["orchestrates"] is True  # it orchestrates the group (ORC-222)
     assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "quality-engineer", "coder", "reviewer", "researcher"]
     assert plugins["orchestrator"]["maxSessions"] == 5  # one of each
     assert [t["access"] for t in plugins["token-auth"]["tokens"]] == ["read"]  # it writes nothing (ORC-163)
@@ -495,8 +497,9 @@ def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_p
     config = home / ".config/claude-sandbox"
     system, demo = json.loads((config / "settings.json").read_text()), json.loads((config / "projects/demo.json").read_text())
     group = json.loads((config / "groups/demo.json").read_text())
-    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"] == {"agent-status": {"enabled": True}}
-    assert group == {"plugins": {"git-workspace": {"branchGuard": True}}}  # what runs git-workspace: its group's settings
+    assert system == {"groups": ["demo"]} and demo["group"] == "demo"
+    assert demo["plugins"] == {"agent-status": {"enabled": True}, "git-workspace": {"enabled": True}}  # git-workspace by its switch (GW-01)
+    assert group == {"plugins": {"git-workspace": {"branchGuard": True}}}
     checked(group, "group")
     checked(system, "system")
     shutil.copy(config / "settings.json", tmp_path / "settings.json")  # the settings directory's (checked's)
@@ -504,12 +507,11 @@ def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_p
 
 
 def test_the_plugins_run_by_their_settings_are_those_with_settings_to_say_so():
-    """Git workspace and the authentication methods run once a project group or a role sets them up;
-    permissions, Docker and KVM, project setup, the proxy and the VPNs once one of their settings is
-    set (a switch on, a route, a service): none of them has a switch of its own."""
+    """The authentication methods run once a project group or a role sets them up; permissions, Docker
+    and KVM, project setup, the proxy and the VPNs once one of their settings is set (a switch on, a
+    route, a service): none of them has a switch of its own. Git workspace has one (GW-01, PLG-05)."""
     by = {p.parent.name for p in REPO.glob("plugins/*/plugin.json") if json.loads(p.read_text()).get("enabledBy") == "settings"}
-    assert by == {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy",
-                  "vpn"}
+    assert by == {"token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy", "vpn"}
     for name in by:
         assert json.loads((REPO / f"plugins/{name}/plugin.json").read_text())["settings"], name
 

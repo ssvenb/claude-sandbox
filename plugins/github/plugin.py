@@ -14,10 +14,10 @@ token-auth's role `tokens` in a run, its group `hostTokens` in the view).
     branches      the repo's branches, up to 5,000, newest first, for the start box; a note
                   where it has more (GH-13)
     close-pr      an open pull request commented on and closed, as the App's bot (GH-17)
-    create-branch an orchestrator's integration branch, made at the head of the repo's default branch
-                  where it is not there (the delegation service's create_branch: GH-26, ORC-181, ORC-182)
-    merge-pr      a pull request merged into that branch with a merge commit, at the head commit it
-                  checked, where it may be (merge_pull_request: GH-26, ORC-186..ORC-188)
+    forge.create-branch   the forge operation (PLG-55, api.provide): a branch made at the head of the
+                  repo's default branch where it is not there (GH-26, GH-27, PLG-65)
+    forge.merge   the forge operation: a pull request merged into `base` with a merge commit, at the
+                  head commit it checked, where it may be (GH-26, GH-28..GH-30, PLG-64)
 
 The sources run every minute (GH-18), with the project's token without a role; none, the view says
 why (GH-21). Only the run's tokens enter its container, never the view's (GH-22).
@@ -57,8 +57,8 @@ def register(api):
     api.source("issues", EVERY, issues)
     api.source("branches", EVERY, branches)
     api.action("close-pr", close_pr)
-    api.action("create-branch", create_branch)
-    api.action("merge-pr", merge_pr)
+    api.provide("forge.create-branch", create_branch)
+    api.provide("forge.merge", merge_pr)
 
 
 # --- the run -------------------------------------------------------------------------------------
@@ -209,10 +209,10 @@ def close_pr(view, arg):
         raise ValueError(str(e)) from None
 
 
-# --- an orchestrator's integration branch (GH-26) ------------------------------------------------------
+# --- the forge operations it provides (GH-26..GH-32) -----------------------------------------------------
 
 def _acting(view):
-    """The project, to act on its repo as the App's bot: ValueError saying why it cannot (ORC-184)."""
+    """The project, to act on its repo as the App's bot: ValueError saying why it cannot (GH-31)."""
     project = Project(view, note=True)
     if project.slug is None:
         raise ValueError(f"the project has no repo on GitHub (its repo: {view.repo or 'none'})")
@@ -230,21 +230,34 @@ def _ask(project, what: str, *args):
         raise ValueError(f"GitHub: {e}") from None
 
 
+def _arg(arg) -> dict:
+    """An operation's argument: an object, or its JSON (as an action is handed it)."""
+    if isinstance(arg, str):
+        try:
+            arg = json.loads(arg)
+        except ValueError:
+            arg = None
+    if not isinstance(arg, dict):
+        raise ValueError(f"not an operation's argument (an object): {arg!r}")
+    return arg
+
+
 def create_branch(view, arg):
-    """The integration branch `arg` (its name, data: the delegation service's), made at the head commit
-    of the repo's default branch where the repo does not have it; left as it is where it does
-    (ORC-181, ORC-182, ORC-191): {branch, created, message}."""
-    if not isinstance(arg, str) or not BRANCH.fullmatch(arg):
-        raise ValueError(f"not a branch's name: {arg!r}")
+    """forge.create-branch {name}: the branch `name`, made at the head commit of the repo's default
+    branch where the repo does not have it; left as it is where it does (GH-27, PLG-65):
+    {created, message}."""
+    name = _arg(arg).get("name")
+    if not isinstance(name, str) or not BRANCH.fullmatch(name):
+        raise ValueError(f"not a branch's name: {name!r}")
     project = _acting(view)
-    if _ask(project, "head", arg) is not None:
-        return {"branch": arg, "created": False, "message": f"the branch {arg} existed already: nothing changed"}
+    if _ask(project, "head", name) is not None:
+        return {"created": False, "message": f"the branch {name} existed already: nothing changed"}
     default = _ask(project, "default_branch")
     sha = _ask(project, "head", default)
     if sha is None:
         raise ValueError(f"GitHub: the repo's default branch {default} has no head commit")
-    _ask(project, "create_branch", arg, sha)
-    return {"branch": arg, "created": True, "message": f"created the branch {arg} at {sha}, the head commit of {default}"}
+    _ask(project, "create_branch", name, sha)
+    return {"created": True, "message": f"created the branch {name} at {sha}, the head commit of {default}"}
 
 
 def _latest_reviews(reviews: list) -> dict:
@@ -258,29 +271,27 @@ def _latest_reviews(reviews: list) -> dict:
 
 
 def merge_pr(view, arg):
-    """Pull request `arg`'s number into the integration branch `arg`'s base (JSON {number, base}: the
-    delegation service's) with a merge commit, where it may be: its base is that branch (ORC-190),
-    open, no draft, CI passing on its head commit, an approving review and no reviewer whose latest
-    review requests changes (ORC-186, ORC-188); merged only while its head is the commit checked.
-    Merged already: said, with its merge commit (ORC-187). {number, merge_commit, merged, message}."""
-    try:
-        asked = json.loads(arg)
-        number, base = asked["number"], asked["base"]
-    except (TypeError, ValueError, KeyError):
-        raise ValueError(f"not a pull request's number and base: {arg!r}") from None
+    """forge.merge {number, base}: pull request `number` merged into `base` with a merge commit, where it
+    may be: its base is `base` (PLG-64), open, no draft, CI passing on its head commit, an approving
+    review and no reviewer whose latest review requests changes (GH-28, GH-30); merged only while its
+    head is the commit checked. Merged already into `base`: said, with its merge commit (GH-29).
+    {merge_commit, message}."""
+    asked = _arg(arg)
+    number, base = asked.get("number"), asked.get("base")
     if isinstance(number, bool) or not isinstance(number, int) or not NUMBER.fullmatch(str(number)) \
             or not isinstance(base, str) or not BRANCH.fullmatch(base):
-        raise ValueError(f"not a pull request's number and base: {arg!r}")
+        raise ValueError(f"not a pull request's number and base: {asked!r}")
     project = _acting(view)
     pr = _ask(project, "pull", number)
     into = str((pr.get("base") or {}).get("ref") or "")
-    if into != base:
-        raise ValueError(f"pull request #{number}'s base is {into}, not the integration branch {base}: "
-                         "only a pull request into the integration branch is merged")
-    if pr.get("merged"):
-        return {"number": number, "merge_commit": pr.get("merge_commit_sha"), "merged": True,
-                "message": f"pull request #{number} was merged already: nothing changed"}
     why = []
+    if into != base:
+        why.append(f"its base is {into}, not {base}: only a pull request into {base} is merged")
+    if pr.get("merged"):
+        if why:
+            raise ValueError(f"pull request #{number} was merged already, but {why[0]}")
+        return {"merge_commit": str(pr.get("merge_commit_sha") or ""),
+                "message": f"pull request #{number} was merged already: nothing changed"}
     if pr.get("state") != "open":
         why.append("it is closed")
     if pr.get("draft"):
@@ -299,5 +310,4 @@ def merge_pr(view, arg):
     if why:
         raise ValueError(f"pull request #{number} is not merged: " + "; ".join(why))
     sha = _ask(project, "merge", number, head)
-    return {"number": number, "merge_commit": sha, "merged": True,
-            "message": f"merged pull request #{number} into {base} at its head commit {head}: merge commit {sha}"}
+    return {"merge_commit": str(sha), "message": f"merged pull request #{number} into {base} at its head commit {head}: merge commit {sha}"}

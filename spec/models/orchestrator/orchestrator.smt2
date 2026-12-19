@@ -4,8 +4,9 @@
 ;
 ; A situation is one event of one orchestrator, with what it finds:
 ;   - a run's start (run.sh or the dashboard's start box): a project's or a project group's, as a role
-;     that has the orchestrator plugin enabled for the group or not, the plugin's settings, the
-;     delegation service's directory and whether the service answers;
+;     that orchestrates the group (the core's `orchestrates`, ORC-222) or not, with the orchestrator
+;     plugin switched on for the role and group or not, the plugin's settings, the delegation
+;     service's directory and whether the service answers;
 ;   - a request on the run's socket: its tool, whether it is of the contract's shape, what it names
 ;     (the project, the role, the sessions) and, for `wait_sessions`, how the wait goes;
 ;   - the run's end: whether the user deleted it, whether its host stage went without its exit hook;
@@ -34,16 +35,18 @@
 (declare-const as-group Bool)      ; a project group's run (--group), not a project's
 (declare-const enabled-set Bool)   ; the role sets groupSettings.<group>.plugins.orchestrator.enabled for the run's group
 (declare-const enabled-true Bool)  ; and sets it true
+(declare-const orches Bool)        ; the role's groupSettings.<group>.orchestrates is true (ORC-222)
 (declare-const settings-bad Bool)  ; maxSessions not a whole number from 1 on, or roles not a list (ORC-160)
 (declare-const dir-bad Bool)       ; the service's directory (ORC-59, under HOME) is not the user's own, a link or open to others (ORC-87)
 (declare-const answers Bool)       ; the delegation service answers
 (assert (=> (not enabled-set) (not enabled-true)))
-(define-fun orch-role () Bool (and enabled-set enabled-true))
-; The start box offers a project pick for no role that has the orchestrator enabled for the group, and
-; starts a group's run for such a role alone (WEB-207, WEB-123).
-(assert (=> from-web (= as-group orch-role)))
-(define-fun orch-start () Bool (and starting as-group orch-role))   ; an orchestrator run starts (ORC-50)
-(define-fun goes-on () Bool (and orch-start (not settings-bad) (not dir-bad)))
+(define-fun plugin-on () Bool (and enabled-set enabled-true))   ; the orchestrator plugin is switched on (ORC-03)
+; The start box offers a project pick for no role that orchestrates the group, and starts a group's
+; run for such a role alone (WEB-207, WEB-123).
+(assert (=> from-web (= as-group orches)))
+(define-fun orch-start () Bool (and starting as-group orches))   ; an orchestrator run starts (ORC-50)
+(define-fun plugin-start () Bool (and orch-start plugin-on))     ; ... with the orchestrator plugin on
+(define-fun goes-on () Bool (and plugin-start (not settings-bad) (not dir-bad)))
 
 ; A request on the run's socket.
 (declare-datatype Tool ((t-group) (t-start) (t-list) (t-read) (t-send) (t-answer) (t-interrupt)
@@ -86,11 +89,11 @@
 ; The project and the role: start_session's, or the resumed session's.
 (declare-const in-group Bool)      ; the project is one of the group's
 (declare-const role-own Bool)      ; the role is the orchestrator's own
-(declare-const role-orch Bool)     ; the role has the orchestrator plugin enabled for the group
+(declare-const role-orch Bool)     ; the role orchestrates the group (ORC-222)
 (declare-const roles-set Bool)     ; `roles` is set and not empty
 (declare-const listed Bool)        ; the role is one of `roles`
 (assert (=> (not roles-set) (not listed)))
-(assert (=> role-own role-orch))   ; the orchestrator's own role has it enabled for its group
+(assert (=> role-own role-orch))   ; the orchestrator's own role orchestrates its group
 (define-fun role-ok () Bool (and (not role-own) (not role-orch) (or (not roles-set) listed)))
 (declare-const full Bool)          ; maxSessions of its sessions run now
 (define-fun adds-one () Bool (or start (and resume ended)))    ; what makes one more of them run
@@ -102,23 +105,22 @@
 (declare-const resumed-orch Bool)  ; the orchestrator run is a resumed one (the same run id)
 (declare-const with-bt Bool)       ; the resumed session was started with a base or a target (ORC-179)
 
-; create_branch and merge_pull_request: the project (in-group above), and what GitHub answers.
-(declare-const forge-ok Bool)      ; the project has a repo, the github plugin, a hostTokens github-app token (ORC-184)
-(declare-const gh-refuses Bool)    ; GitHub refuses or does not answer a request the tool makes (ORC-189)
-(declare-const br-exists Bool)     ; the repo has the orchestrator's integration branch already (ORC-180)
+; create_branch and merge_pull_request: the project (in-group above), and what its forge provider
+; (the one plugin enabled for it that provides the forge operation, PLG-58) answers.
+(declare-const forge-ok Bool)      ; the project has a repo and exactly one plugin provides the operation (ORC-184, PLG-59, PLG-60)
+(declare-const prov-fails Bool)    ; the provider fails or answers out of shape (ORC-189, PLG-61, PLG-62)
+(declare-const br-exists Bool)     ; the provider answers created false: the repo had the integration branch (ORC-182)
 (declare-const number-ok Bool)     ; merge_pull_request's number is a whole number from 1 to 2^31-1 (ORC-185)
 (declare-const base-int Bool)      ; the pull request's base is the orchestrator's integration branch (ORC-180)
-(declare-const pr-merged Bool)     ; it is merged already
-(declare-const pr-closed Bool)     ; it is closed without being merged
-(declare-const pr-draft Bool)      ; it is a draft
-(declare-const ci-pass Bool)       ; its CI passes on its head commit (GH-14)
-(declare-const approved Bool)      ; an approving review, no reviewer's latest review requesting changes
-(assert (=> pr-merged (and (not pr-closed) (not pr-draft))))
-(assert (=> (not (= tool t-merge)) (and number-ok (not base-int) (not pr-merged) (not pr-closed) (not pr-draft) (not ci-pass) (not approved))))
+(assert (=> (not (= tool t-merge)) (and number-ok (not base-int))))
 (assert (=> (not (= tool t-create)) (not br-exists)))
-(assert (=> (not (or (= tool t-create) (= tool t-merge))) (and (not forge-ok) (not gh-refuses))))
+(assert (=> (not (or (= tool t-create) (= tool t-merge))) (and (not forge-ok) (not prov-fails))))
+; Every forge.merge provider fails a merge of a pull request whose base is not the `base` it is handed
+; (PLG-64; the github plugin's GH-30); the delegation service hands it the integration branch (ORC-186).
+; ORC-190's refusal rests on that.
+(assert (=> (and (= tool t-merge) (not base-int)) prov-fails))
 (define-fun gh-asked () Bool (and (or create merge) shape-ok in-group forge-ok))   ; none of ORC-159, ORC-65, ORC-184 refuses
-(define-fun m-ok () Bool (and merge gh-asked number-ok (not gh-refuses)))
+(define-fun m-ok () Bool (and merge gh-asked number-ok (not prov-fails)))
 
 ; How a wait_sessions call goes.
 (declare-const changed-at-call Bool) ; a session it waits on changed since the previous answer (ORC-97, ORC-99)
@@ -146,8 +148,11 @@
 (outcome plugin (on off) starting)                       ; the orchestrator plugin, for the run
 (outcome run-of (group project) (and starting as-group)) ; whose run starts
 (outcome kind (orchestrator) false)                      ; the run is an orchestrator, /workspace empty
-(outcome startup (stops) false)                          ; the run stops with an error message before its container starts
-(outcome asks (yes no) (and orch-start (not settings-bad)))   ; the plugin asks the service for the run's socket
+(outcome startup (stops goes) false)                     ; the run stops with an error message before its container starts, or goes on
+(outcome plugin-stop (yes no) false)                     ; the orchestrator plugin stops the run
+(outcome orch-var (handed none) starting)                ; ORCHESTRATES=1 handed to the run's stages
+(outcome mcp (yes no) (and starting (or plugin-on orches) (not (and orches (not as-group)))))   ; the orchestrator MCP server
+(outcome asks (yes no) (and starting plugin-on (or (not orches) (and as-group (not settings-bad)))))   ; the plugin asks the service for the run's socket
 (outcome mounted (yes) false)                            ; the run's socket directory mounted into the container
 (outcome mount-mode (read-only) false)                   ; how it is mounted
 (outcome request (refused done) (and req (or start delete (and resume ended) create merge))) ; what the service does with a request
@@ -157,7 +162,7 @@
 (outcome pr-target (given-target) false)                 ; the started session's run's target branch
 (outcome resumed-bt (started-with) false)                ; the resumed session's base and target
 (outcome branch-op (created existed none) create)        ; what create_branch does to the integration branch
-(outcome merge-op (merged already none) merge)           ; what merge_pull_request does to the pull request
+(outcome merge-op (answered none) merge)                 ; merge_pull_request: the provider's merge commit answered, or no merge
 (outcome effort (given) false)                           ; the started session's reasoning effort
 (outcome resumed-effort (started-with composer) (and resume-ok with-effort))
 (outcome lists-earlier (yes) false)                      ; list_sessions holds the sessions started before a resume
@@ -174,16 +179,20 @@
 ; --- REQUIREMENTS.md: Plugins › orchestrator ------------------------------------------------------------
 
 (clause ORC-01@61116a6d8db6 (and starting (not enabled-set)) (plugin off))
-(not-modelled ORC-02@d31d8bae38fa "an overview of the plugin: ORC-50, ORC-55 and ORC-61 state each of its behaviours")
-(clause ORC-03@21653cc1ea11 (and starting orch-role) (plugin on))
+(clause ORC-02@a3b7dacc739a (and starting plugin-on orches) (mcp yes))
+(clause ORC-03@21653cc1ea11 (and starting plugin-on) (plugin on))
 (clause ORC-03@21653cc1ea11 (and starting enabled-set (not enabled-true)) (plugin off))
+(clause ORC-222@23dc29d112c7 (and starting orches) (orch-var handed))
+(clause ORC-222@23dc29d112c7 (and starting (not orches)) (orch-var none))
+(clause ORC-223@1a24640b991b (and starting plugin-on (not orches)) (mcp no) (asks no) (plugin-stop no))
+(clause ORC-224@860440c2d038 (and starting as-group orches (not plugin-on)) (kind orchestrator) (mcp no) (startup goes))
 
 ; --- › Orchestrator runs ------------------------------------------------------------------------------
 
-(clause ORC-50@265fe6666389 orch-start (kind orchestrator))
+(clause ORC-50@85e961b9a406 orch-start (kind orchestrator))
 (clause ORC-51@00edcf448f08 (and starting (not from-web) as-group) (run-of group))
-(clause ORC-74@5799fb96b156 (and starting from-web orch-role) (run-of group))
-(clause ORC-157@8f1626fa621a (and starting (not as-group) orch-role) (startup stops))
+(clause ORC-74@f6a085323031 (and starting from-web orches) (run-of group))
+(clause ORC-157@9f6c6a09aed8 (and starting (not as-group) orches) (startup stops))
 (not-modelled ORC-52@54f789587042 "which settings configure a group's run: the configuration's model (SPEC-28) holds it")
 (not-modelled ORC-53@4edd9e88b914 "which tokens a group's run gets: the tokens' model (SPEC-32) holds it")
 (not-modelled ORC-54@39bb4441c3f1 "how a group's run's github-token is minted: TOK-69, in the tokens' model (SPEC-32)")
@@ -226,14 +235,12 @@
 (not-modelled ORC-115@0a031dad322d "the tool's description text, a standalone fact")
 (not-modelled ORC-215@b5cd655f45eb "wording of the plugin's briefing and tool description")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
-(not-modelled ORC-180@3834ced9fcbf "which branch is an orchestrator's integration branch: a definition, the situation's br-exists and base-int")
-(clause ORC-181@96c4477c22ad (and create gh-asked (not gh-refuses) (not br-exists)) (request done) (branch-op created))
-(clause ORC-182@66a7d64f6ab5 (and create gh-asked (not gh-refuses) br-exists) (request done) (branch-op existed))
-(clause ORC-186@57022ba01427 (and m-ok base-int (not pr-merged) (not pr-closed) (not pr-draft) ci-pass approved) (request done) (merge-op merged))
-(clause ORC-187@b552e8d23775 (and m-ok base-int pr-merged) (request done) (merge-op already))
-(clause ORC-188@8bc96a990aa9 (and merge shape-ok (not pr-merged) (or pr-closed pr-draft (not ci-pass) (not approved))) (request refused) (merge-op none))
-(clause ORC-189@81a47e40974d (and create gh-asked gh-refuses) (request refused) (branch-op none))
-(clause ORC-189@81a47e40974d (and merge gh-asked gh-refuses) (request refused) (merge-op none))
+(not-modelled ORC-180@7d9dc69608ae "which branch is an orchestrator's integration branch (the one the sandbox kept with the run, SET-78): a definition, the situation's br-exists and base-int")
+(clause ORC-181@bdb3d8b7d764 (and create gh-asked (not prov-fails) (not br-exists)) (request done) (branch-op created))
+(clause ORC-182@17f45fbccfb6 (and create gh-asked (not prov-fails) br-exists) (request done) (branch-op existed))
+(clause ORC-186@dd6b8bb83318 m-ok (request done) (merge-op answered))
+(clause ORC-189@955154c32f5f (and create gh-asked prov-fails) (request refused) (branch-op none))
+(clause ORC-189@955154c32f5f (and merge gh-asked number-ok prov-fails) (request refused) (merge-op none))
 
 ; --- › Delegation service -----------------------------------------------------------------------------
 
@@ -246,22 +253,22 @@
 (clause ORC-61@06a3ec52965c (and goes-on answers) (mounted yes))
 (clause ORC-62@666b0f03e86f (and ending (not host-gone)) (closed-by plugin))
 (clause ORC-77@1b535d2b638f (and ending host-gone) (closed-by service))
-(clause ORC-63@3b71a40c7590 (and orch-start (not answers)) (startup stops))
-(clause ORC-160@f2dffa6c15a8 (and orch-start settings-bad) (startup stops))
+(clause ORC-63@3b71a40c7590 (and plugin-start (not answers)) (startup stops) (plugin-stop yes))
+(clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
-(clause ORC-65@7f8b852117dd (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
-(clause ORC-65@7f8b852117dd (and adds-one args-ok full) (request refused) (effect none))
-(clause ORC-65@7f8b852117dd (and req shape-ok names-session (not own)) (request refused) (effect none))
-(clause ORC-65@7f8b852117dd (and create shape-ok (not in-group)) (request refused) (branch-op none))
-(clause ORC-65@7f8b852117dd (and merge shape-ok (not in-group)) (request refused) (merge-op none))
+(clause ORC-65@5810fcc27098 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and adds-one args-ok full) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and req shape-ok names-session (not own)) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and create shape-ok (not in-group)) (request refused) (branch-op none))
+(clause ORC-65@5810fcc27098 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
 (not-modelled ORC-66@ad4d7f23ea42 "that names and text are data: a standalone fact, no outcome of a request's checks")
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
 (clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
 (clause ORC-159@cc924524b5ed (and merge (not shape-ok)) (merge-op none))
-(not-modelled ORC-183@113876449d85 "where the code for the two tools runs (the polling service's actions): a standalone fact, no outcome of a request")
-(clause ORC-184@531bd2db1c52 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
-(clause ORC-184@531bd2db1c52 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
+(not-modelled ORC-183@91ba575b9e5e "where the code for the two tools runs (views.provided, the polling service's actions): a standalone fact, no outcome of a request")
+(clause ORC-184@af4768de1111 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
+(clause ORC-184@af4768de1111 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
 (not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
 
@@ -278,15 +285,16 @@
 (clause ORC-72@7d8a31b13e0e (and req (= tool t-list) resumed-orch) (lists-earlier yes))
 (clause ORC-80@be2117aed536 resume-ok (request done) (effect restarted))
 (clause ORC-80@be2117aed536 (and resume shape-ok own (not ended) in-group role-ok) (effect none))
-(clause ORC-73@9c77745e0732 start-ok (request done) (effect started))
-(not-modelled ORC-83@a3af4b65fdac "how the settings form shows `roles`: a standalone fact of the web UI")
+(clause ORC-73@6eaff7c83b2b start-ok (request done) (effect started))
+(not-modelled ORC-83@dece42687a2d "how the settings form shows `roles`: a standalone fact of the web UI")
 
 ; --- SECURITY.md: Plugins › orchestrator ----------------------------------------------------------------
 
 (clause ORC-56@f7c04f0e21f9 (and goes-on answers) (mount-mode read-only))
-(clause ORC-87@94ba3a810395 (and orch-start (not settings-bad) dir-bad) (startup stops) (asks no))
+(clause ORC-87@94ba3a810395 (and plugin-start (not settings-bad) dir-bad) (startup stops) (asks no) (plugin-stop yes))
 (not-modelled ORC-111@a2166c1f1081 "what a wait wants of the polling service: the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))
+(waive redundancy ORC-190@d8543443472c "every provider fails a merge whose pull request has another base (PLG-64), so ORC-189 refuses it too; SECURITY.md's rule kept so the two cannot part")
 (not-modelled ORC-191@dce4012f6f5a "that no other branch is created, moved, reset or deleted: a standalone fact; ORC-181 and ORC-182 are the only branch the model's requests touch")
 (not-modelled ORC-192@f7268eed81ca "what the answers hold (no token), not whether there is one: a standalone fact")

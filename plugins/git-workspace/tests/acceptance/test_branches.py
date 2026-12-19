@@ -1,7 +1,9 @@
 """Acceptance tests of REQUIREMENTS.md's Settings › Target branch (SET-16, SET-38), › Plugin
-settings (SET-20) and Plugins › git-workspace (GW-09, GW-40): the run's branch the git-workspace
-plugin starts, where it cuts it from (a base branch the run is given, `run.sh --base`, first), the
-target branch it expands (SET-22, the identity it commits with: test_workspace.py's GW-06 tests).
+settings (SET-20, SET-22), Configuration › Project file (CFG-16, CFG-28) and Plugins › git-workspace
+(GW-01, GW-04, GW-06, GW-09, GW-40): whether the plugin runs (its own switch, GW-01), the run's branch
+the git-workspace plugin works on (the core's RUN_BRANCH, GW-04), where it cuts it from (a base branch
+the run is given, `run.sh --base`, first), the target branch it expands, the identity it commits
+with from the group's branchPrefix (the core's BRANCH_PREFIX).
 Its host stage (plugin.py) on the project's configuration, then its agent stage (agent-init.sh) as the boot sources it, with what the
 host stage handed and the core's TARGET_BRANCH (SET-37), /workspace moved into the test's directory;
 origin a bare repository of the test's own. GW-40's and GW-09's go through the run itself as a
@@ -44,18 +46,21 @@ def origin(sb):
 @pytest.fixture
 def started(sb, relocated, origin):
     """`started(config, target=None, **env)`: git-workspace's host stage on the project's `config`
-    (its repo origin's), then its agent stage with what it handed, TARGET_BRANCH `target` (the role's
-    target branch, as the core hands it) and `env`: (the stage's Run, its /workspace)."""
+    (git-workspace switched on, GW-01; its `repo` origin's, CFG-04), then its agent stage with what
+    the core hands every stage (REPO_URL, RUN_BRANCH OWN, SET-80), what the host stage handed,
+    TARGET_BRANCH `target` (the role's target branch, as the core hands it) and `env`: (the stage's
+    Run, its /workspace)."""
     def run(config, target=None, **env):
         config = json.loads(json.dumps(config))
-        config.setdefault("plugins", {}).setdefault("git-workspace", {}).setdefault("repo", str(origin["path"]))
+        config.setdefault("plugins", {}).setdefault("git-workspace", {}).setdefault("enabled", True)
+        config.setdefault("repo", str(origin["path"]))
         if target is not None:
             config["targetBranch"] = target
         sb.config(config)
         host = sb.plugin("git-workspace", **({"TARGET_BRANCH": target} if target else {})).ok()
         ws = sb.tmp / "workspace"
         stage = relocated("git-workspace", {"/workspace": ws}, AGENT="claude", RUN_ID=RUN_ID, RUN_DATE=RUN_DATE,
-                          **{"RESUME": "0", **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
+                          **{"RESUME": "0", "REPO_URL": str(origin["path"]), "RUN_BRANCH": OWN, **host.env, **({"TARGET_BRANCH": target} if target else {}), **env},
                           after='echo "TARGET_BRANCH=${TARGET_BRANCH:-}"; echo "AGENT_BRANCH=$AGENT_BRANCH"')
         return stage, ws
     return run
@@ -104,20 +109,24 @@ MACHINES = {"PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "TERM", "HOSTNAME
 
 @pytest.fixture
 def launched(machine, relocated, origin, sb):
-    """`launched(*args, base=None, target=None)`: the run as a driver starts it (`run.sh` with `args`),
-    on a project whose repo is origin (`base` its baseBranch) and a role coder whose target branch
+    """`launched(*args, base=None, target=None, group=None, gw=None)`: the run as a driver starts it
+    (`run.sh` with `args`), on a project whose repo (its `repo`, CFG-04) is origin, git-workspace
+    switched on (GW-01, `base` its baseBranch, `gw` its other settings in the project's file), the
+    project group's settings `group` besides its agent profile, and a role coder whose target branch
     for the project group is `target`; then git-workspace's agent stage with the environment that run
     handed its container (its REPO_URL origin's path in this test): (the run's Done, the stage, its
     /workspace)."""
-    def run(*args, base=None, target=None):
-        gw = {"repo": URL, **({"baseBranch": base} if base else {})}
-        machine.project["plugins"] = {"git-workspace": gw}
+    def run(*args, base=None, target=None, group=None):
+        gw = {"enabled": True, **({"baseBranch": base} if base else {})}
+        machine.project.update({"repo": URL, "plugins": {"git-workspace": gw}})
+        machine.groups["work"].update(group or {})
         machine.roles = {"coder": {"groupSettings": {"work": {"targetBranch": target}}}} if target else {"coder": {}}
         done = machine.run("--role", "coder", *args)
         assert done.code == 0 and done.creates, f"the run did not start its container (exit {done.code}):\n{done.out}"
         env = {k: v for k, v in done.env.items()
                if k not in MACHINES and not k.lower().endswith("_proxy") and not k.startswith("LC_")}
         assert env.get("REPO_URL") == URL, env
+        assert "git-workspace" in env.get("ENABLED_PLUGINS", "").split(), env
         env["REPO_URL"] = str(origin["path"])
         ws = sb.tmp / "workspace"
         stage = relocated("git-workspace", {"/workspace": ws}, **{"AGENT": "claude", **env},
@@ -129,11 +138,11 @@ def launched(machine, relocated, origin, sb):
 def test_GW_40_run_sh_base_cuts_the_runs_branch_from_origins_branch_of_that_name(launched, origin):
     """GW-40: `run.sh --base dev`, the project setting no baseBranch and the role's target branch
     trunk: the run's own branch (a new per-run branch) is cut from origin's dev, not from trunk."""
-    _, stage, ws = launched("--base", "dev", target="trunk")
+    done, stage, ws = launched("--base", "dev", target="trunk")
     stage.ok()
     commit, branch = head(ws)
     assert commit == origin["dev"], f"cut from {commit}, not origin's dev ({origin['dev']}):\n{stage.out}"
-    assert branch == said(stage, "AGENT_BRANCH") and branch.startswith("claude-code/"), branch
+    assert branch == said(stage, "AGENT_BRANCH") == done.env.get("RUN_BRANCH") and branch.startswith("claude-code/"), branch
 
 
 def test_GW_40_SET_20_the_base_given_wins_over_the_projects_base_branch(launched, origin):
@@ -211,3 +220,73 @@ def test_SET_20_SET_76_the_projects_base_branch_comes_before_a_target_given(laun
     assert done.env.get("TARGET_BRANCH") == "dev", done.env
     stage.ok()
     assert head(ws)[0] == origin["trunk"], f"not cut from origin's trunk:\n{stage.out}"
+
+
+# --- GW-01, CFG-16, CFG-28: whether git-workspace runs ---------------------------------------------
+
+def enabled_plugins(done) -> list:
+    return done.env.get("ENABLED_PLUGINS", "").split()
+
+
+@pytest.mark.parametrize("gw", [None, {}, {"enabled": False}, {"baseBranch": "trunk"}])
+def test_GW_01_CFG_28_a_repo_without_git_workspace_switched_on_runs_with_nothing_cloned(machine, gw):
+    """GW-01, CFG-28, CFG-04: the project's `repo` set, git-workspace not switched on (no section, an
+    empty one, `enabled` false, or only another of its settings, baseBranch): the run starts, refused
+    nothing, REPO_URL handed to the container, and git-workspace not among its plugins, so nothing
+    is cloned."""
+    machine.project.update({"repo": URL, **({"plugins": {"git-workspace": gw}} if gw is not None else {})})
+    machine.roles = {"coder": {}}
+    done = machine.run("--role", "coder")
+    assert done.code == 0 and done.creates, f"the run did not start its container (exit {done.code}):\n{done.out}"
+    assert done.env.get("REPO_URL") == URL, done.env
+    assert "git-workspace" not in enabled_plugins(done), done.env.get("ENABLED_PLUGINS")
+
+
+def test_GW_01_CFG_16_git_workspace_switched_on_clones_the_repo(launched, origin):
+    """GW-01, CFG-16: the project's `repo` and `.plugins["git-workspace"].enabled` true: git-workspace
+    is among the run's plugins (launched checks it) and its agent stage clones the repo."""
+    _, stage, ws = launched()
+    stage.ok()
+    assert git("remote", "get-url", "origin", cwd=ws).strip() == str(origin["path"])
+    assert git("rev-parse", "origin/main", cwd=ws).strip() == origin["main"]
+
+
+# --- GW-04, GW-06, SET-22: the run's branch and identity from the core -----------------------------
+
+def identity(ws):
+    return git("config", "user.name", cwd=ws).strip(), git("config", "user.email", cwd=ws).strip()
+
+
+def test_GW_04_the_runs_branch_is_the_RUN_BRANCH_the_run_handed(launched, origin):
+    """GW-04: the run as a driver starts it, the group's branchPrefix team: the branch git-workspace
+    cuts is the RUN_BRANCH the run handed its container, none of its own."""
+    done, stage, ws = launched(group={"branchPrefix": "team"})
+    stage.ok()
+    assert done.env.get("RUN_BRANCH"), done.env
+    assert head(ws) == (origin["main"], done.env["RUN_BRANCH"])
+
+
+def test_GW_04_GW_20_a_branch_run_sh_names_that_origin_lacks_is_cut(launched, origin):
+    """GW-04, GW-20: `run.sh --branch feature-x`, which origin does not have: the run hands
+    RUN_BRANCH feature-x and git-workspace cuts it from the repo's default branch."""
+    done, stage, ws = launched("--branch", "feature-x")
+    assert done.env.get("RUN_BRANCH") == "feature-x", done.env
+    stage.ok()
+    assert head(ws) == (origin["main"], "feature-x")
+
+
+@pytest.mark.parametrize("names, expected", [
+    ({}, ("team", "team@sandbox.local")),
+    ({"userName": "Bot"}, ("Bot", "team@sandbox.local")),
+    ({"userEmail": "bot@example.com"}, ("team", "bot@example.com")),
+    ({"userName": "Bot", "userEmail": "bot@example.com"}, ("Bot", "bot@example.com")),
+])
+def test_GW_06_SET_22_the_groups_branch_prefix_is_the_identity_where_unset(launched, names, expected):
+    """GW-06, SET-22, SET-23: the group's `branchPrefix` team (the sandbox's own setting in
+    groups/work.json, BRANCH_PREFIX), its git-workspace userName/userEmail `names`: the run hands
+    BRANCH_PREFIX team, and git-workspace commits as `expected`."""
+    group = {"branchPrefix": "team", **({"plugins": {"git-workspace": names}} if names else {})}
+    done, stage, ws = launched(group=group)
+    assert done.env.get("BRANCH_PREFIX") == "team", done.env
+    stage.ok()
+    assert identity(ws) == expected

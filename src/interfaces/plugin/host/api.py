@@ -15,6 +15,7 @@ plugin (PLG-14):
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
         api.provide_token("github-app", mint, gives)   # the token interface: tokens of a type, for others
+        api.provide("forge.merge", merge)  # an operation the core declares (OPERATIONS): its action of that name
         api.credential("github-token", 2400, minted)   # a timed credential: minted by the credentials service
 
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
@@ -87,6 +88,10 @@ from .plugins import PLUGIN_PY, Plugin
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a source's, an action's, a command's
 SOURCE_SECONDS, SOURCE_TIMEOUT = (2, 3600), (1, 120)  # a source's interval and timeout: whole seconds (PLG-24, PLG-26)
 TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), and an action's
+# The operations the core declares, which a plugin may provide (PLG-55): what each answers, field by
+# field, with the field's type. What each takes: forge.create-branch {name}, forge.merge {number, base}.
+OPERATIONS = {"forge.create-branch": {"created": bool, "message": str},
+              "forge.merge": {"merge_commit": str, "message": str}}
 PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
 OPEN = "credentials.open"  # in a run's spec's state: what opens the run on the credentials service, where it is not yet
 SERVICE_RUN = "credentials.run"  # in a run's spec's state: the run's id on the services (its RUN_ID and its key's digest)
@@ -146,6 +151,7 @@ class Api:
         self.server_argv: list | None = None     # its server's argv
         self.on_status_argv: list | None = None  # its status command's argv
         self.providers: list = []  # [(type, mint, gives)]: the token types it provides
+        self.provides: list = []   # the operations it provides (OPERATIONS), each an action of its name
         self.credentials: list = []  # [(name, interval, mint, timeout)]: its timed credentials (PLG-52)
 
     def on_start(self, fn):
@@ -185,6 +191,19 @@ class Api:
         the message the page shows with the item (PLG-28)."""
         self._name("action", name, self.actions)
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
+        return fn
+
+    def provide(self, name: str, fn):
+        """`fn(view, arg)` provides the operation `name` the core declares (OPERATIONS, PLG-55, PLG-56):
+        registered as the plugin's action of that name, which the polling service runs when a driver
+        asks for the operation on a project (the driver interface's views.provided, PLG-58). `arg` is
+        the operation's argument, as data; it returns the operation's answer, or raises with what
+        failed (PLG-62). An operation the core does not declare is refused (PLG-57)."""
+        if name not in OPERATIONS:
+            raise Die(f"Plugin '{self.name}': provides the operation {name!r}, which the sandbox does not declare"
+                      f" (it declares: {', '.join(OPERATIONS)}).")
+        self.action(name, fn)
+        self.provides.append(name)
         return fn
 
     def tie(self, filter: str):

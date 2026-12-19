@@ -187,7 +187,8 @@ def test_inst_28_inst_50_a_project_is_configured_in_its_group_which_is_added_to_
     done = host.install("--skip", "web", "--group", "work", "--project", app)
     assert done.returncode == 0, done.stdout + done.stderr
     project = json.loads((config / "projects/app.json").read_text())
-    assert project["group"] == "work" and project["plugins"]["git-workspace"]["repo"] == "https://github.com/o/app.git"
+    # CFG-04: the repo is the project file's own `repo`, no plugin's setting
+    assert project["group"] == "work" and project.get("repo") == "https://github.com/o/app.git", project
     assert json.loads((config / "settings.json").read_text()) == {"groups": ["home", "work"], "agents": {}}
     assert host.install("--skip", "web", "--group", "work").returncode == 0
     assert json.loads((config / "settings.json").read_text())["groups"] == ["home", "work"]

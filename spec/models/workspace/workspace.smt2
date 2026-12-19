@@ -3,9 +3,9 @@
 ; builds the project's tools into the image and runs its setup commands at boot, and, where the branch
 ; guard is on, one push the agent tries. FORMAL_MODEL.md says how it is read.
 ;
-; A situation is what the run's configuration gives the plugins (the project's repo, `run.sh
-; --branch`, `run.sh --base`, `baseBranch`, the run's target branch, `branchGuard`, the group's `branchPrefix` and commit
-; identity, the run's push paths and denied push paths; project-setup's `.node`, `.tools`, `.apt`,
+; A situation is what the run's configuration gives the plugins (the project's repo, the run's branch
+; `RUN_BRANCH` the sandbox hands it (SET-80: `run.sh --branch`'s, else the run's own), `run.sh --base`,
+; `baseBranch`, the run's target branch, `branchGuard`, the group's `BRANCH_PREFIX` and commit identity, the run's push paths and denied push paths; project-setup's `.node`, `.tools`, `.apt`,
 ; `.npm`, `.pip` and `.setup`), what origin has, whether the run is resumed, how the image build and the
 ; setup commands go, and one push. "Stop the run with an error message" is a stop: the agent does not
 ; start on the workspace.
@@ -19,21 +19,20 @@
 
 (declare-const gw Bool)                ; the run's configuration runs git-workspace
 (declare-const repo Bool)              ; the project has a repo
-(declare-const run-branch Bool)        ; `run.sh --branch` names a branch (RUN_BRANCH)
-(declare-const run-branch-there Bool)  ; … which origin has
+(declare-const run-branch Bool)        ; `run.sh --branch` named the run's branch (RUN_BRANCH); else it is the run's own
 (declare-const resumed Bool)           ; the run is resumed
-(declare-const own-there Bool)         ; origin has a branch <prefix>/<yyyymmdd>-<RUN_ID> of the run's RUN_ID
+(declare-const rb-there Bool)          ; origin has a branch of RUN_BRANCH's name
 (declare-const commits Bool)           ; the empty repo of a project with no repo has commits already (a resumed run's)
 (declare-const base-set Bool)          ; the project sets `baseBranch`
 (declare-const run-base Bool)          ; the run is given a base branch of its own (`run.sh --base`, GW-40)
 (declare-const target-placeholder Bool) ; the run's target branch names {branch} (SET-16)
 (declare-const cut-there Bool)         ; origin has the branch the run's own branch is to be cut from
-(declare-const group-prefix Bool)      ; the project group sets `branchPrefix`
-(declare-const agent-prefix Bool)      ; the agent names a branch prefix of its own
+(declare-const group-prefix Bool)      ; the project group sets `branchPrefix` (BRANCH_PREFIX, SET-23)
 (declare-const group-name Bool)        ; the project group sets `userName` (userEmail alike)
 
-(assert (=> (not run-branch) (not run-branch-there)))
-(assert (=> (not resumed) (and (not own-there) (not commits))))
+; A new run's own branch names its fresh RUN_ID: origin cannot have it yet.
+(assert (=> (and (not run-branch) (not resumed)) (not rb-there)))
+(assert (=> (not resumed) (not commits)))
 (assert (=> repo (not commits)))
 
 ; The branch guard and one push.
@@ -69,12 +68,10 @@
 
 ; --- what follows from it ------------------------------------------------------------------------------------
 
-; Where git-workspace stops the run: GW-18, GW-19, GW-22.
-(define-fun gw-cuts () Bool (and repo (not run-branch) (not (and resumed own-there))))   ; the run's own branch is cut
-(define-fun gw-stops () Bool
-  (and gw (or (and (not repo) run-branch) (and repo run-branch (not run-branch-there)) (and gw-cuts (not cut-there)))))
+; Where git-workspace stops the run: GW-22.
+(define-fun gw-cuts () Bool (and repo (not rb-there)))   ; a branch of RUN_BRANCH's name is cut afresh (GW-20)
+(define-fun gw-stops () Bool (and gw gw-cuts (not cut-there)))
 (define-fun gw-on () Bool (and gw (not gw-stops)))
-(define-fun own-branch () Bool (and gw-on (not run-branch)))   ; the run works on a branch of its own
 
 (assert (=> push (and gw-on guard)))
 (define-fun rejected () Bool (or other-ref outside denied-hit))
@@ -87,10 +84,10 @@
 
 (outcome startup (stops) false)                         ; the run stops with an error message
 (outcome workspace (clone empty-repo) gw-on)            ; what /workspace holds
-(outcome empty-repo (on-own-branch kept) (and gw-on (not repo)))   ; a project with no repo: where its empty repo is put
-(outcome branch (named resumed fresh) (and gw-on repo (or run-branch resumed)))   ; the branch of a run started on one or resumed
-(outcome cut-from (target default base given) (and gw-on gw-cuts))   ; what the run's own branch is cut from
-(outcome prefix (group agent-own agent-name) false)     ; the run's own branch's prefix
+(outcome empty-repo (on-run-branch kept) (and gw-on (not repo)))   ; a project with no repo: where its empty repo is put
+(outcome branch-name (run-branch) gw-on)                ; where the run's branch's name comes from
+(outcome branch (checked-out fresh) (and gw-on repo))   ; origin's branch of that name checked out, or one cut afresh
+(outcome cut-from (target default base given) (and gw-on gw-cuts))   ; what the run's branch is cut from
 (outcome identity (group prefix agent) gw-on)           ; the commit identity
 (outcome resume-brief (given) false)                    ; the agent is told it resumes the run
 (outcome guarded-ref (run-branch) false)                ; the ref the guard takes as the run's branch
@@ -113,24 +110,20 @@
 
 ; --- REQUIREMENTS.md: Plugins › git-workspace ------------------------------------------------------------
 
-(not-modelled GW-01@260dc1c870ef "when the plugin runs: PLG-05 in the configuration's model")
+(not-modelled GW-01@7a35d5c47a45 "when the plugin runs: PLG-05 in the configuration's model")
 (clause GW-02@c5481d95596d (and gw-on repo) (workspace clone))
-(clause GW-03@1ea2621dba6f (and gw-on (not repo) (not run-branch)) (workspace empty-repo))
-(clause GW-03@1ea2621dba6f (and gw-on (not repo) (not run-branch) (not commits)) (empty-repo on-own-branch))
-(clause GW-03@1ea2621dba6f (and gw-on (not repo) (not run-branch) commits) (empty-repo kept))
-(clause GW-18@22b44ba3adea (and gw (not repo) run-branch) (startup stops))
-(clause GW-04@0a7f33830921 (and own-branch group-prefix) (prefix group))
-(clause GW-04@0a7f33830921 (and own-branch (not group-prefix) agent-prefix) (prefix agent-own))
-(clause GW-04@0a7f33830921 (and own-branch (not group-prefix) (not agent-prefix)) (prefix agent-name))
-(clause GW-05@a3ca14a9e0e9 (and gw-on repo run-branch run-branch-there) (branch named))
-(clause GW-19@0d7131851a24 (and gw repo run-branch (not run-branch-there)) (startup stops))
-(clause GW-11@d2abf09f9a5c (and gw-on run-branch guard) (guarded-ref run-branch))
-(clause GW-11@d2abf09f9a5c (and push run-branch (not rejected)) (push-result passes))
-(clause GW-06@364fcd3150e9 (and gw-on group-name) (identity group))
-(clause GW-06@364fcd3150e9 (and gw-on (not group-name) group-prefix) (identity prefix))
-(clause GW-06@364fcd3150e9 (and gw-on (not group-name) (not group-prefix)) (identity agent))
-(clause GW-07@9403992d9521 (and gw-on repo (not run-branch) resumed own-there) (branch resumed) (resume-brief given))
-(clause GW-20@34e87cfb0d1c (and gw-on repo (not run-branch) resumed (not own-there)) (branch fresh))
+(clause GW-03@e76a6c19bae3 (and gw-on (not repo)) (workspace empty-repo))
+(clause GW-03@e76a6c19bae3 (and gw-on (not repo) (not commits)) (empty-repo on-run-branch))
+(clause GW-03@e76a6c19bae3 (and gw-on (not repo) commits) (empty-repo kept))
+(clause GW-04@6fa5e0d43221 gw-on (branch-name run-branch))
+(clause GW-05@5d2f3c41458a (and gw-on repo rb-there) (branch checked-out))
+(clause GW-11@e617e6cae676 (and gw-on guard) (guarded-ref run-branch))
+(clause GW-11@e617e6cae676 (and push (not rejected)) (push-result passes))
+(clause GW-06@4b026e5fd3bf (and gw-on group-name) (identity group))
+(clause GW-06@4b026e5fd3bf (and gw-on (not group-name) group-prefix) (identity prefix))
+(clause GW-06@4b026e5fd3bf (and gw-on (not group-name) (not group-prefix)) (identity agent))
+(clause GW-07@69f7671f8caa (and gw-on repo resumed rb-there) (branch checked-out) (resume-brief given))
+(clause GW-20@6b792869ac06 (and gw-on repo (not rb-there)) (branch fresh))
 (not-modelled GW-08@576b63ff25b4 "what the briefing says, a standalone fact: no choice that can conflict")
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) (not target-placeholder)) (cut-from target))
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) target-placeholder) (cut-from default))

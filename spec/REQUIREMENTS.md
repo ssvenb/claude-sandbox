@@ -175,11 +175,12 @@ names.
 - **CFG-22** When `run.sh --group <name>` is given and `<name>` is one of the system's `groups` (`settings.json`), run.sh shall start the project group's own run, with no project file and no repo, whether or not `PROJECT_CONFIG_FILE` is set.
 - **CFG-23** If `run.sh --group <name>` names a group that is not one of the system's `groups`, then run.sh shall stop with an error message naming the groups there and exit status 1.
 - **CFG-24** If `run.sh` is given both `--project` and `--group`, then run.sh shall stop with an error message and exit status 1.
-- **CFG-04** The sandbox shall take the repo the agent works on from the git-workspace plugin's `repo` setting (`.plugins["git-workspace"].repo`): a git URL, or none (empty, or only blanks).
+- **CFG-04** The sandbox shall take the repo the agent works on from the project file's `repo` (a setting of the sandbox's own, handed to every stage as `REPO_URL`): a git URL, or none (empty, or only blanks).
 - **CFG-05** Where no repo is named, the sandbox shall start an empty repo with no remote in the container.
 - **CFG-08** If a project's repo is neither none nor a git URL (`<scheme>://…` or `<user>@<host>:…`; a path on this machine, say), then the sandbox shall refuse it.
 - **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$REPO_URL` shall be the URL.
-- **CFG-16** Where a project names a repo, the git-workspace plugin shall clone it in the container with the project's credentials (the github plugin's git credentials from token-auth's github-app tokens, GH-06, or none for a public repo).
+- **CFG-16** Where a project names a repo and the git-workspace plugin is switched on for it (GW-01), the git-workspace plugin shall clone it in the container with the project's credentials (the github plugin's git credentials from token-auth's github-app tokens, GH-06, or none for a public repo).
+- **CFG-28** Where a project names a repo and the git-workspace plugin is not switched on for it, the sandbox shall start the run with nothing cloned and refuse nothing.
 - **CFG-20** If `run.sh` is asked to start a session with neither `--project` nor `--group` (nor `PROJECT_CONFIG_FILE`), then run.sh shall stop with an error message and exit status 1, whatever directory it was started in.
 - **CFG-11** Where `PROJECT_CONFIG_FILE` is set to a file and neither `--project` nor `--group` is given, run.sh shall use that file as the project file.
 - **CFG-25** If `PROJECT_CONFIG_FILE` is set to a path that is no file and neither `--project` nor `--group` is given, then run.sh shall stop with an error message naming the path and exit status 1.
@@ -195,8 +196,9 @@ Example:
 
 ```json
 {
+  "repo": "https://github.com/me/my-repo",
   "plugins": {
-    "git-workspace": { "repo": "https://github.com/me/my-repo" },
+    "git-workspace": { "enabled": true },
     "upstream-proxy": {
       "routes": [ { "name": "azure-openai", "port": 8082, "upstream": "${AZURE_OPENAI_ENDPOINT}",
                     "auth": { "credential": "azure-openai", "header": "api-key" } } ]
@@ -220,7 +222,7 @@ Example:
 
 ```python
 routes = run.config(".routes", [])
-prefix = run.config(".branchPrefix", "")
+base = run.config(".baseBranch", "")
 ```
 
 ## Authentications
@@ -329,9 +331,7 @@ prefix = run.config(".branchPrefix", "")
 - **SET-52** The sandbox shall take the claude and copilot agents' login on this machine, `.agents["<agent>"].homeMount` and `.homeDir`, once per agent, the same for every profile of the agent.
 - **SET-54** When a run is resumed that kept the agent and the profile it was started with, the sandbox shall run it with that agent and, where it was started with none or its agent still has that profile, with that profile, whatever its group sets by then.
 - **SET-67** If a resumed run kept a profile that its agent no longer has, then run.sh shall refuse the run, naming the profile and the agent's profiles.
-- **SET-73** If a resumed run kept no agent and no profile (it was started before runs kept them), then the sandbox shall run it with the agent and the profile its group names by then, as a run that is not resumed (SET-48 to SET-51); its model and reasoning effort are SET-63's.
-- **SET-75** When a run is resumed, the sandbox shall run it on the model and at the reasoning effort it last ran with, whatever its role sets by then: the last picked in its composer (WEB-216), else those it was started with, where it kept them; a chat whose agent no longer offers that model aside (WEB-219).
-- **SET-63** If a resumed run kept no model or no reasoning effort (it was started before runs kept them, and none was picked in its composer since), then the sandbox shall run it with its role's current one (SET-57, SET-77), else with the agent's default; a run the orchestrator's `start_session` started with an `effort` aside, which runs at that effort again (ORC-86).
+- **SET-75** When a run is resumed, the sandbox shall run it on the model and at the reasoning effort it last ran with, whatever its role sets by then: the last picked in its composer (WEB-216), else those it was started with; a chat whose agent no longer offers that model aside (WEB-219).
 
 ```json
 // settings.json
@@ -353,6 +353,14 @@ prefix = run.config(".branchPrefix", "")
 - **SET-38** Where the run's target branch is its role's `targetBranch` (SET-13) and contains `{branch}`, the git-workspace plugin shall not require origin to have that branch when the run starts.
 - **SET-17** Where `roleTargetBranch` is `false`, the sandbox shall not apply the role's `targetBranch` for the project's group to this project, keeping its work on the repo's default branch unless the run is given a target branch of its own (SET-76) (default: `true`).
 
+### Run branch
+
+- **SET-23** The sandbox shall begin each run's own branch name (SET-78) with its project group's `branchPrefix` (a setting of the sandbox's own in `groups/<name>.json`, handed to every stage as `BRANCH_PREFIX` where set); where the group sets none, with the run's agent manifest's `branchPrefix`, else with the agent's directory name.
+- **SET-78** When a run is created (not resumed), the sandbox shall work out on the host, once, the run's own branch name `<prefix>/<yyyymmdd>-<RUN_ID>`, with `<prefix>` as SET-23 says and `<yyyymmdd>` the day the run is created (UTC), and keep it with the run, for a project's run and a project group's run alike.
+- **SET-79** When a run is resumed, the sandbox shall take the run's own branch name from what it kept with the run (SET-78), whatever the group's `branchPrefix` or the agent says by then.
+- **SET-80** The sandbox shall hand every stage of a run the run's branch as `RUN_BRANCH`: the branch `run.sh --branch` names where it names one, else the run's own branch name (SET-78, SET-79).
+- **SET-81** If a run is resumed that has no own branch name kept with it (it was created before runs kept one), then run.sh shall stop with an error message saying that the run was created before runs kept their branch and cannot be resumed, and exit status 1, before the run's container starts.
+
 ### Model and reasoning effort
 
 - **SET-57** The sandbox shall take a claude run's reasoning effort from the role's settings per project group (`groupSettings.<group>.effort`): one of `low`, `medium`, `high`, `xhigh`, `max`.
@@ -373,11 +381,10 @@ prefix = run.config(".branchPrefix", "")
 
 - **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none), a github-app entry with optional `"access": "write" | "merge" | "review" | "read"` (default `write`), `"permissions": {<repository permission>: "read" | "write"}`, `"allowedPaths": [<glob pattern>]` and `"deniedPaths"` (SET-65); a project group's `hostTokens` takes entries of the same shape (TOK-54); what each key does is the token-auth plugin's (TOK-03, TOK-35 to TOK-38, TOK-40, TOK-61).
 - **SET-65** A role's github-app token entry (SET-19) shall take an optional `"deniedPaths": [<glob pattern>]` besides its other keys.
-- **SET-20** When a run with a repo starts a new branch of its own (neither a resumed run's branch it pushed before nor `run.sh --branch`'s), the git-workspace plugin shall cut it from the base branch the run is given where one is (GW-40); else from the project's `.plugins["git-workspace"].baseBranch` where set; else from the run's target branch where it is one the run is given (SET-76), or its role's `targetBranch` (SET-13) containing no `{branch}`; else from the repo's own default branch via `origin/HEAD`.
+- **SET-20** When the git-workspace plugin cuts the run's branch because origin has no branch of that name (GW-20), the git-workspace plugin shall cut it from the base branch the run is given where one is (GW-40); else from the project's `.plugins["git-workspace"].baseBranch` where set; else from the run's target branch where it is one the run is given (SET-76), or its role's `targetBranch` (SET-13) containing no `{branch}`; else from the repo's own default branch via `origin/HEAD`.
 - **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent.
 - **SET-39** While the branch guard is on, `git push --no-verify` shall skip it.
-- **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); where they are unset, with the group's `.branchPrefix` and `<prefix>@sandbox.local` where that is set, else with the agent manifest's identity.
-- **SET-23** The git-workspace plugin shall begin the per-run branch name with `.plugins["git-workspace"].branchPrefix` (a project group's); by default the agent manifest's `branchPrefix`, else the agent's directory name.
+- **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); where they are unset, with the group's `branchPrefix` (`BRANCH_PREFIX`, SET-23) and `<prefix>@sandbox.local` where that is set, else with the agent manifest's identity.
 - **SET-29** The ca-certs plugin shall add the extra root certificates (PEM or DER) from the host directory `.plugins["ca-certs"].dir` (default `/usr/local/share/ca-certificates`).
 - **SET-30** Where a plugin's manifest declares further settings, the sandbox shall take them from the plugin's own section and the settings form shall show them.
 
@@ -467,9 +474,9 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-206** The start box shall offer its picks in the order role, project group, project, branch.
 - **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group; where one exists, it shall show that group's name in place of the pick.
 - **WEB-155** The start box's project pick shall offer only the picked group's projects.
-- **WEB-207** Where the picked role has the orchestrator plugin enabled for the picked project group (ORC-03), the start box shall offer no project pick and no branch pick: starting starts the group's run (ORC-74).
+- **WEB-207** Where the picked role orchestrates the picked project group (ORC-222), the start box shall offer no project pick and no branch pick: starting starts the group's run (ORC-74).
 - **WEB-29** Where more than one role exists, the start box shall offer a pick of the role the session runs as, defaulting to the first role of `roles.json`; where one exists, it shall show that role's label in place of the pick.
-- **WEB-123** The start box shall let every project of a defined project group be started as every role but one that has the orchestrator plugin enabled for the project's group (WEB-207).
+- **WEB-123** The start box shall let every project of a defined project group be started as every role but one that orchestrates the project's group (WEB-207).
 - **WEB-30** While the start box offers a project pick, it shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
 - **WEB-148** The start box's branch pick shall be searchable by the branch's name and its label.
 - **WEB-149** The start box shall list the branches by their last commit, newest first.
@@ -540,9 +547,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-178** When the user cancels the role prompt of **Resolve**, the web UI shall start nothing.
 - **WEB-179** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds one role or none, the web UI shall run it as that role, or with no role, without asking (as WEB-29).
 - **WEB-180** If `resolveRole` names a role that `roles.json` does not hold, then the web UI shall start nothing on **Resolve** and show an error naming the role and the **General** sheet where it is set.
-- **WEB-181** Where the role **Resolve** runs as (set or picked) has the orchestrator plugin enabled for the project's group (ORC-03), the web UI shall start a new run of that project group as that role (ORC-51), not a session on the project.
+- **WEB-181** Where the role **Resolve** runs as (set or picked) orchestrates the project's group (ORC-222), the web UI shall start a new run of that project group as that role (ORC-51), not a session on the project.
 - **WEB-182** When **Resolve** starts a project group's run, the web UI shall give it as its first message the issue's task (WEB-45) preceded by the project's name and its repo, so that the orchestrator knows where to start its sessions.
-- **WEB-183** Where the role **Resolve** runs as does not have the orchestrator plugin enabled for the project's group, or the project is of no defined project group (WEB-173), the web UI shall start a session on the project as that role (WEB-45).
+- **WEB-183** Where the role **Resolve** runs as does not orchestrate the project's group, or the project is of no defined project group (WEB-173), the web UI shall start a session on the project as that role (WEB-45).
+- **WEB-292** The web UI shall take which project groups a role orchestrates (ORC-222) from the web UI server's answer for the role (`RoleInfo.orchestrates`), and read no role setting to work it out itself.
 
 ### Claude sign-in state
 
@@ -593,6 +601,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 #### Projects
 
 - **WEB-65** The **Projects** sheet shall list the project groups, each with its projects, letting a group be added first and its projects (a name and its repo) under it, all added and deleted at once.
+- **WEB-293** When a project is added in the **Projects** sheet, the web UI server shall write its repo to the project file's `repo` (CFG-04) and switch on no plugin.
 - **WEB-66** When a project is deleted, the web UI shall delete only the project's file.
 - **WEB-67** If a project to be deleted has sessions, then the web UI shall refuse the deletion.
 - **WEB-68** When a project group is deleted, the web UI shall delete its settings with it.
@@ -613,7 +622,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 #### Roles
 
 - **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
-- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03; the mermaid plugin, MMD-01), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
+- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03; the mermaid plugin, MMD-01), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`, and a switch for whether the role orchestrates the group (ORC-222), saved to `groupSettings.<group>.orchestrates`.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-77), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
@@ -744,7 +753,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 
 - **AGT-06** The claude agent shall run Claude Code with the first of these that applies: the `claude-token` authentication the run's profile's `auth` names (`CLAUDE_AUTH`, SET-03); the user's login on this machine, where `.agents["claude"].homeMount` (`CLAUDE_HOME_MOUNT`) is on (SET-43); the credentials a plugin supplies (`agent_auth_provide`, SET-70).
 - **AGT-08** The claude agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
-- **AGT-09** While the run is in a terminal (run.sh without `--chat`), the claude agent shall launch Claude Code as `claude --dangerously-skip-permissions (--session-id | --resume) <session> --effort <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, with the run's reasoning effort and model (SET-59, SET-60, SET-63, SET-75), the briefing appended only where there is one, and the task (`run.sh --task`) as its first message only where there is one.
+- **AGT-09** While the run is in a terminal (run.sh without `--chat`), the claude agent shall launch Claude Code as `claude --dangerously-skip-permissions (--session-id | --resume) <session> --effort <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, with the run's reasoning effort and model (SET-59, SET-60, SET-75), the briefing appended only where there is one, and the task (`run.sh --task`) as its first message only where there is one.
 - **AGT-84** The claude agent shall give a run's conversation a session id derived from its RUN_ID alone, in a terminal and a chat alike, and, when the run is resumed and its copy of `~/.claude` holds that conversation's transcript, carry it on, else start a new conversation under the same id.
 - **AGT-10** Where the claude agent runs Claude Code with a `claude-token` or the user's login (AGT-06), the claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
 - **AGT-11** Where the run's profile's `auth` names a `claude-token`, the `anthropic` route shall add that token; where it names none and `homeMount` is on, the user's login, read from `.credentials.json` in the claude agent's config directory (`.agents["claude"].homeDir`, default `~/.claude`).
@@ -817,7 +826,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-53** If the run's profile sets no `auth` and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message saying to pick an `api-key`.
 - **AGT-54** The deepseek agent shall run only as a web chat: it shall start `dsh --profile acp` and drive it over the Agent Client Protocol.
 - **AGT-55** If the deepseek agent is started in a terminal (run.sh without `--chat`), then it shall stop with an error message and exit status 1.
-- **AGT-56** When the deepseek agent starts a new conversation, the deepseek agent shall start it on the run's model (SET-77, SET-63, SET-75), else on `deepseek-v4-pro`, where DeepSeek Harness offers a model of that name.
+- **AGT-56** When the deepseek agent starts a new conversation, the deepseek agent shall start it on the run's model (SET-77, SET-75), else on `deepseek-v4-pro`, where DeepSeek Harness offers a model of that name.
 - **AGT-57** If DeepSeek Harness offers no model of the name AGT-56 gives, then the chat shall show a warning naming it and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
@@ -1051,7 +1060,7 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **POLL-37** When a source's job worker runs no call and no open want names the source (POLL-06, POLL-07), the polling service shall end the worker and every process it started.
 - **POLL-38** When a project's file is gone (POLL-27), the polling service shall end the job workers of the project's sources and every process they started; and when the polling service's daemon exits, every job worker.
 - **POLL-12** If a call of a source fails, is killed or answers no part of a view (PLG-23), then the polling service shall keep the source's last result in the view and add a note naming the plugin, the source and why, until a later call of the source answers.
-- **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo, its plugins' declarations (PLG-32) and its catalog's notes.
+- **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo, its plugins' declarations (PLG-32), the operations each of its plugins provides (PLG-56) and its catalog's notes.
 - **POLL-14** When a client asks for a project's view (`get`), the polling service shall answer the view as last composed, without waiting for any source.
 - **POLL-15** If a project's catalog is not in yet, or the project has sources and none of them has answered yet, then the polling service's view of the project shall say that it is not described yet.
 - **POLL-16** When a client subscribes to a project (`subscribe`), the polling service shall answer with the project's view as last composed and then send the client the view each time it changes, while the client's connection is open.
@@ -1076,7 +1085,7 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **PLG-03** If a plugin with a switch has a `.plugins["<name>"].enabled` other than `null`, `""`, `true`, `false`, `1`, `yes`, `on`, `0`, `no` or `off`, then the sandbox shall abort the run, naming the value, whatever agent runs.
 - **PLG-04** Where a plugin is enabled by its settings (`"enabledBy": "settings"`), the sandbox shall run it, without a switch, once the run's configuration (the project's file, its group's, its role's) gives any of its settings a value other than an empty one (`null`, `""` or only blanks, `[]`, `{}`), a list of token entries counting only in the configuration it is for (TOK-01), unless PLG-08 skips it or PLG-43 aborts the run.
 - **PLG-43** If the run's configuration gives a settings-enabled plugin a `.plugins["<name>"].enabled` other than `null` or `""`, then the sandbox shall abort the run, saying that the plugin has no switch and runs once any of its settings is set.
-- **PLG-05** The sandbox shall enable by its settings (PLG-04) each of the git-workspace (its `repo`, or another of its settings), token-auth (a token entry of the configuration it runs in, TOK-01), permissions, virtualization and project-setup (a switch or a list of theirs set), upstream-proxy (a route, UPX-01) and vpn (a service, VPN-01) plugins, and every other plugin by its switch (PLG-02).
+- **PLG-05** The sandbox shall enable by its settings (PLG-04) each of the token-auth (a token entry of the configuration it runs in, TOK-01), permissions, virtualization and project-setup (a switch or a list of theirs set), upstream-proxy (a route, UPX-01) and vpn (a service, VPN-01) plugins, and every other plugin, git-workspace and orchestrator among them, by its switch (PLG-02).
 - **PLG-06** When a form leaves a switch of a settings-enabled plugin at its default, the sandbox shall leave it unset, so that with none of its switches on the plugin stays off.
 - **PLG-07** The project's form shall show a settings-enabled plugin only where it has settings to make there.
 - **PLG-08** If a plugin that the run's configuration switches on (PLG-02) or enables by its settings (PLG-04) has a `requiredAgent` other than the running agent, then the sandbox shall skip that plugin, without an error.
@@ -1127,6 +1136,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-51** If a plugin's tie or map filter fails or runs longer than 5 s, then the polling service shall leave the items it would have changed as they were, with a note in the view naming the plugin.
 - **PLG-32** The web UI server shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`, MIR-07), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as the project's view declares them: neither the polling service nor a run's host stage runs any of them.
 - **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the polling service shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
+- **PLG-63** If a string literal in the code under `src/`, `drivers/` or `web/src` (Python, TypeScript and JavaScript files; comments, docstrings and test code under a `tests/` directory or in a `*.test.*` file aside) is the name of a plugin under `plugins/`, or holds a path to a plugin's section of the settings (`plugins.<name>`, `.plugins["<name>"]`, or `"plugins": {"<name>"` in JSON text), then `tests/unit/test_architecture.py` shall fail, naming the file, the line and the plugin.
 
 #### The token interface
 
@@ -1134,6 +1144,19 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-34** The sandbox shall answer a request for a token only from a provider enabled in the configuration the request is made in: the run's, or the project's without a role (POLL-04).
 - **PLG-35** If no plugin enabled in the configuration provides tokens of the type asked for, then the token interface shall answer that there is none, with the reason, failing neither the run nor the project's view.
 - **PLG-36** If a provider fails to mint a token asked for, then the token interface shall answer that it failed, with the provider's first line of complaint as the reason.
+
+#### The provider interface
+
+- **PLG-55** The sandbox shall declare the forge operations a plugin may provide: `forge.create-branch`, taking `{name}` and answering `{created, message}` (`created` a boolean: whether the branch was created, not there before), and `forge.merge`, taking `{number, base}` and answering `{merge_commit, message}` (`merge_commit` the merge commit's id), each `message` a string.
+- **PLG-56** The sandbox shall let a plugin's `register(api)` provide an operation the sandbox declares (`api.provide(name, fn)`, which registers `fn` as the plugin's action of that name) and the driver ask for it on a project (`views.provided(project, name, arg)`), without either naming the other.
+- **PLG-57** If a plugin's `register(api)` provides an operation the sandbox does not declare (PLG-55), then `register(api)` shall raise an exception naming the plugin and the operation (PLG-16, PLG-17).
+- **PLG-58** When the driver asks for an operation on a project (`views.provided`), the driver interface shall have the polling service run, as an action (POLL-18), the function of the one plugin enabled for the project (its configuration without a role, POLL-04) that provides it, with the argument as data, and answer the declared fields of its answer.
+- **PLG-59** If no plugin enabled for the project provides the operation asked for, then `views.provided` shall answer that none provides it, running nothing.
+- **PLG-60** If more than one plugin enabled for the project provides the operation asked for, then `views.provided` shall answer with a configuration error naming the operation and each of those plugins, running none of them.
+- **PLG-61** If a provider's answer lacks a field the sandbox declares for the operation (PLG-55), or has one of another type, then `views.provided` shall answer that the provider failed, naming the plugin, the operation and the field.
+- **PLG-62** If a provider raises an exception, says it failed, or is killed at its timeout (POLL-11), then `views.provided` shall answer that it failed, with the provider's message.
+- **PLG-64** Where a plugin provides `forge.merge`, the plugin shall merge the pull request `number` names into `base` alone, and fail the operation, merging nothing, where that pull request's base is not `base`.
+- **PLG-65** Where a plugin provides `forge.create-branch`, the plugin shall create no branch but `name`, at the head commit of the repo's default branch, and move, reset or delete no branch.
 
 #### No bash host side
 
@@ -1267,7 +1290,7 @@ may stay valid beyond 24 hours, a deliberate exception to SEC-10 that the user a
 - **TOK-60** Where a run has a github-app token entry (or `--set GH_AUTH`), the token-auth plugin shall answer a request through the token interface for what the run's `github-token` is granted with the permissions it asks for, each capped at what the App's installation accepted, minting nothing (for the agent's briefing, GH-09).
 - **TOK-40** Where a run's github-app token entry asks for write on contents (TOK-35, TOK-36), the token-auth plugin shall hand the run the entry's non-empty `allowedPaths` patterns as the paths a push may change (`PUSH_PATHS`, GW-12), and none where it has none.
 - **TOK-61** Where a run's github-app token entry asks for write on contents (TOK-35, TOK-36), the token-auth plugin shall hand the run the entry's non-empty `deniedPaths` patterns as the paths a push may not change (`PUSH_DENIED_PATHS`, GW-16), and none where it has none.
-- **TOK-54** The token-auth plugin shall take the tokens of a project's configuration without a role (the polling service's, POLL-04, in which the delegation service's actions run too, GH-26) from its project group's `.plugins["token-auth"].hostTokens` (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none; a project in no group has none.
+- **TOK-54** The token-auth plugin shall take the tokens of a project's configuration without a role (the polling service's, POLL-04, in which the forge operations the delegation service asks for run too, GH-26) from its project group's `.plugins["token-auth"].hostTokens` (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none; a project in no group has none.
 - **TOK-56** Where a project's configuration without a role has a github-app `hostTokens` entry and a repo, the token-auth plugin shall answer a request through the token interface for its `github-token` with an App installation token scoped to the project's repo, asking for the permissions TOK-35..TOK-37 give the entry, unless the mint fails (PLG-36).
 - **TOK-73** The token-auth plugin shall answer a request for a configuration without a role's `github-token` (TOK-56) with a reuse time of 40 minutes (CRED-12), and a request for a run's token with none, so that a run's tokens are minted on each request (TOK-21).
 - **TOK-57** If a project group's `hostTokens` entry is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the web UI server shall refuse to save the group's settings, naming the entry.
@@ -1329,7 +1352,13 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 - **GH-21** If the github plugin is enabled for the project's group, the project has a repo and the token interface gives its configuration without a role no github-app token, then the project's view shall carry a note saying so and why (PLG-35, PLG-36) and list no pull requests or issues, and the start box shall say that the branches could not be listed.
 - **GH-24** Where the github plugin is enabled for the project's group and the project has no repo, the github plugin shall list nothing in the project's view and add no note to it.
 - **GH-25** If GitHub answers a request of the github plugin's sources with an error, or not at all, then the project's view shall carry a note with GitHub's answer in one line instead of what that source lists, and where the source lists the branches, the start box shall say that they could not be listed.
-- **GH-26** Where the github plugin is enabled for the project's group, the github plugin shall register the polling service's actions (POLL-18) that the delegation service runs for an orchestrator's `create_branch` and `merge_pull_request` (ORC-181, ORC-186), which act on the project's repo as the App's bot with the `github-token` of the project's configuration without a role (`hostTokens`, TOK-56).
+- **GH-26** Where the github plugin is enabled for the project's group, the github plugin shall provide the forge operations `forge.create-branch` and `forge.merge` (PLG-55, `api.provide`), which act on the project's repo as the App's bot with the `github-token` of the project's configuration without a role (`hostTokens`, TOK-56).
+- **GH-27** When the github plugin runs `forge.create-branch` and the project's repo, as GitHub answers, has no branch `name`, the github plugin shall create that branch at the head commit of the repo's default branch and answer `created` true; where the repo has it already, it shall answer `created` false and change nothing of the branch.
+- **GH-28** When the github plugin runs `forge.merge` with the number of a pull request of the project's repo that, as GitHub answers at that call, is open, is not a draft, has `base` as its base, has passing CI on its head commit (GH-14), has an approving review and has no reviewer whose latest review requests changes, the github plugin shall merge it into `base` with a merge commit, only while its head is still the commit it checked, and answer that merge commit.
+- **GH-29** If the pull request `forge.merge` names has `base` as its base and is merged already, as GitHub answers, then the github plugin shall answer its merge commit and that it was merged already, and change nothing.
+- **GH-30** If the pull request `forge.merge` names has a base other than `base`, or is not merged and is closed, is a draft, has CI on its head commit that is not passing, has no approving review, or has a reviewer whose latest review requests changes, then the github plugin shall fail the operation, naming each of these that holds, and merge nothing.
+- **GH-31** If the project has no repo on GitHub or its configuration without a role has no github-app token (TOK-56), then the github plugin shall fail a forge operation, saying which, and ask GitHub nothing.
+- **GH-32** If GitHub refuses or does not answer what a forge operation asks of it (such as a merge conflict, a push since the check, or the branch's protection), then the github plugin shall fail the operation with GitHub's answer in one line, or that GitHub did not answer.
 
 ### upstream-proxy
 
@@ -1403,17 +1432,15 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 
 ### git-workspace
 
-- **GW-01** The git-workspace plugin shall be available for any agent and run when its repo or another of its settings is set (in the project's file or its project group's settings).
+- **GW-01** The git-workspace plugin shall be available for any agent, off by default, and switched on per project (`.plugins["git-workspace"].enabled` in the project's file).
 - **GW-02** Where the project has a repo, the git-workspace plugin shall clone it into `/workspace` with whatever credentials the run has.
-- **GW-03** Where the project has no repo and `run.sh --branch` names no branch, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's own branch (GW-04), unless that repo has commits already (a resumed run's).
-- **GW-18** If `run.sh --branch` names a branch while the project has no repo, then the git-workspace plugin shall stop the run with an error message saying that the project has no repo to have the branch.
-- **GW-04** The git-workspace plugin shall name a run's own branch `<prefix>/<yyyymmdd>-<RUN_ID>`, where `<yyyymmdd>` is the day the run was created and `<prefix>` is the project group's `branchPrefix`, else the agent's own branch prefix, else the agent's name.
-- **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's) and the project has a repo, the git-workspace plugin shall check out origin's branch of that name and work on it, whether the run is new or resumed.
-- **GW-19** If `run.sh --branch` names a branch that origin does not have, then the git-workspace plugin shall stop the run with an error message naming the branch.
-- **GW-11** Where `run.sh --branch` names an existing branch, the branch guard shall take that branch as the run's branch (GW-10) and let the agent push it, as far as its push paths and denied push paths allow (GW-12, GW-16).
-- **GW-06** The git-workspace plugin shall set the agent's commit identity to the project group's `userName` and `userEmail`, and where one is unset, to the group's `branchPrefix` and `<branchPrefix>@sandbox.local` where the group sets a `branchPrefix`, else to the agent's own name and email.
-- **GW-07** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has a branch `<prefix>/<yyyymmdd>-<RUN_ID>` of the run's RUN_ID, the git-workspace plugin shall check that branch out and brief the agent that it resumes the run on it, naming the branch's open pull request where it has one.
-- **GW-20** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has no branch of the run's RUN_ID (it never pushed), the git-workspace plugin shall start the run's own branch afresh, as for a new run (GW-04, GW-09).
+- **GW-03** Where the project has no repo, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's branch (`RUN_BRANCH`, SET-80), unless that repo has commits already (a resumed run's).
+- **GW-04** The git-workspace plugin shall take the run's branch from the sandbox's `RUN_BRANCH` (SET-80) and work out no branch name of its own.
+- **GW-05** Where the project has a repo and origin has a branch of the run's branch's name (`RUN_BRANCH`: one `run.sh --branch` names, e.g. a pull request's, or a resumed run's own branch it pushed before), the git-workspace plugin shall check out origin's branch of that name and work on it, whether the run is new or resumed.
+- **GW-11** The branch guard shall take the run's branch (`RUN_BRANCH`), whether `run.sh --branch` named it or the sandbox did (SET-80), as the run's branch (GW-10) and let the agent push it, as far as its push paths and denied push paths allow (GW-12, GW-16).
+- **GW-06** The git-workspace plugin shall set the agent's commit identity to the project group's `userName` and `userEmail`, and where one is unset, to the group's `branchPrefix` (`BRANCH_PREFIX`, SET-23) and `<branchPrefix>@sandbox.local` where the group sets a `branchPrefix`, else to the agent's own name and email.
+- **GW-07** When a run of a project with a repo is resumed and origin has a branch of the run's branch's name (`RUN_BRANCH`), the git-workspace plugin shall check that branch out and brief the agent that it resumes the run on it, naming the branch's open pull request where it has one.
+- **GW-20** Where the project has a repo and origin has no branch of the run's branch's name (`RUN_BRANCH`: a new run's own branch, a resumed run's that never pushed, or one `run.sh --branch` names that origin does not have), the git-workspace plugin shall cut a branch of that name afresh (GW-09, GW-21, GW-40).
 - **GW-08** The git-workspace plugin shall brief the agent on where the clone is, on which branch, and where its work lands (the core's `TARGET_BRANCH`: the target branch the run is given, SET-76, or a role's `targetBranch` for the project's group), and nothing of what to do with it (commit, push, open a pull request are the role's briefing's to say, as `examples/roles/coder.json` does).
 - **GW-09** Where neither the run is given a base branch of its own nor the project sets `baseBranch`, the git-workspace plugin shall cut the run's own branch from origin's branch of the run's target branch (SET-13), or, where that names `{branch}` (SET-16), from the repo's default branch.
 - **GW-21** Where the project sets `baseBranch` and the run is given no base branch of its own, the git-workspace plugin shall cut the run's own branch from origin's branch of that name.
@@ -1526,7 +1553,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 
 - **DEV-80** The sandbox shall let at most one running session at a time have a demo on a given branch of a project: that session holds the branch's demo lock, keyed on the project's name and the branch's name.
 - **DEV-81** When a session with a demo (DEV-74) is started or resumed on an existing branch (`run.sh --branch`, the start box's branch pick, `start_session`'s `branch`, a resumed session's branch), the sandbox shall give it that branch's demo lock before it starts any container of the run.
-- **DEV-82** Where a session with a demo works on a branch of its own (GW-04, the start box's **New branch**), the sandbox shall have it hold that branch's demo lock from the moment its branch is known (WEB-166) until it ends: before that, no other session can be on its branch, so it is refused nothing.
+- **DEV-82** Where a session with a demo works on a branch of its own (SET-78, the start box's **New branch**), the sandbox shall have it hold that branch's demo lock from the moment its branch is known (WEB-166) until it ends: before that, no other session can be on its branch, so it is refused nothing.
 - **DEV-83** If a session with a demo is started or resumed on a branch of a project whose demo lock another running session holds, then the sandbox shall refuse to start it, start no container of it and add no session to the session list.
 - **DEV-84** When the sandbox refuses a start for a branch's demo lock (DEV-83), its error shall say that the branch's demo is held by another session, and name the branch and that session's RUN_ID, role and title.
 - **DEV-85** If the web UI's start of a session is refused for a branch's demo lock (the start box, an issue's **Resolve**, a session's resume), then the web UI shall show the error (DEV-84) where the start was asked (the start box, keeping its message; the issue; the ended session).
@@ -1545,25 +1572,28 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 ### orchestrator
 
 - **ORC-01** The orchestrator plugin shall be off by default and available for any agent.
-- **ORC-02** Where the orchestrator plugin is enabled, it shall make a project group's run an [orchestrator](#orchestrator): its agent's tools (an MCP server) start sessions on the group's projects as other roles and steer them, through the run's socket, which the user's orchestrator service on the host opens for it.
+- **ORC-02** Where the orchestrator plugin is enabled for a run whose role orchestrates its project group (`ORCHESTRATES=1`, ORC-222), the orchestrator plugin shall give the run's agent tools (an MCP server) that start sessions on the group's projects as other roles and steer them, through the run's socket, which the user's orchestrator service on the host opens for it.
 - **ORC-03** The orchestrator plugin shall be switched on per role and project group (`groupSettings.<group>.plugins.orchestrator.enabled`).
+- **ORC-222** The sandbox shall take whether a role orchestrates a project group from the role's `orchestrates` for that group (`groupSettings.<group>.orchestrates`, a setting of the sandbox's own: `true` or `false`, default `false`), and hand every stage of a run of that role on that group `ORCHESTRATES=1` where it is `true`, and no `ORCHESTRATES` where it is not.
+- **ORC-223** Where the orchestrator plugin is enabled for a run that has no `ORCHESTRATES=1`, the orchestrator plugin shall start no MCP server, ask the delegation service for nothing and stop no run.
+- **ORC-224** Where a role orchestrates a project group (ORC-222) and the orchestrator plugin is not enabled for that role and group, the sandbox shall run the group's run as ORC-50 says, its agent without the `orchestrator` MCP server, and refuse nothing.
 
 #### Orchestrator runs
 
-- **ORC-50** Where the `orchestrator` plugin is enabled in a role's settings for a project group, the run of that role on that group shall be an orchestrator: an agent that runs in a sandbox with a role, has no repo of its own (an empty `/workspace`), and gets work done by starting sessions on the group's projects and talking to them.
+- **ORC-50** Where a role orchestrates a project group (ORC-222), the run of that role on that group shall be an orchestrator: an agent that runs in a sandbox with a role, has no repo of its own (an empty `/workspace`), and gets work done by starting sessions on the group's projects and talking to them.
 
 ```bash
 # roles.json: the lead role is an orchestrator in the group work, handing out coder and reviewer
 {"lead": {"briefing": "Plan the work across the group's projects; hand it to coder sessions.",
-          "groupSettings": {"work": {"plugins": {
+          "groupSettings": {"work": {"orchestrates": true, "plugins": {
             "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
             "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
 claude-sandbox --group work --role lead          # or pick the role lead and the group work in the dashboard's start box
 ```
 
 - **ORC-51** When `claude-sandbox --group <group> --role <role>` is run, run.sh shall start the project group's run.
-- **ORC-74** When the user starts a session in the dashboard's start box with a role picked that has the orchestrator plugin enabled for the picked project group (WEB-207), the web UI shall start the group's run as that role, which the orchestrators band shows (WEB-167).
-- **ORC-157** If `run.sh --project <project> --role <role>` is run where `<role>` has the orchestrator plugin enabled for `<project>`'s project group, then run.sh shall stop with an error message naming the group's run to start instead (`--group <group> --role <role>`) and exit status 1, before the run's container starts.
+- **ORC-74** When the user starts a session in the dashboard's start box with a role picked that orchestrates the picked project group (ORC-222, WEB-207), the web UI shall start the group's run as that role, which the orchestrators band shows (WEB-167).
+- **ORC-157** If `run.sh --project <project> --role <role>` is run where `<role>` orchestrates `<project>`'s project group (ORC-222), then run.sh shall stop with an error message naming the group's run to start instead (`--group <group> --role <role>`) and exit status 1, before the run's container starts.
 - **ORC-52** A project group's run shall be configured by the system's settings, the group's settings and what its role assigns the group, and by no project's settings.
 - **ORC-53** A project group's run shall get the tokens its role assigns for the group (`token-auth`'s `tokens`, a role setting per group), as for any run of that role.
 - **ORC-54** Where a project group's run has a github-app token entry, its `github-token` shall cover every repository of the App's first installation, minted as TOK-69 says.
@@ -1601,13 +1631,11 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-115** The `wait_sessions` tool's description shall tell the agent to send at most one `wait_sessions` call per message, never several in parallel, and to wait on several sessions in one call.
 - **ORC-215** Where the orchestrator plugin's briefing or the `wait_sessions` tool's description says what counts as a change, it shall name exactly what ORC-97 and ORC-217 count (another status, a new question, the open pull request's CI on the session's branch finishing as `ok` or `fail`, also with the same result as before) and state that new events alone, CI turning `pending` alone, and a session's change to `working` or `starting` after the orchestrator's own `send_message`, `answer_question` or `resume_session` to it do not count.
 - **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by asking (`list_sessions`, `read_session`, `wait_sessions`).
-- **ORC-180** The delegation service shall take as an orchestrator's integration branch on a project of its group the branch of that project's repo named as the orchestrator run's own branch (GW-04: `<prefix>/<yyyymmdd>-<RUN_ID>`), so that an orchestrator run has at most one integration branch per project.
-- **ORC-181** When the orchestrator calls `create_branch` with a project of its group that ORC-184 does not refuse and whose repo, as GitHub answers, does not have the orchestrator's integration branch on it (ORC-180), the delegation service shall create that branch on the project's repo at the head commit of the repo's default branch, and answer with the branch's name, unless GitHub refuses it (ORC-189).
-- **ORC-182** When the orchestrator calls `create_branch` with a project of its group that ORC-184 does not refuse and whose repo, as GitHub answers, has the orchestrator's integration branch on it already, the delegation service shall answer with the branch's name and that it existed already, and change nothing of the branch.
-- **ORC-186** When the orchestrator calls `merge_pull_request` with a project of its group that ORC-184 does not refuse and the number of a pull request of that project's repo that, as GitHub answers at that call, is open, is not a draft, has the orchestrator's integration branch on that project as its base (ORC-180), has passing CI on its head commit (GH-14), has an approving review and has no reviewer whose latest review requests changes, the delegation service shall merge it into that branch with a merge commit, only while its head is still the commit it checked, and answer with the merge commit, unless GitHub refuses the merge (ORC-189).
-- **ORC-187** If the pull request `merge_pull_request` names, on a project of its group that ORC-184 does not refuse, has the orchestrator's integration branch on that project as its base (ORC-180) and is merged already, as GitHub answers, then the delegation service shall answer that it was merged already, with its merge commit, and change nothing.
-- **ORC-188** If the pull request `merge_pull_request` names is not merged and is closed, is a draft, has CI on its head commit that is not passing, has no approving review, or has a reviewer whose latest review requests changes, then the delegation service shall refuse the request, naming each of these that holds, and merge nothing.
-- **ORC-189** If GitHub refuses or does not answer what `create_branch` or `merge_pull_request` asks of it (such as a merge conflict, a push since the check, or the branch's protection), then the delegation service shall answer the orchestrator with GitHub's answer in one line, or that GitHub did not answer, and report no branch created and no merge.
+- **ORC-180** The delegation service shall take as an orchestrator's integration branch on a project of its group the orchestrator run's own branch name as the sandbox kept it with the run (SET-78), so that an orchestrator run has at most one integration branch per project.
+- **ORC-181** When the orchestrator calls `create_branch` with a project of its group that ORC-184 does not refuse, the delegation service shall ask for `forge.create-branch` on that project (PLG-58) with the orchestrator's integration branch on it (ORC-180) as `name`, and, where the provider answers `created` true, answer with the branch's name, unless the provider fails (ORC-189).
+- **ORC-182** When the orchestrator calls `create_branch` and the provider answers `forge.create-branch` with `created` false, the delegation service shall answer with the branch's name and that it existed already.
+- **ORC-186** When the orchestrator calls `merge_pull_request` with a project of its group that ORC-184 does not refuse and a `number` ORC-185 does not refuse, the delegation service shall ask for `forge.merge` on that project (PLG-58) with that `number` and the orchestrator's integration branch on it (ORC-180) as `base`, and answer with the `merge_commit` and the `message` the provider answers, unless the provider fails (ORC-189).
+- **ORC-189** If the provider of a forge operation that `create_branch` or `merge_pull_request` asks for fails (PLG-61, PLG-62; such as the github plugin's GH-30 to GH-32), then the delegation service shall answer the orchestrator with the provider's message in one line, and report no branch created and no merge.
 
 #### Delegation service
 
@@ -1622,11 +1650,11 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-63** If the delegation service does not answer when an orchestrator run starts, then the orchestrator plugin shall stop the run with an error message naming the systemd user unit `claude-sandbox-orchestrator.service` and `./install.sh`, before the run's container starts.
 - **ORC-160** If the orchestrator's `maxSessions` is not a whole number from 1 on, or its `roles` is not a list, then the orchestrator plugin shall stop the run with an error message before the run's container starts.
 - **ORC-64** When the delegation service starts again and neither ORC-161 nor SEC-59 has stopped it, it shall open again the socket of each run it had opened whose host stage still runs, in the directory that run's container has mounted, and close those of the others.
-- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own, has not the orchestrator plugin enabled for the group, and is one of `roles` unless `roles` is not set or empty; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and a `start_session` or `resume_session` would not make more than `maxSessions` (default 3) of its sessions run at once.
+- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own, does not orchestrate the group (ORC-222), and is one of `roles` unless `roles` is not set or empty; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and a `start_session` or `resume_session` would not make more than `maxSessions` (default 3) of its sessions run at once.
 - **ORC-66** The delegation service shall trust nothing the socket carries: names and text shall be treated as data.
 - **ORC-159** If a request on an orchestrator run's socket names no tool of ORC-55, gives an argument its tool does not take, lacks one it needs, or has a `task` or `text` that is empty or longer than 100,000 characters, `ids` that is not a list of 1 to 100 session ids, or a `project` or `role` that is not a name of 1 to 100 letters, digits, `_`, `.` and `-` not starting with `.` or `-`, then the delegation service shall refuse it.
-- **ORC-183** The delegation service shall run no plugin code for `create_branch` and `merge_pull_request`: it shall have the polling service run the github plugin's actions for them on the project (GH-26, POLL-18).
-- **ORC-184** If the project `create_branch` or `merge_pull_request` names has no repo, the github plugin is not enabled for its group, or its configuration without a role has no github-app token (`hostTokens`, TOK-56), then the delegation service shall refuse the request, saying which.
+- **ORC-183** The delegation service shall run no plugin code for `create_branch` and `merge_pull_request`: it shall ask for the forge operations through the driver interface (`views.provided`, PLG-58), which has the polling service run the providing plugin's function.
+- **ORC-184** If the project `create_branch` or `merge_pull_request` names has no repo, no plugin enabled for its group provides the forge operation (PLG-59), or more than one does (PLG-60), then the delegation service shall refuse the request, saying which.
 - **ORC-185** If `merge_pull_request`'s `number` is not a whole number from 1 to 2,147,483,647, then the delegation service shall refuse the request.
 - **ORC-216** The delegation service's ops shall be ops of the service interface: opening and closing a run's socket (`delegation_serve`, ORC-61, ORC-62) callable by a plugin of that run and by the driver, and the tools of ORC-55 callable on the run's socket alone, as `container@<run>` (SVC-26), each refused as ORC-159 says: a request naming no tool of ORC-55 with the kind `unknown_op` (SVC-20), every other refusal of ORC-159 with the kind `bad_request`.
 
@@ -1642,8 +1670,8 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-103** When the user deletes an orchestrator run (WEB-104), the web UI shall delete every session that run started as WEB-104 does, and leave their branches and pull requests as they are.
 - **ORC-72** When an orchestrator run is resumed (the same run id), `list_sessions` shall return the sessions it started before, running and ended.
 - **ORC-80** When the orchestrator calls `resume_session` with the id of an ended session it started, before or since it was resumed, the delegation service shall start that session again where it left off, unless ORC-65 refuses it; for a session that still runs, it shall change nothing.
-- **ORC-73** The orchestrator shall be able to start sessions with the roles listed in `roles`, or, where `roles` is not set or empty, with any role, but never with its own role nor with one that has the orchestrator plugin enabled for its group (ORC-65).
-- **ORC-83** The settings form shall show the orchestrator's `roles` for a project group as a checkbox per role of `roles.json` that the orchestrator may start (ORC-73): neither the role being edited nor a role that has the orchestrator plugin enabled for that group, every box ticked while `roles` is not set or empty (WEB-156).
+- **ORC-73** The orchestrator shall be able to start sessions with the roles listed in `roles`, or, where `roles` is not set or empty, with any role, but never with its own role nor with one that orchestrates its group (ORC-222, ORC-65).
+- **ORC-83** The settings form shall show the orchestrator's `roles` for a project group as a checkbox per role of `roles.json` that the orchestrator may start (ORC-73): neither the role being edited nor a role that orchestrates that group (ORC-222), every box ticked while `roles` is not set or empty (WEB-156).
 
 #### Example roles
 
@@ -1970,10 +1998,10 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
-- **SPEC-28** The configuration's model shall name as its modelled sections REQUIREMENTS.md's Configuration › Project file and › Plugin access to configuration, Settings › Target branch, › Plugin settings and › Environment, and Plugins › Enabling plugins and › permissions, and SECURITY.md's Plugins › permissions.
+- **SPEC-28** The configuration's model shall name as its modelled sections REQUIREMENTS.md's Configuration › Project file and › Plugin access to configuration, Settings › Target branch, › Run branch, › Plugin settings and › Environment, and Plugins › Enabling plugins and › permissions, and SECURITY.md's Plugins › permissions.
 - **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
 - **SPEC-30** The authentications' model shall name as its modelled sections REQUIREMENTS.md's Authentications › The authentication file, › Authentication types and › Authentication settings, and SECURITY.md's Authentications › The authentication file and › Authentication types.
-- **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
+- **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface, › The plugin interface › The provider interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
 - **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.
 - **SPEC-34** The agents' model shall name as its modelled sections REQUIREMENTS.md's Agents, Agents › The agent interface, › claude, › claude › MCP servers, › copilot and › deepseek, and SECURITY.md's Agents › copilot and Agents › deepseek.

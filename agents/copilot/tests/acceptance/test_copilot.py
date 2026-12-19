@@ -115,6 +115,7 @@ def test_agt37_the_plugins_mcp_servers_are_handed_as_additional_mcp_config(machi
 def test_agt87_a_resumed_run_carries_on_its_session_in_a_terminal(machine, sb):
     """AGT-87: resumed, Copilot CLI is started on the run's session (--resume=sandbox-<RUN_ID>)."""
     copilot(machine, auth="ctok", home_mount=False)
+    machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c").ok()
     argvs = launches(sb, done.env)
     assert [a[:2] for a in argvs] == [["--allow-all", f"--resume={SESSION}"]], argvs
@@ -123,6 +124,7 @@ def test_agt87_a_resumed_run_carries_on_its_session_in_a_terminal(machine, sb):
 def test_agt87_a_resumed_run_whose_session_is_gone_starts_a_new_one_under_its_name(machine, sb):
     """AGT-87: resumed, and Copilot CLI has no session of that name: a new one, named sandbox-<RUN_ID>."""
     copilot(machine, auth="ctok", home_mount=False)
+    machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c").ok()
     argvs = launches(sb, done.env, refuse_resume=True)
     assert [a[1] for a in argvs] == [f"--resume={SESSION}", f"--name={SESSION}"], argvs
@@ -134,6 +136,7 @@ def test_agt87_a_resumed_chat_carries_on_its_session_or_starts_one_under_its_nam
     """AGT-87, in a chat (--chat): resumed, the run's session sandbox-<RUN_ID> is resumed; where Copilot
     has none of that name, a new one is created under it."""
     copilot(machine, auth="ctok", home_mount=False)
+    machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c", "--chat").ok()
     assert done.env.get("RESUME") == "1"
     history = [{"type": "user.message", "data": {"content": "Fix the bug"}}]

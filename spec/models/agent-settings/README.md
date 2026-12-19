@@ -27,8 +27,8 @@ stateDiagram-v2
     state "Agent running as node" as Running
 
     [*] --> Pick
-    Pick --> GroupPick : not resumed (SET-48), or resumed and kept nothing (SET-73)
-    Pick --> KeptPick : resumed, kept agent and profile (SET-54)
+    Pick --> GroupPick : not resumed (SET-48)
+    Pick --> KeptPick : resumed, its kept agent and profile (SET-54), a run that kept none is refused before (SET-81)
     GroupPick --> Profiled : agentProfile names one of the agent's profiles (SET-49), or none set, the defaults (SET-50)
     GroupPick --> Refused : agentProfile names no profile of the agent (SET-51)
     KeptPick --> Profiled : kept profile none, or the agent still has it (SET-54)
@@ -43,7 +43,7 @@ stateDiagram-v2
     Creds --> Version : agentVersion pinned, else the registry's latest (SET-02)
     Creds --> Version : registry silent 10 s, the image's version with a warning (SET-72)
     Version --> ModelEffort : not resumed, role's model else claude-opus-5-5 (SET-60), start_session's effort (ORC-84), else role's, else medium (SET-59)
-    Version --> ModelEffort : resumed, last picked, else kept (SET-75), else role's current, else the effort the orchestrator started it with (ORC-86), else the defaults (SET-63, WEB-219)
+    Version --> ModelEffort : resumed, last picked, else kept (SET-75, ORC-86), a model its agent no longer offers: role's, else the default (WEB-219)
     ModelEffort --> Running : node takes the uid of who runs it, root aside (SET-36, SET-74)
     Running --> [*]
     Refused --> [*]

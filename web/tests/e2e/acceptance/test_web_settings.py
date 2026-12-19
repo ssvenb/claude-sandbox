@@ -85,7 +85,7 @@ def test_WEB_54_a_projects_json_view_edits_the_whole_file(settings):
     open_project(settings)
     settings.click(".modes button:has-text('JSON')")
     assert json.loads(settings.input_value("textarea[name='json']")) == held
-    held["plugins"]["git-workspace"]["baseBranch"] = "dev"
+    held.setdefault("plugins", {}).setdefault("git-workspace", {})["baseBranch"] = "dev"
     settings.fill("textarea[name='json']", json.dumps(held))
     save(settings)
     assert json.loads(file.read_text()) == held
@@ -98,7 +98,7 @@ def test_WEB_56_saving_from_the_form_keeps_what_the_form_has_no_control_for(sett
     manifest); a setting changed in its form and saved: they are still there."""
     file = settings.roles_file.parent / "projects/proj.json"
     held = json.loads(file.read_text())
-    held["plugins"]["git-workspace"]["extra"] = [1, 2]
+    held.setdefault("plugins", {}).setdefault("git-workspace", {})["extra"] = [1, 2]
     held["plugins"]["retired"] = {"x": 1}
     file.write_text(json.dumps(held))
     open_project(settings)
@@ -220,6 +220,40 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_the_orchestrator_saved
     assert groups["work"]["plugins"]["orchestrator"].get("enabled") in (False, None)
 
 
+def orchestrates_switch(page, group):
+    """The switch in the role form's section for `group` for whether the role orchestrates it (ORC-222)."""
+    name = f"groupSettings.{group}.orchestrates"
+    found = page.query_selector(f"[data-card='group-{group}'] [name='{name}']")
+    assert found, f"no switch [name='{name}'] in the role form's section for group {group}"
+    return found
+
+
+def test_WEB_275_ORC_222_the_role_form_has_a_switch_per_group_for_orchestrates_saved_to_group_settings(settings):
+    """WEB-275, ORC-222: groups work and home; coder orchestrates work (`orchestrates: true`, no
+    orchestrator plugin switched on): the section of each group has a switch for whether the role
+    orchestrates it, on for work and off for home; switching home's on and work's off and saving
+    writes groupSettings.<group>.orchestrates, the orchestrator plugin's switch left as it was."""
+    home = settings.roles_file.parent
+    (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    (home / "groups/home.json").write_text("{}")
+    settings.roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"orchestrates": True}}}}))
+    open_role(settings)
+    settings.click("[data-nav='group-work']")
+    work = orchestrates_switch(settings, "work")
+    assert work.get_attribute("aria-checked") == "true"
+    work.click()
+    settings.click("[data-nav='group-home']")
+    home_switch = orchestrates_switch(settings, "home")
+    assert home_switch.get_attribute("aria-checked") == "false"
+    home_switch.click()
+    save(settings)
+    groups = json.loads(settings.roles_file.read_text())["coder"]["groupSettings"]
+    assert groups["home"]["orchestrates"] is True
+    assert groups["work"].get("orchestrates") in (False, None)
+    for part in groups.values():
+        assert not (part.get("plugins") or {}).get("orchestrator", {}).get("enabled"), groups
+
+
 def plugin_switch(page, group, plugin):
     """The switch in the role form's section for `group` that enables `plugin`."""
     name = f"groupSettings.{group}.plugins.{plugin}.enabled"
@@ -251,6 +285,22 @@ def test_WEB_275_the_role_form_has_a_switch_per_group_for_mermaid_saved_to_group
     groups = json.loads(settings.roles_file.read_text())["coder"]["groupSettings"]
     assert groups["home"]["plugins"]["mermaid"]["enabled"] is True
     assert groups["work"]["plugins"]["mermaid"].get("enabled") in (False, None)
+
+
+# --- WEB-293 -----------------------------------------------------------------------------------------
+
+def test_WEB_293_CFG_04_a_project_added_in_the_projects_sheet_gets_the_project_files_repo_and_no_plugin(settings):
+    """WEB-293, CFG-04: adding project gadget with a repo under group work in the Projects sheet writes
+    projects/gadget.json with the repo as its own `repo` and switches on no plugin (no plugin section)."""
+    settings.click("button[aria-label='Projects']")
+    settings.wait_for_selector("dialog[open] form h2:text-is('Projects')")
+    settings.fill("input[name='new-project.work.name']", "gadget")
+    settings.fill("input[name='new-project.work.repo']", "https://github.com/o/gadget.git")
+    settings.click("[aria-label='Group work'] button.add")
+    settings.wait_for_selector("[aria-label='Group work'] button[aria-label='Delete project gadget']")
+    written = json.loads((settings.roles_file.parent / "projects/gadget.json").read_text())
+    assert written == {"group": "work", "repo": "https://github.com/o/gadget.git"}, \
+        f"the project file is not its group and its own repo alone: {written}"
 
 
 # --- WEB-191 -----------------------------------------------------------------------------------------

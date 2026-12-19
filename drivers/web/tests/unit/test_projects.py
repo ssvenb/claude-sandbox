@@ -234,7 +234,7 @@ def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
     projects.add_project("scratch", " ", "home")
     projects.add_project("bare", None, "work")
     assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [
-        {"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/new"}}}, {"group": "home"}, {"group": "work"}]
+        {"group": "work", "repo": "https://github.com/o/new"}, {"group": "home"}, {"group": "work"}]  # WEB-293: no plugin switched on
     with pytest.raises(errors.Conflict):
         projects.add_project("new", "https://github.com/o/r", "work")
 

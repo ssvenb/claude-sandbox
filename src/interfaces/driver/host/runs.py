@@ -49,7 +49,7 @@ from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
 from . import scopes
-from .config import (apply_settings, declared, keep_service_run, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
+from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, projects_dir, read_pinned,
                      without_settings)
 from .scopes import ROLE_NAME
 
@@ -259,9 +259,7 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    # One that kept neither (SET-73) still runs on what its composer picked (SET-75).
-    picked = read_picked(env, env["RUN_ID"]) if opts["resume"] and not pinned else None
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), picked=picked)
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
     # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
     # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
     created = (pinned or {}).get("created")
@@ -282,14 +280,29 @@ def run(opts: dict) -> int:
         env["TARGET_BRANCH"] = opts["target"]
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}")
+    # A role that orchestrates the project's group runs as the group's run, never a project's (ORC-157, ORC-222).
+    if not opts["group"] and env.get("ORCHESTRATES") == "1":
+        raise Die(f"The role {project.role} orchestrates the project group {project.group}: start the group's run instead"
+                  f" (run.sh --group {project.group} --role {project.role}).")
     # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the
-    # project's settings left it (git-workspace's "repo"), a git URL or none; a group's run has none.
+    # project's file's "repo" left it (CFG-04), a git URL or none; a group's run has none.
     check_repo(opts["project"] or Path(project.config_file).stem, env.get("REPO_URL", ""))
     env["REPO_URL"] = "" if opts["group"] else env.get("REPO_URL", "").strip()
 
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.
     agent = resolve_agent(env)
     env["AGENT"] = agent.name
+    # The run's own branch, named once on the host when it is created and kept with it (SET-78); a
+    # resumed run takes the one it kept (SET-79) and one that kept none cannot be resumed (SET-81).
+    # Every stage gets the run's branch: --branch's, else that one (SET-80).
+    if opts["resume"]:
+        own = kept_branch(env, env["RUN_ID"])
+        if not own:
+            raise Die(f"Run {env['RUN_ID']} was created before runs kept their branch, so it cannot be resumed:"
+                      " start a new run instead.")
+    else:
+        own = own_branch(env, env["RUN_ID"], agent)
+    env["RUN_BRANCH"] = opts["branch"] or own
     everything = discover(plugin_root())
     enabled = resolve(everything, env, project, agent.name)
     names = [p.name for p in enabled]
@@ -315,7 +328,7 @@ def run(opts: dict) -> int:
     agents.refuse_bash(agent)
 
     if not opts["resume"]:
-        pin(env, env["RUN_ID"], project)
+        pin(env, env["RUN_ID"], project, own)
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
@@ -387,8 +400,11 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
             core["AGENT_UI"] = "chat"
         if opts["task"]:
             core["AGENT_TASK"] = opts["task"]
-        if opts["branch"]:
-            core["RUN_BRANCH"] = opts["branch"]
+        # The run's branch (SET-80), the group's branch prefix where it sets one (SET-23), and whether
+        # the run's role orchestrates its group (ORC-222): the core's, for every stage.
+        for name in ("RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES"):
+            if env.get(name):
+                core[name] = env[name]
         # The repo the run works on; with none, the container starts an empty one (agent-stage.sh).
         if env.get("REPO_URL"):
             core["REPO_URL"] = env["REPO_URL"]

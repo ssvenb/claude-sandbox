@@ -10,8 +10,8 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     for is kept; a role's authentication methods and this machine's are not there. Its group is
     picked from those there are."""
     file = board.project.parent / ".config/claude-sandbox/projects/proj.json"
-    file.write_text(json.dumps({"group": "work",
-                                "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1},
+    file.write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
+                                "plugins": {"git-workspace": {"enabled": True, "baseBranch": "dev", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
     board.wait_for_selector("dialog[open] [data-nav='plugin-virtualization']:has-text('Docker and VMs')")  # its readable name
@@ -20,15 +20,16 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert board.is_visible("select[name='group']") and not board.is_visible("input[name='plugins.git-workspace.baseBranch']")  # one section at a time
     assert not board.query_selector("dialog .nav .lamp")  # the nav: names alone
     assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
-    assert board.input_value("input[name='plugins.git-workspace.repo']") == "https://github.com/o/proj.git"  # the repo it works on: git-workspace's
+    assert board.input_value("input[name='repo']") == "https://github.com/o/proj.git"  # the repo it works on: the sandbox's own (CFG-04)
     assert board.input_value("select[name='group']") == "work"
     assert board.eval_on_selector_all("select[name='group'] option", "os => os.map(o => o.value)") == ["", "work", "home"]
     assert "extra" in board.text_content("[data-card='plugin-git-workspace'] .kept")
     assert not board.query_selector("[data-card='plugin-ca-certs']")  # this machine's
     assert not board.query_selector("[data-card='plugin-token-auth']")  # a role's, per group: nothing of it here
-    # Run by their settings: no switch of their own.
-    for name in ("git-workspace", "permissions", "virtualization", "project-setup", "upstream-proxy"):
+    # Run by their settings: no switch of their own; git-workspace by its own (GW-01).
+    for name in ("permissions", "virtualization", "project-setup", "upstream-proxy"):
         assert not board.query_selector(f"button[name='enabled-{name}']"), name
+    assert board.get_attribute("button[name='enabled-git-workspace']", "aria-checked") == "true"
     assert board.get_attribute("button[name='enabled-dev-server']", "aria-checked") == "false"  # every switch off until switched on
     assert board.query_selector("[data-card='plugin-permissions']")  # what the agent may do: the project's now
     assert not board.query_selector("select[name='agent']")  # which agent runs: the group's (SET-48)
@@ -61,8 +62,8 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {
-        "group": "home",
-        "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
+        "group": "home", "repo": "https://github.com/o/proj.git",
+        "plugins": {"git-workspace": {"enabled": True, "baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
                     "virtualization": {"kvm": True}, "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
 
@@ -76,7 +77,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
-    assert json.loads(text)["plugins"]["git-workspace"] == {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
+    assert json.loads(text)["plugins"]["git-workspace"] == {"enabled": True, "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
     edited = json.loads(text)
     edited["plugins"]["git-workspace"]["baseBranch"] = "main"
     text = json.dumps(edited)
@@ -90,7 +91,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"repo": "https://github.com/o/proj.git", "baseBranch": "main", "extra": 1}
+    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"enabled": True, "baseBranch": "main", "extra": 1}
 
 
 def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_agent_takes_them(board):
@@ -310,7 +311,7 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.fill("input[name='new-project.play.repo']", "https://github.com/o/other.git")
     board.click("[aria-label='Group play'] button.add")
     board.wait_for_selector("[aria-label='Group play'] button[aria-label='Delete project other']")
-    assert json.loads((board.project.parent / ".config/claude-sandbox/projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "https://github.com/o/other.git"}}}
+    assert json.loads((board.project.parent / ".config/claude-sandbox/projects/other.json").read_text()) == {"group": "play", "repo": "https://github.com/o/other.git"}  # WEB-293
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("dialog .error:has-text('still used by project other')")  # a group with a project stays
     board.click("button[aria-label='Delete project other']")
@@ -325,15 +326,17 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
     # github's switch and token-auth's tokens without a role are the group's too (GH-01, TOK-54).
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
-        "agent", "plugin-gcp-vm", "plugin-git-workspace", "plugin-github", "plugin-token-auth"]
+        "general", "agent", "plugin-gcp-vm", "plugin-git-workspace", "plugin-github", "plugin-token-auth"]
+    board.click("dialog[open] [data-nav='agent']")
     assert board.is_visible("select[name='agent']") and board.query_selector("select[name='agentProfile']")  # which agent, which profile (WEB-158)
     board.click("dialog[open] [data-nav='plugin-git-workspace']")  # its sections: one at a time
     assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
-    board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
+    board.click("dialog[open] [data-nav='general']")
+    board.fill("input[name='branchPrefix']", "bot")  # the sandbox's own, the group's (SET-23)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     group = board.project.parent / ".config/claude-sandbox/groups/work.json"
-    assert json.loads(group.read_text()) == {"plugins": {"git-workspace": {"branchPrefix": "bot"}}}
+    assert json.loads(group.read_text()) == {"branchPrefix": "bot"}
 
     # A project's settings, behind its gear.
     board.click("button[aria-label='Projects']")
@@ -341,11 +344,11 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.wait_for_selector("dialog[open] form h2:text-is('proj')")
     board.click("dialog .path .crumb:text-is('work')")  # its path leads to its group's sheet, and on to the projects
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
-    assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
+    assert board.input_value("input[name='branchPrefix']") == "bot"
     board.click("dialog .path .crumb:text-is('Projects')")
     board.click("button[aria-label='Settings of project proj']")
     board.wait_for_selector("dialog[open] form h2:text-is('proj')")
-    assert not board.query_selector("[name='plugins.git-workspace.branchPrefix']")  # the group's
+    assert not board.query_selector("[name='branchPrefix']")  # the group's
     board.click("dialog[open] button:text-is('Cancel')")
 
 

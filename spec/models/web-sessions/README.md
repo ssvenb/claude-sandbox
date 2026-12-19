@@ -22,7 +22,7 @@ stateDiagram-v2
     state "Nothing starts" as Nothing
 
     [*] --> Box : the user writes a first message, or a panel's + opens it (WEB-34)
-    Box --> GroupRun : the picked role orchestrates the group (WEB-207)
+    Box --> GroupRun : the picked role orchestrates the group, as the server's RoleInfo says (WEB-207, WEB-292)
     Box --> ProjectSession : any other role (WEB-123, WEB-30)
     ProjectSession --> NoBranches : branches cannot be listed (WEB-152)
     [*] --> Resolve : an issue's Resolve

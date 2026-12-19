@@ -2,7 +2,7 @@
 
 `orchestrator.smt2` models REQUIREMENTS.md's Plugins › orchestrator, › Orchestrator runs, › Tools,
 › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator (SPEC-36):
-how a run of a role with the orchestrator plugin starts, how the delegation service checks and answers
+how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, with the orchestrator plugin on or off, how the delegation service checks and answers
 the requests on the run's socket, how a `wait_sessions` call is answered, and what becomes of the run's
 socket and its sessions as it ends, and of the sockets as the service starts again.
 
@@ -19,7 +19,9 @@ stateDiagram-v2
     state "run.sh or the start box" as Asked
     state "Plugin off" as Off
     state "Group run, not an orchestrator" as Plain
-    state "Orchestrator run starting (empty /workspace)" as Starting
+    state "Plugin on, role not orchestrating: no MCP server, nothing asked" as Idle
+    state "Orchestrator run without tools (no MCP server), nothing refused" as Bare
+    state "Orchestrator run starting (empty /workspace, MCP server)" as Starting
     state "Stopped with an error message" as Stopped
     state "Asking the delegation service" as Asking
     state "Running, socket mounted read-only at /run/delegation" as Running
@@ -27,10 +29,12 @@ stateDiagram-v2
     state "Deleted: socket closed, sessions deleted" as Deleted
 
     [*] --> Asked
-    Asked --> Off : enabled not set (ORC-01) or false (ORC-03)
-    Off --> Plain : --group (ORC-51)
-    Asked --> Stopped : --project as a role with the orchestrator for its group (ORC-157)
-    Asked --> Starting : --group as such a role (ORC-50, ORC-51), or the start box (ORC-74), plugin on (ORC-03)
+    Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-222)
+    Off --> Plain : --group, role not orchestrating (ORC-51)
+    Off --> Bare : --group or the start box, role orchestrating (ORC-224, ORC-50)
+    Asked --> Idle : plugin on (ORC-03), role not orchestrating (ORC-223)
+    Asked --> Stopped : --project as a role that orchestrates its group (ORC-157)
+    Asked --> Starting : --group as such a role (ORC-50, ORC-51), or the start box (ORC-74), plugin on (ORC-03, ORC-02)
     Starting --> Stopped : maxSessions or roles invalid (ORC-160)
     Starting --> Stopped : the service's directory (under HOME) not the user's alone, not connected (ORC-87)
     Starting --> Asking : otherwise (ORC-61)
@@ -42,6 +46,8 @@ stateDiagram-v2
     Running --> Deleted : the user deletes it (ORC-103)
     Ended --> Running : resumed, the same run id: list_sessions holds its sessions (ORC-72)
     Plain --> [*]
+    Idle --> [*]
+    Bare --> [*]
     Stopped --> [*]
     Ended --> [*]
     Deleted --> [*]
@@ -65,7 +71,7 @@ stateDiagram-v2
     Request --> Refused : bad branch, base or target (ORC-82), effort (ORC-85) or timeout (ORC-101)
     Request --> Refused : start_session with both a branch and a base (ORC-178)
     Request --> Refused : a session it did not start (ORC-65)
-    Request --> Refused : start or resume: project not the group's, or role its own, an orchestrator for the group, or not in roles (ORC-65, ORC-73)
+    Request --> Refused : start or resume: project not the group's, or role its own, one that orchestrates the group, or not in roles (ORC-65, ORC-73)
     Request --> Refused : start, or resume of an ended session, with maxSessions running (ORC-65)
     Request --> Started : start_session allowed (ORC-73), on its branch (ORC-81), cut from its base (ORC-176), aimed at its target (ORC-177), at its effort (ORC-84)
     Request --> Restarted : resume_session of an ended session, allowed (ORC-80), with its base and target (ORC-179), at its effort unless the composer picked one (ORC-86)
@@ -84,41 +90,41 @@ stateDiagram-v2
 
 ## create_branch and merge_pull_request
 
-The orchestrator's integration branch on a project is the branch of the project's repo named as the
-orchestrator run's own branch (ORC-180). The delegation service has the polling service run the
-github plugin's actions for both tools, with the project's `hostTokens` token (ORC-183, GH-26), which
-it never hands to the orchestrator (ORC-192); it creates no other branch and moves, resets or deletes
-none (ORC-191).
+The orchestrator's integration branch on a project is the orchestrator run's own branch name as the
+sandbox kept it with the run (ORC-180, SET-78). The delegation service asks for the forge operations
+`forge.create-branch` and `forge.merge` through the driver interface (`views.provided`), which has the
+polling service run the one enabled plugin that provides them (ORC-183, PLG-58): the github plugin,
+with the project's `hostTokens` token (GH-26), which the service never hands to the orchestrator
+(ORC-192); it creates no other branch and moves, resets or deletes none (ORC-191). What the github
+plugin checks before it merges is the tokens' model's (GH-27..GH-32). The model takes the github
+plugin as the provider: one that fails a merge whose pull request has another base than the
+integration branch (GH-30), which ORC-190's refusal rests on.
 
 ```mermaid
 stateDiagram-v2
     state "Request" as FReq
     state "Refused, nothing changed" as FRefused
-    state "Asking GitHub" as Asking
-    state "GitHub's answer passed on, nothing changed" as GhError
-    state "Integration branch created at the default branch's head" as Created
-    state "Branch existed, answered, unchanged" as Existed
-    state "Merged with a merge commit at the checked head" as Merged
-    state "Merged already, answered, unchanged" as Already
+    state "Asking the forge provider" as Asking
+    state "The provider's message passed on, no branch, no merge" as GhError
+    state "Branch name answered: created" as Created
+    state "Branch name answered: existed already" as Existed
+    state "Merge commit and message answered" as Merged
 
     [*] --> FReq
     FReq --> FRefused : wrong shape (ORC-159), or project not the group's (ORC-65)
-    FReq --> FRefused : no repo, no github plugin or no hostTokens github-app token (ORC-184)
+    FReq --> FRefused : no repo, no plugin providing the operation, or more than one (ORC-184, PLG-59, PLG-60)
     FReq --> FRefused : merge, number not from 1 to 2147483647 (ORC-185)
     FReq --> Asking : otherwise
-    Asking --> GhError : GitHub refuses or does not answer (ORC-189)
-    Asking --> Created : create_branch, the branch not on the repo (ORC-181)
-    Asking --> Existed : create_branch, the branch on the repo already (ORC-182)
-    Asking --> FRefused : merge, base not the integration branch, the default branch among them (ORC-190)
-    Asking --> Already : merge, base the integration branch, merged already (ORC-187)
-    Asking --> FRefused : merge, not merged, and closed, a draft, CI not passing or not approved (ORC-188)
-    Asking --> Merged : merge, base the integration branch, open, ready, CI passing, approved (ORC-186)
+    Asking --> GhError : the provider fails or answers out of shape (ORC-189, PLG-61, PLG-62)
+    Asking --> GhError : merge, base not the integration branch, the default branch among them: the provider fails it (ORC-190, GH-30)
+    Asking --> Created : create_branch, created true (ORC-181)
+    Asking --> Existed : create_branch, created false (ORC-182)
+    Asking --> Merged : merge, the provider answers (ORC-186)
     FRefused --> [*]
     GhError --> [*]
     Created --> [*]
     Existed --> [*]
     Merged --> [*]
-    Already --> [*]
 ```
 
 ## A wait_sessions call

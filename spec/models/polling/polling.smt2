@@ -1,23 +1,24 @@
 ; The polling model (SPEC-31): the polling service, the plugin interface's host side (register,
-; sources, actions, filters, declarations, no bash host side) and the workspace mirror, as clauses
-; "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
+; sources, actions, filters, declarations, the provider interface, no bash host side) and the
+; workspace mirror, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event: a run's start (the sandbox's run, whichever driver started it: its
 ; plugins loaded, its host stages, its mirror, its end), or, in the polling service, a project's
 ; catalog, a source's call, a client's request, the composition of a view, the schedule of a source,
-; a change or the loss of a project's file, a time with no client, the service's own start; or a
-; page asking the web UI server for a page command. Each event has its own variables; those of the
+; a change or the loss of a project's file, a time with no client, the service's own start; the
+; driver asking for a provided operation on a project (views.provided); or a page asking the web UI server for a page command. Each event has its own variables; those of the
 ; others are false. "Stop the run with an error message" is a stop: nothing after it happens.
 
 (sections
   "REQUIREMENTS.md: Workspace mirror"
   "REQUIREMENTS.md: Polling service"
   "REQUIREMENTS.md: Plugins › The plugin interface"
+  "REQUIREMENTS.md: Plugins › The plugin interface › The provider interface"
   "REQUIREMENTS.md: Plugins › The plugin interface › No bash host side"
   "SECURITY.md: Polling service")
 
 (declare-datatype Ev ((e-run) (e-catalog) (e-call) (e-request) (e-compose) (e-schedule)
-                      (e-change) (e-gone) (e-start) (e-page)))
+                      (e-change) (e-gone) (e-start) (e-page) (e-provided)))
 (declare-const ev Ev)
 (define-fun in-run () Bool (= ev e-run))
 (define-fun in-cat () Bool (= ev e-catalog))
@@ -26,6 +27,7 @@
 (define-fun in-compose () Bool (= ev e-compose))
 (define-fun in-sched () Bool (= ev e-schedule))
 (define-fun in-page () Bool (= ev e-page))
+(define-fun in-prov () Bool (= ev e-provided))
 
 ; --- the situation: loading the plugins (a run's start, a project's catalog) -----------------------------
 
@@ -33,10 +35,12 @@
 (declare-const reg-exc Bool)       ; a plugin's register(api) raises an exception of its own
 (declare-const bad-interval Bool)  ; a source's interval is not a whole number of seconds from 2 to 3600
 (declare-const bad-timeout Bool)   ; a source's timeout is not a whole number of seconds from 1 to 120
+(declare-const unknown-op Bool)    ; a plugin provides (api.provide) an operation the sandbox does not declare
 (define-fun loading () Bool (or in-run in-cat))
-; A bad interval or timeout makes register raise (PLG-24, PLG-26): the model reads them as its exceptions.
-(define-fun raises () Bool (or reg-exc bad-interval bad-timeout))
-(assert (=> (not loading) (not (or has-bash reg-exc bad-interval bad-timeout))))
+; A bad interval or timeout, or an undeclared operation, makes register raise (PLG-24, PLG-26, PLG-57):
+; the model reads them as its exceptions.
+(define-fun raises () Bool (or reg-exc bad-interval bad-timeout unknown-op))
+(assert (=> (not loading) (not (or has-bash reg-exc bad-interval bad-timeout unknown-op))))
 ; Enabled plugins are resolved, a host.sh or web.sh refused, before any register(api) is called.
 (assert (=> has-bash (not raises)))
 
@@ -152,6 +156,17 @@
 (define-fun page-runs () Bool (and in-page has-mirror declared arg-ok))
 (assert (=> (not page-runs) (not (or page-long prints-json))))
 
+; --- the situation: the driver asks for a provided operation (views.provided) ----------------------------
+
+; How many plugins enabled for the project (its configuration without a role) provide the operation.
+(declare-datatype Providers ((pv-none) (pv-one) (pv-more)))
+(declare-const providers Providers)
+(declare-const prov-fails Bool)    ; the provider raises, says it failed, or is killed at its timeout
+(declare-const prov-shape Bool)    ; its answer lacks a declared field or has one of another type
+(assert (=> (not in-prov) (and (= providers pv-none) (not prov-fails) (not prov-shape))))
+(assert (=> (or prov-fails prov-shape) (= providers pv-one)))
+(assert (=> prov-fails (not prov-shape)))   ; a failed provider answers nothing to check
+
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
 ; Loading and the run.
@@ -213,6 +228,9 @@
 (outcome exit-status (one) false)
 ; Page commands.
 (outcome page-cmd (runs none) in-page)
+(outcome provided (answered none config-error failed) in-prov)   ; what views.provided answers
+(outcome provider-run (one none) in-prov)   ; whether a provider's function is run
+(outcome names-op (yes) false)              ; register's exception names the plugin and the operation
 (outcome page-answer (json none) in-page)
 
 ; --- Workspace mirror -------------------------------------------------------------------------------------
@@ -261,7 +279,7 @@
 (clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
 (clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
 (clause POLL-12@e38879e97c01 (and in-call (not call-ok)) (result kept) (call-note named))
-(not-modelled POLL-13@33b2632bf610 "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
+(not-modelled POLL-13@642a5a0a9b3f "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
 (clause POLL-14@ec9bdfa12c08 (and takes (= op o-get)) (answer view-now))
 (clause POLL-15@274e1bd9c232 (and in-compose (or (not cat-in) (and has-sources (not answered)))) (described no))
 (clause POLL-16@0a4f7713bdd4 (and takes (= op o-subscribe)) (answer view-now) (pushes each-change))
@@ -308,6 +326,22 @@
 (clause PLG-51@2705c9fed4f5 (and in-compose filter-fails) (filter-items as-were) (filter-note named))
 (not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")
 (clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
+
+(not-modelled PLG-63@d6b6c0580531 "what the repository's core code may hold, checked by a test: a standalone fact of the repository")
+
+; --- Plugins › The plugin interface › The provider interface ---------------------------------------------
+
+(not-modelled PLG-55@25f8be1378f6 "which operations and answer shapes the sandbox declares: a standalone fact; a bad shape is PLG-61's")
+(not-modelled PLG-56@6c878c84084b "that a plugin may provide and the driver ask without naming each other: a standalone fact; what an ask answers is PLG-58..PLG-62's")
+(clause PLG-57@92e468f28c21 (and loading unknown-op) (names-op yes))
+(clause PLG-58@d2522a814b82 (and in-prov (= providers pv-one)) (provider-run one))
+(clause PLG-58@d2522a814b82 (and in-prov (= providers pv-one) (not prov-fails) (not prov-shape)) (provided answered))
+(clause PLG-59@22df1dc9261b (and in-prov (= providers pv-none)) (provided none) (provider-run none))
+(clause PLG-60@e20aa02d8570 (and in-prov (= providers pv-more)) (provided config-error) (provider-run none))
+(clause PLG-61@dacd514c3a87 (and in-prov prov-shape) (provided failed))
+(clause PLG-62@66732f5c1cf6 (and in-prov prov-fails) (provided failed))
+(not-modelled PLG-64@ff965e294a91 "what a forge.merge provider merges: a provider's duty, the orchestrator's model takes it as an assumption (ORC-190)")
+(not-modelled PLG-65@bab7a71d6563 "what a forge.create-branch provider creates: a provider's duty; the github plugin's GH-27 in the tokens' model")
 
 ; --- Plugins › The plugin interface › No bash host side ---------------------------------------------------
 

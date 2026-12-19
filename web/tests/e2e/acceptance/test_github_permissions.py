@@ -3,6 +3,7 @@
 token for project group "work" (whose projects' repos are acme/widgets and other/thing) and the
 group's own token without a role, the server asking a stand-in GitHub (conftest.py)."""
 import json
+import time
 
 ROLE = "groupSettings.work.plugins.token-auth.tokens.0.permissions"
 GROUP = "plugins.token-auth.hostTokens.0.permissions"
@@ -33,9 +34,24 @@ def notes(page, card="group-work"):
     return page.eval_on_selector_all(f"[data-card='{card}'] .permissions .note", "ns => ns.map(n => n.textContent)")
 
 
+def asked_about_the_groups_repos(page):
+    """The server asked GitHub, with the App's key, about each repo of group work's projects, which it
+    takes from each project file's own `repo` (CFG-04): what the permissions listed rest on."""
+    want = {"/repos/acme/widgets/installation", "/repos/other/thing/installation"}
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        asked = {path for path, app in page.github.requests if app == "7"}
+        if want <= asked:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"GitHub was not asked about the group's projects' repos (their project files' `repo`, "
+                         f"CFG-04): asked {sorted(asked)}")
+
+
 def test_TOK_41_TOK_42_TOK_43_TOK_44_TOK_48_a_roles_token_lists_what_the_installations_accepted_and_what_it_has(settings):
     settings.role({**GH, "permissions": {"issues": "read", "deployments": "write"}})
     settings.open_role()
+    asked_about_the_groups_repos(settings)
     settings.wait_for_selector("[data-card='group-work'] .permissions .gone")
     # TOK-41: GitHub asked, with the App's key, about each repo of the group's projects.
     asked = {path for path, app in settings.github.requests if app == "7"}
@@ -62,6 +78,7 @@ def test_TOK_41_TOK_42_TOK_43_TOK_44_TOK_48_a_roles_token_lists_what_the_install
 def test_TOK_52_TOK_42_an_unset_tokens_boxes_are_its_access_and_the_first_change_sets_them_all(settings):
     settings.role({**GH, "access": "review"})
     settings.open_role()
+    asked_about_the_groups_repos(settings)
     settings.wait_for_selector("[data-card='group-work'] .permissions .gone")
     listed = {k for k, _ in rows(settings)}
     assert {"contents", "pull_requests", "issues", "actions", "checks", "statuses", "pages", "metadata"} <= listed  # TOK-42
@@ -75,6 +92,7 @@ def test_TOK_52_TOK_42_an_unset_tokens_boxes_are_its_access_and_the_first_change
 def test_TOK_45_TOK_46_TOK_71_a_box_ticked_or_unticked_sets_its_permission(settings):
     settings.role({**GH, "permissions": {"contents": "write", "pages": "write", "pull_requests": "read"}})
     settings.open_role()
+    asked_about_the_groups_repos(settings)
     box(settings, ROLE, "issues", "write").check()            # TOK-45: Write ticks Read too
     assert boxes(settings, ROLE, "issues") == (True, True)
     box(settings, ROLE, "pages", "read").uncheck()            # TOK-46: unticking Read unticks Write
@@ -90,6 +108,7 @@ def test_TOK_45_TOK_46_TOK_71_a_box_ticked_or_unticked_sets_its_permission(setti
 def test_TOK_50_a_warning_names_what_gh_and_the_dashboard_need_below_read_and_saving_goes_on(settings):
     settings.role({**GH, "permissions": {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"}})
     settings.open_role()
+    asked_about_the_groups_repos(settings)
     assert not [n for n in notes(settings) if "Below read" in n]
     box(settings, ROLE, "checks", "read").uncheck()
     box(settings, ROLE, "statuses", "read").uncheck()
@@ -116,6 +135,7 @@ def test_TOK_49_where_some_repos_permissions_cannot_be_fetched_the_form_says_why
     del settings.github.accepted["other/thing"]  # the App is not installed on it
     settings.role({**GH, "permissions": {"deployments": "write"}})
     settings.open_role()
+    asked_about_the_groups_repos(settings)
     settings.wait_for_selector("[data-card='group-work'] .permissions .problem")
     [why] = [n for n in notes(settings) if "other/thing" in n]
     assert "not installed" in why

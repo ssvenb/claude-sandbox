@@ -17,7 +17,7 @@ export interface Pick { project: string; base: string; n: number }
 /** The Branch pick's value of a new branch cut from `base` (no branch's name has a colon). */
 const FROM = 'from:';
 
-/** Whether `role` is an orchestrator of the project group `group` (its orchestrator plugin enabled there, ORC-03). */
+/** Whether `role` is an orchestrator of the project group `group`, as the server answers for it (ORC-222, WEB-292). */
 const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !!role?.orchestrates?.includes(group);
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with its

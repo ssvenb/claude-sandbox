@@ -1,8 +1,8 @@
 """Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
 (`run.sh --project <name>`), the one place a project and its plugins are configured.
 
-The file names its project group (required) and the repo the agent works on (git-workspace's
-"repo", which every stage gets as REPO_URL: a git URL, never cloned on the host) and how it wants
+The file names its project group (required) and the repo the agent works on (its "repo", the
+sandbox's own setting, which every stage gets as REPO_URL: a git URL, never cloned on the host) and how it wants
 to be sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's
 exports nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
@@ -11,9 +11,10 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
     ~/.config/claude-sandbox/projects/my-app.json
     {
       "group": "work",
+      "repo": "https://github.com/me/my-app.git",
       "plugins": {
         "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "repo": "https://github.com/me/my-app.git", "baseBranch": "trunk" }
+        "git-workspace": { "enabled": true, "baseBranch": "trunk" }
       }
     }
 
@@ -114,7 +115,7 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 
 
 def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None,
-                 chat: bool = True, without_role: bool = False, picked: dict | None = None) -> Project:
+                 chat: bool = True, without_role: bool = False) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
@@ -122,10 +123,8 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     and what the role assigns it (its authentication methods) are the run's, and so is the agent's
     profile, laid in where its settings are declared. `pinned` ({"agent", "profile", "model",
     "effort", "picked"}: a resumed run's) is the agent, profile, model and effort the run started
-    with, whatever the group and the role name by then; a run that kept no model and effort (started
-    before runs did) takes the role's current ones. What was picked in its composer since ("picked")
-    wins (lay_pinned); `chat` says whether the run is resumed behind its chat bridge. `picked`: what
-    was picked in the composer of a resumed run that kept no agent and no profile (`pinned` None).
+    with, whatever the group and the role name by then. What was picked in its composer since
+    ("picked") wins (lay_pinned); `chat` says whether the run is resumed behind its chat bridge.
 
     A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
     its configuration is the system's, the group's and what the role assigns the group, nothing
@@ -186,7 +185,7 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
     lay_profile(env, project, system, owners, pinned)
-    lay_pinned(env, project, pinned, owners, chat, picked)
+    lay_pinned(env, project, pinned, owners, chat)
     check_agent_takes(env, project, owners)
     return project
 
@@ -232,21 +231,16 @@ def taken_settings(owners) -> list[dict]:
     return [s for s in (sandbox.settings if sandbox else []) if s.get("agentTakes") and isinstance(s.get("key"), str)]
 
 
-def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True,
-               picked: dict | None = None) -> None:
+def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
-    (none: the agent's default), over what the role sets by now; one that kept none (started before
-    runs did) keeps the role's (SET-63; one the orchestrator started at
-    an effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins, `picked` too for
-    a run that kept no agent and no profile (`pinned` None, SET-73).
+    (none: the agent's default), over what the role sets by now (one the orchestrator started at an
+    effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins.
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
     the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
     agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""
-    if not pinned and picked and not chat:  # a chat's picks reach its agent from sessions.py
-        pinned = {"picked": picked}
     if not pinned:
         return
     config = project.config = dict(project.config or {})
@@ -259,11 +253,11 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
         if last and not chat and key in agent_takes(env, project.agent) and fits(spec, last):
             config[key] = last
             continue
-        if isinstance(pinned.get(key), str):
-            if pinned[key]:
-                config[key] = pinned[key]
-            else:
-                config.pop(key, None)
+        started = pinned.get(key)
+        if isinstance(started, str) and started:
+            config[key] = started
+        else:
+            config.pop(key, None)
 
 
 def last_model(pinned: dict | None) -> str | None:
@@ -307,8 +301,8 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
 
 def pinned_file(env: dict, run_id: str) -> Path:
     """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
-    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd: its
-    own branch's, GW-04), and the model and effort last picked in its composer
+    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd), its
+    own branch's name ("branch", SET-78), and the model and effort last picked in its composer
     ("picked": {"model"?, "effort"?}), for its resumption to take them again: until the run is gone
     for good (agents.forget_run)."""
     return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
@@ -316,8 +310,7 @@ def pinned_file(env: dict, run_id: str) -> Path:
 
 def read_pinned(env: dict, run_id: str) -> dict | None:
     """The agent, profile, model and effort a run started with, and what was picked since; None for
-    one that kept none (started before runs did); without "model" and "effort" for one started
-    before runs kept those."""
+    one that kept none."""
     found = _read(pinned_file(env, run_id))
     return found if found and isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
 
@@ -361,9 +354,24 @@ def pick(env: dict, run_id: str, key: str, value: str) -> None:
     tmp.replace(path)
 
 
-def pin(env: dict, run_id: str, project: Project) -> None:
+def own_branch(env: dict, run_id: str, agent) -> str:
+    """A new run's own branch name (SET-78): `<prefix>/<yyyymmdd>-<RUN_ID>`, the day its RUN_DATE
+    (UTC), the prefix its group's branchPrefix (BRANCH_PREFIX), else the agent manifest's, else the
+    agent's directory name (SET-23)."""
+    prefix = env.get("BRANCH_PREFIX") or str((agent.manifest.get("git") or {}).get("branchPrefix") or "") or agent.name
+    return f"{prefix}/{env['RUN_DATE']}-{run_id}"
+
+
+def kept_branch(env: dict, run_id: str) -> str:
+    """The own branch name a run kept when it was created (SET-79): "" for one that kept none."""
+    found = (_read(pinned_file(env, run_id)) or {}).get("branch")
+    return found if isinstance(found, str) else ""
+
+
+def pin(env: dict, run_id: str, project: Project, branch: str = "") -> None:
     """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
-    the day it is created (its RUN_DATE), and what its composer picked meanwhile, if anything."""
+    the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), and what its
+    composer picked meanwhile, if anything."""
     path = pinned_file(env, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
@@ -372,6 +380,7 @@ def pin(env: dict, run_id: str, project: Project) -> None:
     services = service_runs(env, run_id)
     path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
                                 **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+                                **({"branch": branch} if branch else {}),
                                 **({"picked": picked} if picked else {}),
                                 **({"services": services} if services else {})}))
 
@@ -691,6 +700,11 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     # A project of the group with no such flow keeps its repo's default branch (roleTargetBranch off).
     if env.get("ROLE_TARGET_BRANCH") == "0":
         env.pop("TARGET_BRANCH", None)
+    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates (ORC-222).
+    if not env.get("BRANCH_PREFIX", "").strip():
+        env.pop("BRANCH_PREFIX", None)
+    if env.get("ORCHESTRATES") != "1":
+        env.pop("ORCHESTRATES", None)
     owned = owned_names(owners)
     filled = filled_names(owners)
     for key, value in (sets or {}).items():

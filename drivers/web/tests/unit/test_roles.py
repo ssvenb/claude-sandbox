@@ -13,14 +13,15 @@ from support.harness import REPO
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A sandbox declaring its own targetBranch (a role's per group), token-auth (its tokens what a role sets per group), github (the
+    """A sandbox declaring its own targetBranch and orchestrates (a role's per group), token-auth (its tokens what a role sets per group), github (the
     role Resolve runs as, this machine's), git-workspace (its
     branch prefix a project group's, its base branch the project's) and one
     system-scoped plugin, two project groups, and its files' places."""
     def put(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
-    put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"}]})
+    put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"},
+                                                {"key": "orchestrates", "scope": "role", "type": "boolean"}]})
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
         {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
     put(tmp_path / "plugins/github/plugin.json", {"scope": "group", "settings": [{"key": "resolveRole", "scope": "system", "type": "role"}]})
@@ -110,12 +111,13 @@ def test_every_role_is_told_in_its_order_with_what_the_page_shows(home):
 
 
 def test_each_role_says_which_project_groups_it_orchestrates(home):
-    """ORC-03, for WEB-181: the groups whose part of it switches the orchestrator plugin on."""
-    on = {"plugins": {"orchestrator": {"enabled": True}}}
-    roles.write_role("lead", {"groupSettings": {"work": on, "home": {"plugins": {"orchestrator": {"enabled": False}}}}})
-    roles.write_role("coder", {"groupSettings": {"home": on}})
+    """ORC-222, WEB-292: the groups whose part of it sets `orchestrates`; the orchestrator plugin's switch
+    alone is none."""
+    roles.write_role("lead", {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}}})
+    roles.write_role("coder", {"groupSettings": {"home": {"orchestrates": True}}})
+    roles.write_role("plugged", {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}})
     roles.write_role("plain", {})
-    assert {r["name"]: r["orchestrates"] for r in roles.about()} == {"lead": ["work"], "coder": ["home"], "plain": []}
+    assert {r["name"]: r["orchestrates"] for r in roles.about()} == {"lead": ["work"], "coder": ["home"], "plugged": [], "plain": []}
 
 
 def test_a_setting_of_type_role_names_a_role_there_is(home):

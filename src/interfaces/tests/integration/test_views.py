@@ -150,7 +150,7 @@ def reader(sb, github, monkeypatch, credentials_service):
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     def start(token_auth):
-        sb.config({"plugins": {"reader": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/r"},
+        sb.config({"repo": "https://github.com/o/r", "plugins": {"reader": {"enabled": True},
                                **({"token-auth": token_auth} if token_auth else {})}})
         return serving(sb, monkeypatch, credentials_service)()
     yield start

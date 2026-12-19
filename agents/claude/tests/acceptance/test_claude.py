@@ -122,6 +122,7 @@ def test_agt84_a_resumed_run_with_its_transcript_carries_on_its_conversation_in_
 
 def test_agt84_a_resumed_run_without_its_transcript_starts_a_new_conversation_under_the_same_id(machine, sb):
     """AGT-84: resumed, but no transcript of it: a new conversation, under the same id."""
+    machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c").ok()
     argv = launched(sb, done.env)
     assert argv[1:3] == ["--session-id", SESSION], argv
@@ -132,6 +133,7 @@ def test_agt84_a_resumed_run_without_its_transcript_starts_a_new_conversation_un
 def test_agt84_a_chat_takes_the_same_id_and_carries_on_or_starts_anew(machine, sb, bridge, tmp_path, kept):
     """AGT-84, in a chat (--chat): the same session id as the terminal's for the run; resumed with its
     transcript it carries the conversation on, without one it starts a new one under that id."""
+    machine.run("--run-id", "0a1b2c").ok()  # the run created first: SET-81 refuses resuming one that kept no branch
     done = machine.run("--resume", "0a1b2c", "--chat").ok()
     assert launched(sb, done.env, AGENT_UI="")[2] == SESSION  # the terminal's, for the same run
     work = tmp_path / "bridge"

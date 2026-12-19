@@ -23,16 +23,18 @@ the projects of the sessions it waits on, naming no interval, and runs no plugin
 (ORC-97, ORC-110, ORC-111).
 
 Nothing a run's socket carries is trusted. For every request it checks that the project is one of
-the group's, that the role is not the orchestrator's own nor one with the orchestrator plugin enabled
-for the group (and one of its roles, when it was given some), that a session it is asked about is one this orchestrator started (its `parent`, which the
+the group's, that the role is not the orchestrator's own nor one that orchestrates the group (and one
+of its roles, when it was given some), that a session it is asked about is one this orchestrator started (its `parent`, which the
 session daemon keeps), and that no more than its limit of them run at once. A resumed orchestrator
 (the same run id) finds the sessions it started before, running or stopped, and may resume those.
 
-An orchestrator's integration branch on a project (its run's own branch's name, from the run's
-record here, never from its socket: ORC-180, ORC-190) is created, and pull requests merged into it,
-by the github plugin's actions, which the polling service runs on the project in its configuration
-without a role, with that configuration's github-token (`hostTokens`): this runs no plugin code and
-holds no token, and answers with branch names, commits and GitHub's messages alone (ORC-183, ORC-192).
+An orchestrator's integration branch on a project (its run's own branch's name, as the sandbox kept it
+with the run, from the run's record here, never from its socket: ORC-180, ORC-190) is created, and pull
+requests merged into it, by the forge operations the core declares (forge.create-branch, forge.merge),
+asked for through the driver interface (views.provided), which has the polling service run the one
+enabled provider's function on the project in its configuration without a role: this runs no plugin
+code, names no plugin and holds no token, and answers with branch names, commits and the provider's
+messages alone (ORC-183, ORC-192).
 
 What it opened it keeps with the run (the server half's runs/<id>), so a restart of the service (an
 update) opens the runs' sockets again where their containers have them (ORC-64); a run whose host
@@ -40,7 +42,6 @@ stage is gone is closed within 10 s (ORC-77).
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import secrets
@@ -65,8 +66,6 @@ WAIT = 600         # seconds a wait lasts when it names no timeout, and at most 
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
 UNKNOWN = object()  # a pull request's CI while its project's view is not had (not described yet)
-GITHUB = "github"  # the plugin whose actions create its integration branches and merge into them (GH-26)
-COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")  # a commit's sha
 
 
 def polling(env):
@@ -79,10 +78,9 @@ class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
     def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling,
-                 run_date="", agent=""):
+                 branch=""):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
-        self.run_date = run_date  # the day its run was created: its own branch's, which names its integration branches
-        self.agent = agent  # its run's agent, whose branchPrefix names them where the group sets none
+        self.branch_name = branch  # its run's own branch, as the sandbox kept it: its integration branch on each project
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
@@ -120,7 +118,7 @@ class Orchestrator:
         if role == self.role:
             raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "refused")
         if role in delegation.orchestrators(self.env, self.group):
-            raise delegation.Refused(f"'{role}' has the orchestrator plugin enabled for the group '{self.group}': "
+            raise delegation.Refused(f"'{role}' orchestrates the group '{self.group}': "
                                      "an orchestrator starts no other orchestrator", "refused")
         if role not in self.roles():
             raise delegation.Refused(f"'{role}' is not a role it may start: {', '.join(self.roles()) or 'none'}", "refused")
@@ -238,47 +236,51 @@ class Orchestrator:
     # --- its integration branches (ORC-180..ORC-192) ------------------------------------------------
 
     def integration(self):
-        """Its integration branch on each project of its group: its run's own branch's name, from its
-        run's record here (ORC-180, ORC-190)."""
-        if not self.run_date:
-            raise delegation.Refused("the day this orchestrator's run was created is not known here, so neither is "
-                                     "its integration branch", "failed")
-        return delegation.integration_branch(self.env, self.group, self.run_id, self.run_date, self.agent)
+        """Its integration branch on each project of its group: its run's own branch's name, as the
+        sandbox kept it with the run and handed it the run's stages (RUN_BRANCH), from its run's record
+        here, never from its socket (ORC-180, ORC-190)."""
+        if not self.branch_name:
+            raise delegation.Refused("this orchestrator's run has no branch of its own known here, so neither has it "
+                                     "an integration branch", "failed")
+        return self.branch_name
 
-    def _act(self, project, name, arg):
-        """The github plugin's action `name` on `project` with `arg`, run by the polling service (ORC-183):
-        what it returned. Refused, in one line, where it failed or was refused (ORC-184, ORC-189)."""
+    def _provided(self, project, name, arg):
+        """The forge operation `name` on `project` with `arg`, through the driver interface (views.provided,
+        ORC-183): what its provider answered. Refused, in one line, where the project has no repo, none or
+        more than one plugin provides it (ORC-184), or its provider failed (ORC-189)."""
         if project not in self.projects():
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
+        if not delegation.repo(self.env, project):
+            raise delegation.Refused(f"project '{project}' has no repo", "refused")
         try:
-            done = self.polling(self.env).action(project, GITHUB, name, arg)
-        except views.Refused as e:  # the github plugin not enabled for it, say
+            return self.polling(self.env).provided(project, name, arg)
+        except views.NotProvided as e:
+            raise delegation.Refused(one_line(str(e)), "refused") from None
+        except views.ProviderFailed as e:
+            raise delegation.Refused(one_line(str(e)), "failed") from None
+        except views.Refused as e:
             raise delegation.Refused(one_line(str(e)), "refused") from None
         except views.Failed as e:
             raise delegation.Refused(one_line(f"the polling service: {e}"), "failed") from None
-        if not isinstance(done, dict) or not done.get("done"):
-            message = done.get("message") if isinstance(done, dict) else None
-            raise delegation.Refused(one_line(str(message or "the github plugin's action failed")), "refused")
-        result = done.get("result")
-        return result if isinstance(result, dict) else {}
 
     def branch(self, project):
-        """Its integration branch on `project`'s repo, created at the head of its default branch where
-        it is not there (ORC-181, ORC-182)."""
+        """Its integration branch on `project`'s repo, created by the forge's provider where it is not
+        there (ORC-181, ORC-182)."""
         name = self.integration()
-        result = self._act(project, "create-branch", name)
-        return {"project": project, "branch": name, "created": result.get("created") is True,
-                "message": one_line(str(result.get("message") or ""))}
+        result = self._provided(project, "forge.create-branch", {"name": name})
+        created = result["created"] is True
+        message = one_line(result["message"])
+        if not created:
+            message = one_line(f"the branch {name} existed already. {message}")
+        return {"project": project, "branch": name, "created": created, "message": message}
 
     def merge(self, project, number):
-        """Pull request `number` of `project`'s repo merged into its integration branch there, where it
-        may be (ORC-186..ORC-190)."""
+        """Pull request `number` of `project`'s repo merged into its integration branch there by the
+        forge's provider (ORC-186)."""
         base = self.integration()
-        result = self._act(project, "merge-pr", json.dumps({"number": number, "base": base}))
-        sha = result.get("merge_commit")
-        return {"project": project, "number": number, "base": base,
-                "merge_commit": sha if isinstance(sha, str) and COMMIT.fullmatch(sha) else None,
-                "message": one_line(str(result.get("message") or ""))}
+        result = self._provided(project, "forge.merge", {"number": number, "base": base})
+        return {"project": project, "number": number, "base": base, "merge_commit": result["merge_commit"],
+                "message": one_line(result["message"])}
 
     # --- wait: a long poll on its sessions ----------------------------------------------------------
 
@@ -518,6 +520,7 @@ TOOLS = {"group": "group", "start_session": "start", "list_sessions": "list", "r
          "merge_pull_request": "merge"}
 RUN_DIR = "run-"  # a run's socket's directory in the service's: run-<its id on the services> (SVC-39)
 GROUP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
+BRANCH = delegation.BRANCH  # a branch's name (ORC-82)
 
 
 class Delegation(Service):
@@ -579,12 +582,10 @@ class Delegation(Service):
         if not GROUP.fullmatch(group):
             raise Error("bad_request", f"run {run.id} has no project group to delegate in (SANDBOX_GROUP)")
         role = env.get("SANDBOX_ROLE") or ""
-        run_date = env.get("RUN_CREATED") or env.get("RUN_DATE") or ""
-        if not re.fullmatch(r"([0-9]{8})?", run_date):
-            run_date = ""
-        agent = env.get("AGENT") or ""
-        if not re.fullmatch(r"([a-z0-9-]{1,64})?", agent):
-            agent = ""
+        # Its own branch as the sandbox kept it with the run and handed its stages (SET-78, SET-80): its integration branch.
+        branch = env.get("RUN_BRANCH") or ""
+        if not BRANCH.fullmatch(branch):
+            branch = ""
         # What its sessions run with: its starter's environment, which open_run hands over; never the
         # run's own (its group, role and settings: ORC-67), so a run opened without one is served nothing.
         starter = run.args.get("starter")
@@ -598,8 +599,7 @@ class Delegation(Service):
         own = env.get("RUN_ID") or ""
         run_id = own if own and (run.id == own or run.id.startswith(own + "-")) else run.id
         orchestrator = Orchestrator(self.held, run_id=run_id, group=group, role=role, env=starter,
-                                    max_sessions=serving["max_sessions"], allowed=serving["roles"], run_date=run_date,
-                                    agent=agent)
+                                    max_sessions=serving["max_sessions"], allowed=serving["roles"], branch=branch)
         with self.lock:
             self.orchestrators[run.id] = orchestrator
         path = self.listen(run, self.folder(run.id), delegation.SOCKET)

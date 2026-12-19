@@ -45,7 +45,7 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     """A projects directory (projects/ of the settings directory tmp_path) holding <name>.json, its repo `repo` (a git URL, else one of its name), for this test."""
     listing = tmp_path / "projects"
     listing.mkdir(exist_ok=True)
-    (listing / f"{name}.json").write_text(json.dumps({"plugins": {"git-workspace": {"repo": repo or f"https://github.com/o/{name}.git"}}}))
+    (listing / f"{name}.json").write_text(json.dumps({"repo": repo or f"https://github.com/o/{name}.git", "plugins": {"git-workspace": {"enabled": True}}}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the settings directory (SET-31): projects/ is the listing
     # A deleted run's agent home copies go (their agent.py's forget_run): this test's, never yours.
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))

@@ -1,9 +1,10 @@
 # The polling model
 
 `polling.smt2` models REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin
-interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service
-(SPEC-31). It covers a plugin's host side as the sandbox loads it, the run's mirror of `/workspace`,
-the polling service's catalogs, calls and requests, and the page commands the web UI server runs.
+interface, › The plugin interface › The provider interface and › The plugin interface › No bash host
+side, and SECURITY.md's Polling service (SPEC-31). It covers a plugin's host side as the sandbox
+loads it, the run's mirror of `/workspace`, the polling service's catalogs, calls and requests, the
+driver's asks for a provided operation (`views.provided`), and the page commands the web UI server runs.
 
 The first diagram shows one run: the sandbox's run, whichever driver started it. Each transition is
 labelled with its condition and the requirements whose clauses give it.
@@ -24,7 +25,7 @@ stateDiagram-v2
 
     [*] --> Start
     Start --> Stopped : an enabled plugin has a host.sh or web.sh (PLG-39)
-    Start --> Stopped : register raises, a bad interval or timeout among it (PLG-16, PLG-24, PLG-26)
+    Start --> Stopped : register raises, a bad interval or timeout or an undeclared provided operation among it (PLG-16, PLG-24, PLG-26, PLG-57)
     Start --> Loaded : every register returns (PLG-14)
     Loaded --> Staged : mirrors of runs with no running session in the same HOME's session daemon removed (MIR-11, MIR-05)
     Staged --> Stopped : a host hook raises or calls die (PLG-22)
@@ -131,4 +132,29 @@ stateDiagram-v2
     Runs --> None : cannot start, longer than 20 s or no JSON (MIR-12)
     Json --> [*]
     None --> [*]
+```
+
+The third diagram shows the driver asking for a provided operation on a project (`views.provided`,
+such as the delegation service's `forge.create-branch` or `forge.merge`).
+
+```mermaid
+stateDiagram-v2
+    state "Asked for an operation on a project" as Asked
+    state "Provider's function run as an action" as Running
+    state "Declared fields answered" as Answered
+    state "None provides it, nothing run" as NoneProv
+    state "Configuration error naming the plugins, nothing run" as ConfigError
+    state "Provider failed, with its message or the bad field" as Failed
+
+    [*] --> Asked
+    Asked --> NoneProv : no enabled plugin provides it (PLG-59)
+    Asked --> ConfigError : more than one enabled plugin provides it (PLG-60)
+    Asked --> Running : exactly one enabled plugin provides it (PLG-58)
+    Running --> Answered : its answer has the declared shape (PLG-58, PLG-55)
+    Running --> Failed : a declared field missing or of another type (PLG-61)
+    Running --> Failed : it raises, says it failed or is killed at its timeout (PLG-62)
+    NoneProv --> [*]
+    ConfigError --> [*]
+    Answered --> [*]
+    Failed --> [*]
 ```

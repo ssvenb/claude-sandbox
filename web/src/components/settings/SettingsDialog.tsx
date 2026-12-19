@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
-import type { AuthConfig, Group, Json, JsonObject, ProjectConfig } from '../../api/types';
+import type { AuthConfig, Group, JsonObject, ProjectConfig, RoleInfo } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { Notices } from '../common/Notices';
 import { SyncRow } from '../common/SyncButton';
@@ -42,41 +42,27 @@ interface Props {
   onOpenProjects?: () => void;
   /** Back to the roles, from a role's sheet. */
   onOpenRoles?: () => void;
-}
-
-/** Whether a setting's value switches a plugin on: true, 1, or "1", "true", "yes", "on" in any case (as run.sh reads it). */
-const on = (v: unknown) => v === true || v === 1 || (typeof v === 'string' && ['1', 'true', 'yes', 'on'].includes(v.toLowerCase()));
-
-/** The project groups whose part of a role switches the orchestrator plugin on (ORC-03). */
-export function orchestrates(role: Json): string[] {
-  const perGroup = isObject(role) ? role.groupSettings : undefined;
-  if (!isObject(perGroup)) return [];
-  return Object.entries(perGroup).filter(([, part]) => {
-    const plugins = isObject(part) ? part.plugins : undefined;
-    const section = isObject(plugins) ? plugins.orchestrator : undefined;
-    return isObject(section) && on(section.enabled);
-  }).map(([group]) => group);
+  /** The roles as the server answers for them: which project groups each orchestrates (WEB-292). */
+  roleInfo?: RoleInfo[];
 }
 
 /** The roles of roles.json, by name, each one's label where it has one, and the project groups each
- *  orchestrates where it orchestrates any: what a role setting offers. */
-export function rolesOf(roles?: ProjectConfig): { roles: string[]; roleLabels: Record<string, string>; roleOrchestrates: Record<string, string[]> } {
+ *  orchestrates where it orchestrates any, as the server answers for it (`RoleInfo.orchestrates`,
+ *  WEB-292): what a role setting offers. */
+export function rolesOf(roles?: ProjectConfig, info: RoleInfo[] = []): { roles: string[]; roleLabels: Record<string, string>; roleOrchestrates: Record<string, string[]> } {
   const config = roles?.config ?? {};
   return {
     roles: Object.keys(config),
     roleLabels: Object.fromEntries(Object.entries(config).flatMap(([name, r]) =>
       isObject(r) && typeof r.label === 'string' && r.label ? [[name, r.label]] : [])),
-    roleOrchestrates: Object.fromEntries(Object.entries(config).flatMap(([name, r]) => {
-      const groups = orchestrates(r);
-      return groups.length ? [[name, groups]] : [];
-    })),
+    roleOrchestrates: Object.fromEntries(info.flatMap(r => (r.orchestrates?.length ? [[r.name, r.orchestrates]] : []))),
   };
 }
 
 /** The section this machine's Agents sheet shows; its General sheet shows the others. */
 const AGENTS_CARD = 'agents';
 
-function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProject, onOpenProjects, onOpenRoles }: Props & { settings: OpenSettings }) {
+function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProject, onOpenProjects, onOpenRoles, roleInfo }: Props & { settings: OpenSettings }) {
   const projects: Crumb = { label: 'Projects', go: onOpenProjects };
   if ('loading' in settings)
     return (
@@ -129,7 +115,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
     };
     return (
       <SettingsForm key={settings.opening} path={[{ label: 'General' }]}
-        config={{ auth: auth.config, machine: machine.config }} save={save} {...rolesOf(settings.roles)}
+        config={{ auth: auth.config, machine: machine.config }} save={save} {...rolesOf(settings.roles, roleInfo)}
         cards={(draft, query) => {
           const names = Object.keys(part(draft, 'auth'));
           return (
@@ -153,7 +139,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
   return (
     <SettingsForm key={settings.opening} path={[{ label: 'Roles', go: onOpenRoles }, { label: role }]}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
-      {...rolesOf(roles)} role={role}
+      {...rolesOf(roles, roleInfo)} role={role}
       cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} groupAgents={groupAgents} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
   );

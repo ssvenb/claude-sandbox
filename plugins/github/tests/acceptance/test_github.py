@@ -11,10 +11,10 @@ REPO_URL = "https://github.com/o/r.git"
 
 
 def config(*, github=True, repo="https://github.com/o/r", **plugins):
-    found = {"git-workspace": {"repo": repo}} if repo else {}
-    if github:
-        found["github"] = {"enabled": True}
-    return {"plugins": {**found, **plugins}}
+    """The project's settings: its repo the project file's own `repo` (CFG-04), the github plugin
+    switched on where `github`."""
+    found = {"github": {"enabled": True}} if github else {}
+    return {**({"repo": repo} if repo else {}), "plugins": {**found, **plugins}}
 
 
 # --- the run ------------------------------------------------------------------------------------------
@@ -162,6 +162,7 @@ def test_GH_12_the_projects_view_lists_its_open_pull_requests_with_their_ci_and_
     github.open, github.issues = OPEN, [{"number": 7, "title": "i", "url": "u7"}]
     said = viewed()
     assert said["notes"] == []
+    assert len(said["run_items"]) == 1, f"the open pull request #3 is not listed (the project's repo, CFG-04): {said}"
     [pr] = said["run_items"]
     assert (pr["ref"], pr["status"], pr["status_text"]) == ("#3", "fail", "CI: 1 of 1 checks failed")
     assert [i["ref"] for i in said["lists"][0]["items"]] == ["#7"]
@@ -175,6 +176,7 @@ def test_GH_21_without_a_token_for_the_view_it_says_so_and_why_and_lists_nothing
     github.open, github.issues = OPEN, [{"number": 7, "title": "i", "url": "u7"}]
     said = viewed()
     assert said["run_items"] == [] and said["lists"] == []
+    assert [n for n in said["notes"] if "github-app" in n], f"no note on the missing github-app token: {said['notes']}"
     [note] = [n for n in said["notes"] if "github-app" in n]
     assert "no github-app token" in note and "no plugin enabled for the project without a role provides github-app tokens" in note
     assert said.get("branches_error")  # the start box: the branches could not be listed
@@ -185,7 +187,7 @@ def test_GH_21_PLG_36_a_view_token_that_fails_is_a_note_with_the_minters_first_l
     sb.config(config(**POLL))
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401 Bad credentials" >&2\necho "more" >&2\nexit 1\n')
     said = viewed()
-    assert said["run_items"] == [] and said["lists"] == [] and said["branches_error"]
+    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     assert [n for n in said["notes"] if n.endswith("mint-gh-token: HTTP 401 Bad credentials")]
     assert not any("more" in n for n in said["notes"])
 
@@ -204,7 +206,7 @@ def test_GH_25_github_answering_with_an_error_is_a_note_in_one_line_and_the_bran
     sb.config(config(**POLL))
     github.fail = fail
     said = viewed()
-    assert said["run_items"] == [] and said["lists"] == [] and said["branches_error"]
+    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
     assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls"]
     assert all(f"HTTP {fail}" in n and "Bad credentials" in n and "\n" not in n for n in notes)
@@ -217,7 +219,7 @@ def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, vie
     port = closed.getsockname()[1]
     closed.close()  # nothing listens there
     said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
-    assert said["run_items"] == [] and said["lists"] == [] and said["branches_error"]
+    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
     assert len(notes) == 3 and all("\n" not in n for n in notes)
 

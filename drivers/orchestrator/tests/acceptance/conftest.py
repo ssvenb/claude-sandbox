@@ -1,12 +1,16 @@
 """Fixtures of the delegation service's acceptance tests of an orchestrator's integration branch
-(ORC-180..ORC-192, GH-26): the whole way an orchestrator's `create_branch` and `merge_pull_request`
-go, with nothing of it stood in for but GitHub. The orchestrator's agent (its MCP server,
-plugins/orchestrator/bin/orchestrator-mcp) on its run's socket, which the delegation service
-(drivers/orchestrator) opened as the run's host stage asks it; the polling service of this user
-(started by the delegation service as any driver starts it), running the github plugin's actions
-from a checkout of the test's own, with token-auth's github-app minter answering with HOST_TOKEN
-(the project group's `hostTokens` entry, TOK-56); and GitHub, a stand-in (FakeGitHub) at
-GITHUB_API_URL.
+(ORC-180..ORC-192): the whole way an orchestrator's `create_branch` and `merge_pull_request` go. The
+orchestrator's agent (its MCP server, plugins/orchestrator/bin/orchestrator-mcp) on its run's socket,
+which the delegation service (drivers/orchestrator) opened as the run's host stage asks it; the forge
+operations it asks for through the driver interface (`views.provided`, PLG-58), which the polling
+service of this user runs from a checkout of the test's own as the one enabled provider's action:
+either the github plugin's (GH-26), with token-auth's github-app minter answering with HOST_TOKEN (the
+project group's `hostTokens` entry, TOK-56) and GitHub a stand-in (FakeGitHub) at GITHUB_API_URL; or
+a stand-in provider plugin of the test's own (FORGER, `orchestrator.provider(…)`), which names no
+forge at all.
+
+The run was created with its own branch name INTEGRATION kept with it (SET-78), which the driver
+hands its host stages as RUN_BRANCH (SET-80) and with it the delegation service's open_run.
 
 The stand-in GitHub answers GitHub's REST API, these calls and no others (any other: 404 Not Found):
 
@@ -59,14 +63,65 @@ MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
 HOST_TOKEN = "ghs_hostTokensSecret0123456789"  # what the minter answers for the group's hostTokens entry
 RUN_ID, RUN_DATE = "abc123", "20261210"  # the orchestrator's run: its id, the day it was created
-PREFIX = "lead"  # the group's git-workspace branchPrefix
-INTEGRATION = f"{PREFIX}/{RUN_DATE}-{RUN_ID}"  # its integration branch on each project (ORC-180, GW-04)
+PREFIX = "lead"  # the group's branchPrefix (SET-23) when the run was created
+INTEGRATION = f"{PREFIX}/{RUN_DATE}-{RUN_ID}"  # the run's own branch name, kept with it (SET-78): its integration branch (ORC-180)
 OWNER, NAME = "o", "app"
 MAIN_HEAD = "a" * 40
 
 
 def orchestrating(*groups):
-    return {"groupSettings": {g: {"plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
+    """A role that orchestrates `groups` (ORC-222), with the orchestrator plugin's tools (ORC-02)."""
+    return {"groupSettings": {g: {"orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
+
+
+# A provider plugin of the test's own (PLG-56): it provides both forge operations (PLG-55), records each
+# call (the operation, its argument, the processes it ran in) in CALLS, and answers what ANSWERS holds
+# for the operation: {"raise": message} raises, anything else is its answer.
+FORGER = """
+import json, os
+CALLS, ANSWERS, NAME = {calls!r}, {answers!r}, {name!r}
+DEFAULT = {{"forge.create-branch": {{"created": True, "message": "made it"}},
+           "forge.merge": {{"merge_commit": "d00d" * 10, "message": "merged it"}}}}
+
+def lineage():
+    found, pid = [], os.getpid()
+    while pid and pid > 1:
+        try:
+            cmd = open("/proc/%d/cmdline" % pid, "rb").read().replace(b"\\0", b" ").decode(errors="replace")
+            pid_ = int(open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[1])
+        except OSError:
+            break
+        found.append([pid, cmd])
+        pid = pid_
+    return found
+
+def op(name):
+    def fn(view, arg):
+        if isinstance(arg, str):
+            arg = json.loads(arg)
+        with open(CALLS, "a") as f:
+            f.write(json.dumps({{"plugin": NAME, "op": name, "arg": arg, "lineage": lineage()}}) + "\\n")
+        try:
+            said = json.load(open(ANSWERS)).get(name, DEFAULT[name])
+        except (OSError, ValueError):
+            said = DEFAULT[name]
+        if isinstance(said, dict) and "raise" in said:
+            raise RuntimeError(said["raise"])
+        return said
+    return fn
+
+def register(api):
+    api.provide("forge.create-branch", op("forge.create-branch"))
+    api.provide("forge.merge", op("forge.merge"))
+"""
+PROVIDERS = ("forger", "smith")  # two stand-in providers: a second makes two (PLG-60)
+
+
+def add_providers(plugins: Path, calls: Path, answers: Path) -> None:
+    for name in PROVIDERS:
+        (plugins / name).mkdir()
+        (plugins / name / "plugin.json").write_text(json.dumps({"name": name, "scope": "group", "priority": 90}))
+        (plugins / name / "plugin.py").write_text(FORGER.format(calls=str(calls), answers=str(answers), name=name))
 
 
 def peer_pid(port: int):
@@ -233,6 +288,8 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     from support.poll import leave
     gh = FakeGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
+    forge_log, answers = sb.tmp / "forge-calls.jsonl", sb.tmp / "forge-answers.json"
+    add_providers(sb.tmp / "plugins", forge_log, answers)
     settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
     home = short_tmp / "orch-home"  # short: the run's socket under it (ORC-59) is a path the MCP server connects to
     home.mkdir()
@@ -255,9 +312,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
         daemon.start(wait=True)
 
     w = types.SimpleNamespace(github=gh, answers=[])
-    w.group = {"plugins": {"github": {"enabled": True}, "git-workspace": {"branchPrefix": PREFIX},
-                           "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
-    w.project = {"group": "work", "plugins": {"git-workspace": {"repo": f"https://github.com/{OWNER}/{NAME}"}}}
+    w.group = {"branchPrefix": PREFIX, "plugins": {"github": {"enabled": True},
+                                                   "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
+    w.project = {"group": "work", "repo": f"https://github.com/{OWNER}/{NAME}"}
     w.roles = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}}
 
     def write():
@@ -272,12 +329,32 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     w.write = write
     write()
 
+    def provider(*names):
+        """The group's forge providers: these stand-ins switched on, the github plugin off (none: no provider)."""
+        w.group["plugins"]["github"] = {"enabled": False}
+        for name in PROVIDERS:
+            w.group["plugins"][name] = {"enabled": name in names}
+        write()
+    w.provider = provider
+
+    def forge_calls():
+        """Each call a stand-in provider got: {plugin, op, arg, lineage}."""
+        return [json.loads(line) for line in forge_log.read_text().splitlines()] if forge_log.exists() else []
+    w.forge_calls = forge_calls
+
+    def forge_answer(op, answer):
+        """What the stand-in providers answer `op` with from now on ({"raise": message}: they raise)."""
+        known = json.loads(answers.read_text()) if answers.exists() else {}
+        answers.write_text(json.dumps({**known, op: answer}))
+    w.forge_answer = forge_answer
+
     # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
     # service's, which the autouse fixture starts in this HOME where the checkout declares it.
     held = sessions.connect()
     service = InProcess(main, held, home)
     # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
-    env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude")
+    # ... the run's own branch name, as the sandbox kept it with the run and hands every stage (SET-78, SET-80).
+    env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude", RUN_BRANCH=INTEGRATION)
     opened = {"dir": service.driver.open(RUN_ID, env)}
     import subprocess
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,

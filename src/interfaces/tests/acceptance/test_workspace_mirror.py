@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Workspace mirror, a run's part (MIR-01, MIR-03, MIR-04, MIR-05,
 MIR-08, MIR-10, MIR-11), and › Plugins › The plugin interface, a run's part (PLG-16, PLG-22, PLG-24,
-PLG-26, PLG-32, PLG-39).
+PLG-26, PLG-32, PLG-39, PLG-57).
 
 Through a run end to end as a driver starts one (the driver interface's run, with --run-id or
 --resume), against the stand-in docker, with plugin.py plugins of the test's own in a checkout of
@@ -64,6 +64,9 @@ def enabled(*names, **more):
     return {"plugins": {n: {"enabled": True} for n in names}, **more}
 
 
+WIDGET = {"repo": "https://github.com/o/widget", "plugins": {"asker": {"enabled": True}}}  # its repo the project file's (CFG-04)
+
+
 def utc_today():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
 
@@ -79,7 +82,7 @@ def test_MIR_01_the_mirror_is_named_after_the_repo_the_day_and_the_run(run, url,
     run.sandbox.plugin("asker", ASKER)
     config = enabled("asker")
     if url:
-        config["plugins"]["git-workspace"] = {"repo": url}
+        config["repo"] = url  # the project file's own (CFG-04)
     done = run(config, "--run-id", "a1b2c3")
     expected = run.mirrors / f"{repo}-{utc_today()}-a1b2c3"
     assert done.saw.get("mirror") == str(expected), done.stdout + done.stderr
@@ -134,8 +137,8 @@ def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remo
 # --- MIR-03, MIR-10 ---------------------------------------------------------------------------------
 
 def test_MIR_03_a_resumed_run_reuses_the_directory_of_its_run_id_emptied(run):
-    """MIR-03: --resume of run a1b2c7, whose directory (of another day) holds a file: the mirror is
-    that directory, emptied, not a new one."""
+    """MIR-03: --resume of run a1b2c7 (created before, SET-81), whose directory (of another day) holds
+    a file: the mirror is that directory, emptied, not a new one."""
     run.sandbox.plugin("asker", '''
 import json, os
 def start(run):
@@ -145,11 +148,12 @@ def start(run):
 def register(api):
     api.on_start(start)
 ''')
+    run(WIDGET, "--run-id", "a1b2c7").check_returncode()  # created first: what it keeps lets it be resumed (SET-81)
     old = run.mirrors / "widget-20200101-a1b2c7"
     old.mkdir(parents=True)
     (old / "left.txt").write_text("from before")
     (old / ".hidden").mkdir()
-    done = run({"plugins": {"asker": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/widget"}}}, "--resume", "a1b2c7")
+    done = run(WIDGET, "--resume", "a1b2c7")
     assert done.saw.get("mirror") == str(old), done.stdout + done.stderr
     assert done.saw.get("content") == "[]", done.saw
     assert not (run.mirrors / f"widget-{utc_today()}-a1b2c7").exists() or utc_today() == "20200101"
@@ -159,12 +163,13 @@ def test_MIR_10_a_resumed_runs_directory_that_cannot_be_emptied_stops_the_run_na
     """MIR-10 (MIR-05): what is in the directory cannot be removed: the run stops with an error
     naming the directory."""
     run.sandbox.plugin("asker", ASKER)
+    run(WIDGET, "--run-id", "a1b2c8").check_returncode()  # created first: what it keeps lets it be resumed (SET-81)
     old = run.mirrors / "widget-20200101-a1b2c8"
     (old / "locked").mkdir(parents=True)
     (old / "locked/f").write_text("x")
     (old / "locked").chmod(0o500)
     try:
-        done = run({"plugins": {"asker": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/widget"}}},
+        done = run(WIDGET,
                    "--resume", "a1b2c8")
         assert done.returncode != 0, done.stdout + done.stderr
         assert str(old) in done.stderr, done.stderr[-2000:]
@@ -261,6 +266,18 @@ def test_PLG_16_a_register_that_raises_stops_the_run_naming_the_plugin_and_the_m
     done = run(enabled("broken"), "--run-id", "b1b2c3")
     assert stopped(done), done.stdout + done.stderr
     assert re.search(r"broken.*cannot register here", done.stderr), done.stderr[-2000:]
+
+
+def test_PLG_57_providing_an_operation_the_sandbox_does_not_declare_stops_the_run_naming_it(run):
+    """PLG-57 (PLG-16): odd's register provides `forge.delete-repo`, which the sandbox does not declare
+    (PLG-55): register raises, and the run stops naming odd and the operation; a declared one
+    (forge.merge) provided the same way stops nothing."""
+    run.sandbox.plugin("odd", "def register(api):\n    api.provide('forge.delete-repo', lambda view, arg: {})\n")
+    done = run(enabled("odd"), "--run-id", "b1b2c8")
+    assert stopped(done), done.stdout + done.stderr
+    assert re.search(r"odd.*forge\.delete-repo", done.stderr), done.stderr[-2000:]
+    run.sandbox.plugin("fine", "def register(api):\n    api.provide('forge.merge', lambda view, arg: {})\n")
+    assert run(enabled("fine"), "--run-id", "b1b2c9").returncode == 0
 
 
 @pytest.mark.parametrize("seconds, timeout", [(1, 30), (3601, 30), (2.5, 30), (60, 0), (60, 121), (60, 1.5)],

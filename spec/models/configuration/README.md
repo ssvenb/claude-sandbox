@@ -1,10 +1,10 @@
 # The configuration's model
 
 `configuration.smt2` models REQUIREMENTS.md's Configuration › Project file and › Plugin access to
-configuration, Settings › Target branch, › Plugin settings and › Environment, and Plugins › Enabling
+configuration, Settings › Target branch, › Run branch, › Plugin settings and › Environment, and Plugins › Enabling
 plugins and › permissions, and SECURITY.md's Plugins › permissions (SPEC-28). It covers which project
 file a run takes, or why the run is refused; whether a plugin runs, is skipped or aborts the run, and
-whether it goes into the image; the branch the run's branch is cut from and the one its pull requests
+whether it goes into the image; the run's own branch name and `RUN_BRANCH`; the branch the run's branch is cut from and the one its pull requests
 target; and what the permissions plugin grants.
 
 The diagram shows one start of the sandbox's run, whichever driver started it. Each transition is
@@ -23,6 +23,7 @@ stateDiagram-v2
     state "Plugin off" as Off
     state "Plugin skipped, settings kept" as Skipped
     state "Plugin runs, in the image" as Runs
+    state "Run's branch settled (own name, RUN_BRANCH)" as Branch
     state "Target branch settled" as Target
     state "Run's branch cut" as Cut
     state "Agent running" as Running
@@ -43,14 +44,18 @@ stateDiagram-v2
     Config --> Off : neither switched on nor enabled by its settings (PLG-01)
     Config --> Refused : a switch other than on or off (PLG-03), enabled given to a settings-enabled plugin (PLG-43), permissions tools not allowed (PERM-12)
     Config --> Skipped : on, but its requiredAgent is another agent (PLG-08, PLG-13)
-    Config --> Runs : switch on (PLG-02), or a setting set (PLG-04, PLG-05), so it goes in the image (PLG-09)
-    Off --> Target
-    Skipped --> Target
-    Runs --> Target : run.sh --target given, that branch as TARGET_BRANCH, whatever roleTargetBranch says (SET-76, SET-37)
-    Runs --> Target : no --target, role's targetBranch, roleTargetBranch on, as TARGET_BRANCH (SET-13, SET-37)
-    Runs --> Target : no --target, no role's targetBranch or roleTargetBranch false, the repo's default branch (SET-13, SET-17)
-    Target --> Cut : new branch, from the run's given base, else baseBranch, else the given target or the role's unless it names the run's branch, else origin/HEAD (SET-20)
+    Config --> Runs : switch on (PLG-02 — git-workspace among the switched, PLG-05), or a setting set (PLG-04, PLG-05), so it goes in the image (PLG-09)
+    Off --> Branch : own name <prefix>/<yyyymmdd>-<RUN_ID> worked out on creation, prefix the group's branchPrefix, else the manifest's, else the agent's directory (SET-78, SET-23), or the kept one on resume (SET-79) — RUN_BRANCH is --branch's, else the own name (SET-80)
+    Skipped --> Branch : as from Plugin off (SET-78, SET-79, SET-80)
+    Runs --> Branch : as from Plugin off (SET-78, SET-79, SET-80)
+    Branch --> Refused : resumed, no own branch name kept with it (SET-81)
+    Branch --> Target : run.sh --target given, that branch as TARGET_BRANCH, whatever roleTargetBranch says (SET-76, SET-37)
+    Branch --> Target : no --target, role's targetBranch, roleTargetBranch on, as TARGET_BRANCH (SET-13, SET-37)
+    Branch --> Target : no --target, no role's targetBranch or roleTargetBranch false, the repo's default branch (SET-13, SET-17)
+    Target --> Cut : git-workspace on, a repo, origin lacks RUN_BRANCH: cut from the run's given base, else baseBranch, else the given target or the role's unless it names the run's branch, else origin/HEAD (SET-20)
     Target --> Running : no repo, an empty repo (CFG-05)
+    Target --> Running : a repo, git-workspace switched on, origin has RUN_BRANCH: cloned (CFG-16)
+    Target --> Running : a repo, git-workspace off: nothing cloned, nothing refused (CFG-28)
     Cut --> Running : a target naming the run's branch expanded in the container (SET-16), pull requests aimed at the target (SET-15)
     Running --> [*]
     Refused --> [*]

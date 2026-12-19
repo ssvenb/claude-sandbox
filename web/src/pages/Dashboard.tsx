@@ -137,7 +137,7 @@ export default function Dashboard() {
       </main>
       {asking && <RolePrompt what={asking.what} roles={asking.roles} onPick={asking.answer} />}
       <Notices />
-      <SettingsDialog settings={settings} onClose={close} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
+      <SettingsDialog settings={settings} roleInfo={state.roles} onClose={close} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );
 }

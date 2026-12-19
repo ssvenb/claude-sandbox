@@ -148,10 +148,10 @@ def test_CFG_21_a_project_with_no_file_stops_the_run_naming_the_file(configured,
 
 def test_CFG_22_group_starts_the_groups_own_run_with_no_project_file_whatever_PROJECT_CONFIG_FILE_names(configured):
     """CFG-22: `--group g` with PROJECT_CONFIG_FILE naming a project of the group, with a repo: the
-    group's run, no project file read, no repo (git-workspace, which the project's repo would run,
-    does not)."""
-    configured.projects["p"]["plugins"] = {"git-workspace": {"repo": "https://example.com/p.git"},
-                                           "permissions": {"tools": ["apt"]}}
+    group's run, no project file read, no repo (CFG-04: the project file's `repo`), and git-workspace
+    does not run."""
+    configured.projects["p"]["repo"] = "https://example.com/p.git"  # CFG-04: the project file's own
+    configured.projects["p"]["plugins"] = {"permissions": {"tools": ["apt"]}}
     configured.write()
     done = configured.run("--group", "g", PROJECT_CONFIG_FILE=str(configured.dir / "projects/p.json")).ok()
     assert "🗂️  Project group: g" in done.stdout, done.stdout
@@ -200,8 +200,9 @@ def test_CFG_25_PROJECT_CONFIG_FILE_naming_no_file_stops_the_run_naming_the_path
 
 @pytest.mark.parametrize("repo", ["/home/me/repo", "./repo", "repo", "../repo.git", "~/src/repo", 5, ["https://x/r.git"]])
 def test_CFG_08_a_repo_that_is_neither_none_nor_a_git_url_is_refused(configured, repo):
-    """CFG-08: a path on this machine (or anything else that is no git URL): the run is refused."""
-    configured.projects["p"]["plugins"] = {"git-workspace": {"repo": repo}}
+    """CFG-08: a path on this machine (or anything else that is no git URL) as the project file's
+    `repo` (CFG-04): the run is refused."""
+    configured.projects["p"]["repo"] = repo
     done = configured.run("--project", "p")
     assert done.returncode != 0, done.said
     assert not [c for c in done.calls if c[0] == "create"]
@@ -211,8 +212,9 @@ def test_CFG_08_a_repo_that_is_neither_none_nor_a_git_url_is_refused(configured,
 @pytest.mark.parametrize("repo", ["https://example.com/r.git", "ssh://git@example.com/r.git", "git@github.com:o/r.git",
                                   "file:///srv/r.git", "", "   "])
 def test_CFG_08_a_git_url_or_none_is_taken(configured, repo):
-    """CFG-08 (its other side): `<scheme>://…`, `<user>@<host>:…`, or none (empty, only blanks)."""
-    configured.projects["p"]["plugins"] = {"git-workspace": {"repo": repo}}
+    """CFG-08 (its other side), CFG-04: the project file's `repo` `<scheme>://…`, `<user>@<host>:…`,
+    or none (empty, only blanks): REPO_URL."""
+    configured.projects["p"]["repo"] = repo
     done = configured.run("--project", "p").ok()
     assert done.env.get("REPO_URL", "") == repo.strip()
 
@@ -224,7 +226,9 @@ CASES = {
     "agent in the project file": ("project", {"agent": "claude"}, "agent", "group"),
     "agentVersion in the project file": ("project", {"agentVersion": "1.2.3"}, "agentVersion", "profile"),
     "a role's targetBranch in the group's file": ("group", {"targetBranch": "dev"}, "targetBranch", "role"),
-    "a project's repo in the role's part": ("role", {"plugins": {"git-workspace": {"repo": "https://x/r.git"}}}, "repo", "project"),
+    "a project's repo in the role's part": ("role", {"repo": "https://x/r.git"}, "repo", "project"),  # CFG-04: the sandbox's own
+    "a group's branchPrefix in the project file": ("project", {"branchPrefix": "x"}, "branchPrefix", "group"),  # SET-23
+    "a role's orchestrates in the group's file": ("group", {"orchestrates": True}, "orchestrates", "role"),  # ORC-222
     "a group's agentProfile in settings.json": ("system", {"agentProfile": "p"}, "agentProfile", "group"),
     "a group's branchGuard in the project file": ("project", {"plugins": {"git-workspace": {"branchGuard": False}}}, "branchGuard", "group"),
     "a profile's auth outside a profile in settings.json": ("system", {"agents": {"claude": {"auth": "tok"}}}, "auth", "profile"),
@@ -257,6 +261,9 @@ UNDECLARED = {
     "a plugin's section in settings.json": ("system", {"plugins": {"github": {"noSuchKey": 1}}}, "noSuchKey"),
     # what GH-20 ignored until it was removed: now a key no owner declares
     "token-auth's resolveRole left in settings.json": ("system", {"plugins": {"token-auth": {"resolveRole": "r"}}}, "resolveRole"),
+    # SET-23: the group's branchPrefix is the sandbox's own now, git-workspace declares none
+    "git-workspace's branchPrefix left in the group's file": ("group", {"plugins": {"git-workspace": {"branchPrefix": "old"}}},
+                                                              "branchPrefix"),
 }
 
 

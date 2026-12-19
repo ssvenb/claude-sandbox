@@ -302,14 +302,14 @@ def test_an_unreadable_manifest_declares_nothing(sb):
 def test_a_project_groups_run_takes_the_systems_the_groups_and_the_roles_part_for_it_and_no_projects(sb):
     """No project's file (even one named in the environment): an orchestrator's run, whose role
     assigns it its settings for the group (token-auth's tokens) as it does a project's run of it."""
-    sb.config({"plugins": {"git-workspace": {"repo": "https://github.com/a/x", "branchPrefix": "work", "baseBranch": "trunk"},
+    sb.config({"repo": "https://github.com/a/x", "branchPrefix": "work", "plugins": {"git-workspace": {"baseBranch": "trunk"},
                                          "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}})
     env = sb._env({})
     project = config.load_project(env, None, "test")
     assert (project.group, project.own, project.config_file, project.role) == ("test", False, "", "test")
-    assert project.config == {"groups": ["test"], "plugins": {"git-workspace": {"branchPrefix": "work"},
-                                          "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}}
-    assert config.apply_settings(env, project) == ["plugins.token-auth.tokens"]
+    assert project.config == {"groups": ["test"], "branchPrefix": "work",
+                              "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}}
+    assert config.apply_settings(env, project) == ["branchPrefix", "plugins.token-auth.tokens"]
     assert env["GH_AUTH"] == "lead"
     # A project's run is of its file's group.
     assert config.load_project(sb._env({})).group == "test"

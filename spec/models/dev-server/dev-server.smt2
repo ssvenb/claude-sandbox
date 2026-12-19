@@ -166,7 +166,7 @@
 
 (not-modelled DEV-80@2886f35b652a "the invariant DEV-81, DEV-82 and DEV-83 keep: the one session's outcomes are theirs")
 (clause DEV-81@5a8737ec1c95 (and wants-demo existing (not taken)) (session started) (lock held))
-(clause DEV-82@b1f0abfe3750 (and wants-demo (not existing)) (session started) (lock held))
+(clause DEV-82@5d9aa23f13e2 (and wants-demo (not existing)) (session started) (lock held))
 (clause DEV-83@cd8367ef00db refused (session refused) (lock none) (listed no))
 (clause DEV-84@89516b052316 refused (refusal-error names-holder))
 (clause DEV-85@a068c6f91b97 (and refused (= driver dr-web)) (refusal-shown where-asked))

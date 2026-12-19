@@ -61,7 +61,7 @@ def test_SET_15_GH_08_SET_76_a_pull_request_naming_no_base_targets_the_target_br
     """SET-15, GH-08, SET-76: a run started with `run.sh --target integration/x` (its role setting no
     target branch): its container's TARGET_BRANCH is integration/x, and `gh pr create` there, naming
     no base, gets `--base integration/x`."""
-    done = run({"plugins": {"git-workspace": {"repo": OWN}, "github": {"enabled": True}}}, "--target", "integration/x")
+    done = run({"repo": OWN, "plugins": {"github": {"enabled": True}}}, "--target", "integration/x")
     assert done.returncode == 0, done.stderr
     assert done.env.get("TARGET_BRANCH") == "integration/x", done.env
     args = gh("pr", "create", "--title", "t", target=done.env["TARGET_BRANCH"])

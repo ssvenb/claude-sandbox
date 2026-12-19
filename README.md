@@ -28,18 +28,19 @@ echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "
 # commit author, branch guard), whether the github plugin runs (gh and git in the container, the
 # dashboard's pull requests and issues) and the tokens of what runs without a role (the dashboard's)
 mkdir -p ~/.config/claude-sandbox/groups
-echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"},
+echo '{"agent": "claude", "agentProfile": "team", "branchPrefix": "work", "plugins": {
   "github": {"enabled": true}, "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
   > ~/.config/claude-sandbox/groups/work.json
-# a role is a briefing and, per project group, the agent's model and reasoning effort there and its
-# authentication methods (see "Authentications")
+# a role is a briefing and, per project group, the agent's model and reasoning effort there, its
+# authentication methods (see "Authentications") and whether it orchestrates the group ("orchestrates":
+# true, with the orchestrator plugin switched on for its tools)
 echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"model": "claude-opus-5-5", "effort": "high", "plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
-# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's
-# "repo": a git URL) and its settings (the web UI's gear edits the file). It is the
-# only place a project and its plugins are configured.
-echo '{"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/me/my-repo"}}}' \
+# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo ("repo": a
+# git URL, which git-workspace, switched on, clones) and its settings (the web UI's gear edits the file).
+# It is the only place a project and its plugins are configured.
+echo '{"group": "work", "repo": "https://github.com/me/my-repo", "plugins": {"git-workspace": {"enabled": true}}}' \
   > ~/.config/claude-sandbox/projects/my-repo.json
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
@@ -71,6 +72,15 @@ How it works, how to configure it, its plugins, agents, web UI and security mode
 
 ## Release notes
 
+- **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and
+  nothing reads or migrates the old keys: **edit your files by hand**. In each project's file, move
+  `.plugins["git-workspace"].repo` to a top-level `"repo"` and switch git-workspace on there
+  (`"plugins": {"git-workspace": {"enabled": true}}`: it no longer runs because a setting of it is
+  set); in each group's file, move `.plugins["git-workspace"].branchPrefix` to a top-level
+  `"branchPrefix"` (one left behind is refused); in `roles.json`, give each role that orchestrates a
+  group `"orchestrates": true` in that group's part (`groupSettings.<group>`), beside its orchestrator
+  plugin's switch. A run's own branch is now named once when it is created and kept with it: a run
+  created before this update cannot be resumed.
 - **The netbird plugin is now the vpn plugin**, with a NetBird and a Cisco AnyConnect service. A
   project's `.plugins["netbird"]` is no longer read, nor migrated: **move its settings by hand** into
   a service of `.plugins["vpn"].services`, e.g.

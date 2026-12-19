@@ -556,8 +556,7 @@ def test_a_project_is_configured_in_its_group_which_is_added_once(host):
     (config / "settings.json").write_text(json.dumps({"groups": ["home"], "agents": {}}))
     done = host.install("--group", "work", "--project", checkout)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((config / "projects/app.json").read_text()) == {
-        "group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/app.git"}}}
+    assert json.loads((config / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}  # CFG-04
     assert json.loads((config / "settings.json").read_text()) == {"groups": ["home", "work"], "agents": {}}
     (config / "projects/app.json").write_text('{"group": "work"}')  # yours since: kept (INST-45)
     assert host.install("--group", "work", "--project", checkout).returncode == 0
@@ -576,8 +575,7 @@ def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS
     done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--group", "work", "--project", checkout,
                     env={"SANDBOX_SETTINGS_DIR": str(settings)})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((settings / "projects/app.json").read_text()) == {
-        "group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/app.git"}}}
+    assert json.loads((settings / "projects/app.json").read_text()) == {"group": "work", "repo": "https://github.com/o/app.git"}
     assert json.loads((settings / "settings.json").read_text())["groups"] == ["work"]
     default = host.tmp / "home/.config/claude-sandbox"
     assert sorted(p.name for p in default.iterdir()) == ["environment"]

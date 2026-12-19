@@ -340,15 +340,13 @@ def merge(a: dict, b: dict) -> dict:
 
 def with_tokens(*entries, github=False, probe=True, repo="https://github.com/acme/widgets.git", **plugins):
     """A configuration whose role's tokens for the group are `entries`: the probe on, github on or off,
-    git-workspace's repo `repo` (none: "")."""
+    the project's repo `repo` (the project file's own `repo`, CFG-04; none: "")."""
     found = {"token-auth": {"tokens": list(entries)}} if entries else {}
     if probe:
         found["probe"] = {"enabled": True}
     if github:
         found["github"] = {"enabled": True}
-    if repo:
-        found["git-workspace"] = {"repo": repo}
-    return {"plugins": {**found, **plugins}}
+    return {**({"repo": repo} if repo else {}), "plugins": {**found, **plugins}}
 
 
 def ok(done):

@@ -266,6 +266,8 @@ written in another language without changing its callers.
 ```
 run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/runs.py, Python)
   ├─ loads the project's file, resolves the agent and the enabled plugins, validates config + capabilities
+  ├─ works out the run's own branch name once when the run is created and keeps it with the run (SET-78);
+  │  a resumed run takes it from there (SET-79); hands RUN_BRANCH (--branch's, else that one, SET-80)
   ├─ opens the run on the services it needs (open_run: its id, its process, its environment, what each needs:
   │  the credentials service the timed credentials and token providers the catalog declares); mounts the
   │  credentials service's run directory at /run/credentials (ro)
@@ -331,6 +333,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `tie(jq)`, `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
+| `provide(name, fn)` | an operation the core declares (`forge.create-branch`, `forge.merge`; PLG-55), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
 
 `run` offers, each a call of the service that owns it on the service interface as `plugin:<name>@<run>`:
 
@@ -377,6 +380,32 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
    a token, or None + why  →  a timed credential's mint (api.credential) → /run/credentials/<name> (ro)
 ```
 
+### The provider interface
+
+The core declares operations, and plugins provide them, so that a driver uses a plugin's work without
+naming the plugin (rule 1). The forge operations (PLG-55) are the first:
+
+| Operation | Takes | Answers |
+|---|---|---|
+| `forge.create-branch` | `{name}` | `{created, message}` |
+| `forge.merge` | `{number, base}` | `{merge_commit, message}` |
+
+```
+ provider plugin (github)                         driver (the delegation service)
+   api.provide(name, fn)                             views.provided(project, name, arg)
+   └─ registers fn as its action `name`                 │ the project's view lists who provides what
+                                                        ▼
+   polling service: the one enabled provider's action, a job (POLL-18), as plugin:<name>
+          │   none → "nothing provides it" · two or more → a configuration error naming them
+          ▼
+   its answer, checked against the declared shape, the declared fields alone handed on
+```
+
+An operation the core does not declare is refused at `register` (PLG-57). `tests/unit/test_architecture.py`
+holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
+(`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or `web/src`; comments,
+docstrings and test code may name them (PLG-63).
+
 ### Settings
 
 ```
@@ -389,6 +418,13 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
           ───────────────────────────────────────────────────────────
           laid side by side (scopes.py); a key in another layer's file is refused
 ```
+
+The core's own settings (`kernel.json`) include, besides the agent, its profile, the target branch, the
+model and the reasoning effort: the project's `repo` (`REPO_URL`, CFG-04), the group's `branchPrefix`
+(`BRANCH_PREFIX`, SET-23) and a role's `orchestrates` per project group (`ORCHESTRATES=1`, ORC-222). No
+plugin owns them: git-workspace reads `REPO_URL` and `BRANCH_PREFIX`, the orchestrator plugin reads
+`ORCHESTRATES`, and the driver interface and the web UI decide from `orchestrates` alone which runs are a
+group's orchestrators. git-workspace and the orchestrator plugin are switched on by their own `enabled`.
 
 <a id="declaring-settings"></a>
 Every setting is declared by its owner (`plugin.json`, `agent.json`, `kernel.json`) with a `scope` and a `section`, and no two owners read the same variable.
@@ -439,6 +475,7 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
 ```
  web UI server ──────┐   driver interface `views` (the driver alone):
  delegation service ─┘   hello · get · subscribe · want · refresh · action   (the service interface's wire)
+                         provided(project, name, arg): the one enabled provider's action (PLG-58)
           ▼
  polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
    cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → tie → map
@@ -497,7 +534,9 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Plugin build selection | `ENABLED_PLUGINS` build arg |
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
-| Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation` |
+| Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
+| Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26) |
+| The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |
 | VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |
 | dev-server's and gcp-vm's web UI items | entries of the run in the plugin data service, read back by their sources (DATA-09) |

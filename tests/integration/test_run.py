@@ -99,8 +99,9 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
 
 
 def test_resume_reuses_the_run_id(sb, run_sh):
+    assert run_sh("--run-id", "0a1b2c").returncode == 0  # created first: it keeps its branch, so it may be resumed (SET-81)
     done = run_sh("--resume", "0a1b2c")
-    [run] = calls(done, "run")
+    run = calls(done, "run")[-1]  # the resumed run's (the calls of both runs are kept)
     assert (env_of(run)["RUN_ID"], env_of(run)["RESUME"]) == ("0a1b2c", "1")
 
 
@@ -240,13 +241,13 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
 
 def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     """`--project NAME`: projects/NAME.json of the settings directory (SET-31, CFG-01) is its config,
-    and its repo (a git URL, git-workspace's), not the directory run.sh was started in, is the one the
+    and its repo (a git URL, its `repo`: CFG-04), not the directory run.sh was started in, is the one the
     agent works on."""
     listing = sb.tmp / "projects"
     listing.mkdir(parents=True)
-    # vs-code names its mirror after the repo; naming one runs git-workspace.
-    plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": "https://github.com/acme/repo.git"}}
-    sb.config({**BASE, "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
+    # vs-code names its mirror after the repo; git-workspace, switched on, clones it (GW-01).
+    plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"enabled": True}}
+    sb.config({**BASE, "repo": "https://github.com/acme/repo.git", "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
@@ -281,7 +282,7 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
 
 
 def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
-    """run.sh --group, the orchestrator plugin switched on by the role for the group: the user's
+    """run.sh --group, the role orchestrating the group (ORC-222) with the orchestrator plugin switched on: the user's
     delegation service (drivers/orchestrator, started on its own, as its systemd unit starts it, in
     HOME's directory: ORC-59) opens the run's socket, which the container gets read-only, and closes it
     with the run."""
@@ -291,7 +292,8 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
                                env={**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
     try:
         assert "serving the delegation contract" in service.stdout.readline()
-        done = run_sh("--group", "test", config={**BASE, "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
+        done = run_sh("--group", "test", config={**BASE, "orchestrates": True,
+                                                 "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
                       SOMETHING_OF_YOURS="kept")
         assert done.returncode == 0, done.stderr
         [run] = calls(done, "run")
@@ -310,7 +312,7 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
 
 def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
     """ORC-63: its unit and ./install.sh named."""
-    done = run_sh("--group", "test", config={**BASE, "plugins": {"orchestrator": {"enabled": True}}})
+    done = run_sh("--group", "test", config={**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}})
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
     assert "claude-sandbox-orchestrator.service" in done.stderr and "./install.sh" in done.stderr
     assert calls(done, "run") == []

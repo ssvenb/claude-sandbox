@@ -147,6 +147,7 @@
 ; --- › Projects --------------------------------------------------------------------------------------------
 
 (not-modelled WEB-65@b3b7c0910dd2 "the Projects sheet's layout: a standalone fact, cannot conflict")
+(not-modelled WEB-293@1ec909aa0349 "what an added project's file holds (its repo under `repo`, no plugin switched on): a standalone fact, cannot conflict")
 (clause WEB-66@fa0c970f3c33 (and (= event e-del-project) (not has-sessions)) (deletes project-file-only))
 (clause WEB-67@3bc46b944c45 (and (= event e-del-project) has-sessions) (deletes refused))
 (clause WEB-68@a468e1fc71e0 (and (= event e-del-group) (not group-used)) (deletes group-and-settings))
@@ -167,7 +168,7 @@
 ; --- › Roles -----------------------------------------------------------------------------------------------
 
 (not-modelled WEB-74@818c6a397307 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
-(not-modelled WEB-275@2cc252d2f6db "a plugin's switch in a role's form: a standalone fact, cannot conflict")
+(not-modelled WEB-275@9863866aba67 "a plugin's switch and the orchestrates switch in a role's form: a standalone fact, cannot conflict")
 (clause WEB-186@7c7ca8b95e1a (and form takes-effort) (effort-entry dropdown-five))
 (clause WEB-187@ad080c6d86cf (and form takes-model) (model-entry dropdown-of-listed))
 (clause WEB-189@300f03f4d79d (and form takes-model (not (= answer a-list))) (reason said) (model-change none))

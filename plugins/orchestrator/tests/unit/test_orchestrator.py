@@ -27,7 +27,7 @@ def served(sb, short_tmp, monkeypatch):
             return {} if args.get("close") else {"dir": str(short_tmp / "run-abc123")}
     monkeypatch.setattr(client, "Delegation", Delegation)
     monkeypatch.setattr(client, "sign", lambda identity, env=None: identity)
-    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test",
+    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1",  # the role orchestrates the group (ORC-222)
                   SANDBOX_SETTINGS_DIR=str(sb.tmp))  # where sb.config writes roles.json (SET-31)
     yield sb
 
@@ -57,12 +57,15 @@ def test_limits_that_are_none_are_refused(served, setting, message):
     served.plugin("orchestrator", group="test").dies(message)
 
 
-def test_a_projects_run_as_a_role_that_orchestrates_its_group_stops_naming_the_groups_run(served):
-    """ORC-157: a project's run (it has a project's file), before its limits and the service are asked."""
+@pytest.mark.parametrize("orchestrates", [None, "", "0"], ids=["unset", "empty", "zero"])
+def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothing(served, orchestrates):
+    """ORC-223: no ORCHESTRATES=1: no socket asked for, nothing mounted, its limits not even read."""
+    served.env.pop("ORCHESTRATES")
+    if orchestrates is not None:
+        served.env["ORCHESTRATES"] = orchestrates
     served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 0}}})
-    run = served.plugin("orchestrator").dies("start the group's run instead (run.sh --group test --role test)")
-    assert "maxSessions" not in run.err
-    assert served.opened == []
+    run = served.plugin("orchestrator", group="test").ok()
+    assert run.mounts == [] and served.opened == []
 
 
 def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monkeypatch):
@@ -71,7 +74,7 @@ def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monke
     from support.harness import host_environment
     host_environment(sb.home, {"PATH": "/bin"})  # the service key, which install.sh writes
     monkeypatch.setattr(client.Client, "_dial", lambda self: (_ for _ in ()).throw(client.Unreachable("failed", "no")))
-    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test")
+    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
     run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")
     run.dies("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers")
@@ -82,7 +85,7 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there
     s = socket.socket(socket.AF_UNIX)
     s.bind(str(short_tmp / "sessions.sock"))
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
-                DELEGATION_DIR=str(short_tmp)).ok()
+                DELEGATION_DIR=str(short_tmp), ORCHESTRATES="1").ok()
     servers = json.loads(run.out.splitlines()[-1])
     # ORC-102: the agent waits longer for a tool call than wait_sessions may take (600 s)
     assert servers == {"orchestrator": {"command": "python3", "args": [str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")],
@@ -102,15 +105,27 @@ def test_an_agent_that_gives_a_tool_call_less_time_has_the_server_wait_within_it
     s = socket.socket(socket.AF_UNIX)
     s.bind(str(short_tmp / "sessions.sock"))
     run = sb.sh('agent_mcp_tool_limit 60; ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
-                DELEGATION_DIR=str(short_tmp)).ok()
+                DELEGATION_DIR=str(short_tmp), ORCHESTRATES="1").ok()
     assert json.loads(run.out.splitlines()[-1])["orchestrator"]["args"][1:] == ["--agent-limit", "60"]
     s.close()
 
 
 def test_without_the_socket_the_agent_gets_nothing_of_it(sb, tmp_path):
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
-                DELEGATION_DIR=str(tmp_path)).ok()
+                DELEGATION_DIR=str(tmp_path), ORCHESTRATES="1").ok()
     assert run.out.endswith("[]") and run.prompt == "" and "no delegation socket" in run.err
+
+
+def test_a_run_not_orchestrating_its_group_gets_no_tools_and_no_briefing_even_with_the_socket(sb, short_tmp):
+    """ORC-223: the socket there, but no ORCHESTRATES=1: no MCP server, no briefing, no word."""
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(short_tmp / "sessions.sock"))
+    sb.env.pop("ORCHESTRATES", None)
+    run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
+                DELEGATION_DIR=str(short_tmp)).ok()
+    s.close()
+    assert run.out.endswith("[]") and run.prompt == "" and "orchestrator" not in run.err
 
 
 # --- the MCP server -------------------------------------------------------------------------------

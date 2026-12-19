@@ -1,5 +1,5 @@
 {
-  "description": "The sandbox itself: which agent a project group runs, with which of its profiles, and the agent's version; where a role's work lands, on which model and at which reasoning effort.",
+  "description": "The sandbox itself: which agent a project group runs, with which of its profiles, and the agent's version; the project's repo, the group's branch prefix, whether a role orchestrates a group; where a role's work lands, on which model and at which reasoning effort.",
   "sections": [
     {
       "key": "general",
@@ -45,6 +45,37 @@
       "label": "Agent version",
       "description": "Pins the agent CLI's version. Empty: the latest release, checked on every run.",
       "placeholder": "latest"
+    },
+    {
+      "key": "repo",
+      "scope": "project",
+      "section": "general",
+      "env": "REPO_URL",
+      "type": "string",
+      "label": "Repository",
+      "description": "The repo the agent works on: a git URL (never cloned on the host: a plugin switched on for the project clones it in the container). Empty: none.",
+      "placeholder": "https://github.com/owner/repo",
+      "monospace": true
+    },
+    {
+      "key": "branchPrefix",
+      "scope": "group",
+      "section": "general",
+      "env": "BRANCH_PREFIX",
+      "type": "string",
+      "label": "Branch prefix",
+      "description": "Leading segment of each run's own branch, <prefix>/<date>-<id>, named once when the run is created and kept with it. Default: the agent's own prefix, else its name.",
+      "placeholder": "claude-code"
+    },
+    {
+      "key": "orchestrates",
+      "scope": "role",
+      "section": "general",
+      "env": "ORCHESTRATES",
+      "type": "boolean",
+      "label": "Orchestrates",
+      "description": "Whether the role orchestrates the project group: its run of the group is the group's run, which starts sessions on the group's projects (through the tools of a plugin switched on for it). Off: an ordinary role here.",
+      "default": false
     },
     {
       "key": "targetBranch",

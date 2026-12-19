@@ -1,8 +1,8 @@
 """The git-workspace plugin's host side: the repo coordinates its agent stage (agent-init.sh) needs,
 and a run's pull requests and changes on the page.
 
-    on_start      REPO_URL, BASE_BRANCH, BRANCH_PREFIX, the commit identity and BRANCH_GUARD for the
-                  container; nothing is cloned here
+    on_start      REPO_URL, BASE_BRANCH, the commit identity and BRANCH_GUARD for the container (the
+                  run's branch, RUN_BRANCH, and BRANCH_PREFIX are the core's); nothing is cloned here
     tie           a pull request on one of its per-run branches, <prefix>/<yyyymmdd>-<RUN_ID>, is that
                   run's: the page shows it, with its CI, on that run's session row (and offers to close
                   it when that session is deleted). Applied to the items of the plugins of a lower
@@ -51,10 +51,9 @@ def start(run):
         run.pass_value("REPO_URL", repo)
         if base:
             run.pass_value("BASE_BRANCH", base)
-    # The branch name's leading segment, and the commit identity, are who works on the repo: its
-    # project group's. Without one the agent stage falls back to the agent manifest's branchPrefix,
-    # then the agent's directory name, and derives the identity.
-    for key, name in ((".branchPrefix", "BRANCH_PREFIX"), (".userName", "GIT_USER_NAME"), (".userEmail", "GIT_USER_EMAIL")):
+    # The commit identity is who works on the repo: its project group's. Without one the agent stage
+    # takes the group's branch prefix (the core's BRANCH_PREFIX), else the agent's own identity.
+    for key, name in ((".userName", "GIT_USER_NAME"), (".userEmail", "GIT_USER_EMAIL")):
         value = text(run.config(key, ""))
         if value:
             run.pass_value(name, value)

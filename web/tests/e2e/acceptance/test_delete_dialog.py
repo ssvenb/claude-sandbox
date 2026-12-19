@@ -68,7 +68,7 @@ def options(d):
 
 
 def choose(d, text):
-    d.locator("button:visible", has_text=text).filter(has_text=text).first.click()
+    d.get_by_role("button", name=text, exact=True).click()
 
 
 def actions(board, wait=1500):
@@ -211,7 +211,7 @@ def test_WEB_234_the_dialog_waits_for_the_offers_and_offers_a_pull_request_opene
     p = page(board)
     p.wait_for_selector(".window")
     held = []
-    p.route("**/cleanup-offers*", lambda r: held.append(r))
+    p.route("**/cleanup-offers*", lambda r: r.continue_() if held else held.append(r))  # the first one held
     offer(board, pr(5, option=OPTION))  # opened since the page last looked
     press_delete(p, "window")
     for _ in range(50):
@@ -221,7 +221,6 @@ def test_WEB_234_the_dialog_waits_for_the_offers_and_offers_a_pull_request_opene
     assert held, "the offers to tidy up were not fetched on the press of Delete"
     p.wait_for_timeout(500)
     assert not p.locator(DELETE_DIALOG).count(), "the dialog was shown before its offers were fetched"
-    p.unroute("**/cleanup-offers*")
     held[0].continue_()
     assert OPTION in options(dialog(p))
 
@@ -231,7 +230,11 @@ def test_WEB_234_the_dialog_waits_for_the_offers_and_offers_a_pull_request_opene
 def test_WEB_104_close_session_stops_and_deletes_a_running_session_and_closes_its_tab(board):
     s = board.resume()
     p = page(board)
-    chat = page(board, f"{board.base}/chat#{s['id']}")
+    p.wait_for_selector(".window .open")
+    with p.context.expect_page() as new:  # opened from the dashboard, as a user does: its page may close it
+        p.click(".window .open")
+    chat = new.value
+    chat.wait_for_selector("#input")
     press_delete(chat, "tab")
     choose(dialog(chat), "Close Session")
     assert gone(board, s), "Close Session did not delete the session"

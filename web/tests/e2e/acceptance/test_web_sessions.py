@@ -602,7 +602,7 @@ def check_delete_spinner(page, button, hits):
     keeps it until the delete failed."""
     button.wait_for()
     offers = []
-    page.route("**/cleanup-offers*", lambda r: offers.append(r))
+    page.route("**/cleanup-offers*", lambda r: r.continue_() if offers else offers.append(r))  # the first one held
     button.click()
     for _ in range(50):
         if offers:
@@ -613,7 +613,6 @@ def check_delete_spinner(page, button, hits):
     button.evaluate("b => b.click()")
     page.wait_for_timeout(300)
     assert len(offers) == 1, "a further click while the offers are fetched fetched them again"
-    page.unroute("**/cleanup-offers*")
     offers[0].continue_()
     dialog = page.locator(DELETE_DIALOG).last
     try:
@@ -624,14 +623,14 @@ def check_delete_spinner(page, button, hits):
     button.evaluate("b => b.click()")
     page.wait_for_timeout(300)
     assert page.locator(DELETE_DIALOG).count() == 1 and not hits, "a further click while the dialog is open did something"
-    dialog.locator("button", has_text="Cancel").click()
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
     for _ in range(50):
         if not spins(button):
             break
         page.wait_for_timeout(100)
     assert not spins(button) and not hits, "cancelled in its dialog: no request, the spinner gone"
     button.click()
-    page.locator(DELETE_DIALOG).last.locator("button", has_text="Close Session").click()
+    page.locator(DELETE_DIALOG).last.get_by_role("button", name="Close Session", exact=True).click()
     for _ in range(50):
         if hits:
             break

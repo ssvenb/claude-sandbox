@@ -227,7 +227,8 @@ def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across
     ["spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py", "spec/check.py", "spec/REQUIREMENTS.md"],
 ], ids=["its acceptance folder", "its tests", "the check and all its tests"])
 def test_ci_01_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
-    """CI-01 (SPEC-10): the model check's tests in spec/tests/ run on no push, in no job."""
+    """CI-01 (SPEC-10): the model check's tests in spec/tests/ run in no unit or acceptance job of a push (the
+    model check's own job runs them, SPEC-10)."""
     got = push(tmp_path, changed=changed)
     named = {key: folders for key, folders in got.items() if any(f.startswith("spec") for f in folders)}
     assert not named, f"a push changing {changed} runs the model check's tests: {named}"

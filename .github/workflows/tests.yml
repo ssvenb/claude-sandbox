@@ -32,7 +32,7 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     outputs:
-      # A draft pull request runs no integration stage (CI-05); the model check it does (SPEC-10).
+      # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
       plugins: ${{ !github.event.pull_request.draft && steps.filter.outputs.plugins || '' }}
       # The image's and the tests across components': on a pull request into the default branch also any
@@ -42,7 +42,8 @@ jobs:
       server: ${{ !github.event.pull_request.draft && steps.filter.outputs.server || '' }}
       browser: ${{ !github.event.pull_request.draft && steps.filter.outputs.browser || '' }}
       image: ${{ !github.event.pull_request.draft && (steps.filter.outputs.image == 'true' || steps.kept.outputs.image == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
-      spec: ${{ steps.filter.outputs.spec }}
+      # The model check (SPEC-10): a push's from what it changes (CI-06), a ready pull request's from its filter.
+      spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
       # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
       # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
       # unit folder (CI-05) and no acceptance folders alone.
@@ -171,8 +172,8 @@ jobs:
               - agents/**
               - src/services/**
             # The requirements' model check (SPEC-10): the requirements, the models, the check's own
-            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow;
-            # drafts included, on no other pull request and on no push.
+            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow; on a
+            # pull request that is not a draft (a push: .github/ci.py's SPEC, the same files).
             spec:
               - spec/**
               - pyproject.toml
@@ -506,7 +507,9 @@ jobs:
 
   # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md):
   # the check's own tests, then each model under spec/models against the requirements, with the Z3
-  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25).
+  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25). On a push
+  # and a pull request that is not a draft changing what it depends on (SPEC-10); a failure in any shard
+  # fails the event's check (SPEC-11).
   spec:
     name: Requirements' model check (Z3)
     needs: changes

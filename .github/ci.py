@@ -7,7 +7,8 @@ a draft, every unit test and the integration and acceptance folders of the compo
                                                       line; BEFORE the branch's head before the push
     ci.py changed ... | ci.py push                    a GitHub output line per name: unit= (pytest's
                                                       folders), vitest= (the page's test runner's),
-                                                      <job>_acceptance= for each job, space-separated
+                                                      <job>_acceptance= for each job, space-separated,
+                                                      spec=true where it runs the model check (SPEC-10)
     ci.py units                                       unit= and vitest= of every component (CI-05)
     ci.py folders KIND... -- ROOT...                  each ROOT/tests/KIND there is (ROOT . the
                                                       repository's tests/KIND), space-separated
@@ -55,6 +56,11 @@ PARTS = {
 ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*")}
 NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
+
+
+# What the model check depends on (SPEC-10): spec/, the solver's pins, the model check's workflow; the
+# pull request's path filter `spec` in tests.yml names the same.
+SPEC = ("spec/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")
 
 
 def harness(path: str) -> bool:
@@ -113,8 +119,10 @@ def unit_folders(components, root: Path) -> tuple[list, list]:
 
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: each name's folders, in the order first named."""
-    acceptance, changed = {name: [] for name in NAMES}, []
+    acceptance, changed, spec = {name: [] for name in NAMES}, [], []
     for path in filter(None, (p.strip() for p in paths)):
+        if path.startswith(SPEC) and not spec:
+            spec.append("true")
         if harness(path):
             changed.extend(c for c in every_component(root) if c not in changed)
             continue
@@ -129,7 +137,8 @@ def push(paths, root: Path = Path(".")) -> dict:
     if changed and "tests" not in changed:
         changed.append("tests")  # the tests across components: every component's are theirs
     pytest, vitest = unit_folders(changed, root)
-    return {"unit": pytest, "vitest": vitest, **{f"{name}_acceptance": acceptance[name] for name in NAMES}}
+    return {"unit": pytest, "vitest": vitest, **{f"{name}_acceptance": acceptance[name] for name in NAMES},
+            "spec": spec}
 
 
 def folders(kinds, roots, root: Path = Path(".")) -> list:

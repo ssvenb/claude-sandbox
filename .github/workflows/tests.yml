@@ -1,10 +1,11 @@
 name: tests
 
 # Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
-# component it changes (CI-03) and the acceptance folders it changes (CI-04). A pull request that is
-# not a draft, this repository's integration stage: the integration and acceptance tests of the
-# components it changes and of those depending on them (CI-05), no unit tests; a draft runs none of
-# them until it is marked ready for review.
+# component it changes (CI-03) and the acceptance folders it changes (CI-04), what it changes taken
+# against the branch's head before it (CI-06). A pull request that is not a draft, this repository's
+# integration stage: every unit test, and the integration and acceptance tests of the components it
+# changes and of those depending on them (CI-05); a draft runs none of them until it is marked ready
+# for review (CI-11).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -31,7 +32,7 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     outputs:
-      # A draft pull request runs no integration stage (CI-05); the model check it does (SPEC-10).
+      # A draft pull request runs no integration stage (CI-05), nor the model check (SPEC-10).
       core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
       plugins: ${{ !github.event.pull_request.draft && steps.filter.outputs.plugins || '' }}
       # The image's and the tests across components': on a pull request into the default branch also any
@@ -41,11 +42,13 @@ jobs:
       server: ${{ !github.event.pull_request.draft && steps.filter.outputs.server || '' }}
       browser: ${{ !github.event.pull_request.draft && steps.filter.outputs.browser || '' }}
       image: ${{ !github.event.pull_request.draft && (steps.filter.outputs.image == 'true' || steps.kept.outputs.image == 'true' || github.base_ref == github.event.repository.default_branch && steps.filter.outputs.broad == 'true') || '' }}
-      spec: ${{ steps.filter.outputs.spec }}
-      # On a push: the unit folders (pytest's, the page test runner's) and each job's acceptance/
-      # folders, space-separated; empty on a pull request.
-      unit: ${{ steps.push.outputs.unit }}
-      vitest: ${{ steps.push.outputs.vitest }}
+      # The model check (SPEC-10): a push's from what it changes (CI-06), a ready pull request's from its filter.
+      spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}
+      # On a push: the unit folders (pytest's, the page test runner's) of the components it changes and
+      # each job's acceptance/ folders, space-separated; on a pull request that is not a draft, every
+      # unit folder (CI-05) and no acceptance folders alone.
+      unit: ${{ steps.push.outputs.unit || steps.units.outputs.unit }}
+      vitest: ${{ steps.push.outputs.vitest || steps.units.outputs.vitest }}
       core_acceptance: ${{ steps.push.outputs.core_acceptance }}
       plugins_acceptance: ${{ steps.push.outputs.plugins_acceptance }}
       cross_acceptance: ${{ steps.push.outputs.cross_acceptance }}
@@ -59,26 +62,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}  # the branch's history and the default branch's, for the merge base
-      # CI-06: on the default branch and on an open pull request's base (an integration branch), what the
-      # push does; on any other branch, what it changes against the branch it is based on (its pull
-      # request's base, else the nearest open pull request's base, else the default branch).
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}  # every branch's history: the heads before the push
+      # CI-06, on every branch: what the push changes against the branch's head before it; a new branch or
+      # a force-push (that head no ancestor), every file its commits change against their first parent,
+      # its commits those no branch head before the push reaches (the old head fetched by its sha).
       - name: The tests this push runs
         id: push
         if: github.event_name == 'push'
         env:
-          DEFAULT: ${{ github.event.repository.default_branch }}
           BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          # The API out of reach: as with no open pull request, the default branch (more tests, never fewer).
-          pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100") \
-            || { echo "::warning::the open pull requests are unknown; comparing with $DEFAULT"; pulls='[]'; }
-          base=$(printf '%s' "$pulls" | python3 -I .github/ci.py base "$GITHUB_REF_NAME" "$DEFAULT" "$BEFORE")
-          echo "compared with $base"
-          changed=$(git diff --name-only "$base" HEAD)
+          changed=$(python3 -I .github/ci.py changed "$GITHUB_REF_NAME" "$BEFORE")
+          printf 'changed:\n%s\n' "$changed"
           # A file of no component (examples/, spec/, .github/, run.sh, …) runs tests/unit: .github/ci.py (CI-18).
           printf '%s\n' "$changed" | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
+      # CI-05: a pull request that is not a draft runs every component's unit tests and tests/unit.
+      - name: Every unit test (a pull request ready for review)
+        id: units
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        run: python3 -I .github/ci.py units | tee -a "$GITHUB_OUTPUT"
       - name: The parts with tests to run
         id: parts
         env:
@@ -170,8 +172,8 @@ jobs:
               - agents/**
               - src/services/**
             # The requirements' model check (SPEC-10): the requirements, the models, the check's own
-            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow;
-            # drafts included, on no other pull request and on no push.
+            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow; on a
+            # pull request that is not a draft (a push: .github/ci.py's SPEC, the same files).
             spec:
               - spec/**
               - pyproject.toml
@@ -215,8 +217,9 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q tests/acceptance/test_unit_commands.py
 
-  # On a push: the unit tests of each component it changes (CI-03), pytest's and the page test
-  # runner's (the page's, the plugins' and agents' page code), with the page's type check.
+  # On a push: the unit tests of each component it changes (CI-03); on a pull request that is not a
+  # draft, every one (CI-05); pytest's and the page test runner's (the page's, the plugins' and agents'
+  # page code), with the page's type check.
   unit:
     name: Unit tests
     needs: changes
@@ -504,7 +507,9 @@ jobs:
 
   # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md):
   # the check's own tests, then each model under spec/models against the requirements, with the Z3
-  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25).
+  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25). On a push
+  # and a pull request that is not a draft changing what it depends on (SPEC-10); a failure in any shard
+  # fails the event's check (SPEC-11).
   spec:
     name: Requirements' model check (Z3)
     needs: changes

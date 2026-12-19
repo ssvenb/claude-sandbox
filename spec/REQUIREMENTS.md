@@ -1715,7 +1715,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-154** The example orchestrator role shall brief the orchestrator to wait for the result of each session it started, and to end its turn only when none of its sessions is still working or when it waits for an answer from the user, and not to wait for an approval from the user that it may give itself.
 - **ORC-141** The example reviewer role shall brief the reviewer to count as a blocking finding a change to a file under an `acceptance/` folder after the quality engineer's head commit its task names.
 - **ORC-142** The example reviewer role shall brief the reviewer to compare the quality engineer's CI run its task names with the pull request's CI, and to count as a blocking finding an acceptance test the quality engineer wrote that neither failed in that run nor has a reason the quality engineer gave, or, once the pull request is marked ready for review, that does not pass on its head commit.
-- **ORC-143** The example quality-engineer role shall brief the quality engineer that it owns CI, the workflows and everything else under `.github/`: that CI runs each repository's tests by the layout and the stages of "Tests in CI" (CI-01, CI-03 to CI-05), with the integration stage on a pull request or on a push to an integration branch as the repository has it, and to add what a repository's workflows lack of them.
+- **ORC-143** The example quality-engineer role shall brief the quality engineer that it owns CI, the workflows and everything else under `.github/`: that CI runs each repository's tests by the layout and the stages of "Tests in CI" (CI-01, CI-03 to CI-05), with the integration stage on a pull request that is not a draft (CI-05, CI-11), and to add what a repository's workflows lack of them.
 - **ORC-144** The example quality-engineer role shall brief the quality engineer to run locally only the tests that cover its changes and to leave whole test suites to CI.
 - **ORC-145** The example coding role shall brief the coder to open its pull request as a draft, and to mark it ready for review (`gh pr ready`) only once the reviewer's review of its head commit on the pull request says it found no blocking finding.
 - **ORC-146** The example coding role shall brief the coder, when CI fails on its pull request after it was marked ready for review, to turn it back into a draft (`gh pr ready --undo`) before it pushes a fix, and to wait for the reviewer's new review of the fix.
@@ -2017,8 +2017,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › vpn (with its › NetBird and › AnyConnect), › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › vpn and › virtualization.
 - **SPEC-46** The security model's model shall name as its modelled section SECURITY.md's Security model.
 - **SPEC-47** The CI model shall name as its modelled section REQUIREMENTS.md's Tests in CI.
-- **SPEC-10** When a pull request, a draft one included, changes a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no other pull request and on no push.
-- **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
+- **SPEC-10** When a push changes (CI-06), or a pull request that is not a draft is opened, reopened, pushed to or marked ready for review and changes (CI-07), a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no draft pull request and no other push or pull request.
+- **SPEC-11** If the model check or its tests fail, then CI shall fail the check of the push or pull request event that ran them.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.
 - **SPEC-24** If the solver answers a query with unknown, then the model check shall fail, naming the query's requirement IDs and the solver's reason.
 - **SPEC-25** If the model check runs longer than 10 minutes, then the model check shall stop and fail.
@@ -2042,13 +2042,13 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ## Tests in CI
 
-How the repository's tests are laid out and when CI runs them: unit tests on every push, integration
-and acceptance tests in the integration stage, which in this repository is a pull request (other
-repositories may have integration branches for it).
+How the repository's tests are laid out and when CI runs them: unit tests on every push and all of them
+on a pull request that is not a draft, integration and acceptance tests in the integration stage, a pull
+request that is not a draft, and besides only the acceptance tests a push changes.
 
 - **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`); `spec/` is no component: the model check's tests in `spec/tests/` keep no such split and run only as SPEC-10 says.
 - **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
-- **CI-06** CI shall take what a push changes, for the tests it runs on that push, on the default branch and on a branch that is the base branch of an open pull request (an integration branch) as what the push changes against the branch's head before it, and on any other branch as what its branch changes against its merge base with the branch it is based on: the base branch of its open pull request, or the nearest of those bases where it has more than one; where it has no open pull request, the nearest branch other than itself that is the base branch of an open pull request; and where there is none, the default branch; the nearest of several being the one whose merge base with the pushed commit has the fewest commits between it and that commit, and, of two as near, the default branch where it is one of them, else the first by name.
+- **CI-06** CI shall take what a push changes, for the tests it runs on that push, on every branch, the default branch included, as what the push changes against the branch's head before the push, or, where the branch has no head before the push (a new branch) or that head is not an ancestor of the pushed commit (as after a force-push), as every file that one of the push's commits changes against its first parent, or every file of it where it has no parent, the push's commits being those reachable from the pushed commit and from no branch head the repository held before the push, the pushed branch's own included, whatever number of commits the push event lists.
 - **CI-07** CI shall take what a pull request changes as what it changes against its base branch.
 
 On a push, the unit tests and the acceptance folders it changes:
@@ -2061,9 +2061,9 @@ On a push, the unit tests and the acceptance folders it changes:
 - **CI-04** When a push changes a file under a component's `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
 - **CI-10** When a branch is pushed to, the default branch included, CI shall run on that push no integration tests, and no acceptance tests but those of the `acceptance/` folders CI-04 names.
 
-On a pull request, the integration stage:
+On a pull request, every unit test and the integration stage:
 
-- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes, and no unit tests.
+- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the unit tests of every component, the unit tests across components (`tests/unit/`), and the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes.
 - **CI-20** When a pull request into a branch other than the default branch is opened, reopened, pushed to or marked ready for review, CI shall take, for what CI-05 runs, neither the image's tests (`tests/e2e/`, CI-02) as depending on the files `.dockerignore` keeps out of the image (such as `plugins/*/tests/` and `agents/*/tests/`) or on the files of `src/services/` outside its `container/` parts, nor the tests across components (`tests/`) as depending on a plugin's or an agent's tests (`plugins/*/tests/`, `agents/*/tests/`).
 - **CI-21** When a pull request into the default branch that is not a draft and changes a file under `plugins/`, `agents/` or `src/services/`, their tests included, is opened, reopened, pushed to or marked ready for review, CI shall run the image's tests (`tests/e2e/`) and the integration and acceptance tests across components (`tests/`).
 - **CI-12** When a pull request that is not a draft and changes the shared test harness (`conftest.py`, `tests/support/`, `tests/stubs/`), the dependency pins (`pyproject.toml`, `uv.lock`) or the tests' workflow (`.github/workflows/tests.yml`) is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of every component.
@@ -2072,9 +2072,9 @@ On a pull request, the integration stage:
 On every push and pull request, the checks beside the tests:
 
 - **CI-13** When a branch is pushed to, or a pull request, a draft included, is opened, reopened, pushed to or marked ready for review, CI shall check the repository's Python code against the lint rules of `pyproject.toml`, and fail that run's check where a rule finds something.
-- **CI-14** When a push or a pull request, a draft included, changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, and fail that run's check where a block does not parse or a state diagram's transition label holds a `;`.
-- **CI-15** CI shall take what a push changes, for the Mermaid check, as what it changes against the branch's head before the push, or, where the branch is new, against its merge base with the default branch.
-- **CI-16** When a push or a pull request changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.
+- **CI-14** When a push changes a Markdown file, or a pull request that is not a draft is opened, reopened, pushed to or marked ready for review and changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, fail that run's check where a block does not parse or a state diagram's transition label holds a `;`, and parse no Mermaid block for a draft pull request's event.
+- **CI-15** CI shall take what a push changes, for the Mermaid check, as CI-06 takes it for the tests, and what a pull request changes as CI-07 takes it.
+- **CI-16** When a push, or a pull request that is not a draft as CI-14 names its events, changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.
 
 A superseded run:
 

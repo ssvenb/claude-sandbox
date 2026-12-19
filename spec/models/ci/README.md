@@ -18,7 +18,7 @@ stateDiagram-v2
     state "No unit tests" as NoUnit
     state "Only tests/unit" as Cross
     state "Changed acceptance folders run, no integration tests" as Acc
-    state "Integration stage" as Integ
+    state "Every unit test and the integration stage" as Integ
     state "No unit, integration or acceptance tests" as Nothing
     state "Lint and Mermaid checks" as Checks
     state "Run's check failed" as Failed
@@ -35,12 +35,15 @@ stateDiagram-v2
     Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
     NoUnit --> Acc : (CI-04, CI-10)
     Cross --> Acc : (CI-04, CI-10)
-    Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), no unit tests (CI-05)
+    Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), every unit test (CI-05)
     Ready --> Integ : into the default branch with plugin, agent or service files changed, the image tests and the tests across components (CI-21)
     Draft --> Nothing : (CI-11)
+    state "Lint check only" as Lint
     Acc --> Checks
     Integ --> Checks
-    Nothing --> Checks
+    Nothing --> Lint : a draft, no Mermaid check (CI-14)
+    Lint --> Failed : a lint finding (CI-13)
+    Lint --> Passed : no lint finding (CI-13)
     Checks --> Failed : a lint finding (CI-13), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
     Checks --> Passed : no lint finding, every checked Mermaid block parses (CI-13, CI-14, CI-16)
     Failed --> [*]
@@ -48,8 +51,9 @@ stateDiagram-v2
 ```
 
 The lint check runs on every push and pull request event, drafts included (CI-13). The Mermaid check
-parses the Mermaid blocks of each Markdown file the run changes (CI-14), and of every model's README
-when it changes the Mermaid check's workflow (CI-16).
+runs on a push and on a pull request event that is not a draft, on no draft (CI-14): it parses the Mermaid
+blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every
+model's README when the run changes the Mermaid check's workflow (CI-16).
 
 A push that changes a file of no component outside the shared test harness (`examples/`, `spec/`,
 `.github/`, `run.sh`, `install.sh`, `README.md`, `pyproject.toml`, …) runs the unit tests across
@@ -57,10 +61,11 @@ components (CI-18) and no component's unit tests but those of the components it 
 changes the shared test harness runs every component's unit tests (CI-17). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
 
-What a push changes (CI-06) is taken on the default branch and on an integration branch (the base branch
-of an open pull request) against the branch's head before the push, and on any other branch against its
-merge base with the branch it is based on: its open pull request's base, else the nearest branch that is
-an open pull request's base, else the default branch.
+What a push changes (CI-06) is taken on every branch against the branch's head before the push, so a
+later push that leaves an `acceptance/` folder alone does not run its tests again. Where the branch is new
+or that head is not an ancestor of the pushed commit (a force-push), it is every file changed by the
+push's commits: those reachable from the pushed commit and from no branch head the repository held
+before the push, each against its first parent (a root commit: all its files).
 
 On a pull request into another branch than the default one, the image's tests do not depend on the files
 `.dockerignore` keeps out of the image or on `src/services/` outside its `container/` parts, and the tests

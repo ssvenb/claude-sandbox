@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push, the unit tests of each
-component it changes (CI-03) and the acceptance folders it changes (CI-04); on a pull request, the
-integration and acceptance folders of the components a job covers (CI-05).
+component it changes (CI-03) and the acceptance folders it changes (CI-04); on a pull request that is not
+a draft, every unit test and the integration and acceptance folders of the components a job covers (CI-05).
 
-    git diff --name-only BASE HEAD | ci.py push      a GitHub output line per name: unit= (pytest's
+    ci.py changed BRANCH BEFORE                       the files a push to BRANCH changes (CI-06), one a
+                                                      line; BEFORE the branch's head before the push
+    ci.py changed ... | ci.py push                    a GitHub output line per name: unit= (pytest's
                                                       folders), vitest= (the page's test runner's),
-                                                      <job>_acceptance= for each job, space-separated
+                                                      <job>_acceptance= for each job, space-separated,
+                                                      spec=true where it runs the model check (SPEC-10)
+    ci.py units                                       unit= and vitest= of every component (CI-05)
     ci.py folders KIND... -- ROOT...                  each ROOT/tests/KIND there is (ROOT . the
                                                       repository's tests/KIND), space-separated
-    PULLS | ci.py base BRANCH DEFAULT BEFORE          the commit a push to BRANCH is compared with
-                                                      (CI-06), PULLS the API's open pull requests
     ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins) with tests to
                                                       run, as a JSON matrix: of the push's acceptance
                                                       FOLDERs, else of the pull request's folders
@@ -21,7 +23,6 @@ A component (CI-01) is src/<layer>, plugins/<name>, agents/<name>, drivers/<name
 tests across components, which count every component's change as theirs). The standard library alone.
 """
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -55,6 +56,11 @@ PARTS = {
 ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*")}
 NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
+
+
+# What the model check depends on (SPEC-10): spec/, the solver's pins, the model check's workflow; the
+# pull request's path filter `spec` in tests.yml names the same.
+SPEC = ("spec/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")
 
 
 def harness(path: str) -> bool:
@@ -113,8 +119,10 @@ def unit_folders(components, root: Path) -> tuple[list, list]:
 
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: each name's folders, in the order first named."""
-    acceptance, changed = {name: [] for name in NAMES}, []
+    acceptance, changed, spec = {name: [] for name in NAMES}, [], []
     for path in filter(None, (p.strip() for p in paths)):
+        if path.startswith(SPEC) and not spec:
+            spec.append("true")
         if harness(path):
             changed.extend(c for c in every_component(root) if c not in changed)
             continue
@@ -129,7 +137,8 @@ def push(paths, root: Path = Path(".")) -> dict:
     if changed and "tests" not in changed:
         changed.append("tests")  # the tests across components: every component's are theirs
     pytest, vitest = unit_folders(changed, root)
-    return {"unit": pytest, "vitest": vitest, **{f"{name}_acceptance": acceptance[name] for name in NAMES}}
+    return {"unit": pytest, "vitest": vitest, **{f"{name}_acceptance": acceptance[name] for name in NAMES},
+            "spec": spec}
 
 
 def folders(kinds, roots, root: Path = Path(".")) -> list:
@@ -143,47 +152,36 @@ def folders(kinds, roots, root: Path = Path(".")) -> list:
     return found
 
 
-def pulls(text: str) -> list:
-    """The pull requests in the API's answer: one JSON array, or one per page (`gh api --paginate`)."""
-    found, decoder, at = [], json.JSONDecoder(), 0
-    while True:
-        while at < len(text) and text[at].isspace():
-            at += 1
-        if at == len(text):
-            return found
-        page, at = decoder.raw_decode(text, at)
-        found.extend(page if isinstance(page, list) else [page])
-
-
 def git(*args) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def base(branch: str, default: str, before: str, open_pulls: list, repo: str = "") -> str:
-    """The commit a push to `branch` is compared with (CI-06): on the default branch and on an open pull
-    request's base, its head before the push; else the merge base with its open pull request's base (the
-    nearest of several), else with the nearest open pull request's base other than itself, else with the
-    default branch. Nearest: fewest commits from the merge base to HEAD; of two as near, the default
-    branch, else the first by name. A base not fetched (no origin/<name>) is passed over."""
-    bases = {(p.get("base") or {}).get("ref") for p in open_pulls} - {None}
-    if branch == default or branch in bases:
-        return before
+def has_commit(sha: str) -> bool:
+    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
 
-    def ours(p):  # its pull request: from this repository's branch (a fork's of the same name is not)
-        head = p.get("head") or {}
-        return head.get("ref") == branch and (not repo or ((head.get("repo") or {}).get("full_name") in (None, repo)))
-    own = {p["base"]["ref"] for p in open_pulls if ours(p) and (p.get("base") or {}).get("ref")}
-    candidates = sorted(own or (bases - {branch}) or {default})
-    nearest = None
-    for name in candidates:
-        try:
-            merge_base = git("merge-base", f"origin/{name}", "HEAD")
-        except subprocess.CalledProcessError:
-            continue
-        key = (int(git("rev-list", "--count", f"{merge_base}..HEAD")), name != default, name)
-        if nearest is None or key < nearest[0]:
-            nearest = (key, merge_base)
-    return nearest[1] if nearest else git("merge-base", f"origin/{default}", "HEAD")
+
+def changed(branch: str, before: str) -> list:
+    """The files a push to `branch` changes (CI-06): against `before`, the branch's head before the push,
+    where it is an ancestor of HEAD; else (a new branch, a force-push) every file one of the push's
+    commits changes against its first parent (a root commit: all its files), the push's commits being
+    those HEAD reaches and no branch head before the push does: the other branches' (origin/*) and
+    `before`, fetched by its sha where the checkout lacks it (a force-push's old head)."""
+    old = before.strip("0") and before
+    if old and has_commit(old) and subprocess.run(["git", "merge-base", "--is-ancestor", old, "HEAD"]).returncode == 0:
+        return git("diff", "--name-only", "--no-renames", old, "HEAD").splitlines()
+    if old and not has_commit(old):
+        fetched = subprocess.run(["git", "fetch", "-q", "--no-tags", "origin", old], capture_output=True, text=True)
+        if fetched.returncode != 0 or not has_commit(old):  # more tests, never fewer
+            print(f"::warning::the branch's head before the push ({old}) is out of reach: {fetched.stderr.strip()}",
+                  file=sys.stderr)
+    heads = [r for r in git("for-each-ref", "--format=%(refname)", "refs/remotes/origin").split()
+             if r not in (f"refs/remotes/origin/{branch}", "refs/remotes/origin/HEAD")]
+    if old and has_commit(old):
+        heads.append(old)
+    found = git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "HEAD",
+                "--not", *heads, "--").splitlines() if heads else \
+        git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "HEAD").splitlines()
+    return list(dict.fromkeys(f for f in found if f.strip()))
 
 
 def within(a: str, b: str) -> bool:
@@ -240,8 +238,12 @@ def main(argv) -> int:
         split = argv.index("--")
         print(" ".join(folders(argv[1:split], argv[split + 1:])))
         return 0
-    if argv[:1] == ["base"] and len(argv) == 4:
-        print(base(*argv[1:], pulls(sys.stdin.read()), os.environ.get("GITHUB_REPOSITORY", "")))
+    if argv[:1] == ["changed"] and len(argv) == 3:
+        print("\n".join(changed(*argv[1:])))
+        return 0
+    if argv[:1] == ["units"]:
+        pytest, vitest = unit_folders(every_component(Path(".")), Path("."))
+        print(f"unit={' '.join(pytest)}\nvitest={' '.join(vitest)}")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

@@ -1,11 +1,15 @@
 """Acceptance tests of what CI runs on a pull request into the default branch and into another branch
-(REQUIREMENTS.md, "Tests in CI": CI-20, CI-21), through .github/workflows/tests.yml as GitHub runs it:
+(REQUIREMENTS.md, "Tests in CI": CI-05, CI-11, CI-20, CI-21; SPEC-10, SPEC-11 for the model check), through .github/workflows/tests.yml as GitHub runs it:
 the "What changed" job's path filter steps (dorny/paths-filter: each filter's patterns matched with
 picomatch, `dot` on, a file matching a filter where it matches some of its patterns, or every one of them
 under `predicate-quantifier: every`), the job's outputs from them, and each job's `if:` over those outputs,
 for a pull request event that changes these files. The workflow is read as text: the standard library
-has no YAML parser."""
+has no YAML parser. Which unit tests a pull request runs (CI-05) is the "What changed" job's steps and the
+unit job's run in a small repository of their own, with stand-ins for uv and npm that note what they run."""
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -148,7 +152,7 @@ def matcher(pattern):
 
 # --- GitHub's expressions, as far as the workflow's go ---------------------------------------------------
 
-TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|'(?:[^']|'')*'|[A-Za-z_][\w.-]*)")
+TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|'(?:[^']|'')*'|\d+(?:\.\d+)?|[A-Za-z_][\w.-]*)")
 
 
 def evaluate(expr, context):
@@ -203,6 +207,8 @@ def evaluate(expr, context):
             return t == "true"
         if t == "null":
             return None
+        if t[0].isdigit():
+            return float(t)
         v = context
         for part in t.split("."):
             v = v.get(part) if isinstance(v, dict) else None
@@ -349,3 +355,285 @@ def test_ci_21_a_draft_pr_into_the_default_branch_runs_neither():
     """CI-21 is a ready pull request's; a draft runs no integration stage (CI-11)."""
     runs = pull_request(["plugins/github/tests/unit/test_c.py", "src/services/agent/host/x.py"], DEFAULT, draft=True)
     assert not runs["image"] and not runs["cross"], runs
+
+
+# --- CI-05: a pull request that is not a draft runs every unit test ------------------------------------------
+# The "What changed" job's steps run as GitHub runs them (a `uses:` step's: the path filters' as above, any
+# other's none), then the unit job's, in a small repository of components of each kind (CI-01) with unit
+# tests pytest's and the page test runner's; `uv run pytest` and `npm test` note the folders they are given.
+
+TREE = [
+    "src/broker/x.py", "src/broker/tests/unit/test_a.py", "src/broker/tests/acceptance/test_acc.py",
+    "src/common/y.py", "src/common/tests/unit/test_b.py",
+    "plugins/github/plugin.py", "plugins/github/tests/unit/test_c.py", "plugins/github/tests/unit/w.test.tsx",
+    "agents/claude/agent.py", "agents/claude/tests/unit/test_d.py",
+    "drivers/web/server.py", "drivers/web/tests/unit/test_e.py",
+    "web/src/App.tsx", "web/tests/unit/app.test.ts",
+    "tests/unit/test_architecture.py", "tests/acceptance/test_t.py", "conftest.py",
+    "spec/REQUIREMENTS.md", "pyproject.toml",
+]
+EVERY_PYTEST = {"src/broker/tests/unit", "src/common/tests/unit", "plugins/github/tests/unit",
+                "agents/claude/tests/unit", "drivers/web/tests/unit", "tests/unit"}
+EVERY_VITEST = {"plugins/github/tests/unit", "web/tests/unit"}
+
+
+def run_script(step) -> str:
+    """A step's `run:` script, dedented ("" where it has none)."""
+    keys = mapping(step)
+    if "run" not in keys:
+        return ""
+    value = step[keys["run"]].split(":", 1)[1].strip()
+    if value not in ("|", "|-"):
+        return value + "\n"
+    lines = block(step, keys["run"])
+    top = min(indent(line) for line in lines if line.strip())
+    return "\n".join(line[top:] for line in lines) + "\n"
+
+
+def env_of(lines, context) -> dict:
+    """An `env:` mapping's values, interpolated; a flow mapping `{ A: "x" }` too."""
+    keys = mapping(lines)
+    if "env" not in keys:
+        return {}
+    value = lines[keys["env"]].split(":", 1)[1].strip()
+    if value.startswith("{"):
+        pairs = [p.split(":", 1) for p in value.strip("{} ").split(",") if ":" in p]
+    else:
+        pairs = [line.strip().split(":", 1) for line in block(lines, keys["env"])
+                 if line.strip() and not line.strip().startswith("#")]
+    return {k.strip(): interpolate(re.sub(r"\s+#.*$", "", v).strip().strip("'\""), context) for k, v in pairs}
+
+
+def stand_ins(tmp_path, fail="") -> tuple[Path, Path]:
+    """A bin directory whose uv and npm note each call's arguments in the log, one line a call, and fail
+    (exit 1) where the call's arguments hold `fail`."""
+    bin_, log = tmp_path / "bin", tmp_path / "calls.log"
+    bin_.mkdir()
+    log.write_text("")
+    for tool in ("uv", "npm"):
+        stop = f'case "$*" in *"{fail}"*) exit 1 ;; esac\n' if fail else ""
+        (bin_ / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> \'{log}\'\n{stop}')
+        (bin_ / tool).chmod(0o755)
+    return bin_, log
+
+
+def execute(step, context, root, bin_, tmp_path, check=True):
+    """Run a step's script as GitHub does (bash -eo pipefail, its `${{ }}` interpolated, its env): its
+    GITHUB_OUTPUT read back, or (check False) its exit status."""
+    output = tmp_path / "github_output"
+    output.write_text("")
+    github = context["github"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    env.update(context["env"], **env_of(step, context), GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="o/r",
+               GITHUB_EVENT_NAME=github["event_name"], GITHUB_BASE_REF=github.get("base_ref") or "",
+               GITHUB_REF_NAME=github["ref_name"], GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               PATH=f"{bin_}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(step), context)], cwd=root,
+                          capture_output=True, text=True, env=env)
+    if not check:
+        return done.returncode
+    assert done.returncode == 0, done.stdout + done.stderr
+    return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+
+
+def git(root, *args) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                          cwd=root, check=True, capture_output=True, text=True,
+                          env={**{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))},
+                               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}).stdout.strip()
+
+
+def touch(root, files):
+    for f in files:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        with open(root / f, "a") as out:
+            out.write("# changed\n")
+
+
+class Event:
+    """A push (to `feature`, cut from main: an earlier push changing `earlier`, then this one changing
+    `files`) or a pull request (into `base`, changing `files`) in the small repository, as the workflow
+    sees it: the "What changed" job's steps run, its outputs; then any job's `if:`, or its steps run."""
+
+    def __init__(self, tmp_path, files, event="pull_request", base=DEFAULT, draft=False, earlier=(), fail=""):
+        self.tmp_path, self.root = tmp_path, tmp_path / "repo"
+        for f in TREE:
+            (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / f).write_text("# x\n")
+        (self.root / ".github/workflows").mkdir(parents=True)
+        shutil.copy(REPO / ".github/ci.py", self.root / ".github/ci.py")
+        shutil.copy(WORKFLOW, self.root / ".github/workflows/tests.yml")
+        self.bin, self.log = stand_ins(tmp_path, fail)
+        if event == "push":
+            git(self.root, "init", "-q", "-b", "main")
+            git(self.root, "add", "-A")
+            git(self.root, "commit", "-q", "-m", "base")
+            git(self.root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            git(self.root, "checkout", "-q", "-b", "feature")
+            if earlier:
+                touch(self.root, earlier)
+                git(self.root, "add", "-A")
+                git(self.root, "commit", "-q", "-m", "earlier")
+            before = git(self.root, "rev-parse", "HEAD")
+            touch(self.root, files)
+            git(self.root, "add", "-A")
+            git(self.root, "commit", "-q", "-m", "the push")
+            git(self.root, "update-ref", "refs/remotes/origin/feature", "HEAD")
+            self.github = {"event_name": "push", "base_ref": "", "head_ref": "", "ref_name": "feature",
+                           "event": {"repository": {"default_branch": DEFAULT}, "before": before}, "token": "t"}
+        else:
+            self.github = {"event_name": "pull_request", "base_ref": base, "head_ref": "feature", "ref_name": "1/merge",
+                           "event": {"repository": {"default_branch": DEFAULT}, "pull_request": {"draft": draft},
+                                     "before": None}, "token": "t"}
+        self.jobs = jobs(WORKFLOW.read_text())
+        _, filter_steps = changes_job()
+        filtered = {f["id"]: f for f in filter_steps}
+        context = {"github": self.github, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+        changes = self.jobs["changes"]
+        for step in steps(changes):
+            keys = mapping(step)
+            sid = scalar(step, keys["id"]) if "id" in keys else None
+            if "if" in keys and not condition(scalar(step, keys["if"]), context):
+                if sid:
+                    context["steps"][sid] = {"outputs": {}}
+                continue
+            if sid in filtered:
+                result = {}
+                for name, patterns in filtered[sid]["filters"].items():
+                    ms = [matcher(p) for p in patterns]
+                    hit = [f for f in files if (all if filtered[sid]["every"] else any)(m(f) for m in ms)]
+                    result[name] = "true" if hit else "false"
+                context["steps"][sid] = {"outputs": result}
+            elif "run" in keys:
+                got = execute(step, context, self.root, self.bin, tmp_path)
+                if sid:
+                    context["steps"][sid] = {"outputs": got}
+        lines = changes.splitlines()
+        out_lines = block(lines, next(i for i, line in enumerate(lines) if line.strip() == "outputs:"))
+        self.outputs = {key: interpolate(scalar(out_lines, i), context) for key, i in mapping(out_lines).items()}
+
+    def context(self, matrix=None) -> dict:
+        return {"github": self.github, "needs": {"changes": {"outputs": self.outputs}}, "matrix": matrix or {},
+                "steps": {}, "env": {}}
+
+    def runs(self, name, matrix=None) -> bool:
+        """Whether the job's `if:` holds."""
+        lines = self.jobs[name].splitlines()[1:]
+        keys = mapping(lines)
+        return condition(scalar(lines, keys["if"]), self.context(matrix)) if "if" in keys else True
+
+    def run(self, name, matrix=None) -> bool | None:
+        """Run the job's steps (a `uses:` step's: none), as GitHub does: None where its `if:` does not hold;
+        else whether the job succeeded (each step's exit status, after a failure only `if: always()`-less
+        steps skipped, a step's or the job's `continue-on-error: true` keeping it a success)."""
+        if not self.runs(name, matrix):
+            return None
+        lines = self.jobs[name].splitlines()[1:]
+        keys = mapping(lines)
+        context = self.context(matrix)
+        context["env"] = env_of(lines, context)
+        job_tolerant = "continue-on-error" in keys and scalar(lines, keys["continue-on-error"]) == "true"
+        failed = False
+        for step in steps(self.jobs[name]):
+            skeys = mapping(step)
+            if failed or "run" not in skeys or ("if" in skeys and not condition(scalar(step, skeys["if"]), context)):
+                continue
+            code = execute(step, context, self.root, self.bin, self.tmp_path, check=False)
+            tolerant = "continue-on-error" in skeys and scalar(step, skeys["continue-on-error"]) == "true"
+            failed = code != 0 and not tolerant
+        return job_tolerant or not failed
+
+
+def ready_pull_request_units(tmp_path, files, base, draft=False) -> tuple[set, set]:
+    """The folders the unit job's pytest and the page's test runner run on a pull request into `base`
+    changing these files: (pytest's, vitest's), both empty where the unit job does not run."""
+    event = Event(tmp_path, files, base=base, draft=draft)
+    if not event.run("unit"):
+        return set(), set()
+    pytest, vitest = set(), set()
+    for call in event.log.read_text().splitlines():
+        words = call.split()
+        if words[:3] == ["uv", "run", "pytest"]:
+            pytest |= {w for w in words[3:] if not w.startswith("-") and (event.root / w).is_dir()}
+        if words[:2] == ["npm", "test"] and "--" in words:
+            vitest |= {w for w in words[words.index("--") + 1:] if not w.startswith("-") and (event.root / w).is_dir()}
+    return pytest, vitest
+
+
+@pytest.mark.parametrize("base", [DEFAULT, INTEG], ids=["into the default branch", "into another branch"])
+@pytest.mark.parametrize("files", [
+    ["src/broker/x.py"], ["plugins/github/tests/acceptance/test_p.py"], ["spec/REQUIREMENTS.md"],
+    ["web/src/App.tsx", "agents/claude/agent.py"],
+], ids=["one component", "an acceptance folder alone", "no component", "two components"])
+def test_ci_05_a_ready_pr_runs_the_unit_tests_of_every_component_and_across_components(tmp_path, files, base):
+    """CI-05: a pull request that is not a draft runs the unit tests of every component and tests/unit,
+    pytest's and the page's test runner's, whatever it changes."""
+    pytest_, vitest = ready_pull_request_units(tmp_path, files, base)
+    assert pytest_ == EVERY_PYTEST, f"a ready pull request into {base} changing {files} runs the unit tests of {sorted(pytest_)}"
+    assert vitest == EVERY_VITEST, f"a ready pull request into {base} changing {files} runs the page's unit tests of {sorted(vitest)}"
+
+
+def test_ci_11_a_draft_pr_runs_no_unit_tests(tmp_path):
+    """CI-11 (with CI-05): a draft pull request runs no unit tests of its own (its pushes' aside)."""
+    pytest_, vitest = ready_pull_request_units(tmp_path, ["src/broker/x.py", "web/src/App.tsx"], DEFAULT, draft=True)
+    assert not pytest_ and not vitest, f"a draft pull request runs the unit tests of {sorted(pytest_ | vitest)}"
+
+
+# --- SPEC-10, SPEC-11: the model check, on a push and on a pull request that is not a draft ----------------
+
+SPEC_FILES = ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/ARCHITECTURE.md", "spec/FORMAL_MODEL.md",
+              "spec/models/ci/ci.smt2", "spec/check.py", "spec/tests/test_check.py",
+              "spec/tests/acceptance/test_coverage.py", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"]
+OTHER_FILES = [["src/broker/x.py"], ["plugins/github/tests/acceptance/test_p.py"], ["examples/roles/r.json"],
+               ["web/src/App.tsx", "tests/unit/test_architecture.py"]]
+
+
+@pytest.mark.parametrize("path", SPEC_FILES)
+def test_spec_10_a_push_changing_the_model_checks_files_runs_the_model_check(tmp_path, path):
+    """SPEC-10: a push (to a branch with no pull request) changing a file under spec/, a solver pin or the
+    model check's workflow runs the model check's job."""
+    assert Event(tmp_path, [path], "push").runs("spec"), f"a push changing {path} runs no model check"
+
+
+@pytest.mark.parametrize("files", OTHER_FILES, ids=["a component", "an acceptance folder", "no component", "two"])
+def test_spec_10_a_push_changing_none_of_them_runs_no_model_check(tmp_path, files):
+    """SPEC-10: no other push."""
+    assert not Event(tmp_path, files, "push").runs("spec"), f"a push changing {files} runs the model check"
+
+
+def test_spec_10_a_later_push_not_changing_them_runs_no_model_check(tmp_path):
+    """SPEC-10 with CI-06: the branch's earlier push changed spec/REQUIREMENTS.md; this one, against the
+    branch's head before it, src/broker alone."""
+    event = Event(tmp_path, ["src/broker/x.py"], "push", earlier=["spec/REQUIREMENTS.md"])
+    assert not event.runs("spec"), "a later push leaving spec/ alone runs the model check again"
+
+
+@pytest.mark.parametrize("base", [DEFAULT, INTEG], ids=["into the default branch", "into another branch"])
+@pytest.mark.parametrize("path", SPEC_FILES)
+def test_spec_10_a_ready_pr_changing_the_model_checks_files_runs_the_model_check(tmp_path, path, base):
+    """SPEC-10: a pull request that is not a draft, changing one of them."""
+    assert Event(tmp_path, [path], base=base).runs("spec"), f"a ready pull request into {base} changing {path} runs no model check"
+
+
+@pytest.mark.parametrize("path", ["spec/REQUIREMENTS.md", "spec/check.py", "uv.lock", ".github/workflows/tests.yml"])
+def test_spec_10_a_draft_pr_runs_no_model_check(tmp_path, path):
+    """SPEC-10: no draft pull request, whatever it changes."""
+    assert not Event(tmp_path, [path], draft=True).runs("spec"), f"a draft pull request changing {path} runs the model check"
+
+
+@pytest.mark.parametrize("files", OTHER_FILES, ids=["a component", "an acceptance folder", "no component", "two"])
+def test_spec_10_a_ready_pr_changing_none_of_them_runs_no_model_check(tmp_path, files):
+    """SPEC-10: no other pull request."""
+    assert not Event(tmp_path, files).runs("spec"), f"a ready pull request changing {files} runs the model check"
+
+
+@pytest.mark.parametrize("fail", ["-rs spec", "spec/check.py"], ids=["its tests fail", "the model check fails"])
+@pytest.mark.parametrize("event", ["push", "pull_request"], ids=["a push", "a ready pull request"])
+def test_spec_11_a_failing_model_check_or_its_tests_fail_the_events_check(tmp_path, event, fail):
+    """SPEC-11: on the push or the pull request event that ran them (changing spec/REQUIREMENTS.md), the
+    model check's tests (pytest over spec/) or the model check (spec/check.py) failing fails its job (the
+    shard that runs the check), and with it the event's check; nothing lets the failure through."""
+    run = Event(tmp_path, ["spec/REQUIREMENTS.md"], event, fail=fail)
+    got = run.run("spec", {"shard": 0})
+    assert got is not None, f"a {event} changing spec/REQUIREMENTS.md runs no model check"
+    assert got is False, f"on a {event}, the model check's job succeeds where `{fail}` fails"

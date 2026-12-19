@@ -19,7 +19,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 8. **Components of one layer do not use each other.** No service daemon calls another (SVC-01). The service interface (`src/services/interface`) is the base of layer 3, not a component of it: every service is built on it, and a plugin, an agent or the driver interface reaches any service through its client wrappers on it.
 9. **The sandbox service's ops are told apart by their callers.** Its run helpers (`pass_*`, `pass_socket`, `sibling_pass`, `workspace_mirror`, …) are for a run's plugins and agent; its sessions and runs (`open_run`, start, attach, stop, …) are the driver interface's alone (each op declares its callers, SVC-27).
 10. **An implementation uses its interface and what that may use.**
-11. **`src/common` is beside the layers.** Layers 3–5 may use it; it uses nothing.
+11. **`src/common` is beside the layers.** Every layer may use it; it uses nothing.
 12. **Host and container sides are apart** (`host/`, `container/`). The image copies only `container/`.
 13. **A driver reads no manifest and runs no hook itself.** It asks the driver interface (`catalog.py`, `agents.py`).
 14. **New code goes where its kind lives** ([table](#where-new-code-goes)).

@@ -392,7 +392,7 @@ def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its
     job = workflow[workflow.index("\n  spec:\n"):]
     job = job[:job.index("\n\n  ", 1)] if "\n\n  " in job[1:] else job
     assert "needs: changes" in job and "if: needs.changes.outputs.spec == 'true'" in job
-    assert "spec: ${{ steps.filter.outputs.spec }}" in workflow
+    assert "spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}" in workflow  # a push's changes, no draft
     assert "spec/check.py" in job and "pytest -q -rs spec" in job  # a failing check fails the job (SPEC-11)
     assert "continue-on-error" not in job
 

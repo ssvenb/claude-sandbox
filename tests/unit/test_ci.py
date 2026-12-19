@@ -124,9 +124,10 @@ def test_a_push_changing_the_shared_harness_runs_every_components_unit_tests(tmp
 
 
 def test_an_acceptance_folder_of_no_component_runs_on_no_push(tmp_path):
-    """CI-01, CI-04: spec/ is no component; the model check's job runs its tests."""
+    """CI-01, CI-04: spec/ is no component; the model check's job runs its tests (SPEC-10: spec=true)."""
     root = tree(tmp_path, "spec/tests/acceptance/test_coverage.py")
     got = ci.push(["spec/tests/acceptance/test_coverage.py\n"], root)
+    assert got.pop("spec") == ["true"]
     assert all(found == [] for found in got.values())
 
 
@@ -144,7 +145,7 @@ def test_the_script_writes_github_outputs(tmp_path):
                           check=True, input="plugins/a/tests/acceptance/t.py\nplugins/a/plugin.py\n")
     assert done.stdout.splitlines() == ["unit=plugins/a/tests/unit tests/unit", "vitest=", "core_acceptance=",
                                         "plugins_acceptance=plugins/a/tests/acceptance", "cross_acceptance=",
-                                        "server_acceptance=", "browser_acceptance=", "image_acceptance="]
+                                        "server_acceptance=", "browser_acceptance=", "image_acceptance=", "spec="]
     done = subprocess.run([sys.executable, "-I", str(SCRIPT), "folders", "unit", "--", "plugins/a", "."], cwd=tmp_path,
                           capture_output=True, text=True, check=True)
     assert done.stdout.split() == ["plugins/a/tests/unit", "tests/unit"]
@@ -161,7 +162,7 @@ def test_ci_runs_on_every_push_and_on_pull_requests():
 
 def test_a_draft_pull_request_runs_no_integration_stage():
     """CI-05: on a draft the integration jobs' outputs say nothing, so each of them skips; marking it
-    ready for review (`ready_for_review`) runs the stage. SPEC-10: the model check still runs."""
+    ready for review (`ready_for_review`) runs the stage. SPEC-10: nor does the model check."""
     changes = job_text("changes")
     combined = {"image", "cross"}
     for name in set(ci.NAMES) - combined:
@@ -170,7 +171,7 @@ def test_a_draft_pull_request_runs_no_integration_stage():
         assert (f"{name}: ${{{{ !github.event.pull_request.draft && (steps.filter.outputs.{name} == 'true'"
                 f" || steps.kept.outputs.{name} == 'true' || github.base_ref == github.event.repository.default_branch"
                 f" && steps.filter.outputs.broad == 'true') || '' }}}}") in changes, name
-    assert "spec: ${{ steps.filter.outputs.spec }}" in changes
+    assert "spec: ${{ steps.push.outputs.spec || !github.event.pull_request.draft && steps.filter.outputs.spec || '' }}" in changes
     for key in ("core", "plugins-agents", "cross", "web", "image"):
         assert re.search(r"needs\.changes\.outputs\.\w+ == 'true'", job_text(key)), key
 
@@ -316,6 +317,17 @@ def test_changed_after_a_force_push_takes_the_commits_the_old_head_does_not_reac
     git("reset", "-q", "--hard", "main")
     commit("new.txt")
     assert ci.changed("feature", old) == ["new.txt"]
+
+
+def test_changed_keeps_a_non_ascii_file_name_unquoted(repo):
+    git, commit = repo
+    commit("a.txt")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    before = git("rev-parse", "HEAD")
+    commit("spec/Übersicht.md")
+    assert ci.changed("main", before) == ["spec/Übersicht.md"]
+    git("checkout", "-q", "-b", "feature")
+    assert ci.changed("feature", "") == ["spec/Übersicht.md"]
 
 
 def test_changed_with_no_other_head_takes_every_commit_a_root_one_with_all_its_files(repo):

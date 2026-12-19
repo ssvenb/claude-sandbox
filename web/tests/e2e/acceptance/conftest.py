@@ -182,7 +182,10 @@ def settings(tmp_path, browser, ui_dist, github):
     projects = home / "projects"  # the settings directory's (SET-31, WEB-06)
     projects.mkdir()
     for name, repo in (("proj", "https://localhost/acme/widgets.git"), ("other", "https://localhost/other/thing.git")):
-        (projects / f"{name}.json").write_text(json.dumps({"group": "work", "repo": repo}))
+        project = {"group": "work", "repo": repo}
+        if name == "proj":  # git-workspace switched on (GW-01: off by default), its section live in proj's form
+            project["plugins"] = {"git-workspace": {"enabled": True}}
+        (projects / f"{name}.json").write_text(json.dumps(project))
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin/docker").write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     (tmp_path / "bin/docker").chmod(0o755)

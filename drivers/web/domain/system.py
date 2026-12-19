@@ -53,7 +53,7 @@ def sync(bind="127.0.0.1"):
                 f"not restarted: it runs {gone}, which this update removed; point its ExecStart at what replaced it"}]}
     # Detached and a moment late, so this reply gets out before the restart takes the server down
     # (also after a driver's unit failed to restart, WEB-239).
-    subprocess.Popen(later("systemctl", *where, "restart", unit), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(later("systemctl", *where, "restart", unit), start_new_session=True, env=installer.user_bus(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"restarting": True, "failed": failed}
 
 
@@ -63,7 +63,8 @@ def units(root):
 
 
 def _systemctl(*args, timeout=None):
-    return subprocess.run(["systemctl", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
+    return subprocess.run(["systemctl", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout,
+                          env=installer.user_bus())
 
 
 def missing_program(unit, where):

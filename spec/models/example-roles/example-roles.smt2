@@ -206,6 +206,7 @@
 (not-modelled ORC-173@b9c1b5b487bc "a missing document: a standalone fact, cannot conflict")
 (not-modelled ORC-174@5073dc574afa "what the requirements engineer's final message holds: a standalone fact, cannot conflict")
 (not-modelled ORC-197@6041c5d4f073 "the researcher's task and where its results go: no step of the cycle")
+(not-modelled ORC-219@b61b557ba754 "which example roles switch the mermaid plugin on: a standalone fact of the roles' files, no step of the cycle")
 (not-modelled ORC-198@e4887c3a244d "the researcher's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
 (not-modelled ORC-199@054afda04d7c "the gist the researcher fetches and follows: a standalone fact, cannot conflict")
 (not-modelled ORC-200@90278cea0c85 "what the researcher reads first: no step of the cycle")

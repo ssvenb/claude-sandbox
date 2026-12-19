@@ -2,7 +2,9 @@
 // and done, the dock at the bottom is where the next message is written. The dock is there from the
 // first moment, while the sandbox still starts. On a desk the chat has a panel on either side: on
 // the left what the project's plugins show (the files the run changed), on the right its side
-// chats; each as wide as the reader makes it, and put away from its button in the header.
+// chats; each as wide as the reader makes it, and put away from its button in the header. On a
+// smaller screen each opens in a tab of its own from its button in the header (pages/Panel.tsx):
+// nothing is ever drawn over the chat (WEB-288).
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { BackgroundTasks } from '../components/chat/BackgroundTasks';
 import { Boot } from '../components/chat/Boot';
@@ -21,13 +23,14 @@ import { useFollowScroll } from '../hooks/useFollowScroll';
 import { usePane } from '../hooks/usePane';
 import { useTabIdentity } from '../hooks/useTabIdentity';
 import { here } from '../lib/items';
+import { openPanel } from '../lib/tabs';
 import { placeName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
 import { PLUGINS } from '../plugins';
 
 export default function Chat() {
   const id = useMemo(sessionIdFromLocation, []);
   const chat = useChatSession(id);
-  const { transcript: t, gone, halting, interrupt } = chat;
+  const { transcript: t, gone, halting, interrupt, version } = chat;
   const { session, info, boot, ready, over } = t;
   const state = over !== null ? null : t.status;
   const working = state === 'working';
@@ -64,12 +67,13 @@ export default function Chat() {
   }, []);
 
   // What the project's plugins add to the page. Every plugin's hook is called on every draw, in
-  // the same order: with the session only where its project enables that plugin.
+  // the same order: with the session only where its project enables that plugin, and its tool calls.
+  const tools = useMemo(() => t.toolCalls(), [t, version]);  // (it changes in place: its version says when)
   const parts = PLUGINS.map(p => {
     const enabled = session && !gone && session.plugins?.includes(p.name);
-    return { name: p.name, ...p.useChat?.(enabled ? session : null) };
+    return { name: p.name, ...p.useChat?.(enabled ? session : null, tools) };
   });
-  const slot = (part: 'bar' | 'actions' | 'aside' | 'over') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);
+  const slot = (part: 'bar' | 'actions' | 'aside') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);
 
   const composer = useRef<ComposerHandle>(null);
   const { answer, resume, stopTask, background, resend, unsend } = chat;
@@ -94,7 +98,7 @@ export default function Chat() {
         start={<PaneToggle side="left" what="changed files" pane={left} />}
         end={sided && (
           <>
-            <button className="icon side-toggle" popoverTarget="sidechat" aria-label="Side chats" title="Side chats">
+            <button className="icon side-toggle" onClick={() => openPanel(id, 'right')} aria-label="Side chats" title="Side chats">
               <Icon name="aside" />{asking > 0 && <span className="lamp working" />}
             </button>
             <PaneToggle side="right" what="side chats" pane={right} />
@@ -110,7 +114,6 @@ export default function Chat() {
           </div>
         </div>
       </main>
-      {!gone && parts.some(p => p.over) && <div id="over">{slot('over')}</div>}
       <footer id="dock" hidden={gone}>
         <div className="column">
           <BackgroundTasks tasks={t.tasks} />

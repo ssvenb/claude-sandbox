@@ -78,6 +78,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Web UI › Installation and launch
 
 - **SEC-78** If the Node tarball that the web driver's install hook downloads (WEB-243) does not match its SHA-256 in nodejs.org's `SHASUMS256.txt`, then the install hook shall stop with an error message and leave nothing of it in `~/.local/node`.
+- **SEC-85** The web pages shall load a plugin web part's dependencies (WEB-289) from the web UI server alone, bundled with the pages at build time, and never from another address at run time.
 
 ## Web UI › Network exposure
 
@@ -234,3 +235,11 @@ agent can reuse it while it is valid, beyond the run where the host cannot log t
 ## Plugins › virtualization
 
 - **VIRT-04** Where `docker` is on, the sandbox shall rely on no limit set inside the container (sudo, the branch guard, a role's briefing's rules): the docker group is root in the container; only the run's tokens and grants limit the agent.
+
+## Plugins › mermaid
+
+A diagram is the agent's text, so whatever a prompt injection put into it: the diagram's tab draws it on
+the web UI's own origin, which can start sessions and change settings.
+
+- **SEC-83** If a diagram holds HTML, a script, a click handler or a link, then the mermaid plugin's diagram tab (MMD-10) shall run none of it, show any HTML as text, and follow no link of the diagram's.
+- **SEC-84** The mermaid plugin's diagram tab shall load nothing for the diagram from an address other than the web UI server's (no script, font, style or image from elsewhere).

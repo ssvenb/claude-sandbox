@@ -8,6 +8,7 @@ build/
 **/*.private-key.pem
 # Nothing of the web UI goes into the image, and node_modules would bloat the build context.
 web/
+plugins/*/web/node_modules/
 # Each plugin and agent keeps its tests beside it; they stay out of the image.
 plugins/*/tests/
 agents/*/tests/

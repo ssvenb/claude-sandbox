@@ -265,4 +265,21 @@ describe('transcript', () => {
       expect((side.log[0] as ToolsRecord).list[0] as ToolRecord).toMatchObject({ done: true, error: true });
     });
   });
+
+  it("gives its tool calls, subagents' too, in the conversation's order, with what went in and came back (WEB-282)", () => {
+    const t = fed(
+      { type: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' } },
+      { type: 'tool', id: 't2', name: 'Task', input: { prompt: 'look' } },
+      { type: 'tool', id: 't3', name: 'Read', input: { file_path: 'a' }, parent: 't2' },
+      { type: 'result', id: 't3', output: 'inside\n' },
+      { type: 'result', id: 't1', output: 'a b', error: true },
+    );
+    expect(t.toolCalls()).toEqual([
+      { id: 't1', name: 'Bash', input: { command: 'ls' }, output: 'a b', error: true, done: true },
+      { id: 't2', name: 'Task', input: { prompt: 'look' }, output: '', error: false, done: false },
+      { id: 't3', name: 'Read', input: { file_path: 'a' }, output: 'inside', error: false, done: true },
+    ]);
+    t.restore(snapshot({ events: [{ type: 'tool', id: 'u1', name: 'shell', output: 'x', done: true }] }));
+    expect(t.toolCalls().map(c => c.id)).toEqual(['u1']);
+  });
 });

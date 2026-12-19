@@ -29,6 +29,9 @@
                 ]
               }
             ]
+          },
+          "mermaid": {
+            "enabled": true
           }
         }
       }

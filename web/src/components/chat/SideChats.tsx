@@ -24,7 +24,7 @@ const touchScreen = matchMedia('(pointer: coarse)').matches;  // a soft keyboard
 
 /** Questions about the conversation, asked beside it while the agent works on: each side chat a
  *  tab, with what was asked and answered in it and a field for the next question. Beside the chat
- *  on a desk, a popover from the header's button on a smaller screen. */
+ *  on a desk, in a tab of its own (pages/Panel) from the header's button on a smaller screen. */
 export function SideChats({ sides, ready, ended, onAsk, onClose, onInterrupt }: Props) {
   const ids = [...sides.keys()];
   const [picked, setPicked] = useState<string | null>(null);
@@ -86,7 +86,7 @@ export function SideChats({ sides, ready, ended, onAsk, onClose, onInterrupt }: 
     ...(active === null && ids.length ? [{ id: NEW, title: 'New question', lamp: false }] : [])];
   const on = active ?? NEW;
   return (
-    <aside id="sidechat" className="side" popover="auto" aria-label="Side chats">
+    <aside id="sidechat" className="side" aria-label="Side chats">
       <div className="head">
         {tabs.length ? (
           <div className="tabs" role="tablist" aria-label="Side chats" onKeyDown={onTabKey}>

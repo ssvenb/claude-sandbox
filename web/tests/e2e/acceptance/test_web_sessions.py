@@ -409,7 +409,8 @@ def test_WEB_126_WEB_192_the_changed_files_are_a_tree_with_status_counts_and_pat
 
 def test_WEB_199_WEB_200_the_diff_is_side_by_side_from_1200_px_and_one_column_below(board):
     """WEB-199: at 1200 px wide the diff shows old and new side by side. WEB-200: at 1199 px one
-    column, the removed lines above the added ones."""
+    column, the removed lines above the added ones. The diff is in a tab of its own (WEB-195), whose
+    window is resized (WEB-197, the diff's close button over the chat, is gone)."""
     git(board.checkout, "init", "-q", "-b", "main")
     (board.checkout / "app.py").write_text("a\nb\n")
     git(board.checkout, "add", ".")
@@ -417,23 +418,23 @@ def test_WEB_199_WEB_200_the_diff_is_side_by_side_from_1200_px_and_one_column_be
     (board.checkout / "app.py").write_text("a\nc\n")
     s = board.resume()
     tab = chat(board, s, width=1200)
-    tab.click("#changes .file:has-text('app.py')")
-    tab.wait_for_selector("#diff table.split")
-    tab.click("button[aria-label='Close the diff']")
-    tab.set_viewport_size({"width": 1199, "height": 800})
-    tab.click("header .files")
-    tab.click("#changes .file:has-text('app.py')")
-    tab.wait_for_selector("#diff table.unified")
-    lines = [r.split("\t")[-1].strip() for r in tab.locator("#diff tr").all_inner_texts()]
+    tab.wait_for_selector("#changes .file:has-text('app.py')")
+    diff = opens_tab(tab, lambda: tab.click("#changes .file:has-text('app.py')"))
+    diff.set_viewport_size({"width": 1200, "height": 800})
+    diff.wait_for_selector("table.split")
+    diff.set_viewport_size({"width": 1199, "height": 800})
+    diff.wait_for_selector("table.unified")
+    lines = [r.split("\t")[-1].strip() for r in diff.locator("table.unified tr").all_inner_texts()]
     assert lines.index("b") < lines.index("c")
 
 
 # --- Layout and appearance -------------------------------------------------------------------------
 
-def test_WEB_93_WEB_97_WEB_89_panels_beside_the_chat_from_1200_px_over_it_below(board):
+def test_WEB_93_WEB_97_WEB_89_panels_beside_the_chat_from_1200_px_in_tabs_of_their_own_below(board):
     """WEB-93: at 1200 px wide, the changed files and the side chats (WEB-89: the stand-in's bridge,
-    claude's, takes them) are panels either side of the chat. WEB-97: at 1199 px, each opens over
-    the chat from its button in the header."""
+    claude's, takes them) are panels either side of the chat. WEB-97, WEB-89: at 1199 px, each opens
+    in a browser tab of its own from its button in the header (/panel#<id>/left, /panel#<id>/right),
+    not over the chat."""
     subprocess.run(["git", "-C", board.checkout, "init", "-q", "-b", "main"], check=True)
     (board.checkout / "app.py").write_text("a\n")
     s = board.resume()
@@ -445,11 +446,18 @@ def test_WEB_93_WEB_97_WEB_89_panels_beside_the_chat_from_1200_px_over_it_below(
     tab.set_viewport_size({"width": 1199, "height": 800})
     tab.wait_for_selector("#sidechat", state="hidden")
     assert tab.is_hidden("#changes")
-    tab.click("header button[aria-label='Side chats']")
-    tab.wait_for_selector("#sidechat .say:has-text('An earlier side answer.')")
-    tab.keyboard.press("Escape")
-    tab.click("header .files")
-    tab.wait_for_selector("#changes .file:has-text('app.py')")
+    with tab.context.expect_page(timeout=10_000) as opened:
+        tab.click("header button[aria-label='Side chats']")
+    side = opened.value
+    side.wait_for_selector("text=An earlier side answer.")
+    assert side.url == f"{board.base}/panel#{s['id']}/right", side.url
+    assert tab.is_hidden("#sidechat")
+    with tab.context.expect_page(timeout=10_000) as opened:
+        tab.click("header .files")
+    files = opened.value
+    files.wait_for_selector(".file:has-text('app.py')")
+    assert files.url == f"{board.base}/panel#{s['id']}/left", files.url
+    assert tab.is_hidden("#changes")
 
 
 def test_WEB_95_WEB_273_a_panel_is_put_away_from_its_edge_and_brought_back_from_the_header(board):

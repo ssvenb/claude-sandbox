@@ -9,15 +9,18 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..700&family=JetBrains+Mono:wght@400;600&display=swap">
 <script>
 // Before anything is painted (the app itself runs only once the page is parsed): the day or
-// night the reader pinned (the switch is ThemeSwitch), and which of the two pages this is,
-// for the styles: "/" the dashboard, "/chat" a session's chat.
+// night the reader pinned (the switch is ThemeSwitch), and which page this is, for the styles:
+// "/" the dashboard, "/chat" a session's chat, and a session's tab of its own ("/panel", "/page")
+// laid out as its chat is (styles/chat.css), marked as such (`data-tab`).
 (() => {
   const root = document.documentElement;
   let pinned = null;
   try { pinned = localStorage.getItem('theme'); } catch {}
   if (pinned === 'light' || pinned === 'dark') root.dataset.theme = pinned;
-  const page = location.pathname === '/chat' ? 'chat' : 'dashboard';
+  const tab = { '/panel': 'panel', '/page': 'page' }[location.pathname];
+  const page = location.pathname === '/chat' || tab ? 'chat' : 'dashboard';
   root.dataset.page = page;
+  if (tab) root.dataset.tab = tab;
   if (page !== 'dashboard') {  // a session's tab: its name and its lamp come with the session
     document.title = 'Session';
     document.getElementById('icon').removeAttribute('href');

@@ -43,3 +43,47 @@ export const closeTab = (name: string): void => opened.get(name)?.close();
 
 export const sessionTab = (id: string): string => 'session-' + id;
 export const itemTab = (url: string): string => 'item-' + url;
+
+/** A session's panel in a tab of its own (WEB-97): `left` what its project's plugins show (the
+ *  changed files), `right` its side chats. */
+export type PanelSide = 'left' | 'right';
+
+export const panelTab = (id: string, side: PanelSide): string => `panel-${id}-${side}`;
+export const panelAddress = (id: string, side: PanelSide): string => `/panel#${id}/${side}`;
+
+/** Opens the session's panel in its tab, or brings that tab to the front. */
+export function openPanel(id: string, side: PanelSide): void {
+  const w = openTab(panelTab(id, side));
+  if (w && isFresh(w)) w.location.replace(panelAddress(id, side));
+}
+
+/** Which panel a /panel address is for: `#<id>/<side>`; null for any other. */
+export function panelOf(hash: string): { id: string; side: PanelSide } | null {
+  const at = /^#?(.+)\/(left|right)$/.exec(hash);
+  return at ? { id: at[1]!, side: at[2] as PanelSide } : null;
+}
+
+export const pageTab = (id: string, plugin: string, page: string, arg = ''): string => `page-${id}-${plugin}-${page}-${arg}`;
+export const pageAddress = (id: string, plugin: string, page: string, arg = ''): string =>
+  `/page#${id}/${plugin}/${page}` + (arg ? '/' + encodeURIComponent(arg) : '');
+
+/** Opens a plugin's page for a session (WEB-283), the control's argument with it: in its tab, one
+ *  for each session, page and argument, brought to the front and drawn anew where it is open (WEB-284). */
+export function openPage(id: string, plugin: string, page: string, arg = ''): void {
+  const w = openTab(pageTab(id, plugin, page, arg));
+  if (!w) return;
+  const address = pageAddress(id, plugin, page, arg);
+  if (isFresh(w) || w.location.pathname + w.location.hash !== address) w.location.replace(address);
+  else w.location.reload();
+}
+
+/** Which page a /page address is for: `#<id>/<plugin>/<page>[/<argument>]`; null for any other. */
+export function pageOf(hash: string): { id: string; plugin: string; page: string; arg: string } | null {
+  const [id, plugin, page, ...rest] = hash.replace(/^#/, '').split('/');
+  if (!id || !plugin || !page) return null;
+  try {
+    return { id, plugin, page, arg: decodeURIComponent(rest.join('/')) };
+  } catch {
+    return null;
+  }
+}

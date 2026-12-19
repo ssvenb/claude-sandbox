@@ -419,9 +419,12 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 - **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.
 - **WEB-08** When `serve.sh` starts the web UI server and uv is installed, it shall first sync the checkout's uv environment with its lock file, and stop with exit status 1 if that fails.
 - **WEB-245** If uv is not installed and the checkout has no uv environment, then `serve.sh` shall stop with an error message naming uv, and exit status 1.
-- **WEB-09** If the web pages have not been built, then the web UI server shall answer a request for a page (`/`, `/chat`) that SEC-75 lets through with status 503 and a text that names `./install.sh` and `npm ci && npm run build` in `web`.
-- **WEB-10** When `./install.sh` is run (its web driver's install hook, WEB-212), or `npm ci && npm run build` is run in `web`, the build shall produce, with Node 20.19 or later and npm, the web pages that the server hands out (`web/dist`).
-- **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard and `/chat#<id>` the conversation of session `<id>`.
+- **WEB-09** If the web pages have not been built, then the web UI server shall answer a request for a page (`/`, `/chat`, `/panel`, `/page`) that SEC-75 lets through with status 503 and a text that names `./install.sh` and `npm ci && npm run build` in `web`.
+- **WEB-10** When `./install.sh` is run (its web driver's install hook, WEB-212), or `npm ci && npm run build` is run in `web`, and WEB-291 does not stop it, the build shall produce, with Node 20.19 or later and npm, the web pages that the server hands out (`web/dist`).
+- **WEB-289** Where a plugin's web part has a `package.json` and a `package-lock.json` of its own beside its `index.tsx` (`plugins/<name>/web/`), the build of the web pages (WEB-10) shall install the packages that `package.json` lists, as that `package-lock.json` pins them, and bundle them into the web pages, so that the plugin's web part imports them by name.
+- **WEB-290** The core's `web/package.json` and `web/package-lock.json` shall name no package that only plugins' web parts import.
+- **WEB-291** If a plugin's web part has a `package.json` but no `package-lock.json` beside it, or a package it lists cannot be installed as that lock file pins it (not to be had, or not matching the checksum the lock file gives), then the build of the web pages shall stop with an error message naming the plugin and the package, produce no web pages, and exit with status 1.
+- **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard, `/chat#<id>` the conversation of session `<id>`, `/panel#<id>/<side>` that session's left panel (`left`: what its project's plugins show, the changed files) or its right one (`right`: its side chats) in a tab of its own (WEB-97), and `/page#<id>/<plugin>/<page>`, optionally followed by `/<argument>`, a plugin's page for that session (WEB-283).
 
 ### Google sign-in
 
@@ -514,14 +517,13 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-126** While git-workspace is enabled and a run's container runs, the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
 - **WEB-192** The changed-files list shall show the files in a tree of their folders, each file by its name with its full path on hover, its status (`A` added, `M` modified, `D` deleted) and its lines added (`+n`) and removed (`−n`), each count only where it is above 0.
 - **WEB-193** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
-- **WEB-194** While the chat's tab is in view, the web UI shall refresh the changed-files list every 3 s.
-- **WEB-195** When the user clicks a file in the changed-files list, the web UI shall show that file's diff over the chat.
+- **WEB-194** While a tab that shows the changed-files list (the chat's, or its left panel's own, WEB-97) is in view, the web UI shall refresh the list every 3 s.
+- **WEB-195** When the user clicks a file in the changed-files list, the web UI shall open that file's diff in a browser tab of its own for the session and the file (a plugin's page, WEB-283), leaving the chat's tab as it was.
 - **WEB-196** The web UI shall take a file's diff against the same base the changed-files list counts from.
-- **WEB-197** When the user closes the diff, the web UI shall show the chat again.
 - **WEB-198** The diff shall show only the changed parts, each with up to 3 unchanged lines before and after it.
 - **WEB-199** While the window is at least 1200 px wide, the diff shall show the old and the new lines side by side.
 - **WEB-200** While the window is narrower than 1200 px, the diff shall show one column, with the removed lines above the added ones.
-- **WEB-201** While the diff is open, the web UI shall keep showing the file as it was when clicked.
+- **WEB-201** While a diff's tab is open, the web UI shall keep showing the file as it was at the last click on it in the changed-files list, which opened the tab or brought it to the front (WEB-284).
 - **WEB-202** When the diff opens, the web UI shall show its first 1000 rows, changed and unchanged lines alike (side by side, a row pairs an old line with a new one).
 - **WEB-203** While rows of the diff are left unshown, the web UI shall offer a **Show 1000 more lines** button that shows the next 1000.
 - **WEB-204** If the changed-files list marks the file as binary, then the web UI shall say so in place of a diff, without asking the server.
@@ -611,7 +613,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 #### Roles
 
 - **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
-- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
+- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03; the mermaid plugin, MMD-01), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-77), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
@@ -636,6 +638,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-77), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
+- **WEB-282** Where a plugin with a page part (its `web/index.tsx`) is enabled for a session's project, the web UI shall give that part the session's tool calls as the chat holds them (WEB-138), each with what went in and what came back (WEB-76), on the session's chat and on the plugin's pages of the session (WEB-283), whatever agent the session runs.
+- **WEB-283** Where a plugin's page part declares a page, when the user clicks a control of that plugin's on a session's chat or panel that opens the page, the web UI shall show the page for that session in a browser tab of its own (`/page#<id>/<plugin>/<page>`, with the control's argument where it gives one, WEB-11), under a header naming the session's title and project.
+- **WEB-284** When a control opens a plugin's page whose tab for the same session, page and argument is already open, the web UI shall bring that tab to the front and draw the page anew instead of opening a second one.
+- **WEB-285** If a panel's tab (WEB-97) or a plugin's page (WEB-283) is opened for a session that the web UI server does not have, then the web UI shall say in that tab that there is no such session, as the chat's tab does.
 - **WEB-84** Every session the web UI starts shall be a chat.
 - **WEB-272** When the user opens a session that was started in a terminal (`run.sh` without `--chat`), the web UI shall show in its tab, in place of a conversation, a notice naming `run.sh --attach <id>` to attach a terminal to it, and its stop button.
 - **WEB-133** If an agent has no `chat.mjs`, then run.sh shall refuse to start it with `--chat`.
@@ -650,7 +656,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### Side chats
 
-- **WEB-89** Where the agent's bridge takes side chats (claude's does; copilot's and deepseek's do not yet), the web UI shall show right of the chat its **side chats**: questions about the conversation, asked while the agent works on, which the agent never hears of.
+- **WEB-89** Where the agent's bridge takes side chats (claude's does; copilot's and deepseek's do not yet), the web UI shall show its **side chats** beside the chat, on its right, or, while the window is narrower than 1200 px, in a tab of their own (WEB-97): questions about the conversation, asked while the agent works on, which the agent never hears of.
 - **WEB-90** Each side chat shall be a tab with a conversation of its own, in which the user can ask again or open another.
 - **WEB-91** With every side-chat question, the side chat shall be given what the run's conversation said since its last question.
 - **WEB-135** A side chat shall change nothing in the run: it only reads the files.
@@ -664,7 +670,9 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-95** When the user clicks the tab on a panel's edge (or focuses the edge and presses Enter), the web UI shall put the panel away.
 - **WEB-273** While a panel is put away, the chat's header shall show a button that brings it back.
 - **WEB-96** The browser shall remember both panels' widths and visibility.
-- **WEB-97** While the window is narrower than 1200 px, the web UI shall open the changed files and the side chats each over the chat from its button in the header.
+- **WEB-97** While the window is narrower than 1200 px, when the user clicks the changed files' or the side chats' button in the chat's header, the web UI shall open that panel in a browser tab of its own for the session (`/panel#<id>/<side>`, WEB-11), bringing that tab to the front where it is open already, and leave the chat's tab as it was.
+- **WEB-287** The web UI shall show a panel in a tab of its own (WEB-97) across the tab's whole width, whatever the window's width, under a header naming the session's title and project.
+- **WEB-288** The session's chat shall show nothing over its conversation and its composer but the menu of the agent's slash commands (WEB-80): a changed file's diff, a narrow window's panels and every plugin's page open in browser tabs of their own (WEB-195, WEB-97, WEB-283).
 - **WEB-98** While the light/dark switch in the pages' header is set to **auto** (as it is until the user sets it), the pages shall follow the browser's light or dark setting.
 - **WEB-137** When the user sets the switch in a page's header to **day** or **night**, the pages shall keep that one whatever the browser's setting, until the user sets it back to **auto**.
 - **WEB-99** At every window width from 360 px up, no page of the web UI shall scroll sideways as a whole (a band of its own may, such as the orchestrators', WEB-170).
@@ -679,7 +687,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-103** Where the agent's home directory is mounted from the host (WEB-106), when a stopped chat is resumed, it shall carry on as it was stopped.
 - **WEB-140** When a chat stopped mid-turn or mid-question is resumed, the web UI shall tell its agent so (in a tag its replay leaves out).
 - **WEB-141** When a stopped chat is resumed, what was typed or picked before its agent was ready shall still reach it.
-- **WEB-104** When the user clicks **Delete** (the trash can, in its tab and on an ended session), the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
+- **WEB-104** When the user clicks **Delete** (the trash can, in its tab and on an ended session), the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, its panels' tabs (WEB-97), its plugins' pages' tabs (WEB-283), VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
 - **WEB-278** When the user clicks **Stop** (WEB-102) or **Delete** (WEB-104) of a session, on its window, in the ended sessions list or in its tab's header, the web UI shall show a spinner in place of the button's icon and ignore further clicks on that button until the stop or delete has finished, failed or been declined at its confirmation.
 - **WEB-105** When a run is resumed, the web UI shall bring back its branch and, where the agent's home directory is mounted from the host (WEB-106), the agent's conversation, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
 - **WEB-106** Where Claude's `CLAUDE_HOME_MOUNT` / Copilot's `COPILOT_HOME_MOUNT` (the run's copy) mounts the agent's home directory from the host (both on by default), the transcript shall outlive the container.
@@ -1718,6 +1726,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-211** The example orchestrator role shall let the orchestrator start `researcher` sessions (`roles`).
 - **ORC-212** The example orchestrator role shall brief the orchestrator to start a `researcher` session only where it needs a deeper technical analysis (such as validating a design idea, or choosing an architecture, framework or library), not as a step of the workflow of ORC-164, ORC-139, ORC-149 and ORC-121, and, where it has created an integration branch on the repository (ORC-193), with that branch as the session's `target` and `base`.
 - **ORC-213** The example orchestrator role shall brief the orchestrator to start a reviewer session on a researcher's draft pull request, its task naming it a researcher's pull request, once the researcher session reports that pull request with green CI, without checking that CI itself, and then to leave its review to the researcher and the reviewer as ORC-147 leaves a coder's to the coder and the reviewer.
+- **ORC-219** The example requirements-engineer, researcher and coding roles (`examples/roles/requirements-engineer.json`, `researcher.json`, `coder.json`) shall switch the mermaid plugin on (`"mermaid": {"enabled": true}`) in the `plugins` of every project group of their `groupSettings`, and the other example roles shall switch it on for no project group.
 - **ORC-214** The example orchestrator role shall brief the orchestrator to use a researcher's results (hand them to the user or put them into another session's task) only once its reviewer session has approved the researcher's pull request and its CI is green on its head commit.
 
 ### gcp-vm
@@ -1905,6 +1914,34 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 - **VIRT-07** Where `kvm` is on, the virtualization plugin shall ship QEMU.
 - **VIRT-06** If `kvm` is on and the host has no character device `/dev/kvm`, then the virtualization plugin shall stop the run with an error message naming `/dev/kvm`.
 - **VIRT-09** Where `kvm` is on, the virtualization plugin shall let the agent user open `/dev/kvm`, by membership of a group of the device's group ID on the host, and brief the agent that KVM and QEMU are there.
+
+### mermaid
+
+The agent shows the user a [Mermaid](https://mermaid.js.org/) diagram: `show-mermaid` prints it in a
+marked block, which the session's conversation carries like any tool call's output; the plugin's page
+part finds the newest one among the session's tool calls (WEB-282) and draws it in a tab of its own
+(WEB-283). Nothing of the diagram passes through the host but the conversation.
+
+```bash
+show-mermaid --title "Request flow" docs/flow.mmd
+echo 'graph LR; A-->B' | show-mermaid
+```
+
+- **MMD-01** The mermaid plugin shall be switched on per role and project group (`groupSettings.<group>.plugins.mermaid.enabled` in `roles.json`, PLG-02), off by default like every other plugin (PLG-01, PLG-05), and run, for every agent, only where the run's role switches it on for the run's project group.
+- **MMD-02** Where the mermaid plugin is enabled, the agent shall have in its container the command `show-mermaid [--title TEXT] [FILE]`, which reads a Mermaid diagram from `FILE`, or from its standard input where no `FILE` or `-` is given.
+- **MMD-03** When `show-mermaid` has read a diagram that none of MMD-04, MMD-05, MMD-06 refuses, it shall print on its standard output the diagram and its title (`--title`'s, else none) in one block marked as a diagram of the mermaid plugin, say that the diagram is shown in the session's chat, and exit with status 0.
+- **MMD-04** If `FILE` does not exist or cannot be read, or the diagram holds nothing but blanks, then `show-mermaid` shall stop with an error message naming the file or saying that the diagram is empty, print no diagram, and exit with status 1.
+- **MMD-05** If the diagram is longer than 50,000 characters, then `show-mermaid` shall stop with an error message naming the limit of 50,000 characters, print no diagram, and exit with status 1.
+- **MMD-06** If `show-mermaid` is given an argument other than `--title TEXT`, one `FILE` and `-`, then it shall stop with an error message giving its usage, print no diagram, and exit with status 2.
+- **MMD-07** Where the mermaid plugin is enabled, it shall brief the agent that `show-mermaid` shows a Mermaid diagram to the user in the web UI's chat, and how to call it.
+- **MMD-08** The mermaid plugin's page part shall take as the session's newest diagram the last block of MMD-03 in what came back from the session's tool calls (WEB-282), in the conversation's order, whatever tool or agent ran `show-mermaid`.
+- **MMD-09** While the session's tool calls hold a diagram (MMD-08), the web UI shall show in the chat's header one **Diagram** button, its tooltip the newest diagram's title where it has one; while they hold none, no such button.
+- **MMD-10** When the user clicks the **Diagram** button, the web UI shall open the mermaid plugin's diagram page for the session (WEB-283), one tab per session, showing the newest diagram drawn, the tab titled with the diagram's title (else **Diagram**) and the session's title.
+- **MMD-11** While the diagram's tab is open, when the agent shows a newer diagram, the tab shall show the newer one within 3 s, without a click.
+- **MMD-12** The diagram's tab shall draw the diagram in the light or dark theme that the pages show (WEB-98, WEB-137).
+- **MMD-13** If Mermaid cannot parse or draw the diagram, then the diagram's tab shall show Mermaid's error message and the diagram's source as text in place of the drawing.
+- **MMD-15** The mermaid plugin's web part shall bring the Mermaid library it draws with as a dependency of its own (WEB-289), pinned by its own lock file, so that neither the core's `web/package.json` nor its lock file names it (WEB-290).
+- **MMD-14** If the diagram's tab is opened for a session whose tool calls hold no diagram (MMD-08), then the tab shall say that the session has shown no diagram yet, and show the newest diagram within 3 s of one being shown (MMD-11).
 
 ## The requirements' formal model
 

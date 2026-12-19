@@ -1,9 +1,9 @@
-// One changed file's diff, over the chat: what host/changes.py --diff says (its command diff,
-// api.command in ../plugin.py), asked once when it opens, so it stays the file as it was when clicked. Side by side on
-// a desk, one column (removed lines above added ones) on a smaller screen; a page of rows at a time.
+// One changed file's diff, in a tab of its own (the plugin's page `diff`, DiffPage): what
+// host/changes.py --diff says (its command diff, api.command in ../plugin.py), asked once when it
+// opens, so it stays the file as it was when clicked (WEB-201). Side by side on a desk, one column
+// (removed lines above added ones) on a smaller screen; a page of rows at a time.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { askPlugin } from '@ui/api/sessions';
-import { Icon } from '@ui/components/common/Icon';
 import type { ChangedFile } from './Changes';
 
 export const PAGE = 1000;  // rows shown at first, and more each time
@@ -68,7 +68,7 @@ const Cells = ({ line, side }: { line: Line | null; side?: 'old' | 'new' }) => {
   return <><td className="no">{no}</td><td className={line.kind}>{line.text}</td></>;
 };
 
-export function FileDiff({ session, file, onClose }: { session: string; file: ChangedFile; onClose: () => void }) {
+export function FileDiff({ session, file }: { session: string; file: ChangedFile }) {
   const wide = useWide();
   const [diff, setDiff] = useState<string | null | undefined>(undefined);  // undefined: still asked
   const [shown, setShown] = useState(PAGE);
@@ -90,7 +90,6 @@ export function FileDiff({ session, file, onClose }: { session: string; file: Ch
     <section id="diff" aria-label={`Diff of ${file.path}`}>
       <div className="head">
         <b title={file.path}>{file.path}</b>
-        <button className="icon" onClick={onClose} aria-label="Close the diff" title="Close"><Icon name="close" /></button>
       </div>
       <div className="body">
         {said ?? (diff === undefined ? <p className="none">Loading…</p>

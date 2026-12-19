@@ -84,13 +84,13 @@ def test_side_chats_are_asked_beside_the_chat_and_the_panels_are_dragged_and_put
     tab.wait_for_selector("#sidechat .say:has-text('About “why main?”')")
     assert tab.evaluate("document.activeElement.getAttribute('aria-label')") == "Hide side chats"
     assert tab.is_hidden("header button[aria-label='Show side chats']") and tab.is_visible("header button[aria-label='Show changed files']")
-    # Narrower: no panels, the side chats open over the chat from their button in the header.
+    # Narrower: no panels, the side chats open in a tab of their own from their button in the header.
     tab.set_viewport_size({"width": 400, "height": 800})
     assert tab.is_hidden("#sidechat") and tab.is_hidden("header .pane-toggle")
-    tab.click("header button[aria-label='Side chats']")
-    tab.wait_for_selector("#sidechat .say:has-text('About “why main?”')")
-    tab.keyboard.press("Escape")
-    tab.wait_for_selector("#sidechat", state="hidden")
+    with tab.context.expect_page() as opened:
+        tab.click("header button[aria-label='Side chats']")
+    opened.value.wait_for_selector("#sidechat .say:has-text('About “why main?”')")
+    assert tab.is_hidden("#sidechat")
 
 
 def test_a_message_written_while_a_resumed_session_boots_is_shown(board):

@@ -7,12 +7,11 @@ JSON list of glob patterns (`*` within a directory, `**` any number of them).
     push-paths < pre-push's lines     exit 1, naming each path denied and each outside the push
                                       paths; else 0
 
-What a push changes (GW-14): what changed against what the remote branch has (its tip, or, where
-the branch moved on since this clone last fetched it, origin/<branch>: what the clone last saw of
-it, so commits others pushed to it do not count as the run's; git itself then refuses a push that
-is not a fast-forward) and against each
-merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and with origin's
-default branch, so a rebase onto or merge of either brings in nothing, even where $BASE_BRANCH lags
+What a push changes (GW-14): what changed against what the remote branch has (its tip, fetched
+first where the branch moved on since this clone last fetched it, so commits others pushed to it
+do not count as the run's; git itself then refuses a push that is not a fast-forward) and
+against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and
+with origin's default branch, so a rebase onto or merge of either brings in nothing, even where $BASE_BRANCH lags
 behind the default branch; against those of them there are where some are missing; every path of
 the commit where there is none. Every path added,
 edited or deleted, and both sides of a rename. Not a path (GW-41) that git's automatic three-way
@@ -36,16 +35,18 @@ def git(*args):
 
 
 def remote_tip(remote, ref):
-    """The remote branch's old tip, where the remote has it (`remote`, pre-push's remote sha) and
-    so does this clone; where the clone lacks it (the branch moved on since its last fetch), what
-    the clone last fetched of it (origin/<branch>), where it has that; else None."""
+    """The remote branch's old tip (`remote`, pre-push's remote sha), where the remote has it and so
+    does this clone, fetching the branch (`ref`) first where the clone lacks it (the branch moved on
+    since its last fetch); else None."""
     if ZERO.fullmatch(remote):
         return None
-    for tip in (remote, f"refs/remotes/origin/{ref.removeprefix('refs/heads/')}"):
-        found = git("rev-parse", "-q", "--verify", f"{tip}^{{commit}}")
-        if found.returncode == 0:
-            return found.stdout.strip()
-    return None
+    if not has(remote):
+        git("fetch", "-q", "origin", ref)
+    return remote if has(remote) else None
+
+
+def has(sha):
+    return git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
 def cuts():

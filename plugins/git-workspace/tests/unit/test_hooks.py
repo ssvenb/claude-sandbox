@@ -167,6 +167,23 @@ def test_what_others_pushed_to_the_branch_is_not_the_runs_while_the_remote_moved
         assert done.returncode == 0, done.stderr
 
 
+def test_a_force_push_over_unfetched_commits_counts_what_it_undoes_of_them(tmp_path):
+    """GW-14, issue #488: where the remote branch moved on since the clone's last fetch, the push is
+    compared with what the remote branch really has, not what the clone last saw of it: a force
+    push that undoes another party's unfetched edit outside the push paths is refused."""
+    work, env = paths_clone(tmp_path, ["docs/**"])
+    commit(work, env, ("docs/b.md", "x"))
+    assert push(work, env).returncode == 0
+    others_push_to_the_branch(tmp_path, work, "research/a.md")
+    git("pull", "-q", "--ff-only", "origin", BRANCH, cwd=work, env=BASE)
+    other = tmp_path / "other"
+    commit(other, BASE, ("research/a.md", "their edit"))
+    git("push", "-q", "origin", BRANCH, cwd=other, env=BASE)
+    commit(work, env, ("docs/c.md", "x"))
+    done = git("push", "--force", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode and "Outside them: research/a.md" in done.stderr, done.stderr
+
+
 @pytest.mark.parametrize("bring_in", ["rebase", "merge"])
 def test_what_a_rebase_or_merge_of_the_base_brings_in_does_not_count(tmp_path, bring_in):
     """GW-14: main's own change to a denied path is not the push's; the branch's own still is."""

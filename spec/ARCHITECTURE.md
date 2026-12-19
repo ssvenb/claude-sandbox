@@ -145,8 +145,10 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
                                                       ▼
                                                  Docker daemon
 
-  beside the layers:  src/common   where the checkout is · a refusal (Die) · a line said (say)
-                                   layers 3, 4 and 5 may use it; it uses nothing
+  beside the layers:  src/common   host/: where the checkout is · a refusal (Die) · a line said (say)
+                                   · a warning (warn) · the diagnostics logger (get_logger)
+                                   container/: output.sh, warn and die for the container's shell
+                                   every layer may use it; it uses nothing
 ```
 
 ### Where new code goes
@@ -254,7 +256,7 @@ written in another language without changing its callers.
 |---|---|---|
 | sandbox service | sessions, holders' files, a run's spec, plugins' run sockets | `sessions/` |
 | agent service | the agents' per-run home copies; the user's agent login file (its own place, under a lock) | `agent/` |
-| credentials service | a run's credentials (`/run/credentials`, ro), refresh logs | `credentials/` |
+| credentials service | a run's credentials (`/run/credentials`, ro) | `credentials/` |
 | plugin data service | the web UI's items, plugins' keys, known hosts, pid files, logs, caches | `plugin-data/` |
 | credential proxy | a run's route sets' sockets (`/run/credential-proxy/<name>`, ro) | `credproxy/` |
 | delegation service | the orchestrator runs' sockets (`/run/delegation`, ro), its record of runs | `delegation/` |

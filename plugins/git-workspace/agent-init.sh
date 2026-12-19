@@ -55,8 +55,7 @@ else
   default=${default#origin/}
   default=${default:-$cloned}
   if [ -n "$default" ] && [ "$AGENT_BRANCH" = "$default" ]; then
-    echo "❌ git-workspace: the run's branch $AGENT_BRANCH is the repository's default branch: no session works on the repo's default branch (pick another branch, or a new one)" >&2
-    exit 1
+    die "git-workspace: the run's branch $AGENT_BRANCH is the repository's default branch: no session works on the repo's default branch (pick another branch, or a new one)"
   fi
   unset default
   # Unset only for a URL repo with no BASE_BRANCH: the clone's origin/HEAD is the default branch.

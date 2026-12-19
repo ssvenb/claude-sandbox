@@ -14,6 +14,8 @@
 ;   - coder-review: the pull request's author (a coder, or a researcher, ORC-207) reads the reviewer's
 ;     latest review of its head commit;
 ;   - coder-ci: CI has finished on the author's head commit;
+;   - lead-ci-ok: wait_sessions has reported the CI of the author's pull request as ok, the author's
+;     session maybe still working (ORC-218), its report in a message wait_sessions does not surface (ORC-97);
 ;   - lead-report: the author has reported its draft pull request with green CI;
 ;   - lead-watch: the lead watches its sessions while the cycle runs (is it stuck);
 ;   - lead-watch also stands for the lead before the approval of a researcher's pull request (ORC-214);
@@ -30,13 +32,14 @@
 ; --- the situation ---------------------------------------------------------------------------------------
 
 (declare-datatype Step ((s-plan) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
-                        (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)))
+                        (s-lead-ci-ok) (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)))
 (declare-const step Step)
 (define-fun plan () Bool (= step s-plan))
 (define-fun look () Bool (= step s-look))
 (define-fun verdict () Bool (= step s-verdict))
 (define-fun coder-review () Bool (= step s-coder-review))
 (define-fun coder-ci () Bool (= step s-coder-ci))
+(define-fun lead-ci-ok () Bool (= step s-lead-ci-ok))
 (define-fun lead-report () Bool (= step s-lead-report))
 (define-fun lead-watch () Bool (= step s-lead-watch))
 (define-fun lead-approved () Bool (= step s-lead-approved))
@@ -82,6 +85,7 @@
 (assert (=> (and coder-review (= seen v-comment)) draft))
 (assert (=> coder-ci (not (= ci pending))))
 
+(declare-const cannot-fix Bool)   ; the author cannot get its CI green itself (ORC-230, ORC-207)
 (declare-const stuck Bool)         ; its sessions stopped at a third request of changes, or neither moves
 (declare-const pr-int Bool)        ; the pull request targets an integration branch (a part's, ORC-193)
 (declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
@@ -96,10 +100,12 @@
 (outcome round (counts) false)                           ; the verdict counts as a round
 (outcome reviewer-next (stays stops done) verdict)       ; the reviewer, after its verdict
 (outcome coder-does (fix stop mark-ready finish) coder-review)   ; the coder, on the review
-(outcome ci-does (fix report) (and coder-ci (or (= ci red) draft)))   ; the coder, on its CI
+(outcome ci-does (fix report report-stuck) (and coder-ci (or (= ci red) draft)))
+(outcome coder-ends-turn (yes) false)                    ; the coder ends its turn rather than wait for the review (ORC-218)   ; the coder, on its CI
 (outcome undo-ready (yes) false)                         ; the coder turns the pull request back into a draft first
+(outcome lead-reads (read-session) lead-ci-ok)       ; the lead, on CI ok: reads the author's session for its report
 (outcome lead-does (start-reviewer) lead-report)         ; the lead, on the coder's report
-(outcome lead-checks-ci (yes no) (or lead-report lead-watch lead-approved))   ; the lead checks the pull request's CI itself
+(outcome lead-checks-ci (yes no) (or lead-ci-ok lead-report lead-watch lead-approved))   ; the lead checks the pull request's CI itself
 (outcome lead-finishes (no) false)                       ; the lead finishes the repository's work
 (outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
 (outcome int-branch (create) false)                      ; the lead creates an integration branch first
@@ -132,22 +138,26 @@
 (clause ORC-153@38920dfe32bb (and by-coder coder-review (= seen v-request) (= n 3)) (coder-does stop))
 (clause ORC-145@4b8e5e18f172 (and by-coder coder-review (= seen v-comment)) (coder-does mark-ready))
 (clause ORC-152@db06fac6c677 (and by-coder coder-review (= seen v-approve)) (coder-does finish))
-(clause ORC-175@4fe60923c79d (and by-coder coder-ci (= ci red)) (ci-does fix))
+(clause ORC-175@4fe60923c79d (and by-coder coder-ci (= ci red) (not cannot-fix)) (ci-does fix))
+(clause ORC-230@235809f71dd4 (and by-coder coder-ci (= ci red) cannot-fix) (ci-does report-stuck) (coder-ends-turn yes))
 (clause ORC-162@675470b1f2cd (and by-coder coder-ci draft (= ci green)) (ci-does report))
 (clause ORC-146@c7dfa574456a (and by-coder coder-ci (not draft) (= ci red)) (undo-ready yes))
 
 ; The researcher: its pull request through CI and review as the coder's (ORC-207).
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (<= n 2)) (coder-does fix))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (= n 3)) (coder-does stop))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-comment)) (coder-does mark-ready))
-(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-approve)) (coder-does finish))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci (= ci red)) (ci-does fix))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci draft (= ci green)) (ci-does report))
-(clause ORC-207@f8625347e200 (and by-researcher coder-ci (not draft) (= ci red)) (undo-ready yes))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-request) (<= n 2)) (coder-does fix))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-request) (= n 3)) (coder-does stop))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-comment)) (coder-does mark-ready))
+(clause ORC-207@34632a61998e (and by-researcher coder-review (= seen v-approve)) (coder-does finish))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (= ci red) (not cannot-fix)) (ci-does fix))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (= ci red) cannot-fix) (ci-does report-stuck) (coder-ends-turn yes))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci draft (= ci green)) (ci-does report))
+(clause ORC-207@34632a61998e (and by-researcher coder-ci (not draft) (= ci red)) (undo-ready yes))
 
 ; The lead.
-(clause ORC-121@fbccf39d3d46 (and by-coder lead-report) (lead-does start-reviewer) (lead-checks-ci no))
-(clause ORC-213@4c830d4d9d05 (and by-researcher lead-report) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-121@8ac5382d81d1 (and by-coder lead-ci-ok) (lead-reads read-session) (lead-checks-ci no))
+(clause ORC-121@8ac5382d81d1 (and by-coder lead-report) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-213@8353c1c3adf1 (and by-researcher lead-ci-ok) (lead-reads read-session) (lead-checks-ci no))
+(clause ORC-213@8353c1c3adf1 (and by-researcher lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-214@81022a4dcbfc (and by-researcher (or lead-report lead-watch)) (uses-research no))
 (clause ORC-104@2c19f58cc7ce lead-watch (lead-checks-ci no))
 (clause ORC-104@2c19f58cc7ce lead-approved (lead-checks-ci yes))

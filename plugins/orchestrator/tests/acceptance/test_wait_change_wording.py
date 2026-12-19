@@ -60,3 +60,20 @@ def test_ORC_215_the_briefing_names_what_counts_as_a_change_and_what_does_not():
 def test_ORC_215_the_wait_sessions_description_names_what_counts_and_what_does_not():
     """ORC-215: the `wait_sessions` tool's description."""
     check(description())
+
+
+def points_to_read_session(text):
+    assert "new events alone" in text, text
+    assert re.search(r"read_session", text), "it does not point to `read_session` for a session's messages"
+    assert re.search(r"read_session[^.]*(message|report)|(message|report)[^.]*read_session", text), text
+
+
+def test_ORC_215_the_briefing_points_to_read_session_for_a_sessions_messages():
+    """ORC-215 (changed): new events alone are no change, so the briefing's `wait_sessions` entry points
+    the orchestrator to `read_session` for a session's messages, such as its report of green CI."""
+    points_to_read_session(briefing_on_wait())
+
+
+def test_ORC_215_the_wait_sessions_description_points_to_read_session_for_a_sessions_messages():
+    """ORC-215 (changed): the same in the `wait_sessions` tool's description."""
+    points_to_read_session(description())

@@ -368,10 +368,21 @@ def user_unit(unit: dict, command: str, path: str, args=()) -> str:
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 
 
+def user_bus(environ=None) -> dict:
+    """The environment with the way to the user's systemd manager: XDG_RUNTIME_DIR, the runtime
+    directory /run/user/<uid> where it names none and that is there. A system service run as the
+    user (a web UI's, which runs install.sh) has none, though lingering keeps the manager running."""
+    environ = dict(os.environ if environ is None else environ)
+    runtime = f"/run/user/{os.getuid()}"
+    if not environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
+        environ["XDG_RUNTIME_DIR"] = runtime
+    return environ
+
+
 def systemctl(*args) -> bool:
     try:
         return subprocess.run(["systemctl", *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
+                              stderr=subprocess.DEVNULL, env=user_bus()).returncode == 0
     except OSError:
         return False
 
@@ -415,7 +426,8 @@ def unit_started(unit: str) -> float | None:
     run or systemctl does not say."""
     try:
         done = subprocess.run(["systemctl", "--user", "show", unit, "--property=ActiveState,ActiveEnterTimestamp",
-                               "--timestamp=unix"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                               "--timestamp=unix"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                              env=user_bus())
     except (OSError, subprocess.TimeoutExpired):
         return None
     said = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)

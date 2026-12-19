@@ -330,3 +330,14 @@ def test_a_running_daemon_is_updated_when_its_or_the_interfaces_files_are_newer_
     assert i.updated("credentials", "c.service")
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
     assert not i.updated("credentials", "c.service")
+
+
+def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):
+    """Run from a system service as the user (the web UI's install.sh), no XDG_RUNTIME_DIR is set:
+    the runtime directory lingering keeps is used, one that is set kept, none made up."""
+    runtime = f"/run/user/{installer.os.getuid()}"
+    monkeypatch.setattr(installer.os.path, "isdir", lambda p: p == runtime)
+    assert installer.user_bus({"A": "1"}) == {"A": "1", "XDG_RUNTIME_DIR": runtime}
+    assert installer.user_bus({"XDG_RUNTIME_DIR": "/r"}) == {"XDG_RUNTIME_DIR": "/r"}
+    monkeypatch.setattr(installer.os.path, "isdir", lambda p: False)
+    assert installer.user_bus({}) == {}

@@ -57,10 +57,10 @@ components (CI-18) and no component's unit tests but those of the components it 
 changes the shared test harness runs every component's unit tests (CI-17). A push that changes nothing
 counts as changing only acceptance folders (CI-09).
 
-What a push changes (CI-06) is taken on the default branch and on an integration branch (the base branch
-of an open pull request) against the branch's head before the push, and on any other branch against its
-merge base with the branch it is based on: its open pull request's base, else the nearest branch that is
-an open pull request's base, else the default branch.
+What a push changes (CI-06) is taken on every branch against the branch's head before the push, or,
+where the branch is new or that head is not an ancestor of the pushed commit (a force-push), against the
+pushed commit's parent, so a later push that leaves an `acceptance/` folder alone does not run its tests
+again.
 
 On a pull request into another branch than the default one, the image's tests do not depend on the files
 `.dockerignore` keeps out of the image or on `src/services/` outside its `container/` parts, and the tests

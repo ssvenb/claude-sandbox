@@ -192,7 +192,7 @@
 (not-modelled ORC-154@3af5d27d9ff0 "when the lead ends its turn: no step of the cycle")
 (not-modelled ORC-141@f54aef60cb90 "a kind of blocking finding: the situation's findings")
 (not-modelled ORC-142@2e4581f0a9f5 "a kind of blocking finding: the situation's findings")
-(not-modelled ORC-143@1eaafb32d89b "the quality engineer's ownership of CI (everything under .github/): no step of the review cycle")
+(not-modelled ORC-143@fe8664357f63 "the quality engineer's ownership of CI (everything under .github/): no step of the review cycle")
 (not-modelled ORC-144@b9008003a00c "which tests the quality engineer runs locally: no step of the review cycle")
 (not-modelled ORC-148@cdc72c9a08e0 "what the reviewer reports as a bug: the situation's findings")
 (not-modelled ORC-165@4500a39bb9ec "the requirements engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")

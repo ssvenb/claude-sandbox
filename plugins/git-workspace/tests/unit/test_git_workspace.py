@@ -482,3 +482,15 @@ def test_git_workspace_refuses_a_base_branch_a_url_repo_does_not_have(sb, reloca
     shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
     relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, REPO_URL=origin_with(sb, "main"),
               BASE_BRANCH="develop").dies("origin has no branch 'develop' to cut from")
+
+
+@pytest.mark.parametrize("resume", ["0", "1"])
+def test_git_workspace_stops_a_run_on_origins_default_branch(sb, relocated, resume):
+    """GW-42: the run's branch is origin's default branch (trunk): the run stops, new or resumed,
+    naming it, whatever the role; origin's other branches are still worked on (GW-05)."""
+    origin = origin_with(sb, "trunk", "main")
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, REPO_URL=origin, RUN_BRANCH="trunk", RESUME=resume,
+              ORCHESTRATES="1").dies("trunk is the repository's default branch: no session works on the repo's default branch")
+    _, said = provision(sb, relocated, REPO_URL=origin, RUN_BRANCH="main", RESUME=resume)
+    assert said[2] == "main"

@@ -195,10 +195,10 @@ describe('Dashboard', () => {
       await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve GitHub issue #7.' }]));
     });
 
-    it("starts the project group's run, told the project and its repo, as a role orchestrating it, set or picked (WEB-176, WEB-181, WEB-182)", async () => {
+    it("starts the project group's run on the project, told the project and its repo, as a role orchestrating it, set or picked (WEB-176, WEB-181, WEB-182)", async () => {
       const server = board('lead');
       await resolveIt();
-      await vi.waitFor(() => expect(started(server)).toEqual([{ group: 'work', kind: 'run', role: 'lead',
+      await vi.waitFor(() => expect(started(server)).toEqual([{ group: 'work', project: 'demo', kind: 'run', role: 'lead',
         task: 'This is for the project demo (repo: https://github.com/o/demo): start the sessions on it there.\n\nResolve GitHub issue #7.' }]));
       expect(screen.queryByRole('dialog', { name: 'Resolve: as which role?' })).toBeNull();  // set: not asked
     });

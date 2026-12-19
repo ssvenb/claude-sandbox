@@ -222,6 +222,32 @@ describe('NewSession', () => {
     expect(choicesOf('Project')).toEqual(['a', 'b']);
   });
 
+  it("offers an orchestrating role a Repo pick of All and the group's projects, the branch pick only with a project there (WEB-207, ORC-74)", async () => {
+    const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
+    choose('Role', 'lead');
+    expect(choicesOf('Repo')).toEqual(['All', 'a', 'b']);
+    expect(pickButton('Repo').textContent).toBe('All');
+    expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
+    choose('Repo', 'a');
+    choose('Branch', /^fix\/login/);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith({ group: 'work', project: '/code/a', kind: 'run', task: undefined, images: undefined, role: 'lead', branch: 'fix/login' });
+    choose('Repo', 'All');
+    expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith({ group: 'work', kind: 'run', task: undefined, images: undefined, role: 'lead' });
+  });
+
+  it('takes the project picked before into the Repo pick, All where none was (WEB-307)', () => {
+    onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
+    choose('Project', 'b');
+    choose('Role', 'lead');
+    expect(pickButton('Repo').textContent).toBe('b');
+    choose('Group', 'home');
+    choose('Group', 'work');
+    expect(pickButton('Repo').textContent).toBe('All');
+  });
+
   it('lets every project be started as every role but an orchestrator of its group (WEB-123)', async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
     for (const [role, group, project] of [['coder', 'work', 'b'], ['reviewer', 'work', 'a'], ['reviewer', 'home', 'c'], ['lead', 'home', 'c']] as const) {

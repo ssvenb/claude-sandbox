@@ -95,7 +95,6 @@ def test_a_run_given_a_target_is_started_with_it_and_keeps_it_in_its_meta(asked,
 
 
 @pytest.mark.parametrize("project, group, branch, parent, error", [
-    ("app", "work", "", "", "a run is a project's, or a project group's"),
     ("", "", "", "", "a run is a project's, or a project group's"),
     ("", "work", "fix/x", "", "a run is a project's, or a project group's"),
     ("", "../x", "", "", "a run is a project's, or a project group's"),
@@ -105,6 +104,25 @@ def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, g
     with pytest.raises(ValueError, match=error):
         sessions.connect(tmp_path).run(project, "run", "0a1b2c", branch=branch, group=group, parent=parent)
     assert asked == []
+
+
+@pytest.mark.parametrize("project", ["", "app"])
+def test_a_group_run_takes_no_base(asked, tmp_path, project):
+    """ORC-239: a project group's run, on a project or not, is given no base."""
+    with pytest.raises(ValueError, match="no base"):
+        sessions.connect(tmp_path).run(project, "run", "0a1b2c", group="work", base="dev")
+    assert asked == []
+
+
+def test_a_group_run_on_a_project_runs_with_both_and_its_branch(asked, tmp_path):
+    """ORC-231, ORC-74: a project group's run on a project: run.sh's --group and --project, the branch
+    picked, kept in its meta with both; still its group's run (ORC-232)."""
+    sessions.connect(tmp_path).run("app", "run", "0a1b2c", role="lead", branch="fix/x", group="work")
+    [(_, args)] = asked
+    assert args["argv"][2:6] == ["--group", "work", "--project", "app"]
+    assert args["argv"][args["argv"].index("--branch") + 1] == "fix/x"
+    assert (args["meta"]["project"], args["meta"]["group"], args["meta"]["branch"]) == ("app", "work", "fix/x")
+    assert args["key"] == "@work/0a1b2c"
 
 
 def test_a_new_runs_task_and_pictures_are_its_first_message(asked, tmp_path):

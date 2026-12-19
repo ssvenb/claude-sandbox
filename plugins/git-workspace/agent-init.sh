@@ -51,6 +51,15 @@ else
   # The local branch the clone made (origin's default): the run works on its own branch alone, so
   # this one goes once that is checked out (origin/<default> stays).
   cloned=$(git symbolic-ref --short -q HEAD || true)
+  # No session works on the repo's default branch (GW-42), whatever its role, new or resumed.
+  default=$(git symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null || true)
+  default=${default#origin/}
+  default=${default:-$cloned}
+  if [ -n "$default" ] && [ "$AGENT_BRANCH" = "$default" ]; then
+    echo "❌ git-workspace: the run's branch $AGENT_BRANCH is the repository's default branch: no session works on the repo's default branch (pick another branch, or a new one)" >&2
+    exit 1
+  fi
+  unset default
   # Unset only for a URL repo with no BASE_BRANCH: the clone's origin/HEAD is the default branch.
   if [ -z "${BASE_BRANCH:-}" ]; then
     BASE_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || BASE_BRANCH=origin/main

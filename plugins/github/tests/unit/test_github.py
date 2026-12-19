@@ -315,3 +315,25 @@ def test_close_pr_comments_then_closes_as_the_app_and_refuses_what_is_no_number(
     project(sb, token_auth=None)
     github.fail = None
     assert "no plugin enabled for the project without a role provides github-app tokens" in viewed.act("github", "close-pr", "3")["error"]
+
+
+def test_the_view_marks_the_repos_default_branch(monkeypatch):
+    """GH-33: the default branch is marked `default` among the branches, and added where it is not
+    among those listed."""
+    plugin = load("plugins/github/plugin.py")
+
+    class Project:
+        slug, token = ("o", "r"), "t"
+
+        def __init__(self, *a, **k):
+            pass
+
+        def ask(self, what):
+            return Project.found
+    monkeypatch.setattr(plugin, "Project", Project)
+    Project.found = {"branches": [{"name": "main", "date": "d1"}, {"name": "feat", "date": "d2"}], "more": False, "default": "main"}
+    assert plugin.branches(None) == {"branches": [{"branch": "main", "date": "d1", "default": True}, {"branch": "feat", "date": "d2"}]}
+    Project.found = {"branches": [{"name": "feat", "date": "d2"}], "more": False, "default": "trunk"}
+    assert plugin.branches(None)["branches"][-1] == {"branch": "trunk", "date": None, "default": True}
+    Project.found = {"branches": [{"name": "feat", "date": "d2"}], "more": False, "default": None}
+    assert plugin.branches(None) == {"branches": [{"branch": "feat", "date": "d2"}]}

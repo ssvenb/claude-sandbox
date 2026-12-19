@@ -21,13 +21,14 @@ export const branchOf = (s: Session, info: ProjectInfo | undefined): string =>
   s.branch || (s.run_id && info?.branches?.find(b => b.run_id === s.run_id)?.branch) || '';
 
 /** A project's branches to pick from: those its plugins listed (newest first, as the server sorts
- *  them), and the open pull requests' branches it did not list. */
+ *  them), and the open pull requests' branches it did not list; never the repo's default branch. */
 export function branchChoices(project: string, info: ProjectInfo | undefined, sessions: Session[], roles: RoleInfo[]): BranchChoice[] {
   const pulls = openPulls(info);
   const listed = [...(info?.branches ?? [])];
   for (const p of pulls) if (!listed.some(b => b.branch === p.branch)) listed.push({ branch: p.branch! });
   const mine = sessions.filter(s => s.project === project).sort((a, b) => (b.started ?? 0) - (a.started ?? 0));
-  return listed.map(b => {
+  // Never the repo's default branch, which no session works on (WEB-30, GH-33, GW-42).
+  return listed.filter(b => !(info?.branches ?? []).some(d => d.default && d.branch === b.branch)).map(b => {
     const pull = pulls.find(p => p.branch === b.branch)?.ref ?? undefined;
     const s = mine.find(s => branchOf(s, info) === b.branch);
     const role = s && roleOf(s, roles);

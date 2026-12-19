@@ -4,15 +4,16 @@ import type { NewSession, RoleInfo, Session, SessionStatus } from '../api/types'
 /** A project's name: the last part of its path. */
 export const projectName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? '';
 
-/** A project group's run (an orchestrator): it has a group instead of a project. */
-export const isGroupRun = (s: Pick<Session, 'project' | 'group'>): boolean => !s.project && !!s.group;
+/** A project group's run (an orchestrator): it has a group, and a project only where it was started on one (ORC-231). */
+export const isGroupRun = (s: Pick<Session, 'project' | 'group'>): boolean => !!s.group;
 
 /** Where a session runs, by name: its project's, else its project group's. */
 export const placeName = (s: Pick<Session, 'project' | 'group'>): string => isGroupRun(s) ? s.group! : projectName(s.project);
 
-/** What resumes a session's run: of its project, or of its project group. */
+/** What resumes a session's run: of its project, or of its project group (on the project it was started on, if any). */
 export const resumeOf = (s: Session): NewSession =>
-  isGroupRun(s) ? { group: s.group!, kind: 'resume', run_id: s.run_id } : { project: s.project, kind: 'resume', run_id: s.run_id };
+  isGroupRun(s) ? { group: s.group!, ...(s.project ? { project: s.project } : {}), kind: 'resume', run_id: s.run_id }
+    : { project: s.project, kind: 'resume', run_id: s.run_id };
 
 /** The session of the orchestrator that started `s` (its parent run), the live one first, if it is listed. */
 export function parentOf(s: Pick<Session, 'parent'>, sessions: Session[]): Session | undefined {

@@ -83,4 +83,14 @@ describe('SessionWindow', () => {
     expect([pill.textContent, pill.getAttribute('title')]).toEqual(['by orchestrator ffffff', 'Started by orchestrator ffffff (Split it up)']);
     expect(container.querySelector('article')!.className).toBe('window idle');  // not bare: it has a pill
   });
+
+  it("names the project a project group's run was started on and the branch it works on (WEB-308)", () => {
+    const s = session({ project: 'proj', group: 'work', branch: 'lead/20261219-fe0031' });
+    const { container } = onBoard(<SessionWindow session={s} items={[]} />);
+    expect([container.querySelector('.chips .repo')!.textContent, container.querySelector('.chips .branch')!.textContent])
+      .toEqual(['proj', 'lead/20261219-fe0031']);
+    expect(container.querySelector('article')!.className).toBe('window idle');  // not bare
+    const none = onBoard(<SessionWindow session={session({ project: '', group: 'work' })} items={[]} />).container;
+    expect(none.querySelector('.chips .repo')).toBeNull();
+  });
 });

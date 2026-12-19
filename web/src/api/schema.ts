@@ -66,6 +66,8 @@ export interface Branch {
   date?: string | null;
   /** The run whose branch it is, as a plugin tied it (api.tie) */
   run_id?: string | null;
+  /** Whether it is the repo's default branch, which no session works on (GH-33, GW-42) */
+  default?: boolean | null;
 }
 
 export interface Code {
@@ -174,9 +176,9 @@ export interface NewProject {
   repo?: string | null;
 }
 
-/** A session to start: a project's, or a project group's (an orchestrator), exactly one of them. */
+/** A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none. */
 export interface NewSession {
-  /** The project it runs on */
+  /** The project it runs on; with group, the project the group's run is started on (ORC-231) */
   project?: string | null;
   /** The project group it runs for instead: an orchestrator, which starts sessions on the group's projects */
   group?: string | null;

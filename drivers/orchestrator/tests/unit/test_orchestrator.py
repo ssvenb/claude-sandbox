@@ -934,6 +934,20 @@ def test_a_runs_socket_is_in_a_directory_of_its_own_in_homes_and_serves_the_tool
     assert container(folder / delegation.SOCKET, {"op": "list_sessions", "args": {}}) == [{"ok": []}]
 
 
+def test_a_run_started_on_a_project_is_served_with_it_and_its_kept_own_branch(daemon, home):
+    """ORC-180 (ORC-231, SET-78): the run's SANDBOX_PROJECT and RUN_BRANCH, and its own branch's name as kept
+    with the run in its HOME's runs directory."""
+    kept = home / ".local/state/claude-sandbox/runs/abc123.json"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({"branch": "lead/20261210-abc123"}))
+    driver = daemon.driver()
+    driver.open_run("abc123", os.getpid(), run_env(RUN_BRANCH="feature/x", SANDBOX_PROJECT="app", HOME=str(home)),
+                    starter={"HOME": "/s"})
+    driver.delegation_serve(run="abc123", max_sessions=2, roles=["coder"])
+    orch = daemon.svc.orchestrators["abc123"]
+    assert (orch.branch_name, orch.started_on, orch.own_branch) == ("feature/x", "app", "lead/20261210-abc123")
+
+
 def test_the_runs_id_on_the_services_is_not_its_sessions_parent(daemon):
     """A run's id on the services (RUN_ID-<digest>, service_run): its sessions' parent is its RUN_ID;
     without one of its own, its id."""
@@ -1268,6 +1282,19 @@ def test_without_its_runs_branch_it_knows_no_integration_branch_and_asks_nothing
     acting.branch_name = ""
     refused(acting, "branch", "failed", "integration branch", project="app")
     assert acting.forge.asked == []
+
+
+def test_a_run_started_on_a_project_integrates_there_on_its_run_branch_and_elsewhere_on_its_own(acting, tmp_path):
+    """ORC-180 (ORC-231): started on app on feature/x (RUN_BRANCH), its own branch kept as lead/20261210-abc123:
+    app's integration branch is feature/x, api's its own; with none kept, api's is refused, asking nothing."""
+    (tmp_path / "projects/api.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/api"}))
+    acting.branch_name, acting.started_on, acting.own_branch = "feature/x", "app", "lead/20261210-abc123"
+    acting.forge.answer = {"created": True, "message": "ok"}
+    assert ask(acting, "branch", project="app")["branch"] == "feature/x"
+    assert ask(acting, "branch", project="api")["branch"] == "lead/20261210-abc123"
+    acting.own_branch = ""
+    refused(acting, "branch", "failed", "integration branch", project="api")
+    assert [a[2]["name"] for a in acting.forge.asked] == ["feature/x", "lead/20261210-abc123"]
 
 
 def test_ci_turning_pending_is_no_change_and_the_same_result_again_is_one(orch, quick):

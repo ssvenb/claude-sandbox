@@ -31,7 +31,7 @@ describe('sessionFor', () => {
 
   it("starts a new run of the project's group, told the project and its repo first, as its orchestrator (WEB-181, WEB-182)", () => {
     expect(sessionFor('/p/app', 'Fix it.', 'lead', at)).toEqual({
-      group: 'work', kind: 'run', role: 'lead',
+      group: 'work', project: '/p/app', kind: 'run', role: 'lead',
       task: 'This is for the project app (repo: https://github.com/o/app): start the sessions on it there.\n\nFix it.',
     });
   });

@@ -73,8 +73,8 @@ class Upload(Shape):
 
 
 class NewSession(Shape):
-    """A session to start: a project's, or a project group's (an orchestrator), exactly one of them."""
-    project: Optional[str] = Field(None, description="The project it runs on")
+    """A session to start: a project's, or a project group's (an orchestrator), on one of the group's projects or none."""
+    project: Optional[str] = Field(None, description="The project it runs on; with group, the project the group's run is started on (ORC-231)")
     group: Optional[str] = Field(None, description="The project group it runs for instead: an orchestrator, which starts sessions on the group's projects")
     kind: SessionKind
     run_id: Optional[str] = None
@@ -216,6 +216,7 @@ class Branch(Shape):
     branch: str
     date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
     run_id: Optional[str] = Field(None, description="The run whose branch it is, as a plugin tied it (api.tie)")
+    default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on (GH-33, GW-42)")
 
 
 class ProjectInfo(Shape):

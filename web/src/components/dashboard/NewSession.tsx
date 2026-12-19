@@ -24,8 +24,9 @@ const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !
  *  picks beside the button that starts it, on the card's bottom line as in a chat, in this order:
  *  the role it runs as (the first unless another is picked), the project group, one of the group's
  *  projects, and the branch it works on (a new one of its own unless one of the project's is picked,
- *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group has no project and no branch to pick: it
- *  starts the group's run, an orchestrator, which starts sessions on the group's projects (WEB-207, ORC-74). */
+ *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group picks a
+ *  Repo in place of the project: All, or one of the group's projects with its branch: it starts the group's run, an
+ *  orchestrator, which starts sessions on the group's projects, on that project's repo where one is picked (WEB-207, ORC-74). */
 export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
   projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
   branches?: Record<string, Branches>; pick?: Pick;
@@ -39,12 +40,16 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
   const [wanted, setGroup] = useState(groupOf(projects[0]!));
   const inGroup = groups.includes(wanted) ? wanted : groups[0] ?? '';
   const mine = projects.filter(p => groupOf(p) === inGroup);
-  const [project, setProject] = useState(projects[0]!);
+  // The project picked ("": none yet): the project pick's, else its group's first; the Repo pick's, else All (WEB-307).
+  const [project, setProject] = useState('');
   const group = orchestrates(as, inGroup) ? inGroup : null;
   const chosen = mine.includes(project) ? project : mine[0];
-  const listed = group === null && chosen ? branches[chosen] : undefined;
-  // What it starts: the group's run, or a session on the project (none: a group with no project).
-  const target = group !== null ? { group } : chosen ? { project: chosen } : null;
+  const repo = group !== null && mine.includes(project) ? project : '';
+  // The branch pick's project: the one picked, or the one picked in the Repo pick (none with All).
+  const on = group === null ? chosen : repo || undefined;
+  const listed = on ? branches[on] : undefined;
+  // What it starts: the group's run (on the Repo pick's project, if any), or a session on the project (none: a group with no project).
+  const target = group !== null ? { group, ...(repo ? { project: repo } : {}) } : chosen ? { project: chosen } : null;
   const [branch, setBranch] = useState('');
   const [base, setBase] = useState('');  // a new branch's, where it is cut from a pull request's branch
   const onBranch = (v: string) => { if (!v.startsWith(FROM)) { setBranch(v); setBase(''); } };
@@ -75,7 +80,7 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     grow();
     setBusy(true);
     try {
-      const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && base ? { base } : group === null && branch ? { branch } : {}) });
+      const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && base ? { base } : on && branch ? { branch } : {}) });
       // Started: the next one is not cut from that pull request's branch unless asked again.
       if (started !== false) setBase('');
       // Refused (a branch's demo another session holds, DEV-85): the message stays, to start it again.
@@ -117,11 +122,17 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
             search={mine.length > 8 ? 'Search projects' : undefined}
             choices={mine.map(p => ({ value: p, text: projectName(p) }))} />
         ) : chosen && <span className="project">{projectName(chosen)}</span>)}
-        {group === null && (
-          <Picker name="Branch" value={base ? FROM + base : branch} onChange={onBranch} mono search="Search branches"
+        {group !== null && (
+          <Picker name="Repo" value={repo} onChange={v => { setProject(v); onBranch(''); }}
+            search={mine.length > 8 ? 'Search projects' : undefined}
+            choices={[{ value: '', text: 'All', title: `The project group ${inGroup}, on no project's repo` },
+              ...mine.map(p => ({ value: p, text: projectName(p) }))]} />
+        )}
+        {!!on && (
+          <Picker name="Branch" value={group === null && base ? FROM + base : branch} onChange={onBranch} mono search="Search branches"
             problem={listed?.error && `Could not list the branches: ${listed.error}`}
             choices={[{ value: '', text: 'New branch' },
-              ...(base ? [{ value: FROM + base, text: `New branch from ${base}`, title: `A new branch of its own, cut from ${base}` }] : []),
+              ...(group === null && base ? [{ value: FROM + base, text: `New branch from ${base}`, title: `A new branch of its own, cut from ${base}` }] : []),
               ...(listed?.choices ?? []).map(b => ({
               value: b.branch, aside: ago(b.date), title: b.branch,
               label: [b.pull, b.by].filter(Boolean).join(' ') || undefined }))]} />

@@ -1,5 +1,5 @@
 import type { Item, RoleInfo, Session } from '../../api/types';
-import { resumeOf, roleName, SAYS, titled } from '../../lib/session';
+import { isGroupRun, projectName, resumeOf, roleName, SAYS, titled } from '../../lib/session';
 import { BusyButton } from '../common/BusyButton';
 import { Chip } from '../common/Chip';
 import { Icon } from '../common/Icon';
@@ -36,7 +36,9 @@ interface Props {
  *  with a Resume button in place of the stop button. */
 export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start } = useDashboardActions();
-  const bare = !role && !items.length && !startedBy;
+  // A project group's run started on a project (ORC-231): that project, and the branch it works on (WEB-308).
+  const on = isGroupRun(s) && s.project ? s.project : '';
+  const bare = !role && !items.length && !startedBy && !on;
   const ended = s.exit !== null;
   const says = ended ? 'ended' : s.status ? SAYS[s.status] : '';
   return (
@@ -46,6 +48,8 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
         <div className="chips">
           {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
           {startedBy && <span className="parent" title={startedBy}>by orchestrator {s.parent}</span>}
+          {on && <span className="repo" title={`Started on the project ${projectName(on)}`}>{projectName(on)}</span>}
+          {on && s.branch && <span className="branch mono" title={`On the branch ${s.branch}`}>{s.branch}</span>}
           <SessionChips session={s} items={items} />
         </div>
       )}

@@ -125,7 +125,7 @@ describe('board', () => {
 
   it("shows the runs of a project group settings.json does not define too, after the defined ones, by name (WEB-167)", () => {
     const run = (group: string, id: string) => session({ project: '', group, id, run_id: id });
-    const s = state([run('old', 'o1'), run('work', 'w1'), run('gone', 'g1'), session({ id: 'p', group: 'stray' })]);
+    const s = state([run('old', 'o1'), run('work', 'w1'), run('gone', 'g1'), session({ id: 'p' })]);
     expect(runGroups(s, ['quiet', 'work']).map(({ group, runs }) => [group, runs.map(r => r.id)]))
       .toEqual([['work', ['w1']], ['gone', ['g1']], ['old', ['o1']]]);
   });
@@ -192,5 +192,15 @@ describe('board', () => {
     expect(endedFor(s, 'work').map(x => x.id)).toEqual(['ended']);
     expect(runningIn(s, 'demo').map(x => x.id)).toEqual(['project']);
     expect(tiedItems(s, { '': project({ run_items: [item({ run_id: '0a1b2c' })] }) }, s.sessions[0]!)).toEqual([]);  // no plugins
+  });
+
+  it("keeps a project group's run started on a project in the orchestrators band, out of the project's running and ended (ORC-232)", () => {
+    const s = state([session({ id: 'on', project: 'demo', group: 'work', run_id: 'r1', status: 'idle' }),
+                     session({ id: 'gone', project: 'demo', group: 'work', run_id: 'r2', exit: 0 }),
+                     session({ id: 'own', project: 'demo', run_id: 'r3', status: 'idle' })]);
+    expect(runsFor(s, 'work').map(x => x.id)).toEqual(['on', 'gone']);
+    expect(runningIn(s, 'demo').map(x => x.id)).toEqual(['own']);
+    expect(endedIn(s, 'demo')).toEqual([]);
+    expect(holder(s, 'demo', 'r1')).toBeUndefined();
   });
 });

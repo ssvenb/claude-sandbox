@@ -45,6 +45,7 @@ ISSUES = """query($owner: String!, $name: String!) { repository(owner: $owner, n
 } }"""
 # The repo's branches, newest commit first, a hundred at a time, each page after the one before's cursor.
 BRANCHES = """query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {
+  defaultBranchRef { name }
   branches: refs(refPrefix: "refs/heads/", first: 100, after: $after, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
     nodes { name target { ... on Commit { committedDate } } } pageInfo { hasNextPage endCursor } }
 } }"""
@@ -122,9 +123,13 @@ def issues(api: str, token: str, owner: str, name: str) -> list:
 
 
 def branches(api: str, token: str, owner: str, name: str) -> dict:
-    nodes, after, more = [], None, False
+    """The repo's branches, newest commit first, whether it has more, and its default branch as GitHub
+    answers it (None where it answers none: an empty repo)."""
+    nodes, after, more, default = [], None, False, None
     for _ in range(MAX_PAGES):
-        page = query(api, token, BRANCHES, owner=owner, name=name, after=after).get("branches") or {}
+        repository = query(api, token, BRANCHES, owner=owner, name=name, after=after)
+        default = default or ((repository.get("defaultBranchRef") or {}).get("name"))
+        page = repository.get("branches") or {}
         nodes += page.get("nodes") or []
         info = page.get("pageInfo") or {}
         more = bool(info.get("hasNextPage"))
@@ -132,7 +137,7 @@ def branches(api: str, token: str, owner: str, name: str) -> dict:
             break
         after = info.get("endCursor")
     return {"branches": [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in nodes],
-            "more": more}
+            "more": more, "default": default}
 
 
 def close(api: str, token: str, owner: str, name: str, number: int, text: str) -> None:

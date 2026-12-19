@@ -32,4 +32,9 @@ describe('branches', () => {
     const now = Date.parse('2026-12-07T12:00:00Z');
     expect(['2026-12-07T11:55:00Z', '2026-12-07T09:00:00Z', '2026-12-04T12:00:00Z', null].map(d => ago(d, now))).toEqual(['5 min ago', '3 h ago', '3 d ago', '']);
   });
+
+  it("never offers the repo's default branch, as the view marks it (WEB-30, GH-33)", () => {
+    const marked = { ...info, branches: [{ branch: 'main', date: '2026-12-03T00:00:00Z', default: true }, { branch: 'feat/a', date: '2026-12-02T00:00:00Z' }] };
+    expect(branchChoices('demo', marked, [], []).map(b => b.branch)).toEqual(['feat/a', 'fix/login']);
+  });
 });

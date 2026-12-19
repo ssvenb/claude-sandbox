@@ -382,3 +382,14 @@ def test_a_view_takes_the_well_formed_host_tokens_entries_a_run_refuses_a_malfor
     env = sb._env({})
     with pytest.raises(Die, match=r"tokens\[0\]\.auth"):
         config.apply_settings(env, config.load_project(env, without_role=False))
+
+
+def test_a_project_group_runs_repo_token_is_minted_as_every_repos(sb, root, key):
+    """TOK-69, ORC-54 (TOK-21, TOK-35, TOK-36 not for it): a project group's run (its role orchestrates
+    the group) with a repo: its repo token and what it is granted are minted as every repo's (--all),
+    from the installation owning its repo (REPO_URL handed on)."""
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}]}}})
+    t = tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, ORCHESTRATES="1", **APP)
+    assert t.token("github-app") == f"gh --all 7 {key} github.com review none https://github.com/o/r"
+    assert t.token("github-app", "all") == f"gh --all 7 {key} github.com review none https://github.com/o/r"
+    assert t.token("github-app", "granted") == f"gh --granted --all 7 {key} github.com review none https://github.com/o/r"

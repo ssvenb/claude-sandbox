@@ -697,15 +697,16 @@ def roles(board, value=ORCHESTRATING):
     board.wait_for_selector(".starter .pick[aria-label='Role']")
 
 
-def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_or_branch_pick(board):
+def test_WEB_207_WEB_292_a_role_that_orchestrates_the_group_has_no_project_pick(board):
     """WEB-207, WEB-292, ORC-222: lead orchestrates work (its `orchestrates`, no orchestrator plugin
-    switched on): with lead and work picked, the start box offers no project pick and no branch pick."""
+    switched on): with lead and work picked, the start box offers no project pick (its Repo pick in its
+    place: test_orchestrator_repo_pick.py, with the branch pick it offers only while a project is
+    picked there)."""
     roles(board)
     choose(board, "Role", "Lead")
     choose(board, "Group", "work")
     assert pick(board, "Project") is None and board.query_selector(".starter .project") is None, \
         "the start box offers a project for a role that orchestrates the group"
-    assert pick(board, "Branch") is None, "the start box offers a branch for a role that orchestrates the group"
 
 
 def test_WEB_123_WEB_292_a_role_with_only_the_orchestrator_plugin_switched_on_starts_the_groups_projects(board):
@@ -749,10 +750,12 @@ def resolve(board, role):
 
 
 def test_WEB_181_WEB_292_resolve_as_a_role_that_orchestrates_the_group_starts_the_groups_run(board):
-    """WEB-181, WEB-292, ORC-222: Resolve runs as lead, which orchestrates work (its `orchestrates`):
-    it starts a new run of group work as lead, not a session on proj."""
+    """WEB-181, WEB-292, ORC-222, ORC-231: Resolve runs as lead, which orchestrates work (its
+    `orchestrates`): it starts a new run of group work as lead on the issue's project proj, with a
+    branch of its own (New branch: no existing branch named), not a session on proj."""
     started = resolve(board, "lead")
-    assert (started["group"], started["project"], started["role"]) == ("work", "", "lead"), started
+    assert (started["group"], started["project"], started["role"]) == ("work", "proj", "lead"), started
+    assert not started["branch"] or started["branch"].endswith(started["run_id"]), started
 
 
 def test_WEB_183_WEB_292_resolve_as_a_role_with_only_the_orchestrator_plugin_switched_on_starts_a_session_on_the_project(board):

@@ -203,6 +203,7 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
                                   {"project": "proj", "group": "work", "kind": "run"}, {"group": "play", "kind": "run"}])
 def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, body):
     monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(projects, "group_of", lambda p: "home")  # proj is not of work: no run of work on it (ORC-233)
     monkeypatch.setattr(sessions, "start", lambda *_, **__: pytest.fail("started"))
     assert api.post("/api/sessions", json=body).status_code == 400
 
@@ -215,6 +216,17 @@ def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeyp
     got = api.post("/api/sessions", json={"group": "work", "kind": "run", "task": "split it up", "role": "lead"})
     assert got.status_code == 201
     assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work", "base": None})]
+
+
+def test_a_project_groups_session_is_started_on_one_of_its_projects(api, monkeypatch):
+    """ORC-231, ORC-74: the group's run on proj, of the group, on a branch of it."""
+    started = []
+    monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(projects, "group_of", lambda p: "work")
+    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
+    got = api.post("/api/sessions", json={"group": "work", "project": "proj", "kind": "run", "role": "lead", "branch": "fix/x"})
+    assert got.status_code == 201
+    assert started == [("proj", "run", None, None, None, {"role": "lead", "branch": "fix/x", "group": "work", "base": None})]
 
 
 def group_chat(sid="g1"):

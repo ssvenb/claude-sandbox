@@ -4,9 +4,11 @@
 ;
 ; A situation is one event of the web UI, with what it finds:
 ;   - the start box drawn and used: how many roles and project groups there are, whether the picked role
-;     orchestrates the picked group, whether the project's branches can be listed;
+;     orchestrates the picked group, whether a project was picked before such a role (WEB-307), whether
+;     the Repo pick names a project (not All), whether the project's branches can be listed;
 ;   - a project's panel drawn: whether its project group is defined;
-;   - the dashboard drawn: whether a project's session or a project group's run is listed;
+;   - the dashboard drawn: whether a project's session or a project group's run is listed, whether a
+;     listed group's run was started on a project (ORC-231);
 ;   - a running session's window: whether its branch is known, whether it has a demo;
 ;   - a pull request in a project's view: open or merged, on a per-run branch or not, which listed run
 ;     works on its head branch;
@@ -38,12 +40,17 @@
 (declare-const roles Count)          ; the roles of roles.json
 (declare-const groups Count)         ; the project groups settings.json defines
 (declare-const picked-orch Bool)     ; the picked role orchestrates the picked group (ORC-222), as the server's RoleInfo says (WEB-292)
+(declare-const prior-project Bool)   ; a project was picked when the orchestrating role was picked (such as by a panel's +, WEB-34)
+(declare-const repo-picked Bool)     ; the Repo pick names one of the group's projects, not All (WEB-207)
 (declare-const branches-ok Bool)     ; the project's branches can be listed
 (assert (=> (= roles c-none) (not picked-orch)))
+(assert (=> (not picked-orch) (and (not repo-picked) (not prior-project))))
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
 (assert (=> (= event e-start-box) (not (= groups c-none))))   ; a start box has a group to pick
 (define-fun box () Bool (= event e-start-box))
 (define-fun box-project () Bool (and box (not picked-orch)))  ; a project's session is to start
+(define-fun box-orch () Bool (and box picked-orch))           ; the group's run is to start
+(define-fun box-branches () Bool (or box-project (and box-orch repo-picked)))  ; a project's branches are offered
 
 ; A project's panel.
 (declare-const group-defined Bool)   ; the project's file names a group settings.json defines (WEB-173)
@@ -51,6 +58,8 @@
 ; The dashboard.
 (declare-const sessions-running Bool) ; some project's session runs
 (declare-const runs-listed Bool)      ; some project group's run is listed, running or ended
+(declare-const run-on-project Bool)   ; a listed group's run was started on a project (ORC-231)
+(assert (=> run-on-project runs-listed))
 
 ; A running session's window.
 (declare-const branch-known Bool)    ; the session's branch is known (WEB-166)
@@ -127,14 +136,20 @@
 (outcome group-pick (offered name-shown) box)                     ; the start box's project group pick
 (outcome role-pick (offered label-shown) (and box (not (= roles c-none))))
 (outcome project-pick (offered none) box)
+(outcome repo-pick (offered) box-orch)                            ; the Repo pick: All and the group's projects
+(outcome repo-default (prior-project all) false)                  ; what the Repo pick takes when the role is picked
+(outcome group-run-on (project no-project) false)                 ; the project a group's run is started on
+(outcome run-branch (new-branch) false)                           ; the branch a group's run is started on
 (outcome branch-pick (offered none) box)
 (outcome new-branch (offered) false)                              ; New branch among the branch pick's
+(outcome default-branch (left-out) false)                         ; the repo's default branch among the branch pick's
 (outcome branches-error (said) false)                             ; why the branches cannot be listed
 (outcome starts (group-run project-session nothing) (or box resolves (and resolve (= resolve-role rr-missing))))
 (outcome plus (opens-start-box) false)                            ; a panel's + button
 (outcome group-error (on-panel) false)                            ; WEB-173's error on the panel
 (outcome running-now (shown omitted) (= event e-board))
 (outcome band (shown omitted) (= event e-board))
+(outcome band-repo (shown) false)                                 ; a run's project and branch on its band window
 (outcome branch-heading (shown none) (= event e-window))
 (outcome demo-tag (on-heading none) (and (= event e-window) has-demo))
 (outcome on-heading (yes) false)                                  ; a pull request on a branch's heading
@@ -177,16 +192,20 @@
 (clause WEB-154@9d9c21bc6a44 (and box (= groups c-many)) (group-pick offered))
 (clause WEB-154@9d9c21bc6a44 (and box (= groups c-one)) (group-pick name-shown))
 (not-modelled WEB-155@391d7dbbb092 "which projects the project pick lists: a standalone fact, cannot conflict")
-(clause WEB-207@4899aefdebac (and box picked-orch) (project-pick none) (branch-pick none) (starts group-run))
+(clause WEB-207@6703ca5ed952 box-orch (project-pick none) (repo-pick offered) (starts group-run))
+(clause WEB-207@6703ca5ed952 (and box-orch repo-picked) (branch-pick offered) (new-branch offered) (default-branch left-out) (group-run-on project))
+(clause WEB-207@6703ca5ed952 (and box-orch (not repo-picked)) (branch-pick none) (group-run-on no-project))
+(clause WEB-307@c74404e65ce1 (and box-orch prior-project) (repo-default prior-project))
+(clause WEB-307@c74404e65ce1 (and box-orch (not prior-project)) (repo-default all))
 (clause WEB-29@d02c84a6534f (and box (= roles c-many)) (role-pick offered))
 (clause WEB-29@d02c84a6534f (and box (= roles c-one)) (role-pick label-shown))
 (clause WEB-123@92796a06f07a box-project (project-pick offered) (starts project-session))
-(clause WEB-30@b644ccbead41 box-project (branch-pick offered) (new-branch offered))
+(clause WEB-30@e0ea31326e63 box-project (branch-pick offered) (new-branch offered) (default-branch left-out))
 (not-modelled WEB-148@c1fd4b4c1f3a "how the branch pick is searched: a standalone fact, cannot conflict")
 (not-modelled WEB-149@1d40c78e04c4 "the branch pick's order: a standalone fact, cannot conflict")
 (not-modelled WEB-150@9439c756ed9c "a branch's label: a standalone fact, cannot conflict")
 (not-modelled WEB-151@d47d05cadacd "a branch's label: a standalone fact, cannot conflict")
-(clause WEB-152@1a6ad7cf1b7d (and box-project (not branches-ok)) (branches-error said) (new-branch offered))
+(clause WEB-152@1a6ad7cf1b7d (and box-branches (not branches-ok)) (branches-error said) (new-branch offered))
 
 ; --- › Dashboard: running sessions and projects ------------------------------------------------------------
 
@@ -205,6 +224,7 @@
 (clause WEB-33@544ceb1759e9 (and (= event e-board) (not sessions-running)) (running-now omitted))
 (clause WEB-34@c481720a80ce (and (= event e-panel) group-defined) (plus opens-start-box))
 (clause WEB-167@ae482f2e927e (and (= event e-board) runs-listed) (band shown))
+(clause WEB-308@b4188fd45139 (and (= event e-board) run-on-project) (band-repo shown))
 (not-modelled WEB-168@f6ddd6309439 "how an ended run's window looks: a standalone fact, cannot conflict")
 (not-modelled WEB-169@bd28be440f73 "an order: a standalone fact, cannot conflict")
 (not-modelled WEB-170@a40d2b15e86a "the band's layout: a standalone fact, cannot conflict")
@@ -256,7 +276,7 @@
 (clause WEB-178@8d5baf3f703a (and prompts cancelled) (starts nothing))
 (clause WEB-179@1d44249b25d3 (and resolve (= resolve-role rr-unset) (not (= roles c-many))) (asks-role no))
 (clause WEB-180@e522844bdb83 (and resolve (= resolve-role rr-missing)) (starts nothing) (resolve-error names-role))
-(clause WEB-181@e94aa89843f7 (and resolves role-orch) (starts group-run))
+(clause WEB-181@4d74bb1fb1ca (and resolves role-orch) (starts group-run) (group-run-on project) (run-branch new-branch))
 (clause WEB-182@33039db0ff25 (and resolves role-orch) (first-message issue-task-with-project))
 (clause WEB-183@8bec7b9dabd6 (and resolves (not role-orch)) (starts project-session))
 (not-modelled WEB-292@bdb14e70a9b9 "where the web UI learns which groups a role orchestrates (the server's RoleInfo): a standalone fact; the situation's picked-orch and role-orch are what it learns")

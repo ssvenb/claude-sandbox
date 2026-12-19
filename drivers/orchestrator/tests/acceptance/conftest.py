@@ -355,6 +355,20 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
     # ... the run's own branch name, as the sandbox kept it with the run and hands every stage (SET-78, SET-80).
     env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude", RUN_BRANCH=INTEGRATION)
+    # A run started on one of the group's projects (ORC-231; indirect parametrization, {"project": p,
+    # "branch": b}): every stage gets that project's file and repo and RUN_BRANCH b (SET-80), its own
+    # branch name INTEGRATION being kept with the run on the host as the sandbox keeps it (SET-78).
+    started_on = getattr(request, "param", None)
+    if started_on:
+        on = started_on["project"]
+        # A second project of the group, web, to see the integration branch on any other project.
+        (settings / "projects/web.json").write_text(json.dumps({"group": "work", "repo": f"https://github.com/{OWNER}/web"}))
+        kept = home / ".local/state/claude-sandbox/runs" / f"{RUN_ID}.json"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(json.dumps({"agent": "claude", "profile": "", "created": RUN_DATE, "branch": INTEGRATION}))
+        env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude", RUN_BRANCH=started_on["branch"],
+                      PROJECT_CONFIG_FILE=str(settings / f"projects/{on}.json"), SANDBOX_PROJECT=on,
+                      REPO_URL=json.loads((settings / f"projects/{on}.json").read_text())["repo"])
     opened = {"dir": service.driver.open(RUN_ID, env)}
     import subprocess
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,

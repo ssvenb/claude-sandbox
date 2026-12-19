@@ -95,10 +95,21 @@ class Session:
             return self.run_plugins
         return state.described.get(self.project, {}).get("plugins", []) if self.project else []
 
+    def worked_on(self):
+        """The branch it works on: the one it was started on, else, for a project group's run started on
+        a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the orchestrators band
+        to show (WEB-308); "" while neither is known."""
+        if self.branch or not (self.group and self.project and self.run_id):
+            return self.branch
+        if not getattr(self, "kept", ""):
+            self.kept = config.kept_branch(dict(os.environ), self.run_id)
+        return self.kept
+
     def json(self):
         """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
         project, live = self.project, self.project and self.exit is None
-        return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit")},
+        return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "started", "exit")},
+                "branch": self.worked_on(),
                 "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
@@ -321,14 +332,15 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
     own; one given `base` on a branch of its own cut from that one (GW-40), as is a resumed one again.
     A resumed one goes back to the branch it ran on, and stays the session of the run that started
-    it (its parent, an orchestrator's), if one did. With `group` (and project ""), a project
-    group's run: an orchestrator, which starts sessions on the group's projects; it has no branch."""
+    it (its parent, an orchestrator's), if one did. With `group`, a project group's run: an
+    orchestrator, which starts sessions on the group's projects; started on `project` where one is
+    given (ORC-231), on `branch` of it where given, else on no project's repo and with no branch."""
     images = held.pictures(images)  # checked before a run is started for them
     project, group = project or "", group or ""
-    if bool(project) == bool(group):
+    if not (project or group):
         raise ValueError("a session is a project's, or a project group's")
-    if group and branch is not None:
-        raise ValueError("a project group's run has no branch")
+    if group and not project and branch is not None:
+        raise ValueError("a project group's run on no project has no branch")
     if branch is not None and (kind != "run" or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
         raise ValueError("a branch starts a new run, and is a branch's name")
     if base is not None and (kind != "run" or group or branch or not isinstance(base, str) or not BRANCH.fullmatch(base)):

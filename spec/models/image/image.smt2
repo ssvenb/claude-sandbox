@@ -15,6 +15,8 @@
 (declare-const manual Bool)          ; built by hand with `docker build` (INST-37), not by the sandbox's run
 (define-fun runsh () Bool (not manual))   ; the sandbox's run, whichever driver started it
 (declare-const group-run Bool)       ; a project group's run (the sandbox's run's)
+(declare-const on-project Bool)      ; ... started on one of the group's projects (ORC-231)
+(assert (=> on-project group-run))
 (declare-const image-exists Bool)    ; an image has the session's tag
 (declare-const up-to-date Bool)      ; that image was built from the session's build inputs
 (declare-const other-build Bool)     ; another session of the user checks, builds or prunes its image
@@ -60,8 +62,8 @@
 (clause INST-31@07d5c8c051a1 rebuilds (docker-build runs))
 (clause INST-31@07d5c8c051a1 built (container started))
 (clause INST-32@34a8d2380634 (and runsh other-build) (waits yes))
-(clause INST-33@5d4ee1b7c8c7 (and runsh (not group-run)) (tag-name per-project))
-(clause INST-33@5d4ee1b7c8c7 (and runsh group-run) (tag-name per-group))
+(clause INST-33@162d272e9d4e (and runsh (or (not group-run) on-project)) (tag-name per-project))
+(clause INST-33@162d272e9d4e (and runsh group-run (not on-project)) (tag-name per-group))
 (not-modelled INST-132@4bb316855401 "a fact across sessions (two tags differ): the model's situation is one session's")
 (clause INST-34@475d634d5127 built (tag moved))
 (clause INST-46@d7e1f400f5c7 runsh (start-removal yes))

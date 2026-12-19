@@ -14,7 +14,7 @@ from interfaces.driver.host.credentials import service_run
 from support.harness import REPO, git
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import config, runs
+from interfaces.driver.host import config, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
 from services.sandbox.host import sandbox, stage
 from services.sandbox.host.spec import Refused
@@ -264,13 +264,14 @@ def test_parse_reads_the_options(argv, opts):
     (["--chat", "--task", "Fix it"], "--chat takes its prompts as commands; it has no --task."),
     (["--group"], "--group needs a project group's name."),
     (["--group", "../x"], "--group needs a project group's name."),
-    (["--group", "work", "--project", "app"], "a run is a project's or a project group's, not both."),
-    (["--group", "work", "--branch", "fix/x"], "a project group's run has no repo, so no branch to work on."),
+    (["--group", "work", "--project", "app"], "needs the role that orchestrates the group (--role)."),  # CFG-24
+    (["--group", "work", "--branch", "fix/x"], "--group: a branch needs a project (--project) whose repo it is on."),  # ORC-234
     (["--base"], "--base needs a branch's name (got '')."),
     (["--target"], "--target needs a branch's name (got '')."),
     (["--target", "a..b"], "--target needs a branch's name (got 'a..b')."),
     (["--base", "a..b"], "--base needs a branch's name (got 'a..b')."),
-    (["--group", "work", "--base", "dev"], "a project group's run has no repo, so no branch to cut from."),
+    (["--group", "work", "--base", "dev"], "an orchestrator's branch is cut from the repo's default branch"),  # ORC-239
+    (["--group", "work", "--role", "lead", "--project", "app", "--base", "dev"], "cut from the repo's default branch"),
     (["--branch", "fix/x", "--base", "dev"], "--branch works on an existing branch; --base cuts a new one: not both."),
     (["--parent", "nope"], "--parent needs the run id of the run that started this one (got 'nope')."),
 ])
@@ -1076,3 +1077,115 @@ def test_a_run_as_a_process_of_its_own_takes_the_command_lines_arguments(sb):
     assert done.returncode == 0 and done.stderr.startswith("Usage: run.sh [--project NAME | --group NAME]")
     bad = subprocess.run([*command, "--run-id", "nothex"], capture_output=True, text=True, cwd=sb.cwd, env=sb._env({}))
     assert bad.returncode == 1 and "Invalid RUN_ID 'nothex'" in bad.stderr
+
+
+# --- a project group's run on one of its projects (ORC-231..ORC-239) --------------------------------
+
+@pytest.fixture
+def branches_made(monkeypatch):
+    """runs.create_branch stood in for: each (project, branch) it was asked, in order."""
+    made = []
+    monkeypatch.setattr(runs, "create_branch", lambda env, project, branch: made.append((project, branch)))
+    return made
+
+
+def test_ORC_231_a_groups_run_on_a_project_has_its_repo_its_settings_and_its_image(sb, orchestrate, projects, branches_made, capsys):
+    """ORC-231, ORC-232, INST-33, ORC-236: `--group test --role test --project app`, the role
+    orchestrating test: app's file and repo, SANDBOX_PROJECT app, still ORCHESTRATES=1 and the group
+    said; the image is app's; its branch made on the forge first."""
+    projects("https://github.com/acme/app.git", orchestrates=True)
+    assert orchestrate("--group", "test", "--role", "test", "--project", "app", "--branch", "fix/x", config=None,
+                       PROJECT_CONFIG_FILE=None) == 0
+    env = orchestrate.stages[0].env
+    assert (env["REPO_URL"], env["SANDBOX_PROJECT"], env["SANDBOX_GROUP"], env["ORCHESTRATES"], env["RUN_BRANCH"]) == \
+        ("https://github.com/acme/app.git", "app", "test", "1", "fix/x")
+    assert env["PROJECT_CONFIG_FILE"].endswith("projects/app.json")
+    said = capsys.readouterr().out
+    assert "🗂️  Project group: test" in said and "📄 Project config: " in said
+    [build] = docker(orchestrate, "build")
+    assert build[3] == sandbox.image_tag("claude", "project", "app")
+    assert branches_made == [("app", "fix/x")]
+    [opened] = orchestrate.credentials
+    assert opened.run == service_run(env["RUN_ID"], "@test")  # the group's run still (ORC-232)
+
+
+def test_ORC_235_a_groups_run_on_a_project_is_resumed_on_it_and_its_branch(sb, orchestrate, projects, branches_made):
+    """ORC-235, ORC-236: resumed with no --project, or another's and another branch: on app and fix/x as
+    kept, its branch asked for again."""
+    projects("https://github.com/acme/app.git", orchestrates=True)
+    assert orchestrate("--group", "test", "--role", "test", "--project", "app", "--branch", "fix/x", "--run-id", "0a0b0c",
+                       config=None, PROJECT_CONFIG_FILE=None) == 0
+    for more in ([], ["--project", "other", "--branch", "y"]):
+        assert orchestrate("--group", "test", "--role", "test", "--resume", "0a0b0c", *more, config=None, PROJECT_CONFIG_FILE=None) == 0
+        env = orchestrate.stages[0].env
+        assert (env["SANDBOX_PROJECT"], env["RUN_BRANCH"]) == ("app", "fix/x")
+    assert branches_made == [("app", "fix/x")] * 3
+
+
+def test_a_resumed_groups_run_on_no_project_stays_on_none(sb, orchestrate, projects, branches_made):
+    """ORC-235: one started on no project is resumed on none, whatever --project says."""
+    projects("https://github.com/acme/app.git", orchestrates=True)
+    assert orchestrate("--group", "test", "--role", "test", "--run-id", "0a0b0d", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert orchestrate("--group", "test", "--role", "test", "--resume", "0a0b0d", "--project", "app", config=None,
+                       PROJECT_CONFIG_FILE=None) == 0
+    env = orchestrate.stages[0].env
+    assert env["REPO_URL"] == "" and "SANDBOX_PROJECT" not in env and branches_made == []
+
+
+def test_CFG_24_a_groups_run_on_a_project_as_a_role_that_does_not_orchestrate_is_refused(sb, orchestrate, projects, branches_made, capsys):
+    projects("https://github.com/acme/app.git", orchestrates=False)
+    assert orchestrate("--group", "test", "--role", "test", "--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 1
+    assert "does not orchestrate the project group test" in capsys.readouterr().err
+    assert orchestrate.stages == [] and docker(orchestrate, "create") == [] and branches_made == []
+
+
+def test_ORC_157_the_refusal_names_the_groups_run_on_the_project_too(sb, orchestrate, projects, capsys):
+    projects("https://github.com/acme/app.git", orchestrates=True)
+    assert orchestrate("--project", "app", "--role", "test", config=None, PROJECT_CONFIG_FILE=None) == 1
+    assert "(run.sh --group test --role test --project app)" in capsys.readouterr().err
+
+
+def test_ORC_233_a_project_of_another_group_is_refused_naming_the_groups_projects(sb, monkeypatch):
+    """ORC-233: check_on refuses a project of another group (or none there), naming the group's."""
+    listing = sb.tmp / "projects"
+    listing.mkdir()
+    for name, group in (("a", "g"), ("b", "g"), ("x", "h")):
+        (listing / f"{name}.json").write_text(json.dumps({"group": group}))
+    env = {**sb.env, "SANDBOX_SETTINGS_DIR": str(sb.tmp)}
+    runs.check_on(env, "g", "a")
+    with pytest.raises(runs.Die, match=r"'x' is not a project of the project group g \(its projects: a, b\)"):
+        runs.check_on(env, "g", "x")
+    with pytest.raises(runs.Die, match="nope"):
+        runs.check_on(env, "g", "nope")
+
+
+class _Views:
+    """views.connect stood in for: provided() raises `fails`, else answers; `.asked` what it was asked."""
+
+    def __init__(self, fails=None):
+        self.fails, self.asked = fails, []
+
+    def provided(self, project, name, arg):
+        self.asked.append((project, name, arg))
+        if self.fails:
+            raise self.fails
+        return {"created": True, "message": "ok"}
+
+
+@pytest.mark.parametrize("fails, said", [
+    (None, None),
+    (views.NoProvider("none"), None),  # ORC-238
+    (views.NotProvided("A configuration error: two\nprovide it"), "A configuration error: two provide it"),  # ORC-237
+    (views.ProviderFailed("forge said no\non two lines"), "forge said no on two lines"),
+    (views.Failed("polling down"), "polling down"),
+])
+def test_ORC_236_ORC_237_ORC_238_create_branch(monkeypatch, fails, said):
+    stand_in = _Views(fails)
+    monkeypatch.setattr(views, "connect", lambda env=None, folder=None: stand_in)
+    if said is None:
+        runs.create_branch({}, "app", "fix/x")
+    else:
+        with pytest.raises(runs.Die) as e:
+            runs.create_branch({}, "app", "fix/x")
+        assert said in str(e.value) and "\n" not in str(e.value) and "fix/x" in str(e.value)
+    assert stand_in.asked == [("app", "forge.create-branch", {"name": "fix/x"})]

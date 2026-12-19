@@ -12,7 +12,7 @@ token-auth's role `tokens` in a run, its group `hostTokens` in the view).
                   closed with its run's last session (GH-16), and the merged ones (GH-15)
     issues        its open issues, each with a Resolve as resolveRole where that is set (GH-19)
     branches      the repo's branches, up to 5,000, newest first, for the start box; a note
-                  where it has more (GH-13)
+                  where it has more (GH-13); the default branch among them marked `default` (GH-33)
     close-pr      an open pull request commented on and closed, as the App's bot (GH-17)
     forge.create-branch   the forge operation (PLG-55, api.provide): a branch made at the head of the
                   repo's default branch where it is not there (GH-26, GH-27, PLG-65)
@@ -189,7 +189,13 @@ def branches(view):
     if found["more"]:  # bounded, so a source keeps to its time: said, never silently short
         view.note(f"github branches: the repo has more than {len(found['branches'])} branches; "
                   "the start box lists those with the newest commits")
-    return {"branches": [{"branch": b["name"], "date": b["date"]} for b in found["branches"]]}
+    # The repo's default branch, marked, for the start box to leave out (GH-33, WEB-30): listed even
+    # where it is not among the newest.
+    listed = [{"branch": b["name"], "date": b["date"], **({"default": True} if b["name"] == found.get("default") else {})}
+              for b in found["branches"]]
+    if found.get("default") and not any(b.get("default") for b in listed):
+        listed.append({"branch": found["default"], "date": None, "default": True})
+    return {"branches": listed}
 
 
 def close_pr(view, arg):

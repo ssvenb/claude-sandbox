@@ -10,9 +10,13 @@ const URGENCY: Record<SessionStatus, number> = { question: 0, working: 1, starti
 /** The ones waiting on you first, then the latest. */
 const byUrgency = (a: Session, b: Session) => URGENCY[a.status ?? 'idle'] - URGENCY[b.status ?? 'idle'] || b.started - a.started;
 
+/** Whether a session is one of the project's own: a project group's run started on it (ORC-231) is
+ *  its group's, in the orchestrators band, never the project's (ORC-232). */
+const ofProject = (s: Session, project: string) => s.project === project && !s.group;
+
 /** The one session of a run that carries its items: the live one, else the latest. */
 export function holder(state: AppState, project: string, runId: string): Session | undefined {
-  const of = state.sessions.filter(s => s.project === project && s.run_id === runId);
+  const of = state.sessions.filter(s => ofProject(s, project) && s.run_id === runId);
   return of.find(s => s.exit === null) ?? of.pop();
 }
 
@@ -22,7 +26,7 @@ export const isLive = (state: AppState, runId: string): boolean => state.session
 /** Whether a listed run of the project works on that branch (its own, or the one it was started
  *  on), with a row that shows its items: the run's holder (WEB-161). */
 const worked = (state: AppState, project: string, said: ProjectInfo, branch: string | null | undefined): boolean =>
-  !!branch && state.sessions.some(s => s.project === project && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s, said) === branch);
+  !!branch && state.sessions.some(s => ofProject(s, project) && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s, said) === branch);
 
 /** What a project's plugins list with that head branch (its pull requests), once each. */
 export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] {
@@ -69,14 +73,14 @@ export function branchesIn(state: AppState, plugins: Plugins, project: string): 
 
 /** A project's running sessions, the ones waiting on you first. */
 export const runningIn = (state: AppState, project: string): Session[] =>
-  state.sessions.filter(s => s.project === project && s.exit === null)
+  state.sessions.filter(s => ofProject(s, project) && s.exit === null)
     .sort(byUrgency);
 
 /** A project's ended sessions, the latest first. */
 export const endedIn = (state: AppState, project: string): Session[] =>
-  state.sessions.filter(s => s.project === project && s.exit !== null).reverse();
+  state.sessions.filter(s => ofProject(s, project) && s.exit !== null).reverse();
 
-const ofGroup = (s: Session, group: string) => !s.project && s.group === group;
+const ofGroup = (s: Session, group: string) => !!s.group && s.group === group;
 
 /** A project group's running sessions (its orchestrators), the ones waiting on you first. */
 export const runningFor = (state: AppState, group: string): Session[] =>
@@ -99,7 +103,7 @@ export function runsFor(state: AppState, group: string): Session[] {
  *  order settings.json lists them, then those of runs of a group it does not define, by name, as a
  *  project of none comes last (WEB-172); a group of no run left out (WEB-171). */
 export function runGroups(state: AppState, defined: string[]): { group: string; runs: Session[] }[] {
-  const others = [...new Set(state.sessions.filter(s => !s.project && s.group && !defined.includes(s.group)).map(s => s.group!))].sort();
+  const others = [...new Set(state.sessions.filter(s => s.group && !defined.includes(s.group)).map(s => s.group!))].sort();
   return [...defined, ...others].map(group => ({ group, runs: runsFor(state, group) })).filter(g => g.runs.length);
 }
 

@@ -31,8 +31,9 @@ stateDiagram-v2
     [*] --> Args
     Args --> Named : --project, its file exists (CFG-03)
     Args --> Refused : --project, no such file (CFG-21)
-    Args --> GroupRun : --group, one of the system's groups (CFG-22)
-    Args --> Refused : --group, no such group (CFG-23), or --project and --group (CFG-24)
+    Args --> GroupRun : --group without --project, one of the system's groups (CFG-22)
+    Args --> Named : --project and --group, the role orchestrates the group, the group one of the system's and the project's file exists: the orchestrator's run on that project (CFG-03, ORC-231)
+    Args --> Refused : --group, no such group (CFG-23), or --project and --group with no role or one that does not orchestrate the group (CFG-24), or --project and --group, no such project file (CFG-21)
     Args --> EnvFile : neither, PROJECT_CONFIG_FILE a file (CFG-11)
     Args --> Refused : neither, PROJECT_CONFIG_FILE unset (CFG-20) or no file (CFG-25)
     Named --> Config : its group one of the system's (CFG-19)

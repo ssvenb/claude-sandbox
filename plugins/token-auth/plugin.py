@@ -181,7 +181,12 @@ def github_app(request):
     mint_env = {**_host_env(env), "GH_APP_ID": env["GH_APP_ID"], "GH_PRIVATE_KEY_FILE": env["GH_PRIVATE_KEY_FILE"],
                 "GH_HOST": env.get("GH_HOST") or "github.com", "GH_ACCESS": access,
                 "GH_PERMISSIONS": json.dumps(permissions) if permissions is not None else "", "REPO_URL": request.repo}
-    argv = [str(GITHUB / "mint.py"), *FLAGS[request.which]]
+    # A project group's run (its role orchestrates the group: a project's run of such a role is refused,
+    # ORC-157) gets its repo token as every repo's, from the installation owning its repo where it has one
+    # (TOK-69, ORC-54): it works on every project of its group.
+    group_run = not request.without_role and env.get("ORCHESTRATES") == "1"
+    which = "all" if group_run and request.which == "repo" else request.which
+    argv = [str(GITHUB / "mint.py"), *FLAGS[which], *(["--all"] if group_run and which == "granted" else [])]
     if not request.without_role:
         return _mint(argv, mint_env)
     return {"token": _mint(argv, mint_env), "reuse": KEEP}  # a view's: reused for 40 minutes (TOK-73)

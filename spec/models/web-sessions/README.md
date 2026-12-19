@@ -14,29 +14,53 @@ Each transition is labelled with its trigger and the requirements whose clauses 
 ```mermaid
 stateDiagram-v2
     state "Start box" as Box
-    state "Group run starts, no project or branch pick" as GroupRun
-    state "Project session starts, branch pick with New branch" as ProjectSession
+    state "Repo pick: All and the group's projects, the project picked before else All" as Repo
+    state "Group run starts on no project, no branch pick" as GroupRun
+    state "Group run starts on the project, branch pick with New branch, default branch left out" as GroupRunRepo
+    state "Project session starts, branch pick with New branch, default branch left out" as ProjectSession
     state "Branches error said, New branch still offered" as NoBranches
     state "Resolve clicked" as Resolve
     state "Role prompt" as Prompt
     state "Nothing starts" as Nothing
 
     [*] --> Box : the user writes a first message, or a panel's + opens it (WEB-34)
-    Box --> GroupRun : the picked role orchestrates the group, as the server's RoleInfo says (WEB-207, WEB-292)
+    Box --> Repo : the picked role orchestrates the group, as the server's RoleInfo says (WEB-207, WEB-307, WEB-292)
+    Repo --> GroupRun : All picked (WEB-207)
+    Repo --> GroupRunRepo : a project picked (WEB-207, WEB-30)
     Box --> ProjectSession : any other role (WEB-123, WEB-30)
     ProjectSession --> NoBranches : branches cannot be listed (WEB-152)
+    GroupRunRepo --> NoBranches : branches cannot be listed (WEB-152)
     [*] --> Resolve : an issue's Resolve
     Resolve --> Nothing : resolveRole names no role, error names it (WEB-180)
     Resolve --> Prompt : resolveRole unset, several roles (WEB-177)
     Prompt --> Nothing : cancelled (WEB-178)
-    Resolve --> GroupRun : resolveRole set, or one role or none, and it orchestrates the group (WEB-176, WEB-179, WEB-181, WEB-182)
-    Prompt --> GroupRun : picked role orchestrates the group (WEB-181, WEB-182)
+    Resolve --> GroupRunRepo : resolveRole set, or one role or none, and it orchestrates the group: on the issue's project, New branch (WEB-176, WEB-179, WEB-181, WEB-182)
+    Prompt --> GroupRunRepo : picked role orchestrates the group: on the issue's project, New branch (WEB-181, WEB-182)
     Resolve --> ProjectSession : resolveRole set, or one role or none, and it does not (WEB-176, WEB-179, WEB-183, WEB-45)
     Prompt --> ProjectSession : picked role does not (WEB-183, WEB-45)
     GroupRun --> [*]
+    GroupRunRepo --> [*]
     ProjectSession --> [*]
     NoBranches --> [*]
     Nothing --> [*]
+```
+
+## The orchestrators band
+
+```mermaid
+stateDiagram-v2
+    state "Dashboard drawn" as Board
+    state "Band shown" as Band
+    state "Band omitted" as NoBand
+    state "Window shows the run's project and branch" as RepoShown
+
+    [*] --> Board
+    Board --> Band : a project group's run is listed (WEB-167)
+    Board --> NoBand : none is listed (WEB-171)
+    Band --> RepoShown : the run was started on a project (WEB-308)
+    Band --> [*]
+    NoBand --> [*]
+    RepoShown --> [*]
 ```
 
 ## A pull request on the dashboard

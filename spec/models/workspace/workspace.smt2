@@ -22,6 +22,7 @@
 (declare-const run-branch Bool)        ; `run.sh --branch` named the run's branch (RUN_BRANCH); else it is the run's own
 (declare-const resumed Bool)           ; the run is resumed
 (declare-const rb-there Bool)          ; origin has a branch of RUN_BRANCH's name
+(declare-const rb-default Bool)        ; … and that branch is origin's default branch (GW-42)
 (declare-const commits Bool)           ; the empty repo of a project with no repo has commits already (a resumed run's)
 (declare-const base-set Bool)          ; the project sets `baseBranch`
 (declare-const run-base Bool)          ; the run is given a base branch of its own (`run.sh --base`, GW-40)
@@ -68,9 +69,10 @@
 
 ; --- what follows from it ------------------------------------------------------------------------------------
 
-; Where git-workspace stops the run: GW-22.
+; Where git-workspace stops the run: GW-22, GW-42.
+(assert (=> rb-default (and repo rb-there)))
 (define-fun gw-cuts () Bool (and repo (not rb-there)))   ; a branch of RUN_BRANCH's name is cut afresh (GW-20)
-(define-fun gw-stops () Bool (and gw gw-cuts (not cut-there)))
+(define-fun gw-stops () Bool (or (and gw gw-cuts (not cut-there)) (and gw repo rb-default)))
 (define-fun gw-on () Bool (and gw (not gw-stops)))
 
 (assert (=> push (and gw-on guard)))
@@ -116,13 +118,13 @@
 (clause GW-03@e76a6c19bae3 (and gw-on (not repo) (not commits)) (empty-repo on-run-branch))
 (clause GW-03@e76a6c19bae3 (and gw-on (not repo) commits) (empty-repo kept))
 (clause GW-04@6fa5e0d43221 gw-on (branch-name run-branch))
-(clause GW-05@5d2f3c41458a (and gw-on repo rb-there) (branch checked-out))
+(clause GW-05@3b16ae6bd4e8 (and gw-on repo rb-there (not rb-default)) (branch checked-out))
 (clause GW-11@e617e6cae676 (and gw-on guard) (guarded-ref run-branch))
 (clause GW-11@e617e6cae676 (and push (not rejected)) (push-result passes))
 (clause GW-06@4b026e5fd3bf (and gw-on group-name) (identity group))
 (clause GW-06@4b026e5fd3bf (and gw-on (not group-name) group-prefix) (identity prefix))
 (clause GW-06@4b026e5fd3bf (and gw-on (not group-name) (not group-prefix)) (identity agent))
-(clause GW-07@69f7671f8caa (and gw-on repo resumed rb-there) (branch checked-out) (resume-brief given))
+(clause GW-07@62983f7f78fd (and gw-on repo resumed rb-there (not rb-default)) (branch checked-out) (resume-brief given))
 (clause GW-20@6b792869ac06 (and gw-on repo (not rb-there)) (branch fresh))
 (not-modelled GW-08@576b63ff25b4 "what the briefing says, a standalone fact: no choice that can conflict")
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) (not target-placeholder)) (cut-from target))
@@ -130,6 +132,7 @@
 (clause GW-21@9d409c0ba58e (and gw-on gw-cuts (not run-base) base-set) (cut-from base))
 (clause GW-40@06ca766321db (and gw-on gw-cuts run-base) (cut-from given))
 (clause GW-22@cc6122ce6f6d (and gw gw-cuts (not cut-there)) (startup stops))
+(clause GW-42@4cbf487bdb36 (and gw repo rb-default) (startup stops))
 (clause GW-10@b942e587c0a0 (and push other-ref) (push-result rejected))
 (clause GW-23@9fc2ad1e0f23 (and push (not rejected) own-hook) (repo-hook runs))
 (clause GW-12@d29b38640b68 (and push outside) (push-result rejected))

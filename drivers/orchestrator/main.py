@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import agents, delegation, sessions, views  # noqa: E402
+from interfaces.driver.host import agents, config, delegation, sessions, views  # noqa: E402
 
 wire = delegation.wire
 Error, Refused, Service = delegation.server.Error, delegation.server.Refused, delegation.server.Service
@@ -78,9 +78,12 @@ class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
     def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling,
-                 branch=""):
+                 branch="", started_on="", own_branch=""):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
-        self.branch_name = branch  # its run's own branch, as the sandbox kept it: its integration branch on each project
+        self.branch_name = branch  # its run's branch (RUN_BRANCH): its integration branch on each project, or on `started_on`'s alone
+        # The project its run was started on (ORC-231), if any; then its own branch's name as the sandbox
+        # kept it (SET-78) is its integration branch on every other project (ORC-180).
+        self.started_on, self.own_branch = started_on, own_branch
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
@@ -239,10 +242,16 @@ class Orchestrator:
 
     # --- its integration branches (ORC-180..ORC-192) ------------------------------------------------
 
-    def integration(self):
-        """Its integration branch on each project of its group: its run's own branch's name, as the
-        sandbox kept it with the run and handed it the run's stages (RUN_BRANCH), from its run's record
-        here, never from its socket (ORC-180, ORC-190)."""
+    def integration(self, project=""):
+        """Its integration branch on `project`: its run's branch (RUN_BRANCH, the sandbox's handing to
+        the run's stages), from its run's record here, never from its socket (ORC-180, ORC-190); where
+        its run was started on a project (ORC-231), that on that project alone, and its own branch's
+        name as the sandbox kept it on every other."""
+        if self.started_on and project != self.started_on:
+            if not self.own_branch:
+                raise delegation.Refused("this orchestrator's run has no branch of its own known here, so neither has it "
+                                         f"an integration branch on '{project}'", "failed")
+            return self.own_branch
         if not self.branch_name:
             raise delegation.Refused("this orchestrator's run has no branch of its own known here, so neither has it "
                                      "an integration branch", "failed")
@@ -270,7 +279,7 @@ class Orchestrator:
     def branch(self, project):
         """Its integration branch on `project`'s repo, created by the forge's provider where it is not
         there (ORC-181, ORC-182)."""
-        name = self.integration()
+        name = self.integration(project)
         result = self._provided(project, "forge.create-branch", {"name": name})
         created = result["created"] is True
         message = one_line(result["message"])
@@ -281,7 +290,7 @@ class Orchestrator:
     def merge(self, project, number):
         """Pull request `number` of `project`'s repo merged into its integration branch there by the
         forge's provider (ORC-186)."""
-        base = self.integration()
+        base = self.integration(project)
         result = self._provided(project, "forge.merge", {"number": number, "base": base})
         return {"project": project, "number": number, "base": base, "merge_commit": result["merge_commit"],
                 "message": one_line(result["message"])}
@@ -525,6 +534,7 @@ TOOLS = {"group": "group", "start_session": "start", "list_sessions": "list", "r
 RUN_DIR = "run-"  # a run's socket's directory in the service's: run-<its id on the services> (SVC-39)
 GROUP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 BRANCH = delegation.BRANCH  # a branch's name (ORC-82)
+RUN_ID = re.compile(r"[0-9a-f]{6}")  # a run's own id (the driver interface's)
 
 
 class Delegation(Service):
@@ -590,6 +600,12 @@ class Delegation(Service):
         branch = env.get("RUN_BRANCH") or ""
         if not BRANCH.fullmatch(branch):
             branch = ""
+        # The project it was started on, if any (ORC-231): there RUN_BRANCH is its integration branch; on
+        # every other project its own branch's name as the sandbox kept it with the run (ORC-180, SET-78).
+        started_on = env.get("SANDBOX_PROJECT") or ""
+        own_branch = config.kept_branch(env, env.get("RUN_ID") or "") if started_on and RUN_ID.fullmatch(env.get("RUN_ID") or "") else ""
+        if not BRANCH.fullmatch(own_branch):
+            own_branch = ""
         # What its sessions run with: its starter's environment, which open_run hands over; never the
         # run's own (its group, role and settings: ORC-67), so a run opened without one is served nothing.
         starter = run.args.get("starter")
@@ -603,7 +619,8 @@ class Delegation(Service):
         own = env.get("RUN_ID") or ""
         run_id = own if own and (run.id == own or run.id.startswith(own + "-")) else run.id
         orchestrator = Orchestrator(self.held, run_id=run_id, group=group, role=role, env=starter,
-                                    max_sessions=serving["max_sessions"], allowed=serving["roles"], branch=branch)
+                                    max_sessions=serving["max_sessions"], allowed=serving["roles"], branch=branch,
+                                    started_on=started_on, own_branch=own_branch)
         with self.lock:
             self.orchestrators[run.id] = orchestrator
         path = self.listen(run, self.folder(run.id), delegation.SOCKET)

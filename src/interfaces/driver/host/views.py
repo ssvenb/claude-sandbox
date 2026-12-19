@@ -82,6 +82,10 @@ class NotProvided(Refused):
     does (PLG-60): nothing was run."""
 
 
+class NoProvider(NotProvided):
+    """No plugin enabled for the project provides the operation asked for (PLG-59): nothing was run."""
+
+
 class ProviderFailed(Failed):
     """The provider of an operation failed: it raised, said it failed, was killed at its timeout
     (PLG-62), or answered what is not of the operation's declared shape (PLG-61)."""
@@ -90,7 +94,7 @@ class ProviderFailed(Failed):
 class Views(_client.Client):
     """The polling service, as a driver asks it."""
     Failed, Refused = Failed, Refused
-    NotProvided, ProviderFailed = NotProvided, ProviderFailed
+    NotProvided, NoProvider, ProviderFailed = NotProvided, NoProvider, ProviderFailed
 
     def provided(self, project: str, name: str, arg):
         """The operation `name` the core declares (OPERATIONS, PLG-55) on `project`, with `arg` (data):
@@ -107,7 +111,7 @@ class Views(_client.Client):
             raise Failed(f"what project '{project}'s plugins provide is not known yet: " + "; ".join(map(str, view.get("notes") or [])))
         found = [p for p, ops in provides.items() if isinstance(ops, list) and name in ops]
         if not found:
-            raise NotProvided(f"No plugin enabled for project '{project}' provides {name}.")
+            raise NoProvider(f"No plugin enabled for project '{project}' provides {name}.")
         if len(found) > 1:
             raise NotProvided(f"A configuration error: more than one plugin enabled for project '{project}' provides "
                               f"{name} ({', '.join(sorted(found))}): switch all but one off.")

@@ -72,6 +72,7 @@
 (clause INST-114@7bf53520d3e5 (and attached (= end run-ends)) (removed yes))
 (clause INST-06@e29328ba8f25 (and stop known) (session ends) (removed yes) (status zero))
 (clause INST-110@1a7d8dcc2c42 (= mode m-list) (lists yes) (status zero))
+(not-modelled INST-143@0d09265f89a6 "a standalone fact: what one listed line holds for an orchestrator's run on a project; the model's outcome is whether run.sh lists, not what a line says")
 (clause INST-111@3c0d414fefc7 (= mode m-chat) (status of-run))
 (clause INST-07@737805307d37 (and (or runs-a-run attach) (not tty))
   (starts no) (attaches no) (error yes) (status one))

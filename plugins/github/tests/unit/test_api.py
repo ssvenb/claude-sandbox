@@ -88,7 +88,7 @@ def test_branches_pages_through_every_branch(api, github):
         (200, {"data": {"repository": {"branches": {"nodes": [node("b"), {"name": "tag-like", "target": {}}],
                                                     "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}),
         (200, {"data": {"repository": {"branches": {"nodes": [node("c")], "pageInfo": {"hasNextPage": False, "endCursor": "c3"}}}}})]
-    assert github.branches(API, "t", "o", "r") == {"more": False, "branches": [
+    assert github.branches(API, "t", "o", "r") == {"more": False, "default": None, "branches": [
         {"name": "a", "date": "2026-12-01T10:00:00Z"}, {"name": "b", "date": "2026-12-01T10:00:00Z"},
         {"name": "tag-like", "date": None}, {"name": "c", "date": "2026-12-01T10:00:00Z"}]}
     assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
@@ -103,7 +103,8 @@ def test_branches_says_when_it_stopped_short(api, github, monkeypatch):
     page = lambda n, more: (200, {"data": {"repository": {"branches": {  # noqa: E731
         "nodes": [{"name": n, "target": {}}], "pageInfo": {"hasNextPage": more, "endCursor": n}}}}})
     api.replies = [page("a", True), page("b", True), page("c", False)]
-    assert github.branches(API, "t", "o", "r") == {"more": True, "branches": [{"name": "a", "date": None}, {"name": "b", "date": None}]}
+    assert github.branches(API, "t", "o", "r") == {"more": True, "default": None,
+                                                   "branches": [{"name": "a", "date": None}, {"name": "b", "date": None}]}
     assert len(api.calls) == 2
 
 
@@ -134,3 +135,16 @@ def test_a_failure_is_one_line(api, github, reply, said):
     with pytest.raises(github.GitHubError) as exc:
         github.issues(API, "t", "o", "r")
     assert said in str(exc.value) and "\n" not in str(exc.value)
+
+
+def test_branches_names_the_repos_default_branch_as_github_answers_it(api, github):
+    """GH-33: the branches query asks GitHub for the repo's default branch and hands it back."""
+    page = {"defaultBranchRef": {"name": "trunk"},
+            "branches": {"nodes": [{"name": "feat/a", "target": {"committedDate": "2026-12-02T00:00:00Z"}}],
+                         "pageInfo": {"hasNextPage": False}}}
+    api.replies = [(200, {"data": {"repository": page}})]
+    found = github.branches(API, "t", "o", "r")
+    assert found == {"branches": [{"name": "feat/a", "date": "2026-12-02T00:00:00Z"}], "more": False, "default": "trunk"}
+    assert "defaultBranchRef" in api.calls[0][2]["query"]
+    api.replies = [(200, {"data": {"repository": {**page, "defaultBranchRef": None}}})]
+    assert github.branches(API, "t", "o", "r")["default"] is None

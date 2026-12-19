@@ -2,7 +2,8 @@
 YOUR machine, where the long-lived credentials stay; the container only ever receives what the
 agent and the enabled plugins hand it. Configuration is project-specific: `--project <name>` reads
 the project's file, ~/.config/claude-sandbox/projects/<name>.json, which names its group and its
-repo (see config.py); `--group <name>` is a project group's run, with no repo. One of them (or
+repo (see config.py); `--group <name>` is a project group's run, with no repo, or, with `--project`,
+on that project's repo and with its settings (ORC-231). One of them (or
 PROJECT_CONFIG_FILE) is required: the directory you launch from is never the repo, and never is the
 sandbox's own directory.
 
@@ -49,8 +50,8 @@ from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
 from . import scopes
-from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, projects_dir, read_pinned,
-                     without_settings)
+from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, project_group,
+                     project_names, projects_dir, read_pinned, without_settings)
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -147,12 +148,14 @@ def parse(argv: list[str]) -> dict:
             raise Usage(code=0)
         else:
             raise Usage(f"Unknown argument: {arg}")
-    if opts["group"] is not None and opts["project"] is not None:
-        raise Usage("--group and --project: a run is a project's or a project group's, not both.")
-    if opts["group"] is not None and opts["branch"]:
-        raise Usage("--group: a project group's run has no repo, so no branch to work on.")
+    # A project group's run on one of its projects (ORC-231) is one of a role that orchestrates the
+    # group: run() checks that it does, once the role's settings are read (CFG-24).
+    if opts["group"] is not None and opts["project"] is not None and not opts["role"]:
+        raise Usage("--group and --project: a project group's run on a project needs the role that orchestrates the group (--role).")
+    if opts["group"] is not None and opts["project"] is None and opts["branch"]:
+        raise Usage("--group: a branch needs a project (--project) whose repo it is on.")
     if opts["group"] is not None and opts["base"]:
-        raise Usage("--group: a project group's run has no repo, so no branch to cut from.")
+        raise Usage("--group: an orchestrator's branch is cut from the repo's default branch, so it takes no --base.")
     if opts["branch"] and opts["base"]:
         raise Usage("--branch works on an existing branch; --base cuts a new one: not both.")
     if opts["task"] and opts["chat"]:
@@ -211,7 +214,7 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
             env["PROJECT_CONFIG_FILE"] = str(project_file(env, project))
         elif not group and not Path(env.get("PROJECT_CONFIG_FILE") or "/nonexistent").is_file():
             return False, role
-        configured = load_project(env, role, group or None, read_pinned(env, run_id) if resume and run_id else None)
+        configured = load_project(env, role, None if project else group or None, read_pinned(env, run_id) if resume and run_id else None)
         apply_settings(env, configured, sets or {})
         enabled = resolve(discover(plugin_root()), env, configured, resolve_agent(env).name)
     except Die:
@@ -233,9 +236,18 @@ def run(opts: dict) -> int:
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     env.pop("PUSH_DENIED_PATHS", None)  # the core's: what they deny, never your shell's
     env.pop("WORKSPACE_MIRRORS", None)  # the core's: no setting (MIR-06), never your shell's
+    env.pop("SANDBOX_PROJECT", None)  # the core's: the project a group's run was started on (ORC-231), never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
+    # A project group's run started on a project is resumed on that project and its branch, as kept
+    # with the run, whatever --project and --branch say now (ORC-235).
+    if opts["group"] and opts["resume"] and opts["run_id"]:
+        kept = started_on(env, opts["run_id"])
+        opts = {**opts, "project": kept["project"] or None, "branch": kept["branch"]}
+    on = opts["project"] if opts["group"] and opts["project"] is not None else None  # ORC-231
+    if on is not None:
+        check_on(env, opts["group"], on)
     # A run is a project's or a project group's: the directory it was started in is nothing to it.
     if opts["project"] is None and not (opts["group"] or env.get("PROJECT_CONFIG_FILE")):
         raise Die("Name the project (--project NAME) or the project group (--group NAME) to run.")
@@ -244,7 +256,7 @@ def run(opts: dict) -> int:
     if opts["project"] is not None:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     elif opts["group"]:
-        env.pop("PROJECT_CONFIG_FILE", None)  # a group's run has no project's file, whatever your shell says (ORC-52)
+        env.pop("PROJECT_CONFIG_FILE", None)  # a group's run on no project has no project's file, whatever your shell says (ORC-52)
     # What makes it the run besides its id (INST-01): its project group, its project, or (without
     # either) the directory it was started in; its id on the services carries it (credentials.service_run).
     opts = {**opts, "key": f"@{opts['group']}" if opts["group"] else (opts["project"] or os.getcwd())}
@@ -259,7 +271,8 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
+    # A group's run on a project is configured as its role's run on that project is (ORC-231).
+    project = load_project(env, opts["role"], None if on is not None else opts["group"], pinned, chat=bool(opts["chat"]))
     # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
     # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
     created = (pinned or {}).get("created")
@@ -269,7 +282,7 @@ def run(opts: dict) -> int:
     env["SANDBOX_GROUP"] = project.group
     if project.own:
         say(f"📄 Project config: {project.config_file}")
-    elif opts["group"]:
+    if opts["group"]:
         say(f"🗂️  Project group: {project.group}")
     say(f"🎭 Role: {project.role or '<none>'}")
     say(f"👤 Agent profile: {project.agent} {project.profile or '<none: the defaults>'}")
@@ -283,11 +296,18 @@ def run(opts: dict) -> int:
     # A role that orchestrates the project's group runs as the group's run, never a project's (ORC-157, ORC-222).
     if not opts["group"] and env.get("ORCHESTRATES") == "1":
         raise Die(f"The role {project.role} orchestrates the project group {project.group}: start the group's run instead"
-                  f" (run.sh --group {project.group} --role {project.role}).")
+                  f" (run.sh --group {project.group} --role {project.role}), or the group's run on this project's repo"
+                  f" (run.sh --group {project.group} --role {project.role} --project {opts['project'] or Path(project.config_file).stem}).")
+    # A group's run on a project is an orchestrator's alone (CFG-24, ORC-51).
+    if on is not None and env.get("ORCHESTRATES") != "1":
+        raise Die(f"The role {project.role} does not orchestrate the project group {project.group}: a run is a project's"
+                  f" (run.sh --project {on} --role {project.role}) or the group's, not both.")
     # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the
     # project's file's "repo" left it (CFG-04), a git URL or none; a group's run has none.
     check_repo(opts["project"] or Path(project.config_file).stem, env.get("REPO_URL", ""))
-    env["REPO_URL"] = "" if opts["group"] else env.get("REPO_URL", "").strip()
+    env["REPO_URL"] = "" if opts["group"] and on is None else env.get("REPO_URL", "").strip()
+    if on is not None:  # the project a group's run was started on, for every stage (ORC-180, ORC-231)
+        env["SANDBOX_PROJECT"] = on
 
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.
     agent = resolve_agent(env)
@@ -328,7 +348,7 @@ def run(opts: dict) -> int:
     agents.refuse_bash(agent)
 
     if not opts["resume"]:
-        pin(env, env["RUN_ID"], project, own)
+        pin(env, env["RUN_ID"], project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None)
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
@@ -351,6 +371,9 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])
         plugin_data.ready(stage.env, run, views.JOB)  # each service it needs answers (SVC-09), the credentials service's first
+        # A group's run on a project: its branch made on the project's forge first (ORC-236..ORC-238).
+        if env.get("SANDBOX_PROJECT"):
+            create_branch(env, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call.
@@ -421,10 +444,12 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         # then run with what the plugins handed it (the stage's spec) over the core's own.
         # One image per agent and project (a group's run its own): a rebuild replaces that project's
         # image, never another's. Those of a project or group no longer there are old images (INST-138).
-        kind = "group" if opts["group"] else "project"
-        name = project.group if opts["group"] else opts["project"] or Path(project.config_file).stem
+        # A group's run on a project (ORC-231) is no run on no project: its image is the project's (INST-33).
+        of_group = bool(opts["group"]) and not env.get("SANDBOX_PROJECT")
+        kind = "group" if of_group else "project"
+        name = project.group if of_group else opts["project"] or Path(project.config_file).stem
         # A project's file may be anywhere (PROJECT_CONFIG_FILE): its image names it, to ask whether it is still there.
-        file = "" if opts["group"] else str(Path(project.config_file).resolve())
+        file = "" if of_group else str(Path(project.config_file).resolve())
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
                         build_args=build_args, spec=[*spec["entries"], credentials.mount()], env=core,
@@ -439,6 +464,36 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
             for service in (data, agent_service, proxy_service, delegating):
                 if service is not None:
                     service.close()
+
+
+def started_on(env: dict, run_id: str) -> dict:
+    """The project and the branch (given with --branch, "" for its own) a project group's run was
+    started on, as kept with it (pin's `on`): {"project": "", "branch": ""} for one on no project."""
+    found = (read_pinned(env, run_id) or {}).get("on")
+    found = found if isinstance(found, dict) else {}
+    project, branch = found.get("project"), found.get("branch")
+    return {"project": project if isinstance(project, str) else "", "branch": branch if isinstance(branch, str) else ""}
+
+
+def check_on(env: dict, group: str, project: str) -> None:
+    """Refuses a project that is not one of `group`'s, naming the group's projects (ORC-233)."""
+    project_file(env, project)  # CFG-21: there is such a file
+    if project_group(env, project) != group:
+        names = [n for n in project_names(projects_dir(env)) if project_group(env, n) == group]
+        raise Die(f"'{project}' is not a project of the project group {group} (its projects: {', '.join(names) or 'none'}).")
+
+
+def create_branch(env: dict, project: str, branch: str) -> None:
+    """The run's branch made on `project`'s forge, through the polling service (`forge.create-branch`,
+    ORC-236); nothing where no plugin enabled for it provides that (ORC-238); a Die, in one line, where
+    more than one does or the provider failed (ORC-237)."""
+    from . import views
+    try:
+        views.connect(env=env).provided(project, "forge.create-branch", {"name": branch})
+    except views.NoProvider:
+        return
+    except (views.Failed, views.Refused, OSError) as e:
+        raise Die(" ".join(f"Could not create the branch {branch} on project {project}'s forge: {e}".split())) from None
 
 
 def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:

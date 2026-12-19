@@ -28,7 +28,8 @@
 (define-fun in-view () Bool (= ctx view))
 
 (declare-const grouped Bool)     ; the project (or the group's own run) is of a project group
-(declare-const has-repo Bool)    ; the configuration has a repo (REPO_URL); a project group's run has none
+(declare-const has-repo Bool)    ; the configuration has a repo (REPO_URL); a project group's run has one only where started on a project (ORC-231)
+(declare-const group-run Bool)   ; the configuration is a project group's run (ORC-51)
 (declare-const on-github Bool)   ; that repo is on GitHub, the App's host
 (declare-const https Bool)       ; that repo's URL is an https one
 ; The entries the files hold for the project's group: its role's `tokens` (roles.json's groupSettings),
@@ -70,6 +71,7 @@
 
 (assert (=> in-view (and (not set-gh) (not set-gcp) (not entries-wrong) (not refresh-fails))))
 (assert (=> in-run (not kept-fresh)))
+(assert (=> group-run (and in-run grouped)))
 (assert (=> (not grouped) (and (not role-gh) (not role-gcp) (not poll-gh) (not poll-gcp))))
 (assert (=> (not has-repo) (and (not on-github) (not https))))
 (assert (=> (not on-github) (not owns)))
@@ -207,6 +209,7 @@
 ; The project's view (the github plugin's sources).
 (outcome view-lists (yes no) (and in-view github-on))
 (outcome branches (listed cannot none) (and in-view github-on))
+(outcome default-named (yes) false)         ; the view names the repo's default branch, for the start box
 (outcome merged (listed) false)
 (outcome view-note (no-token api-error none) false)
 ; The settings form.
@@ -252,11 +255,11 @@
 (clause TOK-11@fc2b5763bf17 (and stop-mint (not early-stop)) (run-stops yes))
 (clause TOK-12@e91a09f393c7 (and says (or (and gh-ok gh-mints) (and gcp-kind (not gcp-fails)))) (warns yes))
 (clause TOK-13@c2a20b476445 (and gh-ok gh-mints lacks) (capped yes) (warns yes))
-(clause TOK-35@e2b99d7de3a6 (and gh-kind has-repo perms-set (not perms-wrong)) (gh-asks perms))
-(clause TOK-36@21849e0ab633 (and gh-kind has-repo (not perms-set) (not perms-wrong) (= access a-write)) (gh-asks acc-write))
-(clause TOK-36@21849e0ab633 (and gh-kind has-repo (not perms-set) (not perms-wrong) (= access a-merge)) (gh-asks acc-merge))
-(clause TOK-36@21849e0ab633 (and gh-kind has-repo (not perms-set) (not perms-wrong) (= access a-review)) (gh-asks acc-review))
-(clause TOK-36@21849e0ab633 (and gh-kind has-repo (not perms-set) (not perms-wrong) (= access a-read)) (gh-asks acc-read))
+(clause TOK-35@5222e7c73f5f (and gh-kind has-repo (not group-run) perms-set (not perms-wrong)) (gh-asks perms))
+(clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-write)) (gh-asks acc-write))
+(clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-merge)) (gh-asks acc-merge))
+(clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-review)) (gh-asks acc-review))
+(clause TOK-36@7ed4c33ec53c (and gh-kind has-repo (not group-run) (not perms-set) (not perms-wrong) (= access a-read)) (gh-asks acc-read))
 (clause TOK-37@822431c0c730 gh-kind (gh-metadata read))
 (clause TOK-38@79dc9beac133 (and stop-perms (not stop-entries)) (run-stops yes))
 (clause TOK-67@5d6b460d9e4b (and stop-key (not stop-entries)) (run-stops yes))
@@ -265,12 +268,12 @@
 (clause TOK-16@c9063282b3df (and in-run (not stops) (or mounted gcp-kind) refresh-fails) (refresh kept))
 (not-modelled TOK-17@932e8914f78b "where a refresh attempt is written: a standalone fact, no outcome of the model")
 (clause TOK-19@cbd496291039 (and in-run (not stops) (or mounted gcp-kind) (not refresh-fails)) (refresh replaced))
-(clause TOK-21@6b5c73dd64ac (and in-run gh-ok has-repo) (gh-answer token) (gh-scope repo))
+(clause TOK-21@07862aa16c67 (and in-run gh-ok has-repo (not group-run)) (gh-answer token) (gh-scope repo))
 (clause TOK-33@3d66f8e2e883 (and in-run gh-kind (not perms-wrong) asks-write) (all-issues write))
 (clause TOK-33@3d66f8e2e883 (and in-run gh-kind (not perms-wrong) (not asks-write)) (all-issues read))
-(clause TOK-69@477732274e07 (and gh-ok (not has-repo)) (gh-answer token) (gh-scope every))
-(clause TOK-69@477732274e07 (and gh-ok gh-mints (not has-repo)) (installation first))
-(clause TOK-69@477732274e07 (and gh-kind (not has-repo) (not perms-wrong)) (gh-asks as-all))
+(clause TOK-69@b0148fac3775 (and gh-ok (or group-run (not has-repo))) (gh-answer token) (gh-scope every))
+(clause TOK-69@b0148fac3775 (and gh-ok gh-mints (not has-repo)) (installation first))
+(clause TOK-69@b0148fac3775 (and gh-kind (or group-run (not has-repo)) (not perms-wrong)) (gh-asks as-all))
 (not-modelled TOK-60@75a5818ded65 "what the token is granted: the asked permissions TOK-35, TOK-36 decide, capped as TOK-13 says")
 (clause TOK-40@f5413e4565a3 (and in-run gh-kind contents-write (not perms-wrong) allowed) (push-paths patterns))
 (clause TOK-40@f5413e4565a3 (and in-run gh-kind contents-write (not perms-wrong) (not allowed)) (push-paths none))
@@ -331,6 +334,7 @@
   (gh-mount none) (gh-login nothing) (git-repo none) (git-other none) (brief nothing) (brief-ci no) (brief-file-issue no))
 (clause GH-12@681fe60ca797 (and github-on on-github view-token (not api-error)) (view-lists yes))
 (clause GH-13@17df30904a0a (and github-on on-github view-token (not api-error)) (branches listed))
+(clause GH-33@d1d7eca8ac7e (and github-on on-github view-token (not api-error)) (default-named yes))
 (not-modelled GH-14@439cda592385 "a pull request's CI status from its checks: a fact of one pull request, no outcome of the model")
 (clause GH-15@5cf27f6b98db (and github-on on-github view-token (not api-error)) (merged listed))
 (not-modelled GH-16@9eb3b3cc569d "an offer with a run's last session: the web UI's tidy-up, no outcome of the model")

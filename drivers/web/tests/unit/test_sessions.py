@@ -318,11 +318,31 @@ def test_a_project_groups_session_draws_on_no_plugin_of_a_project(holds, monkeyp
     assert (s.json()["plugins"], s.json()["workspace"], s.json()["items"]) == ([], None, [])
 
 
-@pytest.mark.parametrize("project, group, branch", [("", None, None), ("/p", "work", None), ("", "work", "fix/x")])
-def test_a_session_is_a_projects_or_a_project_groups_without_a_branch(holds, project, group, branch):
+@pytest.mark.parametrize("project, group, branch, base", [("", None, None, None), ("", "work", "fix/x", None),
+                                                          ("/p", "work", None, "fix/x")])
+def test_a_session_is_a_projects_or_a_project_groups_with_a_branch_only_on_a_project_and_no_base(holds, project, group, branch, base):
     with pytest.raises(ValueError):
-        sessions.start(project, "run", None, branch=branch, group=group)
+        sessions.start(project, "run", None, branch=branch, group=group, base=base)
     assert holds == []
+
+
+def test_a_project_groups_run_started_on_a_project_is_the_groups_run_on_its_repo_and_branch(holds, roles, monkeypatch):
+    """ORC-231, ORC-74: a group's run on project /p and branch fix/x: run.sh's --group and --project
+    with --branch; the group's run (its key the group's), resumed on the same project and branch."""
+    s = sessions.start("/p", "run", None, "split it up", role="reviewer", branch="fix/x", group="work")
+    real = holds.real(s)
+    assert holds[-1][1] == held.command("/p", "run", s.run_id, "reviewer", "fix/x", group="work")
+    assert real.key == f"@work/{s.run_id}"
+    assert (s.project, s.group, s.branch) == ("/p", "work", "fix/x")
+    assert sessions.start("/p", "resume", s.run_id, group="work") is s  # its live one
+
+
+def test_a_project_groups_run_on_a_project_shows_its_kept_branch_where_it_was_started_on_none(holds, roles, monkeypatch):
+    """WEB-308: started on /p with a branch of its own: the branch the sandbox kept with the run."""
+    monkeypatch.setattr(sessions.config, "kept_branch", lambda env, run_id: f"lead/20261219-{run_id}")
+    s = sessions.start("/p", "run", None, role="reviewer", group="work")
+    assert s.json()["branch"] == f"lead/20261219-{s.run_id}"
+    assert sessions.start("", "run", None, group="work").json()["branch"] == ""  # on no project: none
 
 
 def test_a_session_an_orchestrator_started_names_it_and_a_group_session_is_mirrored(holds):

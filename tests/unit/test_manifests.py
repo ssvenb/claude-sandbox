@@ -662,7 +662,7 @@ def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineer
 
 
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():
-    """ORC-143: the layout and the two stages, the integration stage wherever the repository has it."""
+    """ORC-143: the layout and the two stages, the integration stage on a pull request that is not a draft."""
     flat = " ".join(_briefing("quality-engineer").split())
     assert "You own CI: the workflows and everything else under `.github/` (such as the scripts CI runs). No one else changes them." in flat
     layout = flat[flat.index("## Test layout and CI"):flat.index("## Where the tests go")]
@@ -670,7 +670,7 @@ def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository()
                  "on every push: the unit tests of each component the branch changes outside its `acceptance/` folder",
                  "the tests of each `acceptance/` folder the branch changes",
                  "in the integration stage: the integration and acceptance tests of each component changed and of each component that depends on one changed",
-                 "on a pull request, or on a push to an integration branch (such as `integration/*`)",
+                 "That stage runs on a pull request that is not a draft.",
                  "where they lack one, add it"):
         assert part in layout, part
     assert "src/" not in layout and "plugins/" not in layout  # no repository's own paths

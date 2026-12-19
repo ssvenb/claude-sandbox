@@ -99,8 +99,9 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
 
 
 def test_resume_reuses_the_run_id(sb, run_sh):
+    assert run_sh("--run-id", "0a1b2c").returncode == 0  # created first: it keeps its branch, so it may be resumed (SET-81)
     done = run_sh("--resume", "0a1b2c")
-    [run] = calls(done, "run")
+    run = calls(done, "run")[-1]  # the resumed run's (the calls of both runs are kept)
     assert (env_of(run)["RUN_ID"], env_of(run)["RESUME"]) == ("0a1b2c", "1")
 
 

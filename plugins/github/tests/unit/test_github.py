@@ -183,8 +183,7 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
                                 {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
     assert {(m, p, t) for m, p, t, _ in github.requests} == {("POST", "/graphql", "tok")}
     assert {json.dumps(b["variables"]) for *_, b in github.requests} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
-    close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github",  # noqa: E731
-                          "ask": f'Pull request #{n}, "{t}", is still open. Close it on GitHub too? (Cancel leaves it open.)'}
+    close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github", "option": "Close session and PR"}  # noqa: E731 GH-16
     assert said["run_items"] == [
         {"ref": "#3", "title": "t", "url": "u3", "branch": "claude-code/20261112-09fc4c", "sha": "c3", "section": "Pull requests",
          "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running", "run_id": "09fc4c"},

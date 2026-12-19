@@ -135,9 +135,7 @@ def pulls(view):
         branch = {} if pr.get("isCrossRepository") else {"branch": pr["headRefName"]}
         item = {"ref": f"#{number}", "title": pr["title"], "url": pr["url"], **branch,
                 "sha": pr.get("headRefOid"), "section": "Pull requests",
-                "on_delete": {"action": "close-pr", "arg": str(number),
-                              "ask": f"Pull request #{number}, \"{pr['title']}\", is still open. "
-                                     "Close it on GitHub too? (Cancel leaves it open.)"}}
+                "on_delete": {"action": "close-pr", "arg": str(number), "option": "Close session and PR"}}  # GH-16
         if pr.get("isDraft"):
             item["note"] = "Draft"
         items.append({**item, **ci(pr.get("statusCheckRollup"))})

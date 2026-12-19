@@ -104,19 +104,20 @@ def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     assert not issue.is_closed() and not board.is_closed()
 
 
-def test_deleting_a_session_asks_before_closing_its_open_pull_request(board):
+def test_deleting_a_session_closes_its_open_pull_request_only_when_its_option_is_picked(board):
+    """GH-16, WEB-296: the run's open #3 is the delete dialog's option; Close Session leaves it open."""
     board.resume()
     board.wait_for_selector(f"{ROW} a.chip.fail")
-    board.answers.append(False)  # no: the pull request stays open
-    delete(board)
+    delete(board)  # Close Session
     board.wait_for_selector(NOBODY)
-    assert board.asked == ["Close #3 too?"]  # only the open one of this run: not the merged one, nor #4
+    assert board.asked == []  # no question of its own: #3 is an option of the dialog, not a Yes/No
     board.wait_for_timeout(500)
     assert not board.actions.exists()
 
     board.resume()
     board.wait_for_selector(f"{ROW} a.chip.fail")
-    delete(board)  # yes, this time
+    board.picks.append("Close session and PR")
+    delete(board)
     board.wait_for_selector(NOBODY)
     for _ in range(50):
         if board.actions.exists():
@@ -134,7 +135,7 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
     write_whole(board.web_json, json.dumps(said))  # the stand-in job reads it every second
     delete(board)  # the page has not read the project's view again: the server has it refreshed (WEB-234)
     board.wait_for_selector(NOBODY)
-    assert board.asked == ["Close #3 too?", "Close #5 too?"]
+    assert board.asked == ["Close #5 too?"]  # an offer of no option: a Yes/No of its own (WEB-297)
 
 
 def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
@@ -152,8 +153,8 @@ def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
     assert [c.text_content() for c in board.query_selector_all("ul.ended a.chip")] == ["✕#3", "⇥#2", "preview"]
     assert board.is_visible("ul.ended button[aria-label='Resume session']")
     assert not its_pr.is_closed()
-    session.click("button[aria-label='Delete session']")  # its own page asks about #3 too
-    session.click("[role=alertdialog]:has-text('Close #3 too?') button.yes")
+    session.click("button[aria-label='Delete session']")  # its own page offers to close #3 too
+    session.click("[role=alertdialog]:has-text('Delete this session?') button:text-is('Close session and PR')")
     closes(session, board)
     closes(its_pr, board)  # the dashboard heard it on the `sandbox-tabs` channel
     board.wait_for_selector(NOBODY)

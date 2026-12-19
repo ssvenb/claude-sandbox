@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Notices } from '@ui/components/common/Notices';
-import { ask, DELETE, INFO_FOR, notify } from '@ui/lib/notices';
+import { ask, choose, DELETE, INFO_FOR, notify } from '@ui/lib/notices';
 import { shown } from './notices';
+
+/** The pages' own stylesheets, as written (vitest leaves a CSS import empty): all but base.css, the notices' own. */
+const pages = ['chat', 'dashboard', 'settings'].map(n => readFileSync(`${import.meta.dirname}/../../src/styles/${n}.css`, 'utf8')).join('\n');
 
 afterEach(() => vi.useRealTimers());
 
@@ -87,5 +91,41 @@ describe('Notices', () => {
     act(() => notify('boom'));
     Object.values(popups).forEach(f => expect(f).not.toHaveBeenCalled());
     vi.unstubAllGlobals();
+  });
+
+  it('asks with options of its own: Cancel and Escape a no, each option its own answer', async () => {
+    render(<Notices />);
+    let picked: string | null | undefined;
+    await act(async () => { void choose('Delete this session?', ['Close Session', 'Close session and PR']).then(p => { picked = p; }); });
+    const card = screen.getByRole('alertdialog');
+    expect(within(card).getAllByRole('button').map(b => b.textContent)).toEqual(['Cancel', 'Close Session', 'Close session and PR']);
+    expect(document.activeElement).toBe(within(card).getByRole('button', { name: 'Close Session' }));
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Close session and PR' })); });
+    expect(picked).toBe('Close session and PR');
+    await act(async () => { void choose('Delete this session?', ['Close Session']).then(p => { picked = p; }); });
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => { screen.getByRole('button', { name: 'Close Session' }).dispatchEvent(escape); });
+    expect(picked).toBeNull();
+    await act(async () => { void choose('Delete this session?', ['Close Session']).then(p => { picked = p; }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    expect(picked).toBeNull();
+  });
+
+  it("is styled by none of the pages' own rules: its cards stay opaque and whole on each page (WEB-299)", async () => {
+    // A question's card was `notice ask`, and the chat's `.ask` (its agent's question, washed in
+    // a translucent colour) drew it see-through over the chat's header on a phone; an information's
+    // was `notice info`, and the settings' `.info` (an ⓘ button) shrank it to 18 px on the dashboard.
+    render(<Notices />);
+    await asking('Stop it?', DELETE);
+    await act(async () => { void choose('Delete this session?', ['Close Session']); });
+    act(() => notify('boom'));
+    act(() => notify('done', 'info'));
+    const shownHere = [...document.querySelectorAll('.notices, .notices *')];
+    const selectors = [...pages.replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{};]+)\{/g)].flatMap(m => m[1]!.split(',')).map(s => s.trim())
+      .filter(s => s && !s.startsWith('@') && !s.startsWith(':where([data-page'));
+    const hits = selectors.filter(sel => {
+      try { return shownHere.some(e => e.matches(sel)); } catch { return false; }  // a keyframe's 50%, say
+    });
+    expect(hits).toEqual([]);
   });
 });

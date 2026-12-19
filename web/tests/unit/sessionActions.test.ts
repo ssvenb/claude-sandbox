@@ -28,8 +28,8 @@ describe('sessionActions', () => {
     vi.stubGlobal('alert', alert);
     const { asked } = confirming(true);
     answers['/api/sessions/ab12'] = { body: { failed: ['pr/1'] } };
-    await deleteAfterAsking(session(), 'Delete it?');
-    expect(asked).toEqual(['Delete it?']);
+    await deleteAfterAsking(session());
+    expect(asked).toEqual(['Delete this session? [Cancel|Close Session]']);
     expect(confirm).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
   });
@@ -54,40 +54,61 @@ describe('sessionActions', () => {
     expect(said).toEqual(['no such container']);
   });
 
-  it("deletes a running session once you say yes, tidying up only what you said yes to", async () => {
-    answers['/api/sessions/ab12/cleanup-offers'] = { body: { offers: [{ url: 'pr/1', ask: 'Close #1?' }, { url: 'pr/2', ask: 'Close #2?' }] } };
-    const { asked } = confirming(true, false, true);
-    expect(await deleteAfterAsking(session(), 'Delete it?')).toBe(true);
-    expect(asked).toEqual(['Delete it?', 'Close #1?', 'Close #2?']);
-    expect(calls).toEqual(['GET /api/sessions/ab12/cleanup-offers', 'DELETE /api/sessions/ab12 {"tidy":["pr/2"]}']);
+  const DIALOG = 'Delete this session? [Cancel|Close Session]';
+
+  it('shows the delete dialog for a running session and an ended one alike, its offers fetched first (WEB-294, WEB-234)', async () => {
+    for (const s of [session(), session({ exit: 0 })]) {
+      calls = [];
+      const { asked } = confirming('Close Session');
+      expect(await deleteAfterAsking(s)).toBe(true);
+      expect(asked).toEqual([DIALOG]);
+      expect(calls).toEqual(['GET /api/sessions/ab12/cleanup-offers', 'DELETE /api/sessions/ab12 {"tidy":[]}']);
+    }
   });
 
-  it('deletes an ended session without asking first', async () => {
-    const { asked } = confirming();
-    expect(await deleteAfterAsking(session({ exit: 0 }), 'Delete it?')).toBe(true);
-    expect(asked).toEqual([]);
-    expect(calls.at(-1)).toBe('DELETE /api/sessions/ab12 {"tidy":[]}');
+  it('offers an option per offer naming one, and tidies up the one picked without asking about it (WEB-294, WEB-296)', async () => {
+    answers['/api/sessions/ab12/cleanup-offers'] = { body: { offers: [
+      { url: 'pr/1', ask: 'Close #1?', option: 'Close session and PR' }, { url: 'pr/2', ask: 'Close #2?', option: 'Close session and #2' }] } };
+    const { asked } = confirming('Close session and #2');
+    expect(await deleteAfterAsking(session())).toBe(true);
+    expect(asked).toEqual(['Delete this session? [Cancel|Close Session|Close session and PR|Close session and #2]']);
+    expect(calls.at(-1)).toBe('DELETE /api/sessions/ab12 {"tidy":["pr/2"]}');
   });
 
-  it('keeps a running session you said no to', async () => {
-    confirming(false);
-    expect(await deleteAfterAsking(session(), 'Delete it?')).toBe(false);
-    expect(calls).toEqual([]);
+  it('asks about each offer naming no option after the dialog, tidying up only the yeses and the option picked (WEB-297)', async () => {
+    answers['/api/sessions/ab12/cleanup-offers'] = { body: { offers: [
+      { url: 'pr/1', ask: 'Close #1?' }, { url: 'pr/3', ask: 'x', option: 'Close session and PR' }, { url: 'pr/2', ask: 'Close #2?' }] } };
+    let { asked } = confirming('Close Session', false, true);
+    expect(await deleteAfterAsking(session())).toBe(true);
+    expect(asked).toEqual(['Delete this session? [Cancel|Close Session|Close session and PR]', 'Close #1?', 'Close #2?']);
+    expect(calls.at(-1)).toBe('DELETE /api/sessions/ab12 {"tidy":["pr/2"]}');
+    ({ asked } = confirming('Close session and PR', true, false));
+    expect(await deleteAfterAsking(session())).toBe(true);
+    expect(calls.at(-1)).toBe('DELETE /api/sessions/ab12 {"tidy":["pr/3","pr/1"]}');
   });
 
-  it('deletes all the same when the offers cannot be had, and says what could not be tidied', async () => {
+  it('keeps the session, and asks nothing more, on Cancel (WEB-295)', async () => {
+    answers['/api/sessions/ab12/cleanup-offers'] = { body: { offers: [{ url: 'pr/1', ask: 'Close #1?' }] } };
+    const { asked } = confirming(false);
+    expect(await deleteAfterAsking(session({ exit: 0 }))).toBe(false);
+    expect(asked).toEqual([DIALOG]);
+    expect(calls).toEqual(['GET /api/sessions/ab12/cleanup-offers']);
+  });
+
+  it('offers Close Session alone when the offers cannot be had, and says what could not be tidied (WEB-298)', async () => {
     answers['/api/sessions/ab12/cleanup-offers'] = { status: 500, body: { error: 'down' } };
     answers['/api/sessions/ab12'] = { body: { failed: ['pr/1'] } };
-    const { said } = confirming(true);
-    expect(await deleteAfterAsking(session(), 'Delete it?')).toBe(true);
+    const { asked, said } = confirming('Close Session');
+    expect(await deleteAfterAsking(session())).toBe(true);
+    expect(asked).toEqual([DIALOG]);
     expect(calls.at(-1)).toBe('DELETE /api/sessions/ab12 {"tidy":[]}');
     expect(said).toEqual(['Not done:\npr/1']);
   });
 
   it('says why a session could not be deleted', async () => {
     answers['/api/sessions/ab12'] = { status: 404, body: { error: 'unknown session' } };
-    const { said } = confirming();
-    expect(await deleteAfterAsking(session({ exit: 0 }), 'Delete it?')).toBe(true);
+    const { said } = confirming('Close Session');
+    expect(await deleteAfterAsking(session({ exit: 0 }))).toBe(true);
     expect(said).toEqual(['unknown session']);
   });
 });

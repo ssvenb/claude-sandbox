@@ -60,6 +60,15 @@ def test_a_refusal_names_its_own_component_else_the_processs_and_ends_with_1(cap
 
 # --- diagnostics ------------------------------------------------------------------------------------
 
+def test_a_refusal_naming_its_plugin_or_agent_first_is_that_ones():
+    """LOG-03: the component that refuses, a plugin's or an agent's, named as it is."""
+    assert common.refusal(common.Die("Plugin 'demo': no routes"), "sandbox") == "❌ demo: no routes"
+    assert common.refusal(common.Die("Agent 'claude': no CLI"), "sandbox") == "❌ claude: no CLI"
+    assert common.refusal(common.Die("Plugin 'old' has a host-stage.sh"), "sandbox") == "❌ old: Plugin 'old' has a host-stage.sh"
+    assert common.refusal(common.Die("No project file x"), "sandbox") == "❌ sandbox: No project file x"
+    assert common.refusal(common.Die("Plugin 'a': b", component="c"), "sandbox") == "❌ c: Plugin 'a': b"
+
+
 def test_debug_is_on_for_debug_alone():
     """LOG-12."""
     assert common.debug_on({"CLAUDE_SANDBOX_LOG": "debug"})

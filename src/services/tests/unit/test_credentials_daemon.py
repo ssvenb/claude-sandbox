@@ -186,19 +186,21 @@ def logged(capsys, level: str) -> list[str]:
             if f" {level} credentials: " in line]
 
 
-def test_a_mint_and_a_refresh_are_each_one_info_line_naming_the_run_the_credential_and_its_expiry(svc, capsys):
-    """LOG-22, TOK-74; SEC-86: no token's value in them."""
+def test_a_mint_and_a_refresh_are_each_one_info_line_naming_the_run_the_credential_and_its_next_refresh(svc, capsys):
+    """LOG-22, TOK-74: when it is minted again, never as an expiry (the service does not know it);
+    SEC-86: no token's value in them."""
     svc.answers({"mint plugin p tok": "t-SECRET-1", "mint agent a none": None})
     opened(svc, credentials=DECLARED)
     capsys.readouterr()
     svc.driver.mint(RUN)
     run = svc.service.runs[RUN]
     [minted] = [line for line in logged(capsys, "INFO") if "tok" in line]
-    assert RUN in minted and "expires" in minted and "SECRET" not in minted
+    assert RUN in minted and "next refresh at" in minted and "expire" not in minted and "SECRET" not in minted
     svc.answers({"mint plugin p tok": "t-SECRET-2", "mint agent a none": None})
     svc.service.refresh_due(run, run.state["due"]["tok"])
     [refreshed] = [line for line in logged(capsys, "INFO") if "tok" in line]
-    assert RUN in refreshed and "refreshed" in refreshed and "expires" in refreshed and "SECRET" not in refreshed
+    assert RUN in refreshed and "refreshed" in refreshed and "next refresh at" in refreshed and "expire" not in refreshed
+    assert "SECRET" not in refreshed
 
 
 def test_a_failing_refresh_warns_once_a_reason_retries_at_debug_and_says_its_recovery(svc, capsys, monkeypatch):
@@ -228,6 +230,29 @@ def test_a_failing_refresh_warns_once_a_reason_retries_at_debug_and_says_its_rec
     svc.service.refresh_due(run, due + 240)
     [back] = [line for line in logged(capsys, "INFO") if "tok" in line]
     assert RUN in back and "failing for" in back and " s" in back
+
+
+def test_a_run_closing_and_a_refresher_take_turns_with_the_failure_records(svc):
+    """A run's close drops its refreshes' failure records while another run's refresher may add one
+    (a dict changing size under the close's look raised RuntimeError): both wait for one lock."""
+    import threading
+    svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
+    opened(svc, credentials=DECLARED)
+    svc.driver.mint(RUN)
+    run = svc.service.runs[RUN]
+    svc.service.failing[(RUN, "tok")] = object()
+    with svc.service.failing_lock:
+        closing = threading.Thread(target=svc.service.closing, args=(run,))
+        refreshing = threading.Thread(target=svc.service.refresh_due, args=(run, run.state["due"]["tok"]))
+        closing.start()
+        refreshing.start()
+        closing.join(0.3)
+        refreshing.join(0.3)
+        assert closing.is_alive() and refreshing.is_alive(), "neither waits for the failure records' lock"
+        assert (RUN, "tok") in svc.service.failing
+    closing.join(5)
+    refreshing.join(5)
+    assert not closing.is_alive() and not refreshing.is_alive()
 
 
 # --- tokens (CRED-11, CRED-12, CRED-15) -------------------------------------------------------------------

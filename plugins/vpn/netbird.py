@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from common.host import warn
+from common.host import say, warn
 
 CLOUD_URL = "https://api.netbird.io"
 TIMEOUT = 30  # seconds a NetBird API call may take
@@ -69,7 +69,7 @@ def start(run, checked: dict) -> None:
     peer, expiry = checked["peer"], checked["expiry"]
     key_id, setup_key = mint_setup_key(api, checked["groups"], expiry, peer)
     run.on_exit(lambda: teardown(api, key_id, peer))
-    print(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)", flush=True)
+    say(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)")
     # In a file of its own, never a variable (NB-14), put with the credentials service (CRED-02).
     run.put_credential(CREDENTIAL, setup_key)
     # Self-hosted management server; unset means NetBird Cloud.

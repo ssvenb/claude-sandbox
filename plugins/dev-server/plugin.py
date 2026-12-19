@@ -31,7 +31,7 @@ import os
 import re
 import threading
 
-from common.host import debug_on, stamped, warn
+from common.host import debug_on, say, stamped, warn
 
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
@@ -87,17 +87,17 @@ def start(run):
     if not command:
         return
     if not on:
-        print("⏭️  dev-server: the project's server is not run (its .run is false)", flush=True)
+        say("⏭️  dev-server: the project's server is not run (its .run is false)")
         return
     run.pass_value("DEV_SERVER_COMMAND", command)
-    print(f"🚀 dev-server: starting `{command}` at boot", flush=True)
+    say(f"🚀 dev-server: starting `{command}` at boot")
 
     # No port → no demo container: the server runs in the sandbox alone. Nor without a demo for the
     # run's role (DEV-75): a role whose `demo` is off or unset, or no role.
     if port is None:
         return
     if (run.env.get("SANDBOX_DEMO") or "0") != "1":
-        print(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)", flush=True)
+        say(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)")
         return
 
     # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
@@ -165,11 +165,18 @@ def start(run):
                           "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
             note("info", f"run {run_id}: the demo {name} serves at {url}")
         except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
-            note("error", f"run {run_id}: the demo {name} did not start: {str(e) or 'no reason given'}; the run goes on without it")
+            said = str(e) or "no reason given"
+            why = said.strip().splitlines()[0]  # what follows (a command's trace) at debug alone (LOG-06)
+            note("error", f"run {run_id}: the demo {name} did not start: {why}; the run goes on without it")
+            if why != said.strip():
+                note("debug", said)
+            # LOG-05: its user warned, what failed and what happens next
+            warn("dev-server", f"the demo {name} did not start: {why}; the run goes on without it "
+                               f"(log: the run's entry {LOG} of the plugin data service)")
 
     thread = threading.Thread(target=demo, name=f"dev-server-{run_id}", daemon=True)
     thread.start()
-    print(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)", flush=True)
+    say(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)")
 
     def tidy():
         stop.set()

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -62,9 +63,20 @@ def warn(component: str, message: str) -> None:
     print(f"⚠️  {component}: {message}", file=sys.stderr, flush=True)
 
 
+# A refusal that names who refuses first, as the sandbox's stage helpers and interfaces do ("Plugin
+# 'netbird': …", "Agent 'claude' …"): its component is that plugin or agent (LOG-03), however many
+# processes its text crossed on its way (a stage job's answer, a session's).
+OWNER = re.compile(r"(?:Plugin|Agent) '([^'\n]+)'(: )?")
+
+
 def refusal(e: Die, component: str) -> str:
-    """The line a refusal is said with: `❌ COMPONENT: MESSAGE`, its own component where it names one."""
-    return f"❌ {e.component or component}: {e}"
+    """The line a refusal is said with: `❌ COMPONENT: MESSAGE`, COMPONENT its own where it has one,
+    else the plugin or agent its message names first, else `component` (the process's)."""
+    message, own = str(e), e.component
+    m = OWNER.match(message) if own is None else None
+    if m:
+        own, message = m.group(1), message[m.end():] if m.group(2) else message
+    return f"❌ {own or component}: {message}"
 
 
 def refuse(e: Die, component: str) -> int:

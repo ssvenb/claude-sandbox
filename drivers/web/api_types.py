@@ -84,4 +84,5 @@ def generated():
 
 if __name__ == "__main__":
     (WEB_API / "schema.ts").write_text(generated())
-    print(f"wrote {WEB_API / 'schema.ts'}")
+    from interfaces.driver.host import say  # noqa: E402  on the path once openapi() has run
+    say(f"wrote {WEB_API / 'schema.ts'}")

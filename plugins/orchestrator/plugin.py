@@ -6,6 +6,8 @@ gets one (ORC-223)."""
 import json
 import re
 
+from common.host import say
+
 # What serves it is the orchestrator driver's unit (drivers/orchestrator/driver.json): how to start
 # it, where it does not answer (ORC-63).
 HOW_TO_START = ("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers "
@@ -28,8 +30,8 @@ def start(run):
         run.die("roles is a list of role names.")
     roles = ",".join(r for r in roles if isinstance(r, str))
     run.delegation_serve(max_sessions=most, roles=roles, how_to_start=HOW_TO_START)
-    print(f"🎼 orchestrator: up to {most} sessions at once in the project group {run.env.get('SANDBOX_GROUP', '')}, "
-          f"as {roles or 'any role but its own'}", flush=True)
+    say(f"🎼 orchestrator: up to {most} sessions at once in the project group {run.env.get('SANDBOX_GROUP', '')}, "
+          f"as {roles or 'any role but its own'}")
 
 
 def scalar(value) -> str:

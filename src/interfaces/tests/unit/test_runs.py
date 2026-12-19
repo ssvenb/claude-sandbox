@@ -776,7 +776,7 @@ def test_a_refusing_stage_says_why_once_and_its_exit_hooks_run(orchestrate, caps
     nothing is built, and the stage is finished all the same (its exit hooks run)."""
     orchestrate.refuse = "Plugin 'demo': no routes"
     assert orchestrate() == 1
-    assert capsys.readouterr().err == "❌ sandbox: Plugin 'demo': no routes\n" and orchestrate.calls == []
+    assert capsys.readouterr().err == "❌ demo: no routes\n" and orchestrate.calls == []
     assert orchestrate.stages[0].finished
     assert orchestrate.stages[0].job.why == "Plugin 'demo': no routes"  # the sandbox service logs why (LOG-18)
 
@@ -802,7 +802,7 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     (broken / "agent.py").write_text("def register(api):\n    raise RuntimeError('no CLI')\n")
     sb.roots(agents_dir=sb.tmp / "agents")
     assert orchestrate(config={"agent": "broken"}) == 1
-    assert "❌ sandbox: Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
+    assert "❌ broken: register(api) failed: no CLI" in capsys.readouterr().err
     # Loaded in the run's job alone (SEC-28): no hook ran, the run opened on no other service, nothing started.
     [stage_] = orchestrate.stages
     assert not hasattr(stage_, "host") and not hasattr(stage_.job, "went") and stage_.job.closed

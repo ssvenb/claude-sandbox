@@ -33,6 +33,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
@@ -231,6 +232,7 @@ def view_plugin(plugin, root: Path):
 
 
 def run(opts: dict) -> int:
+    began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
@@ -353,13 +355,13 @@ def run(opts: dict) -> int:
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
-        return _run_staged(opts, project, agent, enabled, names, env, stage_env)
+        return _run_staged(opts, project, agent, enabled, names, env, stage_env, began)
     finally:
         for path in made:
             Path(path).unlink(missing_ok=True)
 
 
-def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
+def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: float | None = None) -> int:
     """The run once its configuration is resolved: its host stages, its image, its container."""
     # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
@@ -457,7 +459,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
                         build_args=build_args, spec=[*spec["entries"], credentials.mount()], env=core,
-                        tty=not opts["chat"], keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
+                        tty=not opts["chat"], keep=("AGENT_VERSION",), began=began)  # no version named: the image's own (SET-72)
     except Die as e:  # its start abandoned: the sandbox service logs why (LOG-18)
         why = str(e)
         raise

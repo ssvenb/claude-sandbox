@@ -61,7 +61,7 @@ from pathlib import Path
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from common.host import Repeated, get_logger  # noqa: E402
+from common.host import Repeated, failed_command, get_logger  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import CALLERS, Ending, Error, Refused, Service, jobs  # noqa: E402
 from services.poll.host import compose  # noqa: E402
@@ -121,6 +121,7 @@ class Source:
         self.ended: float | None = None  # when the last call that ended started
         self.worker: jobs.Worker | None = None
         self.generation = -1             # of the catalog its worker was made from
+        self.failing: Repeated | None = None  # its poll, a repeated operation (LOG-34..LOG-37)
 
     def interval(self, wants) -> float:
         """The shortest of its own interval (the catalog's) and the open wants' for it (POLL-06)."""
@@ -536,12 +537,17 @@ class Poll(Service):
         p.generation += 1
 
     def _call(self, p: Project, s: Source):
+        worker = None
         try:
-            said, ok = self._worker(p, s).call({"seconds": s.timeout}, s.timeout), True
+            worker = self._worker(p, s)
+            said, ok = worker.call({"seconds": s.timeout}, s.timeout), True
         except Error as e:
             said, ok = e.message, False
         except Exception as e:  # noqa: BLE001 - the call failed, whatever it was: the source is called again
             said, ok = f"{type(e).__name__}: {e}", False
+        if worker is not None and worker.exited:  # LOG-25: a job worker that ended on its own, failing
+            LOG.info(f"project {p.name}: plugin {s.plugin}'s source {s.name}: "
+                     + failed_command(["its job worker"], worker.exited, bytes(worker.err).decode("utf-8", "replace")))
         with self.plock:
             s.running, s.ended = False, s.last
             w = s.worker
@@ -555,10 +561,14 @@ class Poll(Service):
                 except ValueError as e:
                     ok, said = False, str(e)
             before = (s.result, s.note)
+            if s.failing is None:
+                s.failing = Repeated(LOG, f"project {p.name}: plugin {s.plugin}'s source {s.name}")
             if ok:
                 s.result, s.note = said, None
+                s.failing.succeeded()  # LOG-36
             else:  # the last result stands, with why (POLL-12)
                 s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
+                s.failing.failed(said, "its last result stands; it is polled again at its interval")  # LOG-34, LOG-35
             changed = (s.result, s.note) != before
             # What changed is composed anew; so is a view whose last build failed, unless a build of
             # it is queued or on its way already: that one has this answer, as it is the last.

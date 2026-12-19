@@ -109,6 +109,7 @@ class Credentials(Service):
         self.reuse_lock = threading.Lock()
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
         self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
+        self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
         self.op("mint", args={"run": "string"}, callers=("driver",))(self.first_mint)
         self.op("put", args={"name": "string", "data": "string"}, callers=("plugin", "agent"))(self.put)
         self.op("remove", args={"name": "string"}, callers=("plugin", "agent"))(self.remove)
@@ -162,8 +163,9 @@ class Credentials(Service):
         stop = self.refreshers.pop(run.id, None)
         if stop is not None:
             stop.set()
-        for key in [k for k in self.failing if k[0] == run.id]:
-            del self.failing[key]
+        with self.failing_lock:
+            for key in [k for k in self.failing if k[0] == run.id]:
+                del self.failing[key]
 
     def forgetting(self, run_id: str) -> None:
         with self.reuse_lock:
@@ -283,9 +285,8 @@ class Credentials(Service):
 
     @staticmethod
     def until(now: float, declared: dict) -> str:
-        """When a credential minted at `now` stops being the run's: minted again then, before the
-        token it holds expires (TOK-14), its expiry as the service knows it (LOG-22)."""
-        return f"it expires once it is replaced, at {now_stamp(now + declared['interval'])}"
+        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22, TOK-74)."""
+        return f"next refresh at {now_stamp(now + declared['interval'])}"
 
     def start_refresher(self, run: Run) -> None:
         if run.id in self.refreshers or not run.args.get("credentials"):
@@ -309,7 +310,8 @@ class Credentials(Service):
                 return
             if now < run.state["due"].get(d["name"], 0):
                 continue
-            repeated = self.failing.setdefault((run.id, d["name"]), Repeated(self.log, f"run {run.id}: refreshing {d['name']}"))
+            with self.failing_lock:
+                repeated = self.failing.setdefault((run.id, d["name"]), Repeated(self.log, f"run {run.id}: refreshing {d['name']}"))
             try:
                 self.mint_one(run, d)
                 with run.lock:

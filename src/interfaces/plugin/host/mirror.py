@@ -12,7 +12,7 @@ import re
 import shutil
 from pathlib import Path
 
-from common.host import Die, warn
+from common.host import Die, say, warn
 
 STATE = "workspace-mirror"  # the run's mirror, in its spec's state
 OF_A_RUN = re.compile(r".+-([0-9a-f]{6})")  # <repo>-<date>-<RUN_ID>: a run's mirror, by its run's id
@@ -46,7 +46,7 @@ def workspace_mirror(helpers) -> str:
     # --resume: all that is lost is what the previous container never pushed, which a run without a
     # mirror loses anyway.
     if Path(mirror).is_dir() and any(Path(mirror).iterdir()):
-        print(f"⚠️  Clearing {mirror} so the run can populate /workspace from scratch.", flush=True)
+        warn("workspace mirror", f"clearing {mirror} so the run can populate /workspace from scratch")
         if not remove(helpers, mirror):
             helpers.die(f"{mirror} has to be empty for the run to start")
     try:
@@ -56,13 +56,13 @@ def workspace_mirror(helpers) -> str:
     mirror = os.path.abspath(mirror)
     helpers.pass_mount(mirror, "/workspace")
     helpers.spec.state[STATE] = mirror
-    print(f"📂 /workspace is mirrored to {mirror} on this machine", flush=True)
+    say(f"📂 /workspace is mirrored to {mirror} on this machine")
 
     # Dropped once the container is gone (normal exit, failure or Ctrl-C alike), so mirrors don't
     # pile up on this machine: anything the agent did not push goes with it. Always: kept, they
     # would grow without limit, run after run (#86).
     def drop():
-        print(f"🧹 Removing {mirror}", flush=True)
+        say(f"🧹 Removing {mirror}")
         remove(helpers, mirror)
     helpers.on_exit(drop)
     return mirror
@@ -78,7 +78,7 @@ def sweep(helpers, running: set[str]) -> None:
     for path in sorted(folder.iterdir()):
         run_id = OF_A_RUN.fullmatch(path.name)
         if run_id and run_id[1] not in running and run_id[1] != helpers.env.get("RUN_ID"):
-            print(f"🧹 Removing {path}, the mirror of a run that is over", flush=True)
+            say(f"🧹 Removing {path}, the mirror of a run that is over")
             remove(helpers, str(path))
 
 

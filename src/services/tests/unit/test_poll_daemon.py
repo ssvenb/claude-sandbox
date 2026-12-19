@@ -175,6 +175,39 @@ def test_a_failed_call_keeps_the_last_result_and_says_why(service, world):
     assert c.get("p")["notes"] == [] and c.get("p")["lists"] == []
 
 
+def test_a_failing_sources_poll_is_warned_once_a_reason_and_its_recovery_said(service, world, capsys):
+    """LOG-34..LOG-37: a source's poll, a repeated operation: its failure a warning naming the project,
+    the plugin's source and why; the same failure again at debug alone; its recovery one info line."""
+    d = service()
+    world.project()
+    c = d.client()
+    c.refresh("p")
+    capsys.readouterr()
+    world.answer("p", "lister", "pulls", error="rate limited")
+    c.refresh("p")
+    c.refresh("p")
+    world.answer("p", "lister", "pulls", {"lists": []})
+    c.refresh("p")
+    err = [line.split(" ", 1)[1] for line in capsys.readouterr().err.splitlines() if "lister's source pulls" in line]
+    assert err[0] == ("WARNING polling service: project p: plugin lister's source pulls failed: rate limited; "
+                      "its last result stands; it is polled again at its interval") and len(err) == 2, err
+    assert re.fullmatch(r"INFO polling service: project p: plugin lister's source pulls succeeded after failing for \d+ s", err[1])
+
+
+def test_a_job_worker_that_ends_failing_is_logged_with_its_status_and_last_lines(service, world, capsys):
+    """LOG-25: one info line naming the source's job worker, its exit status and its standard error's
+    last lines."""
+    d = service()
+    world.project()
+    world.data["source"]["p/lister/pulls"] = {"crash": "gh: not logged in"}
+    world.save()
+    capsys.readouterr()
+    d.client().refresh("p")
+    err = capsys.readouterr().err
+    assert re.search(r" INFO polling service: project p: plugin lister's source pulls: its job worker failed \(exit 4\):\n"
+                     r"\S+ INFO polling service: gh: not logged in", err), err
+
+
 def test_a_call_past_its_timeout_is_killed_and_said(service, world):
     """POLL-11, POLL-12: the source's job worker killed at its source's timeout (2 s)."""
     d = service()

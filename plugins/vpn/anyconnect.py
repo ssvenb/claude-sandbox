@@ -22,7 +22,7 @@ import ssl
 import subprocess
 import urllib.parse
 
-from common.host import warn
+from common.host import say, warn
 
 SETTING = '.plugins["vpn"].services'
 SERVICE = f"the anyconnect service of {SETTING}"
@@ -60,7 +60,7 @@ def start(run, checked: dict) -> None:
     server = checked["server"]
     session = login(checked)
     run.on_exit(lambda: logout(server, session))
-    print(f"🔑 AnyConnect: logged in to {server}", flush=True)
+    say(f"🔑 AnyConnect: logged in to {server}")
     credential = "".join(f"{k}={session[k]}\n" for k in ("COOKIE", "CONNECT_URL", "FINGERPRINT", "RESOLVE") if session.get(k))
     run.put_credential(CREDENTIAL, credential)  # a file of its own, put with the credentials service (CRED-02)
     run.pass_value("VPN_AC_SERVER", server)
@@ -221,4 +221,4 @@ def logout(server: str, session: dict) -> None:
     finally:
         if connection is not None:
             connection.close()
-    print(f"🔒 AnyConnect: logged out of {server}", flush=True)
+    say(f"🔒 AnyConnect: logged out of {server}")

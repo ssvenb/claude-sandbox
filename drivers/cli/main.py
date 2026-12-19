@@ -94,14 +94,14 @@ def stop(held, s):
             break
         time.sleep(0.1)
     held.remove(s["id"])
-    print(f"Stopped {s['id']}.", flush=True)
+    say(f"Stopped {s['id']}.")
     return 0
 
 
 def main(argv, prog="run.sh"):
     try:
         if argv == ["--list"]:
-            print("\n".join(listing(sessions.connect().list())), flush=True)
+            say("\n".join(listing(sessions.connect().list())))
             return 0
         if argv[:1] in (["--attach"], ["--stop"]) and len(argv) == 2:
             held = sessions.connect()

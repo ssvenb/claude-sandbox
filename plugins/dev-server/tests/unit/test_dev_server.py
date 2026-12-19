@@ -337,6 +337,20 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert items_of(sb) == [] and demo_log(sb) == ""
 
 
+def test_dev_server_demo_that_does_not_start_warns_the_runs_user_and_logs_why(sb, hosted, capfd):
+    """LOG-05: the demo failing to start (here: Docker says its ports in a shape nobody reads), its user
+    warned, what failed and that the run goes on; LOG-15: an error line of demo.log."""
+    sb.docker(ports="not ports").running("sandbox-abc123", image="sha256:" + "a" * 64)
+    sb.config(DEMO)
+    s = hosted("dev-server")
+    until(lambda: " ERROR dev-server: " in demo_log(sb), "the demo's failure")
+    err = capfd.readouterr().err
+    assert "⚠️  dev-server: the demo sandbox-demo-abc123 did not start: " in err and "the run goes on without it" in err, err
+    assert re.search(r" ERROR dev-server: run abc123: the demo sandbox-demo-abc123 did not start: .+; the run goes on without it",
+                     demo_log(sb)), demo_log(sb)
+    s.finish()
+
+
 def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, hosted):
     """The exit hook stops the wait: no demo is started for a run that is over."""
     docker = sb.docker(ports=PORTS)

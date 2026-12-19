@@ -33,6 +33,8 @@ if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a li
         if "raw" in said:
             out.write("x" * said["raw"]); out.flush(); time.sleep(30)
         time.sleep(said.pop("sleep", 0))
+        if "crash" in said:  # the worker ends on its own, failing, saying why on its stderr
+            sys.stderr.write(said["crash"] + "\n"); sys.stderr.flush(); sys.exit(4)
         if said.pop("vary", False):
             said["ok"] = {**said["ok"], "notes": [str(time.time())]}
         log.write(" ".join(["source", *args[:3], "end"]) + "\n"); log.flush()

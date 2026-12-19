@@ -294,6 +294,7 @@ class Worker:
         self.why = None        # what the standard error's reader killed it for (too_large)
         self.err_size = 0      # bytes it wrote to its standard error since its call began
         self.err = bytearray()  # their first 64 KiB
+        self.exited = None     # its exit status, where it ended on its own (LOG-25)
         self.buffer = b""      # what it answered past its last line
         try:
             self.proc = subprocess.Popen(command, env=job_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -361,6 +362,11 @@ class Worker:
                 continue
             chunk = os.read(out, 1 << 16)
             if not chunk:
+                if not self.dead:  # it ended on its own: its status, for whoever logs it (LOG-25)
+                    try:
+                        self.exited = self.proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
                 self.kill()
                 if self.why is not None:
                     raise self.why

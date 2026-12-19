@@ -57,7 +57,7 @@ def test_workspace_mirror_removes_what_its_containers_wrote_as_root(sb):
                        images=[{"Id": "0123abcd0123", "RepoTags": ["claude-agent:claude-1"]},
                                {"Id": "4567cdef4567", "RepoTags": ["claude-agent:copilot-2"]}])
     run = mirror(sb, AGENT="claude", RESUME=1).ok()
-    assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
+    assert "⚠️  workspace mirror: clearing" in run.err and "Permission denied" not in run.out + run.err
     assert not run_dir.exists()  # emptied for the run, then removed on exit
     # Any of the sandbox's images (each variant has a tag of its own), with nothing but the mirror.
     assert docker.calls("images")[0][-1] == "claude-agent"
@@ -98,7 +98,7 @@ def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
     seen = []
     run = mirror(sb, lambda stage: seen.extend(old.iterdir()), RESUME=1).ok()
     assert run.mounts == [f"{old}:/workspace"]
-    assert "Clearing" in run.out
+    assert f"⚠️  workspace mirror: clearing {old}" in run.err  # LOG-02: a warning, on stderr
     assert seen == []  # emptied: git clone needs it so
     assert not old.exists()  # and removed on exit, as every run's
 

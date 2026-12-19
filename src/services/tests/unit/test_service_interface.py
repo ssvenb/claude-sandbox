@@ -647,7 +647,7 @@ def test_a_workers_64_MiB_are_counted_anew_from_each_call(worker):
     w = worker(MIB="70")
     with pytest.raises(Error, match="64 MiB") as e:
         w.call({"do": "err"}, 30)
-    assert e.value.kind == "too_large" and not w.alive
+    assert e.value.kind == "too_large" and not w.alive and w.exited is None  # killed, not ended on its own
 
 
 def test_a_worker_answering_past_64_MiB_is_killed(worker):
@@ -664,6 +664,7 @@ def test_a_worker_that_ends_mid_call_fails_the_call_and_takes_no_more(worker):
     with pytest.raises(Error) as e:
         w.call({"do": "exit"}, 10)
     assert e.value.kind == "failed" and not w.alive
+    assert w.exited == 3  # LOG-25: its status, for whoever logs it
     with pytest.raises(Error, match="has ended"):
         w.call({"do": "a"}, 10)
 

@@ -9,6 +9,7 @@ unless the project sets .plugins["data-mounts"].readOnly = true (DM-02). Every s
 dev-server demo, DEV-103) gets it read-only whatever readOnly says, from the sandbox service too.
 A bad project name (DM-04) the service refuses, which stops the run.
 """
+from common.host import say
 
 
 def register(api):
@@ -20,4 +21,4 @@ def start(run):
     read_only = run.config(".readOnly", False)
     read_only = read_only is True or read_only == "true"
     path = run.pass_data_dir("/data", read_only)
-    print(f"📁 data-mounts: {path or 'the project data directory'} → /data ({'ro' if read_only else 'rw'})", flush=True)
+    say(f"📁 data-mounts: {path or 'the project data directory'} → /data ({'ro' if read_only else 'rw'})")

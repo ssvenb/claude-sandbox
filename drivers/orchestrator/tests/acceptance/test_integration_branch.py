@@ -295,3 +295,38 @@ def test_ORC_192_no_answer_holds_anything_of_the_host_token(orchestrator):
     assert o.github.requests, "GitHub was asked nothing"
     for answer in o.answers:
         assert o.host_token not in answer and o.host_token[4:20] not in answer, answer
+
+
+# --- ORC-180: a run started on one of its group's projects (ORC-231) ----------------------------------
+
+STARTED_ON = {"project": "app", "branch": "feature/x"}
+
+
+@pytest.mark.parametrize("orchestrator", [STARTED_ON], indirect=True, ids=["started-on-app-feature-x"])
+def test_ORC_180_on_the_project_the_run_was_started_on_the_integration_branch_is_its_RUN_BRANCH(orchestrator):
+    """ORC-180 (ORC-231): the run was started on app on branch feature/x (its RUN_BRANCH, SET-80), its
+    own branch name lead/20261210-abc123 kept with it: create_branch and merge_pull_request on app ask
+    the provider for feature/x, not the run's own branch name."""
+    o = orchestrator
+    o.provider("forger")
+    answer, failed = o.agent.tool("create_branch", project="app")
+    assert not failed, answer
+    o.forge_answer(MERGE, {"merge_commit": "d00d" * 10, "message": "merged it"})
+    answer, failed = o.agent.tool("merge_pull_request", project="app", number=PR)
+    assert not failed, answer
+    assert [c["arg"] for c in asked(o)] == [{"name": "feature/x"}, {"number": PR, "base": "feature/x"}], asked(o)
+
+
+@pytest.mark.parametrize("orchestrator", [STARTED_ON], indirect=True, ids=["started-on-app-feature-x"])
+def test_ORC_180_on_every_other_project_the_integration_branch_is_the_runs_own_kept_branch_name(orchestrator):
+    """ORC-180 (SET-78): the same run (started on app on feature/x): on web, another project of its
+    group, create_branch and merge_pull_request ask the provider for the run's own branch name as
+    kept, lead/20261210-abc123, never feature/x."""
+    o = orchestrator
+    o.provider("forger")
+    answer, failed = o.agent.tool("create_branch", project="web")
+    assert not failed, answer
+    o.forge_answer(MERGE, {"merge_commit": "d00d" * 10, "message": "merged it"})
+    answer, failed = o.agent.tool("merge_pull_request", project="web", number=PR)
+    assert not failed, answer
+    assert [c["arg"] for c in asked(o)] == [{"name": o.integration}, {"number": PR, "base": o.integration}], asked(o)

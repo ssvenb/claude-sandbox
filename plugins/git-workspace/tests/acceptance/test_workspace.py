@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › git-workspace: the clone or empty repo it puts in
 /workspace (GW-02, GW-03), the run's branch it takes from the core's RUN_BRANCH and checks out or
-cuts (GW-04, GW-05, GW-07, GW-09, GW-20..GW-22), the identity it commits with (GW-06), and its branch
+cuts (GW-04, GW-05, GW-07, GW-09, GW-20..GW-22; never the default branch, GW-42), the identity it commits with (GW-06), and its branch
 guard (GW-10, GW-11, GW-14, GW-23). Its host stage (plugin.py) on the project's configuration (its
 `repo` the sandbox's own, CFG-04; the plugin switched on by its `enabled`, GW-01), then its agent
 stage (agent-init.sh) as the boot sources it, with what the core hands every stage (REPO_URL, the
@@ -646,3 +646,47 @@ def test_GW_23_the_repos_other_hooks_of_the_same_name_run(tmp_path, hooks_path):
     own_hook(own, "commit-msg", f'touch "{tmp_path}/commit-msg-ran"\n')
     g("commit", "-q", "--allow-empty", "-m", "x", cwd=work)
     assert (tmp_path / "pre-commit-ran").exists() and (tmp_path / "commit-msg-ran").exists()
+
+
+# --- GW-42 (GW-05, GW-07): no session works on the repo's default branch ------------------------------
+
+def default_branch_is(origin, branch):
+    """origin's default branch (its HEAD) made `branch`."""
+    git("symbolic-ref", "HEAD", f"refs/heads/{branch}", cwd=origin["path"])
+
+
+def refused_on_default(stage, branch):
+    """The stage stopped the run with an error naming `branch` and saying no session works on the
+    repo's default branch."""
+    assert stage.code != 0, f"the run went on on origin's default branch {branch}:\n{stage.out}\n{stage.err}"
+    said = stage.err.lower()
+    assert branch in stage.err and "default branch" in said, stage.err
+
+
+@pytest.mark.parametrize("role", ["a project's run", "an orchestrator's run"])
+@pytest.mark.parametrize("resume", ["0", "1"], ids=["new", "resumed"])
+def test_GW_42_GW_05_GW_07_the_runs_branch_being_origins_default_branch_stops_the_run(started, origin, sb, role, resume):
+    """GW-42 (GW-05, GW-07: origin's default branch is not checked out): RUN_BRANCH main (`run.sh
+    --branch main`), origin's default branch main: the run, new or resumed, of whatever role (an
+    orchestrator's, ORCHESTRATES=1, too), stops with an error naming main and saying no session works
+    on the repo's default branch, before the agent starts."""
+    gh_with_pull_request(sb, "main")
+    env = {"ORCHESTRATES": "1"} if role == "an orchestrator's run" else {}
+    stage, _ = started({}, RUN_BRANCH="main", RESUME=resume, **env)
+    refused_on_default(stage, "main")
+
+
+def test_GW_42_the_default_branch_is_origins_whatever_its_name(started, origin):
+    """GW-42: origin's default branch dev: RUN_BRANCH dev stops the run naming dev."""
+    default_branch_is(origin, "dev")
+    stage, _ = started({}, RUN_BRANCH="dev")
+    refused_on_default(stage, "dev")
+
+
+def test_GW_42_GW_05_a_branch_that_is_not_origins_default_is_still_checked_out(started, origin):
+    """GW-42, GW-05 (control): origin's default branch dev: RUN_BRANCH main, now no default branch, is
+    checked out from origin and worked on."""
+    default_branch_is(origin, "dev")
+    stage, ws = started({}, RUN_BRANCH="main")
+    stage.ok()
+    assert head(ws) == (origin["main"], "main")

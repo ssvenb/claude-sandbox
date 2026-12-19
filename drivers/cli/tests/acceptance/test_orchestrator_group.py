@@ -37,3 +37,29 @@ def test_ORC_157_a_projects_run_as_another_role_of_the_group_is_no_orchestrator_
     t = cli.terminal("--project", "app", "--role", "coder")
     t.until("agent up", within=60)
     assert "--group test --role" not in t.shown
+
+
+def test_ORC_157_the_refusal_also_names_the_groups_run_on_that_project(cli, sb, short_tmp):
+    """ORC-157 (ORC-231): `run.sh --project app --role lead`, lead orchestrating app's group test: the
+    error names, besides `--group test --role lead`, the group's run on app's repo
+    (`--group test --role lead --project app`); exit status 1, no container started."""
+    orchestrator_role(sb)
+    t = cli.terminal("--project", "app", "--role", "lead", SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    assert t.ended(60) == 1, t.shown
+    assert "--group test --role lead --project app" in " ".join(t.shown.split()), t.shown
+    assert [c for c in cli.docker.calls() if c[0] in ("create", "start")] == []
+
+
+def test_INST_143_list_prints_the_project_a_groups_run_was_started_on(cli, sb, short_tmp):
+    """INST-143 (ORC-231, ORC-51): `run.sh --group test --role lead --project app`, lead orchestrating
+    group test: the group's run starts on app, and `run.sh --list` prints app as its session's project
+    (not the group's `@test`)."""
+    orchestrator_role(sb)
+    t = cli.terminal("--group", "test", "--role", "lead", "--project", "app", "--run-id", "0a1b2c",
+                     SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    try:
+        t.until("agent up", within=60)
+    except AssertionError as e:
+        raise AssertionError(f"ORC-51, ORC-231: the group's run on app did not start: {e}") from None
+    rows = [r for r in cli.listed() if r[2] == "0a1b2c"]
+    assert [r[1] for r in rows] == ["app"], rows

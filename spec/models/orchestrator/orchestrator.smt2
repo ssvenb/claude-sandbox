@@ -4,7 +4,7 @@
 ;
 ; A situation is one event of one orchestrator, with what it finds:
 ;   - a run's start (run.sh or the dashboard's start box): a project's or a project group's, as a role
-;     that orchestrates the group (the core's `orchestrates`, ORC-219) or not, with the orchestrator
+;     that orchestrates the group (the core's `orchestrates`, ORC-222) or not, with the orchestrator
 ;     plugin switched on for the role and group or not, the plugin's settings, the delegation
 ;     service's directory and whether the service answers;
 ;   - a request on the run's socket: its tool, whether it is of the contract's shape, what it names
@@ -35,7 +35,7 @@
 (declare-const as-group Bool)      ; a project group's run (--group), not a project's
 (declare-const enabled-set Bool)   ; the role sets groupSettings.<group>.plugins.orchestrator.enabled for the run's group
 (declare-const enabled-true Bool)  ; and sets it true
-(declare-const orches Bool)        ; the role's groupSettings.<group>.orchestrates is true (ORC-219)
+(declare-const orches Bool)        ; the role's groupSettings.<group>.orchestrates is true (ORC-222)
 (declare-const settings-bad Bool)  ; maxSessions not a whole number from 1 on, or roles not a list (ORC-160)
 (declare-const dir-bad Bool)       ; the service's directory (ORC-59, under HOME) is not the user's own, a link or open to others (ORC-87)
 (declare-const answers Bool)       ; the delegation service answers
@@ -89,7 +89,7 @@
 ; The project and the role: start_session's, or the resumed session's.
 (declare-const in-group Bool)      ; the project is one of the group's
 (declare-const role-own Bool)      ; the role is the orchestrator's own
-(declare-const role-orch Bool)     ; the role orchestrates the group (ORC-219)
+(declare-const role-orch Bool)     ; the role orchestrates the group (ORC-222)
 (declare-const roles-set Bool)     ; `roles` is set and not empty
 (declare-const listed Bool)        ; the role is one of `roles`
 (assert (=> (not roles-set) (not listed)))
@@ -179,20 +179,20 @@
 ; --- REQUIREMENTS.md: Plugins › orchestrator ------------------------------------------------------------
 
 (clause ORC-01@61116a6d8db6 (and starting (not enabled-set)) (plugin off))
-(clause ORC-02@4b8b91367cfd (and starting plugin-on orches) (mcp yes))
+(clause ORC-02@a3b7dacc739a (and starting plugin-on orches) (mcp yes))
 (clause ORC-03@21653cc1ea11 (and starting plugin-on) (plugin on))
 (clause ORC-03@21653cc1ea11 (and starting enabled-set (not enabled-true)) (plugin off))
-(clause ORC-219@23dc29d112c7 (and starting orches) (orch-var handed))
-(clause ORC-219@23dc29d112c7 (and starting (not orches)) (orch-var none))
-(clause ORC-220@1a24640b991b (and starting plugin-on (not orches)) (mcp no) (asks no) (plugin-stop no))
-(clause ORC-221@9f47726bcabf (and starting as-group orches (not plugin-on)) (kind orchestrator) (mcp no) (startup goes))
+(clause ORC-222@23dc29d112c7 (and starting orches) (orch-var handed))
+(clause ORC-222@23dc29d112c7 (and starting (not orches)) (orch-var none))
+(clause ORC-223@1a24640b991b (and starting plugin-on (not orches)) (mcp no) (asks no) (plugin-stop no))
+(clause ORC-224@860440c2d038 (and starting as-group orches (not plugin-on)) (kind orchestrator) (mcp no) (startup goes))
 
 ; --- › Orchestrator runs ------------------------------------------------------------------------------
 
-(clause ORC-50@dc5930530ed9 orch-start (kind orchestrator))
+(clause ORC-50@85e961b9a406 orch-start (kind orchestrator))
 (clause ORC-51@00edcf448f08 (and starting (not from-web) as-group) (run-of group))
-(clause ORC-74@22124b18c350 (and starting from-web orches) (run-of group))
-(clause ORC-157@e738e58e9e40 (and starting (not as-group) orches) (startup stops))
+(clause ORC-74@f6a085323031 (and starting from-web orches) (run-of group))
+(clause ORC-157@9f6c6a09aed8 (and starting (not as-group) orches) (startup stops))
 (not-modelled ORC-52@54f789587042 "which settings configure a group's run: the configuration's model (SPEC-28) holds it")
 (not-modelled ORC-53@4edd9e88b914 "which tokens a group's run gets: the tokens' model (SPEC-32) holds it")
 (not-modelled ORC-54@39bb4441c3f1 "how a group's run's github-token is minted: TOK-69, in the tokens' model (SPEC-32)")
@@ -257,11 +257,11 @@
 (clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
-(clause ORC-65@6c169db50123 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
-(clause ORC-65@6c169db50123 (and adds-one args-ok full) (request refused) (effect none))
-(clause ORC-65@6c169db50123 (and req shape-ok names-session (not own)) (request refused) (effect none))
-(clause ORC-65@6c169db50123 (and create shape-ok (not in-group)) (request refused) (branch-op none))
-(clause ORC-65@6c169db50123 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
+(clause ORC-65@5810fcc27098 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and adds-one args-ok full) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and req shape-ok names-session (not own)) (request refused) (effect none))
+(clause ORC-65@5810fcc27098 (and create shape-ok (not in-group)) (request refused) (branch-op none))
+(clause ORC-65@5810fcc27098 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
 (not-modelled ORC-66@ad4d7f23ea42 "that names and text are data: a standalone fact, no outcome of a request's checks")
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
 (clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
@@ -285,8 +285,8 @@
 (clause ORC-72@7d8a31b13e0e (and req (= tool t-list) resumed-orch) (lists-earlier yes))
 (clause ORC-80@be2117aed536 resume-ok (request done) (effect restarted))
 (clause ORC-80@be2117aed536 (and resume shape-ok own (not ended) in-group role-ok) (effect none))
-(clause ORC-73@9d506124f60d start-ok (request done) (effect started))
-(not-modelled ORC-83@d03623d2ae0f "how the settings form shows `roles`: a standalone fact of the web UI")
+(clause ORC-73@6eaff7c83b2b start-ok (request done) (effect started))
+(not-modelled ORC-83@dece42687a2d "how the settings form shows `roles`: a standalone fact of the web UI")
 
 ; --- SECURITY.md: Plugins › orchestrator ----------------------------------------------------------------
 

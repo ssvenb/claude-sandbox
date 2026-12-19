@@ -2,7 +2,7 @@
 
 `orchestrator.smt2` models REQUIREMENTS.md's Plugins › orchestrator, › Orchestrator runs, › Tools,
 › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator (SPEC-36):
-how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-219) starts, with the orchestrator plugin on or off, how the delegation service checks and answers
+how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, with the orchestrator plugin on or off, how the delegation service checks and answers
 the requests on the run's socket, how a `wait_sessions` call is answered, and what becomes of the run's
 socket and its sessions as it ends, and of the sockets as the service starts again.
 
@@ -29,10 +29,10 @@ stateDiagram-v2
     state "Deleted: socket closed, sessions deleted" as Deleted
 
     [*] --> Asked
-    Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-219)
+    Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-222)
     Off --> Plain : --group, role not orchestrating (ORC-51)
-    Off --> Bare : --group or the start box, role orchestrating (ORC-221, ORC-50)
-    Asked --> Idle : plugin on (ORC-03), role not orchestrating (ORC-220)
+    Off --> Bare : --group or the start box, role orchestrating (ORC-224, ORC-50)
+    Asked --> Idle : plugin on (ORC-03), role not orchestrating (ORC-223)
     Asked --> Stopped : --project as a role that orchestrates its group (ORC-157)
     Asked --> Starting : --group as such a role (ORC-50, ORC-51), or the start box (ORC-74), plugin on (ORC-03, ORC-02)
     Starting --> Stopped : maxSessions or roles invalid (ORC-160)

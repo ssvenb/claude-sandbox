@@ -421,7 +421,7 @@ docstrings and test code may name them (PLG-63).
 
 The core's own settings (`kernel.json`) include, besides the agent, its profile, the target branch, the
 model and the reasoning effort: the project's `repo` (`REPO_URL`, CFG-04), the group's `branchPrefix`
-(`BRANCH_PREFIX`, SET-23) and a role's `orchestrates` per project group (`ORCHESTRATES=1`, ORC-219). No
+(`BRANCH_PREFIX`, SET-23) and a role's `orchestrates` per project group (`ORCHESTRATES=1`, ORC-222). No
 plugin owns them: git-workspace reads `REPO_URL` and `BRANCH_PREFIX`, the orchestrator plugin reads
 `ORCHESTRATES`, and the driver interface and the web UI decide from `orchestrates` alone which runs are a
 group's orchestrators. git-workspace and the orchestrator plugin are switched on by their own `enabled`.
@@ -534,7 +534,7 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Plugin build selection | `ENABLED_PLUGINS` build arg |
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
-| Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-219, ORC-220) |
+| Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |

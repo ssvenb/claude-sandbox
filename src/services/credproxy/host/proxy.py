@@ -629,6 +629,7 @@ def _handler_for(route: _Route):
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
                 with route.open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
+                    route.reaching.succeeded()  # reached: said before its answer goes back (LOG-36)
                     if route.stream:
                         self._stream(resp)
                     else:
@@ -636,12 +637,11 @@ def _handler_for(route: _Route):
             except urllib.error.HTTPError as exc:
                 # Pass upstream errors through verbatim: the agent needs to see a real 404/429, and a
                 # 3xx is the agent's to follow, back through this proxy, or not.
+                route.reaching.succeeded()  # it answered: reached
                 self._respond(exc.code, exc.headers.items(), exc.read())
             except Exception as exc:
                 route.reaching.failed(QUERY.sub("", str(exc)) or type(exc).__name__, "the request is answered 502")
                 self._refuse(502, "sandbox proxy could not reach the upstream")
-                return
-            route.reaching.succeeded()
 
         def _body(self):
             """The request's body (None: none), framed by Content-Length or chunked; False where it

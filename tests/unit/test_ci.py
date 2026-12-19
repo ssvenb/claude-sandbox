@@ -3,7 +3,6 @@ the jobs of .github/workflows/tests.yml that run it."""
 import importlib.util
 import os
 import re
-import shutil
 import subprocess
 import sys
 

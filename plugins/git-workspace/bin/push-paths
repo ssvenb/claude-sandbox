@@ -11,8 +11,8 @@ What a push changes (GW-14): what changed against what the remote branch has (it
 first where the branch moved on since this clone last fetched it, so commits others pushed to it
 do not count as the run's; git itself then refuses a push that is not a fast-forward) and
 against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and
-with origin's default branch, so a rebase onto or merge of either brings in nothing, even where $BASE_BRANCH lags
-behind the default branch; against those of them there are where some are missing; every path of
+with origin's default branch, so a rebase onto or merge of either brings in nothing, even where
+$BASE_BRANCH lags behind the default branch; against those of them there are where some are missing; every path of
 the commit where there is none. Every path added,
 edited or deleted, and both sides of a rename. Not a path (GW-41) that git's automatic three-way
 merge of the remote branch's old tip with either of those branches merges without a conflict and

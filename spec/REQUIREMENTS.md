@@ -2067,6 +2067,19 @@ attempt: a project's catalog (POLL-26, POLL-30), a source's poll, a credential's
 
 - **LOG-39** When a shell script of the sandbox's (install.sh and install-host.sh included) warns, it shall write `⚠️  COMPONENT: MESSAGE` to its standard error and go on; when it dies, it shall write `❌ COMPONENT: MESSAGE` to its standard error and exit with status 1, COMPONENT being the script's name or the component it speaks for.
 
+A **container shell script** is a shell script that runs in a run's container or a sibling container
+(DEV-65): the core's container side (each `container/` directory under `src/`), and a plugin's or an
+agent's `root-init.sh`, `agent-init.sh`, `launch.sh` and the scripts of its `container/` and `bin/`
+directories. A plugin's or an agent's `install.sh` runs in the image build, before the core's
+container side is in the image, and is none. A **stage script** is a plugin's or an agent's
+`root-init.sh` or `agent-init.sh`.
+
+- **LOG-40** The sandbox shall define the container side's `warn` and `die` once, in the shell helper `src/common/container/output.sh`, which the image puts at `$SANDBOX_LIB/common/container/output.sh` (`SANDBOX_LIB` being `/usr/local/lib/sandbox` by default), its `warn` writing and going on and its `die` writing and exiting with status 1 as LOG-39 says.
+- **LOG-41** The plugin interface's container library (`src/interfaces/plugin/container/plugins.sh`) and the agent interface's (`src/interfaces/agent/container/agents.sh`) shall each load the container helper (LOG-40) before any line of their own runs, so that each script they run or that loads them has its `warn` and `die`.
+- **LOG-42** Each container shell script that runs on its own, not loaded by a stage (a plugin's tool such as `plugins/dev-server/bin/demo-server`), and that warns or dies shall load the container helper from `${SANDBOX_LIB:-/usr/local/lib/sandbox}`, directly or through `plugins.sh` or `agents.sh`, and never from a copy or a path of its own.
+- **LOG-43** No container shell script but the container helper (LOG-40) shall define a function named `warn` or `die`, or write a line starting with `⚠️` or `❌` other than through `warn` and `die`.
+- **LOG-44** If a stage script calls `die`, then the container's boot shall end there: no later stage script runs, of that plugin or agent or of any other, the agent does not start, and the container's main process exits with status 1.
+
 ## The requirements' formal model
 
 A formal model, in SMT-LIB, sits beside the text for selected areas: each requirement it covers is a

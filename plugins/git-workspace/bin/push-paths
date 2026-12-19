@@ -13,7 +13,8 @@ do not count as the run's; git itself then refuses a push that is not a fast-for
 against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and
 with origin's default branch, so a rebase onto or merge of either brings in nothing, even where
 $BASE_BRANCH lags behind the default branch; against those of them there are where some are
-missing; every path of the commit where there is none. Every path added, edited or deleted, and both sides of a rename. Not a path (GW-41) that git's automatic three-way
+missing; every path of the commit where there is none. Every path added, edited or deleted, and
+both sides of a rename. Not a path (GW-41) that git's automatic three-way
 merge of the remote branch's old tip with either of those branches merges without a conflict and
 whose pushed content (or absence) is that merge's: bringing the branch up to date by a merge or a
 rebase changes no file git merges by itself. A guardrail, like the rest of the hook: `git push

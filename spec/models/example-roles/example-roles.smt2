@@ -85,6 +85,7 @@
 (assert (=> (and coder-review (= seen v-comment)) draft))
 (assert (=> coder-ci (not (= ci pending))))
 
+(declare-const cannot-fix Bool)   ; the coder cannot get its CI green itself (ORC-230)
 (declare-const stuck Bool)         ; its sessions stopped at a third request of changes, or neither moves
 (declare-const pr-int Bool)        ; the pull request targets an integration branch (a part's, ORC-193)
 (declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
@@ -99,7 +100,8 @@
 (outcome round (counts) false)                           ; the verdict counts as a round
 (outcome reviewer-next (stays stops done) verdict)       ; the reviewer, after its verdict
 (outcome coder-does (fix stop mark-ready finish) coder-review)   ; the coder, on the review
-(outcome ci-does (fix report) (and coder-ci (or (= ci red) draft)))   ; the coder, on its CI
+(outcome ci-does (fix report report-stuck) (and coder-ci (or (= ci red) draft)))
+(outcome coder-ends-turn (yes) false)                    ; the coder ends its turn rather than wait for the review (ORC-218)   ; the coder, on its CI
 (outcome undo-ready (yes) false)                         ; the coder turns the pull request back into a draft first
 (outcome lead-reads (read-session) lead-ci-ok)       ; the lead, on CI ok: reads the author's session for its report
 (outcome lead-does (start-reviewer) lead-report)         ; the lead, on the coder's report
@@ -136,7 +138,8 @@
 (clause ORC-153@38920dfe32bb (and by-coder coder-review (= seen v-request) (= n 3)) (coder-does stop))
 (clause ORC-145@4b8e5e18f172 (and by-coder coder-review (= seen v-comment)) (coder-does mark-ready))
 (clause ORC-152@db06fac6c677 (and by-coder coder-review (= seen v-approve)) (coder-does finish))
-(clause ORC-175@4fe60923c79d (and by-coder coder-ci (= ci red)) (ci-does fix))
+(clause ORC-175@4fe60923c79d (and by-coder coder-ci (= ci red) (not cannot-fix)) (ci-does fix))
+(clause ORC-230@235809f71dd4 (and by-coder coder-ci (= ci red) cannot-fix) (ci-does report-stuck) (coder-ends-turn yes))
 (clause ORC-162@675470b1f2cd (and by-coder coder-ci draft (= ci green)) (ci-does report))
 (clause ORC-146@c7dfa574456a (and by-coder coder-ci (not draft) (= ci red)) (undo-ready yes))
 

@@ -46,6 +46,9 @@ stateDiagram-v2
     RE --> QE : on the requirements engineer's branch (ORC-139)
     QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
     Draft --> Draft : CI red: fix and push (ORC-175)
+    state "Coder reports it cannot get CI green, ends its turn" as CiStuck
+    Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230)
+    CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
     Draft --> Report : CI green on the head commit (ORC-162)
     Report --> CiOk : the coder keeps waiting (ORC-218), its message no change for wait_sessions (ORC-97), its CI ok is
     CiOk --> Verdict : lead reads the session (read_session), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-104)

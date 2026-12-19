@@ -43,7 +43,7 @@ stateDiagram-v2
     Asked --> OnProject : --group --project, or the start box with a project in Repo (ORC-51, ORC-74, ORC-231, ORC-232)
     OnProject --> BranchAsk : before the container starts, new or resumed (ORC-236)
     BranchAsk --> Stopped : configuration error or the provider fails, its message in one line (ORC-237)
-    BranchAsk --> Ready : created, or existed already; or no plugin provides it: the branch cut in the container alone (ORC-238)
+    BranchAsk --> Ready : created, or existed already, or no plugin provides it: the branch cut in the container alone (ORC-238)
     AllRepos --> Ready
     Ready --> Starting : plugin on (ORC-03, ORC-02)
     Ready --> Bare : plugin off (ORC-224)

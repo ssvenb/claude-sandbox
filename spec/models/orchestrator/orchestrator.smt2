@@ -238,6 +238,7 @@
 (not-modelled ORC-114@fd1de9642d56 "the plugin's briefing text, a standalone fact")
 (not-modelled ORC-115@0a031dad322d "the tool's description text, a standalone fact")
 (not-modelled ORC-215@f51aa6b8ffa2 "wording of the plugin's briefing and tool description")
+(not-modelled ORC-226@b5a29d010540 "wording of the plugin's briefing and send_message's description")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
 (not-modelled ORC-180@7d9dc69608ae "which branch is an orchestrator's integration branch (the one the sandbox kept with the run, SET-78): a definition, the situation's br-exists and base-int")
 (clause ORC-181@bdb3d8b7d764 (and create gh-asked (not prov-fails) (not br-exists)) (request done) (branch-op created))

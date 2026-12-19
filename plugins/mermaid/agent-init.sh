@@ -12,4 +12,8 @@ none or `-`, and the user sees it drawn in the web UI's chat (its Diagram button
 For example: `show-mermaid --title "Request flow" docs/flow.mmd`, or
 `printf 'graph LR\n  A --> B\n' | show-mermaid --title "Overview"`. Up to 50,000 characters; HTML,
 scripts, click handlers and links in it are shown as text or ignored.
+
+Prefer drawing a diagram over writing a long description: where what you explain is complex (how
+parts connect, a flow, a sequence of steps, states and their transitions), show it as a diagram and
+keep the text around it short.
 BRIEF

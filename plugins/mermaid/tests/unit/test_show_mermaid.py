@@ -57,3 +57,9 @@ def test_main_refuses_an_unreadable_file_an_empty_or_too_long_diagram_and_bad_ar
     assert run(monkeypatch, capsys, [], "x" * 50_000)[0] == 0
     code, out, err = run(monkeypatch, capsys, ["a", "b"], "graph LR")
     assert (code, out) == (2, "") and err.startswith("usage: show-mermaid")
+
+
+def test_briefing_tells_the_agent_to_prefer_a_diagram_over_a_long_description(sb):
+    run = sb.sh(f". {REPO}/plugins/mermaid/agent-init.sh", PLUGIN_DIR=REPO / "plugins/mermaid").ok()
+    assert "show-mermaid [--title TEXT] [FILE]" in run.prompt
+    assert "Prefer drawing a diagram over writing a long description" in run.prompt

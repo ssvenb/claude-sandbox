@@ -329,3 +329,15 @@ def test_what_a_client_sends_once_the_daemon_is_closing_fails_to_be_sent_again(s
     closing.join(5)
     assert s.ctl == [key(b"a")] + [key(b"z")] * went
     stream.close()
+
+
+def test_an_open_runs_plugins_are_what_its_open_run_was_told_till_it_closes(served):
+    """WEB-305: what a run started with (its ENABLED_PLUGINS, its role's included), as its open_run said it."""
+    run = client.RunSandbox(None, served.client.env)
+    run.client.wait = 0.5
+    assert served.client.run_plugins("0a1b2c-12345678") is None  # not open
+    run.open_run("0a1b2c-12345678", os.getpid(), {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": "0a1b2c"})
+    assert served.client.run_plugins("0a1b2c-12345678") == ["git-workspace", "mermaid"]
+    assert served.client.run_plugins("../0a1b2c-12345678") is None  # no path, only a run's id
+    run.client.call("close_run", run="0a1b2c-12345678")
+    assert served.client.run_plugins("0a1b2c-12345678") is None

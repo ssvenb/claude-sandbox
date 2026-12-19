@@ -41,11 +41,14 @@ class Session:
 
     def __init__(self, summary):
         self.info, self.picked = {}, set()  # picked: "model", "effort" once picked in its composer
+        self.run_plugins = None  # the plugins its run started with, once read (WEB-305): they stay its run's
         self.apply(summary)
 
     def apply(self, summary):
         """What the daemon says of it now. Caller holds `lock`."""
         meta = summary.get("meta") or {}
+        if summary["started"] != getattr(self, "started", None):
+            self.run_plugins = None  # another start of it (a resume) may start with others
         self.id, self.run_id, self.started, self.exit = summary["id"], summary["run_id"], summary["started"], summary["exit"]
         self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
@@ -79,12 +82,26 @@ class Session:
         """Its status as the page shows it, and the plugins' status commands are told it (on_status)."""
         return self.shows
 
+    def enabled(self):
+        """The plugins whose web parts get it on its chat and panels (WEB-305, WEB-306): those its run
+        started with, its role's included, as the sandbox service keeps its open run; its project's
+        view (no role) where its run's were never read (it ended before, or is not open there yet)."""
+        if self.run_plugins is None and self.exit is None and (self.project or self.group):
+            try:
+                self.run_plugins = daemon.ask("plugins_of", self.project, self.run_id, self.group)
+            except held.Failed:
+                pass
+        if self.run_plugins is not None:
+            return self.run_plugins
+        return state.described.get(self.project, {}).get("plugins", []) if self.project else []
+
     def json(self):
         """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
         project, live = self.project, self.project and self.exit is None
         return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit")},
                 "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
+                "run_plugins": self.enabled(),
                 "items": [plugins.answering(i) for i in plugins.live_items(project, self.run_id) if plugins.fits(i)] if live else [],
                 "title": self.title, "activity": self.activity, "said": self.said,
                 "agent": self.info.get("agent"), "model": self.info.get("model"), "cost": self.cost,

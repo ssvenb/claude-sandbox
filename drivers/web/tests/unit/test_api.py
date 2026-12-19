@@ -61,7 +61,7 @@ class Chat:
 
     def json(self):
         return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "role": "", "started": 1.0, "exit": self.exit,
-                "status": "idle", "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "",
+                "status": "idle", "workspace": None, "plugins": [], "run_plugins": [], "items": [], "title": "", "activity": "", "said": "",
                 "agent": None, "model": None, "cost": None, "context": None, "waiting": 0, "todos": []}
 
     def events(self):

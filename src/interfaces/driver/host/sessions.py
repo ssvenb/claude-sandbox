@@ -11,6 +11,8 @@ other driver sees it and may talk to it.
                                         own to (terminal.py): what run.sh is in a terminal
     held.list(), held.get(id), held.snapshot(id), held.prompt(id, …), held.tell(id, command),
     held.side(id, …), held.stop(id), held.remove(id), held.attach(id), held.watch()
+    held.plugins_of(project, run_id, group)   the plugins that run started with, its role's included
+                                        (WEB-305): None where it is not open on the sandbox service
 
 A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
 run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id),
@@ -32,6 +34,7 @@ from services.sandbox.host import client as _client
 from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
 from . import BRANCH, config, runs
+from .credentials import service_run
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
@@ -138,6 +141,16 @@ class Sessions(_client.Client):
                                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                                 **({"demo": True} if demo else {})},
                           locks=demo_locks(name, run_id, branch) if demo and name and not group else None)
+
+    def plugins_of(self, project, run_id, group=""):
+        """The plugins `project`'s run `run_id` (a project group's with `group`) started with, its
+        role's included (WEB-305): what its open run on the sandbox service keeps, under its id there
+        (service_run), else under its RUN_ID. None where it is not open there."""
+        if not RUN_ID.fullmatch(run_id or ""):
+            return None
+        on = service_run(run_id, f"@{group}" if group else project)
+        found = self.run_plugins(on)
+        return found if found is not None else self.run_plugins(run_id)
 
     def find(self, name):
         """The session `name` names: by its id, or by its run's (the live one first). NotFound without one."""

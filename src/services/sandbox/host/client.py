@@ -7,6 +7,8 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
     c.start(argv=…, cwd=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
+    c.run_plugins(run)           the plugins an open run (its id on the services) started with: its
+                                 run.json's args.env.ENABLED_PLUGINS (WEB-305), None where none is open
     for message in c.attach(id): …     the snapshot first ({"ok": …}), then {"event": …}; of a
                                        terminal session {"o": base64}, and the stream takes send()
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
@@ -18,10 +20,12 @@ A refusal is the sessions' own exception: NotFound, Conflict, ValueError; anythi
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 from services.interface import client as interface
+from services.interface import wire
 from services.interface.client import Error
 
 from .sessions import Conflict, NotFound, state_dir
@@ -136,6 +140,18 @@ class Client:
 
     def watch(self):
         return self.stream("watch")
+
+    def run_plugins(self, run: str) -> list[str] | None:
+        """The plugins the open run `run` (its id on the services) started with, its role's
+        included: what its open_run's environment said (ENABLED_PLUGINS), as the service keeps it in
+        runs/<run>/run.json (SVC-37) while the run is open (WEB-305). None where no such run is open."""
+        if not wire.RUN_ID.fullmatch(run or ""):
+            return None
+        try:
+            enabled = json.loads((self.dir / "runs" / run / "run.json").read_text())["args"]["env"]["ENABLED_PLUGINS"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return enabled.split() if isinstance(enabled, str) else None
 
     def shutdown(self):
         """The daemon is its unit's (INST-142): nothing here stops it."""

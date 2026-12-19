@@ -3,7 +3,7 @@ import type { AppState, Item, ProjectInfo, Session } from '@ui/api/types';
 
 export const session = (over: Partial<Session> = {}): Session => ({
   id: 'ab12', project: 'demo', kind: 'run', run_id: '0a1b2c', role: '', started: 1, exit: null, status: 'idle', workspace: null,
-  plugins: [], items: [], title: '', activity: '', said: '', agent: null, model: null, cost: null, context: null,
+  plugins: [], run_plugins: [], items: [], title: '', activity: '', said: '', agent: null, model: null, cost: null, context: null,
   waiting: 0, todos: null, ...over,
 });
 

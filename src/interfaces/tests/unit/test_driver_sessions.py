@@ -281,3 +281,15 @@ def test_a_driver_starts_no_session_daemon_and_hears_which_unit_does_not_answer(
     with pytest.raises(sessions.Failed, match=r"systemctl --user status claude-sandbox-sandbox\.service"):
         held.list()
     assert not (home / ".local/state/claude-sandbox/sessions/daemon.sock").exists()
+
+
+def test_a_runs_plugins_are_its_open_runs_under_its_id_on_the_services_else_its_run_id(monkeypatch, tmp_path):
+    """WEB-305: a project's run, a project group's, each under its id on the services (service_run)."""
+    from interfaces.driver.host.credentials import service_run
+    kept = {service_run("0a1b2c", "app"): ["mermaid"], service_run("0a1b2c", "@work"): ["orchestrator"], "ffffff": ["vs-code"]}
+    monkeypatch.setattr(client.Client, "run_plugins", lambda self, run: kept.get(run))
+    held = sessions.connect(tmp_path)
+    assert held.plugins_of("app", "0a1b2c") == ["mermaid"]
+    assert held.plugins_of("", "0a1b2c", "work") == ["orchestrator"]
+    assert held.plugins_of("app", "ffffff") == ["vs-code"]  # under its RUN_ID alone
+    assert held.plugins_of("other", "0a1b2c") is None and held.plugins_of("app", "../x") is None

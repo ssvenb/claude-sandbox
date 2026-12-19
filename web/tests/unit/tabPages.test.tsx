@@ -11,13 +11,14 @@ vi.mock('@ui/plugins', () => ({ get PLUGINS() { return plugins.list; } }));
 
 const { default: Panel } = await import('@ui/pages/Panel');
 const { default: PluginPage } = await import('@ui/pages/PluginPage');
+const { default: Chat } = await import('@ui/pages/Chat');
 
-function live(fill: (t: Transcript) => void = () => {}) {
+function live(fill: (t: Transcript) => void = () => {}, over: Parameters<typeof session>[0] = {}) {
   const t = new Transcript();
-  t.session = session({ id: 'ab12', project: '/p/proj', plugins: ['shows'] });
+  t.session = session({ id: 'ab12', project: '/p/proj', plugins: ['shows'], run_plugins: ['shows'], ...over });
   fill(t);
   chat.current = {
-    transcript: t, version: 1, gone: false, answer: vi.fn(), resume: vi.fn(), stopTask: vi.fn(), background: vi.fn(), resend: vi.fn(),
+    transcript: t, version: 1, gone: false, items: [], answer: vi.fn(), resume: vi.fn(), stopTask: vi.fn(), background: vi.fn(), resend: vi.fn(),
     askSide: vi.fn(), closeSide: vi.fn(), interruptSide: vi.fn(),
   };
   return t;
@@ -37,6 +38,23 @@ describe('the tabs of their own', () => {
     expect(screen.queryByText('bar')).toBeNull();
     expect(seen).toHaveBeenCalledWith(expect.objectContaining({ id: 'ab12' }), [expect.objectContaining({ id: 't1', output: 'done' })]);
     expect(document.title).toBe('Changed files · Session 0a1b2c');
+  });
+
+  it("gives the session to the plugins its run started with alone, not to those its project's view lists (WEB-305, WEB-306)", () => {
+    const seen = vi.fn();
+    const part = (name: string) => ({ name, useChat: (s: unknown) => { seen(name, s); return { aside: s ? <i>{name} aside</i> : null, bar: s ? <b>{name} bar</b> : null }; } });
+    plugins.list = [part('shows'), part('mermaid')];
+    location.hash = '#ab12/left';
+    live(() => {}, { plugins: ['shows'], run_plugins: ['mermaid'] });  // mermaid its role's alone; shows not its run's
+    const { unmount } = render(<Panel />);
+    expect(screen.getByText('mermaid aside')).toBeTruthy();
+    expect(screen.queryByText('shows aside')).toBeNull();
+    unmount();
+    location.hash = '#ab12';
+    render(<Chat />);
+    expect(screen.getByText('mermaid bar')).toBeTruthy();
+    expect(screen.queryByText('shows bar')).toBeNull();
+    expect(seen).toHaveBeenCalledWith('shows', null);
   });
 
   it("shows the session's side chats in its right panel, or says its agent takes none", () => {

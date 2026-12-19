@@ -29,7 +29,7 @@ export default function Panel() {
   // The plugins' hooks, as on the chat's page: every one on every draw, in the same order.
   const tools = useMemo(() => t.toolCalls(), [t, version]);  // (it changes in place: its version says when)
   const parts = PLUGINS.map(p => {
-    const enabled = session && !gone && session.plugins?.includes(p.name);
+    const enabled = session && !gone && session.run_plugins?.includes(p.name);
     return { name: p.name, aside: p.useChat?.(enabled ? session : null, tools).aside };
   });
 

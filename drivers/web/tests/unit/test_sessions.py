@@ -9,7 +9,7 @@ import pytest
 from domain import errors, plugins, sessions, state
 from support.web import PNG
 
-from interfaces.driver.host import runs
+from interfaces.driver.host import credentials, runs
 from interfaces.driver.host import sessions as held
 from services.sandbox.host import sessions as service
 
@@ -261,9 +261,36 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
     got = s.json()
     assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], str(tmp_path / "x-0a1b2c"), [{**good, "up": True}])
     assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit", "status", "workspace", "plugins",
-                        "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
+                        "run_plugins", "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
     ended(holds, s)
     assert s.json()["items"] == [] and s.json()["exit"] == 0  # an ended one shows none
+
+
+def run_opened(daemon, run, plugins):
+    """The run `run` (its id on the services) open on the sandbox service, started with `plugins`:
+    its run.json, as the service keeps it (SVC-37)."""
+    (daemon.dir / "runs" / run).mkdir(parents=True)
+    (daemon.dir / "runs" / run / "run.json").write_text(json.dumps(
+        {"run": run, "pid": 1, "start": 0, "args": {"env": {"ENABLED_PLUGINS": " ".join(plugins)}}, "state": {}}))
+
+
+def test_a_sessions_plugins_are_those_its_run_started_with_its_roles_included(holds, session_daemon):
+    """WEB-305, WEB-306: what its chat's and panels' web parts go by is its run's, not its project's view."""
+    state.described["/p"] = {"plugins": ["git-workspace", "mermaid"]}
+    s = start("resume", "0a1b2c", role="requirements-engineer")
+    assert s.json()["run_plugins"] == ["git-workspace", "mermaid"]  # not open yet: its project's view
+    run_opened(session_daemon, credentials.service_run("0a1b2c", "/p"), ["git-workspace", "orchestrator"])
+    got = s.json()
+    assert (got["plugins"], got["run_plugins"]) == (["git-workspace", "mermaid"], ["git-workspace", "orchestrator"])
+    ended(holds, s)  # its run closed: what it started with stays its
+    assert s.json()["run_plugins"] == ["git-workspace", "orchestrator"]
+
+
+def test_a_project_groups_session_takes_its_runs_plugins(holds, session_daemon):
+    s = sessions.start("", "run", None, group="work")
+    assert s.json()["run_plugins"] == []
+    run_opened(session_daemon, credentials.service_run(s.run_id, "@work"), ["orchestrator"])
+    assert s.json()["run_plugins"] == ["orchestrator"]
 
 
 # ---- a project group's: an orchestrator ----------------------------------------------------------------

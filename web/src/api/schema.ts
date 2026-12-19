@@ -326,6 +326,8 @@ export interface Session {
   workspace: string | null;
   /** Its project's enabled plugins */
   plugins: string[];
+  /** The plugins its run started with, its role's included, whose web parts get it; its project's where its run's are not known */
+  run_plugins: string[];
   items: Item[];
   title: string;
   activity: string;

@@ -394,3 +394,45 @@ def test_orc_133_the_example_quality_engineer_compares_with_its_target_branch_wh
     said = near(b, "target_branch")
     assert said, "the quality engineer's briefing never names TARGET_BRANCH"
     assert "default branch" in said and "adds or changes" in said, said
+
+
+# --- issue #483: the lead reads a session whose CI went ok; the coder that cannot get CI green reports why ---
+
+def _paragraphs(name):
+    """The briefing's bullets and numbered steps, each folded to one lower-case line."""
+    out = []
+    for line in _role(name)["briefing"].splitlines():
+        if re.match(r"\s*(- |\d+\. |#)", line) or not out or not line.strip():
+            out.append(line.strip())
+        else:
+            out[-1] += " " + line.strip()
+    return [" ".join(p.split()).lower() for p in out if p.strip()]
+
+
+def test_orc_121_the_example_lead_reads_a_coder_session_whose_ci_wait_sessions_reports_ok():
+    """ORC-121 (changed): when `wait_sessions` reports the CI of a coder session's pull request as `ok`,
+    read that session with `read_session` for its report; start the reviewer once it has reported the
+    draft pull request with green CI."""
+    hit = [p for p in _paragraphs("lead")
+           if "read_session" in p and "wait_sessions" in p and re.search(r"`ok`|\bok\b", p)
+           and "coder" in p and "reviewer" in p and "green ci" in p]
+    assert hit, "no bullet of the lead's has it read a coder session with `read_session` when " \
+                "`wait_sessions` reports its pull request's CI `ok`, before starting the reviewer"
+
+
+def _cannot_get_ci_green(name):
+    return [p for p in _paragraphs(name)
+            if re.search(r"\bcan(no|')t\b", p) and re.search(r"\bci\b", p) and "green" in p
+            and re.search(r"\bend (your|its) turn", p)]
+
+
+def test_orc_230_the_example_coder_that_cannot_get_ci_green_reports_why_and_ends_its_turn():
+    """ORC-230: if the coder cannot get its pull request's CI green on its head commit itself, it names
+    the pull request's number, the failing check, why it fails and why it cannot fix it, and ends its
+    turn instead of waiting for the review (an exception to ORC-218)."""
+    hit = _cannot_get_ci_green("coder")
+    assert hit, "no bullet of the coder's has it end its turn when it cannot get its CI green itself"
+    text = " ".join(hit)
+    for what in (r"\bnumber\b", r"\bcheck\b", r"\bwhy\b[^.;]*\bfails?\b", r"\bwhy\b[^.;]*\bcan(no|')t\b[^.;]*\bfix",
+                 r"\breview"):
+        assert re.search(what, text), (what, hit)

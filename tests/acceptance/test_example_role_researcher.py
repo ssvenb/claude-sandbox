@@ -337,3 +337,24 @@ def test_orc_194_the_orchestrator_merges_a_researchers_pull_request_into_its_int
     hit = [b for b in merge if "research" in b]
     assert hit, f"the merge rule does not cover a researcher's pull request: {merge}"
     assert not has(" ".join(hit), r"\bapprov", r"\bgreen\b", r"\bhead commit", r"\bmerged already|\balready merged"), hit
+
+
+def test_orc_207_the_researcher_that_cannot_get_ci_green_reports_why_and_ends_its_turn():
+    """ORC-207 (changed), as ORC-230 briefs the coder: if it cannot get its pull request's CI green itself,
+    it names the pull request's number, the failing check, why it fails and why it cannot fix it, and
+    ends its turn instead of waiting for the review."""
+    hit = [b.lower() for b in bullets("researcher")
+           if re.search(r"\bcan(no|')t\b", b.lower()) and re.search(r"\bci\b", b.lower()) and "green" in b.lower()
+           and re.search(r"\bend (your|its) turn", b.lower())]
+    assert hit, "no bullet of the researcher's has it end its turn when it cannot get its CI green itself"
+    text = " ".join(hit)
+    for what in (r"\bnumber\b", r"\bcheck\b", r"\bwhy\b[^.;]*\bfails?\b", r"\bwhy\b[^.;]*\bcan(no|')t\b[^.;]*\bfix"):
+        assert re.search(what, text), (what, hit)
+
+
+def test_orc_213_the_orchestrator_reads_a_researcher_session_whose_ci_wait_sessions_reports_ok():
+    """ORC-213 (changed): when `wait_sessions` reports the CI of a researcher's pull request as `ok`, read
+    that session (`read_session`) for its report before starting the reviewer."""
+    hit = [b for b in about("lead", "researcher")
+           if "read_session" in b and "wait_sessions" in b and re.search(r"`ok`|\bok\b", b)]
+    assert hit, "no bullet has the lead read a researcher session whose pull request's CI went `ok`"

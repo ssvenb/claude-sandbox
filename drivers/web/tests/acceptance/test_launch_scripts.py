@@ -167,6 +167,36 @@ def test_WEB_120_arguments_after_the_double_dash_go_on_to_oauth2_proxy(oauth, re
         assert arg in proxy, proxy
 
 
+@pytest.mark.parametrize("tls, rest", [
+    (False, []), (False, ["--cookie-expire=1h", "--reverse-proxy"]), (True, []),
+], ids=["plain", "with-rest", "tls"])
+def test_WEB_300_serve_oauth_gives_oauth2_proxy_an_upstream_timeout_of_200s(oauth, tmp_path, tls, rest):
+    """WEB-300: serve-oauth.py, of its own (nothing after `--` asking for it), starts oauth2-proxy with
+    `--upstream-timeout=200s` (and no other upstream timeout from its argv or environment)."""
+    args = ["--host", "box.example.com"]
+    if tls:
+        cert, key = tls_files(tmp_path)
+        args += ["--tls-cert", str(cert), "--tls-key", str(key)]
+    if rest:
+        args += ["--", *rest]
+    done = oauth.run(*args, env={"PROXY_DO": ENV_DUMP})
+    assert done.returncode == 0, done.stderr
+    [proxy] = oauth.proxy()
+    assert "--upstream-timeout=200s" in proxy, proxy
+    assert effective(proxy, proxy_env(oauth), "upstream-timeout") == "200s", proxy
+
+
+@pytest.mark.parametrize("rest", [["--upstream-timeout=1s"], ["--upstream-timeout", "1s"]],
+                         ids=lambda r: " ".join(r))
+def test_WEB_300_SEC_77_upstream_timeout_after_the_double_dash_stays_refused(oauth, rest):
+    """WEB-300, SEC-77, WEB-120: the flag is serve-oauth.py's own, not one passed on after `--`:
+    given there it is refused (status 2, named, neither server started)."""
+    done = oauth.run("--host", "box.example.com", "--", *rest)
+    assert done.returncode == 2, (done.returncode, done.stderr)
+    assert "--upstream-timeout" in done.stderr, done.stderr
+    assert not oauth.started()
+
+
 def tls_files(where: Path) -> tuple[Path, Path]:
     """A certificate and a key file (their content is oauth2-proxy's to read, here a stand-in's)."""
     cert, key = where / "box.crt", where / "box.key"

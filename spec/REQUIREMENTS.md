@@ -1989,8 +1989,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › vpn (with its › NetBird and › AnyConnect), › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › vpn and › virtualization.
 - **SPEC-46** The security model's model shall name as its modelled section SECURITY.md's Security model.
 - **SPEC-47** The CI model shall name as its modelled section REQUIREMENTS.md's Tests in CI.
-- **SPEC-10** When a pull request, a draft one included, changes a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no other pull request and on no push.
-- **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
+- **SPEC-10** When a push changes (CI-06), or a pull request that is not a draft is opened, reopened, pushed to or marked ready for review and changes (CI-07), a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no draft pull request and no other push or pull request.
+- **SPEC-11** If the model check or its tests fail, then CI shall fail the check of the push or pull request event that ran them.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.
 - **SPEC-24** If the solver answers a query with unknown, then the model check shall fail, naming the query's requirement IDs and the solver's reason.
 - **SPEC-25** If the model check runs longer than 10 minutes, then the model check shall stop and fail.

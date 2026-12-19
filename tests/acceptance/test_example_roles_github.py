@@ -74,6 +74,19 @@ def test_orc_143_the_quality_engineer_is_briefed_that_it_owns_everything_under_g
     assert any(GITHUB.search(b) for b in owns), f"what it owns names no `.github/`: {owns}"
 
 
+def test_orc_143_the_quality_engineer_is_briefed_that_the_integration_stage_is_a_pull_request_not_a_draft():
+    """ORC-143: where the integration stage runs is a pull request that is not a draft (CI-05, CI-11), no
+    longer a pull request or a push to an integration branch as the repository has it."""
+    stage = [b for b in bullets("quality-engineer") if re.search(r"integration stage", b, re.I)]
+    assert stage, "no bullet of the briefing names the integration stage"
+    flat = " ".join(stage)
+    assert re.search(r"pull request (that is )?not a draft|not a draft pull request|non-draft pull request"
+                     r"|pull request (that is )?(marked )?ready for review", flat, re.I), \
+        f"the integration stage is not named a pull request that is not a draft: {stage}"
+    assert not re.search(r"integration branch", flat, re.I), \
+        f"the briefing still lets the integration stage run on a push to an integration branch: {stage}"
+
+
 # --- ORC-138: the coder changes nothing under .github/ and asks about a file there it finds wrong ------
 
 def test_orc_138_the_coder_may_push_nothing_under_github_or_acceptance():

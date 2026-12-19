@@ -1,11 +1,15 @@
 """Acceptance tests of what CI runs on a pull request into the default branch and into another branch
-(REQUIREMENTS.md, "Tests in CI": CI-20, CI-21), through .github/workflows/tests.yml as GitHub runs it:
+(REQUIREMENTS.md, "Tests in CI": CI-05, CI-11, CI-20, CI-21), through .github/workflows/tests.yml as GitHub runs it:
 the "What changed" job's path filter steps (dorny/paths-filter: each filter's patterns matched with
 picomatch, `dot` on, a file matching a filter where it matches some of its patterns, or every one of them
 under `predicate-quantifier: every`), the job's outputs from them, and each job's `if:` over those outputs,
 for a pull request event that changes these files. The workflow is read as text: the standard library
-has no YAML parser."""
+has no YAML parser. Which unit tests a pull request runs (CI-05) is the "What changed" job's steps and the
+unit job's run in a small repository of their own, with stand-ins for uv and npm that note what they run."""
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -349,3 +353,156 @@ def test_ci_21_a_draft_pr_into_the_default_branch_runs_neither():
     """CI-21 is a ready pull request's; a draft runs no integration stage (CI-11)."""
     runs = pull_request(["plugins/github/tests/unit/test_c.py", "src/services/agent/host/x.py"], DEFAULT, draft=True)
     assert not runs["image"] and not runs["cross"], runs
+
+
+# --- CI-05: a pull request that is not a draft runs every unit test ------------------------------------------
+# The "What changed" job's steps run as GitHub runs them (a `uses:` step's: the path filters' as above, any
+# other's none), then the unit job's, in a small repository of components of each kind (CI-01) with unit
+# tests pytest's and the page test runner's; `uv run pytest` and `npm test` note the folders they are given.
+
+TREE = [
+    "src/broker/x.py", "src/broker/tests/unit/test_a.py", "src/broker/tests/acceptance/test_acc.py",
+    "src/common/y.py", "src/common/tests/unit/test_b.py",
+    "plugins/github/plugin.py", "plugins/github/tests/unit/test_c.py", "plugins/github/tests/unit/w.test.tsx",
+    "agents/claude/agent.py", "agents/claude/tests/unit/test_d.py",
+    "drivers/web/server.py", "drivers/web/tests/unit/test_e.py",
+    "web/src/App.tsx", "web/tests/unit/app.test.ts",
+    "tests/unit/test_architecture.py", "tests/acceptance/test_t.py", "conftest.py",
+    "spec/REQUIREMENTS.md", "pyproject.toml",
+]
+EVERY_PYTEST = {"src/broker/tests/unit", "src/common/tests/unit", "plugins/github/tests/unit",
+                "agents/claude/tests/unit", "drivers/web/tests/unit", "tests/unit"}
+EVERY_VITEST = {"plugins/github/tests/unit", "web/tests/unit"}
+
+
+def run_script(step) -> str:
+    """A step's `run:` script, dedented ("" where it has none)."""
+    keys = mapping(step)
+    if "run" not in keys:
+        return ""
+    value = step[keys["run"]].split(":", 1)[1].strip()
+    if value not in ("|", "|-"):
+        return value + "\n"
+    lines = block(step, keys["run"])
+    top = min(indent(line) for line in lines if line.strip())
+    return "\n".join(line[top:] for line in lines) + "\n"
+
+
+def env_of(lines, context) -> dict:
+    """An `env:` mapping's values, interpolated; a flow mapping `{ A: "x" }` too."""
+    keys = mapping(lines)
+    if "env" not in keys:
+        return {}
+    value = lines[keys["env"]].split(":", 1)[1].strip()
+    if value.startswith("{"):
+        pairs = [p.split(":", 1) for p in value.strip("{} ").split(",") if ":" in p]
+    else:
+        pairs = [line.strip().split(":", 1) for line in block(lines, keys["env"])
+                 if line.strip() and not line.strip().startswith("#")]
+    return {k.strip(): interpolate(re.sub(r"\s+#.*$", "", v).strip().strip("'\""), context) for k, v in pairs}
+
+
+def stand_ins(tmp_path) -> tuple[Path, Path]:
+    """A bin directory whose uv and npm note each call's arguments in the log, one line a call."""
+    bin_, log = tmp_path / "bin", tmp_path / "calls.log"
+    bin_.mkdir()
+    log.write_text("")
+    for tool in ("uv", "npm"):
+        (bin_ / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> \'{log}\'\n')
+        (bin_ / tool).chmod(0o755)
+    return bin_, log
+
+
+def execute(step, context, root, bin_, tmp_path) -> dict:
+    """Run a step's script as GitHub does (bash -eo pipefail, its `${{ }}` interpolated, its env), its
+    GITHUB_OUTPUT read back."""
+    output = tmp_path / "github_output"
+    output.write_text("")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
+    env.update(context["env"], **env_of(step, context), GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="o/r",
+               GITHUB_EVENT_NAME="pull_request", GITHUB_BASE_REF=context["github"]["base_ref"],
+               PATH=f"{bin_}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(step), context)], cwd=root,
+                          capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+
+
+def ready_pull_request_units(tmp_path, files, base, draft=False) -> tuple[set, set]:
+    """The folders the unit job's pytest and the page's test runner run on a pull request into `base`
+    changing these files: (pytest's, vitest's), both empty where the unit job does not run."""
+    root = tmp_path / "repo"
+    for f in TREE:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_text("# x\n")
+    (root / ".github/workflows").mkdir(parents=True)
+    shutil.copy(REPO / ".github/ci.py", root / ".github/ci.py")
+    shutil.copy(WORKFLOW, root / ".github/workflows/tests.yml")
+    bin_, log = stand_ins(tmp_path)
+    github = {"event_name": "pull_request", "base_ref": base, "head_ref": "feature", "ref_name": "1/merge",
+              "event": {"repository": {"default_branch": DEFAULT}, "pull_request": {"draft": draft}, "before": None},
+              "token": "t"}
+    all_jobs = jobs(WORKFLOW.read_text())
+    _, filter_steps = changes_job()
+    filtered = {f["id"]: f for f in filter_steps}
+    context = {"github": github, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+    changes = all_jobs["changes"]
+    for step in steps(changes):
+        keys = mapping(step)
+        sid = scalar(step, keys["id"]) if "id" in keys else None
+        if "if" in keys and not condition(scalar(step, keys["if"]), context):
+            if sid:
+                context["steps"][sid] = {"outputs": {}}
+            continue
+        if sid in filtered:
+            result = {}
+            for name, patterns in filtered[sid]["filters"].items():
+                ms = [matcher(p) for p in patterns]
+                hit = [f for f in files if (all if filtered[sid]["every"] else any)(m(f) for m in ms)]
+                result[name] = "true" if hit else "false"
+            context["steps"][sid] = {"outputs": result}
+        elif "run" in keys:
+            got = execute(step, context, root, bin_, tmp_path)
+            if sid:
+                context["steps"][sid] = {"outputs": got}
+    lines = changes.splitlines()
+    out_lines = block(lines, next(i for i, line in enumerate(lines) if line.strip() == "outputs:"))
+    outputs = {key: interpolate(scalar(out_lines, i), context) for key, i in mapping(out_lines).items()}
+    unit = all_jobs["unit"].splitlines()[1:]
+    context = {"github": github, "needs": {"changes": {"outputs": outputs}}, "matrix": {}, "steps": {}, "env": {}}
+    keys = mapping(unit)
+    if "if" in keys and not condition(scalar(unit, keys["if"]), context):
+        return set(), set()
+    context["env"] = env_of(unit, context)
+    for step in steps(all_jobs["unit"]):
+        keys = mapping(step)
+        if "run" not in keys or ("if" in keys and not condition(scalar(step, keys["if"]), context)):
+            continue
+        execute(step, context, root, bin_, tmp_path)
+    pytest, vitest = set(), set()
+    for call in log.read_text().splitlines():
+        words = call.split()
+        if words[:3] == ["uv", "run", "pytest"]:
+            pytest |= {w for w in words[3:] if not w.startswith("-") and (root / w).is_dir()}
+        if words[:2] == ["npm", "test"] and "--" in words:
+            vitest |= {w for w in words[words.index("--") + 1:] if not w.startswith("-") and (root / w).is_dir()}
+    return pytest, vitest
+
+
+@pytest.mark.parametrize("base", [DEFAULT, INTEG], ids=["into the default branch", "into another branch"])
+@pytest.mark.parametrize("files", [
+    ["src/broker/x.py"], ["plugins/github/tests/acceptance/test_p.py"], ["spec/REQUIREMENTS.md"],
+    ["web/src/App.tsx", "agents/claude/agent.py"],
+], ids=["one component", "an acceptance folder alone", "no component", "two components"])
+def test_ci_05_a_ready_pr_runs_the_unit_tests_of_every_component_and_across_components(tmp_path, files, base):
+    """CI-05: a pull request that is not a draft runs the unit tests of every component and tests/unit,
+    pytest's and the page's test runner's, whatever it changes."""
+    pytest_, vitest = ready_pull_request_units(tmp_path, files, base)
+    assert pytest_ == EVERY_PYTEST, f"a ready pull request into {base} changing {files} runs the unit tests of {sorted(pytest_)}"
+    assert vitest == EVERY_VITEST, f"a ready pull request into {base} changing {files} runs the page's unit tests of {sorted(vitest)}"
+
+
+def test_ci_11_a_draft_pr_runs_no_unit_tests(tmp_path):
+    """CI-11 (with CI-05): a draft pull request runs no unit tests of its own (its pushes' aside)."""
+    pytest_, vitest = ready_pull_request_units(tmp_path, ["src/broker/x.py", "web/src/App.tsx"], DEFAULT, draft=True)
+    assert not pytest_ and not vitest, f"a draft pull request runs the unit tests of {sorted(pytest_ | vitest)}"

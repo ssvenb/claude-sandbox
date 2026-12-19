@@ -1,9 +1,10 @@
 """Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-01, CI-04, CI-06, CI-08,
 CI-17, CI-18), through the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its
 script, and the .github/ci.py it calls, in a small repository of its own whose branch (or default
-branch) makes the push's changes; what the step writes to GITHUB_OUTPUT is what the push's jobs run. The
-open pull requests the step asks GitHub's API for come from a stand-in `gh` on PATH (none, unless a test
-names them)."""
+branch) makes the push's changes; what the step writes to GITHUB_OUTPUT is what the push's jobs run. A
+stand-in `gh` on PATH answers any question to GitHub's API about the open pull requests (none, unless a test
+names them); what a push changes (CI-06) depends on none of them. CI-06's tests push to a bare repository
+of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
 import json
 import os
 import shutil
@@ -129,7 +130,6 @@ def run_step(tmp_path, root, branch, before, pulls=()) -> dict:
     branches as remote-tracking refs, as CI's checkout has them), its head before the push `before`, while
     these pull requests (head, base) are open."""
     script, env = push_step()
-    assert env.get("DEFAULT") == "${{ github.event.repository.default_branch }}", env
     assert env.get("BEFORE") == "${{ github.event.before }}", env
     output = tmp_path / "github_output"
     output.write_text("")
@@ -266,13 +266,17 @@ def test_ci_04_a_push_changing_an_acceptance_folder_of_no_component_runs_none(tm
     assert acceptance_folders(got) == [], f"a push changing {changed + added} runs: {acceptance_folders(got)}"
 
 
-# --- CI-06: what a push changes, against the branch it is based on ------------------------------------
-# A small history of branches: `main` the default branch, `integ` (and `integ-a`, `integ-b`) integration
-# branches, `feature` the branch pushed. Each commit changes one component's file; which components' unit
-# tests the push runs (CI-03) shows what the step took as the push's change.
+# --- CI-06: what a push changes, against the branch's head before the push ------------------------------
+# A small history of branches: `main` the default branch, `integ` another branch, `feature` (or `pages`)
+# the branch pushed. Each commit changes one component's file; which components' unit tests the push runs
+# (CI-03) shows what the step took as the push's change. The branches are pushed to a bare repository,
+# `origin`, before the push and again with it (forced where the test says): a branch's head a force-push
+# left behind stays in it as GitHub keeps it, reachable from no branch, and absent from the CI's clone.
 
-INTEG = "claude-code/integ"
+INTEG = "integ"
+ZERO = "0" * 40  # github.event.before of a new branch
 BROKER, COMMON, AGENT = "src/broker/x.py", "src/common/y.py", "agents/claude/agent.py"
+BROKER_ACC = "src/broker/tests/acceptance/test_acc.py"
 UNIT = {BROKER: "src/broker/tests/unit", COMMON: "src/common/tests/unit", AGENT: "agents/claude/tests/unit"}
 
 
@@ -297,127 +301,162 @@ def on(root, branch, start=None):
         git(root, "checkout", "-q", "-b", branch, start)
 
 
-def change(root, f) -> str:
-    """A commit on the checked-out branch changing file f; its sha."""
-    with open(root / f, "a") as out:
-        out.write("# changed\n")
-    git(root, "commit", "-q", "-am", f"change {f}")
+def change(root, *files) -> str:
+    """A commit on the checked-out branch changing these files; its sha."""
+    for f in files:
+        with open(root / f, "a") as out:
+            out.write("# changed\n")
+    git(root, "commit", "-q", "-am", f"change {' '.join(files)}")
     return git(root, "rev-parse", "HEAD")
 
 
-def push_of(tmp_path, root, branch, pulls, before=None) -> set:
-    """The unit folders a push to `branch` (checked out at its head, every branch pushed: a
-    remote-tracking ref each) runs while these pull requests are open; `before` the branch's head before
-    the push (by default the commit before its head)."""
-    for ref in git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").split():
-        git(root, "update-ref", f"refs/remotes/origin/{ref}", ref)
-    on(root, branch)
-    got = run_step(tmp_path, root, branch, before or git(root, "rev-parse", "HEAD~1"), pulls)
-    return set(got["unit"]) - {"tests/unit"}
+def publish(tmp_path, root) -> Path:
+    """Push every branch of `root` to the bare `origin` (forced: a branch's old head stays there as an
+    object no branch reaches, as GitHub keeps it, and may be fetched by its sha)."""
+    bare = tmp_path / "origin.git"
+    if not bare.exists():
+        git(tmp_path, "init", "-q", "--bare", str(bare))
+        git(bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+    git(root, "push", "-q", "--force", f"file://{bare}", "refs/heads/*:refs/heads/*")
+    return bare
 
 
-def test_ci_06_the_push_step_may_ask_githubs_api_for_the_open_pull_requests():
-    """CI-06: the run's token reaches the step, which asks the API for the open pull requests' branches."""
-    _, env = push_step()
-    assert env.get("GH_TOKEN") == "${{ github.token }}", f"the push step has no token for the API: {env}"
+def ci_push(tmp_path, root, branch, before, pulls=()) -> dict:
+    """What the push step writes for the push to `branch` just published: run in a clone of `origin` as
+    actions/checkout (fetch-depth 0) makes it, every branch a remote-tracking ref, the pushed branch the
+    one local branch, checked out at its head; `before` the event's head before the push; these pull
+    requests (head, base) open."""
+    bare = publish(tmp_path, root)
+    ci = tmp_path / "ci"
+    git(tmp_path, "clone", "-q", "--no-checkout", f"file://{bare}", str(ci))
+    git(ci, "checkout", "-q", "-B", branch, f"origin/{branch}")
+    for ref in git(ci, "for-each-ref", "--format=%(refname:short)", "refs/heads").split():
+        if ref != branch:
+            git(ci, "branch", "-q", "-D", ref)
+    return run_step(tmp_path, ci, branch, before, pulls)
 
 
-def stacked(tmp_path) -> Path:
-    """`integ` off main, changing src/common; `feature` off integ, changing src/broker."""
+def units(got) -> set:
+    """The components' unit folders the push runs (the tests across components' aside: CI-18's)."""
+    return set(got.get("unit", [])) - {"tests/unit"}
+
+
+@pytest.mark.parametrize("pulls", [[], [("feature", "main")]], ids=["no pull request", "a pull request into main"])
+def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branchs_head_before_it(tmp_path, pulls):
+    """CI-06: `feature`'s first push changed src/broker and its acceptance folder, its second src/common
+    alone: the second runs src/common's unit tests only, and no acceptance folder again, pull request or
+    not."""
+    root = history(tmp_path)
+    on(root, "feature", "main")
+    before = change(root, BROKER, BROKER_ACC)
+    publish(tmp_path, root)
+    change(root, COMMON)
+    got = ci_push(tmp_path, root, "feature", before, pulls)
+    assert units(got) == {UNIT[COMMON]}, f"a later push changing {COMMON} alone runs the unit tests of {units(got)}"
+    assert acceptance_folders(got) == [], f"a later push leaving {BROKER_ACC} alone runs {acceptance_folders(got)}"
+
+
+def test_ci_06_a_push_to_another_branch_than_the_default_takes_what_it_changes_against_its_head_before_it(tmp_path):
+    """CI-06: on every branch: `integ` changed src/common before, this push src/broker; integ is no pull
+    request's base and its merge base with main is main's head."""
+    root = history(tmp_path)
+    on(root, INTEG, "main")
+    before = change(root, COMMON)
+    publish(tmp_path, root)
+    change(root, BROKER)
+    got = ci_push(tmp_path, root, INTEG, before)
+    assert units(got) == {UNIT[BROKER]}, f"a push to {INTEG} changing {BROKER} runs the unit tests of {units(got)}"
+
+
+@pytest.mark.parametrize("commits", [2, 25], ids=["two commits", "25 commits, more than the push event lists"])
+def test_ci_06_a_new_branchs_push_takes_every_file_its_commits_change(tmp_path, commits):
+    """CI-06: a new branch (the event's head before it all zeros), cut from `integ` (which changed
+    src/common, already pushed): its commits are those no branch head reaches, the first changing
+    src/broker, the others agents/claude; integ's commit is none of them, whatever number the push brings."""
     root = history(tmp_path)
     on(root, INTEG, "main")
     change(root, COMMON)
+    publish(tmp_path, root)
     on(root, "feature", INTEG)
     change(root, BROKER)
-    return root
+    for _ in range(commits - 1):
+        change(root, AGENT)
+    got = ci_push(tmp_path, root, "feature", ZERO)
+    assert units(got) == {UNIT[BROKER], UNIT[AGENT]}, \
+        f"a new branch off {INTEG} whose commits change {BROKER} and {AGENT} runs the unit tests of {units(got)}"
 
 
-@pytest.mark.parametrize("pulls", [
-    [("feature", INTEG), (INTEG, "main")],
-    [("feature", INTEG)],
-], ids=["its base's own pull request open", "its pull request alone"])
-def test_ci_06_a_stacked_branchs_push_compares_with_the_base_branch_of_its_pull_request(tmp_path, pulls):
-    """CI-06: a branch with an open pull request into the integration branch changes only what it adds to
-    that branch, not the integration branch's own changes against the default branch."""
-    got = push_of(tmp_path, stacked(tmp_path), "feature", pulls)
-    assert got == {UNIT[BROKER]}, f"a push to a branch with a pull request into {INTEG} runs the unit tests of {got}"
+def test_ci_06_a_new_branch_with_no_commit_of_its_own_changes_nothing(tmp_path):
+    """CI-06 with CI-09: a new branch at `integ`'s head brings no commit no branch head reached: it changes
+    nothing, and runs no unit tests and no acceptance folder."""
+    root = history(tmp_path)
+    on(root, INTEG, "main")
+    change(root, COMMON, BROKER_ACC)
+    publish(tmp_path, root)
+    on(root, "feature", INTEG)
+    got = ci_push(tmp_path, root, "feature", ZERO)
+    assert got.get("unit") == [] and got.get("vitest") == [], f"a new branch with no commit of its own runs {got}"
+    assert acceptance_folders(got) == [], f"a new branch with no commit of its own runs {acceptance_folders(got)}"
 
 
-def test_ci_06_a_branch_with_pull_requests_into_two_branches_compares_with_the_nearer(tmp_path):
-    """CI-06: of its pull requests' bases, the one whose merge base has the fewest commits to the push."""
-    got = push_of(tmp_path, stacked(tmp_path), "feature", [("feature", "main"), ("feature", INTEG), (INTEG, "main")])
-    assert got == {UNIT[BROKER]}, f"a push to a branch with pull requests into main and {INTEG} runs {got}"
-
-
-def test_ci_06_a_branch_with_a_pull_request_compares_with_its_base_even_where_another_is_nearer(tmp_path):
-    """CI-06: its own pull request's base, not the nearest base of the others' pull requests. `feature`
-    off main after main changed agents/claude, its pull request into `integ` (off main before that)."""
+def test_ci_06_a_new_branchs_merge_commit_counts_what_it_changes_against_its_first_parent(tmp_path):
+    """CI-06: `feature`, new, off `integ` (src/common), changes src/broker, then merges main, which changed
+    agents/claude after it: the merge changes agents/claude against its first parent; main's and integ's
+    own commits are no commit of the push."""
     root = history(tmp_path)
     on(root, INTEG, "main")
     change(root, COMMON)
     on(root, "main")
     change(root, AGENT)
+    publish(tmp_path, root)
+    on(root, "feature", INTEG)
+    change(root, BROKER)
+    git(root, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+    got = ci_push(tmp_path, root, "feature", ZERO)
+    assert units(got) == {UNIT[BROKER], UNIT[AGENT]}, \
+        f"a new branch with a merge of main (first parent: its own commit) runs the unit tests of {units(got)}"
+
+
+def test_ci_06_a_force_push_takes_the_commits_its_old_head_does_not_reach(tmp_path):
+    """CI-06: `feature` was pushed with two commits (src/broker, then agents/claude); the force-push
+    replaces the second with one changing src/common. The old head, reachable from no branch any more and
+    absent from CI's clone, still counts as a head before the push: src/broker's commit is no commit of
+    this push."""
+    root = history(tmp_path)
     on(root, "feature", "main")
     change(root, BROKER)
-    got = push_of(tmp_path, root, "feature", [("feature", INTEG), (INTEG, "main")])
-    assert got == {UNIT[AGENT], UNIT[BROKER]}, f"a push to a branch with a pull request into {INTEG} runs {got}"
+    before = change(root, AGENT)
+    publish(tmp_path, root)
+    git(root, "reset", "-q", "--hard", "HEAD~1")
+    change(root, COMMON)
+    got = ci_push(tmp_path, root, "feature", before)
+    assert units(got) == {UNIT[COMMON]}, f"a force-push replacing one commit with one changing {COMMON} runs {units(got)}"
 
 
-def test_ci_06_a_branch_without_a_pull_request_compares_with_the_nearest_base_of_an_open_pull_request(tmp_path):
-    """CI-06: no pull request of its own, the nearest branch that is an open pull request's base: here the
-    integration branch it was cut from (another branch's pull request goes into it), not the default branch."""
-    got = push_of(tmp_path, stacked(tmp_path), "feature", [(INTEG, "main"), ("other", INTEG)])
-    assert got == {UNIT[BROKER]}, f"a push to a branch cut from {INTEG}, no pull request of its own, runs {got}"
-
-
-def test_ci_06_a_branch_with_no_open_pull_request_anywhere_compares_with_the_default_branch(tmp_path):
-    """CI-06: no open pull request at all, the default branch."""
-    got = push_of(tmp_path, stacked(tmp_path), "feature", [])
-    assert got == {UNIT[COMMON], UNIT[BROKER]}, f"a push with no pull request open runs {got}"
-
-
-def test_ci_06_of_two_bases_as_near_the_default_branch(tmp_path):
-    """CI-06: `feature` is main's head merged with `integ`'s, then its own commit: three commits from
-    either merge base. The default branch is the nearer, so the push changes integ's src/common, not
-    main's agents/claude."""
+def test_ci_06_a_force_push_after_a_rebase_takes_the_rebased_commits_alone(tmp_path):
+    """CI-06: `feature` (src/broker, off main) is rebased onto `integ` (src/common, already pushed) and
+    force-pushed: its old head is no ancestor; integ's commit is reached by integ's head, so the push
+    changes src/broker alone."""
     root = history(tmp_path)
     on(root, INTEG, "main")
     change(root, COMMON)
-    on(root, "main")
-    change(root, AGENT)
     on(root, "feature", "main")
-    git(root, "merge", "-q", "--no-ff", "-m", "merge integ", INTEG)
-    change(root, BROKER)
-    got = push_of(tmp_path, root, "feature", [(INTEG, "main"), ("other", INTEG)])
-    assert got == {UNIT[COMMON], UNIT[BROKER]}, f"a push as near to main as to {INTEG} runs {got}"
+    before = change(root, BROKER)
+    publish(tmp_path, root)
+    git(root, "rebase", "-q", INTEG)
+    got = ci_push(tmp_path, root, "feature", before)
+    assert units(got) == {UNIT[BROKER]}, f"a force-push of feature rebased onto {INTEG} runs the unit tests of {units(got)}"
 
 
-def test_ci_06_of_two_bases_as_near_neither_the_default_branch_the_first_by_name(tmp_path):
-    """CI-06: `feature` merges integ-a's head (agents/claude) with integ-b's (src/common), then its own
-    commit; both three commits away, main four. integ-a is the first by name, so the push changes
-    integ-b's src/common, not integ-a's agents/claude."""
+def test_ci_06_a_new_branchs_root_commit_counts_every_file_of_it(tmp_path):
+    """CI-06: `pages`, a new branch whose one commit has no parent (src/broker, its unit tests, the CI
+    script): every file of it is what the push changes."""
     root = history(tmp_path)
-    on(root, "integ-b", "main")
-    change(root, COMMON)
-    on(root, "integ-a", "main")
-    change(root, AGENT)
-    on(root, "feature", "integ-a")
-    git(root, "merge", "-q", "--no-ff", "-m", "merge integ-b", "integ-b")
-    change(root, BROKER)
-    got = push_of(tmp_path, root, "feature", [("integ-b", "main"), ("integ-a", "main"), ("x", "integ-b"), ("y", "integ-a")])
-    assert got == {UNIT[COMMON], UNIT[BROKER]}, f"a push as near to integ-a as to integ-b runs {got}"
-
-
-@pytest.mark.parametrize("pulls", [
-    [("feature", INTEG), (INTEG, "main")],
-    [("feature", INTEG)],
-], ids=["with its own pull request", "without one"])
-def test_ci_06_an_integration_branchs_push_compares_with_its_head_before_the_push(tmp_path, pulls):
-    """CI-06: a branch that is an open pull request's base compares with its head before the push, as the
-    default branch does: integ changed src/common before, this push src/broker."""
-    root = stacked(tmp_path)
-    on(root, INTEG)
-    before = git(root, "rev-parse", "HEAD")
-    change(root, BROKER)
-    got = push_of(tmp_path, root, INTEG, pulls, before=before)
-    assert got == {UNIT[BROKER]}, f"a push to the integration branch {INTEG} runs {got}"
+    publish(tmp_path, root)
+    git(root, "checkout", "-q", "--orphan", "pages")
+    git(root, "rm", "-q", "-r", "--cached", ".")
+    git(root, "add", "src/broker/x.py", "src/broker/tests/unit/test_a.py", ".github/ci.py")
+    git(root, "commit", "-q", "-m", "root")
+    git(root, "clean", "-q", "-fdx")
+    got = ci_push(tmp_path, root, "pages", ZERO)
+    assert units(got) == {UNIT[BROKER]}, f"a new branch whose root commit holds {BROKER} runs the unit tests of {units(got)}"

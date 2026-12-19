@@ -177,6 +177,7 @@
 (outcome proxy-scheme (https-only) (and oauth-runs tls))             ; what oauth2-proxy serves at its port
 (outcome upstream-port (p8786 env) oauth-runs)                       ; the web UI server's port behind it
 (outcome passed-on (passed) false)                                   ; arguments after -- for oauth2-proxy
+(outcome upstream-timeout (t200s) false)                             ; oauth2-proxy's --upstream-timeout
 (outcome oauth-end (other-stopped) (= ev e-oauth-end))               ; one child ended: the other
 (outcome oauth-end-exit (childs signal128) (= ev e-oauth-end))       ; serve-oauth.py's status then
 (outcome sign-check (runs) false)                                    ; claude auth status asked
@@ -237,6 +238,7 @@
 (clause WEB-16@eb9cee243383 (and oauth-runs (not oport-given)) (proxy-port p4180))
 (clause WEB-16@eb9cee243383 (and oauth-runs oport-given) (proxy-port given))
 (clause WEB-120@97a83b5a68e4 (and oauth-runs extra-args) (passed-on passed))
+(clause WEB-300@88fcaf54852d oauth-runs (upstream-timeout t200s))
 (clause WEB-276@6c3741bc898a (and oauth-runs tls) (proxy-scheme https-only))
 (clause WEB-247@843fc3e1ce0a (and oauth stop247) (oauth-servers none) (oauth-exit s2))
 (clause WEB-248@9bffdffc6c9c (and oauth stop248) (oauth-servers none) (oauth-exit s1))

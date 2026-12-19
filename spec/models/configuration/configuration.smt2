@@ -33,11 +33,14 @@
 (declare-const start Start)
 (declare-const named-ok Bool)    ; --project's name is a file <name>.json of the projects directory
 (declare-const group-ok Bool)    ; --group's name is one of the system's `groups`
+(declare-const orch Bool)        ; --role is given and orchestrates --group's group (ORC-222)
+(assert (=> (not (= start st-both)) (not orch)))   ; only of interest where both are given (CFG-24)
 (declare-const pcf Bool)         ; PROJECT_CONFIG_FILE is set
 (declare-const pcf-ok Bool)      ; ... to a file
 (assert (=> (not pcf) (not pcf-ok)))
 
-(define-fun by-project () Bool (and (= start st-project) named-ok))
+; --project alone, or with --group as an orchestrator's run on that project (ORC-231, CFG-24)
+(define-fun by-project () Bool (and named-ok (or (= start st-project) (and (= start st-both) orch group-ok))))
 (define-fun by-env () Bool (and (= start st-neither) pcf pcf-ok))
 (define-fun pfile () Bool (or by-project by-env))                   ; a project file is the run's
 (define-fun group-run () Bool (and (= start st-group) group-ok))    ; the project group's own run
@@ -175,10 +178,10 @@
 (clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
 (clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
 (clause CFG-03@65dca6744564 by-project (project-file named))
-(clause CFG-21@b561ba550217 (and (= start st-project) (not named-ok)) (project-file refused) (run refused))
-(clause CFG-22@fa2e87853751 group-run (project-file none))
-(clause CFG-23@bcd622c853d9 (and (= start st-group) (not group-ok)) (project-file refused) (run refused))
-(clause CFG-24@5b7a4dbbded8 (= start st-both) (project-file refused) (run refused))
+(clause CFG-21@b561ba550217 (and (or (= start st-project) (= start st-both)) (not named-ok)) (project-file refused) (run refused))
+(clause CFG-22@eeec00774ace group-run (project-file none))
+(clause CFG-23@bcd622c853d9 (and (or (= start st-group) (= start st-both)) (not group-ok)) (project-file refused) (run refused))
+(clause CFG-24@85262699cdad (and (= start st-both) (not orch)) (project-file refused) (run refused))
 (not-modelled CFG-04@1d36f0e07e95 "a standalone fact: which setting is the repo (the situation's repo)")
 (clause CFG-05@89c6f92bf9f6 (= repo r-none) (workspace empty))
 (clause CFG-08@cc64e4dec28b (= repo r-path) (run refused))

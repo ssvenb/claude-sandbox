@@ -3,7 +3,8 @@
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event of one orchestrator, with what it finds:
-;   - a run's start (run.sh or the dashboard's start box): a project's or a project group's, as a role
+;   - a run's start (run.sh or the dashboard's start box): a project's or a project group's (on no project,
+;     or on one of the group's projects, ORC-231), as a role
 ;     that orchestrates the group (the core's `orchestrates`, ORC-222) or not, with the orchestrator
 ;     plugin switched on for the role and group or not, the plugin's settings, the delegation
 ;     service's directory and whether the service answers;
@@ -44,6 +45,27 @@
 ; The start box offers a project pick for no role that orchestrates the group, and starts a group's
 ; run for such a role alone (WEB-207, WEB-123).
 (assert (=> from-web (= as-group orches)))
+;   A group's run may be started on one of the group's projects (`--group --project`, the start box's
+;   Repo pick: ORC-231); run.sh's --branch and --base, and how its forge provider answers the
+;   run's branch's creation at start (ORC-236).
+(declare-const on-project Bool)    ; a group's run started on a project (--project with --group, or a project in the Repo pick)
+(declare-const proj-bad Bool)      ; that --project is not one of --group's projects (ORC-233)
+(declare-const branch-arg Bool)    ; a branch is given (--branch, or one picked in the start box)
+(declare-const base-arg Bool)      ; --base is given
+(declare-const run-resumed Bool)   ; the run is resumed (the same run id)
+(declare-const fb-none Bool)       ; no plugin enabled for the project provides forge.create-branch (PLG-59)
+(declare-const fb-fail Bool)       ; forge.create-branch answers a configuration error or that its provider failed (PLG-60..62)
+(assert (=> (not starting) (and (not from-web) (not on-project) (not branch-arg) (not base-arg) (not run-resumed))))
+(assert (=> on-project as-group))
+(assert (=> proj-bad (and on-project (not from-web))))   ; the Repo pick offers the group's projects alone (WEB-207)
+(assert (=> from-web (not base-arg)))                    ; the start box has no base
+(assert (=> (and from-web as-group branch-arg) on-project))   ; its branch pick only while a project is picked (WEB-207)
+(assert (=> (or (not on-project) proj-bad) (and (not fb-none) (not fb-fail))))
+(assert (=> fb-none (not fb-fail)))
+(define-fun on-proj () Bool (and starting on-project (not proj-bad)))   ; started on one of the group's projects (ORC-231)
+; The sandbox's own stops of a group's run (ORC-233, ORC-234, ORC-239, ORC-237).
+(define-fun group-stop () Bool
+  (and starting as-group (or proj-bad (and (not from-web) branch-arg (not on-project)) (and (not from-web) base-arg) fb-fail)))
 (define-fun orch-start () Bool (and starting as-group orches))   ; an orchestrator run starts (ORC-50)
 (define-fun plugin-start () Bool (and orch-start plugin-on))     ; ... with the orchestrator plugin on
 (define-fun goes-on () Bool (and plugin-start (not settings-bad) (not dir-bad)))
@@ -148,8 +170,14 @@
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
 (outcome plugin (on off) starting)                       ; the orchestrator plugin, for the run
-(outcome run-of (group project) (and starting as-group)) ; whose run starts
-(outcome kind (orchestrator) false)                      ; the run is an orchestrator, /workspace empty
+(outcome run-of (group project) (and starting as-group (or (not on-project) orches))) ; whose run starts (CFG-24 stops --group --project as a role not orchestrating the group: the configuration model's)
+(outcome kind (orchestrator) false)                      ; the run is an orchestrator
+(outcome workspace (empty project-repo) (and starting as-group orches (not proj-bad)))   ; what /workspace holds
+(outcome config (no-project with-project) (and starting as-group (not proj-bad)))        ; whether the project's settings configure it
+(outcome shown (band) false)                             ; where the dashboard shows the run
+(outcome resumed-on (kept) false)                        ; a resumed run's project and branch
+(outcome branch-ask (yes) false)                         ; the sandbox asks for forge.create-branch of the run's branch before the container starts
+(outcome run-branch (local) false)                       ; the run's branch is cut in the container alone
 (outcome startup (stops goes) false)                     ; the run stops with an error message before its container starts, or goes on
 (outcome plugin-stop (yes no) false)                     ; the orchestrator plugin stops the run
 (outcome orch-var (handed none) starting)                ; ORCHESTRATES=1 handed to the run's stages
@@ -188,17 +216,29 @@
 (clause ORC-222@23dc29d112c7 (and starting orches) (orch-var handed))
 (clause ORC-222@23dc29d112c7 (and starting (not orches)) (orch-var none))
 (clause ORC-223@1a24640b991b (and starting plugin-on (not orches)) (mcp no) (asks no) (plugin-stop no))
-(clause ORC-224@860440c2d038 (and starting as-group orches (not plugin-on)) (kind orchestrator) (mcp no) (startup goes))
+; "refuse nothing": the orchestrator plugin's refusals; the sandbox's own stops of a group's run (group-stop) still apply.
+(clause ORC-224@860440c2d038 (and starting as-group orches (not plugin-on)) (kind orchestrator) (mcp no))
+(clause ORC-224@860440c2d038 (and starting as-group orches (not plugin-on) (not group-stop)) (startup goes))
 
 ; --- › Orchestrator runs ------------------------------------------------------------------------------
 
-(clause ORC-50@85e961b9a406 orch-start (kind orchestrator))
-(clause ORC-51@00edcf448f08 (and starting (not from-web) as-group) (run-of group))
-(clause ORC-74@f6a085323031 (and starting from-web orches) (run-of group))
-(clause ORC-157@9f6c6a09aed8 (and starting (not as-group) orches) (startup stops))
-(not-modelled ORC-52@54f789587042 "which settings configure a group's run: the configuration's model (SPEC-28) holds it")
+(clause ORC-50@037015138279 orch-start (kind orchestrator))
+(clause ORC-50@037015138279 (and orch-start (not on-project)) (workspace empty))
+(clause ORC-51@9a26dcc4c836 (and starting (not from-web) as-group (or (not on-project) orches)) (run-of group))
+(clause ORC-74@44561ed9dfb6 (and starting from-web orches) (run-of group))
+(clause ORC-157@c56c4dc8e466 (and starting (not as-group) orches) (startup stops))
+(clause ORC-52@3a553f59d64e (and starting as-group (not on-project)) (config no-project))
 (not-modelled ORC-53@4edd9e88b914 "which tokens a group's run gets: the tokens' model (SPEC-32) holds it")
-(not-modelled ORC-54@39bb4441c3f1 "how a group's run's github-token is minted: TOK-69, in the tokens' model (SPEC-32)")
+(not-modelled ORC-54@898f4871f2ad "how a group's run's github-token is minted: TOK-69, in the tokens' model (SPEC-32)")
+(clause ORC-231@4a3aaeabbb7d on-proj (workspace project-repo) (config with-project))
+(clause ORC-232@3e752da848e9 on-proj (run-of group) (shown band))
+(clause ORC-233@1a59aa02757e (and starting as-group (not from-web) proj-bad) (startup stops))
+(clause ORC-234@c5ad3df6e613 (and starting as-group (not from-web) branch-arg (not on-project)) (startup stops))
+(clause ORC-239@56df567ee33e (and starting as-group (not from-web) base-arg) (startup stops))
+(clause ORC-235@a0155efb5881 (and on-proj run-resumed) (resumed-on kept))
+(clause ORC-236@c67d8c264d48 on-proj (branch-ask yes))
+(clause ORC-237@b30311e71005 (and on-proj fb-fail) (startup stops))
+(clause ORC-238@7da2642d3fef (and on-proj fb-none) (run-branch local))
 
 ; --- › Tools ------------------------------------------------------------------------------------------
 
@@ -240,7 +280,7 @@
 (not-modelled ORC-215@f51aa6b8ffa2 "wording of the plugin's briefing and tool description")
 (not-modelled ORC-226@b5a29d010540 "wording of the plugin's briefing and send_message's description")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
-(not-modelled ORC-180@7d9dc69608ae "which branch is an orchestrator's integration branch (the one the sandbox kept with the run, SET-78): a definition, the situation's br-exists and base-int")
+(not-modelled ORC-180@1500d2410c67 "which branch is an orchestrator's integration branch (the run's branch on the project it was started on, the one the sandbox kept with the run, SET-78, on the others): a definition, the situation's br-exists and base-int")
 (clause ORC-181@bdb3d8b7d764 (and create gh-asked (not prov-fails) (not br-exists)) (request done) (branch-op created))
 (clause ORC-182@17f45fbccfb6 (and create gh-asked (not prov-fails) br-exists) (request done) (branch-op existed))
 (clause ORC-186@dd6b8bb83318 m-ok (request done) (merge-op answered))

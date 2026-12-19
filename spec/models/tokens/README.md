@@ -52,7 +52,7 @@ stateDiagram-v2
     Kept --> Mounted
     ViewEntries --> PollWrong : a hostTokens entry not of a role's tokens entry's shape (TOK-63)
     ViewEntries --> ViewAsk : github on, the project has a repo
-    ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15)
+    ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15, GH-33: the default branch named)
     ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36)
     ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25)
     Stopped --> [*]
@@ -94,10 +94,11 @@ stateDiagram-v2
 ```
 
 The github-app token's permissions are what the minter asks for: an entry's `permissions`, as given
-(TOK-35), or else those its `access` names (TOK-36), always with `metadata: read` (TOK-37). Where the
-configuration has no repo, the minter uses the App's first installation and asks for what
-`github-token-all` gets (TOK-69). A repo's token comes from the installation that owns the repo
-(TOK-10). Where that installation grants less, the token is capped and a warning names what is
+(TOK-35), or else those its `access` names (TOK-36), always with `metadata: read` (TOK-37), except in a
+configuration with no repo or a project group's run (an orchestrator): there the minter asks for what `github-token-all` gets, on every
+repo of one installation (TOK-69), the one that owns the run's repo where it was started on a project
+(ORC-231, TOK-10), else the App's first installation. A project's run's token is scoped to its repo
+(TOK-21) and comes from the installation that owns the repo (TOK-10). Where that installation grants less, the token is capped and a warning names what is
 missing (TOK-13, TOK-12).
 
 The second diagram shows a sheet of the settings form with a github-app token on it, and one

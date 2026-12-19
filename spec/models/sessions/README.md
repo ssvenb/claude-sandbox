@@ -22,7 +22,7 @@ stateDiagram-v2
     Call --> Started: run, no live session of that run (INST-01)
     Call --> Attached: run, its session live (INST-116)
     Call --> Attached: --attach of a known session (INST-03)
-    Call --> Exit0: --list prints the sessions (INST-110)
+    Call --> Exit0: --list prints the sessions (INST-110), an orchestrator's run on a project with that project (INST-143)
     Call --> ExitRun: --chat (INST-111)
     Call --> Removed: --stop of a known session (INST-06)
 

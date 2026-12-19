@@ -21,7 +21,7 @@ stateDiagram-v2
     state "Removal left to the session holding the lock" as Deferred
 
     [*] --> Waiting : another session checks, builds or removes (INST-32)
-    [*] --> Checking : no other session holds the lock
+    [*] --> Checking : no other session holds the lock, the tag the project's, or the group's for a project group's run on no project (INST-33)
     Waiting --> Checking : the other session is done (INST-32)
     Checking --> UpToDate : built from the session's build inputs (INST-35, INST-134)
     Checking --> Building : inputs changed or no image has the tag (INST-31, INST-133)

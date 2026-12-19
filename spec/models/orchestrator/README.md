@@ -2,15 +2,16 @@
 
 `orchestrator.smt2` models REQUIREMENTS.md's Plugins › orchestrator, › Orchestrator runs, › Tools,
 › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator (SPEC-36):
-how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, with the orchestrator plugin on or off, how the delegation service checks and answers
+how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, on no project or on one of the group's projects (ORC-231), with the orchestrator plugin on or off, how the delegation service checks and answers
 the requests on the run's socket, how a `wait_sessions` call is answered, and what becomes of the run's
 socket and its sessions as it ends, and of the sockets as the service starts again.
 
 The diagrams show one orchestrator run, one request on its socket, one `wait_sessions` call and one
 start of the delegation service. Each transition is labelled with its condition and the requirements
 whose clauses give it. What the sessions run with (ORC-67, ORC-70), how the lists and the web UI show
-them (ORC-69, ORC-78) and the tokens and settings of the run (ORC-52..54) hold throughout, and are not
-drawn.
+them (ORC-69, ORC-78) and the tokens of the run (ORC-53, ORC-54) hold throughout, and are not
+drawn. A group's run started on a project stays the group's run of its role, shown in the orchestrators
+band (ORC-232), and a resumed one keeps its project and branch (ORC-235).
 
 ## A run and its socket
 
@@ -21,7 +22,11 @@ stateDiagram-v2
     state "Group run, not an orchestrator" as Plain
     state "Plugin on, role not orchestrating: no MCP server, nothing asked" as Idle
     state "Orchestrator run without tools (no MCP server), nothing refused" as Bare
-    state "Orchestrator run starting (empty /workspace, MCP server)" as Starting
+    state "Orchestrator run starting (MCP server)" as Starting
+    state "On no project: empty /workspace, no project's settings" as AllRepos
+    state "On a project: its repo and settings, on the run's branch" as OnProject
+    state "Asking for forge.create-branch of the run's branch" as BranchAsk
+    state "Orchestrator run's sandbox set up" as Ready
     state "Stopped with an error message" as Stopped
     state "Asking the delegation service" as Asking
     state "Running, socket mounted read-only at /run/delegation" as Running
@@ -31,10 +36,17 @@ stateDiagram-v2
     [*] --> Asked
     Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-222)
     Off --> Plain : --group, role not orchestrating (ORC-51)
-    Off --> Bare : --group or the start box, role orchestrating (ORC-224, ORC-50)
     Asked --> Idle : plugin on (ORC-03), role not orchestrating (ORC-223)
     Asked --> Stopped : --project as a role that orchestrates its group (ORC-157)
-    Asked --> Starting : --group as such a role (ORC-50, ORC-51), or the start box (ORC-74), plugin on (ORC-03, ORC-02)
+    Asked --> Stopped : --group with a --project not of the group (ORC-233), --branch without --project (ORC-234), or --base (ORC-239)
+    Asked --> AllRepos : --group as such a role (ORC-51), or the start box with Repo All (ORC-74) (ORC-50, ORC-52)
+    Asked --> OnProject : --group --project, or the start box with a project in Repo (ORC-51, ORC-74, ORC-231, ORC-232)
+    OnProject --> BranchAsk : before the container starts, new or resumed (ORC-236)
+    BranchAsk --> Stopped : configuration error or the provider fails, its message in one line (ORC-237)
+    BranchAsk --> Ready : created, or existed already; or no plugin provides it: the branch cut in the container alone (ORC-238)
+    AllRepos --> Ready
+    Ready --> Starting : plugin on (ORC-03, ORC-02)
+    Ready --> Bare : plugin off (ORC-224)
     Starting --> Stopped : maxSessions or roles invalid (ORC-160)
     Starting --> Stopped : the service's directory (under HOME) not the user's alone, not connected (ORC-87)
     Starting --> Asking : otherwise (ORC-61)
@@ -91,8 +103,9 @@ stateDiagram-v2
 
 ## create_branch and merge_pull_request
 
-The orchestrator's integration branch on a project is the orchestrator run's own branch name as the
-sandbox kept it with the run (ORC-180, SET-78). The delegation service asks for the forge operations
+The orchestrator's integration branch on the project its run was started on is the run's branch
+(`RUN_BRANCH`), and on every other project the orchestrator run's own branch name as the sandbox kept it
+with the run (ORC-180, SET-78). The delegation service asks for the forge operations
 `forge.create-branch` and `forge.merge` through the driver interface (`views.provided`), which has the
 polling service run the one enabled plugin that provides them (ORC-183, PLG-58): the github plugin,
 with the project's `hostTokens` token (GH-26), which the service never hands to the orchestrator

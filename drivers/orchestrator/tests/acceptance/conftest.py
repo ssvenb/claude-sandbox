@@ -70,7 +70,7 @@ MAIN_HEAD = "a" * 40
 
 
 def orchestrating(*groups):
-    """A role that orchestrates `groups` (ORC-219), with the orchestrator plugin's tools (ORC-02)."""
+    """A role that orchestrates `groups` (ORC-222), with the orchestrator plugin's tools (ORC-02)."""
     return {"groupSettings": {g: {"orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
 
 

@@ -228,7 +228,7 @@ CASES = {
     "a role's targetBranch in the group's file": ("group", {"targetBranch": "dev"}, "targetBranch", "role"),
     "a project's repo in the role's part": ("role", {"repo": "https://x/r.git"}, "repo", "project"),  # CFG-04: the sandbox's own
     "a group's branchPrefix in the project file": ("project", {"branchPrefix": "x"}, "branchPrefix", "group"),  # SET-23
-    "a role's orchestrates in the group's file": ("group", {"orchestrates": True}, "orchestrates", "role"),  # ORC-219
+    "a role's orchestrates in the group's file": ("group", {"orchestrates": True}, "orchestrates", "role"),  # ORC-222
     "a group's agentProfile in settings.json": ("system", {"agentProfile": "p"}, "agentProfile", "group"),
     "a group's branchGuard in the project file": ("project", {"plugins": {"git-workspace": {"branchGuard": False}}}, "branchGuard", "group"),
     "a profile's auth outside a profile in settings.json": ("system", {"agents": {"claude": {"auth": "tok"}}}, "auth", "profile"),

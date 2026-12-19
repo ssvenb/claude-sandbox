@@ -9,7 +9,7 @@ container has it: the plugin's MCP server (plugins/orchestrator/bin/orchestrator
 socket.
 
 Projects app (group work) and blog (group home). Roles: lead (the orchestrator's: it orchestrates
-work, ORC-219), coder, reviewer, boss (it orchestrates work too), homelead (it orchestrates home only)
+work, ORC-222), coder, reviewer, boss (it orchestrates work too), homelead (it orchestrates home only)
 and plugged (the orchestrator plugin enabled for work, but it orchestrates nothing).
 """
 import json
@@ -32,8 +32,8 @@ MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
 
 def orchestrating(*groups):
-    """A role that orchestrates `groups` (ORC-219: `groupSettings.<group>.orchestrates`), whether or
-    not the orchestrator plugin is enabled for it (ORC-221): here it is not."""
+    """A role that orchestrates `groups` (ORC-222: `groupSettings.<group>.orchestrates`), whether or
+    not the orchestrator plugin is enabled for it (ORC-224): here it is not."""
     return {"groupSettings": {g: {"orchestrates": True} for g in groups}}
 
 
@@ -300,7 +300,7 @@ def test_ORC_57_read_session_returns_status_events_open_question_and_next(world)
 
 @pytest.mark.parametrize("roles", [[], ["coder", "boss"]], ids=["roles-unset", "roles-lists-it"])
 def test_ORC_65_ORC_73_start_session_refuses_a_role_that_orchestrates_the_group(world, roles):
-    """ORC-65, ORC-73, ORC-219: boss orchestrates work: refused, `roles` listing it or not, and
+    """ORC-65, ORC-73, ORC-222: boss orchestrates work: refused, `roles` listing it or not, and
     nothing started."""
     agent = world.open(roles=roles)
     refusal, failed = agent.tool("start_session", project="app", role="boss", task="lead it")
@@ -325,8 +325,8 @@ def test_ORC_65_ORC_73_a_role_that_orchestrates_another_group_only_may_be_starte
 
 
 @pytest.mark.parametrize("roles", [[], ["coder", "plugged"]], ids=["roles-unset", "roles-lists-it"])
-def test_ORC_65_ORC_73_ORC_219_a_role_with_the_orchestrator_plugin_enabled_that_does_not_orchestrate_may_be_started(world, roles):
-    """ORC-65, ORC-73, ORC-219: plugged has the orchestrator plugin enabled for work but its
+def test_ORC_65_ORC_73_ORC_222_a_role_with_the_orchestrator_plugin_enabled_that_does_not_orchestrate_may_be_started(world, roles):
+    """ORC-65, ORC-73, ORC-222: plugged has the orchestrator plugin enabled for work but its
     `orchestrates` for work is unset (false): it does not orchestrate the group, so the orchestrator
     may start it like any other role."""
     agent = world.open(roles=roles)
@@ -335,7 +335,7 @@ def test_ORC_65_ORC_73_ORC_219_a_role_with_the_orchestrator_plugin_enabled_that_
 
 
 def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestrates_the_group(world):
-    """ORC-65, ORC-73, ORC-219: a coder session it started and that ended; coder then orchestrates
+    """ORC-65, ORC-73, ORC-222: a coder session it started and that ended; coder then orchestrates
     work: its resume is refused, `roles` listing coder, and it stays ended."""
     agent = world.open(roles=["coder", "reviewer"])
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")

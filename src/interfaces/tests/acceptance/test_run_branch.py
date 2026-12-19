@@ -1,6 +1,6 @@
 """Acceptance tests of the sandbox's own settings that issue #438 moved out of the plugins:
 REQUIREMENTS.md › Configuration › Project file (CFG-04, CFG-28), Settings › Run branch (SET-23,
-SET-78..SET-81) and Orchestrator (ORC-219, ORC-221).
+SET-78..SET-81) and Orchestrator (ORC-222, ORC-224).
 
 Through a run as a session starts it (the driver interface's run, of a checkout of the test's own
 with a `probe` plugin beside the shipped ones), on this machine's settings directory, against the
@@ -180,10 +180,10 @@ def test_SET_81_resuming_a_run_that_kept_no_branch_is_refused_before_its_contain
     assert "branch" in said and "cannot be resumed" in said, done.stderr
 
 
-# --- ORC-219, ORC-221: whether a role orchestrates a project group --------------------------------------
+# --- ORC-222, ORC-224: whether a role orchestrates a project group --------------------------------------
 
-def test_ORC_219_a_role_that_orchestrates_the_group_hands_every_stage_ORCHESTRATES_1(probed):
-    """ORC-219: role r's `groupSettings.g.orchestrates` true: the group's run as r hands its host
+def test_ORC_222_a_role_that_orchestrates_the_group_hands_every_stage_ORCHESTRATES_1(probed):
+    """ORC-222: role r's `groupSettings.g.orchestrates` true: the group's run as r hands its host
     stages and the sandbox ORCHESTRATES=1."""
     probed.configured.roles["r"] = {"groupSettings": {"g": {"orchestrates": True}}}
     done = probed.run("--group", "g", "--role", "r", scope="group").ok()
@@ -203,8 +203,8 @@ def orchestrating_h(probed, g_settings: dict):
 
 
 @pytest.mark.parametrize("how", ["false", "unset"])
-def test_ORC_219_a_role_that_does_not_orchestrate_the_group_hands_no_ORCHESTRATES(probed, how):
-    """ORC-219: r's `orchestrates` for g false or unset (true for group h): g's run gets no
+def test_ORC_222_a_role_that_does_not_orchestrate_the_group_hands_no_ORCHESTRATES(probed, how):
+    """ORC-222: r's `orchestrates` for g false or unset (true for group h): g's run gets no
     ORCHESTRATES in any stage, h's ORCHESTRATES=1."""
     on_g, on_h = orchestrating_h(probed, {"orchestrates": False} if how == "false" else {})
     on_g.ok()
@@ -213,8 +213,8 @@ def test_ORC_219_a_role_that_does_not_orchestrate_the_group_hands_no_ORCHESTRATE
     assert [s["ORCHESTRATES"] for s in probed.seen()] == [None, "1"], probed.seen()
 
 
-def test_ORC_219_orchestrator_plugins_switch_alone_makes_no_orchestrator(probed):
-    """ORC-219: the orchestrator plugin switched on for r and g, no `orchestrates` for g (r orchestrates
+def test_ORC_222_orchestrator_plugins_switch_alone_makes_no_orchestrator(probed):
+    """ORC-222: the orchestrator plugin switched on for r and g, no `orchestrates` for g (r orchestrates
     group h): g's run gets no ORCHESTRATES (the switch is the plugin's, not whether the role
     orchestrates); h's does."""
     on_g, on_h = orchestrating_h(probed, {"plugins": {"orchestrator": {"enabled": True}}})
@@ -223,8 +223,8 @@ def test_ORC_219_orchestrator_plugins_switch_alone_makes_no_orchestrator(probed)
     assert probed.seen() and probed.seen()[0]["ORCHESTRATES"] is None, probed.seen()
 
 
-def test_ORC_221_a_role_orchestrating_without_the_orchestrator_plugin_runs_the_groups_run_refusing_nothing(configured):
-    """ORC-221 (ORC-50): role r orchestrates g, the orchestrator plugin not switched on: the group's run
+def test_ORC_224_a_role_orchestrating_without_the_orchestrator_plugin_runs_the_groups_run_refusing_nothing(configured):
+    """ORC-224 (ORC-50): role r orchestrates g, the orchestrator plugin not switched on: the group's run
     starts (ORCHESTRATES=1, no repo), refused nothing, and the orchestrator plugin does not run."""
     configured.roles["r"] = {"groupSettings": {"g": {"orchestrates": True}}}
     done = configured.run("--group", "g", "--role", "r").ok()

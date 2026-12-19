@@ -44,6 +44,8 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   sessions, name them all in one call's `ids` (or leave `ids` out for every session).
 - `send_message` {id, text}, `answer_question` {id, question, answers}, `interrupt_session`,
   `stop_session`, `resume_session` (an ended one, where it left off).
+  Answer a session with an open question (status `question`) with `answer_question`, not with
+  `send_message`, which is refused while the question is open.
 - `delete_session` {id}: stops a session if it runs and removes it from the session list; its
   branch and its pull request stay.
 

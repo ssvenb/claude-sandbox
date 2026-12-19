@@ -184,6 +184,10 @@ class Orchestrator:
 
     def send(self, id, text):
         s = self._own(id)
+        asked = open_question(self.held.snapshot(s["id"]).get("events") or [])
+        if asked:  # ORC-225: a message would hide the question, and the session waits on it
+            raise delegation.Refused(f"the session has an open question ({asked['id']}): answer it with answer_question, "
+                                     "not send_message", "conflict")
         self.held.prompt(s["id"], text)
         return self._acted(self.view(self.held.get(s["id"])), "working")
 

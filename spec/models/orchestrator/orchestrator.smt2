@@ -84,6 +84,8 @@
       (= tool t-resume) (= tool t-delete) (and (= tool t-wait) ids-given)))
 (declare-const own Bool)           ; every session it names is one this orchestrator started (its parent)
 (assert (=> (not names-session) own))
+(declare-const asking Bool)        ; the session send_message names has an open question (ORC-225)
+(assert (=> (not (= tool t-send)) (not asking)))
 (declare-const ended Bool)         ; the session resume_session names has ended
 (assert (=> (not (= tool t-resume)) (not ended)))
 ; The project and the role: start_session's, or the resumed session's.
@@ -156,6 +158,7 @@
 (outcome mounted (yes) false)                            ; the run's socket directory mounted into the container
 (outcome mount-mode (read-only) false)                   ; how it is mounted
 (outcome request (refused done) (and req (or start delete (and resume ended) create merge))) ; what the service does with a request
+(outcome delivered (none) false)                         ; what send_message hands the session (ORC-225)
 (outcome effect (started restarted deleted none) (and req (or start resume delete))) ; what it does to the sessions
 (outcome works-on (given-branch) false)                  ; the started session's branch
 (outcome cut-from (given-base) false)                    ; what the started session cuts its branch from
@@ -217,6 +220,7 @@
 (clause ORC-96@395171864cef (and blocks (= first f-timeout)) (wait-when on-timeout))
 (not-modelled ORC-97@0f52bf105ee8 "what counts as a change (status, question or PR CI finishing, not new events or CI turning pending alone): the situation's changed-at-call and first")
 (not-modelled ORC-217@62b44e176f20 "what the orchestrator's own send_message, answer_question or resume_session marks as seen: the situation's changed-at-call")
+(clause ORC-225@1f4bf418aacb (and req (= tool t-send) shape-ok own asking) (request refused) (delivered none))
 (not-modelled ORC-110@6d7c878d551b "where a wait takes a pull request's CI from: no outcome of a request")
 (clause ORC-98@11c80d4b296d (and wait-ok changed-at-call) (wait-content changes))
 (clause ORC-98@11c80d4b296d (and blocks (= first f-change)) (wait-content changes))
@@ -234,6 +238,7 @@
 (not-modelled ORC-114@fd1de9642d56 "the plugin's briefing text, a standalone fact")
 (not-modelled ORC-115@0a031dad322d "the tool's description text, a standalone fact")
 (not-modelled ORC-215@f51aa6b8ffa2 "wording of the plugin's briefing and tool description")
+(not-modelled ORC-226@b5a29d010540 "wording of the plugin's briefing and send_message's description")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
 (not-modelled ORC-180@7d9dc69608ae "which branch is an orchestrator's integration branch (the one the sandbox kept with the run, SET-78): a definition, the situation's br-exists and base-int")
 (clause ORC-181@bdb3d8b7d764 (and create gh-asked (not prov-fails) (not br-exists)) (request done) (branch-op created))

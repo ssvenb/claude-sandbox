@@ -359,13 +359,28 @@ def test_a_read_is_of_one_moment_though_the_session_moves_on_between_its_asks_of
 
 def test_messages_answers_interrupts_and_stops_go_to_its_session(orch):
     orch.held.add("s1", "111111")
-    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": []}]
     ask(orch, "send", id="s1", text="Also #13")
+    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": []}]
     ask(orch, "answer", id="s1", question="q1", answers={"Which?": "A"})
     ask(orch, "interrupt", id="s1")
     ask(orch, "stop", id="s1")
     assert orch.held.asked == [("prompt", "s1", "Also #13"), ("tell", "s1", {"type": "answer", "id": "q1", "answers": {"Which?": "A"}}),
                                ("tell", "s1", {"type": "interrupt"}), ("stop", "s1")]
+
+
+def test_a_message_to_a_session_with_an_open_question_is_a_conflict_and_delivers_nothing(orch):
+    """ORC-225: the question is answered with answer_question; the message would hide it."""
+    orch.held.add("s1", "111111")
+    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": []}]
+    refused(orch, "send", "conflict", r"open question \(q1\).*answer_question", id="s1", text="use SQLite")
+    assert orch.held.asked == []
+
+
+def test_a_message_after_the_question_was_answered_goes_to_its_session(orch):
+    orch.held.add("s1", "111111")
+    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": [], "done": True}]
+    ask(orch, "send", id="s1", text="Also #13")
+    assert orch.held.asked == [("prompt", "s1", "Also #13")]
 
 
 def test_a_question_answered_already_perhaps_by_a_person_is_a_conflict(orch):

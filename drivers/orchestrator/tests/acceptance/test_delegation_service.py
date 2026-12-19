@@ -973,3 +973,38 @@ def test_ORC_179_a_resumed_session_started_with_a_target_on_a_branch_keeps_its_t
         time.sleep(0.05)
     again = argv()[1]
     assert given(again, "--target") == "lead/x", again
+
+
+# --- ORC-225: send_message to a session with an open question --------------------------------------
+
+def asking(agent):
+    sid = agent.tool("start_session", project="app", role="coder", task="ask which database")[0]["id"]
+    read = agent.until(sid, lambda r: r["session"]["status"] == "question" and r.get("question"), within=40)
+    return sid, read
+
+
+def test_ORC_225_send_message_to_a_session_with_an_open_question_is_refused_as_conflict(world):
+    """ORC-225: on the run's socket: refused with the kind `conflict` (SVC-18), its message naming
+    `answer_question` and the open question's id."""
+    agent = world.open()
+    sid, read = asking(agent)
+    answer = raw(agent.dir, line("send_message", id=sid, text="use SQLite"))
+    assert "error" in answer and "ok" not in answer, f"ORC-225: send_message was taken: {answer}"
+    assert answer["error"].get("kind") == "conflict", f"ORC-225: {answer}"
+    message = answer["error"].get("message", "")
+    assert "answer_question" in message and read["question"]["id"] in message, f"ORC-225: {answer}"
+
+
+def test_ORC_225_the_refused_send_message_delivers_nothing_and_the_question_stays_open(world):
+    """ORC-225: through the MCP server: an error naming answer_question and the question's id; the
+    session's status stays `question`, its open question the same, and the text reaches it not."""
+    agent = world.open()
+    sid, read = asking(agent)
+    text, failed = agent.tool("send_message", id=sid, text="use SQLite please")
+    assert failed, f"ORC-225: send_message to a session with an open question was taken: {text}"
+    assert "answer_question" in str(text) and read["question"]["id"] in str(text), f"ORC-225: {text}"
+    time.sleep(1)
+    after, _ = agent.tool("read_session", id=sid)
+    assert after["session"]["status"] == "question", after
+    assert after["question"] == read["question"], after
+    assert not any("use SQLite please" in json.dumps(e) for e in after["events"]), after["events"]

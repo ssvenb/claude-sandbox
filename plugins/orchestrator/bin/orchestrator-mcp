@@ -40,7 +40,7 @@ TOOLS = {
                      "tools it ran, its questions), its open question, and `next`: the `after` to read only what is new.",
                      {"id": ID, "after": {"type": "integer", "minimum": 0, "description": "Read from this event on (0: all)."}},
                      ["id"]),
-    "send_message": ("Send a session a message, as its user would.",
+    "send_message": ("Send a session a message, as its user would. A session with an open question (status `question`) takes no message: answer it with answer_question, not send_message, which is refused while the question is open.",
                      {"id": ID, "text": {"type": "string"}}, ["id", "text"]),
     "answer_question": ("Answer the question a session waits on (read_session's `question`): one answer, an "
                         "option's label or your own words, per question asked.",

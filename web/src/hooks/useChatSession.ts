@@ -152,9 +152,7 @@ export function useChatSession(id: string): ChatSession {
     remove: async () => {
       const session = transcript.session;
       if (!session) return;
-      // Its snapshot says how it was when the page opened: one that has ended since is not stopped first.
-      const now = transcript.over !== null && session.exit === null ? { ...session, exit: transcript.over } : session;
-      if (!await deleteAfterAsking(now, 'Stop and delete this session?')) return;
+      if (!await deleteAfterAsking(session)) return;
       announceDeleted(session);
       leave();
       await poll();  // still here: this tab was not opened by the dashboard, so it may not close itself

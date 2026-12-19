@@ -593,21 +593,74 @@ def test_WEB_278_stop_on_a_sessions_window_spins_and_ignores_clicks_until_done(b
     check_spinner(page, page.locator(".window button[aria-label='Stop session']"), hits)
 
 
-def test_WEB_278_delete_on_a_sessions_window_spins_and_ignores_clicks_until_done(board, answering):
+DELETE_DIALOG = ":is([role=alertdialog], [role=dialog], dialog[open]):has(:text-is('Delete this session?'))"
+
+
+def check_delete_spinner(page, button, hits):
+    """WEB-278 (WEB-294) at a Delete button: a spinner from the click on, while the offers are fetched
+    and the dialog is open, further clicks ignored; Cancel in the dialog takes it away; Close Session
+    keeps it until the delete failed."""
+    button.wait_for()
+    offers = []
+    page.route("**/cleanup-offers*", lambda r: r.continue_() if offers else offers.append(r))  # the first one held
+    button.click()
+    for _ in range(50):
+        if offers:
+            break
+        page.wait_for_timeout(100)
+    assert offers, "the offers to tidy up were not fetched (WEB-234)"
+    assert spins(button), "no spinner while the offers to tidy up are fetched"
+    button.evaluate("b => b.click()")
+    page.wait_for_timeout(300)
+    assert len(offers) == 1, "a further click while the offers are fetched fetched them again"
+    offers[0].continue_()
+    dialog = page.locator(DELETE_DIALOG).last
+    try:
+        dialog.wait_for(state="visible", timeout=10_000)
+    except Exception:
+        raise AssertionError("no dialog 'Delete this session?' (WEB-294) after the offers were fetched") from None
+    assert spins(button), "no spinner while the delete dialog is open"
+    button.evaluate("b => b.click()")
+    page.wait_for_timeout(300)
+    assert page.locator(DELETE_DIALOG).count() == 1 and not hits, "a further click while the dialog is open did something"
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+    for _ in range(50):
+        if not spins(button):
+            break
+        page.wait_for_timeout(100)
+    assert not spins(button) and not hits, "cancelled in its dialog: no request, the spinner gone"
+    button.click()
+    page.locator(DELETE_DIALOG).last.get_by_role("button", name="Close Session", exact=True).click()
+    for _ in range(50):
+        if hits:
+            break
+        page.wait_for_timeout(100)
+    assert len(hits) == 1
+    assert spins(button), "a spinner in place of the button's icon while the request runs"
+    assert the_click_is_ignored(page, button, hits), "a further click while it runs sent another request"
+    hits.fail()
+    for _ in range(50):
+        if not spins(button):
+            break
+        page.wait_for_timeout(100)
+    assert not spins(button), "the spinner stays after the request failed"
+
+
+def test_WEB_278_WEB_294_delete_on_a_sessions_window_spins_while_offers_dialog_and_delete_run(board):
     """WEB-278: Delete on the session's window on the dashboard."""
     s = board.resume()
-    page = page_of(board, board.base, [False], answering)
+    page = page_of(board, board.base, [], lambda *a: None)
     hits = held(page, s, "delete")
-    check_spinner(page, page.locator(".window button[aria-label='Delete session']"), hits)
+    check_delete_spinner(page, page.locator(".window button[aria-label='Delete session']"), hits)
 
 
-def test_WEB_278_delete_in_the_ended_sessions_list_spins_and_ignores_clicks_until_done(board, answering):
-    """WEB-278: Delete on an ended session in the ended sessions list (it asks no question first)."""
+def test_WEB_278_WEB_294_delete_in_the_ended_sessions_list_spins_while_offers_dialog_and_delete_run(board):
+    """WEB-278: Delete on an ended session in the ended sessions list (its dialog too, WEB-294)."""
     s = board.resume()
     urllib.request.urlopen(urllib.request.Request(f"{board.base}/api/sessions/{s['id']}/stop", b"", method="POST"))
-    page = page_of(board, board.base, [], answering)
+    page = page_of(board, board.base, [], lambda *a: None)
     hits = held(page, s, "delete")
-    check_spinner(page, page.locator("ul.ended button[aria-label='Delete session']").first, hits, declinable=False)
+    check_delete_spinner(page, page.locator("ul.ended button[aria-label='Delete session']").first, hits)
 
 
 def test_WEB_278_stop_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board, answering):
@@ -619,13 +672,13 @@ def test_WEB_278_stop_in_a_sessions_tab_header_spins_and_ignores_clicks_until_do
     check_spinner(page, page.locator("button[aria-label='Stop session']"), hits)
 
 
-def test_WEB_278_delete_in_a_sessions_tab_header_spins_and_ignores_clicks_until_done(board, answering):
+def test_WEB_278_WEB_294_delete_in_a_sessions_tab_header_spins_while_offers_dialog_and_delete_run(board):
     """WEB-278: Delete in the header of the session's tab."""
     s = board.resume()
-    page = page_of(board, f"{board.base}/chat#{s['id']}", [False], answering)
+    page = page_of(board, f"{board.base}/chat#{s['id']}", [], lambda *a: None)
     page.set_viewport_size({"width": 1400, "height": 800})
     hits = held(page, s, "delete")
-    check_spinner(page, page.locator("button[aria-label='Delete session']"), hits)
+    check_delete_spinner(page, page.locator("button[aria-label='Delete session']"), hits)
 
 
 # --- WEB-123, WEB-207, ORC-74, WEB-181, WEB-183, WEB-292: a role that orchestrates a group --------------

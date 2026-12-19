@@ -17,13 +17,25 @@ export interface Question {
   danger: boolean;
   answer: (yes: boolean) => void;
 }
+/** Something the UI asks with options of its own besides its no (the delete dialog, WEB-294):
+ *  `answer` gets the option picked, or null for the no. */
+export interface Choice {
+  kind: 'choose';
+  id: number;
+  text: string;
+  /** The options' labels, in order; the first has the focus. */
+  options: string[];
+  /** The no button's word. */
+  no: string;
+  answer: (picked: string | null) => void;
+}
 /** Something the UI says: an error stays until dismissed, information goes after a while. */
 export interface Message {
   kind: 'error' | 'info';
   id: number;
   text: string;
 }
-export type Notice = Question | Message;
+export type Notice = Question | Choice | Message;
 
 /** How long information stays on screen; an error stays until it is dismissed. */
 export const INFO_FOR = 6000;
@@ -62,6 +74,7 @@ export function dismiss(id: number) {
   if (!n) return;
   set({ notices: state.notices.filter(x => x !== n) });
   if (n.kind === 'ask') n.answer(false);
+  if (n.kind === 'choose') n.answer(null);
 }
 
 /** Asks `text` in the page: resolves true on its yes, false on its no (or Escape). */
@@ -73,6 +86,19 @@ export function ask(text: string, { yes = 'Yes', no = 'Cancel', danger = false }
       resolve(y);
     };
     set({ notices: [...state.notices, { kind: 'ask', id, text, yes, no, danger, answer }] });
+  });
+}
+
+/** Asks `text` in the page with `options` and a no: resolves to the option picked, or null on the
+ *  no (or Escape). */
+export function choose(text: string, options: string[], { no = 'Cancel' }: { no?: string } = {}): Promise<string | null> {
+  return new Promise(resolve => {
+    const id = ++ids;
+    const answer = (picked: string | null) => {
+      set({ notices: state.notices.filter(n => n.id !== id) });
+      resolve(picked);
+    };
+    set({ notices: [...state.notices, { kind: 'choose', id, text, options, no, answer }] });
   });
 }
 

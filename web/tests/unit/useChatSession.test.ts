@@ -196,13 +196,13 @@ describe('useChatSession', () => {
     other.close();
   });
 
-  it('deletes a session that has ended without asking to stop it first, as the dashboard does: only its tidy-up', async () => {
+  it('deletes a session that has ended through the delete dialog too, as the dashboard does, then asks its tidy-up', async () => {
     server.routes['GET /api/sessions/ab12/cleanup-offers'] = { offers: [{ url: 'pr/3', ask: 'Close #3 too?' }] };
     server.routes['DELETE /api/sessions/ab12'] = {};
     const { result, stream } = await opened();
     await act(async () => stream.send({ type: 'exit', code: 0 }));
     await act(() => result.current.remove());
-    expect(notices.asked).toEqual(['Close #3 too?']);
+    expect(notices.asked).toEqual(['Delete this session? [Cancel|Close Session]', 'Close #3 too?']);
     expect(server.calls.some(c => c[0] === 'DELETE /api/sessions/ab12')).toBe(true);
   });
 

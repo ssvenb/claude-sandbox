@@ -223,3 +223,15 @@ def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, vie
     notes = [n for n in said["notes"] if n.startswith("github ")]
     assert len(notes) == 3 and all("\n" not in n for n in notes)
 
+
+
+def test_GH_16_PLG_66_a_runs_open_pull_request_offers_close_session_and_pr_as_the_delete_dialogs_option(sb, github, viewed):
+    """GH-16, PLG-66: the open pull request's `on_delete` names the delete dialog's option label
+    **Close session and PR** (ARCHITECTURE: `{action, arg, option?, ask?}`), its action closing it."""
+    sb.config(config(**POLL))
+    github.open = OPEN
+    said = viewed()
+    [pr] = said["run_items"]
+    act = pr.get("on_delete") or {}
+    assert act.get("option") == "Close session and PR", f"the pull request's on_delete: {act}"
+    assert (act.get("action"), str(act.get("arg"))) == ("close-pr", "3")

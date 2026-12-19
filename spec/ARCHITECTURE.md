@@ -442,6 +442,7 @@ A plugin's setting may take the keys it allows from a file of the plugin's: `key
 | `on_status` | a status command |
 
 An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`.
+An item's `on_delete` is `{action, arg, option?, ask?}`: `option` is the label of a button of its own in the delete dialog (WEB-294, PLG-66); without one, `ask` is the question of a Yes/No notice of its own (WEB-297).
 
 ## The driver interface
 

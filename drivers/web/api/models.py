@@ -255,6 +255,7 @@ class Session(Shape):
     status: Optional[SessionStatus] = Field(description='Null once it has ended')
     workspace: Optional[str] = Field(description='Where its checkout is mirrored on this machine, if anywhere')
     plugins: List[str] = Field(description="Its project's enabled plugins")
+    run_plugins: List[str] = Field(description="The plugins its run started with, its role's included, whose web parts get it; its project's where its run's are not known")
     items: List[Item]
     title: str
     activity: str

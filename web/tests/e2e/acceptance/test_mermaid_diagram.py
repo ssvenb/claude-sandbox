@@ -8,6 +8,7 @@ own show-mermaid printed for that diagram (MMD-03), as an agent running it would
 
 A diagram reaches the page only through the session's conversation, as it does in a run."""
 import json
+import os
 import re
 import subprocess
 import time
@@ -50,7 +51,7 @@ def printed(diagram, title=None):
 
 @pytest.fixture
 def mm(board):
-    """The board, its project with mermaid enabled, its stand-in taught the "diagram" turn.
+    """The board, its project with mermaid enabled and its run started with it, its stand-in taught the "diagram" turn.
     mm.tools(key=(name, diagram, title), …) says what each key's tool answers; mm.agent(name) which
     agent the stand-in says it is."""
     stub = board.web_json.parent / "src/interfaces/driver/host/__main__.py"
@@ -73,6 +74,7 @@ def mm(board):
         (board.web_json.parent / "tools.json").write_text(json.dumps(tools))
     board.tools = set_tools
     board.agent = lambda name: (board.web_json.parent / "agent.txt").write_text(name)
+    run_started_with(board, ["token-auth", "git-workspace", "mermaid"])  # WEB-282, WEB-305: the run's plugins
     return board
 
 
@@ -358,3 +360,70 @@ def test_SEC_84_SEC_85_the_diagram_tab_loads_nothing_from_another_address(mm):
     assert not elsewhere, f"the diagram's tab loaded from elsewhere: {elsewhere}"
     scripts = page.evaluate("[...document.scripts].map(s => s.src).filter(Boolean)")
     assert all(src.startswith(mm.base + "/") for src in scripts), scripts
+
+
+# --- WEB-305, WEB-306, WEB-282, MMD-16: a session's plugins are its run's ---------------------------
+
+def run_started_with(mm, plugins, role=""):
+    """The session's run started with `plugins`: its run.json, where the sandbox service keeps it
+    (runs/<run>/run.json, args.env.ENABLED_PLUGINS), and its boot line (🔌 Plugins: …) say so."""
+    from support.browser import RUN
+    home = mm.web_json.parent.parent
+    run_dir = home / ".local/state/claude-sandbox/sessions/runs" / RUN
+    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    env = {"ENABLED_PLUGINS": " ".join(plugins), "PROJECT": "proj", "PROJECT_GROUP": "work"}
+    if role:
+        env["ROLE"] = role
+    (run_dir / "run.json").write_text(json.dumps({"run": RUN, "pid": os.getpid(), "start": time.time(),
+                                                  "args": {"env": env, "project": "proj", "role": role}, "state": {}}))
+    stub = mm.web_json.parent / "src/interfaces/driver/host/__main__.py"
+    code = stub.read_text()
+    found = re.search(r"['\"]🔌 Plugins: [^'\"]*['\"]", code)
+    assert found, "the stand-in run.sh changed: teach it again"
+    stub.write_text(code.replace(found[0], repr("🔌 Plugins: " + " ".join(plugins)), 1))
+    if role:
+        roles = home / ".config/claude-sandbox/roles.json"
+        roles.write_text(json.dumps({role: {"groupSettings": {"work": {"plugins": {"mermaid": {"enabled": True}}}}}}))
+
+
+def project_view(mm, plugins):
+    """The project's view (resolved without a role) lists `plugins`."""
+    said = json.loads(mm.web_json.read_text())
+    said["plugins"] = plugins
+    write_whole(mm.web_json, json.dumps(said))
+
+
+def test_MMD_16_WEB_305_WEB_282_a_role_only_mermaid_run_gets_the_diagram_button(mm):
+    """MMD-16, WEB-305, WEB-282: the project's view (no role) does not list mermaid; the session's run
+    started with it, its role alone switching it on for the project group (roles.json), as its run.json's
+    args.env.ENABLED_PLUGINS and its boot line say. Once the agent shows a diagram, the chat's header
+    shows the Diagram button: the plugin's page part got the session and its tool calls."""
+    run_started_with(mm, ["token-auth", "git-workspace", "github", "vs-code", "mermaid"], role="requirements-engineer")
+    project_view(mm, ["vs-code", "github", "git-workspace", "token-auth"])
+    mm.tools(one=("Bash", FLOW, "Role flow"))
+    s = mm.resume()
+    tab = chat(mm, s)
+    ask(tab, "diagram one")
+    from playwright.sync_api import TimeoutError as Late
+    try:
+        diagram_button(tab).first.wait_for(timeout=5000)
+    except Late:
+        raise AssertionError("MMD-16/WEB-305: the run started with mermaid (its role alone switching it on), the "
+                             "agent showed a diagram, and the chat's header has no Diagram button: the session's "
+                             "plugins were taken from the project's view without a role") from None
+    assert "Role flow" in (diagram_button(tab).get_attribute("title") or "")
+
+
+def test_WEB_306_a_plugin_the_run_did_not_start_with_gets_no_session(mm):
+    """WEB-306: the project's view lists mermaid, but the session's run did not start with it (its
+    run.json's ENABLED_PLUGINS and boot line leave it out): the agent's tool calls holding a diagram,
+    the mermaid part gets no session, and the chat's header shows no Diagram button."""
+    run_started_with(mm, ["token-auth", "git-workspace", "github", "vs-code"])
+    project_view(mm, ["vs-code", "github", "git-workspace", "token-auth", "mermaid"])
+    mm.tools(one=("Bash", FLOW, "Not the run's"))
+    s = session_with_plugin(mm)  # the project's view lists mermaid
+    tab = chat(mm, s)
+    ask(tab, "diagram one")
+    tab.wait_for_timeout(3000)
+    assert diagram_button(tab).count() == 0, ("WEB-306: the run did not start with mermaid, yet its web part got "
+                                              "the session (a Diagram button in the chat's header)")

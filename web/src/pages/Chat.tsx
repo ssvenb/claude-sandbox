@@ -67,10 +67,10 @@ export default function Chat() {
   }, []);
 
   // What the project's plugins add to the page. Every plugin's hook is called on every draw, in
-  // the same order: with the session only where its project enables that plugin, and its tool calls.
+  // the same order: with the session only where its run started with that plugin (WEB-305), and its tool calls.
   const tools = useMemo(() => t.toolCalls(), [t, version]);  // (it changes in place: its version says when)
   const parts = PLUGINS.map(p => {
-    const enabled = session && !gone && session.plugins?.includes(p.name);
+    const enabled = session && !gone && session.run_plugins?.includes(p.name);
     return { name: p.name, ...p.useChat?.(enabled ? session : null, tools) };
   });
   const slot = (part: 'bar' | 'actions' | 'aside') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);

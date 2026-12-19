@@ -129,6 +129,44 @@ def test_an_existing_branch_is_compared_with_what_the_remote_has(tmp_path):
     assert push(work, env).returncode == 0  # src/x.py is the remote's already
 
 
+def others_push_to_the_branch(tmp_path, work, *files):
+    """Another party (a clone of its own) pushes a commit adding `files` to the run's branch."""
+    other = tmp_path / "other"
+    if not other.exists():
+        git("clone", "-q", "-b", BRANCH, tmp_path / "origin.git", other, cwd=tmp_path, env=BASE)
+    git("pull", "-q", "--ff-only", cwd=other, env=BASE)
+    commit(other, BASE, *((f, f) for f in files))
+    git("push", "-q", "origin", BRANCH, cwd=other, env=BASE)
+
+
+@pytest.mark.parametrize("own", [None, "src/mine.py"])
+def test_what_others_pushed_to_the_branch_is_not_the_runs_while_the_remote_moved_on(tmp_path, own):
+    """GW-14, issue #488: the run fast-forwards to another party's commits outside its push paths
+    and commits its own; that party pushes again before the run pushes. The push's remote tip is
+    then a commit the clone lacks: what the clone has of the remote branch (origin/<branch>) stands
+    for it, so the other party's paths do not count and git itself refuses the stale push (fetch
+    first); a change of the run's own outside them still does."""
+    work, env = paths_clone(tmp_path, ["docs/**"])
+    commit(work, env, ("docs/b.md", "x"))
+    assert push(work, env).returncode == 0
+    others_push_to_the_branch(tmp_path, work, "research/a.md")
+    git("pull", "-q", "--ff-only", "origin", BRANCH, cwd=work, env=BASE)
+    commit(work, env, ("docs/c.md", "x"), *([(own, "x")] if own else []))
+    others_push_to_the_branch(tmp_path, work, "research/b.md")
+    done = push(work, env)
+    assert done.returncode and "research/" not in done.stderr
+    if own:
+        assert f"Outside them: {own}" in done.stderr
+    else:
+        assert "Blocked" not in done.stderr and "fetch first" in done.stderr, done.stderr
+    git("pull", "-q", "--rebase", "origin", BRANCH, cwd=work, env=BASE)
+    done = push(work, env)
+    if own:
+        assert done.returncode and f"Outside them: {own}" in done.stderr and "research/" not in done.stderr
+    else:
+        assert done.returncode == 0, done.stderr
+
+
 @pytest.mark.parametrize("bring_in", ["rebase", "merge"])
 def test_what_a_rebase_or_merge_of_the_base_brings_in_does_not_count(tmp_path, bring_in):
     """GW-14: main's own change to a denied path is not the push's; the branch's own still is."""

@@ -37,7 +37,7 @@ import threading
 import time
 from pathlib import Path
 
-from common.host import Die
+from common.host import Die, say, warn
 from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api, mirror
 from interfaces.plugin.host.plugins import discover, plugin_root
@@ -50,6 +50,8 @@ from services.sandbox.host import client as session_client
 from services.sandbox.host.client import RunSandbox
 from services.sandbox.host.spec import Helpers, RemoteSpec, Spec
 from services.sandbox.host.stage import Stage, signals_deferred
+
+COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
@@ -214,9 +216,9 @@ class RunJob:
             if said is not None:
                 return said
 
-    def close(self) -> None:
+    def close(self, why: str | None = None) -> None:
         """close_run (SVC-35): answered once the job's exit hooks ran (SBX-04); what it printed is
-        relayed to the last."""
+        relayed to the last. `why`: the run's start was abandoned, and why (LOG-18)."""
         if self.opened is None:
             for r in getattr(self, "relays", ()):  # an open that failed: its relays end too
                 r.stop()
@@ -224,9 +226,9 @@ class RunJob:
         try:
             with signals_deferred():  # a signal meanwhile (a stop after a hang-up) waits for the exit hooks (PLG-42)
                 try:
-                    self.service.close_run(self.run)
+                    self.service.close_run(self.run, why)
                 except Error as e:
-                    print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+                    warn(COMPONENT, e.message)
         finally:
             for r in self.relays:
                 r.stop()
@@ -284,7 +286,7 @@ def job(argv: list[str]) -> int:
     environment as its own, the agent's token in it (the job's own calls), each plugin's signed under
     the service key. Its hooks run here, one after the other; its exit hooks once the run is over."""
     if len(argv) != 2 or not wire.RUN_ID.fullmatch(argv[0]) or not argv[1].isdigit():
-        print("usage: views.py job stage RUN PID", file=sys.stderr)
+        say("usage: views.py job stage RUN PID", file=sys.stderr)
         return 2
     run_id, pid = argv[0], int(argv[1])
     token = os.environ.pop(wire.TOKEN_VARIABLE, None)  # the job's own: none of its hooks inherits it
@@ -313,9 +315,9 @@ def job(argv: list[str]) -> int:
             declared = credentials.declarations(agent_api, loaded)
             credentials.check_declarations(declared)
         except Die as e:
-            _say(own.declared, error=str(e))
+            _tell(own.declared, error=str(e))
             return 1
-        _say(own.declared, credentials=declared, providers=plugin_api.providers_of(loaded))
+        _tell(own.declared, credentials=declared, providers=plugin_api.providers_of(loaded))
         if not _wait_to_go(own, pid):  # the run is over before its hooks ran
             return 1
         try:
@@ -361,10 +363,10 @@ class Tolerant:
 
 
 def _staged(own: RunSandbox, error: str | None) -> None:
-    _say(own.staged, error=error)
+    _tell(own.staged, error=error)
 
 
-def _say(op, **args) -> None:
+def _tell(op, **args) -> None:
     """The job's word to the service, said again to the next daemon where the service restarts
     meanwhile (SVC-38); the run over already, or the service gone for good: its process hears of it
     its own way."""

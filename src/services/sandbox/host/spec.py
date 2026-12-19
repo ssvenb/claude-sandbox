@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import orchestration.host  # where layer 2's sandbox_docker.py is, which sandbox_docker runs
-from common.host import Die
+from common.host import Die, warn
 
 _SANDBOX_DOCKER = Path(orchestration.host.__file__).resolve().parent / "sandbox_docker.py"
 PASS_HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port")
@@ -68,6 +68,12 @@ def data_home(env: dict) -> Path:
     """${XDG_DATA_HOME:-~/.local/share} of `env` (an XDG_DATA_HOME that is not absolute is not one)."""
     xdg = env.get("XDG_DATA_HOME") or ""
     return Path(xdg) if xdg.startswith("/") else Path(env.get("HOME") or Path.home()) / ".local/share"
+
+
+def component_of(who: str) -> str:
+    """The component a caller's name (`Plugin 'x'`, `Agent 'y'`) is, as user output names it (LOG-02): `x`."""
+    m = re.fullmatch(r"\w+ '(.+)'", who)
+    return m.group(1) if m else who.lower()
 
 
 class Refused(Die):
@@ -454,8 +460,8 @@ class Helpers:
         def exit_hook():
             try:
                 fn()
-            except Exception as e:
-                print(f"⚠️  {self.who}: {e or type(e).__name__}", file=sys.stderr, flush=True)
+            except Exception as e:  # LOG-02, LOG-05: the run's user warned; the other exit hooks run all the same
+                warn(component_of(self.who), f"its exit hook failed: {str(e) or 'it said not why'}; the other exit hooks run all the same")
         self.spec.exits.append(exit_hook)
 
     def die(self, message: str):

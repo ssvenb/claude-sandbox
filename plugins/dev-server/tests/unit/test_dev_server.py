@@ -1,5 +1,6 @@
 """plugins/dev-server: its command, and the demo container beside the sandbox."""
 import json
+import re
 import os
 import shutil
 import signal
@@ -315,7 +316,9 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web)
     until(lambda: published(sb), "the demo")
     [item] = items_of(sb)
-    assert f"🧪 dev-server: {url}" in demo_log(sb)  # the run's entry of the plugin data service (DATA-10)
+    # The run's entry of the plugin data service (DATA-10), in the diagnostics' format (LOG-15, LOG-10).
+    assert re.search(rf"^\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d INFO dev-server: run abc123: "
+                     rf"the demo sandbox-demo-abc123 serves at {re.escape(url)}$", demo_log(sb), re.M), demo_log(sb)
     s.finish()
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
     assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "url": url, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)

@@ -118,7 +118,7 @@ def test_without_a_safe_environment_file_the_service_does_not_start(service, sb,
     d = service.daemon()
     d.start(wait=False)
     assert d.proc.wait(30) == 1
-    assert re.search("poll service: .*" + message, d.said()), d.said()
+    assert re.search("ERROR polling service: cannot start: .*" + message, d.said()), d.said()  # LOG-17
 
 
 # --- the view's token interface (PLG-34, TOK-54) -----------------------------------------------

@@ -156,8 +156,9 @@ def orchestrate(sb, monkeypatch):
             runs.stages.host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
             return {"entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
 
-        def close(self):
+        def close(self, why=None):
             self.stage.record.job.closed = True
+            self.stage.record.job.why = why
             self.stage.finish()
 
     monkeypatch.setattr(runs, "Stage", Stage)
@@ -751,7 +752,7 @@ def test_a_hangup_or_a_term_ends_the_run_with_its_status(orchestrate):
 def test_a_refusal_is_said_once_and_starts_nothing(orchestrate, capsys, config, argv, message):
     assert orchestrate(*argv, config=config) == 1
     err = capsys.readouterr().err
-    assert err.startswith("❌ ") and message in err and err.count("\n") == 1
+    assert err.startswith("❌ sandbox: ") and message in err and err.count("\n") == 1  # LOG-03
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
 
 
@@ -775,8 +776,9 @@ def test_a_refusing_stage_says_why_once_and_its_exit_hooks_run(orchestrate, caps
     nothing is built, and the stage is finished all the same (its exit hooks run)."""
     orchestrate.refuse = "Plugin 'demo': no routes"
     assert orchestrate() == 1
-    assert capsys.readouterr().err == "❌ Plugin 'demo': no routes\n" and orchestrate.calls == []
+    assert capsys.readouterr().err == "❌ sandbox: Plugin 'demo': no routes\n" and orchestrate.calls == []
     assert orchestrate.stages[0].finished
+    assert orchestrate.stages[0].job.why == "Plugin 'demo': no routes"  # the sandbox service logs why (LOG-18)
 
 
 def test_an_agents_bash_host_side_is_refused_before_its_stage(sb, orchestrate, capsys):
@@ -800,7 +802,7 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     (broken / "agent.py").write_text("def register(api):\n    raise RuntimeError('no CLI')\n")
     sb.roots(agents_dir=sb.tmp / "agents")
     assert orchestrate(config={"agent": "broken"}) == 1
-    assert "❌ Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
+    assert "❌ sandbox: Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
     # Loaded in the run's job alone (SEC-28): no hook ran, the run opened on no other service, nothing started.
     [stage_] = orchestrate.stages
     assert not hasattr(stage_, "host") and not hasattr(stage_.job, "went") and stage_.job.closed
@@ -979,7 +981,7 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
     assert orchestrate(CLAUDE_SANDBOX_BROKER="/x.sock") == 1
     out = capsys.readouterr()
     assert asked == ["/x.sock"] and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
-    assert "❌ Docker: nothing more" in out.err  # a refusal ends the run, saying why
+    assert "❌ sandbox: Docker: nothing more" in out.err  # a refusal ends the run, saying why
 
 
 # --- --role -------------------------------------------------------------------------------------
@@ -1189,3 +1191,15 @@ def test_ORC_236_ORC_237_ORC_238_create_branch(monkeypatch, fails, said):
             runs.create_branch({}, "app", "fix/x")
         assert said in str(e.value) and "\n" not in str(e.value) and "fix/x" in str(e.value)
     assert stand_in.asked == [("app", "forge.create-branch", {"name": "fix/x"})]
+
+
+@pytest.mark.parametrize("value", ["debug", None])
+def test_LOG_13_the_container_is_handed_the_runs_CLAUDE_SANDBOX_LOG_where_it_has_one(orchestrate, sb, value):
+    """LOG-13: debug on in a run is debug on in its container-side helpers; none set, none handed."""
+    if value:
+        sb.env["CLAUDE_SANDBOX_LOG"] = value
+    else:
+        sb.env.pop("CLAUDE_SANDBOX_LOG", None)
+    assert orchestrate() == 0
+    [create] = docker(orchestrate, "create")
+    assert env_of(create).get("CLAUDE_SANDBOX_LOG") == value

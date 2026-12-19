@@ -29,6 +29,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from common.host import say
+
 HERE = Path(__file__).resolve().parent
 # Anthropic's route on this loopback port in the container; the connectors' on the next, the servers' after.
 PROXY_PORT = 47920
@@ -148,8 +150,8 @@ def _routes(run, args) -> str:
         # Its refusal (❌ claude: …) said once, the agent named by the stage (AGT-80).
         run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("claude:").strip()
                 or f"host/routes.py failed (exit status {done.returncode})")
-    if done.stderr:
-        print(done.stderr, end="", file=sys.stderr, flush=True)
+    if done.stderr:  # its warnings (⚠️  …), passed on as they are
+        say(done.stderr.rstrip("\n"), file=sys.stderr)
     return done.stdout
 
 

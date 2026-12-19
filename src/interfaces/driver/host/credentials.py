@@ -25,7 +25,7 @@ import os
 import sys
 from pathlib import Path
 
-from common.host import Die, say
+from common.host import Die, say, warn
 from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api
 from interfaces.plugin.host.plugins import discover, plugin_root
@@ -34,6 +34,7 @@ from services.interface.client import own_token
 from services.credentials.host.tokens import Request
 
 TARGET = "/run/credentials"
+JOURNAL = "journalctl --user -u claude-sandbox-credentials.service"  # where its refreshes are logged (TOK-17, TOK-74)
 
 
 def declarations(agent_api, loaded: dict) -> list[dict]:
@@ -90,7 +91,7 @@ class RunCredentials:
         self.service = Credentials(None, self.env)
 
     def open(self) -> dict:
-        """open_run, once (SVC-34, CRED-01): {"credentials": the run's directory, "log": its refresh log}."""
+        """open_run, once (SVC-34, CRED-01): {"credentials": the run's directory}."""
         if self.opened is None:
             try:
                 self.opened = self.service.open_run(self.run, os.getpid(), self.env, self.job, self.declared, self.providers)
@@ -104,7 +105,8 @@ class RunCredentials:
 
     def mint(self) -> None:
         """TOK-09, TOK-11: every timed credential minted for the first time, before the image is
-        built; one that fails stops the run with what its mint said. The refresh log said (TOK-17)."""
+        built; one that fails stops the run with what its mint said. Where the refreshes are logged
+        said (TOK-17): the credentials service's journal."""
         if not self.declared:
             return
         try:
@@ -112,9 +114,9 @@ class RunCredentials:
         except Error as e:
             raise Die(e.message) from None
         if done.get("said"):  # what the mints warned of (TOK-12), for whoever watches
-            print(done["said"].rstrip("\n"), file=sys.stderr, flush=True)
+            say(done["said"].rstrip("\n"), file=sys.stderr)
         if done["credentials"]:
-            say(f"🔑 Credentials: {' '.join(done['credentials'])} (refresh log: {done['log']})")
+            say(f"🔑 Credentials: {' '.join(done['credentials'])} (refreshes logged: {JOURNAL})")
 
     def close(self) -> None:
         """close_run (SVC-35): its credentials gone; where the service cannot be reached, it notices
@@ -124,7 +126,7 @@ class RunCredentials:
         try:
             self.service.close_run(self.run)
         except Error as e:
-            print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+            warn("credentials", f"closing run {self.run} failed: {e.message}; the service closes it once the run's process ends")
 
 
 # --- the jobs --------------------------------------------------------------------------------------
@@ -240,8 +242,7 @@ def answer_job(fn) -> int:
         message = str(e) or type(e).__name__
         if isinstance(e, Error):
             message = e.message
-        sys.stderr.write(message.rstrip("\n") + "\n")
-        sys.stderr.flush()
+        say(message.rstrip("\n"), file=sys.stderr)  # the job's answer: its first line the reason (SVC-46)
         return 1
     sys.stdout.flush()
     sys.stdout = stdout
@@ -256,6 +257,6 @@ def run_job(argv: list[str]) -> int:
     kind, args = (argv[0], argv[1:]) if argv else ("", [])
     found = RUN_JOBS.get(kind)
     if found is None or len(args) != found[1]:
-        print(f"no such job: {kind!r} with {len(args)} arguments", file=sys.stderr)
+        say(f"no such job: {kind!r} with {len(args)} arguments", file=sys.stderr)
         return 2
     return answer_job(lambda: found[0](*args))

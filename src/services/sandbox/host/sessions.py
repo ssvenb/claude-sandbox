@@ -26,9 +26,11 @@ import threading
 import time
 from pathlib import Path
 
-from common.host import Die
+from common.host import Die, get_logger
 
 from . import sandbox
+
+LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 # Of a session, what never changes (meta.json) and what the daemon before this one knew of it (state.json).
@@ -166,8 +168,8 @@ def scope():
         under = os.environ.get("INVOCATION_ID") and shutil.which("systemd-run")
         ok = next((u for u in units if under and subprocess.run(u + ["true"], capture_output=True).returncode == 0), [])
         if under and not ok:
-            print("  no systemd scope for sessions: a restart of this unit stops them all"
-                  " (give its unit KillMode=process)", file=sys.stderr, flush=True)
+            LOG.warning("sessions get no systemd scope of their own: a restart of this unit stops them all"
+                        " (give its unit KillMode=process)")
         scoped.append(ok)
     return scoped[0]
 
@@ -199,7 +201,7 @@ def remove_container(run_id):
     try:
         sandbox.remove(run_id)
     except Die as e:
-        print(f"  could not remove {sandbox.container_name(run_id)}: {e}", file=sys.stderr, flush=True)
+        LOG.warning(f"run {run_id}: could not remove {sandbox.container_name(run_id)}: {e}; its session is stopped all the same")
 
 
 # --- one session -------------------------------------------------------------------------------------
@@ -754,7 +756,7 @@ class Sessions:
                     saved = json.loads(last.read_text()) if last.exists() else {}
                     s = Session.restore(self, meta.parent, json.loads(meta.read_text()), saved)
                 except Exception as e:  # whatever it is: one broken session must not keep the daemon from the rest
-                    print(f"  could not take back the session in {meta.parent}: {e!r}", file=sys.stderr, flush=True)
+                    LOG.warning(f"could not take back the session in {meta.parent}: {e or type(e).__name__}; it is left out")
                     continue
                 self.sessions[s.id] = s
 

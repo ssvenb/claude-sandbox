@@ -12,7 +12,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 from credentials import TOKEN_KEYS, read_config  # noqa: E402
+from common.host import Die, refuse  # noqa: E402
 
 SECRETS = (*TOKEN_KEYS, "authTokens")
 
@@ -22,8 +24,8 @@ def main(src: str, dst: str) -> int:
     if not data and Path(src).read_text(encoding="utf-8", errors="replace").strip() not in ("", "{}"):
         return 1
     if dst != "-":
-        print("strip-config.py: writes to stdout alone (-)", file=sys.stderr)
-        return 2
+        refuse(Die("writes to stdout alone (-)"), "strip-config.py")
+        return 2  # a usage error
     json.dump({k: v for k, v in data.items() if k not in SECRETS}, sys.stdout, indent=2)
     return 0
 

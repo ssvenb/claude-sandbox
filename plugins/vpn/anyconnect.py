@@ -20,8 +20,9 @@ import shlex
 import shutil
 import ssl
 import subprocess
-import sys
 import urllib.parse
+
+from common.host import warn
 
 SETTING = '.plugins["vpn"].services'
 SERVICE = f"the anyconnect service of {SETTING}"
@@ -65,10 +66,6 @@ def start(run, checked: dict) -> None:
     run.pass_value("VPN_AC_SERVER", server)
     run.pass_value("VPN_AC_ROUTES", " ".join(checked["routes"]))
     run.pass_value("VPN_AC_DOMAINS", " ".join(checked["domains"]))
-
-
-def warn(text: str) -> None:
-    print(f"⚠️  vpn: anyconnect: {text}", file=sys.stderr, flush=True)
 
 
 # --- the settings -----------------------------------------------------------------------------------
@@ -218,7 +215,7 @@ def logout(server: str, session: dict) -> None:
         if answer.status >= 400:
             raise OSError(f"HTTP {answer.status} {answer.reason}")
     except (OSError, http.client.HTTPException, ValueError) as e:
-        warn(f"could not log out the session at {server} ({e or type(e).__name__}); its cookie works until the "
+        warn("vpn", f"anyconnect: could not log out the session at {server} ({str(e) or 'the connection failed'}); its cookie works until the "
              "server ends the session.")
         return
     finally:

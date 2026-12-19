@@ -35,6 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from common.host import say
 from services.credproxy.host.client import CredentialProxy, Error, sign
 from services.credproxy.host.proxy import auth_file_in
 
@@ -108,7 +109,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
         _hand(helpers, "siblings", instance, served.get("siblings"), parsed, True)
 
     names = [r.get("name") + ("" if _containers(r) == "both" else f" ({_containers(r)})") for r in parsed]
-    print(f"🔒 {instance}: {', '.join(names)} proxied from the host", flush=True)
+    say(f"🔒 {instance}: {', '.join(names)} proxied from the host")
     return str(served.get("dir") or "")
 
 

@@ -45,6 +45,7 @@ from pathlib import Path
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from common.host import get_logger  # noqa: E402
 from services.interface.server import Error, Service  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
@@ -115,7 +116,7 @@ class Agent(Service):
     """The agent service."""
 
     def __init__(self):
-        super().__init__(SERVICE)
+        super().__init__(SERVICE, log=get_logger("agent service"))
         both, plugin, agent = ("plugin", "agent"), ("plugin",), ("agent",)
         self.op("agent_auth_provide", callers=plugin)(self.auth_provide)
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))

@@ -20,12 +20,21 @@ import socket
 import sys
 import threading
 import time
+from datetime import datetime
 
 LOOPBACK = "127.0.0.1"
+COMPONENT = "credential proxy"
+DEBUG = os.environ.get("CLAUDE_SANDBOX_LOG") == "debug"  # LOG-12: debug lines only then
 
 
-def log(msg: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+def diagnose(level: str, msg: str) -> None:
+    """A diagnostic line as the host's are written outside the journal (LOG-10, LOG-14):
+    `TIMESTAMP LEVEL COMPONENT: MESSAGE`, each line of the message so (LOG-11)."""
+    if level == "DEBUG" and not DEBUG:
+        return
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    sys.stdout.write("".join(f"{stamp} {level} {COMPONENT}: {line}\n" for line in msg.split("\n")))
+    sys.stdout.flush()
 
 
 def pump(src: socket.socket, dst: socket.socket) -> None:
@@ -52,6 +61,7 @@ def bridge(client: socket.socket, upstream: socket.socket) -> None:
 
 def serve(listeners: dict[socket.socket, tuple[int, str]]) -> None:
     sel = selectors.DefaultSelector()
+    failing: dict[int, tuple[str, float]] = {}  # a port's last reason its socket could not be reached, since when (LOG-34..LOG-36)
     for lsock in listeners:
         sel.register(lsock, selectors.EVENT_READ)
     while True:
@@ -65,10 +75,16 @@ def serve(listeners: dict[socket.socket, tuple[int, str]]) -> None:
             try:
                 upstream.connect(sock_path)
             except OSError as e:
-                log(f":{port} → {sock_path}: {e}")
+                why = f"127.0.0.1:{port}: the host's socket {sock_path} cannot be reached: {e.strerror or e}; the connection is closed"
+                last, since = failing.get(port, (None, time.time()))
+                diagnose("DEBUG" if last == why else "WARNING", why)
+                failing[port] = (why, since)
                 upstream.close()
                 client.close()
                 continue
+            if port in failing:
+                took = round(time.time() - failing.pop(port)[1])
+                diagnose("INFO", f"127.0.0.1:{port}: the host's socket {sock_path} reached again after failing for {took} s")
             threading.Thread(target=bridge, args=(client, upstream), daemon=True).start()
 
 

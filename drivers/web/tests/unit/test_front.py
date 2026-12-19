@@ -113,7 +113,8 @@ def test_a_request_past_the_guard_reaches_the_app_or_a_pages_file(through):
     assert through.get("/index.html").text == "app"
 
 
-def test_a_request_from_another_site_is_forbidden_and_logged(through, capsys):
+def test_a_request_from_another_site_is_forbidden_and_logged(through, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")  # a refusal answered with its reason: at debug (LOG-31)
     got = through.get("/api/state", headers={"Origin": "http://evil.example"})
     assert (got.status_code, got.json()) == (403, {"error": "forbidden"})
     assert "forbidden: Host='testserver' Origin='http://evil.example' GET /api/state" in capsys.readouterr().err

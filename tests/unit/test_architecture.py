@@ -6,7 +6,7 @@
     3  services                    src/services/<name>
     2  Docker orchestration        src/orchestration
     1  the broker                  src/broker
-    beside them: src/common, what layers 3, 4 and 5 all say a refusal with; it uses nothing
+    beside them: src/common, what every layer writes with (a refusal, a line, diagnostics); it uses nothing
 
 A layer uses only the one below it; layer 5 may use layer 3 as well. So only the services use
 layer 2, and nothing but layer 2 uses the broker. Components of one layer do not use each other: no
@@ -53,7 +53,7 @@ SERVICE_LAYER = 3
 INTERFACE = {"plugins": "interfaces/plugin", "agents": "interfaces/agent", "drivers": "interfaces/driver"}
 # Modules imported by their bare name, with their directory on sys.path, and whose they are.
 FLAT_MODULES = {"sandbox_docker": "orchestration", "sandbox_api": "broker", "broker": "broker"}
-# Beside the layers: layers 3, 4 and 5 may use it, and it uses nothing.
+# Beside the layers: every layer may use it (rule 11), and it uses nothing.
 COMMON = "common"
 # The service interface: the base every service is built on, not a component of layer 3 (rule 8):
 # every service, and whatever may use a service, may use it.
@@ -91,8 +91,8 @@ def allowed(user: str, used: str) -> bool:
     a = layer(user)
     if a is None:  # src/common uses nothing
         return False
-    if used == COMMON:
-        return a >= SERVICE_LAYER
+    if used == COMMON:  # rule 11: every layer
+        return True
     if used == SANDBOX_API:  # the sandbox itself: the driver interface's alone
         return user == "interfaces/driver"
     if used == SERVICE_INTERFACE:  # the base of layer 3: every service's, and what may use a service
@@ -599,12 +599,12 @@ def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, foun
     ("interfaces/driver", "broker", False),
     ("orchestration", "services/agent", False),         # never upwards
     ("orchestration", "interfaces/plugin", False),
-    ("services/agent", COMMON, True),                   # beside the layers, for layers 3, 4 and 5
+    ("services/agent", COMMON, True),                   # beside the layers, for every layer (rule 11)
     ("interfaces/plugin", COMMON, True),
     ("interfaces/driver", COMMON, True),
     ("plugins/git-workspace", COMMON, True),
-    ("orchestration", COMMON, False),
-    ("broker", COMMON, False),
+    ("orchestration", COMMON, True),
+    ("broker", COMMON, True),
     ("drivers/web", COMMON, False),                     # a driver: its interface alone
     (COMMON, "orchestration", False),                   # it uses nothing
     (COMMON, "services/agent", False),

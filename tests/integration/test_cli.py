@@ -64,7 +64,7 @@ def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
         raise sessions.Failed("the session daemon did not start: see /x/daemon.log")
     monkeypatch.setattr(sessions, "connect", lambda: type("Held", (), {"list": lambda self: unreachable()})())
     assert cli.main(["--list"]) == 1
-    assert capsys.readouterr().err == "❌ the session daemon did not start: see /x/daemon.log\n"
+    assert capsys.readouterr().err == "❌ run.sh: the session daemon did not start: see /x/daemon.log\n"
 
 
 @pytest.fixture
@@ -221,7 +221,7 @@ def test_a_run_with_a_demo_on_a_branch_whose_demo_another_run_holds_is_refused_n
     t.until("agent up")
     refused = terminals("--branch", "fix/x", "--task", "me too")
     assert refused.ended() == 1
-    assert "❌ The demo of branch fix/x of project is held by another session: run 0a1b2c, role test, “build it”" in refused.shown
+    assert "❌ run.sh: The demo of branch fix/x of project is held by another session: run 0a1b2c, role test, “build it”" in refused.shown
     assert [row[2] for row in terminals.listed()] == ["0a1b2c"]
     t.type(b"bye\n")
     assert t.ended() == 5
@@ -385,7 +385,7 @@ def test_what_the_daemon_refuses_is_said_and_is_status_1(at_a_terminal, capsys):
         raise sessions.Failed("the session daemon did not start: see /x/daemon.log")
     at_a_terminal.held.terminal = refuse
     assert cli.main(["--project", "app"]) == 1
-    assert capsys.readouterr().err == "❌ the session daemon did not start: see /x/daemon.log\n"
+    assert capsys.readouterr().err == "❌ run.sh: the session daemon did not start: see /x/daemon.log\n"
 
 
 def test_a_start_refused_for_a_branchs_demo_is_said_and_is_status_1(at_a_terminal, capsys):
@@ -394,7 +394,7 @@ def test_a_start_refused_for_a_branchs_demo_is_said_and_is_status_1(at_a_termina
         raise sessions.Conflict("The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.")
     at_a_terminal.held.terminal = refuse
     assert cli.main(["--project", "app", "--branch", "fix/x"]) == 1 and at_a_terminal.attached == []
-    assert capsys.readouterr().err == "❌ The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.\n"
+    assert capsys.readouterr().err == "❌ run.sh: The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.\n"
 
 
 def test_someone_sits_at_it_when_both_what_is_typed_and_what_is_shown_are_a_terminals(monkeypatch):

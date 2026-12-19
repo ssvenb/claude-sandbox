@@ -23,8 +23,9 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
+
+from common.host import warn
 
 HERE = Path(__file__).resolve().parent
 GITHUB = HERE / "github-app"
@@ -236,6 +237,7 @@ def _mint(argv: list, env: dict) -> str:
         raise RuntimeError(f"{who}: {e}") from None
     if done.returncode or not done.stdout.strip():
         raise RuntimeError(done.stderr.strip() or f"{who}: failed (exit status {done.returncode})")
-    if done.stderr.strip():
-        print(f"⚠️  {done.stderr.strip()}", file=sys.stderr, flush=True)
+    for line in done.stderr.splitlines():  # what it said besides: a warning each line (TOK-12, LOG-02)
+        if line.strip():
+            warn("token-auth", line.strip().removeprefix("⚠️").strip().removeprefix("token-auth:").strip())
     return done.stdout.strip()

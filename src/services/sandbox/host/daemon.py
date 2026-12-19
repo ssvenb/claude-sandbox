@@ -56,7 +56,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.interface import wire  # noqa: E402
-from common.host import Die  # noqa: E402
+from common.host import Die, get_logger  # noqa: E402
 from services.interface.server import Error, Service, jobs, started  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.spec import DATA, Helpers, Spec, bad_project_name, data_home, project_name  # noqa: E402
@@ -96,7 +96,8 @@ class Sandbox(Service):
     """The sandbox service: the sessions, and each open run's spec and job."""
 
     def __init__(self):
-        super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False)})
+        super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False)},
+                         log=get_logger("sandbox service"))
         self.sessions: held.Sessions | None = None
         self.specs: dict[str, Spec] = {}
         self.staged: dict[str, threading.Event] = {}
@@ -171,7 +172,7 @@ class Sandbox(Service):
         if self.sessions is not None:
             self.sessions.save()
 
-    def stop(self, *_):
+    def stop(self, why: str = "asked to"):
         """No more requests; the sessions run on, what is known of them saved for the next daemon. What
         a stream's client already sent is read and handed on first (keys typed as it goes, #316), and
         it can send nothing more: that fails, for it to send it to the next daemon (terminal.py)."""
@@ -185,7 +186,7 @@ class Sandbox(Service):
         deadline = time.monotonic() + DRAIN
         for call in streams:
             call.closed.wait(max(0.0, deadline - time.monotonic()))
-        super().stop()
+        super().stop(why)
         if self.sessions is not None:
             self.sessions.save()
 
@@ -358,9 +359,10 @@ class Sandbox(Service):
             self.ended.pop(f"closed:{run.id}", None)
         threading.Thread(target=end, daemon=True, name=f"end {run.id}").start()
 
-    def _close_run(self, call, run):
-        """close_run: answered once the run's job has run its on_exit hooks and ended (or was killed)."""
-        super()._close_run(call, run)
+    def _close_run(self, call, run, why=None):
+        """close_run: answered once the run's job has run its on_exit hooks and ended (or was killed);
+        `why` the run's start abandoned, logged (LOG-18)."""
+        super()._close_run(call, run, why)
         ended = self.ended.get(f"closed:{run}")
         if ended is not None:
             ended.wait(ENDED)

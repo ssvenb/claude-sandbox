@@ -12,7 +12,8 @@ here=${SANDBOX:?install.sh runs this, with SANDBOX set}
 NODE_MIN=20.19
 
 ok()   { printf '  ✓ %s\n' "$*"; }
-die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+warn() { printf '⚠️  setup.sh: %s\n' "$*" >&2; }
+die()  { printf '❌ setup.sh: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 confirm() {
   [ "${INSTALL_YES:-0}" = 1 ] && return 0

@@ -190,9 +190,10 @@ class RunSandbox:
         """The run's spec once its job's host stages are done ({entries, build}), None until then."""
         return self.client.call("stage", run=run, wait=wait)
 
-    def close_run(self, run: str) -> None:
-        """The run over (SVC-35): answered once its job's on_exit hooks have run (SBX-04)."""
-        self.client.call("close_run", run=run)
+    def close_run(self, run: str, why: str | None = None) -> None:
+        """The run over (SVC-35): answered once its job's on_exit hooks have run (SBX-04). `why`: its
+        start was abandoned, and why, which the service logs (LOG-18)."""
+        self.client.call("close_run", run=run, **({"why": why} if why else {}))
 
     def forget_run(self, run: str) -> None:
         self.client.call("forget_run", run=run)

@@ -10,7 +10,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -19,8 +18,10 @@ from pathlib import Path
 from api import models as m
 from domain import projects, state
 from infra import paths
-from interfaces.driver.host import views
+from interfaces.driver.host import failed_command, get_logger, views
 from pydantic import TypeAdapter, ValidationError
+
+log = get_logger("web UI server")
 
 
 OFFERS = ("model", "effort", "commands")  # what an agent offers on `ready`; see agent_offers()
@@ -86,7 +87,7 @@ def refresh(project):
     try:
         return drawable(client().refresh(project))
     except (views.Failed, views.Refused, ValueError) as e:
-        print(f"  the polling service could not refresh {project}: {e}", file=sys.stderr, flush=True)
+        log.warning(f"project {project}: the polling service could not refresh its view: {e}; the last view is shown")
     return view(project)
 
 
@@ -161,10 +162,9 @@ def run_on_status(plugin, command, event):
     try:
         done = subprocess.run(command, input=event, capture_output=True, text=True, timeout=60, cwd=Path.home())
         if done.returncode:
-            print(f"  {plugin}'s status command exited with {done.returncode}: {done.stderr.strip()[-300:]}",
-                  file=sys.stderr, flush=True)
+            log.warning(f"plugin {plugin}: its status command {failed_command(command, done.returncode, done.stderr)}")
     except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"  {plugin}'s status command failed: {e}", file=sys.stderr, flush=True)
+        log.warning(f"plugin {plugin}: its status command failed: {e}")
 
 
 def status_watcher():

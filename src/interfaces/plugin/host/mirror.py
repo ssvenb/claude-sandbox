@@ -10,10 +10,9 @@ import json
 import os
 import re
 import shutil
-import sys
 from pathlib import Path
 
-from common.host import Die
+from common.host import Die, warn
 
 STATE = "workspace-mirror"  # the run's mirror, in its spec's state
 OF_A_RUN = re.compile(r".+-([0-9a-f]{6})")  # <repo>-<date>-<RUN_ID>: a run's mirror, by its run's id
@@ -103,8 +102,8 @@ def remove(helpers, directory: str) -> bool:
         pass
     if _rm(directory):
         return True
-    print(f"⚠️  could not remove everything in {directory} (files owned by another user, from the agent's "
-          f"containers); remove it with: sudo rm -rf '{directory}'", file=sys.stderr, flush=True)
+    warn("sandbox", f"could not remove everything in {directory} (files owned by another user, from the agent's "
+                    f"containers); remove it with: sudo rm -rf '{directory}'")
     return False
 
 

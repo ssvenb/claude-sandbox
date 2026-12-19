@@ -79,7 +79,7 @@ def test_a_plugin_data_service_that_does_not_answer_stops_the_run_and_a_failed_c
         run.open()
     run.opened = {"dir": "/d"}
     run.close()
-    assert "⚠️  the plugin-data service does not answer" in capsys.readouterr().err
+    assert "⚠️  sandbox: closing the run on a service failed: the plugin-data service does not answer" in capsys.readouterr().err
 
 
 def test_a_runs_ids_on_the_services_are_kept_with_its_record_each_once(tmp_path):

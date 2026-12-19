@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import runs, sessions, terminal  # noqa: E402
+from interfaces.driver.host import Die, refuse, runs, say, sessions, terminal  # noqa: E402
 
 COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "PARENT", "STATUS", "STARTED", "TITLE")
 OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
@@ -59,17 +59,13 @@ def in_a_terminal():
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def say(text):
-    print(text, file=sys.stderr, flush=True)
-
-
 def attached(held, s, prog, **how):
     """This terminal on the session `s` until it ends or the terminal detaches: the exit status.
     One that ended here is forgotten, as its end was seen; a detached one runs on, and how to get
     back to it is said."""
     how, code = terminal.attach(held, s["id"], **how)
     if how == "detached":
-        say(f"\r\n⏏  Detached: session {s['id']} runs on.  {prog} --attach {s['id']}   {prog} --stop {s['id']}")
+        say(f"\r\n⏏  Detached: session {s['id']} runs on.  {prog} --attach {s['id']}   {prog} --stop {s['id']}", file=sys.stderr)
         return 0
     try:
         held.remove(s["id"])
@@ -86,7 +82,7 @@ def held_run(held, argv, opts, prog):
                             role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1), sets=opts["set"],
                             group=opts["group"] or "", parent=opts["parent"])
     if not started["new"]:
-        say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.")
+        say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.", file=sys.stderr)
     return attached(held, started["session"], prog, redraw=not started["new"])
 
 
@@ -119,7 +115,7 @@ def main(argv, prog="run.sh"):
             opts = runs.parse(argv)
         except runs.Usage:  # the run's usage is printed with why: ours goes with it
             code = runs.main(argv, prog=prog)
-            say(OURS.format(prog))
+            say(OURS.format(prog), file=sys.stderr)
             return code
         # A session's own process is this process; a run is a session, with this terminal
         # attached: without one (a pipe, a script) there is nothing to attach.
@@ -129,8 +125,7 @@ def main(argv, prog="run.sh"):
             raise sessions.Conflict(f"{prog} needs a terminal: start it in one, or start the run from the web UI")
         return held_run(sessions.connect(), argv, opts, prog)
     except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError) as e:
-        say(f"❌ {e}")
-        return 1
+        return refuse(Die(str(e)), Path(prog).name)  # LOG-03: the launcher, by its name
 
 
 if __name__ == "__main__":

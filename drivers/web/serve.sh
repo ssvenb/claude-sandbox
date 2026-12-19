@@ -7,7 +7,7 @@ here=$(dirname "$(readlink -f "$0")")/../..
 if command -v uv >/dev/null; then
   uv sync --project "$here" --frozen --no-dev --inexact >&2 || exit 1
 elif [ ! -x "$here/.venv/bin/python" ]; then
-  echo "❌ uv is required (https://docs.astral.sh/uv/): run $here/install.sh" >&2
+  echo "❌ serve.sh: uv is required (https://docs.astral.sh/uv/): run $here/install.sh" >&2
   exit 1
 fi
 exec "$here/.venv/bin/python" "$here/drivers/web/main.py" "$@"

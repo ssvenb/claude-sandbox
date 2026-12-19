@@ -24,6 +24,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from common.host import say, warn
+
 HERE = Path(__file__).resolve().parent
 # GitHub's API on this loopback port in the container, the Copilot API on the next.
 PROXY_PORT = 47930
@@ -69,8 +71,7 @@ def home(run):
         done = subprocess.run([sys.executable, str(HERE / "host/strip-config.py"), str(config), "-"], env=run.env,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
         if done.returncode:
-            print(f"⚠️  copilot: {config} is not JSON this can read; the run starts without your settings.",
-                  file=sys.stderr, flush=True)
+            warn("copilot", f"{config} is not JSON this can read; the run starts without your settings.")
         else:
             run.agent_home_put("config.json", done.stdout)
 
@@ -96,6 +97,6 @@ def start(run):
         # Its refusal (❌ copilot: …) said once, the agent named by the stage (AGT-80).
         run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("copilot:").strip()
                 or f"host/routes.py failed (exit status {done.returncode})")
-    if done.stderr:
-        print(done.stderr, end="", file=sys.stderr, flush=True)
+    if done.stderr:  # its warnings (⚠️  …), passed on as they are
+        say(done.stderr.rstrip("\n"), file=sys.stderr)
     run.credential_proxy_serve("copilot", json.loads(done.stdout))

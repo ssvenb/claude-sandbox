@@ -61,6 +61,7 @@ from pathlib import Path
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from common.host import Repeated, get_logger  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import CALLERS, Ending, Error, Refused, Service, jobs  # noqa: E402
 from services.poll.host import compose  # noqa: E402
@@ -71,6 +72,7 @@ READY = 30           # seconds a source's job worker may take to load its plugin
 RETRY = 60           # seconds before a catalog that failed is run again (sooner where its files change)
 TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
 ARG = 1 << 16        # the longest action argument taken
+LOG = get_logger("polling service")  # its diagnostics (LOG-08): the service's own
 BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
@@ -143,6 +145,7 @@ class Project:
         self.catalog: dict | None = None
         self.generation = 0                # how many catalogs it took: a worker of an older one is ended (POLL-34)
         self.error: str | None = None      # why its last catalog failed
+        self.failing = Repeated(LOG, f"project {name}: its catalog")  # a repeated operation (POLL-26, LOG-34..LOG-36)
         self.files: dict = {}              # path: signature, as the catalog read them
         self.cataloging = False
         self.retry = 0.0                   # when a failed catalog runs again
@@ -175,7 +178,7 @@ class Poll(Service):
     workers of `job` (the driver interface's job command)."""
 
     def __init__(self, job: list[str] | None = None):
-        super().__init__("poll")
+        super().__init__("poll", log=LOG)
         self.job = list(job or [])  # handed by its unit's command line, which the installer (layer 5) writes
         self.projects_dir = self.settings_dir = ""
         self.runner = compose.Runner()  # its composers' jq
@@ -213,7 +216,7 @@ class Poll(Service):
         threading.Thread(target=self._schedule, daemon=True, name="schedule").start()
         super().serve()
 
-    def stop(self, *_) -> None:
+    def stop(self, why: str = "asked to") -> None:
         """No more requests; every job worker ended with what it started (POLL-38), every stream
         ended. What it knew is gone with it (POLL-20)."""
         with self.plock:
@@ -227,7 +230,7 @@ class Poll(Service):
         for w in workers:
             w.kill()
         self.runner.stop()  # the composers' jq, killed and reaped: before the socket goes, which ends the process
-        super().stop()
+        super().stop(why)
 
     # --- jobs ------------------------------------------------------------------------------------
 
@@ -497,12 +500,13 @@ class Poll(Service):
             if ok:
                 try:
                     self._take_catalog(p, said)
+                    p.failing.succeeded("read")  # LOG-36
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
                     ok, said = False, f"its catalog is none: {e}"
             if not ok:  # tried again in a while, or once its files change again
                 error = f"Project '{p.name}': {said}"
-                if error != p.error:  # a retry that fails the same way says nothing (POLL-26)
-                    print(f"❌ polling service: {error}", file=sys.stderr, flush=True)
+                # POLL-26, LOG-34, LOG-35: warned once a reason, a retry that fails the same way at debug
+                p.failing.failed(said, f"tried again in {RETRY} s or once its files change")
                 p.error = error
                 p.retry = time.monotonic() + RETRY
                 p.files = {f: signature(f) for f in p.files or [str(Path(self.projects_dir) / f"{p.name}.json")]}

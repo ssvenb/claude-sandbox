@@ -14,7 +14,8 @@ provisioned /workspace (agent-init.sh): project-supplied shell never runs as roo
 """
 import json
 import re
-import sys
+
+from common.host import warn
 
 TOOLS = ("python-pip", "terraform", "ruff", "chromium", "playwright")
 NODE = re.compile(r"[0-9]+([.][0-9]+[.][0-9]+)?")
@@ -69,5 +70,5 @@ def start(run):
         # Without .node the image has no node, npm or npx of the project's, so a command calling one
         # fails at every boot (#160). A warning, not an error: apt or pip may bring a Node of their own.
         if node is None and any(RUNS_NODE.search(c) for c in setup):
-            print(f"⚠️  project-setup: a setup command in '{file}' runs Node, npm or the like, but the image has "
-                  f"no Node: set {section}.node (\"22\").", file=sys.stderr, flush=True)
+            warn("project-setup", f"a setup command in '{file}' runs Node, npm or the like, but the image has "
+                 f"no Node: set {section}.node (\"22\").")

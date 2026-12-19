@@ -72,7 +72,7 @@ import time
 from functools import cache, partial
 from pathlib import Path
 
-from common.host import Die
+from common.host import Die, get_logger
 from services.agent.host import service as agent_service
 from services.credentials.host.client import DEFAULT_TIMEOUT, Credentials, Error as ServiceError, own_token, sign, wrong_declaration
 from services.credentials.host.tokens import WHICH, TokenError
@@ -353,7 +353,8 @@ def load(plugin: Plugin, root: Path) -> Api:
     except Die:
         raise
     except Exception as e:
-        raise Die(f"Plugin '{plugin.name}': register(api) failed: {e or type(e).__name__}") from e
+        get_logger("plugins").debug(f"plugin {plugin.name}: register(api) failed", exc_info=True)  # LOG-06: the trace at debug
+        raise Die(f"Plugin '{plugin.name}': register(api) failed: {e or 'it failed without saying why'}") from e
     return api
 
 

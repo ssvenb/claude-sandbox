@@ -18,10 +18,11 @@ ephemeral peer (NB-05; PLG-20's note).
 import http.client
 import json
 import re
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from common.host import warn
 
 CLOUD_URL = "https://api.netbird.io"
 TIMEOUT = 30  # seconds a NetBird API call may take
@@ -75,10 +76,6 @@ def start(run, checked: dict) -> None:
     if checked["managementUrl"]:
         run.pass_value("NB_MANAGEMENT_URL", checked["managementUrl"])
     run.pass_value("NB_HOSTNAME", peer)
-
-
-def warn(text: str) -> None:
-    print(f"⚠️  vpn: netbird: {text}", file=sys.stderr, flush=True)
 
 
 def text(value) -> str:
@@ -177,7 +174,7 @@ def teardown(api: Api, key_id: str, peer: str) -> None:
     try:
         api("DELETE", f"/setup-keys/{urllib.parse.quote(key_id, safe='')}")
     except ApiError as e:
-        warn(f"could not delete setup key {key_id} at {api.base} ({e}); it expires on its own.")
+        warn("vpn", f"netbird: could not delete setup key {key_id} at {api.base} ({e}); it expires on its own.")
     try:
         peers = api("GET", f"/peers?name={urllib.parse.quote(peer, safe='')}")
         if isinstance(peers, dict):  # out of spec, but the bash took its values as the peers
@@ -185,11 +182,11 @@ def teardown(api: Api, key_id: str, peer: str) -> None:
         if peers is not None and not isinstance(peers, list):
             raise ApiError("GET /peers: its answer is not a list of peers")
     except ApiError as e:
-        warn(f"could not list the peers at {api.base} to delete {peer} ({e}); it is ephemeral and goes once offline.")
+        warn("vpn", f"netbird: could not list the peers at {api.base} to delete {peer} ({e}); it is ephemeral and goes once offline.")
         return
     ids = [p["id"] for p in peers or [] if isinstance(p, dict) and p.get("name") == peer and "id" in p]
     for found in ids:
         try:
             api("DELETE", f"/peers/{urllib.parse.quote(text(found), safe='')}")
         except ApiError as e:
-            warn(f"could not delete peer {peer} ({found}) at {api.base} ({e}); it is ephemeral and goes once offline.")
+            warn("vpn", f"netbird: could not delete peer {peer} ({found}) at {api.base} ({e}); it is ephemeral and goes once offline.")

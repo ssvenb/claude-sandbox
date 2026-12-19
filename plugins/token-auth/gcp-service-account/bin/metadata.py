@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LOOPBACK = "127.0.0.1"
@@ -27,8 +28,18 @@ LIFETIME = 3600
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 
 
-def log(msg: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)
+COMPONENT = "token-auth"
+DEBUG = os.environ.get("CLAUDE_SANDBOX_LOG") == "debug"  # LOG-12: debug lines only then
+
+
+def log(level: str, msg: str) -> None:
+    """A line of its log as the host's diagnostics are written (LOG-14, LOG-10):
+    `TIMESTAMP LEVEL COMPONENT: MESSAGE`, each line of a message so (LOG-11)."""
+    if level == "debug" and not DEBUG:
+        return
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    for line in str(msg).split("\n"):
+        print(f"{stamp} {level.upper()} {COMPONENT}: metadata server: {line}", flush=True)
 
 
 def handler_for(token_file: str, account: str, project: str):
@@ -72,7 +83,10 @@ def handler_for(token_file: str, account: str, project: str):
         sys_version = ""
 
         def log_message(self, fmt, *args):  # noqa: A002 - BaseHTTPRequestHandler API
-            log(fmt % args)
+            pass  # its own lines (log_request): the path without its query (SEC-87), at debug (LOG-30)
+
+        def log_request(self, code="-", size="-"):
+            log("debug", f"{self.command} {self.path.partition('?')[0]} {code}")
 
         def _send(self, code: int, body, content_type: str = "application/text") -> None:
             if not isinstance(body, str):
@@ -104,7 +118,7 @@ def handler_for(token_file: str, account: str, project: str):
             try:
                 body = route(path[len(prefix):], "recursive=true" in query)
             except OSError as e:
-                log(f"cannot read {token_file}: {e}")
+                log("warning", f"cannot read {token_file}: {e.strerror or e}; answered 503, tried again at the next request")
                 self._send(503, "Token unavailable.\n")
                 return
             self._send(200, body) if body is not None else self._send(404, "Not found.\n")

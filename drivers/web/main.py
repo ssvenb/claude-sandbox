@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import plugins, sessions
-from interfaces.driver.host import config as project_config, environment, views
+from interfaces.driver.host import config as project_config, environment, get_logger, views
 from front import Front
 
 
@@ -144,7 +144,7 @@ def parse_args(argv=None):
 
 
 if __name__ == "__main__":
-    environment.start("web UI server")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
+    environment.start("web UI server", get_logger("web UI server"))  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     args = parse_args()
     # For every run.sh this starts.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)

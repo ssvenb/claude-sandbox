@@ -75,6 +75,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# The checkout's src/ (common.host, the services' clients): this runs as a script of its own.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
+from common.host import Repeated, debug_on, get_logger, stamped  # noqa: E402
+
 API = "https://compute.googleapis.com/compute/v1"
 IDLE = 5 * 60          # seconds with nothing connected and nothing running before the VM goes
 MAX_RUN = 5 * 3600     # Google deletes the VM this long after it started
@@ -108,18 +112,44 @@ CAPACITY_MESSAGE = re.compile(r"RESOURCE_POOL_EXHAUSTED|STOCKOUT|enough resource
                               r"not available in zone", re.IGNORECASE)
 
 
-_log_to = []  # the plugin data service as the run's gcp-vm plugin, once the broker has it: where it logs (VM-106)
+COMPONENT = "gcp-vm"
 
 
-def log(msg: str) -> None:
-    """A line of the broker's log: the run's entry broker.log (VM-106), and its standard error."""
-    line = f"{datetime.datetime.now().isoformat(timespec='seconds')} {msg}"
-    print(line, file=sys.stderr, flush=True)
-    for data in _log_to:
-        try:
-            data.append("run", LOG, line)
-        except Exception:  # noqa: BLE001 - the service gone: said on stderr alone
-            pass
+class BrokerLog:
+    """The broker's diagnostics (LOG-15): lines of the run's entry broker.log (VM-106) in the
+    diagnostics' format (LOG-10), debug only with CLAUDE_SANDBOX_LOG=debug (LOG-12), appended through
+    the plugin data service as the run's gcp-vm plugin once the broker has it (`to`); before that, or
+    with the service gone, on its standard error (get_logger)."""
+
+    def __init__(self):
+        self.to = []
+        self.stderr = get_logger("gcp-vm")
+
+    def _line(self, level: str, msg: str) -> None:
+        if level == "debug" and not debug_on():
+            return
+        for data in self.to:
+            try:
+                data.append("run", LOG, stamped(level, COMPONENT, msg))
+                return
+            except Exception:  # noqa: BLE001 - the service gone: on its standard error instead
+                pass
+        getattr(self.stderr, level)(msg)
+
+    def error(self, msg: str) -> None:
+        self._line("error", msg)
+
+    def warning(self, msg: str) -> None:
+        self._line("warning", msg)
+
+    def info(self, msg: str) -> None:
+        self._line("info", msg)
+
+    def debug(self, msg: str) -> None:
+        self._line("debug", msg)
+
+
+log = BrokerLog()
 
 
 class HostKeyError(Exception):
@@ -360,7 +390,7 @@ class Broker:
             try:
                 publish(self.data, self.run_id, self.item())
             except Exception as e:  # noqa: BLE001 - the service's error or its socket's: said, the VM kept
-                log(f"publishing the VM to the web UI failed: {getattr(e, 'message', None) or e}")
+                log.warning(f"publishing the VM to the web UI failed: {getattr(e, 'message', None) or e}")
 
     def announce(self) -> None:
         """The broker's process as the run's entry broker.json, before it shows any VM: the source
@@ -372,7 +402,7 @@ class Broker:
         try:
             self.data.put("run", BROKER_ENTRY, json.dumps({"pid": os.getpid(), "start": process_start(os.getpid())}))
         except Exception as e:  # noqa: BLE001 - said; the chip then shows while the entry items says so
-            log(f"announcing the broker to the web UI failed: {getattr(e, 'message', None) or e}")
+            log.warning(f"announcing the broker to the web UI failed: {getattr(e, 'message', None) or e}")
 
     def _hand_over_key(self, present: bool) -> None:
         """The agent's key in the run's credentials while there is a VM, gone with it (VM-73): put with
@@ -387,7 +417,7 @@ class Broker:
             if key is not None:
                 self.credentials.put(CREDENTIAL, key)
         except Exception as e:  # noqa: BLE001 - the service's refusal, or its being out of reach: said
-            log(f"handing over the agent's key failed: {getattr(e, 'message', None) or e}")
+            log.warning(f"handing over the agent's key failed: {getattr(e, 'message', None) or e}")
 
     def _new_agent_key(self) -> None:
         """A new key for the agent, for the VM about to be created (VM-73)."""
@@ -465,14 +495,15 @@ class Broker:
     def _create_in(self, zone: str) -> dict:
         """The VM made in zone and ready; or why not ("capacity": try another zone)."""
         self.zone = zone
-        log(f"creating {self.name} ({self.machine_type} in {zone})")
+        began = time.monotonic()
+        log.debug(f"creating {self.name} ({self.machine_type} in {zone})")
         try:
             self.compute.wait(self.compute.call("POST", f"zones/{zone}/instances", self.instance_body()), zone)
             ip = self._running_ip()
             self._learn_hostkeys(ip)
             self._wait_ready(ip)
         except GceError as e:
-            log(f"creating {self.name} in {zone} failed: {e.reason} {e.message}")
+            log.warning(f"creating {self.name} in {zone} failed: {e.reason} {e.message}")
             self._delete_quietly()
             if self._refused_service_account(e):
                 sa = self.vm_service_account
@@ -485,11 +516,12 @@ class Broker:
                 out["blocking"] = self.quota()["blocking"]
             return out
         except (TimeoutError, HostKeyError) as e:
-            log(f"creating {self.name} in {zone} failed: {e}")
+            log.warning(f"creating {self.name} in {zone} failed: {e}")
             self._delete_quietly()
             return {"error": "gce", "message": str(e)}
         self._adopt(ip)
-        log(f"{self.name} is up in {zone}")
+        log.info(f"created {self.name} ({self.machine_type}) in {zone}, run {self.run_id}, "
+                 f"in {time.monotonic() - began:.0f} s")  # LOG-23, LOG-26
         return {"vm": self.describe()}
 
     def zones(self) -> list[str]:
@@ -506,7 +538,7 @@ class Broker:
         except GceError as e:
             if e.status != 403:
                 raise
-            log(f"listing the zones was refused ({e.message}): trying every zone of {self.region}")
+            log.warning(f"listing the zones was refused ({e.message}): trying every zone of {self.region}")
             return sorted(z.rsplit("/", 1)[-1] for z in self.compute.get(f"regions/{self.region}").get("zones", []))
 
     def _refused_service_account(self, e: GceError) -> bool:
@@ -521,7 +553,7 @@ class Broker:
         with self.busy:
             if not self.vm:
                 return
-            log(f"deleting {self.name}: {why}")
+            log.info(f"deleting {self.name} in {self.zone}, run {self.run_id}: {why}")  # LOG-23
             if not wait:
                 self.vm = None
                 self._delete_quietly()
@@ -530,7 +562,7 @@ class Broker:
                 self.compute.wait(self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}"), self.zone)
             except GceError as e:
                 if e.status != 404:
-                    log(f"deleting {self.name} failed: {e.message}")
+                    log.warning(f"deleting {self.name} failed: {e.message}")
                     raise GceError(e.reason, f"deleting {self.name} failed, it is kept: {e.message}", e.status) from None
             self.vm = None
 
@@ -689,7 +721,7 @@ class Broker:
         try:
             self.keep.remove(KNOWN_HOSTS)
         except Exception as e:  # noqa: BLE001 - the service gone: said; the VM goes all the same
-            log(f"forgetting the host keys failed: {getattr(e, 'message', None) or e}")
+            log.warning(f"forgetting the host keys failed: {getattr(e, 'message', None) or e}")
 
     def _wait_ready(self, ip: str) -> None:
         """Until the broker's own key logs in: the startup script has put both keys in place. A host
@@ -715,7 +747,7 @@ class Broker:
             self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}")
         except GceError as e:
             if e.status != 404:
-                log(f"deleting {self.name} failed: {e.message}")
+                log.warning(f"deleting {self.name} failed: {e.message}")
 
     def ssh(self, ip: str, command: str) -> str | None:
         """command's output as the broker in the VM, or None if it could not be run; HostKeyError where
@@ -738,7 +770,7 @@ class Broker:
         try:
             out = self.ssh(vm["ip"], PROBE) if vm else None
         except HostKeyError as e:
-            log(f"the idle watch's login was refused: {e}")
+            log.warning(f"the idle watch's login was refused: {e}")
             out = None
         try:
             return int((out or "0").strip() or 0) > 0
@@ -761,14 +793,14 @@ class Broker:
         ip = next((a.get("natIP") for n in inst.get("networkInterfaces", [])
                    for a in n.get("accessConfigs", []) if a.get("natIP")), None)
         if self.fresh_keys or not self.hostkeys or inst.get("status") != "RUNNING":
-            log(f"deleting {self.name} left from before")
+            log.info(f"deleting {self.name} in {self.zone}, run {self.run_id}: left from before")
             self._delete_quietly()
             return
         if ip:
             self._write_known_hosts(ip)
             created = inst.get("creationTimestamp")
             self._adopt(ip, datetime.datetime.fromisoformat(created).isoformat(timespec="seconds") if created else None)
-            log(f"{self.name} kept from before")
+            log.info(f"{self.name} in {self.zone}, run {self.run_id}: kept from before")
 
     def sweep(self) -> None:
         """Delete this host's VMs whose run has no broker left (a host restart, a killed broker)."""
@@ -779,11 +811,11 @@ class Broker:
                 if not run or run == self.run_id or broker_alive(run):
                     continue
                 zone = inst.get("zone", "").rsplit("/", 1)[-1]
-                log(f"sweeping {inst['name']} in {zone}: its run {run} has no broker")
+                log.info(f"sweeping {inst['name']} in {zone}: its run {run} has no broker")
                 try:
                     self.compute.call("DELETE", f"zones/{zone}/instances/{inst['name']}")
                 except GceError as e:
-                    log(f"sweeping {inst['name']} failed: {e.message}")
+                    log.warning(f"sweeping {inst['name']} failed: {e.message}")
 
     def opened(self) -> None:
         with self.state:
@@ -825,7 +857,7 @@ class Broker:
         except GceError:
             return
         if inst is None or inst.get("status") in ("STOPPING", "TERMINATED"):
-            log(f"{self.name} is gone ({inst.get('status') if inst else 'deleted'})")
+            log.info(f"{self.name} is gone ({inst.get('status') if inst else 'deleted'})")
             with self.busy:
                 self.vm = None
             if inst:
@@ -941,12 +973,13 @@ def main(argv=None) -> int:
 
     listening = socket.socket(fileno=args.socket_fd)
     credentials, data = services_of(args.token_fd)
-    _log_to.append(data)
+    if data is not None:
+        log.to.append(data)
     try:
         token = google_token(args.service_account, args.credential_file)
         token()
     except Exception as e:  # noqa: BLE001 - google-auth's errors are many; each ends the start the same way
-        log(f"gcp-vm: no Google token{' for ' + args.service_account if args.service_account else ''} "
+        log.error(f"no Google token{' for ' + args.service_account if args.service_account else ''} "
             f"(gcloud auth application-default login? roles/iam.serviceAccountTokenCreator?): {e}")
         return 2
     try:
@@ -957,13 +990,13 @@ def main(argv=None) -> int:
                         service_account=args.service_account, ssh_port=args.ssh_port,
                         credentials=credentials, data=data)
     except Exception as e:  # noqa: BLE001 - the plugin data service's refusal, or its being out of reach
-        log(f"gcp-vm: the run's keys cannot be kept in the plugin data service: {getattr(e, 'message', None) or e}")
+        log.error(f"the run's keys cannot be kept in the plugin data service: {getattr(e, 'message', None) or e}")
         return 2
     broker.announce()
     try:
         broker.resume()
     except GceError as e:
-        log(f"gcp-vm: {e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}")
+        log.error(f"{e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}")
         return 2
 
     server = serve(broker, listening)
@@ -986,7 +1019,7 @@ def main(argv=None) -> int:
             _quietly(broker.tick)
 
     threading.Thread(target=watch, daemon=True).start()
-    log(f"serving {args.run_id}'s VM ({args.machine_type} in {args.region}, project {args.project})")
+    log.info(f"serving {args.run_id}'s VM ({args.machine_type} in {args.region}, project {args.project})")
     server.serve_forever()
     server.server_close()
     return 0
@@ -1002,11 +1035,18 @@ def _alive(pid: int) -> bool:
         return True
 
 
+_failing = {}  # what the watch calls, each a repeated operation (LOG-34..LOG-36)
+
+
 def _quietly(fn, *args) -> None:
     try:
         fn(*args)
     except Exception as e:  # noqa: BLE001 - the watch outlives any one failed call
-        log(f"{getattr(fn, '__name__', fn)}: {e}")
+        _failing.setdefault(fn, Repeated(log, f"the idle watch's {getattr(fn, '__name__', fn)}")).failed(
+            str(e) or "no reason given", "tried again at its next beat")  # LOG-34, LOG-35
+        return
+    if fn in _failing:
+        _failing[fn].succeeded()  # LOG-36
 
 
 if __name__ == "__main__":

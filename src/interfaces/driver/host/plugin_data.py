@@ -19,9 +19,8 @@ plugin data service): a run opened on it, and a run deleted for good on every se
 from __future__ import annotations
 
 import os
-import sys
 
-from common.host import Die
+from common.host import Die, warn
 from services.agent.host.client import AgentService
 from services.credentials.host.client import Credentials
 from services.credproxy.host.client import CredentialProxy
@@ -58,7 +57,7 @@ class RunPluginData:
         try:
             self.service.close_run(self.run)
         except Error as e:
-            print(f"⚠️  {e.message}", file=sys.stderr, flush=True)
+            warn("sandbox", f"closing the run on a service failed: {e.message}; it closes the run itself once the run's process ends")
 
 
 class RunAgent(RunPluginData):

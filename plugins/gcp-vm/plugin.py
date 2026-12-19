@@ -25,6 +25,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from common.host import warn
+
 READY = 30  # seconds the broker has to say it serves on its socket once started (VM-117)
 LIVE = 2  # seconds between two looks at the runs' VMs: what comes and goes within seconds
 SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
@@ -90,7 +92,7 @@ def start(run):
     # the broker inherits, never on its command line (SVC-32). It writes no file on the host itself.
     token = run.token_fd()
     args += ["--token-fd", str(token)]
-    served_before = _log(run).count(SERVING)
+    served_before = broker_log(run).count(SERVING)
     try:
         broker = subprocess.Popen([str(run.dir / "host/broker.py"), *args], stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, pass_fds=(token, sock))
@@ -112,11 +114,11 @@ def start(run):
     # It serves once it says so in its log (its resume of the run's VM done, VM-84): a line more than
     # the log held before it started (a broker of the run's before may have said it too).
     deadline = time.monotonic() + READY
-    while _log(run).count(SERVING) <= served_before:
+    while broker_log(run).count(SERVING) <= served_before:
         if broker.poll() is not None:
-            run.die(f"the broker exited during startup.\n{_log(run)}")
+            run.die(f"the broker exited during startup.\n{broker_log(run)}")
         if time.monotonic() > deadline:
-            run.die(f"the broker did not answer on its socket in {READY} s.\n{_log(run)}")
+            run.die(f"the broker did not answer on its socket in {READY} s.\n{broker_log(run)}")
         time.sleep(0.1)
 
     machine_type = env.get("GCP_VM_MACHINE_TYPE") or MACHINE_TYPE
@@ -154,10 +156,10 @@ def _forget(run) -> None:
         for key in run.data.list("run"):
             run.data.remove("run", key)
     except Exception as e:  # noqa: BLE001 - the service gone: the entries go with the run (forget_run)
-        print(f"⚠️  gcp-vm: the run's entries stay until the run is deleted: {getattr(e, 'message', None) or e}", flush=True)
+        warn("gcp-vm", f"the run's entries stay until the run is deleted: {getattr(e, 'message', None) or e}")
 
 
-def _log(run) -> str:
+def broker_log(run) -> str:
     try:
         return run.data.get("run", LOG) or ""
     except Exception:  # noqa: BLE001 - nothing to show

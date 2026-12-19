@@ -450,7 +450,7 @@ def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(mon
     state.sessions.update(a=a, b=b, c=NS(), o=orchestrator)  # c: resumed or deleted meanwhile
     sessions.revive([a, b, gone, orchestrator])
     assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", "reviewer", None), ("", "resume", "r2", "lead", "work")]
-    assert "could not resume session b (@work bad): no such run" in capsys.readouterr().err
+    assert "session b (@work, run bad): could not resume it: no such run" in capsys.readouterr().err
 
 
 def test_a_daemon_that_does_not_answer_is_said_and_asked_again(monkeypatch, capsys):

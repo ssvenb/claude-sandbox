@@ -3,6 +3,7 @@ test's own standing for the driver interface's (the service knows no plugin): it
 scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POLL-25, POLL-26)."""
 import json
 import os
+import re
 import threading
 import time
 import tempfile
@@ -679,8 +680,8 @@ def test_an_unchanged_answer_queues_no_build_while_one_after_a_failed_build_is_o
 # --- the log --------------------------------------------------------------------------------------
 
 def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
-    """POLL-26: the project's name and why on standard error, unless its previous catalog failed
-    for the same reason."""
+    """POLL-26, LOG-34..LOG-36: the project's name and why on a warning line of the diagnostics,
+    unless its previous catalog failed for the same reason; its recovery one info line."""
     answers = []
 
     def job(args, plugin):
@@ -699,11 +700,14 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
         daemon.Poll._run_catalog(stub, p)
         return capsys.readouterr().err
 
-    assert catalog(False, "Project config is not JSON") == "❌ polling service: Project 'p': Project config is not JSON\n"
-    assert catalog(False, "Project config is not JSON") == ""
-    assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"
-    assert catalog(True, {"sources": [], "plugins": []}) == "" and p.error is None
-    assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"
+    warned = re.compile(r"^\S+ WARNING polling service: project p: its catalog failed: (.*); tried again in 60 s or once its files change\n$")
+    assert warned.match(catalog(False, "Project config is not JSON")).group(1) == "Project config is not JSON"
+    assert catalog(False, "Project config is not JSON") == ""  # at debug alone, which is off
+    assert warned.match(catalog(False, "no such plugin")).group(1) == "no such plugin"
+    back = catalog(True, {"sources": [], "plugins": []})
+    assert re.match(r"^\S+ INFO polling service: project p: its catalog succeeded after failing for \d+ s: read\n$", back), back
+    assert p.error is None
+    assert warned.match(catalog(False, "no such plugin")).group(1) == "no such plugin"
 
 
 def test_without_a_job_command_it_refuses_to_start_naming_install_sh(monkeypatch):

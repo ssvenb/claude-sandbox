@@ -179,7 +179,7 @@ def test_a_projects_image_names_its_file_and_is_asked_about_by_it(host):
 def test_old_images_left_in_place_do_not_stop_the_run(host, capsys):
     host.docker.built, host.docker.codes["remove"] = [built([])], 1
     assert run(host) == 0
-    assert "Old sandbox images not removed: no daemon" in capsys.readouterr().out
+    assert "⚠️  sandbox: old sandbox images not removed: no daemon" in capsys.readouterr().err
 
 
 def test_a_failed_build_is_the_runs_exit_status_and_starts_nothing(host):

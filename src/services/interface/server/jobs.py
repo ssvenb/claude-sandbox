@@ -117,6 +117,13 @@ def kill(pid: int, unit: str | None = None, environ=None) -> None:
                            check=False)
 
 
+def handed_log(job_env: dict, environ) -> None:
+    """LOG-13: the daemon's own CLAUDE_SANDBOX_LOG, where it has one, handed its job (debug on in a
+    service is debug on in its jobs)."""
+    if environ.get("CLAUDE_SANDBOX_LOG") is not None:
+        job_env["CLAUDE_SANDBOX_LOG"] = environ["CLAUDE_SANDBOX_LOG"]
+
+
 def first_line(text: bytes) -> str:
     for line in text.decode("utf-8", "replace").splitlines():
         if line.strip():
@@ -138,6 +145,7 @@ def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=N
         job_env[wire.TOKEN_VARIABLE] = token
     else:
         job_env.pop(wire.TOKEN_VARIABLE, None)
+    handed_log(job_env, environ)
     words = scopes(environ)
     unit = None
     command = list(argv)
@@ -227,6 +235,7 @@ def start(argv: list[str], env: dict, token: str | None, stdout: int | None = No
         job_env[wire.TOKEN_VARIABLE] = token
     else:
         job_env.pop(wire.TOKEN_VARIABLE, None)
+    handed_log(job_env, environ)
     words = scopes(environ)
     unit = None
     command = list(argv)
@@ -270,6 +279,7 @@ class Worker:
             job_env[wire.TOKEN_VARIABLE] = token
         else:
             job_env.pop(wire.TOKEN_VARIABLE, None)
+        handed_log(job_env, self.environ)
         words = scopes(self.environ)
         self.unit = None
         command = list(argv)

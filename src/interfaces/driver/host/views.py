@@ -49,7 +49,7 @@ from pathlib import Path
 if __name__ == "__main__":  # a job, as a process of its own: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from common.host import SANDBOX, Die  # noqa: E402
+from common.host import SANDBOX, Die, as_job, say  # noqa: E402
 from interfaces.agent.host.agents import resolve_agent  # noqa: E402
 from interfaces.driver.host.auth import apply_auth  # noqa: E402
 from interfaces.driver.host.scopes import settings_dir  # noqa: E402
@@ -370,7 +370,7 @@ def worker(name: str, plugin: str, source_: str) -> int:
     sys.stdout = sys.stderr
     _prctl()(36, 1)  # PR_SET_CHILD_SUBREAPER: an orphan of a call's is this worker's, killed with it
 
-    def say(value) -> None:
+    def answer(value) -> None:
         try:
             data = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
         except (TypeError, ValueError) as e:
@@ -384,9 +384,9 @@ def worker(name: str, plugin: str, source_: str) -> int:
         if api is None or source_ not in api.sources:
             raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
     except BaseException as e:  # noqa: BLE001 - whatever it was, the service says it
-        say({"error": str(e) or type(e).__name__})
+        answer({"error": str(e) or "it failed without saying why"})
         return 0
-    say({"ready": True})
+    answer({"ready": True})
     for _ in calls:
         try:
             view = view_env(api, ctx.env, name, JOB)
@@ -400,7 +400,7 @@ def worker(name: str, plugin: str, source_: str) -> int:
             said = {"error": str(e) or type(e).__name__}
         for stream in (sys.stdout, sys.stderr):
             stream.flush()
-        say(said)
+        answer(said)
         _reap()
     return 0
 
@@ -465,9 +465,10 @@ def job(argv: list[str]) -> dict:
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] != "job":
-        print("usage: views.py job paths | catalog P | worker P PLUGIN NAME | action P PLUGIN NAME ARG",
-              file=sys.stderr)
+        say("usage: views.py job paths | catalog P | worker P PLUGIN NAME | action P PLUGIN NAME ARG",
+            file=sys.stderr)
         return 2
+    as_job()  # LOG-16: no info or debug line on its standard error
     os.chdir(SANDBOX)
     if argv[1:2] and argv[1] in credentials.RUN_JOBS:  # a run's job: the run's environment, as it is
         return credentials.run_job(argv[1:])

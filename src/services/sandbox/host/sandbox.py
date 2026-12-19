@@ -13,9 +13,10 @@ own environment. Nothing here knows an agent, a plugin or a project.
 from __future__ import annotations
 
 import os
+import time
 
 import orchestration.host  # noqa: F401  puts layer 2's flat module on the path
-from common.host import SANDBOX, Die, say
+from common.host import SANDBOX, Die, say, warn
 from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL, build_lock,
                                       inputs as image_inputs, lock_file, tag as image_tag)
 from sandbox_docker import OWNER, DockerFailed, Refused, connect, spec as sandbox_spec  # noqa: E402
@@ -104,6 +105,8 @@ class Host:
                     else:
                         # On the newest base images (INST-133); labelled whose it is, to find it
                         # once that project or group is gone (INST-138).
+                        say(f"🔨 Building the image {image}")  # LOG-04
+                        began = time.monotonic()
                         built = docker.build(image, context=str(SANDBOX), pull=True,
                                              labels={INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind,
                                                      NAME_LABEL: name, **({FILE_LABEL: file} if file else {}),
@@ -111,6 +114,7 @@ class Host:
                                              build_args=dict(pairs(build_args)))
                         if built:
                             return built
+                        say(f"🧱 Image built in {time.monotonic() - began:.0f} s: {image}")  # LOG-26
                 finally:
                     # Built or not, before another session checks its own (INST-46).
                     self.remove_old(current)
@@ -119,6 +123,7 @@ class Host:
             # services at host.docker.internal from inside: the container has a network of its
             # own, and nothing it serves is published (dev-server's demo container shows you the checkout).
             handed = sandbox_spec(spec)
+            say(f"📦 Starting the container {container_name(run_id)}")  # LOG-04
             cid = docker.create(name=container_name(run_id), image=image, env={**env, **handed["env"]},
                                 mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
                                 interactive=True, tty=tty, remove=True, host_gateway=True,
@@ -155,4 +160,4 @@ class Host:
             if old:
                 self.docker.remove_images(old)
         except (Refused, DockerFailed) as e:
-            say(f"⚠️  Old sandbox images not removed: {e}")
+            warn("sandbox", f"old sandbox images not removed: {e}; they are tried again after the next build")

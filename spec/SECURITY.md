@@ -251,7 +251,7 @@ later, by whoever reads the user's journal or a run's log files, and kept with n
 not rotated): no line of them, at any level, debug included, shall hold a secret or the user's
 content.
 
-- **SEC-86** The sandbox shall write no secret's value (a token, a cookie, a setup key, a password, a private key, the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header, a credential file's contents) to its diagnostics (the journal, a terminal's diagnostic lines, `broker.log`, `demo.log`, a run's refresh log) at any level, debug included, and shall name a credential there by its name and its path alone.
+- **SEC-86** The sandbox shall write no secret's value (a token, a cookie, a setup key, a password, a private key, the value of an `Authorization`, `Proxy-Authorization` or `Cookie` header, a credential file's contents) to its diagnostics (the journal, a terminal's diagnostic lines, `broker.log`, `demo.log`) at any level, debug included, and shall name a credential there by its name and its path alone.
 - **SEC-87** When the sandbox writes a URL to its diagnostics, it shall leave out its query string, its fragment and any user name or password in it (`https://host/path`), at any level, debug included.
 - **SEC-88** The sandbox shall write to its diagnostics no body of a request or of a response that passes through the credential proxy (its forwarder in the container included) or the upstream proxy, at any level, debug included.
 - **SEC-89** The sandbox shall write to its diagnostics no user content (a chat message, a prompt, the agent's answer, an image, a workspace file's contents), at any level, debug included.

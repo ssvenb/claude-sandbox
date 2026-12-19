@@ -114,9 +114,9 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server and every service daemon of layer 3, [Services](#services)) all
 run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets it, `SANDBOX_SETTINGS_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH`, where its own environment sets it, `SANDBOX_SETTINGS_DIR`, and, where its own environment sets `CLAUDE_SANDBOX_LOG` to `debug` (LOG-12), `CLAUDE_SANDBOX_LOG=debug`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
-- **INST-90** When the web UI server or a service daemon (SVC-01: the session daemon, the polling service, the delegation service and the others) starts, it shall take `PATH` and `SANDBOX_SETTINGS_DIR` from the environment file over those it inherited, and leave `SANDBOX_SETTINGS_DIR` unset where the file lacks it.
+- **INST-90** When the web UI server or a service daemon (SVC-01: the session daemon, the polling service, the delegation service and the others) starts, it shall take `PATH`, `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG` from the environment file over those it inherited, and leave `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG` each unset where the file lacks it.
 - **INST-91** If the environment file is missing, then the web UI server and each service daemon (SVC-01) shall each refuse to start, naming the file and `./install.sh`.
 - **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
 
@@ -1295,7 +1295,8 @@ may stay valid beyond 24 hours, a deliberate exception to SEC-10 that the user a
 - **TOK-14** While a run lasts, the sandbox shall mint each of its tokens again every 40 minutes in the background (tokens live 1 hour).
 - **TOK-15** The sandbox shall track each token's refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
 - **TOK-16** If a refresh fails, then the sandbox shall keep the previous token and retry a minute later.
-- **TOK-17** The sandbox shall write each refresh attempt to the run's refresh log, whose path the run shows when it first mints its tokens, not to the agent's terminal.
+- **TOK-17** The sandbox shall write no refresh attempt to the agent's terminal, and the line the run shows when it first mints its tokens shall name `journalctl --user -u claude-sandbox-credentials.service` as where the run's refreshes are logged.
+- **TOK-74** When the credentials service refreshes a run's credential, it shall log the refresh in its diagnostics (LOG-08, component `credentials`), naming the run's id: a refresh that succeeds on one info line naming the credential and when it expires (LOG-22), a failed one as LOG-34..LOG-36 say, its warning saying that it retries in a minute (TOK-16), and each retry on a debug line.
 - **TOK-19** When a refresh succeeds, the sandbox shall replace the token's file atomically.
 - **TOK-21** Where a run with a repo that is not a project group's run (TOK-69) has a github-app token entry (or `--set GH_AUTH`, TOK-08), the token-auth plugin shall answer a request through the token interface (PLG-33) for the run's `github-token` with an App installation token scoped to the run's repo, minted on that request with the permissions its entry asks for (TOK-35, TOK-36), unless the mint fails (PLG-36).
 - **TOK-33** Where a run has a github-app token entry (or `--set GH_AUTH`), the token-auth plugin shall answer a request through the token interface for the run's `github-token-all` with an App installation token covering every repo of the App's installation, with read on contents, pull requests, issues, actions, checks, statuses and metadata, and write on issues where the run's `github-token` asks for write on any permission.
@@ -2015,7 +2016,7 @@ files. What a line must never hold is in [SECURITY.md](SECURITY.md#logging) (SEC
 - **LOG-01** The sandbox's Python code that runs on the host (under `src/`, `drivers/`, `plugins/` and `agents/`, the installer included) shall write its user output only through the user output functions of `common.host` (`say`, `step`, `ok`, `warn` and `Die`), and define no function of its own that writes user output (no module's own `say`, `warn`, `log` or `die`).
 - **LOG-02** When the sandbox's host code warns the user (`warn`), it shall write the one line `⚠️  COMPONENT: MESSAGE` (the emoji, then two spaces) to its standard error and go on, COMPONENT naming the component that warns.
 - **LOG-03** If the sandbox's host code refuses what it was asked (`Die`) in a process that the refusal ends, then it shall write `❌ COMPONENT: MESSAGE` to its standard error and exit with status 1, COMPONENT naming the component that refuses and MESSAGE saying what the user can do about it (the setting, file or command to change).
-- **LOG-04** While a run starts, the sandbox shall write one line of user output as each of these stages begins: building the run's image, minting its credentials, starting its container, and starting each sibling container or VM a plugin starts for it; where a stage keeps a log of its own (the refresh log, TOK-17; `broker.log`, VM-106; `demo.log`), that line shall name where to find it.
+- **LOG-04** While a run starts, the sandbox shall write one line of user output as each of these stages begins: building the run's image, minting its credentials, starting its container, and starting each sibling container or VM a plugin starts for it; where a stage keeps a log of its own (the credentials service's journal for the run's refreshes, TOK-17; `broker.log`, VM-106; `demo.log`), that line shall name where to find it.
 - **LOG-05** If a run goes on with something left out or failed that its user would otherwise find out only later (a plugin left out, a certificate skipped, CA-05, an AnyConnect logout that failed, AC-16, a VM or demo that did not start, retries given up, LOG-28), then the sandbox shall warn the run's user (LOG-02), saying what was left out or failed and what happens next.
 - **LOG-06** The sandbox shall write no stack trace, and no exception's class name in place of a reason (a bare `KeyError`), to user output: such detail goes to the diagnostics at debug (LOG-12).
 - **LOG-07** The web UI's own code (`web/src`, `plugins/*/web`, `agents/*/web`) shall write nothing to the browser's console (`console.log`, `console.info`, `console.warn`, `console.error`, `console.debug`), and show the user its errors as notices (`notify()`).
@@ -2029,7 +2030,7 @@ files. What a line must never hold is in [SECURITY.md](SECURITY.md#logging) (SEC
 - **LOG-12** The sandbox shall write diagnostic lines at error, warning and info whatever its environment says, and lines at debug only where its environment sets `CLAUDE_SANDBOX_LOG=debug`; any other value of `CLAUDE_SANDBOX_LOG` leaves debug off.
 - **LOG-13** When a host process starts a job (SVC-41) or a run's container, it shall hand the job or the container its own `CLAUDE_SANDBOX_LOG`, where it has one, so that debug on in a service daemon or a run is debug on in its jobs and in the run's container-side helpers.
 - **LOG-14** The run container's helpers that the host starts or mounts (the credential proxy's forwarder, the token-auth plugin's metadata server) shall write their diagnostic lines in LOG-10's format, with LOG-12's levels, and in no other (no bare `HH:MM:SS` stamp).
-- **LOG-15** The sandbox shall write each line of its log files (the gcp-vm broker's `broker.log`, VM-106; the dev-server demo's `demo.log`; a run's refresh log, TOK-17) in LOG-10's format, at debug only as LOG-12 says: a plugin's log through the plugin data service's append (DATA-03, DATA-10), the refresh log by the credentials service itself (SVC-50).
+- **LOG-15** The sandbox shall write each line of its log files (the gcp-vm broker's `broker.log`, VM-106; the dev-server demo's `demo.log`) in LOG-10's format, at debug only as LOG-12 says, through the plugin data service's append (DATA-03, DATA-10).
 - **LOG-16** A job of the service interface (SVC-41) shall write to its standard error no diagnostic line at info or debug, so that the first line of its standard error stays the reason its call failed (SVC-46) and a mint's standard error stays what the run shows as its warning or error (TOK-11, TOK-12).
 
 ### When to log
@@ -2055,12 +2056,12 @@ files. What a line must never hold is in [SECURITY.md](SECURITY.md#logging) (SEC
 ### Repeated failures
 
 A repeated operation is one the sandbox makes again until it succeeds or on a schedule, with no last
-attempt: a project's catalog (POLL-26, POLL-30), a source's poll, a reconnection.
+attempt: a project's catalog (POLL-26, POLL-30), a source's poll, a credential's refresh (TOK-16), a reconnection.
 
 - **LOG-34** If a repeated operation fails, then the sandbox shall log one warning line naming the operation, what it concerns and why, unless its previous attempt failed for the same reason (the same message): an attempt that fails the same way logs nothing above debug.
 - **LOG-35** If a repeated operation fails for a reason other than its previous attempt's, then the sandbox shall log the new reason on a warning line as LOG-34 says.
 - **LOG-36** When a repeated operation succeeds after one or more failed attempts, the sandbox shall log one info line naming the operation and how long it failed, in seconds from its first failed attempt.
-- **LOG-37** The sandbox shall apply LOG-34..LOG-36 to every repeated operation but the refresh of a run's credentials, each of whose attempts the run's refresh log keeps (TOK-17).
+- **LOG-37** The sandbox shall apply LOG-34..LOG-36 to every repeated operation, the refresh of a run's credentials included (TOK-16, TOK-74).
 
 ### Shell scripts
 

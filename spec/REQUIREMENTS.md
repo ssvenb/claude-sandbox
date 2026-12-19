@@ -2014,13 +2014,13 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ## Tests in CI
 
-How the repository's tests are laid out and when CI runs them: unit tests on every push, integration
-and acceptance tests in the integration stage, a pull request that is not a draft, and besides only the
-acceptance tests a push changes.
+How the repository's tests are laid out and when CI runs them: unit tests on every push and all of them
+on a pull request that is not a draft, integration and acceptance tests in the integration stage, a pull
+request that is not a draft, and besides only the acceptance tests a push changes.
 
 - **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`); `spec/` is no component: the model check's tests in `spec/tests/` keep no such split and run only as SPEC-10 says.
 - **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
-- **CI-06** CI shall take what a push changes, for the tests it runs on that push, on every branch, the default branch included, as what the push changes against the branch's head before the push, or, where the branch has no head before the push (a new branch) or that head is not an ancestor of the pushed commit (as after a force-push), against the pushed commit's parent commit, and, where that commit has no parent, as every file of that commit.
+- **CI-06** CI shall take what a push changes, for the tests it runs on that push, on every branch, the default branch included, as what the push changes against the branch's head before the push, or, where the branch has no head before the push (a new branch) or that head is not an ancestor of the pushed commit (as after a force-push), as every file that one of the push's commits changes against its first parent, or every file of it where it has no parent, the push's commits being those reachable from the pushed commit and from no branch head the repository held before the push, the pushed branch's own included, whatever number of commits the push event lists.
 - **CI-07** CI shall take what a pull request changes as what it changes against its base branch.
 
 On a push, the unit tests and the acceptance folders it changes:
@@ -2033,9 +2033,9 @@ On a push, the unit tests and the acceptance folders it changes:
 - **CI-04** When a push changes a file under a component's `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
 - **CI-10** When a branch is pushed to, the default branch included, CI shall run on that push no integration tests, and no acceptance tests but those of the `acceptance/` folders CI-04 names.
 
-On a pull request, the integration stage:
+On a pull request, every unit test and the integration stage:
 
-- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes, and no unit tests.
+- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the unit tests of every component, the unit tests across components (`tests/unit/`), and the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes.
 - **CI-20** When a pull request into a branch other than the default branch is opened, reopened, pushed to or marked ready for review, CI shall take, for what CI-05 runs, neither the image's tests (`tests/e2e/`, CI-02) as depending on the files `.dockerignore` keeps out of the image (such as `plugins/*/tests/` and `agents/*/tests/`) or on the files of `src/services/` outside its `container/` parts, nor the tests across components (`tests/`) as depending on a plugin's or an agent's tests (`plugins/*/tests/`, `agents/*/tests/`).
 - **CI-21** When a pull request into the default branch that is not a draft and changes a file under `plugins/`, `agents/` or `src/services/`, their tests included, is opened, reopened, pushed to or marked ready for review, CI shall run the image's tests (`tests/e2e/`) and the integration and acceptance tests across components (`tests/`).
 - **CI-12** When a pull request that is not a draft and changes the shared test harness (`conftest.py`, `tests/support/`, `tests/stubs/`), the dependency pins (`pyproject.toml`, `uv.lock`) or the tests' workflow (`.github/workflows/tests.yml`) is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of every component.

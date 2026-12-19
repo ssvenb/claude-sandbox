@@ -70,7 +70,7 @@
 
 (not-modelled CI-01@4a9f9629cf89 "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@30848788eed9 "the tests' layout: a standalone fact, cannot conflict")
-(not-modelled CI-06@bf17de1b6bb5 "what a push changes: the situation's change variables, no outcome")
+(not-modelled CI-06@af78da824374 "what a push changes: the situation's change variables, no outcome")
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
 ; On a push.
@@ -85,8 +85,8 @@
 (clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
 
 ; On a pull request event.
-(clause CI-05@193a88195253 (and ready (or c-changed dep)) (c-integration runs) (a-acceptance runs))
-(clause CI-05@193a88195253 ready (c-unit none) (cross-unit none))
+(clause CI-05@f398fba24a26 (and ready (or c-changed dep)) (c-integration runs) (a-acceptance runs))
+(clause CI-05@f398fba24a26 ready (c-unit runs) (cross-unit runs))
 (not-modelled CI-20@3fa651121792 "what the image's tests and the tests across components depend on off the default branch: the situation's dep variable, no outcome")
 (clause CI-21@7a8a0aab23a3 (and ready into-trunk pas) (x-integration runs))
 (clause CI-12@2deceda33856 (and ready shared) (c-integration runs) (a-acceptance runs))

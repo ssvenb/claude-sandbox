@@ -2065,7 +2065,6 @@ attempt: a project's catalog (POLL-26, POLL-30), a source's poll, a credential's
 
 ### Shell scripts
 
-- **LOG-38** The shell scripts that run on the host from a checkout (`drivers/web/setup.sh` and the others), install.sh and install-host.sh aside, shall take their `say`, `warn` and `die` from one shared shell helper of the checkout and define none of their own.
 - **LOG-39** When a shell script of the sandbox's (install.sh and install-host.sh included) warns, it shall write `⚠️  COMPONENT: MESSAGE` to its standard error and go on; when it dies, it shall write `❌ COMPONENT: MESSAGE` to its standard error and exit with status 1, COMPONENT being the script's name or the component it speaks for.
 
 ## The requirements' formal model

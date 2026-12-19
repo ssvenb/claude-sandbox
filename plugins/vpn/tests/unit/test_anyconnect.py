@@ -429,7 +429,7 @@ def test_AC_01_AC_09_the_root_stage_connects_on_the_cookie_to_the_pinned_server(
 def test_AC_14_a_failed_connection_goes_on(rooted):
     done, _, _ = rooted(code=1)
     done.ok()
-    assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+    assert "CONNECTED=0 ROUTED=" in done.out and "⚠️  vpn: AnyConnect could not connect to vpn.example" in done.err
 
 
 def test_AC_10_AC_15_the_root_stage_waits_for_the_script_openconnect_runs_once_in_the_background(rooted):
@@ -449,13 +449,13 @@ def test_AC_14_a_tunnel_the_script_did_not_configure_is_no_connection(rooted, le
     """#449: openconnect exits 0 whatever its script does; connected means routed through tun0."""
     done, _, _ = rooted(background_first=True, leaves=leaves)
     done.ok()
-    assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+    assert "CONNECTED=0 ROUTED=" in done.out and "⚠️  vpn: AnyConnect could not connect to vpn.example" in done.err
 
 
 def test_AC_14_a_script_that_never_says_how_it_went_is_no_connection_and_openconnect_is_stopped(rooted, tmp_path):
     done, _, _ = rooted(background_first=True, leaves="exec sleep 10", wait=10)
     done.ok()
-    assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+    assert "CONNECTED=0 ROUTED=" in done.out and "⚠️  vpn: AnyConnect could not connect to vpn.example" in done.err
     pid = int((tmp_path / "root/run/vpn/anyconnect.pid").read_text())
     stat = Path(f"/proc/{pid}/stat")
     assert not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"  # gone, or a zombie no one reaps

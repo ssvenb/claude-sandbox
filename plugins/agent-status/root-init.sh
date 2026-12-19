@@ -4,6 +4,6 @@
 # to reach the agent's terminal. Owning the pty it already writes its TUI to grants nothing
 # new. No terminal (`docker run` without -t): nothing to report to, nothing to do.
 if _tty=$(tty 2>/dev/null); then
-  chown node "$_tty" 2>/dev/null || echo "⚠️  agent-status: could not hand $_tty to node" >&2
+  chown node "$_tty" 2>/dev/null || warn "agent-status: could not hand $_tty to node"
 fi
 unset _tty

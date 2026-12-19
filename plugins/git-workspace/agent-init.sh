@@ -28,8 +28,7 @@ AGENT_BRANCH_PREFIX="$BRANCH_PREFIX"
 AGENT_BRANCH="${RUN_BRANCH:-}"
 export RUN_ID AGENT_BRANCH AGENT_BRANCH_PREFIX
 if [ -z "$AGENT_BRANCH" ]; then
-  echo "❌ git-workspace: the run has no branch (RUN_BRANCH): the sandbox names one for every run" >&2
-  exit 1
+  die "git-workspace: the run has no branch (RUN_BRANCH): the sandbox names one for every run"
 fi
 
 # Whether the run took a branch origin had already (not one it cut): a new run on one has its pull
@@ -96,8 +95,7 @@ else
     # pushed, or one run.sh --branch names. Created HERE, before the agent starts, so all of its work
     # is on it. A URL repo's base branch (its project's, or its role's target branch) is first checked here.
     if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_BRANCH" >/dev/null; then
-      echo "❌ git-workspace: origin has no branch '$BASE_BRANCH' to cut from (set its base branch in the project's settings, or the role's target branch for the project group)" >&2
-      exit 1
+      die "git-workspace: origin has no branch '$BASE_BRANCH' to cut from (set its base branch in the project's settings, or the role's target branch for the project group)"
     fi
     git checkout -b "$AGENT_BRANCH" "origin/$BASE_BRANCH"
     echo "✅ Created branch $AGENT_BRANCH off origin/$BASE_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"

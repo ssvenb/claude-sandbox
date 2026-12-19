@@ -22,7 +22,7 @@ def test_stages_run_in_the_order_the_host_resolved(sb):
                 PLUGIN_ROOT=root, ENABLED_PLUGINS="b ghost c a").ok()
     assert run.prompt == f"b:{root}/b\na:{root}/a\n"
     assert run.out == "a=1 b=1 after=unset\n"   # sourced: exports reach the rest of the boot
-    assert "Unknown plugin 'ghost'" in run.err
+    assert "⚠️  sandbox: unknown plugin 'ghost'" in run.err
 
 
 def test_PLUGIN_ROOT_and_AGENT_ROOT_in_the_containers_environment_are_ignored(sb):
@@ -36,7 +36,7 @@ def test_PLUGIN_ROOT_and_AGENT_ROOT_in_the_containers_environment_are_ignored(sb
                    "ENABLED_PLUGINS": "p", "CREDENTIAL_PROXY_ROOT": sb.tmp / "absent"})
     plugin = subprocess.run(["sh", "-c", f'. "{REPO}/src/interfaces/plugin/container/plugins.sh"\n'
                              'plugin_run_stage agent-init'], env=env, capture_output=True, text=True)
-    assert "loaded" not in plugin.stdout and "Unknown plugin 'p'" in plugin.stderr
+    assert "loaded" not in plugin.stdout and "⚠️  sandbox: unknown plugin 'p'" in plugin.stderr
     agent = subprocess.run(["sh", "-c", f'. "{REPO}/src/interfaces/agent/container/agents.sh"'],
                            env={**env, "AGENT": "a"}, capture_output=True, text=True)
     assert agent.returncode == 1 and "no manifest at /opt/agents/a/agent.json" in agent.stderr
@@ -52,7 +52,7 @@ def test_container_agent_framework(sb):
     run = sb.sh('echo "$AGENT $AGENT_DIR"; agent_meta .managedSettings; agent_run_stage no-such-stage; echo ok',
                 AGENT=None).ok()
     assert run.out == f"claude {REPO}/agents/claude\n/etc/claude-code/managed-settings.json\nok\n"
-    sb.sh("true", AGENT="nope").dies("Unknown agent 'nope'")
+    sb.sh("true", AGENT="nope").dies("❌ sandbox: unknown agent 'nope'")
 
 
 def test_plugins_hand_their_settings_fragments_to_the_agent_service(sb):

@@ -6,8 +6,7 @@
 # The briefing goes into ~/.agents/AGENTS.md, the user-global instructions dsh puts into its system
 # prompt, so it costs no turn and is context rather than a task.
 if [ "${AGENT_UI:-}" != chat ]; then
-  echo "❌ deepseek: DeepSeek Harness has no terminal interface; start it as a web chat (the web UI, or run.sh --chat)." >&2
-  exit 1
+  die "deepseek: DeepSeek Harness has no terminal interface; start it as a web chat (the web UI, or run.sh --chat)."
 fi
 mkdir -p "$HOME/.agents"
 printf '%s\n' "${AGENT_PROMPT:-}" >"$HOME/.agents/AGENTS.md"

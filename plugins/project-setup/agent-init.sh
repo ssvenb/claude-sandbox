@@ -17,7 +17,7 @@ if [ -n "${PROJECT_SETUP:-}" ] && cd /workspace; then
       _ok="$_ok${_ok:+; }\`$_cmd\`"
     else
       _rc=$?
-      echo "⚠️  project-setup: setup command failed: $_cmd" >&2
+      warn "project-setup: setup command failed: $_cmd"
       _failed="$_failed${_failed:+; }\`$_cmd\` (exit status $_rc)"
     fi
   done <<_PS_COMMANDS

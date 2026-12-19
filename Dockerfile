@@ -140,6 +140,7 @@ RUN chown -R root:root /opt/plugins \
 #                   proxy's forwarder, the delegation contract's client
 #   interfaces      layer 4: what runs the plugins' and the agent's stages; layer 5: which of them
 #                   run, in which order
+COPY src/common/container /usr/local/lib/sandbox/common/container
 COPY src/orchestration/container /usr/local/lib/sandbox/orchestration/container
 COPY src/services/agent/container /usr/local/lib/sandbox/services/agent/container
 COPY src/services/credproxy/container /usr/local/lib/sandbox/services/credproxy/container

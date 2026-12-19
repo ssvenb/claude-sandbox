@@ -5,7 +5,7 @@
 #   gcloud            reads the token file itself on every call (auth/access_token_file)
 
 GCP_TOKEN_FILE=${GCP_TOKEN_FILE:-/run/credentials/gcp-token}
-[ -s "$GCP_TOKEN_FILE" ] || { echo "❌ token-auth: $GCP_TOKEN_FILE is missing" >&2; exit 1; }
+[ -s "$GCP_TOKEN_FILE" ] || die "token-auth: $GCP_TOKEN_FILE is missing"
 
 # A free port rather than a fixed one, so it never collides with one the agent's own work binds.
 mkdir -p "$HOME/.cache"

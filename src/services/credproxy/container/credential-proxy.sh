@@ -12,6 +12,9 @@
 # credential_proxy_forward leaves in CREDENTIAL_PROXY_BRIEFING what an agent should be told of the
 # routes (empty when there is none to tell of): whoever sourced this hands it to the agent.
 
+# shellcheck source=src/common/container/output.sh
+. "${SANDBOX_LIB:-/usr/local/lib/sandbox}/common/container/output.sh"  # warn and die (LOG-40)
+
 credential_proxy_forward() {
   _cp_root=${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}
   _cp_routes="" _cp_brief=""
@@ -21,7 +24,7 @@ credential_proxy_forward() {
       [ -n "$_cp_name" ] || continue
       _cp_sock="$_cp_dir/$_cp_name.sock"
       if [ ! -S "$_cp_sock" ]; then
-        echo "⚠️  credential-proxy: $_cp_sock is missing, skipping $_cp_name" >&2
+        warn "credential proxy: $_cp_sock is missing, skipping $_cp_name"
         continue
       fi
       _cp_routes="$_cp_routes $_cp_port=$_cp_sock"

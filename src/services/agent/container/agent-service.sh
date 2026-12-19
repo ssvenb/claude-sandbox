@@ -25,6 +25,8 @@
 
 if [ -z "${_SANDBOX_AGENT_SERVICE_SH:-}" ]; then
 _SANDBOX_AGENT_SERVICE_SH=1
+# shellcheck source=src/common/container/output.sh
+. "${SANDBOX_LIB:-/usr/local/lib/sandbox}/common/container/output.sh"  # warn and die (LOG-40)
 
 _AGENT_SERVICE_DIR="${SANDBOX_LIB:-/usr/local/lib/sandbox}/services/agent/container"
 
@@ -80,12 +82,12 @@ agent_launch_wrap() {
 agent_mcp_server() {
   _agent_mcp_timeout=null
   if [ "${1:-}" = --timeout ]; then
-    case ${2:-} in ''|*[!0-9]*) echo "❌ agent_mcp_server: --timeout takes seconds, got '${2:-}'" >&2; return 1 ;; esac
+    case ${2:-} in ''|*[!0-9]*) die "agent service: agent_mcp_server: --timeout takes seconds, got '${2:-}'" ;; esac
     _agent_mcp_timeout=$(($2 * 1000))
     shift 2
   fi
-  case ${1:-} in ''|*[!A-Za-z0-9_-]*) echo "❌ agent_mcp_server: '${1:-}' is not a server's name" >&2; return 1 ;; esac
-  [ -n "${2:-}" ] || { echo "❌ agent_mcp_server: $1 has no command" >&2; return 1; }
+  case ${1:-} in ''|*[!A-Za-z0-9_-]*) die "agent service: agent_mcp_server: '${1:-}' is not a server's name" ;; esac
+  [ -n "${2:-}" ] || die "agent service: agent_mcp_server: $1 has no command"
   _agent_mcp_name=$1
   shift
   AGENT_MCP_SERVERS=$(jq -cn --argjson servers "${AGENT_MCP_SERVERS:-"{}"}" --arg name "$_agent_mcp_name" --argjson timeout "$_agent_mcp_timeout" \
@@ -103,7 +105,7 @@ agent_mcp_tool_limit() {
     printf '%s' "${AGENT_MCP_TOOL_TIMEOUT:-}"
     return 0
   fi
-  case $1 in ''|*[!0-9]*) echo "❌ agent_mcp_tool_limit: takes seconds, got '$1'" >&2; return 1 ;; esac
+  case $1 in ''|*[!0-9]*) die "agent service: agent_mcp_tool_limit: takes seconds, got '$1'" ;; esac
   AGENT_MCP_TOOL_TIMEOUT=$1
   export AGENT_MCP_TOOL_TIMEOUT
 }
@@ -135,11 +137,11 @@ agent_settings_write() {
 # a plugin that works in its name (git-workspace's commits and branch): name, gitName, gitEmail,
 # branchPrefix. A field the agent leaves out is empty.
 agent_identity_set() {
-  case $1 in ''|*[!A-Za-z0-9]*) echo "❌ agent_identity_set: '$1' is not a field's name" >&2; return 1 ;; esac
+  case $1 in ''|*[!A-Za-z0-9]*) die "agent service: agent_identity_set: '$1' is not a field's name" ;; esac
   eval "AGENT_IDENTITY_$1=\$2; export AGENT_IDENTITY_$1"
 }
 agent_identity() {
-  case $1 in ''|*[!A-Za-z0-9]*) echo "❌ agent_identity: '$1' is not a field's name" >&2; return 1 ;; esac
+  case $1 in ''|*[!A-Za-z0-9]*) die "agent service: agent_identity: '$1' is not a field's name" ;; esac
   eval "printf '%s' \"\${AGENT_IDENTITY_$1:-}\""
 }
 

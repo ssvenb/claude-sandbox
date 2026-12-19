@@ -27,7 +27,7 @@ def served(sb, short_tmp, monkeypatch):
             return {} if args.get("close") else {"dir": str(short_tmp / "run-abc123")}
     monkeypatch.setattr(client, "Delegation", Delegation)
     monkeypatch.setattr(client, "sign", lambda identity, env=None: identity)
-    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1",  # the role orchestrates the group (ORC-219)
+    sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1",  # the role orchestrates the group (ORC-222)
                   SANDBOX_SETTINGS_DIR=str(sb.tmp))  # where sb.config writes roles.json (SET-31)
     yield sb
 
@@ -59,7 +59,7 @@ def test_limits_that_are_none_are_refused(served, setting, message):
 
 @pytest.mark.parametrize("orchestrates", [None, "", "0"], ids=["unset", "empty", "zero"])
 def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothing(served, orchestrates):
-    """ORC-220: no ORCHESTRATES=1: no socket asked for, nothing mounted, its limits not even read."""
+    """ORC-223: no ORCHESTRATES=1: no socket asked for, nothing mounted, its limits not even read."""
     served.env.pop("ORCHESTRATES")
     if orchestrates is not None:
         served.env["ORCHESTRATES"] = orchestrates
@@ -117,7 +117,7 @@ def test_without_the_socket_the_agent_gets_nothing_of_it(sb, tmp_path):
 
 
 def test_a_run_not_orchestrating_its_group_gets_no_tools_and_no_briefing_even_with_the_socket(sb, short_tmp):
-    """ORC-220: the socket there, but no ORCHESTRATES=1: no MCP server, no briefing, no word."""
+    """ORC-223: the socket there, but no ORCHESTRATES=1: no MCP server, no briefing, no word."""
     import socket
     s = socket.socket(socket.AF_UNIX)
     s.bind(str(short_tmp / "sessions.sock"))

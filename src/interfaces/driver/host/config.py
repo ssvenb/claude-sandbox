@@ -700,7 +700,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     # A project of the group with no such flow keeps its repo's default branch (roleTargetBranch off).
     if env.get("ROLE_TARGET_BRANCH") == "0":
         env.pop("TARGET_BRANCH", None)
-    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates (ORC-219).
+    # Handed only where set: the group's branch prefix (SET-23), and whether the role orchestrates (ORC-222).
     if not env.get("BRANCH_PREFIX", "").strip():
         env.pop("BRANCH_PREFIX", None)
     if env.get("ORCHESTRATES") != "1":

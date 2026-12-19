@@ -282,7 +282,7 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
 
 
 def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
-    """run.sh --group, the role orchestrating the group (ORC-219) with the orchestrator plugin switched on: the user's
+    """run.sh --group, the role orchestrating the group (ORC-222) with the orchestrator plugin switched on: the user's
     delegation service (drivers/orchestrator, started on its own, as its systemd unit starts it, in
     HOME's directory: ORC-59) opens the run's socket, which the container gets read-only, and closes it
     with the run."""

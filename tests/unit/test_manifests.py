@@ -321,7 +321,7 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_and_quali
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "quality-engineer", "requirements-engineer", "researcher", "reviewer"]
     lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]
     plugins = lead["groupSettings"]["personal"]["plugins"]
-    assert lead["groupSettings"]["personal"]["orchestrates"] is True  # it orchestrates the group (ORC-219)
+    assert lead["groupSettings"]["personal"]["orchestrates"] is True  # it orchestrates the group (ORC-222)
     assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "quality-engineer", "coder", "reviewer", "researcher"]
     assert plugins["orchestrator"]["maxSessions"] == 5  # one of each
     assert [t["access"] for t in plugins["token-auth"]["tokens"]] == ["read"]  # it writes nothing (ORC-163)

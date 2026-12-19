@@ -52,7 +52,7 @@ def test_a_projects_repo_is_its_files_own_repo(tmp_path):
 
 
 def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):
-    """ORC-219: its `orchestrates` per group, the sandbox's own setting; the orchestrator plugin's switch
+    """ORC-222: its `orchestrates` per group, the sandbox's own setting; the orchestrator plugin's switch
     alone makes no orchestrator."""
     (tmp_path / "roles.json").write_text(json.dumps({
         "lead": {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}, "lab": {"orchestrates": "yes"}}},

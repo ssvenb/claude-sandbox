@@ -31,7 +31,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     at = lambda *path: scopes.scope_at(path, owners)  # noqa: E731
     assert at("group") == at("repo") == "project"  # the project's repo: the sandbox's own (CFG-04)
     assert at("branchPrefix") == "group"  # the sandbox's own, the group's (SET-23)
-    assert at("orchestrates") == "role"  # the sandbox's own, a role's per group (ORC-219)
+    assert at("orchestrates") == "role"  # the sandbox's own, a role's per group (ORC-222)
     assert at("groups") == "system"
     assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"

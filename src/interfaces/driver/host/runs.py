@@ -280,7 +280,7 @@ def run(opts: dict) -> int:
         env["TARGET_BRANCH"] = opts["target"]
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}")
-    # A role that orchestrates the project's group runs as the group's run, never a project's (ORC-157, ORC-219).
+    # A role that orchestrates the project's group runs as the group's run, never a project's (ORC-157, ORC-222).
     if not opts["group"] and env.get("ORCHESTRATES") == "1":
         raise Die(f"The role {project.role} orchestrates the project group {project.group}: start the group's run instead"
                   f" (run.sh --group {project.group} --role {project.role}).")
@@ -401,7 +401,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         if opts["task"]:
             core["AGENT_TASK"] = opts["task"]
         # The run's branch (SET-80), the group's branch prefix where it sets one (SET-23), and whether
-        # the run's role orchestrates its group (ORC-219): the core's, for every stage.
+        # the run's role orchestrates its group (ORC-222): the core's, for every stage.
         for name in ("RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES"):
             if env.get(name):
                 core[name] = env[name]

@@ -185,7 +185,7 @@ describe('SettingsDialog', () => {
 });
 
 describe('rolesOf', () => {
-  it('takes the project groups each role orchestrates from the server\'s answer, reading no role setting (WEB-282, ORC-83)', () => {
+  it('takes the project groups each role orchestrates from the server\'s answer, reading no role setting (WEB-292, ORC-83)', () => {
     const roles = { config: {
       lead: { groupSettings: { work: { orchestrates: true } } },
       plugged: { groupSettings: { work: { plugins: { orchestrator: { enabled: true } } } } },

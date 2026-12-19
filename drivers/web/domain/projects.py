@@ -328,7 +328,7 @@ def add_project(name, repo, group):
     except Die as e:
         raise ValueError(str(e)) from None
     config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip())
-                                 else {"repo": repo})  # the sandbox's own (CFG-04); no plugin switched on (WEB-284)
+                                 else {"repo": repo})  # the sandbox's own (CFG-04); no plugin switched on (WEB-293)
     check_config(config)
     storage.write_json(config_file(name), config)
 

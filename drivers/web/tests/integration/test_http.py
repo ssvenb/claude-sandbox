@@ -178,7 +178,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
                 {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
-                {"effort": "high"}, {"model": "opus"}, {"orchestrates": True},  # a role's (SET-57, SET-77, ORC-219)
+                {"effort": "high"}, {"model": "opus"}, {"orchestrates": True},  # a role's (SET-57, SET-77, ORC-222)
                 {"branchPrefix": "bot"},  # a group's (SET-23)
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400

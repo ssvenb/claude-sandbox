@@ -237,7 +237,7 @@ def test_a_start_outside_its_group_or_as_its_own_role_is_refused(orch, project, 
 
 
 def orchestrating(orch, role, *groups):
-    """`role` in the orch's roles.json, orchestrating `groups` (its `orchestrates`, ORC-219)."""
+    """`role` in the orch's roles.json, orchestrating `groups` (its `orchestrates`, ORC-222)."""
     path = Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json"
     roles = json.loads(path.read_text())
     roles[role] = {"groupSettings": {g: {"orchestrates": True} for g in groups}}
@@ -268,7 +268,7 @@ def test_a_session_whose_role_now_orchestrates_its_group_is_not_resumed(orch):
 
 
 def test_a_role_with_the_orchestrator_plugin_enabled_that_does_not_orchestrate_is_started(orch):
-    """ORC-219: the orchestrator plugin's switch alone makes no orchestrator: such a role is one it may start."""
+    """ORC-222: the orchestrator plugin's switch alone makes no orchestrator: such a role is one it may start."""
     path = Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json"
     roles = json.loads(path.read_text())
     roles["plugged"] = {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True}}}}}

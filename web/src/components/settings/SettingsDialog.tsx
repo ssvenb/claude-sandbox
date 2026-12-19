@@ -42,13 +42,13 @@ interface Props {
   onOpenProjects?: () => void;
   /** Back to the roles, from a role's sheet. */
   onOpenRoles?: () => void;
-  /** The roles as the server answers for them: which project groups each orchestrates (WEB-282). */
+  /** The roles as the server answers for them: which project groups each orchestrates (WEB-292). */
   roleInfo?: RoleInfo[];
 }
 
 /** The roles of roles.json, by name, each one's label where it has one, and the project groups each
  *  orchestrates where it orchestrates any, as the server answers for it (`RoleInfo.orchestrates`,
- *  WEB-282): what a role setting offers. */
+ *  WEB-292): what a role setting offers. */
 export function rolesOf(roles?: ProjectConfig, info: RoleInfo[] = []): { roles: string[]; roleLabels: Record<string, string>; roleOrchestrates: Record<string, string[]> } {
   const config = roles?.config ?? {};
   return {

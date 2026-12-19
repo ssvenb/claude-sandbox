@@ -111,7 +111,7 @@ def test_every_role_is_told_in_its_order_with_what_the_page_shows(home):
 
 
 def test_each_role_says_which_project_groups_it_orchestrates(home):
-    """ORC-219, WEB-282: the groups whose part of it sets `orchestrates`; the orchestrator plugin's switch
+    """ORC-222, WEB-292: the groups whose part of it sets `orchestrates`; the orchestrator plugin's switch
     alone is none."""
     roles.write_role("lead", {"groupSettings": {"work": {"orchestrates": True}, "home": {"orchestrates": False}}})
     roles.write_role("coder", {"groupSettings": {"home": {"orchestrates": True}}})

@@ -687,8 +687,8 @@ def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys
     assert orchestrate.stages == [] and docker(orchestrate, "create") == []
 
 
-def test_ORC_219_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orchestrate):
-    """ORC-219: the role's `orchestrates` for the group (here the configuration's own) on: ORCHESTRATES=1
+def test_ORC_222_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orchestrate):
+    """ORC-222: the role's `orchestrates` for the group (here the configuration's own) on: ORCHESTRATES=1
     for every stage; off: none."""
     assert orchestrate("--group", "test", config={**BASE, "orchestrates": True}) == 0
     assert orchestrate.stages[0].env["ORCHESTRATES"] == "1"

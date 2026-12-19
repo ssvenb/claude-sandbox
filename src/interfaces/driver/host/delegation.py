@@ -9,7 +9,7 @@ sessions themselves a driver asks the driver interface's `sessions` for.
     projects(env, group)    the projects of a project group, by name
     repo(env, project)      the repo a project's file names, "" for none
     roles(env)              every role: {name: {label, description}}
-    orchestrates(role)      the project groups a role orchestrates (its `orchestrates`, ORC-219)
+    orchestrates(role)      the project groups a role orchestrates (its `orchestrates`, ORC-222)
     orchestrators(env, group)   the roles that orchestrate `group`: none it may start (ORC-65)
 
     service = RunDelegation(env, run)   a run on the delegation service, where it answers:
@@ -63,7 +63,7 @@ def roles(env: dict) -> dict:
 
 
 def orchestrates(role) -> list[str]:
-    """The project groups `role` orchestrates: its `orchestrates` there, the sandbox's own setting (ORC-219)."""
+    """The project groups `role` orchestrates: its `orchestrates` there, the sandbox's own setting (ORC-222)."""
     per_group = role.get("groupSettings") if isinstance(role, dict) else None
     if not isinstance(per_group, dict):
         return []

@@ -11,7 +11,7 @@ import json
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from acceptance.services import ENVIRONMENT
@@ -64,6 +64,24 @@ class Watched:
             elif not self.seen or self.seen[-1][0] != text:
                 self.seen.append((text, inode))
             time.sleep(0.003)
+
+
+def deadline_named(line) -> bool:
+    """Whether a diagnostic line (timestamp, LEVEL, message) names the refresh deadline: a time 40
+    minutes (TOK-14) after its own timestamp, give or take 2 minutes, as an ISO 8601 time or HH:MM."""
+    stamp = datetime.fromisoformat(line[0])
+    due = stamp + timedelta(minutes=40)
+    for found in re.findall(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:[+-]\d\d:\d\d|Z)?", line[2]):
+        when = datetime.fromisoformat(found.replace(" ", "T").replace("Z", "+00:00"))
+        when = when if when.tzinfo else when.replace(tzinfo=stamp.tzinfo)
+        if abs((when - due).total_seconds()) <= 120:
+            return True
+    for hh, mm in re.findall(r"(?<![\d:-])(\d\d):(\d\d)(?![\d])", line[2]):
+        for day in (-1, 0, 1):
+            when = (stamp + timedelta(days=day)).replace(hour=int(hh), minute=int(mm), second=0)
+            if abs((when - due).total_seconds()) <= 120:
+                return True
+    return False
 
 
 def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_TOK_74_LOG_22_LOG_34_LOG_35_LOG_36_LOG_37_SEC_86_a_runs_tokens_are_minted_again_every_40_minutes_and_logged(
@@ -126,7 +144,7 @@ def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_TOK_74_LOG_22_LOG_34_LOG_35_LOG_36_L
 
         # 41 minutes on: minted again at the first look after waking (TOK-14, TOK-15), the file
         # replaced whole (TOK-19), each refresh on one info line naming the run, the credential and
-        # when it expires (TOK-74, LOG-22).
+        # when it is minted again, its refresh deadline 40 minutes on (TOK-74, LOG-22, TOK-14).
         mark = count()
         woke = time.time() + 41 * 60
         faketime.set("+41m")
@@ -138,7 +156,7 @@ def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_TOK_74_LOG_22_LOG_34_LOG_35_LOG_36_L
             assert until(lambda: [i for i in lines("INFO", mark, name) if RUN_ID in i[2]], WAIT), \
                 f"TOK-74: no info line naming {RUN_ID} and {name} once it was refreshed\n" + why()
         [refreshed] = [i for i in lines("INFO", mark, "github-token") if RUN_ID in i[2]]
-        assert re.search(r"\d\d:\d\d", refreshed[2]), f"TOK-74, LOG-22: the line names no expiry: {refreshed[2]}"
+        assert deadline_named(refreshed), f"TOK-74, LOG-22: the line names no refresh deadline 40 minutes on: {refreshed}"
         assert when(refreshed[0]) - woke <= TICK + MINTING, why()
 
         # 82 minutes on, GitHub failing (502): the previous token kept, tried again a minute later

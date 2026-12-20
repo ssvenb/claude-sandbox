@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/environment.py: the host services' environment file, as each service
 reads it at its start (INST-90, INST-91, INST-94), and the session daemon's start through it."""
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -100,11 +101,28 @@ def test_what_is_not_a_regular_file_is_refused(home):
         environment.load({})
 
 
-def test_a_service_that_is_refused_ends_saying_why(home, capsys):
+def test_a_service_that_is_refused_ends_logging_one_error_line_naming_why(home, capsys, monkeypatch):
+    """LOG-17: one error line of its diagnostics (LOG-10 off the journal), naming the file."""
+    from interfaces.driver.host import get_logger
+    monkeypatch.delenv("JOURNAL_STREAM", raising=False)
     with pytest.raises(SystemExit) as stopped:
-        environment.start("web UI server")
+        environment.start("web UI server", get_logger("web UI server"))
     assert stopped.value.code == 1
-    assert f"web UI server: {home / environment.FILE} is missing: run ./install.sh" in capsys.readouterr().err
+    [line] = capsys.readouterr().err.splitlines()
+    assert re.fullmatch(rf"\S+ ERROR web UI server: cannot start: {re.escape(str(home / environment.FILE))} is missing: "
+                        r"run \./install\.sh to write it", line), line
+
+
+def test_the_files_debug_setting_wins_over_the_inherited_one_and_is_unset_where_it_lacks_it(home):
+    """INST-90 (LOG-12): CLAUDE_SANDBOX_LOG as the file has it, unset where the file has none."""
+    write(home, "PATH=/bin\nCLAUDE_SANDBOX_LOG=debug\n")
+    env = {"CLAUDE_SANDBOX_LOG": "info"}
+    environment.load(env)
+    assert env == {"PATH": "/bin", "CLAUDE_SANDBOX_LOG": "debug"}
+    write(home, "PATH=/bin\n")
+    env = {"CLAUDE_SANDBOX_LOG": "debug"}
+    environment.load(env)
+    assert env == {"PATH": "/bin"}
 
 
 def run_script(home, *argv, **env):
@@ -129,5 +147,5 @@ def test_as_a_script_it_refuses_to_start_the_command_without_the_file(home, tmp_
     script.write_text(f"open({str(ran)!r}, 'w')\n")
     done = run_script(home, "session daemon", script)
     assert done.returncode == 1 and not ran.exists()
-    assert f"session daemon: {home / environment.FILE} is missing: run ./install.sh" in done.stderr
+    assert f"ERROR environment: session daemon cannot start: {home / environment.FILE} is missing: run ./install.sh" in done.stderr
 

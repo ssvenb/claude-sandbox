@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))  # src
 
-from common.host import Die  # noqa: E402
+from common.host import Die, get_logger, say  # noqa: E402
 from interfaces.agent.host import agents  # noqa: E402
 
 NONE = 3
@@ -22,7 +22,7 @@ HOOKS = {"after_sign_in": "sign_ins", "forget_run": "forgets"}
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] not in HOOKS:
-        print(f"usage: hooks.py AGENT_DIR {{{'|'.join(HOOKS)}}} [ARG...]", file=sys.stderr)
+        say(f"usage: hooks.py AGENT_DIR {{{'|'.join(HOOKS)}}} [ARG...]", file=sys.stderr)
         return 2
     directory, hook, args = Path(argv[0]), argv[1], argv[2:]
     try:
@@ -32,9 +32,10 @@ def main(argv: list[str]) -> int:
             try:
                 fn(*args)
             except Exception as e:  # said as it is: the driver names the agent (AGT-81)
-                raise Die(str(e) or type(e).__name__) from e
+                get_logger("agents").debug(f"agent {directory.name}: its {hook} hook failed", exc_info=True)  # LOG-06: the trace at debug
+                raise Die(str(e) or f"its {hook} hook failed without saying why") from e
     except Die as e:
-        print(str(e), file=sys.stderr)
+        say(str(e), file=sys.stderr)  # the driver's to say, naming the agent (AGT-81)
         return 1
     return 0 if fns else NONE
 

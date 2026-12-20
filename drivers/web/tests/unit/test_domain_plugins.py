@@ -235,10 +235,12 @@ def test_a_status_command_is_given_the_change_on_stdin(monkeypatch):
 def test_a_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
     ran(monkeypatch, returncode=3, stderr="oops")
     plugins.run_on_status("agent-status", ["record"], "{}")
-    assert "agent-status's status command exited with 3: oops" in capsys.readouterr().err
+    err = capsys.readouterr().err  # LOG-24: the command, its exit status, its last lines of stderr
+    assert "WARNING web UI server: plugin agent-status: its status command record failed (exit 3):" in err
+    assert "WARNING web UI server: oops" in err
     ran(monkeypatch, raises=OSError("no record"))
     plugins.run_on_status("agent-status", ["record"], "{}")
-    assert "agent-status's status command failed: no record" in capsys.readouterr().err
+    assert "plugin agent-status: its status command failed: no record" in capsys.readouterr().err
     ran(monkeypatch)
     plugins.run_on_status("agent-status", ["record"], "{}")
     assert capsys.readouterr().err == ""

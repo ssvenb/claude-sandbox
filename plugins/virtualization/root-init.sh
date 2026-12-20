@@ -11,7 +11,7 @@ if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ] && [ -x /usr/bin/dockerd ]; then
   until docker info >/dev/null 2>&1; do
     _virt_i=$((_virt_i + 1))
     if [ "$_virt_i" -ge 30 ] || ! kill -0 "$_virt_dockerd" 2>/dev/null; then
-      echo "⚠️  Docker daemon did not start; see /var/log/dockerd.log" >&2
+      warn "virtualization: Docker daemon did not start; see /var/log/dockerd.log"
       _virt_dockerd=
       break
     fi
@@ -30,12 +30,12 @@ if [ "${VIRTUALIZATION_KVM:-0}" = 1 ] && [ -n "${KVM_DEVICE_GID:-}" ]; then
   if [ -z "$_virt_kvm_group" ]; then
     _virt_kvm_group=kvm-host
     groupadd -g "$KVM_DEVICE_GID" "$_virt_kvm_group" 2>/dev/null \
-      || echo "⚠️  Could not create group $_virt_kvm_group (gid $KVM_DEVICE_GID)" >&2
+      || warn "virtualization: could not create group $_virt_kvm_group (gid $KVM_DEVICE_GID)"
   fi
   if ! id -nG node | tr ' ' '\n' | grep -qx "$_virt_kvm_group"; then
     usermod -aG "$_virt_kvm_group" node \
       && echo "🖥️  KVM: node added to $_virt_kvm_group (gid $KVM_DEVICE_GID)" \
-      || echo "⚠️  Could not add node to $_virt_kvm_group" >&2
+      || warn "virtualization: could not add node to $_virt_kvm_group"
   fi
   unset _virt_kvm_group
 fi

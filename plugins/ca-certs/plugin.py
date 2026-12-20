@@ -8,7 +8,8 @@ from inside fails with "self-signed certificate in certificate chain"). Public c
 """
 import os
 import subprocess
-import sys
+
+from common.host import warn
 
 DEFAULT_DIR = "/usr/local/share/ca-certificates"
 
@@ -26,18 +27,27 @@ def start(run):
     # DER files are converted here for the same reason root-init.sh does, and anything else is
     # skipped as it is there.
     bundle = ""
-    for path in sorted(os.path.join(directory, f) for f in os.listdir(directory) if not f.startswith(".")):
-        if not os.path.isfile(path):
-            continue
+    files = [p for p in sorted(os.path.join(directory, f) for f in os.listdir(directory) if not f.startswith("."))
+             if os.path.isfile(p)]
+    skipped = []
+    for path in files:
         cert = pem(path)
         if cert is None:
-            print(f"⚠️  ca-certs: skipping {path}: not a certificate openssl can read", file=sys.stderr, flush=True)
+            skipped.append(path)
             continue
         bundle += cert + "\n"
+    if skipped:  # one line for them all (LOG-27), the run going on without them (LOG-05, CA-05)
+        warn("ca-certs", skipped_line(skipped, len(files)))
     if not bundle:
         run.die(f"No certificates in {directory} — nothing for the ca-certs plugin to install.")
     run.pass_mount(directory, "/opt/ca-certs", "ro")
     run.pass_build_arg("EXTRA_CA_CERTS", bundle)
+
+
+def skipped_line(skipped: list, total: int) -> str:
+    """LOG-27: how many of how many files were skipped, and which."""
+    return (f"{len(skipped)} of {total} certificates skipped, not certificates openssl can read: "
+            f"{', '.join(skipped)}; the run goes on without them")
 
 
 def pem(path: str):

@@ -2,14 +2,16 @@
 subdomain, and what a page loads."""
 import re
 import socket
-import sys
 
 from domain import plugins, state
 from fastapi.responses import FileResponse, JSONResponse
 from infra import paths, processes
+from interfaces.driver.host import get_logger
 from proxy import relay
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+
+log = get_logger("web UI server")
 
 
 def guard(c, headers):
@@ -47,8 +49,7 @@ class Front:
                 return socket.create_connection(where, timeout=10) if ws else where
             return await relay(scope, receive, send, open_port, drop_cookies=True)
         if not guard(self.c, h):
-            print(f"forbidden: Host={h.get('host')!r} Origin={h.get('origin')!r} {scope.get('method', 'WS')} {scope['path']}",
-                  file=sys.stderr, flush=True)
+            log.debug(f"forbidden: Host={h.get('host')!r} Origin={h.get('origin')!r} {scope.get('method', 'WS')} {scope['path']}")
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
             return await JSONResponse({"error": "forbidden"}, 403)(scope, receive, send)

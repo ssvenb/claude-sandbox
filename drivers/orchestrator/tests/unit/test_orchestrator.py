@@ -802,7 +802,7 @@ def test_a_polling_service_that_cannot_be_reached_leaves_the_ci_unknown_and_the_
     settled(orch)
     later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
     assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1}]
-    assert "the polling service: no polling service answers" in capsys.readouterr().err
+    assert "WARNING delegation service: a wait's view of the polling service failed: no polling service answers" in capsys.readouterr().err
     orch.polling_.down = False
     assert ask(orch, "wait", timeout=1) == []  # learnt: pending
     later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))

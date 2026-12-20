@@ -17,6 +17,8 @@ No routes → the plugin does nothing, which is why it can stay on by default.
 """
 import subprocess
 
+from common.host import say
+
 NAME = "upstream-proxy"
 AUTH_KEYS = {"credential", "header", "accessBoundary"}
 
@@ -36,7 +38,7 @@ def start(run):
         run.die(f"grants are gone: in '{file}', move each grant's auth, allowMethods and allowPaths onto the "
                 "route it names, then delete .plugins[\"upstream-proxy\"].grants.")
     if not routes:
-        print(f"ℹ️  upstream-proxy: no routes configured in '{file}'; nothing proxied.", flush=True)
+        say(f"ℹ️  upstream-proxy: no routes configured in '{file}'; nothing proxied.")
         return
     # A project's route names a credential, never a provider: a provider is code the proxy runs on
     # this machine, an agent's or a plugin's to declare, not a project file's.

@@ -26,6 +26,10 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The checkout's src/: common.host, and the credential proxy's core this loads (a script of its own).
+sys.path.insert(0, str(HERE.parents[2] / "src"))
+from common.host import Die, refuse, warn  # noqa: E402
+
 PROVIDER = str(HERE / "credentials.py")
 GITHUB_API = "https://api.github.com"
 DEFAULT_CAPI = "https://api.githubcopilot.com"
@@ -53,8 +57,7 @@ def copilot_api(token: str) -> str:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             url = (json.load(resp).get("endpoints") or {}).get("api")
     except Exception as e:  # offline, a token GitHub refuses: the proxy says so on the first request
-        print(f"⚠️  copilot: could not ask GitHub for the account's Copilot API ({e}); using {DEFAULT_CAPI}",
-              file=sys.stderr)
+        warn("copilot", f"could not ask GitHub for the account's Copilot API ({e}); using {DEFAULT_CAPI}")
         return DEFAULT_CAPI
     parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
     # Only a Copilot API of GitHub's gets the token.
@@ -92,8 +95,7 @@ def main(argv=None) -> int:
     try:
         token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core()).token()
     except ValueError as e:
-        print(f"❌ copilot: {e}", file=sys.stderr)
-        return 1
+        return refuse(Die(str(e)), "copilot")
     print(json.dumps(plan(args.port, auth, token), separators=(",", ":")))
     return 0
 

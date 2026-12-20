@@ -95,8 +95,13 @@ STRIP_RESPONSE_HEADERS = {
 }
 
 
-def log(msg: str) -> None:
-    print(f"[credential-proxy] {msg}", file=sys.stderr, flush=True)
+if os.path.join(SANDBOX, "src") not in sys.path:  # run as a script (--check): the core's packages, from this checkout
+    sys.path.insert(0, os.path.join(SANDBOX, "src"))
+from common.host import Repeated, bare_url, get_logger  # noqa: E402
+
+LOG = get_logger("credential proxy")  # its diagnostics (LOG-08): the daemon's, or a --check's
+log = LOG.info  # what a provider (`core`) logs with: a line of its own, at info
+QUERY = re.compile(r"\?[^\s'\"]*")  # a query string (and fragment) in a request line: never logged (SEC-87)
 
 
 def _rewritable(content_type: str) -> bool:
@@ -459,6 +464,10 @@ class _Route:
             raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL with a host")
         self.upstream = (os.path.expandvars(upstream) if env is None else expand_vars(upstream, env)).rstrip("/")
         self.netloc = urllib.parse.urlsplit(self.upstream).netloc
+        # Its credential and its upstream, each a repeated operation (LOG-34..LOG-36): a failure
+        # warned once per reason, its recovery said, the requests between at debug.
+        self.credential = Repeated(LOG, f"route {self.name}: its credential")
+        self.reaching = Repeated(LOG, f"route {self.name}: reaching {bare_url(self.upstream)}")
         if not self.upstream.startswith(("http://", "https://")) or not urllib.parse.urlsplit(self.upstream).hostname:
             raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL with a host")
         # Unset means unrestricted. An empty list would refuse every request, which is never what
@@ -552,7 +561,12 @@ def _handler_for(route: _Route):
         server_version = "credential-proxy"
 
         def log_message(self, fmt, *args):  # noqa: A002 - BaseHTTPRequestHandler API
-            log(f"{route.name}: {fmt % args}")
+            """A request's lines at debug alone (LOG-30, LOG-31), never its query string (SEC-87),
+            headers (SEC-86) or body (SEC-88)."""
+            LOG.debug(QUERY.sub("", f"{route.name}: {fmt % args}"))
+
+        def log_request(self, code="-", size="-"):
+            LOG.debug(f"{route.name}: {self.command} {bare_url(self.path)} {code}")
 
         def _refuse(self, code: int, reason: str) -> None:
             body = json.dumps({"error": reason}).encode()
@@ -566,7 +580,7 @@ def _handler_for(route: _Route):
             # Only an origin-form target: route.upstream + "@evil.test/x" (or + "http://evil.test/…")
             # would name another host, and the credential would go there with it.
             if not self.path.startswith("/"):
-                self.log_message("refused %s %r: not a path", self.command, self.path)
+                self.log_message("refused %s: not a path", self.command)
                 self._refuse(400, "the sandbox proxy takes a request target that begins with /")
                 return
             path = urllib.parse.urlsplit(self.path).path
@@ -603,9 +617,10 @@ def _handler_for(route: _Route):
             try:
                 headers.update(route.injector.headers())
             except Exception as exc:  # credential problem is the host's fault, not the agent's
-                self.log_message("credential error: %s", exc)
+                route.credential.failed(str(exc) or type(exc).__name__, "its requests are answered 502 until it is had")
                 self._refuse(502, str(exc) if isinstance(exc, Said) else "sandbox proxy could not obtain upstream credentials")
                 return
+            route.credential.succeeded()
 
             url = route.upstream + self.path
             if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host (UPX-20)
@@ -614,6 +629,7 @@ def _handler_for(route: _Route):
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
                 with route.open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
+                    route.reaching.succeeded()  # reached: said before its answer goes back (LOG-36)
                     if route.stream:
                         self._stream(resp)
                     else:
@@ -621,9 +637,10 @@ def _handler_for(route: _Route):
             except urllib.error.HTTPError as exc:
                 # Pass upstream errors through verbatim: the agent needs to see a real 404/429, and a
                 # 3xx is the agent's to follow, back through this proxy, or not.
+                route.reaching.succeeded()  # it answered: reached
                 self._respond(exc.code, exc.headers.items(), exc.read())
             except Exception as exc:
-                self.log_message("upstream error: %s", exc)
+                route.reaching.failed(QUERY.sub("", str(exc)) or type(exc).__name__, "the request is answered 502")
                 self._refuse(502, "sandbox proxy could not reach the upstream")
 
         def _body(self):
@@ -744,7 +761,7 @@ def _routes(routes_file: str) -> list[_Route] | None:
         try:
             routes.append(_Route(cfg))
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
-            log(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
+            LOG.error(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
             return None
     return routes
 

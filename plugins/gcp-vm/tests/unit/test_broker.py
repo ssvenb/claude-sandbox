@@ -1002,3 +1002,62 @@ def test_a_call_without_an_answer_in_time_is_a_timeout(monkeypatch):
         assert e.value.reason == "timeout"
     finally:
         s.close()
+
+
+# --- its log (VM-106, LOG-15, LOG-34..LOG-36) -------------------------------------------------------
+
+STAMPED = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d (ERROR|WARNING|INFO|DEBUG) gcp-vm: (.*)$"
+
+
+class Appended:
+    """The plugin data service's append, as the broker's log uses it."""
+
+    def __init__(self, fails=False):
+        self.lines, self.fails = [], fails
+
+    def append(self, scope, key, line):
+        if self.fails:
+            raise OSError("the plugin data service does not answer")
+        self.lines.append((scope, key, line))
+
+
+def test_the_brokers_log_is_broker_log_in_the_diagnostics_format_debug_only_where_asked(monkeypatch, capsys):
+    """LOG-15 (LOG-10, LOG-12): each line appended to the run's entry broker.log stamped, its level
+    and gcp-vm; debug only with CLAUDE_SANDBOX_LOG=debug; the service gone, its standard error."""
+    import re
+    log, data = broker.BrokerLog(), Appended()
+    log.to.append(data)
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG", raising=False)
+    log.info("created it")
+    log.debug("not written")
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")
+    log.debug("written")
+    assert [(s, k) for s, k, _ in data.lines] == [("run", "broker.log")] * 2
+    found = [re.match(STAMPED, line.rstrip("\n")).groups() for _, _, line in data.lines]
+    assert found == [("INFO", "created it"), ("DEBUG", "written")]
+    data.fails = True
+    log.warning("the service is gone")
+    assert "WARNING gcp-vm: the service is gone" in capsys.readouterr().err
+
+
+def test_a_watch_that_fails_the_same_way_again_warns_once_and_says_when_it_works_again(monkeypatch):
+    """LOG-34..LOG-36: the idle watch's beat failing the same way warns once, then debug; working
+    again, one info line saying how long it failed."""
+    data = Appended()
+    monkeypatch.setattr(broker, "log", broker.BrokerLog())
+    broker.log.to.append(data)
+    monkeypatch.setattr(broker, "_failing", {})
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG", raising=False)
+    failing = [True]
+
+    def tick():
+        if failing[0]:
+            raise OSError("no route")
+    for _ in range(3):
+        broker._quietly(tick)
+    failing[0] = False
+    broker._quietly(tick)
+    broker._quietly(tick)
+    said = [line.split(" gcp-vm: ", 1)[1].rstrip("\n") for _, _, line in data.lines]
+    assert said == ["the idle watch's tick failed: no route; tried again at its next beat",
+                    "the idle watch's tick succeeded after failing for 0 s"], said

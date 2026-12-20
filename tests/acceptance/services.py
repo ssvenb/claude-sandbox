@@ -97,13 +97,16 @@ def socket_of(home, name: str = "credentials") -> Path:
 
 def prepare(home, env: dict) -> None:
     """What install.sh leaves in HOME for the services: the environment file (PATH and, where `env`
-    has it, SANDBOX_SETTINGS_DIR, INST-88) and the service key (32 random bytes, SVC-29), each the
-    user's alone; each kept where it is there already."""
+    has it, SANDBOX_SETTINGS_DIR, and CLAUDE_SANDBOX_LOG where it is `debug`, INST-88) and the service
+    key (32 random bytes, SVC-29), each the user's alone; each kept where it is there already."""
     home = Path(home)
     file = home / ENVIRONMENT
     if not file.exists() and not file.is_symlink():
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text("".join(f"{n}={env[n]}\n" for n in ("PATH", "SANDBOX_SETTINGS_DIR") if n in env))
+        lines = [f"{n}={env[n]}\n" for n in ("PATH", "SANDBOX_SETTINGS_DIR") if n in env]
+        if env.get("CLAUDE_SANDBOX_LOG") == "debug":
+            lines.append("CLAUDE_SANDBOX_LOG=debug\n")
+        file.write_text("".join(lines))
         file.chmod(0o600)
     key = home / KEY
     if not key.exists() and not key.is_symlink():

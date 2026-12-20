@@ -13,14 +13,14 @@ for _src in /opt/ca-certs/*; do
      || openssl x509 -inform DER -in "$_src" -out "$_dst" 2>/dev/null; then
     _ca_count=$((_ca_count + 1))
   else
-    echo "⚠️  Skipping $_src: not a certificate openssl can read" >&2
+    warn "ca-certs: skipping $_src: not a certificate openssl can read"
   fi
 done
 unset _src _dst
 
 # Noisy on stderr ("skipping duplicate certificate") whenever the host store overlaps Debian's own,
 # which is the normal case — quiet it, but let a real failure surface.
-update-ca-certificates >/dev/null 2>&1 || echo "⚠️  update-ca-certificates failed" >&2
+update-ca-certificates >/dev/null 2>&1 || warn "ca-certs: update-ca-certificates failed; the agent's tools may not trust the host's certificates"
 
 # Node ignores the system store, so both CLIs need this pointer too; the Python variables cover pip
 # and other Python tools. The exports survive the `setpriv` handoff to `node`.

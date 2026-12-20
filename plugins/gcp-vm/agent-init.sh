@@ -6,7 +6,7 @@
 [ -S "${GCP_VM_SOCKET:-/run/gcp-vm/vm.sock}" ] || return 0
 
 # install.sh builds it in; an image from before that has no `ssh vm`, and should say so.
-command -v ssh >/dev/null 2>&1 || echo "⚠️  gcp-vm: no ssh in this image; rebuild it (run.sh does) for \`ssh vm\`" >&2
+command -v ssh >/dev/null 2>&1 || warn "gcp-vm: no ssh in this image; rebuild it (run.sh does) for \`ssh vm\`"
 
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"

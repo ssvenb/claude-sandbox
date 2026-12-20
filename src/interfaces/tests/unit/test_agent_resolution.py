@@ -65,7 +65,7 @@ def test_latest_version_comes_from_the_npm_registry(sb, registry, capsys, name, 
 def test_an_unreachable_registry_keeps_the_image_version(sb, registry, capsys):
     registry(None)
     assert agents.resolve_version(agent(sb), {}) == ""
-    assert "Could not reach the npm registry" in capsys.readouterr().out
+    assert "⚠️  claude: could not reach the npm registry" in capsys.readouterr().err  # LOG-02
 
 
 def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):

@@ -6,6 +6,6 @@
 [ -n "${DEV_SERVER_COMMAND:-}" ] || return 0
 
 # Sourced, so nothing here may exit: a server that will not start leaves the boot intact.
-"$PLUGIN_DIR/bin/sandbox-server" start || echo "⚠️  dev-server: could not start: $DEV_SERVER_COMMAND" >&2
+"$PLUGIN_DIR/bin/sandbox-server" start || warn "dev-server: could not start: $DEV_SERVER_COMMAND"
 
 agent_mcp_server dev-server python3 -I "$PLUGIN_DIR/bin/mcp-server"

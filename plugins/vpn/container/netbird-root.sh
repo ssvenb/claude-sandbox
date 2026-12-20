@@ -19,6 +19,6 @@ if netbird up --setup-key "$(cat /run/credentials/netbird-setup-key)" --hostname
 else
   # Not worth aborting the run over: the agent may have work that never touches the mesh, and peers
   # often only become reachable once a policy is applied elsewhere.
-  echo "⚠️  NetBird enrollment failed — see /var/log/netbird.log (continuing without the mesh)"
+  warn "vpn: NetBird enrollment failed — see /var/log/netbird.log (continuing without the mesh)"
   export NB_ENROLLED=0
 fi

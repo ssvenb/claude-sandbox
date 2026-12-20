@@ -44,11 +44,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from common.host import SANDBOX, get_logger
+
 from .. import wire
 from ..wire import Error
 
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
-ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR")
+ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
 CALLERS = ("driver", "plugin", "agent", "poll", "container")
 WATCH = 2.0  # seconds between two looks at whether each open run's process still runs (SVC-34: within 10 s)
 RUN_FILE = "run.json"  # what the service keeps of an open run, in its directory: taken back on a restart (SVC-37)
@@ -171,6 +173,17 @@ def started(pid: int) -> str | None:
     return fields[19]
 
 
+def version() -> str:
+    """LOG-20: the commit of the checkout the daemon runs from (`unknown` where git cannot say)."""
+    import subprocess
+    try:
+        done = subprocess.run(["git", "-C", str(SANDBOX), "rev-parse", "--short=12", "HEAD"], capture_output=True,
+                              text=True, timeout=10, stdin=subprocess.DEVNULL)
+        return done.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
 # --- the checks before it listens ----------------------------------------------------------------------
 
 def read_environment(home: Path) -> dict:
@@ -291,8 +304,9 @@ class Service:
     and `forgetting`, to act on a run's opening (or its taking back after a restart: `restored`),
     its closing (SVC-35) and its deletion for good (SVC-36)."""
 
-    def __init__(self, name: str, run_args: dict | None = None):
+    def __init__(self, name: str, run_args: dict | None = None, log=None):
         self.name = name
+        self.log = log or get_logger("service")  # its diagnostics, named as the user knows it (LOG-08)
         self.ops: dict[str, Op] = {}
         self.runs: dict[str, Run] = {}
         self.lock = threading.RLock()
@@ -301,11 +315,12 @@ class Service:
         self.dir: Path | None = None
         self.server: socket.socket | None = None
         self.stopping = threading.Event()
+        self.why = "asked to"  # why it stops (LOG-20)
         base = {"run": "string", "pid": "integer", "env": "object", "job": ("array", False)}
         self.op("hello", callers=CALLERS)(lambda call: self.hello())
         self.op("ping", callers=CALLERS)(lambda call: "pong")
         self.op("open_run", args={**base, **(run_args or {})}, callers=("driver",))(self._open_run)
-        self.op("close_run", args={"run": "string"}, callers=("driver",))(self._close_run)
+        self.op("close_run", args={"run": "string", "why": ("string", False)}, callers=("driver",))(self._close_run)
         self.op("forget_run", args={"run": "string"}, callers=("driver",))(self._forget_run)
 
     # --- declaring ops ----------------------------------------------------------------------------
@@ -392,9 +407,13 @@ class Service:
         except BaseException:
             self.close(opened)
             raise
+        self.log.info(f"run {run}: opened (process {pid})")  # LOG-21
         return {"dir": str(directory), **said}
 
-    def _close_run(self, call, run):
+    def _close_run(self, call, run, why=None):
+        """SVC-35; `why`: the run's start was abandoned, and why (LOG-18): logged once, here."""
+        if why:
+            self.log.error(f"run {run}: its start is abandoned: {why}")
         found = self.runs.get(run)
         if found is not None:
             self.close(found)
@@ -424,8 +443,8 @@ class Service:
             self.unlisten(run, path)
         try:
             self.closing(run)
-        except Exception as e:  # noqa: BLE001 - said, and the run closed all the same
-            print(f"⚠️  {self.name}: closing run {run.id}: {e}", file=sys.stderr, flush=True)
+        except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
+            self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
         kept = set(self.keep())
         if run.dir.is_dir():
             for entry in run.dir.iterdir():
@@ -439,6 +458,7 @@ class Service:
                 run.dir.rmdir()
             except OSError:
                 pass
+        self.log.info(f"run {run.id}: closed")  # LOG-21
 
     def restore(self) -> None:
         """SVC-37: each run open when the daemon went, taken back where its process still runs,
@@ -460,8 +480,10 @@ class Service:
             try:
                 self.opened(run, restored=True)
             except Exception as e:  # noqa: BLE001
-                print(f"⚠️  {self.name}: taking back run {run.id}: {e}", file=sys.stderr, flush=True)
+                self.log.warning(f"run {run.id}: taking it back failed: {e}; the run is closed")
                 self.close(run)
+                continue
+            self.log.info(f"run {run.id}: taken back (process {run.pid})")  # LOG-21
 
     def watch(self) -> None:
         """SVC-34: a run whose process has ended is closed, within 10 s."""
@@ -571,6 +593,7 @@ class Service:
                 except Error as e:
                     answer, ending = e.answer(), isinstance(e, Ending)
                 except Exception as e:  # noqa: BLE001 - whatever it was, the client hears of it
+                    self.log.debug(f"{getattr(call, 'op', '?')} failed", exc_info=True)  # LOG-06: a stack trace at debug alone
                     answer = Error("failed", f"{type(e).__name__}: {e}").answer()
                 finally:
                     for fd in (call.fds if call is not None else fds):  # those no op took
@@ -588,8 +611,8 @@ class Service:
             for fn in closing:
                 try:
                     fn()
-                except Exception as e:  # noqa: BLE001 - said; the others are called all the same
-                    print(f"⚠️  {self.name}: a connection's end: {e}", file=sys.stderr, flush=True)
+                except Exception as e:  # noqa: BLE001 - logged; the others are called all the same
+                    self.log.warning(f"what a connection's end calls failed: {e}; the others are called all the same")
             reader.close_fds()
             try:
                 conn.close()
@@ -772,7 +795,9 @@ class Service:
                 continue
             threading.Thread(target=self.connection, args=(conn,), daemon=True).start()
 
-    def stop(self, *_):
+    def stop(self, why: str = "asked to"):
+        if not self.stopping.is_set():
+            self.why = why
         self.stopping.set()
         if self.server is not None:
             try:
@@ -782,8 +807,8 @@ class Service:
             self.server.close()
 
     def listening(self) -> str:
-        """The line the daemon says once it listens, its first on its standard output."""
-        return f"the {self.name} service: listening on {self.dir / wire.SOCKET}"
+        """The line the daemon logs once it listens (LOG-20): its version and its socket."""
+        return f"serving (version {version()}), listening on {self.dir / wire.SOCKET}"
 
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.
@@ -798,13 +823,18 @@ class Service:
                 os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], taken)
             self.start()
         except Refused as e:
-            print(f"❌ the {self.name} service: {e}", file=sys.stderr, flush=True)
+            self.log.error(f"cannot start: {e}")  # LOG-17
             return 1
+
+        def stopped(signum, _frame):
+            why = f"on {signal.Signals(signum).name}"
+            threading.Thread(target=self.stop, args=(why,), daemon=True).start()
         for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, lambda *_: threading.Thread(target=self.stop, daemon=True).start())
+            signal.signal(sig, stopped)
         # A handler runs in the main thread alone, once it is back in Python: a signal another thread
         # took interrupts no accept(), so the main thread is back from it every half second.
         self.server.settimeout(0.5)
-        print(self.listening(), flush=True)
+        self.log.info(self.listening())  # LOG-20
         self.serve()
+        self.log.info(f"stops {self.why}")  # LOG-20
         return 0

@@ -58,8 +58,7 @@ if [ -n "$_vpn_ac_url" ] && [ -n "$_vpn_ac_fingerprint" ] \
   if [ -f /run/vpn/anyconnect.full-tunnel ]; then
     # Nothing to route but everything (AC-13): disconnect, having routed nothing, and stop the run.
     _vpn_ac_stop
-    echo "❌ AnyConnect: the server $VPN_AC_SERVER pushes a full tunnel (no split-include network), and the AnyConnect service's routes are empty: list in routes the networks to reach through the VPN; the sandbox routes no other traffic through it." >&2
-    exit 1
+    die "vpn: AnyConnect: the server $VPN_AC_SERVER pushes a full tunnel (no split-include network), and the AnyConnect service's routes are empty: list in routes the networks to reach through the VPN; the sandbox routes no other traffic through it."
   fi
   VPN_AC_CONNECTED=1
   VPN_AC_ROUTED=$(tr '\n' ' ' </run/vpn/anyconnect.routed 2>/dev/null || true)
@@ -67,7 +66,7 @@ if [ -n "$_vpn_ac_url" ] && [ -n "$_vpn_ac_fingerprint" ] \
   echo "✅ AnyConnect connected to $VPN_AC_SERVER, routing $VPN_AC_ROUTED"
 else
   # Not worth aborting the run over (AC-14): the agent may have work that never touches the VPN.
-  echo "⚠️  AnyConnect could not connect to ${VPN_AC_SERVER:-its server} — see /var/log/openconnect.log (continuing without it)"
+  warn "vpn: AnyConnect could not connect to ${VPN_AC_SERVER:-its server} — see /var/log/openconnect.log (continuing without it)"
 fi
 unset _vpn_ac_session _vpn_ac_url _vpn_ac_fingerprint _vpn_ac_resolve _vpn_ac_pid
 unset -f _vpn_ac_alive _vpn_ac_stop _vpn_ac_configured

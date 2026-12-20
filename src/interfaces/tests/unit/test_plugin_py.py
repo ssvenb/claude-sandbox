@@ -375,7 +375,7 @@ def test_an_exit_hook_that_raises_is_said_and_the_others_run(host, capfd):
             api.on_exit(lambda run: open(os.environ["LOG"], "a").write("after it\\n"))
         '''
     host({"p": {"py": py}}).finish()
-    assert lines(host.log) == ["after it"] and "⚠️  Plugin 'p': division by zero" in capfd.readouterr().err
+    assert lines(host.log) == ["after it"] and "⚠️  p: its exit hook failed: division by zero" in capfd.readouterr().err
 
 
 # The interrupted hook: the run's process gets the signal while one of its hooks runs (a Ctrl-C, the

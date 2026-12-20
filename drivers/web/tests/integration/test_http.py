@@ -557,7 +557,7 @@ def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(t
                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
                           env={**os.environ, "HOME": str(tmp_path)})
     assert done.returncode == 1 and done.stdout == ""
-    assert done.stderr.startswith(f"❌ web UI server: {file}") and "./install.sh" in done.stderr
+    assert f" ERROR web UI server: cannot start: {file}" in done.stderr and "./install.sh" in done.stderr  # LOG-17
 
 
 def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path):

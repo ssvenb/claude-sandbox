@@ -111,6 +111,17 @@ def test_an_image_built_from_the_same_inputs_is_not_built_again(host, capsys):
     assert f"🧱 Image up to date: {TAG}" in capsys.readouterr().out
 
 
+def test_a_run_says_as_its_build_and_its_container_begin_and_how_long_each_took(host, capsys):
+    """LOG-04: a line as the image's build and the container's start begin; LOG-26: the build's end
+    and the run's start (from `began`) each say how long they took, in seconds."""
+    import re
+    import time
+    run(host, began=time.monotonic() - 7)
+    out = capsys.readouterr().out
+    assert f"🔨 Building the image {TAG}\n" in out and re.search(rf"🧱 Image built in \d+ s: {re.escape(TAG)}\n", out)
+    assert re.search(r"📦 Starting the container sandbox-0a1b2c \(the run's start took ([7-9]|1\d) s\)\n", out), out
+
+
 def test_an_image_built_from_other_inputs_is_built_again(host):
     host.docker.label = "another digest"
     run(host)
@@ -179,7 +190,7 @@ def test_a_projects_image_names_its_file_and_is_asked_about_by_it(host):
 def test_old_images_left_in_place_do_not_stop_the_run(host, capsys):
     host.docker.built, host.docker.codes["remove"] = [built([])], 1
     assert run(host) == 0
-    assert "Old sandbox images not removed: no daemon" in capsys.readouterr().out
+    assert "⚠️  sandbox: old sandbox images not removed: no daemon" in capsys.readouterr().err
 
 
 def test_a_failed_build_is_the_runs_exit_status_and_starts_nothing(host):

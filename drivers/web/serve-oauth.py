@@ -20,6 +20,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driver interface: what it says with
+from interfaces.driver.host import Die, refuse, say  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 SECRETS = ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")
 # What may go on to oauth2-proxy (SEC-77), an allowlist: `--NAME=VALUE` of these, `--NAME` alone of
@@ -33,7 +36,7 @@ def variable(flag: str) -> str:
 
 
 def usage(message: str) -> int:
-    print(f"serve-oauth.py: {message}", file=sys.stderr)
+    say(f"serve-oauth.py: {message}", file=sys.stderr)
     return 2
 
 
@@ -81,8 +84,7 @@ def main(argv: list[str]) -> int:
         return usage(f"{bad} is not let through to oauth2-proxy: only --NAME=VALUE of {', '.join(ALLOWED)}, "
                      f"--NAME alone of the last five, and their OAUTH2_PROXY_NAME variables are (SEC-77)")
     if not shutil.which("oauth2-proxy"):
-        print("❌ oauth2-proxy is required: https://github.com/oauth2-proxy/oauth2-proxy/releases", file=sys.stderr)
-        return 1
+        return refuse(Die("oauth2-proxy is required: https://github.com/oauth2-proxy/oauth2-proxy/releases"), "serve-oauth.py")
     for name in SECRETS:
         if not os.environ.get(name):
             return usage(f"{name} is not set")

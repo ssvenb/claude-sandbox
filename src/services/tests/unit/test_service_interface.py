@@ -264,6 +264,18 @@ def test_a_run_is_opened_kept_on_disk_closed_and_forgotten(served):
     assert served.forgotten == ["0a1b2c"]
 
 
+def test_a_run_opened_and_closed_is_one_info_line_each_and_an_abandoned_start_one_error_line(served, capsys):
+    """LOG-21: one info line each naming the run and what was done; LOG-18: a close that says why
+    the run's start was abandoned, one error line naming the run and why."""
+    capsys.readouterr()
+    lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {}}))
+    lines(served, HELLO, req("close_run", {"run": "0a1b2c", "why": "its first mint failed: 502"}))
+    said = [line.split(" ", 1)[1] for line in capsys.readouterr().err.splitlines()]
+    assert [s for s in said if s.startswith("INFO ") and "0a1b2c" in s] == [
+        "INFO service: run 0a1b2c: opened (process %d)" % os.getpid(), "INFO service: run 0a1b2c: closed"], said
+    assert [s for s in said if s.startswith("ERROR ")] == [
+        "ERROR service: run 0a1b2c: its start is abandoned: its first mint failed: 502"], said
+
 def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the_run(served):
     """SVC-26, SVC-39, SVC-35: a run socket (0600) in a directory of the run's own (0700): every request on
     it is container@<run>'s whatever token it carries; the driver's socket is no container's; the run's
@@ -504,6 +516,17 @@ def test_a_job_answers_with_the_json_value_it_prints_and_has_its_token_in_its_en
     assert value == ["plugin:p.mac", "1", True] and said == ["a warning\n"]
 
 
+
+@pytest.mark.parametrize("daemons, runs, handed", [("debug", "info", "debug"), (None, "debug", "debug"), (None, None, None)],
+                         ids=["the daemon's over the run's", "the run's where the daemon has none", "none"])
+def test_a_job_is_handed_the_daemons_CLAUDE_SANDBOX_LOG_where_it_has_one(monkeypatch, daemons, runs, handed):
+    """LOG-13: debug on in a service is debug on in its jobs."""
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    environ = {"PATH": os.environ["PATH"], **({"CLAUDE_SANDBOX_LOG": daemons} if daemons else {})}
+    env = {"PATH": os.environ["PATH"], **({"CLAUDE_SANDBOX_LOG": runs} if runs else {})}
+    value = jobs.run(job("import json, os; print(json.dumps(os.environ.get('CLAUDE_SANDBOX_LOG')))"), env, None, 30, environ=environ)
+    assert value == handed
+
 @pytest.mark.parametrize("code, kind, message", [
     ("import sys; sys.stderr.write('\\nthe vault is sealed\\nmore\\n'); sys.exit(3)", "failed", "the vault is sealed"),
     ("print('not json')", "failed", "printed no answer"),
@@ -624,7 +647,7 @@ def test_a_workers_64_MiB_are_counted_anew_from_each_call(worker):
     w = worker(MIB="70")
     with pytest.raises(Error, match="64 MiB") as e:
         w.call({"do": "err"}, 30)
-    assert e.value.kind == "too_large" and not w.alive
+    assert e.value.kind == "too_large" and not w.alive and w.exited is None  # killed, not ended on its own
 
 
 def test_a_worker_answering_past_64_MiB_is_killed(worker):
@@ -641,6 +664,7 @@ def test_a_worker_that_ends_mid_call_fails_the_call_and_takes_no_more(worker):
     with pytest.raises(Error) as e:
         w.call({"do": "exit"}, 10)
     assert e.value.kind == "failed" and not w.alive
+    assert w.exited == 3  # LOG-25: its status, for whoever logs it
     with pytest.raises(Error, match="has ended"):
         w.call({"do": "a"}, 10)
 

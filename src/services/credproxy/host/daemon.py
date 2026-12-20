@@ -45,6 +45,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 
 from services.credproxy.host import proxy  # noqa: E402
 from services.interface import wire  # noqa: E402
+from common.host import get_logger  # noqa: E402
 from services.interface.server import Error, Run, Service  # noqa: E402
 from services.interface.server import jobs  # noqa: E402
 
@@ -133,7 +134,7 @@ def _write(path: Path, text: str, mode: int) -> None:
 
 class CredentialProxy(Service):
     def __init__(self, job: list[str] | None = None):
-        super().__init__(SERVICE)
+        super().__init__(SERVICE, log=get_logger("credential proxy"))
         # The job command its providers run with where a run's open_run hands none: its unit's command
         # line's, which the installer (layer 5) writes (service.json's `jobs`, rule 35).
         self.job = list(job or [])
@@ -153,8 +154,8 @@ class CredentialProxy(Service):
                 try:
                     self._serve(run, name, kept["routes"], kept["env"], kept["caller"], kept.get("dir"))
                 except (Error, KeyError, TypeError) as e:
-                    print(f"⚠️  credproxy: run {run.id}'s route set {name}: {getattr(e, 'message', e)}",
-                          file=sys.stderr, flush=True)
+                    self.log.warning(f"run {run.id}: its route set {name} could not be served again: "
+                                     f"{getattr(e, 'message', e)}; the run goes on without it")
         return None
 
     def closing(self, run: Run) -> None:
@@ -274,9 +275,8 @@ class CredentialProxy(Service):
             threading.Thread(target=s.serve_forever, daemon=True, name=f"credproxy-{run.id}-{name}").start()
         with self.sets_lock:
             self.sets[(run.id, name)] = RouteSet(directory, parsed, servers, caller)
-        for route in parsed:
-            print(f"credproxy: run {run.id} {name}: {route.name} ({'/'.join(route.containers)}) → {route.upstream}",
-                  flush=True)
+        self.log.info(f"run {run.id}: route set {name} served: " + ", ".join(
+            f"{r.name} ({'/'.join(r.containers)}) → {proxy.bare_url(r.upstream)}" for r in parsed))
         return {"dir": str(directory), **made}
 
 

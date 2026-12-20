@@ -9,14 +9,15 @@ agent is what refuses a broken one (discover(), resolve_agent()).
 from __future__ import annotations
 
 import json
-import logging
 import os
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 
-from . import config
+from . import config, get_logger
+
+log = get_logger("plugins")
 
 
 def kernel(env=None) -> dict:
@@ -39,7 +40,7 @@ def plugins(env=None) -> list[tuple[str, dict]]:
             found.append((n, {**m, "settings": [_keys_from(s, root / n) for s in m["settings"]]}
                           if isinstance(m.get("settings"), list) else m))
         except ValueError as e:  # a broken manifest: left out, and said why (#376)
-            logging.getLogger(__name__).error("plugin %s left out: %s", n, e)
+            log.warning(f"plugin {n} left out of the catalog: its manifest is broken: {e}")
     return found
 
 

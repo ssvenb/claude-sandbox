@@ -38,7 +38,7 @@ cd "${DEMO_SERVER_DIR:-/workspace}"
 until [ -e .git ]; do sleep 2; done  # git-workspace clones into the mirror once the sandbox boots
 printf '%s' "${DEMO_SERVER_SETUP:-[]}" | jq -r '.[]' | while IFS= read -r cmd; do
   echo "🔧 demo setup: $cmd"
-  sh -c "$cmd" </dev/null || echo "⚠️  demo setup command failed: $cmd" >&2
+  sh -c "$cmd" </dev/null || warn "dev-server: demo setup command failed: $cmd"
 done
 stamp=$(mktemp)
 # What the agent edits, not what tools write: git's own files, dependencies, caches.

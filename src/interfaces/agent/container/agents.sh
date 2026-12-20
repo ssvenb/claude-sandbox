@@ -8,6 +8,9 @@
 # policy), and what plugins need of it is published there too (agent_identity).
 
 SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
+# warn and die, for this and every script it runs (LOG-41)
+# shellcheck source=src/common/container/output.sh
+. "$SANDBOX_LIB/common/container/output.sh"
 # shellcheck source=src/services/agent/container/agent-service.sh
 . "$SANDBOX_LIB/services/agent/container/agent-service.sh"
 # shellcheck source=src/services/credproxy/container/credential-proxy.sh
@@ -17,10 +20,7 @@ AGENT="${AGENT:-claude}"
 AGENT_DIR="/opt/agents/$AGENT"
 export AGENT AGENT_DIR
 
-[ -f "$AGENT_DIR/agent.json" ] || {
-  echo "❌ Unknown agent '$AGENT' — no manifest at $AGENT_DIR/agent.json" >&2
-  exit 1
-}
+[ -f "$AGENT_DIR/agent.json" ] || die "sandbox: unknown agent '$AGENT': no manifest at $AGENT_DIR/agent.json"
 
 agent_meta() { jq -r "$1" "$AGENT_DIR/agent.json"; }
 

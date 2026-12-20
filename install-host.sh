@@ -42,8 +42,8 @@ done
 
 step() { printf '\n▸ %s\n' "$*"; }
 ok()   { printf '  ✓ %s\n' "$*"; }
-warn() { printf '  ⚠️  %s\n' "$*" >&2; WARNED=1; }
-die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+warn() { printf '⚠️  install-host.sh: %s\n' "$*" >&2; WARNED=1; }
+die()  { printf '❌ install-host.sh: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 WARNED=0
 

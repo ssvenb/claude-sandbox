@@ -43,6 +43,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.interface import wire  # noqa: E402
+from common.host import get_logger  # noqa: E402
 from services.interface.server import Error, Service  # noqa: E402
 from services.plugin_data.host.client import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
 
@@ -77,7 +78,7 @@ def text(value, what: str) -> bytes:
 
 class PluginData(Service):
     def __init__(self):
-        super().__init__(SERVICE)
+        super().__init__(SERVICE, log=get_logger("plugin data service"))
         self.locks: dict[str, threading.Lock] = {}
         self.locks_lock = threading.Lock()
         keyed = {"scope": "string", "key": "string", "run": ("string", False)}

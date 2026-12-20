@@ -88,7 +88,7 @@ def test_a_failing_exit_hook_is_said_naming_its_caller(capsys):
     h = helpers()
     h.on_exit(lambda: 1 / 0)
     h.spec.exits[0]()
-    assert "⚠️  Plugin 'demo': division by zero" in capsys.readouterr().err
+    assert "⚠️  demo: its exit hook failed: division by zero" in capsys.readouterr().err
 
 
 def test_nothing_later_by_default():

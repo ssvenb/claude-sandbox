@@ -16,8 +16,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import jwt as pyjwt
+
+# The checkout's src/, for common.host (it runs as a script of its own, from the checkout).
+sys.path.insert(0, next((str(up / "src") for up in Path(__file__).resolve().parents
+                         if (up / "src/common/host/__init__.py").is_file()), ""))
+from common.host import warn  # noqa: E402
 
 # GitHub Enterprise Server puts the REST API under /api/v3; github.com uses api.github.com.
 GH_HOST = os.environ.get("GH_HOST") or "github.com"
@@ -99,9 +105,9 @@ else:
     # with nothing but "Resource not accessible by integration" (#166).
     lacking = sorted(f"{k}: {v}" for k, v in wanted.items() if body["permissions"].get(k) != v)
     if lacking:
-        print(f"mint-gh-token: warning: the GitHub App's installation lacks {', '.join(lacking)}; the token "
-              "goes without, and what needs it (e.g. `gh pr checks` needs checks and statuses) will fail. "
-              "Grant it in the App's settings, then accept the new permissions on the installation.", file=sys.stderr)
+        warn("token-auth", f"the GitHub App's installation lacks {', '.join(lacking)}; the token "
+             "goes without, and what needs it (e.g. `gh pr checks` needs checks and statuses) will fail. "
+             "Grant it in the App's settings, then accept the new permissions on the installation.")
     if not every_repo:
         body["repositories"] = [repo[2]]
     token = api(f"/app/installations/{installation['id']}/access_tokens", jwt, "POST", body)["token"]

@@ -37,7 +37,7 @@ usage() {
 TOOLS="git jq curl docker python3"
 missing_tools() { local cmd; for cmd in $TOOLS; do command -v "$cmd" >/dev/null 2>&1 || printf '%s ' "$cmd"; done; }
 missing_said() {
-  printf '❌ Missing: %s. Have them installed as root, then run ./install.sh again:\n   run: sudo %s/install-host.sh --user %s\n' \
+  printf '❌ install.sh: Missing: %s. Have them installed as root, then run ./install.sh again:\n   run: sudo %s/install-host.sh --user %s\n' \
     "$1" "$here" "$(id -un)" >&2
   exit 1
 }
@@ -52,16 +52,16 @@ esac
 [ "$HELP" = 0 ] || usage
 # A project is of a group (CFG-19): said before anything changes.
 if [ ${#PROJECTS[@]} -gt 0 ] && [ -z "$GROUP" ]; then
-  echo "❌ --project needs --group NAME: the project group the projects are of." >&2; exit 1
+  echo "❌ install.sh: --project needs --group NAME: the project group the projects are of." >&2; exit 1
 fi
 [ -z "$GROUP" ] || [[ "$GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] ||
-  { echo "❌ --group $GROUP: a group's name is letters, digits, '_', '-' and '.'." >&2; exit 1; }
+  { echo "❌ install.sh: --group $GROUP: a group's name is letters, digits, '_', '-' and '.'." >&2; exit 1; }
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n▸ %s\n' "$*"; }
 ok()   { printf '  ✓ %s\n' "$*"; }
-warn() { printf '  ⚠️  %s\n' "$*" >&2; }
-die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+warn() { printf '⚠️  install.sh: %s\n' "$*" >&2; }
+die()  { printf '❌ install.sh: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # confirm <question>: yes with --yes; asks on a terminal; no otherwise.
@@ -182,6 +182,8 @@ chmod 600 "$envtmp"
 {
   printf 'PATH=%s\n' "$PATH"
   if [ -n "${SANDBOX_SETTINGS_DIR+x}" ]; then printf 'SANDBOX_SETTINGS_DIR=%s\n' "$SANDBOX_SETTINGS_DIR"; fi
+  # Debug lines in the host services' diagnostics (LOG-12): `debug` alone turns them on.
+  if [ "${CLAUDE_SANDBOX_LOG-}" = debug ]; then printf 'CLAUDE_SANDBOX_LOG=debug\n'; fi
 } >"$envtmp"
 mv -f "$envtmp" "$envdir/environment"
 ok "$envdir/environment"

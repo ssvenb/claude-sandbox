@@ -70,7 +70,7 @@ def test_an_exit_hook_that_fails_is_said_and_the_others_run(capsys):
     h.on_exit(lambda: [][1])
     h.on_exit(lambda: said.append("ran"))
     s.finish()
-    assert said == ["ran"] and "⚠️  Plugin 'p': list index out of range" in capsys.readouterr().err
+    assert said == ["ran"] and "⚠️  p: its exit hook failed: list index out of range" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])

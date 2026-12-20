@@ -549,6 +549,36 @@ def test_a_credential_gone_since_the_start_is_a_502_and_asks_nothing_upstream(se
     assert up.seen == []
 
 
+
+# --- what the proxy logs (LOG-30, LOG-34..LOG-36, SEC-86..SEC-88) --------------------------------------
+
+def test_a_request_is_logged_at_debug_alone_without_its_query_headers_or_body(served, monkeypatch, capsys):
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")
+    up = served(auth={"credential": "api"})
+    up.request("POST", "/v1/x?sig=QSECRET#FSECRET", body=b'{"p": "BSECRET"}', headers={"Authorization": "Bearer HSECRET"})
+    said = capsys.readouterr().err
+    assert " DEBUG credential proxy: " in said and "/v1/x" in said, said
+    assert not [w for w in ("QSECRET", "FSECRET", "BSECRET", "HSECRET", "real-key") if w in said], said
+    assert not [line for line in said.splitlines() if " DEBUG " not in line], said
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG")
+    up.request("GET", "/v1/y")
+    assert capsys.readouterr().err == ""  # debug off: nothing of a request that succeeds
+
+
+def test_an_unreachable_upstream_is_warned_once_per_reason_and_its_recovery_said(served, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG", raising=False)
+    up = served()
+    up.error = urllib.error.URLError("connection refused")
+    up.request("GET", "/x")
+    up.request("GET", "/x")
+    warned = [line for line in capsys.readouterr().err.splitlines() if " WARNING " in line]
+    assert len(warned) == 1 and "connection refused" in warned[0] and "route " in warned[0], warned
+    up.error = None
+    up.request("GET", "/x")
+    [back] = capsys.readouterr().err.splitlines()
+    assert " INFO credential proxy: " in back and "after failing for" in back, back
+
+
 # --- proxy.py's command line ---------------------------------------------------------------
 
 def run_proxy(monkeypatch, tmp, routes, while_up=None, auth_file=None):
@@ -731,7 +761,13 @@ def test_without_the_host_socket_a_connection_is_dropped(short_tmp, capsys):
     port = start_serve(short_tmp / "absent.sock")
     with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
         assert recv_all(c) == b""
-    assert f":{port} → {short_tmp}/absent.sock" in capsys.readouterr().out
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+        assert recv_all(c) == b""
+    said = capsys.readouterr().out.splitlines()
+    # LOG-14, LOG-34: warned once in LOG-10's format, the same failure again at debug alone (off here)
+    assert len(said) == 1, said
+    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d WARNING credential proxy: 127\.0\.0\.1:\d+: ", said[0]), said
+    assert f"127.0.0.1:{port}: the host's socket {short_tmp}/absent.sock" in said[0]
 
 
 def test_a_taken_port_fails_the_start(monkeypatch, capsys, short_tmp):

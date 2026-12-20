@@ -147,3 +147,19 @@ def test_the_detached_child_serves_on_loopback_with_its_output_in_the_log(forked
     assert forked.served == ("127.0.0.1", int(capsys.readouterr().out))
     assert forked.dups == {0: os.devnull, 1: str(forked.log), 2: str(forked.log)}
     assert forked.log.stat().st_mode & 0o777 == 0o600
+
+
+def test_its_log_lines_are_the_diagnostics_format_with_debug_only_where_asked(monkeypatch, capsys):
+    """LOG-14 (LOG-10, LOG-11, LOG-12): `TIMESTAMP LEVEL token-auth: …`, each line of a message so;
+    debug only with CLAUDE_SANDBOX_LOG=debug (read as it starts)."""
+    import re
+    monkeypatch.setattr(metadata, "DEBUG", False)
+    metadata.log("debug", "GET /x 200")
+    metadata.log("warning", "one\ntwo")
+    monkeypatch.setattr(metadata, "DEBUG", True)
+    metadata.log("debug", "GET /y 200")
+    out = capsys.readouterr().out.splitlines()
+    stamp = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"
+    assert [re.sub(stamp, "T", line) for line in out] == [
+        "T WARNING token-auth: metadata server: one", "T WARNING token-auth: metadata server: two",
+        "T DEBUG token-auth: metadata server: GET /y 200"], out

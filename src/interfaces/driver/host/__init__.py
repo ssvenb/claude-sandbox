@@ -21,7 +21,9 @@ container; it uses neither layer 2 nor the broker, and a driver never reaches pa
 """
 import re
 
-from common.host import SANDBOX, Die, say  # noqa: F401  what a driver says a refusal with
+# What a driver writes with (REQUIREMENTS.md › Logging): its user output and its diagnostics.
+from common.host import (SANDBOX, Die, Repeated, bare_url, failed_command, get_logger, ok, refusal, refuse,  # noqa: F401
+                         say, step, warn)
 
 # A branch `run.sh --branch` takes: a git branch's name, never one that git or a shell would read
 # as more (an option, a range, a path out of refs/heads).

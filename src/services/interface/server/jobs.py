@@ -117,6 +117,13 @@ def kill(pid: int, unit: str | None = None, environ=None) -> None:
                            check=False)
 
 
+def handed_log(job_env: dict, environ) -> None:
+    """LOG-13: the daemon's own CLAUDE_SANDBOX_LOG, where it has one, handed its job (debug on in a
+    service is debug on in its jobs)."""
+    if environ.get("CLAUDE_SANDBOX_LOG") is not None:
+        job_env["CLAUDE_SANDBOX_LOG"] = environ["CLAUDE_SANDBOX_LOG"]
+
+
 def first_line(text: bytes) -> str:
     for line in text.decode("utf-8", "replace").splitlines():
         if line.strip():
@@ -138,6 +145,7 @@ def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=N
         job_env[wire.TOKEN_VARIABLE] = token
     else:
         job_env.pop(wire.TOKEN_VARIABLE, None)
+    handed_log(job_env, environ)
     words = scopes(environ)
     unit = None
     command = list(argv)
@@ -227,6 +235,7 @@ def start(argv: list[str], env: dict, token: str | None, stdout: int | None = No
         job_env[wire.TOKEN_VARIABLE] = token
     else:
         job_env.pop(wire.TOKEN_VARIABLE, None)
+    handed_log(job_env, environ)
     words = scopes(environ)
     unit = None
     command = list(argv)
@@ -270,6 +279,7 @@ class Worker:
             job_env[wire.TOKEN_VARIABLE] = token
         else:
             job_env.pop(wire.TOKEN_VARIABLE, None)
+        handed_log(job_env, self.environ)
         words = scopes(self.environ)
         self.unit = None
         command = list(argv)
@@ -284,6 +294,7 @@ class Worker:
         self.why = None        # what the standard error's reader killed it for (too_large)
         self.err_size = 0      # bytes it wrote to its standard error since its call began
         self.err = bytearray()  # their first 64 KiB
+        self.exited = None     # its exit status, where it ended on its own (LOG-25)
         self.buffer = b""      # what it answered past its last line
         try:
             self.proc = subprocess.Popen(command, env=job_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -351,6 +362,11 @@ class Worker:
                 continue
             chunk = os.read(out, 1 << 16)
             if not chunk:
+                if not self.dead:  # it ended on its own: its status, for whoever logs it (LOG-25)
+                    try:
+                        self.exited = self.proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
                 self.kill()
                 if self.why is not None:
                     raise self.why

@@ -374,3 +374,69 @@ def test_inst_92_run_sh_does_not_read_the_environment_file(home, how):
                           stdin=subprocess.DEVNULL)
     assert done.returncode == 0, done.stderr
     assert "environment" not in done.stdout + done.stderr
+
+
+# --- INST-88, INST-90: CLAUDE_SANDBOX_LOG (LOG-12) carried through the file ----------------------------
+
+def test_inst_88_install_sh_writes_CLAUDE_SANDBOX_LOG_debug_where_its_environment_sets_it(host):
+    """INST-88 (LOG-12): install.sh's environment sets CLAUDE_SANDBOX_LOG=debug: the file has the line
+    `CLAUDE_SANDBOX_LOG=debug` besides PATH."""
+    host.session()
+    done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": "debug"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = env_file(host.home).read_text().split("\n")
+    assert lines[-1] == ""
+    assert sorted(lines[:-1]) == sorted([f"PATH={host.stubs}:{host.system}", "CLAUDE_SANDBOX_LOG=debug"]), lines
+
+
+@pytest.mark.parametrize("value", ["info", "DEBUG", "1", ""])
+def test_inst_88_install_sh_writes_no_CLAUDE_SANDBOX_LOG_of_another_value(host, value):
+    """INST-88: CLAUDE_SANDBOX_LOG set to anything but `debug` (which leaves debug off, LOG-12): not
+    written."""
+    host.session()
+    done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": value})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
+
+
+# What a service took of CLAUDE_SANDBOX_LOG is seen in its environment (/proc): the session daemon's and
+# the polling service's.
+LOGS = ["session daemon", "polling service"]
+
+
+@pytest.mark.parametrize("service", LOGS)
+def test_inst_90_each_service_takes_CLAUDE_SANDBOX_LOG_from_the_file_over_the_inherited_one(home, service):
+    """INST-90: CLAUDE_SANDBOX_LOG=debug in the file, another value inherited: the file's."""
+    environment_file(home, {"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_LOG": "debug"})
+    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
+    got = start(service, home, {"CLAUDE_SANDBOX_LOG": "info"})
+    assert "env" in got, got
+    assert got["env"].get("CLAUDE_SANDBOX_LOG") == "debug", f"INST-90: {got['env'].get('CLAUDE_SANDBOX_LOG')!r}"
+
+
+@pytest.mark.parametrize("service", LOGS)
+def test_inst_90_each_service_leaves_CLAUDE_SANDBOX_LOG_unset_where_the_file_lacks_it(home, service):
+    """INST-90: CLAUDE_SANDBOX_LOG=debug inherited but not in the file: unset (debug off, LOG-12)."""
+    environment_file(home, {"PATH": os.environ["PATH"]})
+    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
+    got = start(service, home, {"CLAUDE_SANDBOX_LOG": "debug"})
+    assert "env" in got, got
+    assert "CLAUDE_SANDBOX_LOG" not in got["env"], f"INST-90: {got['env'].get('CLAUDE_SANDBOX_LOG')!r}"
+
+
+# --- LOG-17: a service that cannot start logs why ------------------------------------------------------
+
+@pytest.mark.parametrize("how", ["missing", "world-writable"])
+@pytest.mark.parametrize("service", SERVICES)
+def test_LOG_17_a_service_that_cannot_start_logs_one_error_line_naming_why(home, service, how):
+    """LOG-17 (INST-91, INST-94): the environment file missing or refused: the service logs one error
+    line of its diagnostics naming why (the file) before it exits with a status other than 0. Its
+    standard error is no journal here: the line is `TIMESTAMP ERROR COMPONENT: MESSAGE` (LOG-10)."""
+    import re
+    unsafe(home, how)
+    got = start(service, home, {})
+    assert "env" not in got and got["status"] != 0, got
+    errors = [line for line in got["said"].splitlines()
+              if re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d ERROR [a-z][\w .-]*: \S", line)]
+    assert len(errors) == 1, f"LOG-17: not one error line of the diagnostics:\n{got['said']}"
+    assert str(env_file(home)) in errors[0], f"LOG-17: the line names no why (the file): {errors[0]}"

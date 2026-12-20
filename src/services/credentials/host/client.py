@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import sys
 
+from common.host import say
 from services.interface.client import Client, Error, own_token, sign  # noqa: F401  (sign: a caller's token)
 
 from .tokens import TokenError
@@ -87,9 +88,8 @@ class Credentials:
             if e.kind in ("failed", "timeout", "too_large"):
                 raise TokenError(f"the {kind} provider", e.message) from e
             raise
-        if said.get("said"):  # the provider's warning, for whoever watches (TOK-12)
-            sys.stderr.write(said["said"] if said["said"].endswith("\n") else said["said"] + "\n")
-            sys.stderr.flush()
+        if said.get("said"):  # the provider's warning, as it wrote it, for whoever watches (TOK-12)
+            say(said["said"].rstrip("\n"), file=sys.stderr)
         return said["token"]
 
     def has_token(self, kind: str) -> bool:

@@ -153,7 +153,17 @@ def test_help_lists_every_drivers_flag_with_its_driver_and_help(two):
 def test_main_says_a_usage_error_with_status_2_and_a_refusal_with_1(two, tmp_path, capsys):
     assert installer.main(["args", str(tmp_path), "--nope"]) == 2
     assert installer.main(["args", str(tmp_path), "--skip", "nope"]) == 1
-    assert "❌ --skip nope" in capsys.readouterr().err
+    assert "❌ install.sh: --skip nope" in capsys.readouterr().err
+
+
+def test_main_names_install_host_sh_in_a_refusal_of_its_check_and_install_sh_again_after(tmp_path, capsys):
+    """LOG-39: `check` is install-host.sh's: its refusal names install-host.sh; install.sh's ops name install.sh."""
+    (tmp_path / "drivers/x").mkdir(parents=True)
+    (tmp_path / "drivers/x/driver.json").write_text("not json")
+    assert installer.main(["check", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.startswith("❌ install-host.sh: ")
+    assert installer.main(["args", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.startswith("❌ install.sh: ")
 
 
 # --- the units the core writes (INST-66, INST-69) ----------------------------------------------

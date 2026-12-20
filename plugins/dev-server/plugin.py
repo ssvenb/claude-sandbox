@@ -31,6 +31,8 @@ import os
 import re
 import threading
 
+from common.host import debug_on, say, stamped, warn
+
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
 DEMO = re.compile(r"sandbox-demo-([0-9a-f]{6})")
@@ -85,17 +87,17 @@ def start(run):
     if not command:
         return
     if not on:
-        print("⏭️  dev-server: the project's server is not run (its .run is false)", flush=True)
+        say("⏭️  dev-server: the project's server is not run (its .run is false)")
         return
     run.pass_value("DEV_SERVER_COMMAND", command)
-    print(f"🚀 dev-server: starting `{command}` at boot", flush=True)
+    say(f"🚀 dev-server: starting `{command}` at boot")
 
     # No port → no demo container: the server runs in the sandbox alone. Nor without a demo for the
     # run's role (DEV-75): a role whose `demo` is off or unset, or no role.
     if port is None:
         return
     if (run.env.get("SANDBOX_DEMO") or "0") != "1":
-        print(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)", flush=True)
+        say(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)")
         return
 
     # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
@@ -136,13 +138,16 @@ def start(run):
     stop = threading.Event()
 
     def demo():
-        def say(line):
+        def note(level, line):
+            """A line of the demo's log, in the diagnostics' format (LOG-15); debug only where asked (LOG-12)."""
+            if level == "debug" and not debug_on():
+                return
             try:
-                run.data.append("run", LOG, line)
+                run.data.append("run", LOG, stamped(level, "dev-server", line))
             except Exception:  # noqa: BLE001 - the service gone (the run's process killed): nowhere to say it
                 pass
         try:
-            leftovers(run, say)
+            leftovers(run, note)
             while True:
                 image = running_image(run, f"sandbox-{run_id}")
                 if image or stop.wait(2):
@@ -158,13 +163,20 @@ def start(run):
             url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
             publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
                           "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
-            say(f"🧪 dev-server: {url}")
+            note("info", f"run {run_id}: the demo {name} serves at {url}")
         except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
-            say(f"dev-server: {e or type(e).__name__}")
+            said = str(e) or "no reason given"
+            why = said.strip().splitlines()[0]  # what follows (a command's trace) at debug alone (LOG-06)
+            note("error", f"run {run_id}: the demo {name} did not start: {why}; the run goes on without it")
+            if why != said.strip():
+                note("debug", said)
+            # LOG-05: its user warned, what failed and what happens next
+            warn("dev-server", f"the demo {name} did not start: {why}; the run goes on without it "
+                               f"(log: the run's entry {LOG} of the plugin data service)")
 
     thread = threading.Thread(target=demo, name=f"dev-server-{run_id}", daemon=True)
     thread.start()
-    print(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)", flush=True)
+    say(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)")
 
     def tidy():
         stop.set()
@@ -177,7 +189,7 @@ def start(run):
         try:
             publish(run)
         except Exception as e:  # noqa: BLE001 - the service may be gone; its item goes with the run (forget_run)
-            print(f"⚠️  dev-server: the demo's link stays listed: {e}", flush=True)
+            warn("dev-server", f"the demo's link stays listed until the run is deleted: {e}")
     run.on_exit(tidy)
 
 
@@ -199,7 +211,7 @@ def remove(run, name: str) -> bool:
         return False
 
 
-def leftovers(run, say) -> None:
+def leftovers(run, note) -> None:
     """Removes every demo container whose run has no running session left (DEV-92): whose run's own
     container (sandbox-<RUN_ID>) is not running. A demo container starts only once its run's runs,
     and goes with it (the exit hook); one left behind lost its run to a crash, a reboot or a SIGKILL of its run's process, where the
@@ -215,7 +227,7 @@ def leftovers(run, say) -> None:
     for c in listed:
         m = DEMO.fullmatch(c.get("name") or "")
         if m and f"sandbox-{m[1]}" not in running and remove(run, m[0]):
-            say(f"🧹 dev-server: removed {m[0]}, which its run left behind")
+            note("info", f"removed {m[0]}, which its run left behind")
 
 
 # --- the project's view ----------------------------------------------------------------------------

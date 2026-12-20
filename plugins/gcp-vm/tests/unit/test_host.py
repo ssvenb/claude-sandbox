@@ -206,12 +206,30 @@ def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(
     assert entries(vm_sb) == {}  # its exit hook ran all the same (SEC-73)
 
 
-def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb, hosted):
+def test_a_broker_that_exits_after_it_serves_is_logged_and_its_user_warned(vm_sb, hosted, capfd):
+    """LOG-25: its exit status and last lines of standard error on one info line of broker.log;
+    LOG-05: the run's user warned. Its stop by the exit hook is neither."""
+    s = hosted("gcp-vm", **settings())
+    pid = broker_pid(vm_sb)
+    capfd.readouterr()
+    os.kill(pid, signal.SIGKILL)
+    for _ in range(100):
+        if "the broker failed (exit -9)" in (entries(vm_sb).get("broker.log") or ""):
+            break
+        time.sleep(0.1)
+    log = entries(vm_sb).get("broker.log") or ""
+    assert [line for line in log.splitlines() if " INFO gcp-vm: run abc123: the broker failed (exit -9)" in line], log
+    assert "⚠️  gcp-vm: the broker exited (status -9)" in capfd.readouterr().err
+    s.finish()
+
+
+def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb, hosted, capfd):
     s = hosted("gcp-vm", **settings())
     pid = broker_pid(vm_sb)
     assert "agent_ed25519" in entries(vm_sb)
     s.finish()
     assert gone(pid) and entries(vm_sb) == {}  # SEC-73: the run's entries, keys and log and all
+    assert "the broker exited" not in capfd.readouterr().err  # stopped, not exited on its own (LOG-25)
 
 
 def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_sb, hosted):

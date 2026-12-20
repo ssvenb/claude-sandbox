@@ -31,6 +31,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __name__ == "__main__":  # run as a script, with the system's python3 -I: src, for common.host
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from common import host  # noqa: E402
+from common.host import Die, ok, say, step  # noqa: E402
+
 # install.sh's own flags: a driver may not declare one (INST-60).
 OWN_FLAGS = {"-y", "--yes", "--dev", "--no-launchers", "--group", "--project", "--skip", "-h", "--help"}
 MANIFEST = "driver.json"
@@ -289,20 +294,7 @@ def flags_help(drivers: list[Driver]) -> str:
 
 # --- install.sh: what it installs of the drivers -------------------------------------------------------
 
-def say(line: str):
-    print(line, flush=True)
-
-
-def step(line: str):
-    say(f"\n▸ {line}")
-
-
-def ok(line: str):
-    say(f"  ✓ {line}")
-
-
-def warn(line: str):
-    print(f"  ⚠️  {line}", file=sys.stderr, flush=True)
+COMPONENT = "install.sh"  # what its warnings and refusals name (LOG-39): install-host.sh's check names that
 
 
 def systemd_string(word: str, variables: bool = True) -> str:
@@ -559,7 +551,7 @@ class Install:
             return
         step("The sandbox's services (systemd)")
         if not systemd:
-            warn("no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
+            host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
                  f"without them: {', '.join(d['name'] for _, d in services)} not registered.")
             return
         for name, data in services:
@@ -608,7 +600,7 @@ class Install:
             try:
                 status = subprocess.run([str(hook)], cwd=self.root, env=env).returncode
             except OSError as e:  # not executable, say
-                warn(f"{hook}: {e.strerror or e}")
+                host.warn(COMPONENT, f"{hook}: {e.strerror or e}")
                 status = 126
             if status:
                 raise Refused(f"the {d.name} driver's install hook (drivers/{d.name}/{HOOK}) failed with status {status}: see the error above.")
@@ -624,7 +616,7 @@ class Install:
             link(target, self.bin / name)
             ok(f"{name.ljust(width)}→ {target}")
         if str(self.bin) not in os.environ.get("PATH", "").split(":"):
-            warn(f'{self.bin} is not on your PATH: add it (export PATH="$HOME/.local/bin:$PATH") to use them.')
+            host.warn(COMPONENT, f'{self.bin} is not on your PATH: add it (export PATH="$HOME/.local/bin:$PATH") to use them.')
 
     def services(self):
         units = [(d, u) for d in self.drivers for u in d.get("units")]
@@ -647,7 +639,7 @@ class Install:
         file = self.units / name
         start = exec_start(command)
         if not self.has_systemctl:
-            warn(f"no systemd here: {name} not registered; start {command} yourself.")
+            host.warn(COMPONENT, f"no systemd here: {name} not registered; start {command} yourself.")
         elif file.is_file() and start not in file.read_text().splitlines():
             self.repoint(name, file, start)
             systemctl("--user", "daemon-reload")
@@ -662,9 +654,9 @@ class Install:
                 raise Refused(f"{name} did not start: see journalctl --user -u {name}")
             ok(f"{name} (user service; loginctl enable-linger keeps it running while you are logged out)")
         elif not self.systemd_runs:
-            warn(f"no systemd running: {name} not registered; start {command} yourself.")
+            host.warn(COMPONENT, f"no systemd running: {name} not registered; start {command} yourself.")
         else:
-            warn(f"no systemd user session: {name} not registered; start {command} yourself.")
+            host.warn(COMPONENT, f"no systemd user session: {name} not registered; start {command} yourself.")
 
     def repoint(self, name: str, file: Path, start: str):
         """A unit of another checkout pointed at this one, and the drop-ins of its flags with it (INST-70)."""
@@ -686,7 +678,7 @@ class Install:
         u = d.unit(f["unitArgs"]["unit"])
         name, file = u["name"], self.units / u["name"]
         if not file.is_file():
-            warn(f"{f['name']} not applied: {name} is no user unit here.")
+            host.warn(COMPONENT, f"{f['name']} not applied: {name} is no user unit here.")
             return
         args = [a.replace("{value}", value) for a in f["unitArgs"]["args"]]
         dropin = self.dropin(f)
@@ -709,16 +701,18 @@ class Install:
 
 
 def main(argv: list[str]) -> int:
+    global COMPONENT
     if len(argv) < 2:
-        print(__doc__, file=sys.stderr)
+        say(__doc__, file=sys.stderr)
         return 2
     op, root = argv[0], Path(argv[1])
+    COMPONENT = "install-host.sh" if op == "check" else "install.sh"  # check: install-host.sh's
     try:
         drivers = load(root)
         if op == "args":
             a = parse(drivers, argv[2:])
             for line in a.ignored:
-                warn(line)
+                host.warn(COMPONENT, line)
             sys.stdout.write(assignments(a))
         elif op == "help":
             sys.stdout.write(flags_help(drivers))
@@ -727,14 +721,13 @@ def main(argv: list[str]) -> int:
         elif op == "check":  # load() has checked them
             pass
         else:
-            print(__doc__, file=sys.stderr)
+            say(__doc__, file=sys.stderr)
             return 2
     except Usage as e:
-        print(e, file=sys.stderr)
+        say(str(e), file=sys.stderr)
         return 2
     except Refused as e:
-        print(f"❌ {e}", file=sys.stderr)
-        return 1
+        return host.refuse(Die(str(e)), COMPONENT)
     return 0
 
 

@@ -135,7 +135,7 @@ def test_the_first_mint_runs_each_as_a_job_of_its_owner_with_the_runs_environmen
     svc.answers({"mint plugin p tok": {"warn": "heads up", "value": "t-1"}, "mint agent a none": None})
     said = opened(svc, credentials=DECLARED)
     done = svc.driver.mint(RUN)
-    assert done["credentials"] == ["tok"] and done["said"] == "heads up\n" and Path(done["log"]).exists()
+    assert done["credentials"] == ["tok"] and done["said"] == "heads up\n" and "log" not in done  # no refresh log (TOK-17)
     assert (Path(said["credentials"]) / "tok").read_text() == "t-1" and not (Path(said["credentials"]) / "none").exists()
     jobs_ = {tuple(e["argv"]): e for e in svc.log()}
     assert jobs_[("mint", "plugin", "p", "tok")]["token"] == wire.sign(f"plugin:p@{RUN}", KEY)
@@ -163,7 +163,7 @@ def test_a_first_mint_that_fails_stops_with_all_its_minter_wrote_to_its_stderr(s
     assert e.value.kind == "failed"
 
 
-def test_a_refresh_mints_those_due_and_keeps_a_failed_ones_file(svc):
+def test_a_refresh_mints_those_due_and_keeps_a_failed_ones_file(svc, capsys):
     svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
     said = opened(svc, credentials=DECLARED)
     svc.driver.mint(RUN)
@@ -177,8 +177,82 @@ def test_a_refresh_mints_those_due_and_keeps_a_failed_ones_file(svc):
     svc.answers({"mint plugin p tok": {"fail": "no"}, "mint agent a none": None})
     svc.service.refresh_due(run, first_due + 120)
     assert (Path(said["credentials"]) / "tok").read_text() == "t-2" and run.state["due"]["tok"] == first_due + 120
-    log = (Path(said["log"])).read_text()
-    assert "refreshed tok" in log and "could not refresh tok; retrying in a minute (no)" in log
+    assert not list(Path(said["credentials"]).parent.glob("*.log"))  # no refresh log (TOK-17)
+
+
+def logged(capsys, level: str) -> list[str]:
+    """The service's diagnostic lines at `level` since the last look (LOG-10: no journal here)."""
+    return [line.split(" credentials: ", 1)[1] for line in capsys.readouterr().err.splitlines()
+            if f" {level} credentials: " in line]
+
+
+def test_a_mint_and_a_refresh_are_each_one_info_line_naming_the_run_the_credential_and_its_next_refresh(svc, capsys):
+    """LOG-22, TOK-74: when it is minted again, never as an expiry (the service does not know it);
+    SEC-86: no token's value in them."""
+    svc.answers({"mint plugin p tok": "t-SECRET-1", "mint agent a none": None})
+    opened(svc, credentials=DECLARED)
+    capsys.readouterr()
+    svc.driver.mint(RUN)
+    run = svc.service.runs[RUN]
+    [minted] = [line for line in logged(capsys, "INFO") if "tok" in line]
+    assert RUN in minted and "next refresh at" in minted and "expire" not in minted and "SECRET" not in minted
+    svc.answers({"mint plugin p tok": "t-SECRET-2", "mint agent a none": None})
+    svc.service.refresh_due(run, run.state["due"]["tok"])
+    [refreshed] = [line for line in logged(capsys, "INFO") if "tok" in line]
+    assert RUN in refreshed and "refreshed" in refreshed and "next refresh at" in refreshed and "expire" not in refreshed
+    assert "SECRET" not in refreshed
+
+
+def test_a_failing_refresh_warns_once_a_reason_retries_at_debug_and_says_its_recovery(svc, capsys, monkeypatch):
+    """TOK-74, LOG-34..LOG-37: a warning naming the run and that it retries in a minute; the same
+    failure again at debug alone; another reason warned again; its recovery one info line in seconds."""
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")
+    svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
+    opened(svc, credentials=DECLARED)
+    svc.driver.mint(RUN)
+    run = svc.service.runs[RUN]
+    due = run.state["due"]["tok"]
+    capsys.readouterr()
+    svc.answers({"mint plugin p tok": {"fail": "the vault is sealed"}, "mint agent a none": None})
+    svc.service.refresh_due(run, due)
+    [warned] = logged(capsys, "WARNING")
+    assert RUN in warned and "tok" in warned and "the vault is sealed" in warned and "retries in a minute" in warned
+    svc.service.refresh_due(run, due + 60)
+    assert logged(capsys, "WARNING") == []
+    svc.service.refresh_due(run, due + 120)
+    err = capsys.readouterr().err
+    assert " WARNING " not in err and " DEBUG credentials: " in err and "the vault is sealed" in err
+    svc.answers({"mint plugin p tok": {"fail": "the vault is gone"}, "mint agent a none": None})
+    svc.service.refresh_due(run, due + 180)
+    [again] = logged(capsys, "WARNING")
+    assert "the vault is gone" in again
+    svc.answers({"mint plugin p tok": "t-2", "mint agent a none": None})
+    svc.service.refresh_due(run, due + 240)
+    [back] = [line for line in logged(capsys, "INFO") if "tok" in line]
+    assert RUN in back and "failing for" in back and " s" in back
+
+
+def test_a_run_closing_and_a_refresher_take_turns_with_the_failure_records(svc):
+    """A run's close drops its refreshes' failure records while another run's refresher may add one
+    (a dict changing size under the close's look raised RuntimeError): both wait for one lock."""
+    import threading
+    svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
+    opened(svc, credentials=DECLARED)
+    svc.driver.mint(RUN)
+    run = svc.service.runs[RUN]
+    svc.service.failing[(RUN, "tok")] = object()
+    with svc.service.failing_lock:
+        closing = threading.Thread(target=svc.service.closing, args=(run,))
+        refreshing = threading.Thread(target=svc.service.refresh_due, args=(run, run.state["due"]["tok"]))
+        closing.start()
+        refreshing.start()
+        closing.join(0.3)
+        refreshing.join(0.3)
+        assert closing.is_alive() and refreshing.is_alive(), "neither waits for the failure records' lock"
+        assert (RUN, "tok") in svc.service.failing
+    closing.join(5)
+    refreshing.join(5)
+    assert not closing.is_alive() and not refreshing.is_alive()
 
 
 # --- tokens (CRED-11, CRED-12, CRED-15) -------------------------------------------------------------------

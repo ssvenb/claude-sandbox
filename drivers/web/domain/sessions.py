@@ -7,13 +7,12 @@ the pages make, passed on.
 """
 import os
 import secrets
-import sys
 import threading
 import time
 
 from domain import errors, messages, plugins, projects, state
 
-from interfaces.driver.host import BRANCH, Die, agents, config, runs
+from interfaces.driver.host import BRANCH, Die, Repeated, agents, config, get_logger, runs
 from interfaces.driver.host import sessions as held
 
 RUN_ID = held.RUN_ID
@@ -219,15 +218,18 @@ def sync():
         return [s for s in map(take, listed) if s and s.lost and s.ui == "chat"]
 
 
+log = get_logger("web UI server")
 following = threading.Event()  # set: follow() ends (a server that goes just goes; its tests say so)
 
 
 def follow(pause=0.5):
     """Keeps state.sessions current for as long as this server runs: every change the daemon
     says, and all of it again whenever the daemon was away (an update of its own, a restart)."""
+    watching = Repeated(log, "following the session daemon")  # LOG-34..LOG-36
     while not following.is_set():
         try:
             for message in daemon.ask("watch"):
+                watching.succeeded()
                 went = []
                 with state.lock:
                     if "ok" in message:
@@ -246,7 +248,7 @@ def follow(pause=0.5):
                     threading.Thread(target=end_servers, args=(ended,), daemon=True).start()
         except (held.Failed, OSError) as e:
             if not following.is_set():
-                print(f"  the session daemon does not answer: {e}", file=sys.stderr, flush=True)
+                watching.failed(f"the session daemon does not answer: {e}", f"asked again in {pause} s")
         following.wait(pause)
 
 
@@ -264,7 +266,7 @@ def end_servers(runs_):
     container and data directory): what failed, said."""
     for project, run_id in runs_:
         for failed in plugins.end_servers(project, run_id):
-            print(f"  run {run_id}'s servers: {failed}", file=sys.stderr, flush=True)
+            log.warning(f"run {run_id}: ending its servers failed: {failed}; they are left as they are")
 
 
 def restore():
@@ -273,7 +275,7 @@ def restore():
     try:
         lost = sync()
     except held.Failed as e:
-        print(f"  the session daemon does not answer: {e}", file=sys.stderr, flush=True)
+        log.warning(f"the session daemon does not answer: {e}; no session is resumed")
         lost = []
     if lost:
         threading.Thread(target=revive, args=(lost,), daemon=True).start()
@@ -306,7 +308,8 @@ def revive(ended):
         try:
             start(s.project, "resume", s.run_id, role=s.role, group=s.group or None)
         except (OSError, ValueError, held.Failed) as e:
-            print(f"  could not resume session {s.id} ({s.project or '@' + s.group} {s.run_id}): {e}", file=sys.stderr, flush=True)
+            log.warning(f"session {s.id} ({s.project or '@' + s.group}, run {s.run_id}): could not resume it: {e}; "
+                        "it stays as it was")
 
 
 def drop(s):

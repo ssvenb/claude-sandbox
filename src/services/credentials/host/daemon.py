@@ -12,7 +12,7 @@ Its ops, on the service interface (services/interface):
                                       the timed credentials its plugins and agent declare
                                       (`credentials`: [{owner, name, interval, timeout}]) and its token
                                       providers (`providers`: [{plugin, type, answers, gives}]) (CRED-13);
-                                      it answers the run's credentials directory and refresh log
+                                      it answers the run's credentials directory
     mint(run)                         the driver's, once every host stage is done: each timed credential
                                       minted for the first time (TOK-09; one failing fails it, TOK-11),
                                       then again every `interval` (TOK-14..TOK-19), each mint a job
@@ -37,12 +37,12 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from common.host import Repeated, get_logger, now_stamp  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.client import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface import wire  # noqa: E402
@@ -54,7 +54,7 @@ PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
 CATALOG_TIMEOUT = 60  # seconds a project's catalog job has
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 OWNER = re.compile(r"(plugin|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-CREDENTIALS, LOG = "credentials", "refresh.log"
+CREDENTIALS = "credentials"
 
 
 def label(owner: str) -> str:
@@ -103,10 +103,13 @@ def contents(files) -> dict:
 
 class Credentials(Service):
     def __init__(self):
-        super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)})
+        super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
+                         log=get_logger("credentials"))
         self.reused: dict = {}  # (configuration, type, which): (token, until): in memory alone (CRED-12, TOK-58)
         self.reuse_lock = threading.Lock()
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
+        self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
+        self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
         self.op("mint", args={"run": "string"}, callers=("driver",))(self.first_mint)
         self.op("put", args={"name": "string", "data": "string"}, callers=("plugin", "agent"))(self.put)
         self.op("remove", args={"name": "string"}, callers=("plugin", "agent"))(self.remove)
@@ -130,7 +133,7 @@ class Credentials(Service):
         directory.chmod(0o700)
         if restored and run.state.get("minted"):
             self.start_refresher(run)
-        return {"credentials": str(directory), "log": str(run.dir / LOG)}
+        return {"credentials": str(directory)}
 
     @staticmethod
     def check_declared(declared: list) -> None:
@@ -160,6 +163,9 @@ class Credentials(Service):
         stop = self.refreshers.pop(run.id, None)
         if stop is not None:
             stop.set()
+        with self.failing_lock:
+            for key in [k for k in self.failing if k[0] == run.id]:
+                del self.failing[key]
 
     def forgetting(self, run_id: str) -> None:
         with self.reuse_lock:
@@ -244,7 +250,6 @@ class Credentials(Service):
         failures: dict = {}
         minted: set = set()
         told: dict = {d["name"]: [] for d in declared}
-        (found.dir / LOG).touch()
 
         def one(d):
             try:
@@ -270,10 +275,18 @@ class Credentials(Service):
             found.state["minted"] = True
             found.state["due"] = {d["name"]: now + d["interval"] for d in declared}
             self.save(found)
+        for d in declared:
+            if d["name"] in minted:
+                self.log.info(f"run {found.id}: {d['name']} minted ({label(d['owner'])}); {self.until(now, d)}")  # LOG-22
         if declared:
             self.start_refresher(found)
-        return {"credentials": [d["name"] for d in declared if d["name"] in minted], "log": str(found.dir / LOG),
+        return {"credentials": [d["name"] for d in declared if d["name"] in minted],
                 "said": "".join(t for d in declared for t in told[d["name"]])}
+
+    @staticmethod
+    def until(now: float, declared: dict) -> str:
+        """When a credential minted at `now` is minted again: its refresh deadline (LOG-22, TOK-74)."""
+        return f"next refresh at {now_stamp(now + declared['interval'])}"
 
     def start_refresher(self, run: Run) -> None:
         if run.id in self.refreshers or not run.args.get("credentials"):
@@ -284,7 +297,7 @@ class Credentials(Service):
     def refresh(self, run: Run, stop: threading.Event) -> None:
         """TOK-14..TOK-17, TOK-19: each timed credential minted again once its deadline (wall-clock,
         looked at once a minute) is past; a failed one kept as it was and tried again a minute later;
-        each attempt in the run's refresh log."""
+        each attempt in the service's diagnostics (TOK-74), none on the run's terminal."""
         while not stop.wait(TICK):
             if run.closed.is_set():
                 return
@@ -297,23 +310,20 @@ class Credentials(Service):
                 return
             if now < run.state["due"].get(d["name"], 0):
                 continue
+            with self.failing_lock:
+                repeated = self.failing.setdefault((run.id, d["name"]), Repeated(self.log, f"run {run.id}: refreshing {d['name']}"))
             try:
                 self.mint_one(run, d)
                 with run.lock:
                     run.state["due"][d["name"]] = now + d["interval"]
                     self.save(run)
-                self.say(run, f"refreshed {d['name']}")
-            except Exception as e:  # noqa: BLE001 - said, and tried again at the next look
+                done = f"{d['name']} refreshed; {self.until(now, d)}"
+                if not repeated.succeeded(done):  # LOG-36: its recovery's line says it
+                    self.log.info(f"run {run.id}: {done}")  # TOK-74, LOG-22
+            except Exception as e:  # noqa: BLE001 - logged, and tried again at the next look
                 why = e.message if isinstance(e, Error) else str(e) or type(e).__name__
-                self.say(run, f"could not refresh {d['name']}; retrying in a minute ({why})")
-
-    @staticmethod
-    def say(run: Run, line: str) -> None:
-        try:
-            with open(run.dir / LOG, "a") as f:
-                f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}\n")
-        except OSError:
-            pass  # the run is closing, its directory going
+                # TOK-16, TOK-74, LOG-34, LOG-35: warned once a reason, the previous token kept
+                repeated.failed(" ".join(why.split()), "the previous one is kept; it retries in a minute")
 
     # --- the token interface (CRED-11, CRED-12, CRED-15) ----------------------------------------
 

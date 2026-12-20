@@ -38,11 +38,12 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from common.host import SANDBOX, Die, say
+from common.host import SANDBOX, Die, get_logger, say, warn
 from services.agent.host import service as agent_service
 from services.credentials.host.client import DEFAULT_TIMEOUT, wrong_declaration
 from services.sandbox.host.spec import Refused
 
+log = get_logger("agents")
 AGENT_PY = "agent.py"  # its host side
 BASH_HOST_SIDE = ("home.sh", "host.sh", "after-sign-in.sh", "forget-run.sh")  # what is refused in its place (AGT-83)
 
@@ -104,7 +105,7 @@ def resolve_version(agent: Agent, env: dict) -> str:
     if version:
         say(f"📌 {package}@{version} (latest)")
     else:
-        say(f"⚠️  Could not reach the npm registry for {package} — keeping the version already in the image.")
+        warn(agent.name, f"could not reach the npm registry for {package}: keeping the version already in the image.")
     return version
 
 
@@ -205,7 +206,8 @@ def load(agent: Agent) -> AgentApi:
     except Die:
         raise
     except Exception as e:
-        raise Die(f"Agent '{agent.name}': register(api) failed: {e or type(e).__name__}") from e
+        log.debug(f"agent {agent.name}: register(api) failed", exc_info=True)  # LOG-06: the trace at debug
+        raise Die(f"Agent '{agent.name}': register(api) failed: {e or 'it failed without saying why'}") from e
     return api
 
 

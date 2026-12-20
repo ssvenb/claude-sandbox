@@ -367,9 +367,9 @@ def test_a_plugin_py_runs_in_the_host_stage(sb, run_sh):
 
 
 @pytest.mark.parametrize("source, message", [
-    ("def register(api):\n    raise RuntimeError('no App key')\n", "❌ Plugin 'py-demo': register(api) failed: no App key"),
-    ("def register(api):\n    api.on_start(lambda run: run.die('bad routes'))\n", "❌ Plugin 'py-demo': bad routes"),
-    ("def register(api):\n    api.on_start(lambda run: [][1])\n", "❌ Plugin 'py-demo': list index out of range"),
+    ("def register(api):\n    raise RuntimeError('no App key')\n", "❌ py-demo: register(api) failed: no App key"),
+    ("def register(api):\n    api.on_start(lambda run: run.die('bad routes'))\n", "❌ py-demo: bad routes"),
+    ("def register(api):\n    api.on_start(lambda run: [][1])\n", "❌ py-demo: list index out of range"),
 ])
 def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message):
     root = python_plugins(sb, **{"py-demo": {"plugin.py": source}})
@@ -393,7 +393,7 @@ def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh
     run_sh.own(plugins_dir=root)
     done = run_sh(config=config)
     assert done.returncode == 1 and not ran.exists()
-    assert (f"❌ Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
+    assert (f"❌ old: Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
             "a plugin's host side is its plugin.py.") in done.stderr
     assert not calls(done, "build") and not calls(done, "run")
 

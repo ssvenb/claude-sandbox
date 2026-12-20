@@ -36,6 +36,9 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
+if str(Path(__file__).resolve().parents[2]) not in sys.path:  # src, for common.host (run as a script)
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+from common.host import say  # noqa: E402
 import sandbox_api as api  # noqa: E402
 from sandbox_api import OWNER, DockerFailed, NoSuchContainer, Refused  # noqa: E402,F401
 
@@ -457,7 +460,7 @@ def main(argv, stdin=None):
         print(json.dumps(spec(entries)))
         return 0
     if not argv or len(argv) > 2:
-        print("usage: sandbox_docker.py OP [JSON|-] | spec ENTRY... | spec -", file=sys.stderr)
+        say("usage: sandbox_docker.py OP [JSON|-] | spec ENTRY... | spec -", file=sys.stderr)
         return 2
     op, args = argv[0], json.loads(stdin.read() if argv[1:] == ["-"] else argv[1]) if len(argv) > 1 else {}
     try:
@@ -476,10 +479,10 @@ def main(argv, stdin=None):
         print(json.dumps(docker.op(op, args)))
         return 0
     except Refused as e:
-        print(f"sandbox_docker: {e}", file=sys.stderr)
+        say(f"sandbox_docker: {e}", file=sys.stderr)  # its caller's to say (spec.py names the op)
         return 1 if isinstance(e, NoSuchContainer) else 125
     except (DockerFailed, ValueError) as e:  # docker said no, or something no docker says
-        print(f"sandbox_docker: {e}", file=sys.stderr)
+        say(f"sandbox_docker: {e}", file=sys.stderr)
         return 1
 
 

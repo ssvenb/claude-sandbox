@@ -217,7 +217,7 @@ def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
     is heard once, as the run starts, its credential minted all the same."""
     (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "lacks checks: read" >&2\necho ya29\n')
     assert gcp_minted(root, sb, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA) == "ya29"
-    assert capfd.readouterr().err.count("⚠️  lacks checks: read") == 1  # the job's stderr: the service passes it on
+    assert capfd.readouterr().err.count("⚠️  token-auth: lacks checks: read\n") == 1  # the job's stderr: the service passes it on
 
 
 def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, sb):

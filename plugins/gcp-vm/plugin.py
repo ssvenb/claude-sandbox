@@ -22,8 +22,12 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
+from collections import deque
 from pathlib import Path
+
+from common.host import failed_command, say, stamped, warn
 
 READY = 30  # seconds the broker has to say it serves on its socket once started (VM-117)
 LIVE = 2  # seconds between two looks at the runs' VMs: what comes and goes within seconds
@@ -90,17 +94,38 @@ def start(run):
     # the broker inherits, never on its command line (SVC-32). It writes no file on the host itself.
     token = run.token_fd()
     args += ["--token-fd", str(token)]
-    served_before = _log(run).count(SERVING)
+    served_before = broker_log(run).count(SERVING)
     try:
         broker = subprocess.Popen([str(run.dir / "host/broker.py"), *args], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, pass_fds=(token, sock))
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, pass_fds=(token, sock))
     finally:
         os.close(token)
         os.close(sock)
 
     # Once the container is gone: the broker deletes the VM (it sends the delete and goes; Google
     # finishes it), and the run's entries, keys and log and all, go with it (SEC-73).
+    last = deque(maxlen=5)  # the last lines of its standard error (LOG-25)
+    stopping = threading.Event()
+
+    def watch():
+        """LOG-25: the broker exiting on its own with a status other than 0, logged in broker.log
+        with its last lines of standard error; LOG-05: its user warned."""
+        for line in broker.stderr:
+            last.append(line.decode("utf-8", "replace").rstrip("\n"))
+        code = broker.wait()
+        if code == 0 or stopping.is_set():
+            return
+        said = failed_command([f"run {env['RUN_ID']}: the broker"], code, "\n".join(last))
+        try:
+            run.data.append("run", LOG, stamped("info", "gcp-vm", said))
+        except Exception:  # noqa: BLE001 - the service gone: the user is warned all the same (LOG-33's aside)
+            pass
+        warn("gcp-vm", f"the broker exited (status {code}): the run's VM is no longer created or deleted for it "
+                       f"(log: the run's entry {LOG} of the plugin data service)")
+    threading.Thread(target=watch, daemon=True, name="broker").start()
+
     def stop():
+        stopping.set()
         broker.terminate()
         try:
             broker.wait(timeout=30)
@@ -112,19 +137,20 @@ def start(run):
     # It serves once it says so in its log (its resume of the run's VM done, VM-84): a line more than
     # the log held before it started (a broker of the run's before may have said it too).
     deadline = time.monotonic() + READY
-    while _log(run).count(SERVING) <= served_before:
+    while broker_log(run).count(SERVING) <= served_before:
         if broker.poll() is not None:
-            run.die(f"the broker exited during startup.\n{_log(run)}")
+            stopping.set()  # its run's start ends with why: no warning besides (VM-117)
+            run.die(f"the broker exited during startup.\n{broker_log(run)}")
         if time.monotonic() > deadline:
-            run.die(f"the broker did not answer on its socket in {READY} s.\n{_log(run)}")
+            run.die(f"the broker did not answer on its socket in {READY} s.\n{broker_log(run)}")
         time.sleep(0.1)
 
     machine_type = env.get("GCP_VM_MACHINE_TYPE") or MACHINE_TYPE
     run.pass_value("GCP_VM_MACHINE_TYPE", machine_type)
     if env.get("GCP_VM_BRIEFING"):
         run.pass_value("GCP_VM_BRIEFING", env["GCP_VM_BRIEFING"])
-    print(f"☁️  gcp-vm: one {machine_type} VM on demand in {project}/{region} (log: the run's entry {LOG} "
-          "of the plugin data service)", flush=True)
+    say(f"☁️  gcp-vm: one {machine_type} VM on demand in {project}/{region} (log: the run's entry {LOG} "
+          "of the plugin data service)")
 
 
 def _stop_earlier(run) -> None:
@@ -154,10 +180,10 @@ def _forget(run) -> None:
         for key in run.data.list("run"):
             run.data.remove("run", key)
     except Exception as e:  # noqa: BLE001 - the service gone: the entries go with the run (forget_run)
-        print(f"⚠️  gcp-vm: the run's entries stay until the run is deleted: {getattr(e, 'message', None) or e}", flush=True)
+        warn("gcp-vm", f"the run's entries stay until the run is deleted: {getattr(e, 'message', None) or e}")
 
 
-def _log(run) -> str:
+def broker_log(run) -> str:
     try:
         return run.data.get("run", LOG) or ""
     except Exception:  # noqa: BLE001 - nothing to show

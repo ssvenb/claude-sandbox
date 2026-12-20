@@ -386,7 +386,7 @@ def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(
     proc = serve(tmp_path)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 1 and out == ""
-    assert err.startswith(f"❌ the delegation service: {file}") and "./install.sh" in err
+    assert f" ERROR delegation service: cannot start: {file}" in err and "./install.sh" in err  # LOG-17
     assert not (tmp_path / ".local/state/claude-sandbox/delegation/daemon.sock").exists()
 
 

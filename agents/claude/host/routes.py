@@ -37,6 +37,10 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The checkout's src/: common.host, and the credential proxy's core this loads (a script of its own).
+sys.path.insert(0, str(HERE.parents[2] / "src"))
+from common.host import Die, refuse  # noqa: E402
+
 PROVIDER = str(HERE / "credentials.py")
 API = "https://api.anthropic.com"
 MCP_PROXY = "https://mcp-proxy.anthropic.com"
@@ -261,8 +265,7 @@ def main(argv=None) -> int:
     try:
         print(json.dumps(plan(args), separators=(",", ":")))
     except Refused as e:
-        print(f"❌ claude: {e}", file=sys.stderr)
-        return 1
+        return refuse(Die(str(e)), "claude")
     return 0
 
 

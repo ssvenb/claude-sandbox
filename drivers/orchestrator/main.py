@@ -56,13 +56,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import agents, config, delegation, sessions, views  # noqa: E402
+from interfaces.driver.host import Repeated, agents, config, delegation, get_logger, say, sessions, views  # noqa: E402
 
 wire = delegation.wire
 Error, Refused, Service = delegation.server.Error, delegation.server.Refused, delegation.server.Service
 
 MAX_SESSIONS = 3
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
+log = get_logger("delegation service")  # the delegation service's diagnostics (LOG-08)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
 UNKNOWN = object()  # a pull request's CI while its project's view is not had (not described yet)
@@ -237,7 +238,7 @@ class Orchestrator:
             self.seen.pop(s["run_id"], None)
         if not any(o["run_id"] == s["run_id"] for o in self.held.list()):
             for failed in agents.forget_run(s["run_id"], env=self.env):
-                print(f"orchestrator: deleting run {s['run_id']}: {failed}", file=sys.stderr, flush=True)
+                log.warning(f"run {s['run_id']}: deleting it failed: {failed}; the session is gone all the same")
         return {"id": s["id"], "run_id": s["run_id"], "deleted": True}
 
     # --- its integration branches (ORC-180..ORC-192) ------------------------------------------------
@@ -342,14 +343,17 @@ class Orchestrator:
                 kept = dict(self.described)
             watch = views.Watch(self.client, self._viewed, views=kept)
         except Exception as e:  # noqa: BLE001 - the wait goes on, its CI unknown
-            print(f"orchestrator: the polling service: {e}", file=sys.stderr, flush=True)
+            log.warning(f"a wait: the polling service cannot be asked: {e}; the wait goes on without its CI")
             return
         said = None
+        polling = Repeated(log, "a wait's view of the polling service")  # LOG-34..LOG-36
         try:
             while not ended.is_set():
                 watch.want(projects())
                 if watch.error and watch.error != said:
-                    print(f"orchestrator: the polling service: {watch.error}", file=sys.stderr, flush=True)
+                    polling.failed(watch.error, f"asked again every {LOOK:g} s")
+                elif not watch.error and said:
+                    polling.succeeded()
                 said = watch.error
                 ended.wait(LOOK)
         finally:
@@ -544,7 +548,7 @@ class Delegation(Service):
     container@<run> (SVC-26). `held`: the session daemon's client."""
 
     def __init__(self, held=None):
-        super().__init__("delegation", run_args={"starter": ("object", False)})
+        super().__init__("delegation", run_args={"starter": ("object", False)}, log=log)
         self.held = held
         self.orchestrators = {}  # a run's id on the services: its Orchestrator, while its socket is open
         self.op("delegation_serve", args={"run": ("string", False), "max_sessions": ("integer", False),
@@ -624,7 +628,7 @@ class Delegation(Service):
         with self.lock:
             self.orchestrators[run.id] = orchestrator
         path = self.listen(run, self.folder(run.id), delegation.SOCKET)
-        print(f"orchestrator: serving run {run.id} of group {group} as {role or 'no role'}", flush=True)
+        say(f"orchestrator: serving run {run.id} of group {group} as {role or 'no role'}")
         return path
 
     def unserve(self, run) -> None:
@@ -690,8 +694,11 @@ class Delegation(Service):
             self.held = sessions.connect()
         super().start(environ)
 
-    def listening(self):
-        return f"orchestrator: serving the delegation contract at {self.dir / wire.SOCKET}"
+    def serve(self) -> None:
+        """Its first line on its standard output says where it serves (what its starters wait for);
+        its diagnostics have said so with its version (LOG-20)."""
+        say(f"orchestrator: serving the delegation contract at {self.dir / wire.SOCKET}")
+        super().serve()
 
 
 def service(held=None) -> Delegation:
@@ -704,8 +711,8 @@ def main(argv=None):
     """The daemon, as its systemd user unit starts it (serve.sh, ORC-76): HOME's directory, whatever
     else its environment names (ORC-59)."""
     if argv:
-        print("usage: main.py   (the delegation service takes no arguments: its directory is "
-              f"$HOME/{wire.STATE}/delegation)", file=sys.stderr)
+        say("usage: main.py   (the delegation service takes no arguments: its directory is "
+            f"$HOME/{wire.STATE}/delegation)", file=sys.stderr)
         return 2
     return service().main()
 

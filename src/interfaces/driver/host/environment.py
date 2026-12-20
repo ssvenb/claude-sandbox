@@ -24,8 +24,12 @@ import stat
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":  # run as a script: src, for common.host
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from common.host import get_logger, say  # noqa: E402
+
 FILE = ".config/claude-sandbox/environment"
-NAMES = ("PATH", "SANDBOX_SETTINGS_DIR")
+NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
 # What the file lacks of these is unset; PATH, which install.sh always writes, is kept.
 UNSET = NAMES[1:]
 
@@ -82,18 +86,22 @@ def load(environ=None, file: Path | None = None) -> dict[str, str]:
     return values
 
 
-def start(service: str) -> None:
-    """load() at a service's start; a refusal ends it, saying why on stderr."""
+def start(service: str, log=None) -> None:
+    """load() at a service's start; a refusal ends it, logged as one error line naming why (LOG-17)
+    with the service's diagnostics logger `log`."""
     try:
         load()
     except Refused as e:
-        print(f"❌ {service}: {e}", file=sys.stderr, flush=True)
+        if log is not None:
+            log.error(f"cannot start: {e}")
+        else:
+            get_logger("environment").error(f"{service} cannot start: {e}")
         sys.exit(1)
 
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        print("usage: environment.py NAME SCRIPT [ARG]...", file=sys.stderr)
+        say("usage: environment.py NAME SCRIPT [ARG]...", file=sys.stderr)
         return 2
     start(argv[0])
     os.execv(sys.executable, [sys.executable, *argv[1:]])

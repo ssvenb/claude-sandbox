@@ -8,6 +8,9 @@
 # agent_launch_wrap, agent_identity), and the host's credential proxies through theirs.
 
 SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
+# warn and die, for this and every script it runs (LOG-41)
+# shellcheck source=src/common/container/output.sh
+. "$SANDBOX_LIB/common/container/output.sh"
 # shellcheck source=src/services/agent/container/agent-service.sh
 . "$SANDBOX_LIB/services/agent/container/agent-service.sh"
 # shellcheck source=src/services/credproxy/container/credential-proxy.sh
@@ -20,7 +23,7 @@ plugin_run_stage() {
   for PLUGIN_NAME in ${ENABLED_PLUGINS:-}; do
     PLUGIN_DIR="/opt/plugins/$PLUGIN_NAME"
     if [ ! -d "$PLUGIN_DIR" ]; then
-      echo "⚠️  Unknown plugin '$PLUGIN_NAME' — skipping" >&2
+      warn "sandbox: unknown plugin '$PLUGIN_NAME': skipping it"
       continue
     fi
     if [ -f "$PLUGIN_DIR/$_stage.sh" ]; then

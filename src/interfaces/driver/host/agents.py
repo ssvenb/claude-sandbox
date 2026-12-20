@@ -26,7 +26,9 @@ from pathlib import Path
 from interfaces.agent.host import hooks
 from interfaces.agent.host.agents import agent_root
 
-from . import Die, config, plugin_data, scopes
+from . import Die, config, get_logger, plugin_data, scopes
+
+log = get_logger("agents")
 
 TIMEOUT = 60  # seconds a hook may take (a sign-in's link aside: it waits for its user)
 _signing_in = {}  # agent → its sign-in command under way, waiting for its code
@@ -140,7 +142,7 @@ def _after_sign_in(name: str, env=None) -> tuple[bool, str]:
     failed = ""
     if code not in (0, hooks.NONE):
         failed = f"{name}: the after-sign-in hook failed: " + (why.splitlines() or ["no reason given"])[-1]
-        print(failed, file=sys.stderr)
+        log.warning(f"agent {failed}; the sign-in stands")
     return code == 0, failed
 
 

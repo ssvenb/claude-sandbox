@@ -33,13 +33,14 @@ import shutil
 import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
 from interfaces.plugin.host.api import load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
-from common.host import SANDBOX, Die, say
+from common.host import SANDBOX, Die, refuse, say
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import ENDING, Stage, with_python
 
@@ -55,6 +56,7 @@ from .config import (apply_settings, declared, keep_service_run, kept_branch, lo
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
+COMPONENT = "sandbox"  # what a run's own refusals name (LOG-03): a plugin's or an agent's name their own
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
          "[--branch BRANCH | --base BRANCH] [--target BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
@@ -230,6 +232,7 @@ def view_plugin(plugin, root: Path):
 
 
 def run(opts: dict) -> int:
+    began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
@@ -352,19 +355,19 @@ def run(opts: dict) -> int:
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
-        return _run_staged(opts, project, agent, enabled, names, env, stage_env)
+        return _run_staged(opts, project, agent, enabled, names, env, stage_env, began)
     finally:
         for path in made:
             Path(path).unlink(missing_ok=True)
 
 
-def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
+def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: float | None = None) -> int:
     """The run once its configuration is resolved: its host stages, its image, its container."""
     # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
     stage = Stage(stage_env)
-    credentials = data = agent_service = proxy_service = staged = delegating = None
+    credentials = data = agent_service = proxy_service = staged = delegating = why = None
     try:
         from . import views  # the jobs' command (views.JOB): views.py uses this module
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
@@ -428,6 +431,9 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         for name in ("RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES"):
             if env.get(name):
                 core[name] = env[name]
+        # Debug on in the run is debug on in its container-side helpers (LOG-13).
+        if env.get("CLAUDE_SANDBOX_LOG"):
+            core["CLAUDE_SANDBOX_LOG"] = env["CLAUDE_SANDBOX_LOG"]
         # The repo the run works on; with none, the container starts an empty one (agent-stage.sh).
         if env.get("REPO_URL"):
             core["REPO_URL"] = env["REPO_URL"]
@@ -453,11 +459,14 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
                         build_args=build_args, spec=[*spec["entries"], credentials.mount()], env=core,
-                        tty=not opts["chat"], keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
+                        tty=not opts["chat"], keep=("AGENT_VERSION",), began=began)  # no version named: the image's own (SET-72)
+    except Die as e:  # its start abandoned: the sandbox service logs why (LOG-18)
+        why = str(e)
+        raise
     finally:
         try:
             if staged is not None:
-                staged.close()  # the job's exit hooks, run (SBX-04)
+                staged.close(why=why)  # the job's exit hooks, run (SBX-04)
         finally:
             if credentials is not None:
                 credentials.close()
@@ -554,8 +563,7 @@ def guarded(fn) -> int:
     try:
         return fn()
     except Die as e:
-        print(f"❌ {e}", file=sys.stderr, flush=True)
-        return 1
+        return refuse(e, COMPONENT)
     except KeyboardInterrupt:
         return 130
 
@@ -567,8 +575,8 @@ def main(argv=None, prog="run.sh") -> int:
         opts = parse(sys.argv[1:] if argv is None else argv)
     except Usage as e:
         if str(e):
-            print(str(e), file=sys.stderr)
-        print(USAGE.format(prog), file=sys.stderr)
+            say(str(e), file=sys.stderr)
+        say(USAGE.format(prog), file=sys.stderr)
         return e.code
     # Cleanup (the stage's exit hooks) on the way out however this ends.
     take_signals()

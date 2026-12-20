@@ -114,9 +114,9 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server and every service daemon of layer 3, [Services](#services)) all
 run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets it, `SANDBOX_SETTINGS_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH`, where its own environment sets it, `SANDBOX_SETTINGS_DIR`, and, where its own environment sets `CLAUDE_SANDBOX_LOG` to `debug` (LOG-12), `CLAUDE_SANDBOX_LOG=debug`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
-- **INST-90** When the web UI server or a service daemon (SVC-01: the session daemon, the polling service, the delegation service and the others) starts, it shall take `PATH` and `SANDBOX_SETTINGS_DIR` from the environment file over those it inherited, and leave `SANDBOX_SETTINGS_DIR` unset where the file lacks it.
+- **INST-90** When the web UI server or a service daemon (SVC-01: the session daemon, the polling service, the delegation service and the others) starts, it shall take `PATH`, `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG` from the environment file over those it inherited, and leave `SANDBOX_SETTINGS_DIR` and `CLAUDE_SANDBOX_LOG` each unset where the file lacks it.
 - **INST-91** If the environment file is missing, then the web UI server and each service daemon (SVC-01) shall each refuse to start, naming the file and `./install.sh`.
 - **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
 
@@ -1295,7 +1295,8 @@ may stay valid beyond 24 hours, a deliberate exception to SEC-10 that the user a
 - **TOK-14** While a run lasts, the sandbox shall mint each of its tokens again every 40 minutes in the background (tokens live 1 hour).
 - **TOK-15** The sandbox shall track each token's refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
 - **TOK-16** If a refresh fails, then the sandbox shall keep the previous token and retry a minute later.
-- **TOK-17** The sandbox shall write each refresh attempt to the run's refresh log, whose path the run shows when it first mints its tokens, not to the agent's terminal.
+- **TOK-17** The sandbox shall write no refresh attempt to the agent's terminal, and the line the run shows when it first mints its tokens shall name `journalctl --user -u claude-sandbox-credentials.service` as where the run's refreshes are logged.
+- **TOK-74** When the credentials service refreshes a run's credential, it shall log the refresh in its diagnostics (LOG-08, component `credentials`), naming the run's id: a refresh that succeeds on one info line naming the credential and when it will be minted again, its refresh deadline (LOG-22), a failed one as LOG-34..LOG-36 say, its warning saying that it retries in a minute (TOK-16), and each retry on a debug line.
 - **TOK-19** When a refresh succeeds, the sandbox shall replace the token's file atomically.
 - **TOK-21** Where a run with a repo that is not a project group's run (TOK-69) has a github-app token entry (or `--set GH_AUTH`, TOK-08), the token-auth plugin shall answer a request through the token interface (PLG-33) for the run's `github-token` with an App installation token scoped to the run's repo, minted on that request with the permissions its entry asks for (TOK-35, TOK-36), unless the mint fails (PLG-36).
 - **TOK-33** Where a run has a github-app token entry (or `--set GH_AUTH`), the token-auth plugin shall answer a request through the token interface for the run's `github-token-all` with an App installation token covering every repo of the App's installation, with read on contents, pull requests, issues, actions, checks, statuses and metadata, and write on issues where the run's `github-token` asks for write on any permission.
@@ -1998,6 +1999,86 @@ echo 'graph LR; A-->B' | show-mermaid
 - **MMD-15** The mermaid plugin's web part shall bring the Mermaid library it draws with as a dependency of its own (WEB-289), pinned by its own lock file, so that neither the core's `web/package.json` nor its lock file names it (WEB-290).
 - **MMD-16** While a session's run started with the mermaid plugin because its role alone switches it on for the run's project group (MMD-01), when the session's tool calls hold a diagram (MMD-08), the web UI shall show the **Diagram** button (MMD-09) in that session's chat header.
 - **MMD-14** If the diagram's tab is opened for a session whose tool calls hold no diagram (MMD-08), then the tab shall say that the session has shown no diagram yet, and show the newest diagram within 3 s of one being shown (MMD-11).
+
+## Logging
+
+The sandbox's host processes (the web UI server, the service daemons and their jobs, a run's
+process, install.sh and the plugins' and agents' host code) write on two channels: **user output**,
+for the person who watches what they started (a run's or install.sh's terminal), and
+**diagnostics**, for whoever looks into a problem later (the journal of a systemd unit, a terminal
+or a log file). A **component** is the service, plugin, agent or tool a line comes from, named in
+lower case as the user knows it (`polling service`, `credential proxy`, `gcp-vm`, `vpn`,
+`install.sh`). Neither channel has structured (JSON) lines, ships its lines elsewhere or rotates its
+files. What a line must never hold is in [SECURITY.md](SECURITY.md#logging) (SEC-86..SEC-90).
+
+### User output
+
+- **LOG-01** The sandbox's Python code that runs on the host (under `src/`, `drivers/`, `plugins/` and `agents/`, the installer included) shall write its user output only through the user output functions of `common.host` (`say`, `step`, `ok`, `warn` and `Die`), and define no function of its own that writes user output (no module's own `say`, `warn`, `log` or `die`).
+- **LOG-02** When the sandbox's host code warns the user (`warn`), it shall write the one line `⚠️  COMPONENT: MESSAGE` (the emoji, then two spaces) to its standard error and go on, COMPONENT naming the component that warns.
+- **LOG-03** If the sandbox's host code refuses what it was asked (`Die`) in a process that the refusal ends, then it shall write `❌ COMPONENT: MESSAGE` to its standard error and exit with status 1, COMPONENT naming the component that refuses and MESSAGE saying what the user can do about it (the setting, file or command to change).
+- **LOG-04** While a run starts, the sandbox shall write one line of user output as each of these stages begins: building the run's image, minting its credentials, starting its container, and starting each sibling container or VM a plugin starts for it; where a stage keeps a log of its own (the credentials service's journal for the run's refreshes, TOK-17; `broker.log`, VM-106; `demo.log`), that line shall name where to find it.
+- **LOG-05** If a run goes on with something left out or failed that its user would otherwise find out only later (a plugin left out, a certificate skipped, CA-05, an AnyConnect logout that failed, AC-16, a VM or demo that did not start, retries given up, LOG-28), then the sandbox shall warn the run's user (LOG-02), saying what was left out or failed and what happens next.
+- **LOG-06** The sandbox shall write no stack trace, and no exception's class name in place of a reason (a bare `KeyError`), to user output: such detail goes to the diagnostics at debug (LOG-12).
+- **LOG-07** The web UI's own code (`web/src`, `plugins/*/web`, `agents/*/web`) shall write nothing to the browser's console (`console.log`, `console.info`, `console.warn`, `console.error`, `console.debug`), and show the user its errors as notices (`notify()`).
+
+### Diagnostics
+
+- **LOG-08** The sandbox's Python code that runs on the host shall write its diagnostics only through the diagnostics logger of `common.host` (`get_logger(COMPONENT)`), each line at one of the levels error, warning, info and debug, and write no diagnostic line with `print` or a logger of its own.
+- **LOG-09** When a host process writes a diagnostic line while its standard error is the journal's stream (`JOURNAL_STREAM` names the device and inode of its standard error), the process shall write it as `<N>COMPONENT: MESSAGE`, with no timestamp, N being 3 for error, 4 for warning, 6 for info and 7 for debug, so that `journalctl --user -p warning` shows its error and warning lines alone.
+- **LOG-10** When a host process writes a diagnostic line while its standard error is not the journal's stream (`JOURNAL_STREAM` unset or naming another file: a terminal, a pipe), the process shall write it as `TIMESTAMP LEVEL COMPONENT: MESSAGE`, TIMESTAMP being the local time in ISO 8601 to the second with its UTC offset (`2026-12-19T14:03:07+01:00`) and LEVEL one of `ERROR`, `WARNING`, `INFO` and `DEBUG`.
+- **LOG-11** If a diagnostic message holds several lines (the last lines of a command's standard error, LOG-24), then the process shall write each of its lines with the same prefix (LOG-09, LOG-10), so that no line of it reaches the journal or a log file without its level and component.
+- **LOG-12** The sandbox shall write diagnostic lines at error, warning and info whatever its environment says, and lines at debug only where its environment sets `CLAUDE_SANDBOX_LOG=debug`; any other value of `CLAUDE_SANDBOX_LOG` leaves debug off.
+- **LOG-13** When a host process starts a job (SVC-41) or a run's container, it shall hand the job or the container its own `CLAUDE_SANDBOX_LOG`, where it has one, so that debug on in a service daemon or a run is debug on in its jobs and in the run's container-side helpers.
+- **LOG-14** The run container's helpers that the host starts or mounts (the credential proxy's forwarder, the token-auth plugin's metadata server) shall write their diagnostic lines in LOG-10's format, with LOG-12's levels, and in no other (no bare `HH:MM:SS` stamp).
+- **LOG-15** The sandbox shall write each line of its log files (the gcp-vm broker's `broker.log`, VM-106; the dev-server demo's `demo.log`) in LOG-10's format, at debug only as LOG-12 says, through the plugin data service's append (DATA-03, DATA-10).
+- **LOG-16** A job of the service interface (SVC-41) shall write to its standard error no diagnostic line at info or debug, so that the first line of its standard error stays the reason its call failed (SVC-46) and a mint's standard error stays what the run shows as its warning or error (TOK-11, TOK-12).
+
+### When to log
+
+- **LOG-17** If a service daemon or the web UI server cannot start (its socket cannot be bound, its environment file is missing or refused, INST-91, INST-94), then it shall log one error line naming why before it exits with a status other than 0.
+- **LOG-18** If a run's start is abandoned (its container does not start, its first mint fails, TOK-11, its gcp-vm broker exits during its start, VM-117), then the sandbox service shall log one error line naming the run's id and why, besides the error message the run's user sees.
+- **LOG-19** If a host component goes on degraded, then it shall log one warning line saying what was left out or failed and what happens next: a plugin left out of a project's catalog (PLG-17), a certificate skipped (CA-05), an AnyConnect logout that failed (AC-16), a retried operation given up (LOG-28), the sandbox service refusing a run's request on a container that is not the run's.
+- **LOG-20** When a service daemon starts serving, it shall log one info line naming its version (the commit of the checkout it runs from) and its socket's path, and when it stops, one info line saying that it stops and why (a signal, an update).
+- **LOG-21** When a service opens, closes or takes back (SVC-37) a run, the service shall log one info line naming the run's id and what it did.
+- **LOG-22** When the credentials service mints or refreshes a run's credential, it shall log one info line naming the run's id, the credential's name and when it will be minted again (its refresh deadline, TOK-15), never its value (SEC-86).
+- **LOG-23** When the gcp-vm plugin creates or deletes a VM, it shall log one info line naming the VM, its zone and the run's id.
+- **LOG-24** If an external command the sandbox ran fails and the sandbox logs it, then the line shall name the command, its exit status and the last 5 lines of its standard error (SEC-90).
+- **LOG-25** If a long-lived process the sandbox started (a job worker, POLL-10; the gcp-vm broker; a sibling container's process) exits with a status other than 0, then the component that started it shall log one info line naming the process, its exit status and the last 5 lines of its standard error (LOG-24).
+- **LOG-26** When a run's start, a run's image build or a VM's creation ends, the line logged for its end shall give how long it took, in seconds.
+- **LOG-27** If an operation over several items (certificates, plugins, files, runs) fails for some of them, then the sandbox shall log one line for the operation naming how many of how many failed and which (`ca-certs: 2 of 14 certificates skipped: a.pem, b.pem`), not one line per item.
+- **LOG-28** While the sandbox retries an operation a set number of times, it shall log each failed attempt at debug alone, and, if its last attempt fails, one warning line naming the operation, how many attempts failed and what happens next.
+- **LOG-29** Each error and warning line of the diagnostics shall name, after its component, what it concerns (the run's id, the project, the plugin, the session or the server), why, and what happens next.
+- **LOG-30** While requests, polls and connections succeed or end as expected (a client that disconnects, a probe that finds nothing, an attempt that will be retried), the sandbox shall log them at debug at most, so that a service that answers 1000 requests writes no more lines above debug than one that answers one.
+- **LOG-31** If a service refuses a request and answers its caller with the reason (an MCP tool's error, an HTTP status 4xx, a service interface answer of the kind `refused` or `bad_request`), then the service shall log the refusal at debug at most, LOG-19's refusal on a container that is not the run's aside.
+- **LOG-32** When the sandbox handles a failure, it shall log it once, where it decides what happens next, and log nothing where the failure is only passed on (raised again or returned), so that each failure shows on one line (LOG-11 aside) of the journal or the log file.
+- **LOG-33** If the sandbox ignores a failure and goes on, then it shall log a debug line naming what failed and why, unless what failed is writing the diagnostics itself.
+
+### Repeated failures
+
+A repeated operation is one the sandbox makes again until it succeeds or on a schedule, with no last
+attempt: a project's catalog (POLL-26, POLL-30), a source's poll, a credential's refresh (TOK-16), a reconnection.
+
+- **LOG-34** If a repeated operation fails, then the sandbox shall log one warning line naming the operation, what it concerns and why, unless its previous attempt failed for the same reason (the same message): an attempt that fails the same way logs nothing above debug.
+- **LOG-35** If a repeated operation fails for a reason other than its previous attempt's, then the sandbox shall log the new reason on a warning line as LOG-34 says.
+- **LOG-36** When a repeated operation succeeds after one or more failed attempts, the sandbox shall log one info line naming the operation and how long it failed, in seconds from its first failed attempt.
+- **LOG-37** The sandbox shall apply LOG-34..LOG-36 to every repeated operation, the refresh of a run's credentials included (TOK-16, TOK-74).
+
+### Shell scripts
+
+- **LOG-39** When a shell script of the sandbox's (install.sh and install-host.sh included) warns, it shall write `⚠️  COMPONENT: MESSAGE` to its standard error and go on; when it dies, it shall write `❌ COMPONENT: MESSAGE` to its standard error and exit with status 1, COMPONENT being the script's name or the component it speaks for.
+
+A **container shell script** is a shell script that runs in a run's container or a sibling container
+(DEV-65): the core's container side (each `container/` directory under `src/`), and a plugin's or an
+agent's `root-init.sh`, `agent-init.sh`, `launch.sh` and the scripts of its `container/` and `bin/`
+directories. A plugin's or an agent's `install.sh` runs in the image build, before the core's
+container side is in the image, and is none. A **stage script** is a plugin's or an agent's
+`root-init.sh` or `agent-init.sh`.
+
+- **LOG-40** The sandbox shall define the container side's `warn` and `die` once, in the shell helper `src/common/container/output.sh`, which the image puts at `$SANDBOX_LIB/common/container/output.sh` (`SANDBOX_LIB` being `/usr/local/lib/sandbox` by default), its `warn` writing and going on and its `die` writing and exiting with status 1 as LOG-39 says.
+- **LOG-41** The plugin interface's container library (`src/interfaces/plugin/container/plugins.sh`) and the agent interface's (`src/interfaces/agent/container/agents.sh`) shall each load the container helper (LOG-40) before any line of their own runs, so that each script they run or that loads them has its `warn` and `die`.
+- **LOG-42** Each container shell script that runs on its own, not loaded by a stage (a plugin's tool such as `plugins/dev-server/bin/demo-server`), and that warns or dies shall load the container helper from `${SANDBOX_LIB:-/usr/local/lib/sandbox}`, directly or through `plugins.sh` or `agents.sh`, and never from a copy or a path of its own.
+- **LOG-43** No container shell script but the container helper (LOG-40) shall define a function named `warn` or `die`, or write a line starting with `⚠️` or `❌` other than through `warn` and `die`.
+- **LOG-44** If a stage script calls `die`, then the container's boot shall end there: no later stage script runs, of that plugin or agent or of any other, the agent does not start, and the container's main process exits with status 1.
 
 ## The requirements' formal model
 

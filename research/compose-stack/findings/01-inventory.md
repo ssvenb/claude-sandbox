@@ -48,19 +48,44 @@ The task names candidates. A sweep of `plugins/*/plugin.py` and `plugins/*/host/
 | ca-certs | `openssl x509`, a subprocess of the run job | the run job | `plugins/ca-certs/plugin.py:57` | a subprocess: stays in the run job's container |
 | virtualization | nothing apart: asks `host.info` through the sandbox service | the run job | `plugins/virtualization/plugin.py:52` | none |
 
-**Inference** (high confidence): the plugins that run *as separate processes or containers* are
-vs-code (server and sibling), gcp-vm (broker), dev-server (demo container) and git-workspace
-(`changes.py`). upstream-proxy, vpn/anyconnect and token-auth only run subprocesses of a job or
-of the run job, or nothing of their own. They move with their parent, not into containers of
-their own. Two of these processes talk to the broker directly rather than through a service
-(`vscode.py` and `changes.py` import `services.sandbox.host.docker`). In the user's layering a
-plugin process reaches Docker only through a service op, so they would need sandbox-service ops
-(see [../affected-ids.md](../affected-ids.md)).
+**Inference** (high confidence): the plugins that run *as separate processes or containers* of
+their own are vs-code (server and sibling), gcp-vm (broker), dev-server (demo container) and
+git-workspace (`changes.py`). upstream-proxy, vpn/anyconnect and token-auth only run subprocesses
+of a job or of the run job, or nothing of their own. They move with their parent, not into
+containers of their own. Two of these processes talk to the broker directly rather than through a
+service (`vscode.py` and `changes.py` import `services.sandbox.host.docker`). In the user's
+layering a plugin process reaches Docker only through a service op, so they would need
+sandbox-service ops (see [../affected-ids.md](../affected-ids.md)).
+
+## Plugin and agent code the drivers run today
+
+The driver processes (the web server, the delegation service) run plugin and agent code too, as
+subprocesses of their own. This code is not a separate service, but it **runs with the driver's
+reach**: today it inherits the driver's environment and may call any service as the driver
+(SVC-24). It is found by a sweep of `drivers/web/domain/` and `src/interfaces/driver/host/` for
+`subprocess`:
+
+| Code | Run by | Evidence |
+|---|---|---|
+| each plugin's **status command** (`api.on_status`), e.g. agent-status's `host/notify.py` | the web server, a subprocess per session event (`run_on_status`) | `plugins/agent-status/plugin.py:32`; `drivers/web/domain/plugins.py:138-166` |
+| each plugin's **commands** (`api.command`) and **servers** (`api.server`) | the web server | above (vs-code, git-workspace) |
+| an agent's **`signedIn`** and **`signIn`** commands (e.g. `claude auth status`, `claude auth login`, the latter kept running between two requests for the code) | the driver interface, in the driver's process | `src/interfaces/driver/host/agents.py:72-125`; `agents/claude/agent.json:9-10` |
+| an agent's **`suggest`** and **`models`** commands (e.g. `host/routes.py --suggest`, `host/models.py`) | the driver interface | `agents.py:160-215`; `agents/claude/agent.json:11,20` |
+| an agent's **`after_sign_in`** and **`forget_run`** hooks (`agent.py`, through `hooks.py` in a subprocess) | the driver interface | `agents.py:127-157,220-236` |
+
+**Inference** (high): in the user's design, this code must not run in the `web` or `delegation`
+containers. Those are on the services' driver networks, and plugin code there would have the
+driver's reach (C5 in [03](03-identity.md)). It goes to the **`jobs` executor** as jobs without a
+run (`plugin:<name>` or `agent:<name>`, the name claimed), which the drivers ask over the `runless`
+network ([../design.md](../design.md#networks)). The `signIn` command lives between two requests,
+so the executor must keep a job alive and hand it input later, as the polling service's long-lived
+workers already need.
 
 ## Count
 
 Static: 7 services (delegation included) + web + oauth2-proxy (optional) + a job executor for
-jobs without a run (see [04-processes](04-processes.md)) + the vs-code server + a web plugin
-command runner = **11–12 containers per user**. Per run: the run's container, the run job's
+plugin and agent code without a run (polling jobs, and the code the drivers run, above; see
+[04-processes](04-processes.md)) + the vs-code server + a web plugin command runner = **11–12
+containers per user**. Per run: the run's container, the run job's
 container, the agent container, and as the run's plugins need them the gcp-vm broker, the demo
 container and the VS Code container = **3–6 containers per run**.

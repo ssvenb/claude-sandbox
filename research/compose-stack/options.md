@@ -18,24 +18,28 @@ verdicts or N1–N5 show. The rest is inference.
 | Descriptor handoffs (`pass_socket`, `token_fd`) | redesigned as listeners on the box network | the same | kept (ASM-06, lab/006: confirmed) |
 | New mechanisms | broker network ops and their matrix, per-interface listeners, an address range, Engine ≥ 28, `br_netfilter` | N's, and the tokens on the TCP wire | none: same-path socket mounts per container |
 | Removed mechanisms | the service key, tokens, run sockets, 0700 checks (all but the CLI's) | run sockets, most 0700 checks | none |
-| Rests on | ASM-25..30 **[NET]** | ASM-25, -26, -29..31 (identity no longer rests on networks) | lab/005, lab/006 (confirmed), ASM-35 |
+| Rests on | ASM-25..30, ASM-37, ASM-38 **[NET]** | ASM-25, -26, -29..31, -37, -38 (identity no longer rests on networks) | lab/005, lab/006 (confirmed), ASM-35 |
 
 **Inference**: S is the least work, because it is today's mechanism carried across containers.
 But it does not do what the user asks (networks), and it leaves run R vs run S a guardrail. N and T
 both close today's real gaps: agent containers reaching each other on the default bridge (N3),
-other local users reaching demos and agent ports, and plugin code having driver access.
+plugin and agent code having driver access (once the code the drivers run today moves to the
+`jobs` executor, C5), and, **with root's firewall rule on `egress`** (ASM-38), other local users
+reaching demos and agent ports.
 
 ## Recommendation
 
-**Adopt the user's compose design with N, networks only, once ASM-25..ASM-30 are confirmed. Until
-then, and if any of ASM-25..28 is refuted, use T.** Confidence: medium. Docker's documentation
+**Adopt the user's compose design with N, networks only, once ASM-25..ASM-30, ASM-37 and ASM-38
+are confirmed. Until then, and if any of ASM-25..28 or ASM-37 is refuted, use T.** Confidence: medium. Docker's documentation
 and this sandbox's N1/N2 agree, and a real host is still to be shown.
 
 - **The user's condition holds at the granularity of containers** under C1–C6
   ([findings/03](findings/03-identity.md#can-the-users-condition-be-met)). The distinctions
   networks cannot express (plugin names within one run job or among polling jobs) are a guardrail
   today (SVC-33) and stay one as claimed names. **No boundary is lost, and three are gained**:
-  run vs run, plugin code vs driver ops, and agent vs agent.
+  run vs run, plugin code vs driver ops (the code the drivers run today moves to the `jobs`
+  executor), and agent vs agent. A fourth, other local users vs agent and demo ports, needs a
+  root-owned firewall rule besides the networks (C6, ASM-38).
 - **Run containers, plus a job executor per principal** (J3), keep SVC-38 by construction and keep
   plugin code off networks it does not belong on (C5).
 - **Root's unit runs compose** from root-owned files (R1). The broker adds `network.*`,
@@ -49,8 +53,9 @@ and this sandbox's N1/N2 agree, and a real host is still to be shown.
 - **Cost**: roughly 2–2.5× A′'s effort ([migration.md](migration.md)). The broker gains its first
   ops that change Docker's networking, and that code is root's.
 - **Host prerequisites**: Docker Engine ≥ 28.0 (the isolated mode; Engine 28 release notes),
-  `br_netfilter` (ICC off on the egress network, N4), and an address range that clashes with no
-  LAN or VPN. Today's design needs none of them.
+  `br_netfilter` (ICC off on the egress network, N4), an address range that clashes with no LAN
+  or VPN, and a root-owned nftables rule for the egress network (ASM-38). Today's design needs
+  none of them.
 - **Latency**: about 1–1.5 s more per run start (≈12 network connects at ≈0.1 s each, N5, plus two
   container starts at ≈0.5 s). Jobs pay no container start under J3.
 - **Fewer mechanisms in the services** (no tokens, no service key, no run-socket directories, no
@@ -61,8 +66,9 @@ and this sandbox's N1/N2 agree, and a real host is still to be shown.
   start sandboxes as the user (`drivers/web/main.py:18,87`). The networks neither open nor close
   it (decision D6).
 - **Gains**: an image update ends no session (run containers keep their image), unlike A′. Each
-  service sees only its own state, not all of `$HOME`. Demos and agent ports are no longer open
-  to every local user.
+  service sees only its own state, not all of `$HOME`. Demos and agent ports are no longer
+  published, and with root's firewall rule on `egress` (ASM-38) no longer open to every local
+  user.
 
 ## Comparison with A′
 

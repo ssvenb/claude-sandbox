@@ -75,3 +75,15 @@ Checked the cross-links and anchors between compose-stack's pages and to docker-
 line on every page, and that every ASM row links its page. Noted on sources.md that ASM-01..24's rows
 still read `untested` although lab/ holds their verdicts: no researcher task has relayed them yet
 (ORC-263), so this research changes none of them.
+
+## [2026-12-20] lint | compose-stack: review round 1
+
+The reviewer found four claims contradicted by the code, the cited documentation or the design's own
+table. Corrected: (1) agent, demo and VS Code containers sit on `egress`, a plain bridge the host
+reaches ("all ports of containers on bridge networks are accessible from the Docker host",
+port-publishing page), so keeping other users off their ports needs a root-owned firewall rule
+(C6, ASM-38, D12), and `job-<R>` is on `egress` too; (2) the drivers run plugin and agent code
+themselves (status commands, sign-in, `models`, `suggest`, `after_sign_in`, `forget_run`): added to
+the inventory and moved to the `jobs` executor on a `runless` network (C5); (3) one driver network per
+service instead of one shared, C3 reworded for servers that share a network, and the SVC-01 claim
+narrowed; (4) the isolated mode is per address family: IPv6 off on every network (C1, ASM-37).

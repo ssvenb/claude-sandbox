@@ -89,12 +89,33 @@ and users (N3). That is today's exposure, and the user's design can remove it (s
   web server relays to `127.0.0.1`-published ports. The design here relays over run networks
   instead ([06-web](06-web.md)).
 
+### IPv6
+
+The isolated mode is set **per address family**: `com.docker.network.bridge.gateway_mode_ipv4` and
+`com.docker.network.bridge.gateway_mode_ipv6` (bridge driver and port-publishing pages). A network
+with IPv6 on, whether by its own options or by a daemon's `default-network-opts`, gets an IPv6
+gateway address on the host's bridge unless the IPv6 mode is isolated too. Host processes would then
+reach its containers over IPv6. **Inference** (high): every network that must keep the host out sets
+`EnableIPv6: false` explicitly (or both modes to `isolated`). ASM-37 checks it against a daemon
+that turns IPv6 on by default.
+
 ### Inter-container communication within one network
 
 `com.docker.network.bridge.enable_icc=false` stops containers on one network from reaching each
 other (bridge driver page). That lets one shared **egress** network give agent containers internet
 access without letting them reach each other. N4 could not test it here: Docker refused it without
 `br_netfilter`, a kernel module the host must load (ASM-29).
+
+**It does not keep the host out.** An egress network cannot be internal, so the host has an address
+on it, and "all ports of containers on bridge networks are accessible from the Docker host and other
+containers" on that network (port-publishing page). N1 showed another uid connecting to a container
+on a plain bridge. ICC off filters only container-to-container traffic. The agent's and the demo's
+listeners are the agent's code and bind where they like, so a dev server on `0.0.0.0` is open to
+every local user at its egress address. That is also true today on the default `bridge`.
+**Inference** (medium-high): only the host's own firewall can close it. A root-owned nftables table
+(written by install-host.sh, apart from Docker's chains) rejects *new* connections from the host's
+processes (the `output` hook) to the egress subnet, and lets the containers' own connections and
+their answers through (ASM-38).
 
 ## Within one network: a network is one principal
 
@@ -116,3 +137,5 @@ stays `untested` until a PoC engineer's `lab/` verdict decides it.
 - **ASM-29 [NET]**: `enable_icc=false` isolates the members of an egress network from each other but not from the internet. Not run (N4).
 - **ASM-30 [NET]**: the broker's Engine API version (`/v1.41`, `src/broker/sandbox_api.py:51`) creates a network with the isolated mode, or the broker must speak a newer one (the mode came with API 1.48, Engine 28.0.0).
 - **ASM-31**: scale: 300 broker-made `/28` networks, and one container on 150 of them, at under 0.5 s an operation. N5 covers 60 and 10.
+- **ASM-37 [NET]**: with IPv6 on by the daemon's defaults, a network made with `EnableIPv6: false` (or the isolated mode for IPv6 too) gives host processes no IPv6 way in. Not run here: the sandbox's default `bridge` has IPv6 off (`docker network inspect bridge`).
+- **ASM-38 [NET]**: a root-owned nftables rule on the host's `output` hook keeps host processes of any uid from opening connections to containers on the egress network, while those containers keep their internet access. Not run here.

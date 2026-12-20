@@ -67,6 +67,10 @@ ORC-02, ORC-56, ORC-59, ORC-61, ORC-62, ORC-64, ORC-66, ORC-77, ORC-87, ORC-99, 
 SEC-82, VM-76, VM-101, VM-117, VM-122, SEC-73 (the gcp-vm broker's socket → its own container on
 the box network).
 
+**Plugin and agent code the drivers run** (into the `jobs` executor, C5): PLG-32 (the web
+server runs a plugin's commands, servers and status commands), WEB-72 (the web UI server runs
+`claude auth login`), AGT-78 (after-sign-in hooks), AGS-05 and the `forget_run` hooks it names.
+
 **The web UI**: WEB-116 (VS Code's 0700 socket → the `webplug` network), WEB-15 and WEB-16
 (oauth2-proxy in a container of its own), WEB-242 (host names handed in, not `hostname -I`),
 DEV-59 and WEB-23 (demos relayed over the run's sibling network, no published port), WEB-64,
@@ -86,11 +90,15 @@ terminal runs' demo URL.
 SEC-17 (no docker group), SEC-09 (no long-lived keys in the container), TOK-18 and CRED-01
 (`/run/credentials` stays a read-only files mount), DEV-73 (the host's `localhost` is not reachable
 from agent containers), WEB-36 (a server restart cuts no session), SVC-01 (no service calls
-another: it is now also unreachable, since services only listen on their own networks' principals).
+another: no service is a client of another's driver network, one per service, so none can act
+as another's driver. Services still share the per-run networks as servers and could call each other
+there as that run's plugins, so SVC-01 stays a code rule there: [design](design.md#networks)).
 
 ## New requirements needed
 
-Networks per principal, isolated and internal (C1, C3). Listeners by ingress network (C4). No
+Networks per client principal, isolated and internal, IPv6 off (C1, C3), and one driver network
+per service. No plugin or agent code in a driver's container (C5). Root's firewall rule keeping
+host processes off the egress network (C6). Listeners by ingress network (C4). No
 plugin code in a service's container (C5). Agent containers off the default bridge, with ICC off
 (C6). The broker's `network.*` and `stack.*` ops and their matrix. Host prerequisites (Engine
 ≥ 28.0, `br_netfilter`, the broker's address range). Run containers and the job executor. The

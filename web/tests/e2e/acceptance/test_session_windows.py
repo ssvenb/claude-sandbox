@@ -171,6 +171,7 @@ def opened(board, s_id, click, wait=6000):
     hit = want in board.url or any(want in p.url for p in pages)
     for p in pages:
         p.close()
+    board.wait_for_timeout(500)  # the closed tab's name freed before the next click opens one of that name
     if want in board.url:
         board.go_back()
     return hit

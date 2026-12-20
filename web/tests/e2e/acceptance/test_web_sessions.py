@@ -161,7 +161,8 @@ def test_WEB_154_several_groups_are_a_pick(board):
 
 def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch(board):
     """WEB-153 and WEB-208 are removed: an ended session whose branch is known offers no "Continue on
-    this branch", neither on the dashboard nor in its own tab."""
+    this branch", neither on its row of the dashboard nor in its own tab. (A pull request listed under
+    its project's pull requests may offer it: WEB-316's, not the ended session's.)"""
     said(board, branches=[{"branch": OWN, "run_id": RUN}])
     s = board.resume()
     tab = chat(board, s)
@@ -173,11 +174,11 @@ def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch
     tab.reload()
     tab.wait_for_selector("text=Session ended")
     tab.wait_for_timeout(1000)
-    for page in (board, tab):
-        found = page.evaluate("""() => [...document.querySelectorAll('*')].filter(e =>
+    for page, scope in ((board, "ul.ended"), (tab, "body")):
+        found = page.evaluate("""(scope) => [...document.querySelectorAll(scope + ' *')].filter(e =>
             /continue on this branch/i.test([e.getAttribute('aria-label'), e.getAttribute('title'),
-                                             e.children.length ? '' : e.textContent].join(' '))).length""")
-        assert found == 0, f"{page.url} still offers Continue on this branch"
+                                             e.children.length ? '' : e.textContent].join(' '))).length""", scope)
+        assert found == 0, f"{page.url} still offers Continue on this branch ({scope})"
 
 
 # --- Dashboard: pull requests ---------------------------------------------------------------------

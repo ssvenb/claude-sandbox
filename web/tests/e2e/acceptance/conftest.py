@@ -265,7 +265,7 @@ def recorded(tmp_path, short_tmp):
     record it keeps of the run (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, whatever its author
     keeps in it) put on the board's machine (its HOME, tmp_path), as a run started there would have
     left it, unless `keep` is false (a run whose record this machine does not keep). The board's
-    settings get the same roles and projects. `recorded.drop(run_id)` takes a record off the board's
+    settings get the same roles, and project other once a run of it is recorded. `recorded.drop(run_id)` takes a record off the board's
     machine."""
     from acceptance.services import Pending
     from support.harness import Sandbox
@@ -275,8 +275,6 @@ def recorded(tmp_path, short_tmp):
     board_settings.mkdir(parents=True, exist_ok=True)
     (board_settings / "roles.json").write_text(json.dumps(ROLES))
     (board_settings / "projects").mkdir(exist_ok=True)
-    if not (board_settings / "projects/other.json").exists():
-        (board_settings / "projects/other.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/other.git"}))
     machine = Sandbox(short_tmp)
     for name in ("RUN_ID", "RUN_DATE", "RESUME"):
         machine.env.pop(name, None)
@@ -299,6 +297,10 @@ def recorded(tmp_path, short_tmp):
     started = []
 
     def record(run_id, *args, keep=True):
+        # Project other on the board only for a test with a run of it: a second project gives the start
+        # box a Project pick, whose first project (alphabetically) is then other, not proj.
+        if "other" in args and not (board_settings / "projects/other.json").exists():
+            (board_settings / "projects/other.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/other.git"}))
         if not started:
             services.start(wait=True)
             started.append(True)

@@ -106,13 +106,13 @@ def test_WEB_44_WEB_162_an_open_pull_request_on_the_branch_a_recorded_run_works_
     branch"; #22 on feat/away, the branch a run works on in project other, gets no Resume in proj."""
     recorded("c00001", "--project", "proj", "--role", "coder", "--branch", "feat/rec")
     recorded("c00002", "--project", "other", "--role", "coder", "--branch", "feat/away")
-    view(board, pull(21, "feat/rec", "Recorded work"), pull(22, "feat/away", "Other project's branch"))
+    view(board, pull(21, "feat/rec", "Recorded work"), pull(22, "feat/away", "Away branch"))
     shown(board)
     assert item(board, "Recorded work").count() == 1, f"WEB-162: #21 is not under proj's pull requests: {board.inner_text(panel('proj'))!r}"
     assert button(board, "Recorded work", "Resume").count() == 1, \
         f"WEB-44: #21 (feat/rec, run c00001's record) has no Resume: {item(board, 'Recorded work').inner_text()!r}"
     assert button(board, "Recorded work", "Continue on this branch").count() == 0
-    assert button(board, "Other project's branch", "Resume").count() == 0, \
+    assert button(board, "Away branch", "Resume").count() == 0, \
         "WEB-44: #22's branch is worked on by a run of project other, not of proj: no Resume in proj"
 
 
@@ -289,7 +289,8 @@ def test_WEB_163_WEB_162_pull_requests_on_a_running_sessions_recorded_branch_are
     tip = lambda sel: (board.get_attribute(sel, "title") or "") + " " + board.inner_text(sel)  # noqa: E731
     assert "Merged" in tip(f"{heading} a.chip:has-text('#72')")
     assert "CI: 2 checks passed" in tip(f"{heading} a.chip:has-text('#71')")
-    assert "Open on running" not in board.inner_text(".projects"), "WEB-162: #71 is still under proj's pull requests"
+    # proj's panel alone: the stand-in polling job gives every project the same view.
+    assert "Open on running" not in board.inner_text(panel("proj")),"WEB-162: #71 is still under proj's pull requests"
 
 
 # --- WEB-150: a branch labelled with the session working on it ---------------------------------------

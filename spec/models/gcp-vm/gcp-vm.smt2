@@ -270,9 +270,9 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Web UI ----------------------------------------------------------
 
-(clause VM-72@229b3de1422f (and on has-vm) (chip shown))
-(clause VM-72@229b3de1422f (and on (not has-vm)) (chip none))
-(clause VM-102@d00444517a81 (and on has-vm clicked) (click opens-console))
+(clause VM-72@1f9c1e0d54fc (and on has-vm) (chip shown))
+(clause VM-72@1f9c1e0d54fc (and on (not has-vm)) (chip none))
+(clause VM-102@aca15cb0177a (and on has-vm clicked) (click opens-console))
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › SSH -------------------------------------------------------------
 

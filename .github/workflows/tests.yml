@@ -203,8 +203,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
-      # ruff from the dev group's pin; its rules come from pyproject.toml's [tool.ruff.lint].
-      - run: uv run --frozen --only-group dev ruff check --output-format github .
+      # ruff from the dev group's pin; its rules come from pyproject.toml's [tool.ruff.lint]. The PoC
+      # engineer's lab/ (its throwaway experiments, CI-22) is no code CI lints (CI-13): ./lab, the
+      # repository's own, not a lab/ directory elsewhere.
+      - run: uv run --frozen --only-group dev ruff check --output-format github --extend-exclude ./lab .
+
+  # CI-23, on every push and pull request, a draft's included: the traces between research/ (the
+  # assumptions table), lab/ (each experiment's front matter) and the requirements' (PoC: lab/…)
+  # citations hold. It reads lab/'s README.md files and runs nothing there (CI-22).
+  trace:
+    name: Traces between research/, lab/ and the requirements (CI-23)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -I .github/trace.py
 
   # SVC-52, on every push and pull request: each file a service's or driver's unit runs is in the
   # tree and executable there; a failure names the unit and the file.

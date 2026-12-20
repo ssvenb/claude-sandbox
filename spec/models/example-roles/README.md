@@ -2,17 +2,23 @@
 
 `example-roles.smt2` models REQUIREMENTS.md's Plugins › orchestrator › Example roles (SPEC-37): what
 the example roles in `examples/roles/` brief their agents to do where they meet. These are the lead's
-plan for one repository and the review cycle of one pull request between its author (a coder, or a
-researcher), the reviewer and the lead.
+plan for one repository and the review cycle of one pull request between its author (a coder, a
+researcher or a PoC engineer), the reviewer and the lead.
 
 The diagram shows one repository's work, from the lead's plan to the end of the review cycle. Each
 transition is labelled with its condition and the requirements whose clauses give it. A "round" is a
 review that requests changes, one for red CI included (ORC-153). What each role may push (ORC-135,
-ORC-138, ORC-165), what the agents' messages hold and how the requirements engineer writes
-requirements (ORC-166..174) do not depend on these steps, and are not drawn; nor are how the researcher
-researches and what the reviewer checks on its pull request (ORC-197..206, ORC-208..211). A researcher
-takes its pull request through the same states as a coder (ORC-207): "Coder" in the diagram stands for
-either, and the lead uses a researcher's results only once its pull request is approved (ORC-214).
+ORC-138, ORC-165, ORC-241, ORC-258, ORC-259), what the agents' messages hold and how the requirements
+engineer writes requirements (ORC-166..174) do not depend on these steps, and are not drawn; nor are how the researcher
+researches and what the reviewer checks on its pull request (ORC-197..206, ORC-208..211), nor how the
+PoC engineer experiments in `lab/`, what the reviewer checks on its pull request and where the lead
+hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research
+assumptions to experiments to requirements (ORC-260..266): the researcher, or the requirements
+engineer, takes a PoC engineer's results on a base that holds its experiments (ORC-256, ORC-265), and
+CI checks the trace (CI-23). A researcher and a PoC engineer take
+their pull requests through the same states as a coder (ORC-207, ORC-250): "Coder" in the diagram
+stands for any of them, and the lead uses a researcher's or a PoC engineer's results only once its pull
+request is approved (ORC-214, ORC-255).
 
 ```mermaid
 stateDiagram-v2
@@ -21,6 +27,7 @@ stateDiagram-v2
     state "Quality engineer" as QE
     state "Coder: draft pull request" as Draft
     state "Researcher: draft pull request of research/" as RDraft
+    state "PoC engineer: draft pull request of lab/" as PDraft
     state "Lead: wait_sessions reports CI ok" as CiOk
     state "Coder reports draft, CI green" as Report
     state "Reviewer reviews the head commit" as Verdict
@@ -42,16 +49,18 @@ stateDiagram-v2
     Plan --> RE : the task changes a requirement and spec/REQUIREMENTS.md exists (ORC-164)
     Plan --> RDraft : optional, a deeper technical analysis needed, on the integration branch where there is one (ORC-212)
     RDraft --> Draft : the researcher takes its pull request through the coder's states (ORC-207)
+    Plan --> PDraft : optional, assumptions or concepts to test, a researcher's only after its pull request is approved and on a base that holds that research, the integration branch as target where there is one (ORC-253)
+    PDraft --> Draft : the PoC engineer takes its pull request through the coder's states (ORC-250)
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)
     QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
     Draft --> Draft : CI red: fix and push (ORC-175)
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
-    Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's too: ORC-207)
+    Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
     CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
     Draft --> Report : CI green on the head commit (ORC-162)
     Report --> CiOk : the coder keeps waiting (ORC-218), its message no change for wait_sessions (ORC-97), its CI ok is
-    CiOk --> Verdict : lead reads the session (read_session), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-104)
+    CiOk --> Verdict : lead reads the session (read_session), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
     Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)
     Verdict --> Stopped : the third request of changes (ORC-153)
     Verdict --> Ready : draft, no blocking finding, CI green: a comment (ORC-119), coder marks ready (ORC-145)
@@ -61,7 +70,7 @@ stateDiagram-v2
     Waiting --> Verdict : CI finished on the head commit (ORC-119, ORC-151)
     Stopped --> StepIn : the cycle is stuck (ORC-147)
     Approved --> Done : into the default branch: lead checks the CI only now, not done before it is green (ORC-104)
-    Approved --> PartMerged : into an integration branch, CI green: lead merges a part's or a researcher's unless merged already (ORC-194)
+    Approved --> PartMerged : into an integration branch, CI green: lead merges a part's, a researcher's or a PoC engineer's unless merged already (ORC-194)
     PartMerged --> Plan : the next part, from the integration branch (ORC-193)
     PartMerged --> Final : every part merged (ORC-195)
     Final --> Verdict : reviewed as one pull request, checking it holds the approved parts (ORC-196)
@@ -71,4 +80,4 @@ stateDiagram-v2
 ```
 
 While the cycle runs and is not stuck, the lead leaves it to the coder and the reviewer and checks no
-CI itself (ORC-104, ORC-147), and merges no part's or researcher's pull request before it is approved (ORC-194).
+CI itself (ORC-104, ORC-147), and merges no part's, researcher's or PoC engineer's pull request before it is approved (ORC-194).

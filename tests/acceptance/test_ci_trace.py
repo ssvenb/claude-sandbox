@@ -162,6 +162,15 @@ def test_ci_23_passes_with_research_and_no_lab(tmp_path):
     assert ok is True, f"the trace check fails a wiki of untested assumptions and no lab/:\n{said}"
 
 
+def test_ci_23_an_example_citation_in_a_code_span_cites_nothing(tmp_path):
+    """CI-23 with ORC-167, ORC-266: a requirement that shows the citation's form in a code span (as
+    `spec/REQUIREMENTS.md` does, `(PoC: lab/003-slug)`) cites no experiment."""
+    files = {"spec/REQUIREMENTS.md": "- **ORC-266** Cite it as ` (PoC: lab/<NNN>-<slug>)` "
+                                     "(such as `- **AREA-nn** <EARS sentence>. (PoC: lab/003-slug)`).\n"}
+    ok, said = check(tmp_path, files)
+    assert ok is True, f"the trace check takes an example in a code span for a citation:\n{said}"
+
+
 def test_ci_23_passes_on_this_repository(tmp_path):
     """CI-23: the repository's own `research/`, `lab/` and requirements, as they are."""
     files = {}

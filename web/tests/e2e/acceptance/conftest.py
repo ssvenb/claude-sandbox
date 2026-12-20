@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -247,3 +248,77 @@ def settings(tmp_path, browser, ui_dist, github):
     session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
     leave(env)
 
+
+
+# --- runs' records (SET-82, SET-83, SET-87), as run.sh keeps them -----------------------------------
+
+ROLES = {"coder": {"label": "Coder"}, "reviewer": {"label": "Reviewer"},
+         "lead": {"label": "Lead", "groupSettings": {"work": {"orchestrates": True}}}}
+
+
+@pytest.fixture
+def recorded(tmp_path, short_tmp):
+    """`recorded(run_id, *args, keep=True)`: run.sh's run (the driver interface's of this repo, not the
+    board's stand-in) with `args` and `--run-id run_id` (or, with `"--resume"` among `args`, that run
+    resumed), on a machine of its own whose settings are the board's (project group work of projects
+    proj and other, the roles of ROLES, lead orchestrating work), against the stand-in docker; then the
+    record it keeps of the run (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, whatever its author
+    keeps in it) put on the board's machine (its HOME, tmp_path), as a run started there would have
+    left it, unless `keep` is false (a run whose record this machine does not keep). The board's
+    settings get the same roles and projects. `recorded.drop(run_id)` takes a record off the board's
+    machine."""
+    from acceptance.services import Pending
+    from support.harness import Sandbox
+
+    from interfaces.driver.host import runs
+    board_settings = tmp_path / ".config/claude-sandbox"
+    board_settings.mkdir(parents=True, exist_ok=True)
+    (board_settings / "roles.json").write_text(json.dumps(ROLES))
+    (board_settings / "projects").mkdir(exist_ok=True)
+    if not (board_settings / "projects/other.json").exists():
+        (board_settings / "projects/other.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/other.git"}))
+    machine = Sandbox(short_tmp)
+    for name in ("RUN_ID", "RUN_DATE", "RESUME"):
+        machine.env.pop(name, None)
+    machine.env["TMPDIR"] = str(short_tmp)
+    own = machine.home / ".config/claude-sandbox"
+    (own / "groups").mkdir(parents=True)
+    (own / "projects").mkdir()
+    (own / "settings.json").write_text(json.dumps({"groups": ["work"], "agents": {"claude": {
+        "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}))
+    (own / "roles.json").write_text(json.dumps(ROLES))
+    (own / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (own / "auth.json").chmod(0o600)
+    (own / "groups/work.json").write_text(json.dumps({"agentProfile": "p"}))
+    for name in ("proj", "other"):
+        (own / f"projects/{name}.json").write_text(json.dumps({"group": "work", "repo": f"https://github.com/o/{name}.git"}))
+    services = Pending(machine)
+    kept_here = machine.home / ".local/state/claude-sandbox/runs"
+    kept_there = tmp_path / ".local/state/claude-sandbox/runs"
+
+    started = []
+
+    def record(run_id, *args, keep=True):
+        if not started:
+            services.start(wait=True)
+            started.append(True)
+        machine.docker()
+        argv = [*args] if "--resume" in args else [*args, "--run-id", run_id]
+        done = subprocess.run([*runs.command(), *argv], cwd=machine.cwd, env=machine._env({}), capture_output=True,
+                              text=True, timeout=120, check=False)
+        assert done.returncode == 0, f"run.sh {' '.join(argv)}: exit {done.returncode}\n{done.stdout}\n{done.stderr}"
+        made = kept_here / f"{run_id}.json"
+        assert made.is_file(), f"SET-82: run.sh {' '.join(argv)} kept no record of run {run_id} at {made}"
+        if keep:
+            kept_there.mkdir(parents=True, exist_ok=True)
+            shutil.copy(made, kept_there / made.name)
+        time.sleep(1.1)  # the next run starts a second later (SET-87: which was started last)
+        return json.loads(made.read_text())
+
+    def drop(run_id):
+        (kept_there / f"{run_id}.json").unlink(missing_ok=True)
+
+    record.drop = drop
+    yield record
+    services.stop()
+    machine.close()

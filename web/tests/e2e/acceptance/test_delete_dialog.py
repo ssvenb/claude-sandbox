@@ -29,9 +29,20 @@ def offer(board, *items):
     write_whole(board.web_json, json.dumps(said))
 
 
+BRANCH = "feat/dialog"  # the branch the board's run RUN works on, as its record keeps it (SET-82)
+
+
+@pytest.fixture(autouse=True)
+def recorded_run(board, recorded):
+    """The board's run RUN has a record on its machine, kept by run.sh, that keeps BRANCH in proj as the
+    branch it works on: its pull requests are those on BRANCH (GH-16), not those a plugin tied to it."""
+    recorded(RUN, "--project", "proj", "--role", "coder", "--branch", BRANCH)
+
+
 def pr(n, **on_delete):
-    """An open pull request #n of the run, with its on_delete (PLG-66: `option` and/or `ask`)."""
-    return {"ref": f"#{n}", "title": f"PR {n}", "url": f"https://example.test/pr/{n}", "run_id": RUN,
+    """An open pull request #n of the run (on the branch its record keeps, GH-16; naming no run), with
+    its on_delete (PLG-66: `option` and/or `ask`)."""
+    return {"ref": f"#{n}", "title": f"PR {n}", "url": f"https://example.test/pr/{n}", "branch": BRANCH,
             "section": "Pull requests", "status": "ok", "status_text": "CI: passing",
             "on_delete": {"plugin": "github", "action": "close-pr", "arg": str(n), **on_delete}}
 

@@ -1,5 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
-of › Plugins › The plugin interface (PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51),
+of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
+PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
@@ -1069,3 +1070,124 @@ def test_PLG_62_POLL_11_a_provider_killed_at_its_timeout_is_answered_as_failed(p
     outcome = provided(c, poll.project, "forge.create-branch", {"name": "b"})
     failure(outcome, "forge.create-branch")
     assert time.monotonic() - started < 55, "the provider was not killed at its timeout"
+
+
+# --- PLG-67, PLG-14, POLL-13, PLG-31, PLG-51 (PLG-29 removed), POLL-39 ----------------------------------
+
+# Items and branches a tie would hand to run abc123: a's section item and a's branch.
+A_PART = {"lists": [{"title": "s", "items": [{"title": "a-0", "url": "https://x/a-0",
+                                              "branch": "claude-code/20261220-abc123"}]}],
+          "branches": [{"name": "claude-code/20261220-abc123"}]}
+
+
+def run_ids(view) -> list:
+    """Every run id an item or a branch of the view was handed (what a tie gave: `run_id`)."""
+    found = [i.get("run_id") for s in view.get("lists", []) for i in s.get("items", [])]
+    found += [i.get("run_id") for i in view.get("run_items", [])]
+    found += [b.get("run_id") for b in view.get("branches", [])]
+    return [r for r in found if r]
+
+
+# --- PLG-67 (PLG-14; PLG-29 removed): no tie filter ---------------------------------------------------
+
+def test_PLG_67_PLG_14_register_is_given_no_tie_filter(poll):
+    """PLG-67, PLG-14: a plugin's register(api) finds no `api.tie` (it marks whether it has one); it
+    still has `api.map` (PLG-30)."""
+    poll.plugin("a", f'''
+def s(view):
+    return json.loads({json.dumps(A_PART)!r})
+def register(api):
+    mark("tie " + str(hasattr(api, "tie")))
+    mark("map " + str(hasattr(api, "map")))
+    api.source("s", 3600, s)
+''', priority=10)
+    c = poll.start(["a"])
+    c.refresh(poll.project)
+    log = poll.log()
+    assert "map True" in log, log
+    assert "tie True" not in log and "tie False" in log, f"register was given api.tie: {log}"
+
+
+def test_PLG_67_POLL_13_PLG_31_a_plugin_calling_api_tie_hands_no_item_or_branch_to_a_run(poll):
+    """PLG-67, POLL-13, PLG-31 (PLG-29 removed): t (priority 90) calls `api.tie` naming run abc123 for
+    every item and branch of a (priority 10): neither a's item nor a's branch is handed to a run (no
+    `run_id` anywhere in the view); which run works on a branch is the run's record's to say (SET-82)."""
+    poll.plugin("a", f'''
+def s(view):
+    return json.loads({json.dumps(A_PART)!r})
+def register(api):
+    api.source("s", 3600, s)
+''', priority=10)
+    poll.plugin("t", "def register(api):\n    api.tie('\"abc123\"')\n", priority=90)
+    c = poll.start(["a", "t"])
+    view = c.refresh(poll.project)
+    assert "a-0" in titles(view), view
+    assert not run_ids(view), f"a tie filter handed items or branches to a run: {view}"
+
+
+def test_POLL_13_PLG_31_PLG_51_map_filters_still_apply_beside_a_plugin_calling_api_tie(poll):
+    """POLL-13, PLG-31, PLG-51: the view is composed with the map filters alone: m's map (priority 90)
+    rewrites a's item, and t's tie (priority 50) hands it to no run."""
+    poll.plugin("a", f'''
+def s(view):
+    return json.loads({json.dumps(A_PART)!r})
+def register(api):
+    api.source("s", 3600, s)
+''', priority=10)
+    poll.plugin("t", "def register(api):\n    api.tie('\"abc123\"')\n", priority=50)
+    poll.plugin("m", "def register(api):\n    api.map('.title = (.title + \"!\")')\n", priority=90)
+    c = poll.start(["a", "t", "m"])
+    view = c.refresh(poll.project)
+    assert titles(view) == ["a-0!"], view
+    assert not run_ids(view), f"a tie filter handed items or branches to a run: {view}"
+
+
+# --- POLL-39: each source's last call, succeeded or failed ----------------------------------------------
+
+def said_of_sources(view) -> dict:
+    """The view but what its items and notes say: where the view says how each source's last call went
+    (POLL-39), whatever it calls it."""
+    return {k: v for k, v in view.items() if k not in ("lists", "run_items", "session_items", "live", "branches", "notes")}
+
+
+@pytest.mark.parametrize("failure, why", [("fail", "a broke"), (42, "int")], ids=["raises", "no-part"])
+def test_POLL_39_the_view_says_each_sources_last_call_failed_and_why_beside_its_kept_result(poll, failure, why):
+    """POLL-39: a's source s answers, then fails (raises "a broke", or answers no part: 42): its kept
+    result stays (POLL-12), and the view itself, beyond its notes, says that a's source s failed and
+    why (the reason in it); once s answers again, the view says so: what it says of the sources is no
+    longer what it said while s failed."""
+    poll.lister("a")
+    poll.lister("b")
+    c = poll.start(["a", "b"])
+    fresh = c.refresh(poll.project)
+    assert "a-0" in titles(fresh)
+    poll.answer("a", failure)
+    failed = c.refresh(poll.project)
+    assert "a-0" in titles(failed), f"the last result is gone: {failed}"
+    told = json.dumps(said_of_sources(failed))
+    assert why in told, f"the view (beyond its notes) says nowhere that a's source s failed and why: {told}"
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-1", "url": "https://x/1"}]}]})
+    again = c.refresh(poll.project)
+    assert "a-1" in titles(again), again
+    told_again = json.dumps(said_of_sources(again))
+    assert why not in told_again, f"a's source s answered, but the view still says it failed: {told_again}"
+    assert said_of_sources(again) != said_of_sources(failed), "the view says the same of s failed and answered"
+
+
+def test_POLL_39_a_source_that_succeeded_is_said_to_have_beside_one_that_failed(poll):
+    """POLL-39: of a project's two sources, a's fails ("a broke") and b's answers: the view, beyond its
+    notes, names b's source as well as a's (each source's last call is said, not the failed one's alone),
+    and the failure's reason only once (a's)."""
+    poll.lister("a")
+    poll.lister("bee")
+    c = poll.start(["a", "bee"])
+    c.refresh(poll.project)
+    poll.answer("a", "fail")
+    view = c.refresh(poll.project)
+    told = said_of_sources(view)
+    dumped = json.dumps(told)
+    assert dumped.count("a broke") == 1, f"a's failure not said once beyond the notes: {dumped}"
+    # b's source is said of beside a's: told mentions "bee" somewhere other than the plugin list.
+    beyond_plugins = json.dumps({k: v for k, v in told.items() if k not in ("plugins", "commands", "servers",
+                                                                           "on_status", "provides", "agent", "repo")})
+    assert "bee" in beyond_plugins, f"the view says nothing of bee's source's last call: {dumped}"

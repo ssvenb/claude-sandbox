@@ -51,3 +51,7 @@ linking its experiment. Feasibility flags: findings 01, 03–07 and migration.md
 `open`, options.md `not doable` (ASM-23, option A's wording only). New page lab-verdicts.md; options,
 findings 01, 06 and 07, migration (effort 22–33 days), decisions (D9–D11) and index updated.
 Recommendation unchanged: A′ with S1.
+
+## [2026-12-20] ingest | session-cards
+
+Read PR #497 (ce566bb3), the requirements, Linear, MDN (Popover, title) and Primer. Wrote session-cards/ with options A–E; recommended B. Added ASM-25.

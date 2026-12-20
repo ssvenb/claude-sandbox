@@ -21,48 +21,60 @@ copied here. That in turn rebuilds the wiki's
 ## Hypothesis
 
 In one host-side-like container, a supervisor runs the **six real service daemons** (sandbox,
-credentials, plugin data, agent, poll, credproxy) and a web server. An update asked of the web server
-over the host's loopback runs the real `drivers/web/domain/system.py` `sync()`
-(`git pull --ff-only origin main`, `install.sh --yes`). It then asks the supervisor's control socket to
-restart each other program in turn, answers, and has the supervisor restart the web server last. After
-it, every program has a new pid and answers, the checkout has moved on, and a terminal session and a
-run's job started before the update are the same processes, taken back by the new sandbox daemon. It
-fails if a program does not come back, if the web server cannot restart itself through the
-supervisor, or if the session or the job dies or is not taken back.
+credentials, plugin data, agent, poll, credproxy) and the **real web UI server** (`drivers/web/main.py`,
+FastAPI under uvicorn). An update asked of it through its **real route**, `POST /api/server/sync` over
+the host's loopback, runs `sync()`: the real function's `git pull --ff-only origin main` and
+`install.sh --yes`, then (the one lab change, the supervisor branch A′ needs) the supervisor's control
+socket restarts each other program in turn. The server answers, and its own program is restarted last,
+detached and a second late, as the real `sync()` does with `systemctl restart` of its own unit. After
+it, every program has a new pid and answers, the real server answers from its new pid, the checkout has
+moved on, and a terminal session and a run's job started before the update are the same processes,
+taken back by the new sandbox daemon. It fails if a program does not come back, if the real server
+cannot answer and then restart itself through the supervisor, or if the session or the job dies or is
+not taken back.
 
 ## Criteria
 
-- **Confirmed**: all seven programs have new pids after the update. All six daemons answer `hello`.
-  The web server answers from its new pid. The checkout is at origin's new commit. The holder, its
-  process and the job are alive and unchanged. The session is `working` and growing. The job's
-  token-signed call is accepted, and `stage` returns the run's spec.
-- **Refuted**: any of these fails.
+- **Confirmed**: the real route answers `200 {"restarting": true, "failed": []}`. All seven programs
+  have new pids after the update. All six daemons answer `hello`. The real server answers
+  `GET /api/state` from its new pid. The checkout is at origin's new commit. The holder, its process
+  and the job are alive and unchanged. The session is `working` and growing. The job's token-signed
+  call is accepted, and `stage` returns the run's spec.
+- **Refuted**: any of these fails, other than through the lab's own scaffolding.
 
 ## Timebox
 
-1 hour. Took about 40 minutes.
+1 hour for the first run (stand-in web server), about 40 minutes. 45 more minutes for the re-run with the real server after review round 1; took about 30.
 
 ## Setup and versions
 
-- Docker Engine 29.10.2 (runc, cgroup v2), kernel 6.8.0-136-generic, commit 5bfd281b.
-- Image: `python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534`
-  plus Debian's git, via `Dockerfile`. It logged `Python 3.13.18 git version 2.47.3`.
+- Docker Engine 29.10.2 (runc, cgroup v2), kernel 6.8.0-136-generic; the run logged commit ecb764a5
+  (the code under test is that of 5bfd281b's `drivers/web` and `src/services`, unchanged since).
+- Image: [021](../021-host-image/README.md)'s host image `claude-sandbox-host:lab021` (built by its
+  `run.sh` if missing): the locked venv at `/opt/venv` (FastAPI, uvicorn), `Python 3.13.5`,
+  `git version 2.47.3`.
 - Container flags: `--user 999:1000 --userns host --network host --init --cap-drop ALL
   --security-opt no-new-privileges`, with `/tmp` at `/tmp` and the checkout read-only at its own path.
   The lab's HOME, `/tmp/lab018/home`, holds the environment file and the service key, as install.sh
   writes them.
 - Programs (`programs.json`, written by `run.sh`): the six daemons as their `service.json` names them,
   with the driver interface's job command appended for poll and credproxy (`"jobs": true`). The
-  seventh program is `web.py`.
-- `web.py` is a **stand-in** for the web UI's server. The real one needs the venv (FastAPI) and its
-  built pages. It imports and calls the **real** `domain.system.sync()`, with `paths.ROOT` pointed at a
-  lab clone (`/tmp/lab018/checkout`, one commit behind a local origin, whose `install.sh` is a
-  stand-in that only echoes: [ASM-19](../../research/assumptions.md) is about the real install).
-  Then it restarts each other program, answers, and finally restarts itself, as `system.py` orders it
-  (other units first, its own last, after its answer is out).
+  seventh, `web`, is `web_real.py --port 18718`: it runs the **real** `drivers/web/main.py`
+  (`runpy`, as `serve.sh` would with the venv's Python) after replacing one function,
+  `domain.system.sync`, by `lab_sync`, a lab copy of it. Its steps up to the restart are the real
+  function's, in a lab clone (`/tmp/lab018/checkout`, one commit behind a local origin; its
+  `install.sh` a stand-in that only echoes: ASM-19 is about the real install). Where the real one
+  returns `{"restarting": false}` outside systemd, the copy asks the supervisor to restart each other
+  program, then starts `ctl.py … restart web` detached and a second late (the real `system.later()`),
+  and answers `{"restarting": true, "failed": […]}` (the real `Synced` model).
+- `supervisor.py` (~150 lines, from 013): starts each program in a session and process group of its
+  own, and restarts one on its control socket by SIGTERM to that process group only (SIGKILL 10 s on).
 - This sandbox is itself a container in a user namespace (uid 0 → 100000, 65536 ids) with its own
   dockerd. The user is `node`, uid 999, gid 1000. Origin is advanced by a `git fetch` into the bare
   repository, because this sandbox's pre-push hook refuses any push but its own branch.
+- History: the first run (commit ecb764a5 of this branch) used a stand-in web server (`web.py`), which
+  the review rightly found did not carry the server's self-restart. It is replaced here by the real
+  server.
 
 ## How to run
 
@@ -73,62 +85,76 @@ supervisor, or if the session or the job dies or is not taken back.
 [results/run.log](results/run.log), abridged:
 
 ```text
+image: claude-sandbox-host:lab021 sha256:a507fa812155 Python 3.13.5 git version 2.47.3
 == (2) the programs before the update (supervisor status); the web server, from the host's loopback
-    supervisor -> {"sandbox": 54, "credentials": 56, "plugin-data": 58, "agent": 60, "poll": 62, "credproxy": 64, "web": 66}
-    GET http://127.0.0.1:18718/ -> {"pid": 66, ...}
-   checkout at: a61dd0a one
-== (3) the update, asked of the web server from the host: POST /update
-    POST http://127.0.0.1:18718/update -> {"sync": {"restarting": false, "failed": []}, "restarted": [{"name": "sandbox", "old": 54, "new": 142}, {"name": "credentials", "old": 56, "new": 146}, {"name": "plugin-data", "old": 58, "new": 150}, {"name": "agent", "old": 60, "new": 154}, {"name": "poll", "old": 62, "new": 158}, {"name": "credproxy", "old": 64, "new": 162}], "then": "web restarts itself, last"}
+    supervisor -> {"sandbox": 55, "credentials": 57, "plugin-data": 59, "agent": 61, "poll": 63, "credproxy": 65, "web": 67}
+    GET http://127.0.0.1:18718/api/state -> 200 {"projects":[],"groups":[],…,"sessions":[]}
+   checkout at: 3d849a6 one
+== (3) the update, asked of the web server from the host: POST /api/server/sync (the real route)
+    POST http://127.0.0.1:18718/api/server/sync -> 200 {"restarting":true,"failed":[]}
 == (4) after it
-    supervisor -> {"sandbox": 142, "credentials": 146, "plugin-data": 150, "agent": 154, "poll": 158, "credproxy": 162, "web": 169}
-    GET http://127.0.0.1:18718/ -> {"pid": 169, ...}
-   checkout at: b6e42ff two
+    supervisor -> {"sandbox": 151, "credentials": 155, "plugin-data": 159, "agent": 163, "poll": 167, "credproxy": 171, "web": 195}
+    GET http://127.0.0.1:18718/api/state -> 200 {"projects":[],"groups":[],…,"sessions":[]}
+   checkout at: 0037231 two
     sessions     hello -> sandbox        (and credentials, plugin-data, agent, poll, credproxy)
   run 0a1b2c:
-    holder  pid=90   the same process alive: True; its parent: 1
-    process pid=91   the same process alive: True; its parent: 90
-    job     pid=97   the same process alive: True; its parent: 1
+    holder  pid=100  the same process alive: True; its parent: 1
+    process pid=101  the same process alive: True; its parent: 100
+    job     pid=107  the same process alive: True; its parent: 1
+    run     pid=105  the same process alive: True; its parent: 1
     snapshot -> printed 183 bytes (was 45), last: 0a1b2c tick 12; exit=None lost=False status=working
     the job calls the daemon back (staged, its token) -> {"ok": null}
     stage(run, wait 10) -> {'ok': {'entries': [], 'build': []}}
 == the supervisor's log
-    supervisor: restarted sandbox (group): 54 -> 142   … credproxy (group): 64 -> 162
-    supervisor: restarted web (group): 66 -> 169
+    supervisor: restarted sandbox (group): 55 -> 151   … credproxy (group): 65 -> 171
+    supervisor: restarted web (group): 67 -> 195
+== the sandbox daemon's log
+    … sandbox service: stops on SIGTERM
+    … sandbox service: run 0a1b2c: taken back (process 105)
+== the web server's log
+    web (real drivers/web/main.py, lab sync) pid=67
+    Sandboxes: http://127.0.0.1:18718  (projects: /tmp/lab018/home/.config/claude-sandbox/projects)
+    web (real drivers/web/main.py, lab sync) pid=195
+    Sandboxes: http://127.0.0.1:18718  (projects: …)
 ```
 
 **Observations**
 
-- Every criterion holds. The six daemons restarted one after the other, then the web server (66 → 169)
-  through the same control socket. It asked for its own restart after its answer had gone out, and the
-  supervisor recognised the caller as the program to restart (its peer's process group) and answered
-  before killing it.
-- The real `sync()` ran `git pull --ff-only origin main` in the container as uid 999 (`one` → `two`) and
-  the stand-in `install.sh --yes`. It then returned `{"restarting": false, "failed": []}`: **as written
-  today, it restarts nothing in a container.** It restarts only under systemd (`if not
-  os.environ.get("INVOCATION_ID")`) and only with `systemctl --user`. The restarts above were done by
-  the stand-in's own code, which calls the supervisor.
+- Every criterion holds. The real server's real route answered `200 {"restarting":true,"failed":[]}`
+  before its own restart (WEB-280's order: the answer, then itself). The six daemons restarted one after
+  the other, then the web server (67 → 195) through the same control socket; the new server started
+  from the real `main.py` again and answered `GET /api/state` over the host's loopback.
+- The real server ran unchanged under the supervisor as uid 999 with no capabilities, from the image's
+  venv and the read-only mounted checkout (its pages from that checkout's `web/dist`).
+- The detached self-restart (`ctl.py` in a session of its own) outlived the SIGTERM to the server's
+  process group and got the supervisor's answer. Because it is in no program's process group, the
+  supervisor answered it after the restart, not before.
 - The session and the run's job survived the update and were taken back, as in 013.
+- Unchanged from the first run: the real `sync()` alone restarts nothing in a container (it gives up
+  without `INVOCATION_ID` and knows only `systemctl --user`). The supervisor branch is the lab's copy.
 
-**Inference**: the supervisor's restart interface is enough to carry the update's restart order
-(WEB-236: the drivers' units, WEB-280: itself last, after the answer). `system.py` needs a second
-branch next to its systemd one: "under the supervisor (its control socket is there), ask it". It also
-needs the supervisor to tell which program the caller is, which SO_PEERCRED and the process group
-give.
+**Inference**: the real server needs no change but that branch of `sync()`: "under the supervisor (its
+control socket is there), ask it to restart the others, then itself, detached and late", the same shape
+as its systemd branch. The supervisor needs a restart op on a socket, by process group.
 
 ## Verdict
 
-**Confirmed**: the redesigned update path works in the container, and sessions survive it. The update
-code as it is today does not restart anything there, which is the redesign the wiki already lists
-(7.1).
+**Confirmed**: the real web UI server, under a supervisor in the host-side container, restarts every
+service program and last itself through the supervisor's restart interface on its real update route,
+and the running session and job survive and are taken back. This needs a supervisor branch in
+`drivers/web/domain/system.py`'s `sync()`, which today restarts nothing outside systemd: the lab ran a
+copy of `sync()` with that branch added, the rest of the server being the real one.
 
 ## Limits
 
-- The web server is a stand-in. The real `drivers/web` server (FastAPI under uvicorn, `serve.sh`) was
-  not run under the supervisor. Its own update endpoint and WEB-238's failure messages were not
-  exercised.
+- `sync()` is a lab copy with the supervisor branch added (its pull and install steps are the real
+  function's). The real function has no such branch yet: that is phase 5's code.
 - install.sh is a stand-in. The real in-container part (uv sync, web build) is ASM-19's.
+- serve-oauth.py with oauth2-proxy beside the server was not run; nor was the server's `--bind` path.
 - The delegation service (the orchestrator driver's unit) was not among the programs.
 - A daemon that fails to come back was not tested (WEB-238/239's failure reporting).
+- The session was started on the sandbox daemon directly, so the web server's `/api/state` lists none
+  (it lists the sessions it started); the session's survival is shown through the sandbox daemon.
 - The run's job is a stand-in started by the real `jobs.start`. The session runs a shell loop, not an
   agent container.
 - Nested sandbox, not a real host.

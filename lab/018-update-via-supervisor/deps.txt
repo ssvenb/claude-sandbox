@@ -1,0 +1,4 @@
+# lab/018's dependencies
+claude-sandbox-host:lab021   # lab/021-host-image's image (built by its run.sh if missing): Python 3.13.5, the locked venv at /opt/venv (FastAPI, uvicorn), git 2.47.3
+docker 29.10.2               # the engine it ran on
+# supervisor.py, ctl.py, scenario.py, job.py, web_real.py: Python's standard library (web_real.py runs the checkout's drivers/web under the image's venv)

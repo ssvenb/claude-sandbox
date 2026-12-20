@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 6. Host programs, and what the services image must contain
 
@@ -50,7 +50,7 @@ need Python and the venv.
   systemd, **not** `gh`, `netbird` or `code`.
 - An `/etc/passwd` entry for the user's uid ([problem 3](03-uid-broker.md)).
 
-**Inference**: the image is moderate in size (~300–500 MB with Node and the claude CLI). It is
+**Fact** ([lab/021](../../../lab/021-host-image/README.md)): the image is about **1.2 GB**, not the ~300–500 MB first inferred, and needs `/usr/sbin` on its `PATH` and the passwd entry built in. It is
 rebuilt only when `uv.lock`, the Node version or the tool pins change, not on every code update,
 because the code is mounted (see [options.md](../options.md)).
 
@@ -63,7 +63,7 @@ longer the host's. INST-08 shrinks accordingly. This is the main practical gain 
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../../assumptions.md) and folded in on [lab-verdicts](../lab-verdicts.md).
 
-- **ASM-21**: the services image can hold every host program listed, each starting as the user's uid. Not tested.
-- **ASM-22**: a container-only venv keeps the shared checkout usable from both sides, where a shared `.venv` would not. Not tested: inference.
+- **ASM-21**: the services image can hold every host program listed, each starting as the user's uid. Not tested. **Lab verdict:** confirmed → doable, [lab/021-host-image](../../../lab/021-host-image/README.md) (2026-12-20).
+- **ASM-22**: a container-only venv keeps the shared checkout usable from both sides, where a shared `.venv` would not. Not tested: inference. **Lab verdict:** confirmed → doable, [lab/022-container-venv](../../../lab/022-container-venv/README.md) (2026-12-20).

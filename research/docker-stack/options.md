@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** not doable
 
 # Options compared
 
@@ -25,7 +25,7 @@ inference.
 
 | Criterion | A (systemd inside) | **A′ (supervisor inside)** | B (compose per service) |
 |---|---|---|---|
-| Privileges of the host-side container | root PID 1 with CAP_SYS_ADMIN and a writable cgroup (systemd.io/CONTAINER_INTERFACE). Docker has no first-class support for it | **user's uid, `--cap-drop ALL`, `no-new-privileges`** | user's uid, same as A′ |
+| Privileges of the host-side container | **root** PID 1 (Docker's default capabilities; CAP_SYS_ADMIN is *not* required, [lab/023](../../lab/023-systemd-pid1/README.md)) and a **writable cgroup tree** (in the lab, the host's whole tree read-write with `--cgroupns host`); it never boots under `--user`. Docker has no first-class support for it | **user's uid, `--userns host`, `--cap-drop ALL`, `no-new-privileges`**, all four fixed ([lab/014](../../lab/014-userns-remap-unit/README.md), [lab/016](../../lab/016-setuid-capdrop/README.md)) | user's uid, same as A′ |
 | Daemon restart keeps sessions (SVC-38) | yes (scopes, as today) | **yes** (own session and process group, [E6](experiments/e6-holder-survives.md)) | only if holders and jobs live in a runner that does not restart; needs a **new spawner** |
 | Container re-creation (image update) keeps sessions | no | no | no for the runner; yes for the other services |
 | Process model (`Popen`, `/proc` liveness, `/proc` kill, SCM_RIGHTS) | unchanged | **unchanged** | `Popen` across containers impossible; `/proc` needs `pid: service:` / `host` everywhere ([E1](experiments/e1-peercred.md)) |
@@ -35,7 +35,7 @@ inference.
 | Who starts it ([4](findings/04-who-starts.md)) | root's unit | root's unit (S1) or broker ops (S2) | root's unit running **compose**, with a root-owned compose file |
 | Code changes in src/ | small (units inside) | **small–medium**: scope abstraction, daemon-side argv, venv path, supervisor restart in the web UI's update, thin run.sh | **large**: a spawner service (new L3 piece or L1 op), shared-PID wiring, per-service images or entry points |
 | Rules and IDs touched ([affected-ids](affected-ids.md)) | as A′, plus security wording for a root container | ~55 substance + ~95 wording | A′'s plus rule 35, SVC-34/37/41/42, POLL-36/38, SBX-04/05, a new spawner section |
-| Rough effort | 15–25 days, risky (systemd-in-Docker quirks) | **18–28 days** | 30–45 days |
+| Rough effort | 15–25 days, risky (systemd-in-Docker quirks) | **20–31 days** (lab verdicts added ~2) | 30–45 days |
 | Operability | journald inside, `systemctl` inside (familiar) | one `docker logs` stream (the supervisor prefixes lines per program) or log files; one restart command | per-service logs and restarts; more moving parts |
 
 ## Recommendation: A′
@@ -83,6 +83,6 @@ Compose.
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../assumptions.md) and folded in on [lab-verdicts](lab-verdicts.md).
 
-- **ASM-23**: systemd as PID 1 (option A) needs root with CAP_SYS_ADMIN and a writable cgroup, and does not boot unprivileged. Not tested: it rests on systemd's container interface (systemd.io/CONTAINER_INTERFACE).
+- **ASM-23**: systemd as PID 1 (option A) needs root with CAP_SYS_ADMIN and a writable cgroup, and does not boot unprivileged. Not tested: it rests on systemd's container interface (systemd.io/CONTAINER_INTERFACE). **Lab verdict:** refuted → not doable, [lab/023-systemd-pid1](../../lab/023-systemd-pid1/README.md) (2026-12-20).

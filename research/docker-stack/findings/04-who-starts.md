@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 4. Who starts the stack
 
@@ -44,8 +44,8 @@ broker docstring).
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../../assumptions.md) and folded in on [lab-verdicts](../lab-verdicts.md).
 
-- **ASM-14**: root's system unit runs the container with its fixed flags on a userns-remap host (`--userns host`), and the container reaches the broker as the user. Not tested: this sandbox has no daemon-wide userns-remap. [E1](../experiments/e1-peercred.md)'s last line only simulated a remapped namespace (uid 0 seen as 50000).
-- **ASM-15**: the user can build `claude-sandbox-host:<NAME>` through `image.build`. Not tested. [E2](../experiments/e2-broker-paths.md) (e) shows only that `sandbox.create` refuses other image names.
-- **ASM-16**: a user-built image under `--user`, `--cap-drop ALL` and `no-new-privileges` gains nothing beyond the user's uid. Not tested: inference, as the table says.
+- **ASM-14**: root's system unit runs the container with its fixed flags on a userns-remap host (`--userns host`), and the container reaches the broker as the user. Not tested: this sandbox has no daemon-wide userns-remap. [E1](../experiments/e1-peercred.md)'s last line only simulated a remapped namespace (uid 0 seen as 50000). **Lab verdict:** confirmed → doable, [lab/014-userns-remap-unit](../../../lab/014-userns-remap-unit/README.md) (2026-12-20).
+- **ASM-15**: the user can build `claude-sandbox-host:<NAME>` through `image.build`. Not tested. [E2](../experiments/e2-broker-paths.md) (e) shows only that `sandbox.create` refuses other image names. **Lab verdict:** confirmed → doable, [lab/015-image-build-host](../../../lab/015-image-build-host/README.md) (2026-12-20).
+- **ASM-16**: a user-built image under `--user`, `--cap-drop ALL` and `no-new-privileges` gains nothing beyond the user's uid. Not tested: inference, as the table says. **Lab verdict:** confirmed → doable, [lab/016-setuid-capdrop](../../../lab/016-setuid-capdrop/README.md) (2026-12-20).

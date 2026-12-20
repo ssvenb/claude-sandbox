@@ -323,7 +323,7 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_and_quali
     plugins = lead["groupSettings"]["personal"]["plugins"]
     assert lead["groupSettings"]["personal"]["orchestrates"] is True  # it orchestrates the group (ORC-222)
     assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "quality-engineer", "coder", "reviewer", "researcher", "poc-engineer"]
-    assert plugins["orchestrator"]["maxSessions"] == 5  # one of each
+    assert plugins["orchestrator"]["maxSessions"] == 5  # sessions running at once, not the number of roles it may start
     assert [t["access"] for t in plugins["token-auth"]["tokens"]] == ["read"]  # it writes nothing (ORC-163)
     steps = [lead["briefing"].index(f"**{step}.**") for step in ("Requirements", "Acceptance tests", "Code", "Review")]
     assert steps == sorted(steps) and "question tool" in lead["briefing"] and "`effort`" in lead["briefing"]

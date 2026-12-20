@@ -67,6 +67,7 @@ export function useChatSession(id: string): ChatSession {
   const [halting, setHalting] = useState(false);
   const described = useRef(false);
   const outbox = useRef(new Map<string, Outgoing>());  // what was sent and not yet taken, to send again
+  const resuming = useRef(false);  // its run resumed: the new session replaces this one, and this tab reloads on it
 
   const leave = useCallback(() => {
     dispatchEvent(new Event(LEAVE));
@@ -83,7 +84,7 @@ export function useChatSession(id: string): ChatSession {
       transcript.session = s;
       setBy(startedBy(s, state.sessions));
     }
-    else {
+    else if (!resuming.current) {
       setGone(true);
       leave();
     }
@@ -160,12 +161,14 @@ export function useChatSession(id: string): ChatSession {
     resume: async () => {
       const session = transcript.session;
       if (!session?.run_id) return;
+      resuming.current = true;
       try {
         const s = await server.startSession(resumeOf(session));
         window.name = sessionTab(s.id);
         location.hash = s.id;
         location.reload();
       } catch (e) {
+        resuming.current = false;
         notify(message(e));
       }
     },

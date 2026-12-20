@@ -322,7 +322,7 @@ def test_WEB_312_a_window_shows_a_dot_title_and_buttons_one_line_doing_badges_an
         assert a["top"] < t["bottom"] and a["bottom"] > t["top"], f"a button of {title[:20]!r} is not on the title's line ({a}, {t})"
     def sq(x):
         return " ".join(x.split())
-    doing = sq(SAID) if title in (LONG, BADGED) else ("Bash: " + sq(SAID) if title == "Working" else "")
+    doing = sq(SAID) if title in (LONG, BADGED, "On proj") else ("Bash: " + sq(SAID) if title == "Working" else "")
     branch = f"proj · {BRANCH}" if title == "On proj" else ""
     stray, lines = [], {}
     for x in got["texts"]:

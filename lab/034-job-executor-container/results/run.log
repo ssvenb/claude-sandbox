@@ -1,0 +1,23 @@
+# stand-in st034-29: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+executor: executor ready, uid 1000 systemd scopes: None
+trivial job echo ['sh', '-c', 'echo 1'], 200 runs each: local {'median': 0.0006, 'p95': 0.0009, 'max': 0.0017}  remote {'median': 0.0013, 'p95': 0.0023, 'max': 0.0034}  remote-local median +0.0007 s, p95 +0.0014 s
+trivial job python ['python3', '-c', 'print(1)'], 200 runs each: local {'median': 0.0186, 'p95': 0.0208, 'max': 0.0323}  remote {'median': 0.0196, 'p95': 0.0221, 'max': 0.0308}  remote-local median +0.0010 s, p95 +0.0013 s
+timeout job (children, a setsid grandchild): {'error': ['timeout', 'the job ran longer than 2 s, and was killed']} after 2.01 s
+timeout job (a double-forked setsid escapee): {'error': ['timeout', 'the job ran longer than 2 s, and was killed']} after 2.00 s
+answer past 64 MiB: {'error': ['too_large', 'the job answered more than 64 MiB, and was killed']} after 0.32 s
+standard error past 64 MiB: {'error': ['too_large', 'the job wrote to its standard error more than 64 MiB, and was killed']} after 0.32 s
+processes left in the job container (ps):
+  PID   PPID  PGID  SID   COMMAND
+      1     0     1     1 /sbin/docker-init -- python3 /x/executor.py
+     67     1    67     1 python3 /x/executor.py
+    881     1   880   880 sleep 1005
+    888     0   888   888 ps -o pid,ppid,pgid,sid,args
+after 'docker rm -f job' (the run's end), sleeps left in the stand-in: 0
+--- variant b: the executor with a sweep when idle (executor_sweep.py)
+escapee job: {'error': ['timeout', 'the job ran longer than 2 s, and was killed']}
+executor's log: executor (sweep) ready, uid 1000 swept 74 
+processes left in the job container:
+  PID   PPID  PGID  SID   COMMAND
+      1     0     1     1 /sbin/docker-init -- python3 /x/executor_sweep.py
+     69     1    69     1 python3 /x/executor_sweep.py
+     75     0    75    75 ps -o pid,ppid,pgid,sid,args

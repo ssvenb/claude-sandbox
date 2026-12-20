@@ -1,0 +1,58 @@
+=== Engine 28, iptables ===
+# stand-in st025-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+[plain] subnet=172.19.0.0/16 gw=172.19.0.1 server=172.19.0.2 host bridge: br-b77d86e01586 UP 172.19.0.1/16 fe80::702d:46ff:fe06:487b/64 
+  host uid 4242 -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 4242)
+  host root     -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 0)
+  container@plain  -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[internal] subnet=172.20.0.0/16 gw=172.20.0.1 server=172.20.0.2 host bridge: br-cbde042cf71e UP 172.20.0.1/16 fe80::b8e1:65ff:fefc:4239/64 
+  host uid 4242 -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 4242)
+  host root     -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 0)
+  container@internal  -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[isolated] subnet=172.21.0.0/16 gw= server=172.21.0.1 host bridge: br-bf030679cfec UP fe80::3093:9ff:febf:6b76/64 
+  host uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  host root     -> isolated: FAILED TimeoutError timed out (uid 0)
+  container@isolated  -> isolated: CONNECTED listener=::%- local=::ffff:172.21.0.1 peer=::ffff:172.21.0.2 (uid 0)
+  host routes to it: none
+  host root adds 'ip route add 172.21.0.0/16 dev br-bf030679cfec', then uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  server's IPv6 link-local: none (disable_ipv6=1)
+=== Engine 29, iptables ===
+# stand-in st025-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+[plain] subnet=172.19.0.0/16 gw=172.19.0.1 server=172.19.0.2 host bridge: br-ba395b3c7b01 UP 172.19.0.1/16 fe80::b0af:f6ff:fe0b:5e18/64 
+  host uid 4242 -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 4242)
+  host root     -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 0)
+  container@plain  -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[internal] subnet=172.20.0.0/16 gw=172.20.0.1 server=172.20.0.2 host bridge: br-c58b0363c9d9 UP 172.20.0.1/16 fe80::7c53:deff:fe00:f9df/64 
+  host uid 4242 -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 4242)
+  host root     -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 0)
+  container@internal  -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[isolated] subnet=172.21.0.0/16 gw=invalid IP server=172.21.0.1 host bridge: br-e7c1439c99d7 UP fe80::7817:83ff:fe9a:c752/64 
+  host uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  host root     -> isolated: FAILED TimeoutError timed out (uid 0)
+  container@isolated  -> isolated: CONNECTED listener=::%- local=::ffff:172.21.0.1 peer=::ffff:172.21.0.2 (uid 0)
+  host routes to it: none
+  host root adds 'ip route add 172.21.0.0/16 dev br-e7c1439c99d7', then uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  server's IPv6 link-local: none (disable_ipv6=1)
+=== Engine 29, nftables ===
+# stand-in st025-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+[plain] subnet=172.19.0.0/16 gw=172.19.0.1 server=172.19.0.2 host bridge: br-f218ac709a67 UP 172.19.0.1/16 fe80::801b:ebff:fe99:b1eb/64 
+  host uid 4242 -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 4242)
+  host root     -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.1 (uid 0)
+  container@plain  -> plain: CONNECTED listener=::%- local=::ffff:172.19.0.2 peer=::ffff:172.19.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[internal] subnet=172.20.0.0/16 gw=172.20.0.1 server=172.20.0.2 host bridge: br-63219ac0a859 UP 172.20.0.1/16 fe80::5824:1cff:fe05:64a8/64 
+  host uid 4242 -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 4242)
+  host root     -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.1 (uid 0)
+  container@internal  -> internal: CONNECTED listener=::%- local=::ffff:172.20.0.2 peer=::ffff:172.20.0.3 (uid 0)
+  server's IPv6 link-local: none (disable_ipv6=1)
+[isolated] subnet=172.21.0.0/16 gw=invalid IP server=172.21.0.1 host bridge: br-f6ebd2c23c2a UP fe80::fc2a:50ff:fe2e:bdf8/64 
+  host uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  host root     -> isolated: FAILED TimeoutError timed out (uid 0)
+  container@isolated  -> isolated: CONNECTED listener=::%- local=::ffff:172.21.0.1 peer=::ffff:172.21.0.2 (uid 0)
+  host routes to it: none
+  host root adds 'ip route add 172.21.0.0/16 dev br-f6ebd2c23c2a', then uid 4242 -> isolated: FAILED TimeoutError timed out (uid 4242)
+  server's IPv6 link-local: none (disable_ipv6=1)
+=== verdict lines ===

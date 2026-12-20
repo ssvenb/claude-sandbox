@@ -1,0 +1,17 @@
+# The compose project of 032: the sandbox service alone. The run containers and run networks are
+# NOT in this file: the service makes them through the Docker API (standing in for the broker).
+services:
+  sandbox:
+    image: py                      # python:3.12-alpine (pinned in stand.sh), code mounted from /x
+    command: [python3, -u, /x/sandbox.py]
+    init: true
+    environment: {SESSIONS: /srv/sessions}
+    volumes:
+      - /x:/x:ro
+      - /srv/sessions:/srv/sessions            # same path in every container (findings/07)
+      - /var/run/docker.sock:/var/run/docker.sock   # stand-in for the broker's socket
+    networks: [drv-sandbox]
+networks:
+  drv-sandbox:
+    internal: true
+    driver_opts: {com.docker.network.bridge.gateway_mode_ipv4: isolated}

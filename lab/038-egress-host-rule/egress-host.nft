@@ -1,0 +1,10 @@
+# Root's own table (not Docker's): host processes may not open connections into the egress subnet.
+# Containers' own connections and their answers are not "new" in the output hook, so they pass.
+# TCP gets a reset; every other protocol (UDP, ICMP, ...) an ICMP reject.
+table inet cs_egress_host {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta l4proto tcp ip daddr 10.38.0.0/24 ct state new counter reject with tcp reset
+    ip daddr 10.38.0.0/24 ct state new counter reject
+  }
+}

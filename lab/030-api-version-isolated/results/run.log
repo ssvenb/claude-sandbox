@@ -1,0 +1,76 @@
+=== Engine 27, iptables ===
+# stand-in st030-27-iptables: Engine 27.5.1, backend iptables, kernel 6.8.0-136-generic
+  daemon API: 1.47 (min 1.24)
+POST /v1.41/networks/create -> 400 {"message": "failed to parse com.docker.network.bridge.gateway_mode_ipv4 value: isolated (unknown gateway mode isolated)"}
+POST /v1.44/networks/create -> 400 {"message": "failed to parse com.docker.network.bridge.gateway_mode_ipv4 value: isolated (unknown gateway mode isolated)"}
+POST /v1.48/networks/create -> 400 {"message": "client version 1.48 is too new. Maximum supported API version is 1.47"}
+  without the option, at /v1.41:
+  POST /v1.41/networks/create -> 201 {"Id": "45f02c73323e360690ebf7c8f2e0ae807b6f9c160e8dbf2b9c96eab8b56d8640", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24'}]
+  host bridge br-45f02c73323e: br-45f02c73323e DOWN 10.30.9.1/24 
+=== Engine 28, iptables ===
+# stand-in st030-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+  daemon API: 1.48 (min 1.24)
+POST /v1.41/networks/create -> 201 {"Id": "64fca38a01f8f9be65603c47e7404436232c0370b0aad767913cef8cd469178f", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.1.0/24'}]
+  host bridge br-64fca38a01f8: br-64fca38a01f8 DOWN 
+  host uid 4242 -> 10.30.1.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.41 -> 10.30.1.1: CONNECTED listener=0.0.0.0%- local=10.30.1.1 peer=10.30.1.2 (uid 0)
+POST /v1.44/networks/create -> 201 {"Id": "d7bd420f8a2347e2c3f778684285baa4ec823fba0b2aba8cd47af49991e34d08", "Warning": ""}
+  recorded at /v1.44: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.2.0/24'}]
+  host bridge br-d7bd420f8a23: br-d7bd420f8a23 DOWN 
+  host uid 4242 -> 10.30.2.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.44 -> 10.30.2.1: CONNECTED listener=0.0.0.0%- local=10.30.2.1 peer=10.30.2.2 (uid 0)
+POST /v1.48/networks/create -> 201 {"Id": "89bb2f8bf6cd339fe17e8cc4bfe6fb52c9585a02e586a9f90ae062214b42af41", "Warning": ""}
+  recorded at /v1.48: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.3.0/24'}]
+  host bridge br-89bb2f8bf6cd: br-89bb2f8bf6cd DOWN 
+  host uid 4242 -> 10.30.3.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.48 -> 10.30.3.1: CONNECTED listener=0.0.0.0%- local=10.30.3.1 peer=10.30.3.2 (uid 0)
+  without the option, at /v1.41:
+  POST /v1.41/networks/create -> 201 {"Id": "ea266a69301f8989d4e4b44f3d4aef7ae931297575bf8506aaf896baa9ee6ec0", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24'}]
+  host bridge br-ea266a69301f: br-ea266a69301f DOWN 10.30.9.1/24 
+=== Engine 29, iptables ===
+# stand-in st030-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+  daemon API: 1.57 (min 1.40)
+POST /v1.41/networks/create -> 201 {"Id": "c5fbeb67a72ed4abb454327dbc8334e38841628920a3bf0582bf248508d7fc17", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.1.0/24'}]
+  host bridge br-c5fbeb67a72e: br-c5fbeb67a72e DOWN 
+  host uid 4242 -> 10.30.1.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.41 -> 10.30.1.1: CONNECTED listener=0.0.0.0%- local=10.30.1.1 peer=10.30.1.2 (uid 0)
+POST /v1.44/networks/create -> 201 {"Id": "517401f7e0a90da9ac8d468b982f1ec4d432417c94069b822823bb4e75d970e5", "Warning": ""}
+  recorded at /v1.44: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.2.0/24'}]
+  host bridge br-517401f7e0a9: br-517401f7e0a9 DOWN 
+  host uid 4242 -> 10.30.2.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.44 -> 10.30.2.1: CONNECTED listener=0.0.0.0%- local=10.30.2.1 peer=10.30.2.2 (uid 0)
+POST /v1.48/networks/create -> 201 {"Id": "91c6def2c2456e34df95716342f92128988894d13e19bdf1d5dd5f2b01dfed2b", "Warning": ""}
+  recorded at /v1.48: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.3.0/24'}]
+  host bridge br-91c6def2c245: br-91c6def2c245 DOWN 
+  host uid 4242 -> 10.30.3.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.48 -> 10.30.3.1: CONNECTED listener=0.0.0.0%- local=10.30.3.1 peer=10.30.3.2 (uid 0)
+  without the option, at /v1.41:
+  POST /v1.41/networks/create -> 201 {"Id": "9b4c0d4044107362f3a0c24099946bc0d8bda043bd1a337af0f6d70b1b6e6e37", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24', 'Gateway': '10.30.9.1'}]
+  host bridge br-9b4c0d404410: br-9b4c0d404410 DOWN 10.30.9.1/24 
+=== Engine 29, nftables ===
+# stand-in st030-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+  daemon API: 1.57 (min 1.40)
+POST /v1.41/networks/create -> 201 {"Id": "90fd194969d4c1bb778d5733ee2f95a6822c9060af58e91c8d332a740b98ccd6", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.1.0/24'}]
+  host bridge br-90fd194969d4: br-90fd194969d4 DOWN 
+  host uid 4242 -> 10.30.1.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.41 -> 10.30.1.1: CONNECTED listener=0.0.0.0%- local=10.30.1.1 peer=10.30.1.2 (uid 0)
+POST /v1.44/networks/create -> 201 {"Id": "ce5d407a7721e7b91d42adce33656d05e8b0ad96be11a3860b6a4746063656fa", "Warning": ""}
+  recorded at /v1.44: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.2.0/24'}]
+  host bridge br-ce5d407a7721: br-ce5d407a7721 DOWN 
+  host uid 4242 -> 10.30.2.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.44 -> 10.30.2.1: CONNECTED listener=0.0.0.0%- local=10.30.2.1 peer=10.30.2.2 (uid 0)
+POST /v1.48/networks/create -> 201 {"Id": "be7492c47643e878ae832d36e492f7b8d63e2f8f71aaeee9477156c35739fa17", "Warning": ""}
+  recorded at /v1.48: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.3.0/24'}]
+  host bridge br-be7492c47643: br-be7492c47643 DOWN 
+  host uid 4242 -> 10.30.3.1: FAILED TimeoutError timed out (uid 4242)
+  container on iso-1.48 -> 10.30.3.1: CONNECTED listener=0.0.0.0%- local=10.30.3.1 peer=10.30.3.2 (uid 0)
+  without the option, at /v1.41:
+  POST /v1.41/networks/create -> 201 {"Id": "3dcabbe9b9cfd678ae47d9498665b081ed1c9d76e4a467ef0a8c3c6ad97eabd2", "Warning": ""}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24', 'Gateway': '10.30.9.1'}]
+  host bridge br-3dcabbe9b9cf: br-3dcabbe9b9cf DOWN 10.30.9.1/24 

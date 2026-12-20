@@ -1,0 +1,56 @@
+real internet from a container of the sandbox's Docker: FAILED TimeoutError timed out (uid 0)
+internet stand-in: 172.17.0.4:8000 (outside every stand-in host)
+=== Engine 28, iptables ===
+# stand-in st029-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist.
+modprobe: can't change directory to '/lib/modules': No such file or directory
+failed
+  create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+  created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [icc=false, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [icc=false, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [icc=false, no br_netfilter] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  [icc=false, no br_netfilter] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  root's table: table bridge cs_egress_icc { 	chain forward { 		type filter hook forward priority 0; policy accept; 		meta ibrname "br-egress" counter packets 0 bytes 0 drop 	} } 
+  [icc=false + nft bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  [icc=false + nft bridge table] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  counter after: 		meta ibrname "br-egress" counter packets 6 bytes 360 drop
+=== Engine 29, iptables ===
+# stand-in st029-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist.
+modprobe: can't change directory to '/lib/modules': No such file or directory
+failed
+  create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+  created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [icc=false, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [icc=false, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [icc=false, no br_netfilter] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  [icc=false, no br_netfilter] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  root's table: table bridge cs_egress_icc { 	chain forward { 		type filter hook forward priority 0; policy accept; 		meta ibrname "br-egress" counter packets 0 bytes 0 drop 	} } 
+  [icc=false + nft bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  [icc=false + nft bridge table] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.3 (uid 0)
+  counter after: 		meta ibrname "br-egress" counter packets 9 bytes 444 drop
+=== Engine 29, nftables ===
+# stand-in st029-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist.
+modprobe: can't change directory to '/lib/modules': No such file or directory
+failed
+  create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+  created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [icc=false, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [icc=false, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [icc=false, no br_netfilter] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.2 (uid 0)
+  [icc=false, no br_netfilter] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.2 (uid 0)
+  root's table: table bridge cs_egress_icc { 	chain forward { 		type filter hook forward priority 0; policy accept; 		meta ibrname "br-egress" counter packets 0 bytes 0 drop 	} } 
+  [icc=false + nft bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [icc=false + nft bridge table] a -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.2 (uid 0)
+  [icc=false + nft bridge table] b -> internet 172.17.0.4:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.4 peer=172.17.0.2 (uid 0)
+  counter after: 		meta ibrname "br-egress" counter packets 6 bytes 360 drop

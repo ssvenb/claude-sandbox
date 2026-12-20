@@ -129,10 +129,21 @@ def component_of(path: str):
     return None
 
 
+def checked(paths: list[str]) -> list[str]:
+    """lab/ is no component and CI checks none of its files (CI-22, CI-01): leave it out."""
+    return [p for p in paths if p.split("/", 1)[0] != "lab"]
+
+
 def tracked() -> list[str]:
     out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=REPO,
                          capture_output=True, text=True, check=True).stdout
-    return [p for p in out.splitlines() if (REPO / p).is_file() and not (REPO / p).is_symlink()]
+    return checked([p for p in out.splitlines() if (REPO / p).is_file() and not (REPO / p).is_symlink()])
+
+
+def test_lab_files_are_not_checked():
+    assert checked(["lab/x/run.sh", "lab/x/helper.py", "labels/a.sh", "src/a/lab/b.sh"]) == [
+        "labels/a.sh", "src/a/lab/b.sh"]
+    assert host_shell_scripts(checked(["lab/x/run.sh"])) == []  # rule 32 no longer sees lab/
 
 
 FILES = [p for p in tracked() if component_of(p) and Path(p).suffix in CODE]

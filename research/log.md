@@ -1,0 +1,44 @@
+**Feasibility:** no assumptions
+
+# Log
+
+Append-only. `grep "^## \[" log.md | tail -5` shows the last five entries.
+
+## [2026-12-20] ingest | docker-stack: the code and the spec at 075e1c18
+
+Read README.md, spec/ARCHITECTURE.md, the relevant parts of spec/REQUIREMENTS.md and
+spec/SECURITY.md, src/broker/, src/services/interface/server/ (jobs.py, __init__.py, wire.py),
+src/services/sandbox/host/sessions.py, install.sh, install-host.sh, the installer, the drivers'
+manifests, drivers/web (main.py, serve-oauth.py, proxy.py, domain/system.py), drivers/cli, and the
+host side of plugins vs-code, vpn, gcp-vm, dev-server and ca-certs. Wrote plan.md first.
+
+## [2026-12-20] ingest | docker-stack: Docker, kernel and systemd documentation
+
+Docker userns-remap, rootless mode and its troubleshooting page, host networking, the docker run
+CLI reference, the compose container spec, unix(7), user_namespaces(7), systemd's container
+interface, Sysbox's security guide, and GitHub release data for compose, moby, s6-overlay,
+supervisor, sysbox and rootlesskit. See docker-stack/sources.md.
+
+## [2026-12-20] ingest | docker-stack: experiments E1–E6
+
+SO_PEERCRED across a bind-mounted socket, same-path mounts through the real broker (test mode),
+loopback under host networking, the job runner without systemd, the hostname under host
+networking, and a holder outliving its daemon in one container. See docker-stack/experiments/.
+
+## [2026-12-20] query | docker-stack: recommendation
+
+Filed as docker-stack/index.md (summary), options.md, migration.md, decisions.md and affected-ids.md.
+
+## [2026-12-20] lint | docker-stack
+
+The script files under experiments/ were moved into Markdown code blocks because
+tests/unit/test_architecture.py (rule 32, INST-100) refuses host shell scripts anywhere in the
+repository. Checked the cross-links between pages.
+
+## [2026-12-20] lint | docker-stack: assumptions and feasibility
+
+Main gained the rules for assumptions and feasibility (ORC-260..263, CI-23). Without redoing the
+research, gave the 24 assumptions that the recommendation and the migration rest on the IDs
+ASM-01..ASM-24, kept them in assumptions.md (all `untested`), listed them on their pages with the
+E-experiment that already settles each where one does, and put a Feasibility line on every page.
+SCHEMA.md now describes both conventions.

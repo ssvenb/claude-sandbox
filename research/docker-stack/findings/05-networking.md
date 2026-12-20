@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 5. Networking
 
@@ -58,8 +58,8 @@ on the host's `0.0.0.0:4180` as before. It must be **in the services image** (to
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../../assumptions.md) and folded in on [lab-verdicts](../lab-verdicts.md).
 
-- **ASM-09**: the web UI reaches `127.0.0.1`-published ports only under host networking. [E3](../experiments/e3-loopback.md) (a)–(c) already settle it.
-- **ASM-10**: a host-networked server on `127.0.0.1` is reachable from the host and not from a bridged container. [E3](../experiments/e3-loopback.md) (d) and (e) already settle it.
-- **ASM-11**: host networking keeps the host's hostname. [E5](../experiments/e5-hostname.md) already settles it.
+- **ASM-09**: the web UI reaches `127.0.0.1`-published ports only under host networking. [E3](../experiments/e3-loopback.md) (a)–(c) already settle it. **Lab verdict:** confirmed → doable, [lab/009-loopback-reach](../../../lab/009-loopback-reach/README.md) (2026-12-20).
+- **ASM-10**: a host-networked server on `127.0.0.1` is reachable from the host and not from a bridged container. [E3](../experiments/e3-loopback.md) (d) and (e) already settle it. **Lab verdict:** confirmed → doable, [lab/010-loopback-listen](../../../lab/010-loopback-listen/README.md) (2026-12-20).
+- **ASM-11**: host networking keeps the host's hostname. [E5](../experiments/e5-hostname.md) already settles it. **Lab verdict:** confirmed → doable, [lab/011-hostname](../../../lab/011-hostname/README.md) (2026-12-20).

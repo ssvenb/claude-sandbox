@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 3. UID and broker access from a container
 
@@ -57,8 +57,8 @@ entry for that uid (written at start, or a `nss_wrapper`), or the code must tole
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../../assumptions.md) and folded in on [lab-verdicts](../lab-verdicts.md).
 
-- **ASM-01**: SO_PEERCRED identifies the user from a container running as their uid. [E1](../experiments/e1-peercred.md) already settles it: a container run with `--user 999` was seen as uid 999.
-- **ASM-02**: the real broker serves a container running as the user's uid, and closes one running as root. [E2](../experiments/e2-broker-paths.md) (a), (d) and (g) already settle it, against the real broker in its test mode.
-- **ASM-03**: an `/etc/passwd` entry written at start makes `pwd.getpwuid` work for a uid the image does not know. Not tested: the open question above.
+- **ASM-01**: SO_PEERCRED identifies the user from a container running as their uid. [E1](../experiments/e1-peercred.md) already settles it: a container run with `--user 999` was seen as uid 999. **Lab verdict:** confirmed → doable, [lab/001-peercred](../../../lab/001-peercred/README.md) (2026-12-20).
+- **ASM-02**: the real broker serves a container running as the user's uid, and closes one running as root. [E2](../experiments/e2-broker-paths.md) (a), (d) and (g) already settle it, against the real broker in its test mode. **Lab verdict:** confirmed → doable, [lab/002-broker-uid](../../../lab/002-broker-uid/README.md) (2026-12-20).
+- **ASM-03**: an `/etc/passwd` entry written at start makes `pwd.getpwuid` work for a uid the image does not know. Not tested: the open question above. **Lab verdict:** confirmed → doable, [lab/003-passwd-entry](../../../lab/003-passwd-entry/README.md) (2026-12-20).

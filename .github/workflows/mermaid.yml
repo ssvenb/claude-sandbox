@@ -47,7 +47,8 @@ jobs:
           fi
           list="$RUNNER_TEMP/mermaid-files"
           {
-            grep '\.md$' "$changed" | tr '\n' '\0' || true
+            # Not lab/'s: CI reads the PoC engineer's experiments only for the trace check (CI-22).
+            grep '\.md$' "$changed" | grep -v '^lab/' | tr '\n' '\0' || true
             # A change to this check re-checks every model README too (CI-16).
             if grep -qx .github/workflows/mermaid.yml "$changed"; then
               printf '%s\0' spec/models/*/README.md

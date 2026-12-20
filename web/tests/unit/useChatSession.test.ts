@@ -215,11 +215,30 @@ describe('useChatSession', () => {
     expect(location.hash).toBe('#cd34');
   });
 
+  it('stays while it resumes, though the server no longer lists the ended session the new one replaced', async () => {
+    const resumed = session({ id: 'cd34' });
+    server.routes['POST /api/sessions'] = () => {
+      server.routes['GET /api/state'] = state([resumed]);  // a run stays one session: the ended one is gone
+      return resumed;
+    };
+    const { result, stream } = await opened(snapshot({ ...mine, exit: 0 }));
+    vi.mocked(window.close).mockClear();
+    await act(() => result.current.resume());
+    await act(async () => stream.fail(true));  // a poll before the page has reloaded
+    await flush();
+    expect(result.current.gone).toBe(false);
+    expect(window.close).not.toHaveBeenCalled();
+  });
+
   it('says why the run could not be resumed', async () => {
     server.routes['POST /api/sessions'] = new Error('no such run');
-    const { result } = await opened();
+    const { result, stream } = await opened();
     await act(() => result.current.resume());
     expect(notices.said).toContain('no such run');
+    server.routes['GET /api/state'] = state([]);  // not resumed: once it is gone, so is this tab
+    await act(async () => stream.fail(true));
+    await flush();
+    expect(result.current.gone).toBe(true);
   });
 
   it("says why the server refused to resume the run, a branch's demo another session holds, and stays on it (DEV-85)", async () => {

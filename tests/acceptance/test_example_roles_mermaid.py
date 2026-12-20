@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's ORC-219: the example roles (examples/roles/*.json) that switch
-the mermaid plugin on: requirements-engineer, researcher and coder in the plugins of every project
+the mermaid plugin on: requirements-engineer, researcher, poc-engineer and coder in the plugins of every project
 group of their groupSettings (`"mermaid": {"enabled": true}`, MMD-01's per-role switch); every other
 example role for no project group."""
 import json
@@ -8,19 +8,21 @@ import pytest
 from support.harness import REPO
 
 ROLES = REPO / "examples/roles"
-ON = ("requirements-engineer", "researcher", "coder")
+ON = ("requirements-engineer", "researcher", "poc-engineer", "coder")
 OTHERS = sorted(p.stem for p in ROLES.glob("*.json") if p.stem not in ON)
 
 
 def groups_of(name):
     """The role's groupSettings, as its example file has it (one role, of the file's name)."""
-    role = json.loads((ROLES / f"{name}.json").read_text())[name]
+    path = ROLES / f"{name}.json"
+    assert path.is_file(), f"there is no example role {path.name}"
+    role = json.loads(path.read_text())[name]
     return role.get("groupSettings") or {}
 
 
 @pytest.mark.parametrize("name", ON)
 def test_ORC_219_the_role_switches_mermaid_on_in_every_project_group(name):
-    """ORC-219: requirements-engineer, researcher and coder: each project group of their groupSettings
+    """ORC-219: requirements-engineer, researcher, poc-engineer and coder: each project group of their groupSettings
     (at least one) has plugins.mermaid.enabled true."""
     groups = groups_of(name)
     assert groups, f"{name} has no project group in its groupSettings"

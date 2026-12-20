@@ -87,3 +87,18 @@ themselves (status commands, sign-in, `models`, `suggest`, `after_sign_in`, `for
 the inventory and moved to the `jobs` executor on a `runless` network (C5); (3) one driver network per
 service instead of one shared, C3 reworded for servers that share a network, and the SVC-01 claim
 narrowed; (4) the isolated mode is per address family: IPv6 off on every network (C1, ASM-37).
+
+## [2026-12-20] ingest | compose-stack: the PoC engineer's verdicts on ASM-25..ASM-38
+
+Source: lab/025..038 (pull request #501). Set the fourteen rows of assumptions.md: `doable` ASM-26, 27,
+30–33, 35, 36; `not doable` ASM-28 (a spoofed source in Y's subnet completes a connection on isolated
+networks) and ASM-34 (a double-forked escapee outlives a job's timeout with today's `jobs.run` in a
+job container); `inconclusive` ASM-25, 29, 37, 38 (stand-in hosts only). Feasibility: findings/02
+`open`, 03 and 04 `not doable`, 05 and 06 `doable`. New page compose-stack/results.md (verdicts,
+figures, the real-host runs). Folded in: C4 by ingress device alone with `rp_filter=1` and a
+peer-subnet check; the executors' sweep (D13); `br_netfilter` checked and never
+`DOCKER_IGNORE_BR_NETFILTER_ERROR`, or root's bridge tables (D10); Engine 27 fails closed (D14); the
+broker's read-back; the web server's listener on `front`; the egress table's catch-all line; scale and
+timing. Restated the verdict on "networks only" in index.md, options.md, findings/03 and
+decisions.md: shown between containers, the host side resting on ASM-25, 29, 37, 38; T until they
+are `doable`; the real-host runs as open step S1. Effort 45–68 → 48–71 days.

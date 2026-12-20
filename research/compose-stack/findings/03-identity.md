@@ -1,9 +1,15 @@
-**Feasibility:** open
+**Feasibility:** not doable
+
+> **Flag**: `not doable` because ASM-28 is refuted (lab/028): a spoofed peer address *does* complete a
+> connection on isolated networks. That refutes the peer address as a name of the network, not the
+> condition: C4 below now names the ingress device alone, which lab/027 and lab/028 confirm. See
+> [Can the user's condition be met?](#can-the-users-condition-be-met).
 
 # 3. Callers, tokens, and what networks can express
 
 Code and spec at commit e6cb91fc. Network facts from [02-networks](02-networks.md) and
-[N1–N2](../experiments/n1-networks.md).
+[N1–N2](../experiments/n1-networks.md). Verdicts of lab/025..038 folded in on 2026-12-20
+([../results.md](../results.md)).
 
 ## How a service tells its callers apart today
 
@@ -63,18 +69,24 @@ networks would have to replace. The tokens only need replacing as a guardrail.
 
 The condition: **no container that is not authorized may reach a service or another container.**
 
-**Verdict: yes, at the granularity of containers, if all six of these hold.** Each rests on
-[NET] assumptions that are still `untested`. C6 needs a root-owned firewall rule beyond Docker's
-own networks:
+**Verdict (updated 2026-12-20 with lab/025..038): yes, at the granularity of containers, if all six
+of these hold.** What is **shown** in stand-in hosts: C3's basis (ASM-26, `doable`), C4 by ingress
+device (ASM-27, `doable`, and lab/028), the broker making isolated networks with older engines
+failing closed (ASM-30, `doable`), and C5's executor with a sweep (lab/034). What **still rests on a
+real host**: C1 (ASM-25, ASM-37) and C6 (ASM-29, ASM-38), all `inconclusive`: every one matched in the
+stand-ins, none ran on a real host ([../results.md](../results.md#the-real-host-runs-an-open-step-for-the-user)).
+Two refutations change **how** the condition is met, not whether: ASM-28 removes "or the peer
+address's subnet" from C4, and ASM-34 adds the executor's sweep to C5. C6 needs a root-owned firewall
+rule beyond Docker's own networks:
 
 | # | Condition | Why | Rests on |
 |---|---|---|---|
-| C1 | Every network a service, a driver or a plugin process **listens on** is `internal` with the **isolated** gateway mode, **for IPv4 and IPv6 alike**: IPv6 off on the network (or `gateway_mode_ipv6=isolated` too). The port-publishing page sets the mode per address family (`gateway_mode_ipv4`, `gateway_mode_ipv6`), and a daemon's `default-network-opts` may turn IPv6 on | otherwise every local user reaches it (N1), over IPv4 or over an IPv6 gateway address | ASM-25, ASM-30, ASM-37 |
+| C1 | Every network a service, a driver or a plugin process **listens on** is `internal` with the **isolated** gateway mode, **for IPv4 and IPv6 alike**: `EnableIPv6: false` set explicitly on the network (or `gateway_mode_ipv6=isolated` too). The port-publishing page sets the mode per address family (`gateway_mode_ipv4`, `gateway_mode_ipv6`), and a daemon's `default-network-opts` may turn IPv6 on. The broker reads back what it made (`Internal`, `EnableIPv6`, both modes, and no IPv4 address on the host's `br-<id>`) | otherwise every local user reaches it (N1, lab/025: a plain `--internal` network let uid 4242 in), over IPv4 or over an IPv6 gateway address (lab/037's losing case). Engine 27 refuses the isolated mode outright (lab/030), so an old engine fails closed | ASM-25 (inconclusive), ASM-30 (doable), ASM-37 (inconclusive) |
 | C2 | **No container of the stack on host networking**, and no service port published. The web UI's own port is the one published port, as today | host mode bypasses every network (02) | — (Docker docs) |
-| C3 | **One network per client principal**: per caller kind and run. Its clients are that principal's containers alone, and every other member is a **server of core code** (a service). Each service has a driver network of its own, so no service is a client on another's | members of one network cannot be told apart (ARP, N2). Servers sharing a network can call each other as its client principal, so they must be trusted code (C5), and none may reach another's driver ops | ASM-26 |
-| C4 | Every listener tells its caller by the **network the connection came in on** (one `SO_BINDTODEVICE` listener per interface, or the peer address's subnet), **never by the local address**, and serves there only that network's principal's ops | a caller with `NET_ADMIN` reaches a multi-homed service at its address on another network (N2) | ASM-27, ASM-28 |
-| C5 | **Plugin and agent code never runs in a container that is on a network of a principal it is not**: no jobs in the service containers, no hooks in the run's own (driver) container, and none of the code the drivers run today in the `web` or `delegation` containers | a job inside the credentials container would be on every run's hooks network; a status command in `web` would be on every driver network | ASM-34 |
-| C6 | Agent and sibling containers' internet access lets them reach **neither each other nor be reached from the host**: one egress network with inter-container communication off, and a root-owned firewall rule that rejects new connections from the host's own processes into its subnet. Their listeners are the agent's code, so C4 cannot bind them | today's default `bridge` lets them reach each other (N3). An egress network cannot be internal, so the host keeps an address on it and every local user reaches their ports (N1: `H -> xa` connected; "all ports of containers on bridge networks are accessible from the Docker host", port-publishing page) | ASM-29, ASM-38 |
+| C3 | **One network per client principal**: per caller kind and run. Its clients are that principal's containers alone, and every other member is a **server of core code** (a service). Each service has a driver network of its own, so no service is a client on another's | members of one network cannot be told apart (ARP, N2). Servers sharing a network can call each other as its client principal, so they must be trusted code (C5), and none may reach another's driver ops. A lone client on X reaches nothing only on Y, even with `NET_ADMIN` (lab/026) | ASM-26 (doable) |
+| C4 | Every listener tells its caller by the **ingress device alone**: one `SO_BINDTODEVICE` listener per interface, the device mapped to its network by address or MAC at start and for each network joined later. **Never by the local address, and never by the peer address or its subnet.** It serves there only that network's principal's ops. Defence in depth: every service runs with `net.ipv4.conf.all.rp_filter=1` (a compose `sysctls:` entry, no capability needed), and each listener refuses and logs a peer outside its network's subnet. The web server's listener is bound to the `front` interface, never `0.0.0.0` (lab/036) | a caller with `NET_ADMIN` reaches a multi-homed service at its address on another network (N2, lab/027), and on isolated networks completes a connection with a spoofed peer address in another network's subnet (lab/028: the peer address lies, the ingress device does not) | ASM-27 (doable); ASM-28 (not doable: why the peer address is dropped) |
+| C5 | **Plugin and agent code never runs in a container that is on a network of a principal it is not**: no jobs in the service containers, no hooks in the run's own (driver) container, and none of the code the drivers run today in the `web` or `delegation` containers | a job inside the credentials container would be on every run's hooks network; a status command in `web` would be on every driver network. Escapees of a job stay on its container's networks only (lab/034), so C5 holds while they live; the executor's sweep keeps SVC-42 | ASM-34 (not doable as stated: the sweep is needed, [04](04-processes.md#where-jobs-run-the-tasks-every-service-also-starts-jobs)) |
+| C6 | Agent and sibling containers' internet access lets them reach **neither each other nor be reached from the host**: one egress network with inter-container communication off (`br_netfilter` checked by install-host.sh, `DOCKER_IGNORE_BR_NETFILTER_ERROR` never set; or root's nftables bridge and forward tables), and a root-owned firewall rule that rejects new connections from the host's own processes into its subnet, TCP with a reset and every other protocol with a catch-all line (lab/038). Their listeners are the agent's code, so C4 cannot bind them | today's default `bridge` lets them reach each other (N3). An egress network cannot be internal, so the host keeps an address on it and every local user reaches their ports (N1: `H -> xa` connected; "all ports of containers on bridge networks are accessible from the Docker host", port-publishing page) | ASM-29 (inconclusive), ASM-38 (inconclusive) |
 
 **Where it falls short of "networks only":**
 
@@ -93,13 +105,20 @@ own networks:
    login on loopback (`drivers/web/main.py:18,87`, WEB-144). That is a pre-existing gap, not one
    the networks open.
 
-**So, by the user's own rule**: once ASM-25..30, ASM-37 and ASM-38 are `doable`, the **HMAC tokens can go**, and
-networks decide both reachability and the caller's run and role. The plugin or agent name is a
-claimed field, a guardrail as SVC-33 says. If any of ASM-25..28 or ASM-37 is refuted, **the tokens stay**
-(carried over TCP as today's wire carries them) and networks decide reachability only.
+**So, by the user's own rule**: what the networks must do between containers is now shown on both
+firewall backends (ASM-26, ASM-27, ASM-30), with C4 restated by ingress device alone, which ASM-28's
+refutation demands and costs no identity. What is left is the host side: once **ASM-25, ASM-29,
+ASM-37 and ASM-38**, the four still `inconclusive`, are `doable` on a real host, the **HMAC tokens can
+go**, and networks decide both reachability and the caller's run and role. The plugin or agent name is
+a claimed field, a guardrail as SVC-33 says. **Until then, variant T (tokens kept) is the safe
+start.** If ASM-25 or ASM-37 is refuted on a real host, **the tokens stay** (carried over TCP as
+today's wire carries them) and networks decide reachability only. If ASM-29 or ASM-38 is refuted, C6
+is met another way or not at all (D10, D12), which leaves the services' identity untouched. The
+real-host runs are the user's open step ([../results.md](../results.md#the-real-host-runs-an-open-step-for-the-user)).
 
-Confidence: **medium-high**. The Docker documentation and N1/N2 agree. The rest is testing on a real
-host, the nftables backend, and the broker's API version.
+Confidence: **medium-high**. The Docker documentation, N1/N2 and lab/025..038 agree. Every
+`inconclusive` row matched in the stand-ins. What is missing is a real host's initial network
+namespace, `br_netfilter`, an IPv6-routing host and a real `systemctl restart docker`.
 
 ## Assumptions to prove
 
@@ -107,5 +126,5 @@ Rows of [../../assumptions.md](../../assumptions.md). **[NET]** marks those netw
 control rests on. The other [NET] rows the conditions cite (ASM-25, -26, -29, -30, -37, -38) are
 on [02-networks](02-networks.md#assumptions-to-prove).
 
-- **ASM-27 [NET]**: a service tells a caller's network correctly by the ingress device (unprivileged `SO_BINDTODEVICE`) or the peer's subnet, and wrongly by the local address. [N2](../experiments/n1-networks.md#n2-a-caller-with-net_admin-against-a-multi-homed-service) already settles it in the sandbox.
-- **ASM-28 [NET]**: a caller that gives itself an address in another network's subnet cannot complete a connection there. N2 already settles it in the sandbox.
+- **ASM-27 [NET]**, `doable` ([lab/027](../../../lab/027-ingress-names-network/README.md)): a service tells a caller's network correctly by the ingress device (unprivileged `SO_BINDTODEVICE`), and wrongly by the local address. The row's "peer address in X's subnet" held only for an honest client; lab/028 shows a `NET_ADMIN` client can lie about it.
+- **ASM-28 [NET]**, `not doable` ([lab/028](../../../lab/028-spoofed-source/README.md)): a caller that gives itself an address in another network's subnet **does** complete a connection on isolated networks (no default route, so the kernel answers on-link on the bound device). It arrives on the right listener. Hence C4 by ingress device alone, `rp_filter=1` and the peer-subnet check. N2 had not tried a spoofed source with per-device listeners on isolated networks.

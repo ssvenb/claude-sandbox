@@ -1,4 +1,9 @@
-**Feasibility:** open
+**Feasibility:** not doable
+
+> **Flag**: `not doable` because ASM-34 is refuted as stated (lab/034): today's `jobs.run`, moved
+> unchanged into a job container, lets a double-forked escapee outlive a job's timeout. The executor
+> design stands with a **sweep** ([below](#where-jobs-run-the-tasks-every-service-also-starts-jobs)).
+> ASM-32 and ASM-33 are `doable`.
 
 # 4. Per-run containers, jobs and the spawner
 
@@ -39,7 +44,16 @@ for it through a new sandbox-service op (a kernel mechanism every plugin may use
 **SVC-38 holds by construction.** None of these containers is part of the compose project, and
 re-creating a service's container does not touch them. The restarted service takes its runs back
 (SVC-37) **and connects itself to each open run's networks again** (a re-created container keeps
-only the networks compose gives it). That is ASM-32.
+only the networks compose gives it). That is ASM-32, `doable` ([lab/032](../../../lab/032-run-outlives-recreate/README.md)):
+the run container and its network outlived `up -d --force-recreate`, the new service reconnected and
+took the run back, and the alias moved with it. The run could not reach its service for **about
+3.5 s**, mostly the holder's DNS wait, so run-side clients retry.
+
+**Liveness by container id** (ASM-33, `doable`, [lab/033](../../../lab/033-liveness-by-container-id/README.md)):
+a connection the run holds open shows its container's end within 0.03 s of a kill or removal, and a
+poll within one interval plus about 0.1 s. The held connection is the main signal (no broker call per
+run per interval); a **5 s poll** through `sandbox.inspect` serves the take-back at start (SVC-37) and
+a hung or paused container, which a held connection does not notice.
 
 **What ends sessions**: removing the run's container. A Docker daemon restart without
 `live-restore` stops every container, the agent containers included, so that is no change from
@@ -64,6 +78,24 @@ service's own decision, as today. The executor needs no identity of the service,
 services are on that network besides the run's own code. The run's own code may also ask its
 executor, which only gives it what the run job could already do itself.
 
+**What lab/034 showed** (ASM-34, `not doable` as stated, [lab/034](../../../lab/034-job-executor-container/README.md)):
+the executor adds about **1 ms** a job (median; +1.4 ms p95) against the 0.3 s bound, and the 64 MiB
+limits and the kill of the job's group, session and descendants hold. But a **double-forked
+`setsid` escapee survives** the timeout kill: `jobs.kill()` finds descendants, the group and the
+session, and the escapee is none of them. On today's host the job's systemd user scope catches it; a
+container has no scope (`scopes: None`). So, to keep SVC-42 ("every process it started"):
+
+- **The executor sweeps its container whenever no job runs** (variant b: it killed the escapee and
+  left only the executor). Both executors do this.
+- A long-running job (a run job, a `Worker`) keeps other jobs' escapees alive until it ends, because
+  the sweep waits for an idle moment. Where that matters, such a job gets **a job container of its
+  own**. A cgroup per job (exact, but needing delegation) was not tried.
+- For `job-<R>` the run's end, which removes the container, is a backstop. **The static `jobs`
+  executor has none**, so it needs the sweep.
+- Escapees keep the job container's networks only (`hooks-<R>`, `runless`, `egress`), so C5 holds
+  while they live. The executor runs as the same uid as its jobs, so a job could kill it, as it could
+  kill its service today (SVC-33's guardrail, unchanged).
+
 ## The spawner: who creates these containers
 
 The sandbox service, through layer 2, through **new broker ops** ([../design.md](../design.md#broker-ops)):
@@ -78,6 +110,6 @@ user's design says (`sandbox.py`, ARCHITECTURE "The sandbox service").
 
 Rows of [../../assumptions.md](../../assumptions.md).
 
-- **ASM-32**: a run's container made through the broker outlives the re-creation of the sandbox service's container by compose, and the new sandbox service takes the run back and connects itself to its networks again.
-- **ASM-33**: a service notices within 10 s that a run's container has ended, by its container id, without a pid.
-- **ASM-34**: a job executor in a run's job container runs a service's job with today's timeout and 64 MiB limits, killing every process the job started, and answers within 0.3 s of a job started in the service's own container.
+- **ASM-32**, `doable` (lab/032): a run's container made through the broker outlives the re-creation of the sandbox service's container by compose, and the new sandbox service takes the run back and connects itself to its networks again.
+- **ASM-33**, `doable` (lab/033): a service notices within 10 s that a run's container has ended, by its container id, without a pid.
+- **ASM-34**, `not doable` (lab/034, the escapee; the rest held): a job executor in a run's job container runs a service's job with today's timeout and 64 MiB limits, killing every process the job started, and answers within 0.3 s of a job started in the service's own container.

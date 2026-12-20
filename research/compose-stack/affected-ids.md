@@ -53,7 +53,8 @@ SVC-47, SVC-48 (the client half in L4).
 
 **Runs, jobs and processes**: SVC-34 and SVC-37 (a run's **process** → its **container**, ASM-33),
 SVC-35, SVC-38 (scopes → containers), SVC-41, SVC-42, SVC-43, SVC-44 (the job runner behind an
-executor in the job containers), SBX-04 and SBX-05 (`on_exit` in `job-<R>`), SBX-06 (`pass_socket`
+executor in the job containers; SVC-42's "every process it started" then needs the executor's sweep
+of its container when idle, or a container per long job, lab/034), SBX-04 and SBX-05 (`on_exit` in `job-<R>`), SBX-06 (`pass_socket`
 → a plugin container listening on run R's box network), SBX-08, POLL-10 (workers in the `jobs`
 executor), POLL-23, POLL-24 (the polling service's socket → its driver listener), SEC-30 and SEC-81
 (hold, worded for containers), LOG-21 (names the container).
@@ -98,9 +99,12 @@ there as that run's plugins, so SVC-01 stays a code rule there: [design](design.
 
 Networks per client principal, isolated and internal, IPv6 off (C1, C3), and one driver network
 per service. No plugin or agent code in a driver's container (C5). Root's firewall rule keeping
-host processes off the egress network (C6). Listeners by ingress network (C4). No
+host processes off the egress network (C6), with a catch-all line beside TCP's (lab/038). Listeners
+by **ingress device alone**, never by the peer address, with strict `rp_filter` and a peer-subnet
+check (C4, lab/028). The broker's read-back of each network it makes (lab/030). The job executors'
+sweep (lab/034). The web server's listener bound to `front` (lab/036). No
 plugin code in a service's container (C5). Agent containers off the default bridge, with ICC off
 (C6). The broker's `network.*` and `stack.*` ops and their matrix. Host prerequisites (Engine
-≥ 28.0, `br_netfilter`, the broker's address range). Run containers and the job executor. The
+≥ 28.0, `br_netfilter` and never `DOCKER_IGNORE_BR_NETFILTER_ERROR`, the broker's address range). Run containers and the job executor. The
 update by `stack.restart`. Each goes into REQUIREMENTS.md or SECURITY.md only as a new requirement,
 on the user's request (CLAUDE.md).

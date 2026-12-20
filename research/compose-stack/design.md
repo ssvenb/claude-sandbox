@@ -3,8 +3,10 @@
 # The recommended stack
 
 The design the findings lead to. It rests on the assumptions of
-[findings 02–06](index.md#pages), ASM-25..ASM-38, none of them proven yet. Code and spec at
-commit e6cb91fc. Everything here is **inference** from the findings unless it cites a source.
+[findings 02–06](index.md#pages), ASM-25..ASM-38. The PoC engineer's verdicts (2026-12-20,
+[results.md](results.md)): ten shown or settled, ASM-28 and ASM-34 refuted as stated (folded in below:
+C4 by ingress device alone, the executor's sweep), and ASM-25, -29, -37 and -38 still to run on a real
+host. Code and spec at commit e6cb91fc. Everything here is **inference** from the findings unless it cites a source.
 
 ## Compose layout
 
@@ -21,6 +23,7 @@ x-service: &service
   cap_drop: [ALL]
   security_opt: [no-new-privileges]
   read_only: true
+  sysctls: {net.ipv4.conf.all.rp_filter: 1, net.ipv4.conf.default.rp_filter: 1}   # C4 defence in depth (lab/028)
   restart: unless-stopped
   labels: {claude-sandbox.owner: "UID", claude-sandbox.kind: service}
   environment: {HOME: /home/NAME}
@@ -118,8 +121,16 @@ flowchart LR
 ```
 
 **Rules every listener keeps** (C4 in [findings/03](findings/03-identity.md)): one listener per
-network interface, bound with `SO_BINDTODEVICE` (ASM-27). The interface→network map is read at
-start and on each connect, because interface names change across restarts (N2). Each listener
+network interface, bound with `SO_BINDTODEVICE` (ASM-27, `doable`). The interface→network map is read
+at start (by each interface's address or MAC) and on each connect, because interface names follow
+connection order and change across restarts (N2, lab/027). **The caller's network is the ingress
+device alone, never the local or the peer address**: on isolated networks a `NET_ADMIN` client can
+complete a connection with a spoofed peer address in another network's subnet (lab/028, ASM-28
+refuted), though it still arrives on its own network's listener. Defence in depth: strict `rp_filter`
+in every service (the `sysctls:` above, no capability; the kernel takes the maximum of `all` and the
+interface's value, so networks joined later are strict too), and each listener refuses and logs a peer
+outside its network's subnet. The web server's listener is bound to the `front` interface, never
+`0.0.0.0` (lab/036). Each listener
 serves only its network's principal's ops: the op's declared callers (SVC-27) become network
 kinds. A refusal names the network's principal and the claimed name, for example "run R's hooks
 (plugin gcp-vm, claimed) may not call forget_run".
@@ -136,11 +147,17 @@ get explicit subnets from the same kind of range in the rendered compose file (`
 takes one of the daemon's 31 default pools ([02](findings/02-networks.md)). **IPv6 is off on every
 network** (`enable_ipv6: false`, and the isolated mode for IPv6 too), so that a daemon's
 `default-network-opts` cannot give a bridge an IPv6 gateway address the host reaches (C1, ASM-37).
-Host prerequisites, checked by install-host.sh: Docker Engine ≥ 28.0 (isolated mode),
-`br_netfilter` loaded (`enable_icc=false`, N4), and **root's firewall rule for `egress`**: an
-nftables table of the broker's own that rejects new connections from the host's own processes
-(the `output` hook) to the egress subnet. Containers keep their outbound traffic and its answers
-(ASM-38).
+Host prerequisites, checked by install-host.sh: Docker Engine ≥ 28.0 (isolated mode; Engine 27
+refuses the option outright, so an older engine fails closed, lab/030), `br_netfilter` loaded
+(`enable_icc=false`, N4, lab/029; without it Docker refuses the network, and nothing of the stack
+ever sets `DOCKER_IGNORE_BR_NETFILTER_ERROR`, under which Docker records the option and leaves ICC on),
+and **root's firewall rule for `egress`**: an nftables table of the broker's own that rejects new
+connections from the host's own processes (the `output` hook) to the egress subnet, TCP with a reset
+and every other protocol with a catch-all line (a TCP-only rule left UDP open, lab/038). Containers keep
+their outbound traffic and its answers (ASM-38). Where `nftables.service` or firewalld reload the
+ruleset, the table is installed by a unit ordered after them. Where `br_netfilter` is unwanted, the
+same root-owned file can carry a `bridge` table and an inet `forward` rule that keep egress members
+apart instead of `enable_icc=false` (lab/029, stand-ins only).
 
 ## Broker ops
 
@@ -150,7 +167,7 @@ there, as today (rule 28). **Checks extended, none loosened**: every existing ch
 
 | Op | Takes | Checks (beyond today's caller uid by SO_PEERCRED and owner labels) |
 |---|---|---|
-| `network.create` | `run` (a run id), `kind` ∈ {hooks, box, sib} | name fixed by the broker: `cs-<uid>-<run>-<kind>`. Always `Internal: true`, `EnableIPv6: false`, `gateway_mode_ipv4` and `gateway_mode_ipv6` both `isolated`, the bridge driver, and a `/28` from the broker's own range. Labels owner, run and kind are the broker's. At most N networks per uid (e.g. 3 × 64). Nothing of the body comes from the caller but `run` and `kind` |
+| `network.create` | `run` (a run id), `kind` ∈ {hooks, box, sib} | name fixed by the broker: `cs-<uid>-<run>-<kind>`. Always `Internal: true`, `EnableIPv6: false`, `gateway_mode_ipv4` and `gateway_mode_ipv6` both `isolated`, the bridge driver, and a `/28` from the broker's own range. Labels owner, run and kind are the broker's. At most N networks per uid (e.g. 3 × 64). Nothing of the body comes from the caller but `run` and `kind`. **Read back before answering** (lab/030, lab/037): `Internal: true`, `EnableIPv6: false`, both modes `isolated` in `Options`, and no IPv4 address on `br-<id[:12]>` (the broker is root on the host); never the recorded `IPAM` gateway, which 28.0.4 leaves empty for an open network too. `/v1.41` suffices on Engine ≥ 28 |
 | `network.connect` | `network`, `container`, `alias?` | both the caller's (owner label). The network was made by the broker (its label), or is one of the caller's compose project's static networks listed in the root-owned file. **A matrix by labels**: `hooks-<R>` takes only the caller's services, `job-<R>` and `plugin-*-<R>`. `box-<R>` takes the run's agent container (label run=R), credproxy, delegation, `plugin-*-<R>` and web. `sib-<R>` takes R's siblings, credproxy and web. the `drv-*` networks take only `run-<R>` containers. Nothing else, so the user's broker client cannot put an agent container on a driver network. `alias` from a fixed pattern |
 | `network.disconnect`, `network.remove`, `network.list` | `network` (`container`) | the caller's own. `remove` disconnects the services first |
 | `stack.run` | `kind` ∈ {run, job, plugin}, `run`, `name`, `command`, `env`, `mounts`, `networks` | image **fixed** to `claude-sandbox-host:<NAME of the caller>`. `User` forced to the caller's uid:gid, `CapDrop: ALL`, `no-new-privileges`, `Init`, read-only root, no ports, no features, no runtime. Mounts through `Sources.open` as today, plus the broker socket for `kind=run` only. `networks` through the matrix above. `Hostname` set to the host's for `kind=plugin` (gcp-vm's `host_id`, [06](findings/06-web.md)). Labels owner, run and kind are the broker's |
@@ -176,7 +193,10 @@ From [04-processes](findings/04-processes.md):
    (ASM-33).
 3. The sandbox service creates `job-<R>` (`stack.run kind=job`) on `hooks-<R>` and on `egress` for outbound traffic only (no listener bound there). It
    runs the run job and the run's job executor, which the credentials service and credproxy ask
-   for the run's mints and providers (J3, ASM-34).
+   for the run's mints and providers (J3, ASM-34). The executor sweeps its container of stray
+   processes whenever no job runs, since a double-forked escapee outlives `jobs.kill()` in a
+   container (lab/034); the static `jobs` executor does the same, and a long job may get a container
+   of its own.
 4. A hook that starts a process of its own (gcp-vm) asks the sandbox service for
    `plugin-<name>-<R>` (a new op, `run.start_process`, rule 3). That replaces `Popen` with
    `pass_socket` and `token_fd`.

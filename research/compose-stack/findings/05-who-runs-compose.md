@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 5. Who runs `docker compose`
 
@@ -29,6 +29,12 @@ docker-group membership (`privileged: true`, `/:/host`).
 user's influence is limited to the image's *contents*, which they already control today as their
 own uid (ASM-16), and to which service to restart.
 
+**Fact** ([lab/035](../../../lab/035-root-unit-compose/README.md)): a `Type=oneshot` unit with
+`RemainAfterExit=yes` running `docker compose … up -d` brought the stack up with no login, and
+`restart: unless-stopped` kept the services up after that. `up -d --force-recreate <service>` touched
+no other service, run container or network. Run containers have no restart policy, so after a real
+reboot they do not come back: by intent, not tried there. An older Compose (v2.x) was not tried.
+
 **What the compose file may not hold** (the check install-host.sh's renderer and a unit test keep):
 `privileged`, `cap_add`, `network_mode: host`, `pid: host`, `userns_mode` other than `host`,
 `devices`, any `volumes` source outside the user's roots (as `Sources.open`, `src/broker/broker.py:116-132`),
@@ -49,4 +55,4 @@ and the Docker socket. Every service: `user: <uid>:<gid>`, `cap_drop: [ALL]`,
 
 Row of [../../assumptions.md](../../assumptions.md).
 
-- **ASM-35**: root's unit brings the stack up at boot from root-owned files, and re-creating one service with `docker compose up -d --force-recreate <service>` leaves the broker-made run containers running and their networks in place (the re-created service's own reconnection to them is ASM-32).
+- **ASM-35**, `doable` ([lab/035](../../../lab/035-root-unit-compose/README.md): systemd 257 as PID 1, Engine 29.10.2, Compose v5.8.1, a container restart as the reboot): root's unit brings the stack up at boot from root-owned files, and re-creating one service with `docker compose up -d --force-recreate <service>` leaves the broker-made run containers running and their networks in place (the re-created service's own reconnection to them is ASM-32).

@@ -90,3 +90,25 @@ only on their word.
 ## Status (2026-12-20)
 
 Done: every page above is written. The answer is in [index.md](index.md).
+
+## Update plan: the PoC engineer's verdicts on ASM-25..ASM-38 (2026-12-20)
+
+Task: fold in the verdicts of lab/025..038 (pull request #501). No new research. Steps:
+
+1. Set the status and experiment link of ASM-25..38 in [../assumptions.md](../assumptions.md):
+   doable 26, 27, 30–33, 35, 36; not doable 28, 34; inconclusive 25, 29, 37, 38. Update the
+   Feasibility lines (02 `open`, 03 and 04 `not doable`, 05 and 06 `doable`).
+2. Fold each experiment's Verdict, Limits and Implications into its finding page and
+   [design.md](design.md): C4 by ingress device only, with `rp_filter=1` and a peer-subnet check
+   (028); the job executor's sweep (034); `br_netfilter` checked, never
+   `DOCKER_IGNORE_BR_NETFILTER_ERROR`, or root's nftables bridge table (029); Engine 27 refuses the
+   isolated mode (030); scale and timings (031); the broker's read-back (030, 037); the web server's
+   front-bound listener (036); the reconnect window (032); liveness (033); the unit (035); the egress
+   table's catch-all line (038).
+3. Restate the verdict on "networks only" in [index.md](index.md), [options.md](options.md),
+   [findings/03](findings/03-identity.md) and [decisions.md](decisions.md): what is now shown, what
+   rests on ASM-25, -29, -37, -38, and the real-host runs as an open step for the user. Update the
+   recommendation, migration and effort where they change. Record the update in
+   [results.md](results.md).
+
+Status: done (see [../log.md](../log.md)).

@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 6. The web UI: relays, demos, VS Code, the OAuth callback
 
@@ -29,7 +29,10 @@ use host networking (C2 in [03](03-identity.md)), so its relays have to work ano
 - the services' **driver networks** (static, isolated), as a client.
 - each run's **box** and **sibling** networks (per run, isolated), **as a client only**: no
   listener of `web` is bound there (C4), so an agent or demo container on them cannot reach the
-  web API. One more network connect per run and kind, about 0.1 s each (N5).
+  web API. **lab/036 makes this a condition**: with the web server's listener on `0.0.0.0`, the agent on
+  the same run network reached it. Its listener must be bound to the `front` interface
+  (`SO_BINDTODEVICE`, the interface found by its address at start), so a later `network connect` to a
+  run network does not widen it. One more network connect per run and kind, about 0.1 s each (N5).
 
 **Inference** (medium-high): this removes A′'s need for host networking and the published ports of
 demos and agent ports. It closes their exposure to every local user only together with root's
@@ -45,4 +48,4 @@ on `127.0.0.1` for those (an open decision, D7 in [../decisions.md](../decisions
 
 Row of [../../assumptions.md](../../assumptions.md).
 
-- **ASM-36**: the web server, in its container on a run's isolated network as a client, relays HTTP and WebSocket to a demo container's port there with no port published, and an agent container on that network cannot reach any listener of the web server.
+- **ASM-36**, `doable` with that condition ([lab/036](../../../lab/036-web-relay-run-network/README.md), Engine 29.10.2): the web server, in its container on a run's isolated network as a client, relays HTTP and WebSocket to a demo container's port there with no port published, and an agent container on that network cannot reach any listener of the web server.

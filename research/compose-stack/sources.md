@@ -47,3 +47,12 @@ experiments directly and changes none of those rows.
 
 [experiments/n1-networks.md](experiments/n1-networks.md): N1–N5, Docker 29.10.2 in a nested
 sandbox, iptables backend, kernel 6.8.0.
+
+## The PoC engineer's experiments on this research's assumptions
+
+lab/025..038 ([../../lab/README.md](../../lab/README.md)), pull request #501, run on 2026-12-20 and
+read on 2026-12-20: each README's front matter verdict and its Results, Verdict, Limits and
+Implications sections, and the `host-run.sh` of 025, 029, 037 and 038. Stand-in hosts (privileged
+containers running Docker Engine 28.0.4 or 29.10.2, iptables and nftables backends; Engine 27.5.1 in
+030 only; Compose v5.8.1 in 032 and 035), kernel 6.8.0, no real host. Relayed into
+[../assumptions.md](../assumptions.md) and [results.md](results.md) on 2026-12-20.

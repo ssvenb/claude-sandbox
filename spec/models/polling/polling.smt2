@@ -122,7 +122,7 @@
 (declare-const cat-in Bool)        ; the project's catalog is in
 (declare-const has-sources Bool)   ; its plugins registered sources
 (declare-const answered Bool)      ; one of them has answered
-(declare-const filter-fails Bool)  ; a plugin's tie or map filter fails or runs longer than 5 s
+(declare-const filter-fails Bool)  ; a plugin's map filter fails or runs longer than 5 s
 (declare-const both-status Bool)   ; a plugin declares on_status and a source of it returns one too
 (assert (=> (not in-compose) (not (or cat-in has-sources answered filter-fails both-status))))
 (assert (=> (not cat-in) (not (or has-sources filter-fails both-status))))
@@ -200,6 +200,7 @@
 (outcome killed (yes) false)
 (outcome result (new kept) in-call)
 (outcome call-note (named) false)
+(outcome source-status (succeeded failed) in-call)   ; what the view says of the source's last call (POLL-39)
 ; Requests.
 (outcome client (refused) false)
 (outcome conn (ended) false)
@@ -279,7 +280,9 @@
 (clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
 (clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
 (clause POLL-12@e38879e97c01 (and in-call (not call-ok)) (result kept) (call-note named))
-(not-modelled POLL-13@642a5a0a9b3f "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
+(clause POLL-39@a34132ff0da7 call-ok (source-status succeeded))
+(clause POLL-39@a34132ff0da7 (and in-call (not call-ok)) (source-status failed))
+(not-modelled POLL-13@73494562b4b6 "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
 (clause POLL-14@ec9bdfa12c08 (and takes (= op o-get)) (answer view-now))
 (clause POLL-15@274e1bd9c232 (and in-compose (or (not cat-in) (and has-sources (not answered)))) (described no))
 (clause POLL-16@0a4f7713bdd4 (and takes (= op o-subscribe)) (answer view-now) (pushes each-change))
@@ -300,7 +303,7 @@
 
 ; --- Plugins › The plugin interface ----------------------------------------------------------------------
 
-(not-modelled PLG-14@87f7b71ae9c3 "what the sandbox takes of a plugin.py (its registrations alone): a standalone fact")
+(not-modelled PLG-14@5013a315d169 "what the sandbox takes of a plugin.py (its registrations alone): a standalone fact")
 (clause PLG-16@dfc101130701 (and in-run raises) (run-stops yes) (names-plugin yes))
 (clause PLG-17@7eaf6d529d9d (and in-cat raises) (plugin-parts left-out) (reg-note named) (others shown))
 (not-modelled PLG-18@bb99141ec4ac "the order of the host stages: no outcome of the model")
@@ -321,10 +324,10 @@
 (not-modelled PLG-27@e33d7696405e "which action a tidy-up runs, with what: the web UI's; the polling service's part is POLL-18's")
 (not-modelled PLG-66@05820ad66f3d "where the web UI shows an offer: no outcome of the model")
 (not-modelled PLG-28@240894cf4033 "where the web UI shows an action's message: no outcome of the model")
-(not-modelled PLG-29@8bd1c360065f "what a tie filter does to items: no outcome of the model")
 (not-modelled PLG-30@fcbb5affa594 "what a map filter does to items: no outcome of the model")
-(not-modelled PLG-31@7eac362ca4a3 "the filters' order: no outcome of the model")
-(clause PLG-51@2705c9fed4f5 (and in-compose filter-fails) (filter-items as-were) (filter-note named))
+(not-modelled PLG-31@c37710e381d1 "the filters' order: no outcome of the model")
+(not-modelled PLG-67@5b633c4db26b "a registration the plugin API does not offer: a standalone fact, cannot conflict")
+(clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
 (not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")
 (clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
 

@@ -104,12 +104,16 @@
 (define-fun names-session () Bool
   (or (= tool t-read) (= tool t-send) (= tool t-answer) (= tool t-interrupt) (= tool t-stop)
       (= tool t-resume) (= tool t-delete) (and (= tool t-wait) ids-given)))
-(declare-const own Bool)           ; every session it names is one this orchestrator started (its parent)
+(declare-const own Bool)           ; every session it names is one this orchestrator started (its parent), a kept run one whose record names it
 (assert (=> (not names-session) own))
 (declare-const asking Bool)        ; the session send_message names has an open question (ORC-225)
 (assert (=> (not (= tool t-send)) (not asking)))
 (declare-const ended Bool)         ; the session resume_session names has ended
 (assert (=> (not (= tool t-resume)) (not ended)))
+(declare-const kept-run Bool)      ; resume_session names a kept run (SVC-54) by its run id, not a session (ORC-268);
+                                   ; `own` then says its record names this orchestrator's run as its parent (SET-83)
+(assert (=> (not (= tool t-resume)) (not kept-run)))
+(assert (=> kept-run ended))       ; a kept run has no running session
 ; The project and the role: start_session's, or the resumed session's.
 (declare-const in-group Bool)      ; the project is one of the group's
 (declare-const role-own Bool)      ; the role is the orchestrator's own
@@ -197,6 +201,8 @@
 (outcome effort (given) false)                           ; the started session's reasoning effort
 (outcome resumed-effort (started-with composer) (and resume-ok with-effort))
 (outcome lists-earlier (yes) false)                      ; list_sessions holds the sessions started before a resume
+(outcome lists-kept (yes) false)                         ; list_sessions holds its kept child runs, marked deleted (ORC-267)
+(outcome listed-again (yes) false)                       ; a resumed kept run is in the session list again (ORC-268)
 (outcome kept (branch-and-pr) false)                     ; what deleting a session leaves
 (outcome wait-when (at-once on-change on-timeout on-newer unanswered) wait-ok)
 (outcome wait-content (changes previous empty) (and wait-ok (not (and blocks (= first f-cancel)))))
@@ -302,11 +308,11 @@
 (clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
-(clause ORC-65@5810fcc27098 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and adds-one args-ok full) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and req shape-ok names-session (not own)) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and create shape-ok (not in-group)) (request refused) (branch-op none))
-(clause ORC-65@5810fcc27098 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
+(clause ORC-65@5a84d936f1b5 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and adds-one args-ok full) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and req shape-ok names-session (not own)) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and create shape-ok (not in-group)) (request refused) (branch-op none))
+(clause ORC-65@5a84d936f1b5 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
 (not-modelled ORC-66@ad4d7f23ea42 "that names and text are data: a standalone fact, no outcome of a request's checks")
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
 (clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
@@ -328,7 +334,9 @@
 (clause ORC-71@00a699a85494 (and ending (not deleted)) (children keep-running))
 (clause ORC-103@5eeefd1daa47 (and ending deleted) (children deleted))
 (clause ORC-72@7d8a31b13e0e (and req (= tool t-list) resumed-orch) (lists-earlier yes))
-(clause ORC-80@be2117aed536 resume-ok (request done) (effect restarted))
+(clause ORC-267@092ceb89f9cf (and req (= tool t-list) shape-ok) (lists-kept yes))
+(clause ORC-80@be2117aed536 (and resume-ok (not kept-run)) (request done) (effect restarted))
+(clause ORC-268@a1225a70e719 (and resume-ok kept-run) (request done) (effect restarted) (listed-again yes))
 (clause ORC-80@be2117aed536 (and resume shape-ok own (not ended) in-group role-ok) (effect none))
 (clause ORC-73@6eaff7c83b2b start-ok (request done) (effect started))
 (not-modelled ORC-83@dece42687a2d "how the settings form shows `roles`: a standalone fact of the web UI")

@@ -186,7 +186,7 @@
 (clause AGT-76@1b20b1e2b23c loaded (host-hooks after-plugins))
 (not-modelled AGT-77@6ae9a9a28c7e "the helpers the hooks are handed, PLG-21's: a standalone fact, cannot conflict")
 (clause AGT-78@119daf366c28 (and (= event ev-sign-in) registered) (event-hooks run))
-(clause AGT-79@fecef28cb95b (and (= event ev-forget) registered) (event-hooks run))
+(clause AGT-79@d7855819d575 (and (= event ev-forget) registered) (event-hooks run))
 (clause AGT-80@de621560d9ae (and start reg-bad) (startup stops))
 (clause AGT-81@69950881aa33 (and outside hook-fails) (hook-report failed))
 (clause AGT-81@69950881aa33 (and (= event ev-sign-in) hook-fails) (event-result signed-in))

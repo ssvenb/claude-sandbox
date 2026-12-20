@@ -22,7 +22,6 @@ FONTS = "https://fonts.googleapis.com/**"
 
 
 OWN = f"claude-code/20261112-{RUN}"  # RUN's own branch (SET-78), the one it works on
-BY_HAND_RUN = "fe0b0f"  # the run whose record keeps fix/by-hand, #4's branch
 
 
 def record(home, run_id, **kept):
@@ -125,10 +124,9 @@ def board(tmp_path, browser, ui_dist):
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     # The runs' records, as run.sh keeps them (SET-82): RUN's, which works on its own branch OWN (its
-    # pull requests #3 and #2 are on it: no plugin ties one to a run, PLG-67), and the one of a run on
-    # fix/by-hand (#4's branch), whose session is no longer listed, so that #4 is resumed (WEB-44).
-    for run_id, branch, works_on in ((RUN, OWN, OWN), (BY_HAND_RUN, f"claude-code/20261110-{BY_HAND_RUN}", "fix/by-hand")):
-        record(tmp_path, run_id, branch=branch, project="proj", works_on=works_on)
+    # pull requests #3 and #2 are on it: no plugin ties one to a run, PLG-67); #4's fix/by-hand, none's
+    # (a pull request opened by hand: Continue on this branch, WEB-316).
+    record(tmp_path, RUN, branch=OWN, project="proj", works_on=OWN)
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker

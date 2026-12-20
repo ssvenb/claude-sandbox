@@ -32,7 +32,7 @@
 (declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, lab/, Dockerfile, …)
 (declare-const pas Bool)            ; a file under plugins/, agents/ or src/services/, their tests included
 (declare-const dep Bool)            ; a component c's tests depend on is among those it changes
-(declare-const trace-broken Bool)  ; a broken trace between research/, lab/ and the requirements (CI-23's four cases)
+(declare-const trace-broken Bool)  ; a broken trace between research/, lab/ and the requirements (CI-23's cases)
 (declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code outside lab/
 (declare-const m-changed Bool)      ; m is among the Markdown files it changes and leaves in place (CI-15)
 (declare-const m-readme Bool)       ; m is a model's README.md under spec/models/
@@ -99,9 +99,9 @@
 (not-modelled CI-22@1c10d7ff616f "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18, read only by the trace check (CI-23)")
 (clause CI-13@d14c947f7166 true (lint runs))
 (clause CI-13@d14c947f7166 lint-finding (lint-check failed))
-(clause CI-23@bb0cf4d223b5 true (trace runs))
-(clause CI-23@bb0cf4d223b5 trace-broken (trace-check failed))
-(clause CI-23@bb0cf4d223b5 (not trace-broken) (trace-check passed))
+(clause CI-23@5092e524635f true (trace runs))
+(clause CI-23@5092e524635f trace-broken (trace-check failed))
+(clause CI-23@5092e524635f (not trace-broken) (trace-check passed))
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed) (m-parse runs))
 (clause CI-14@e7ac560a91eb draft (m-parse none))
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed m-bad) (mermaid-check failed))

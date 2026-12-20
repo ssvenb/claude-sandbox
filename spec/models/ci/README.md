@@ -52,7 +52,7 @@ stateDiagram-v2
 
 The lint check runs on every push and pull request event, drafts included, over the Python code outside
 `lab/` (CI-13); no test stage runs the experiments under `lab/` (CI-22). The trace check runs on every
-event too, drafts included, and reads `research/`, `lab/` and the requirements; a repository with none of
+event too, drafts included, and reads `research/assumptions.md`, `lab/` and the requirements; a repository with none of
 them passes it (CI-23). The Mermaid check
 runs on a push and on a pull request event that is not a draft, on no draft (CI-14): it parses the Mermaid
 blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every

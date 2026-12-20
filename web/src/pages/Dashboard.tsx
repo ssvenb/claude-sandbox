@@ -20,12 +20,13 @@ import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { useSettingsWindow } from '../hooks/useSettingsWindow';
 import { projectName, startedBy } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
-import { branchesIn, endedIn, isLive, listedIn, runGroups, tiedItems } from '../lib/board';
+import { branchesIn, endedIn, isLive, listedIn, rowItems, runGroups } from '../lib/board';
+import { resumeOfRun, runOn, runningOf, topRun } from '../lib/runs';
 import { branchChoices } from '../lib/branches';
 import { roleFor, sessionFor } from '../lib/resolve';
 import { notify } from '../lib/notices';
 import { Notices } from '../components/common/Notices';
-import type { RoleInfo } from '../api/types';
+import type { RoleInfo, RunRecord } from '../api/types';
 
 export default function Dashboard() {
   const board = useDashboard();
@@ -48,13 +49,23 @@ export default function Dashboard() {
   const configureProjects = useCallback(() => open([{ label: 'Projects' }], async () => ({ projects: (await getGroups()).groups })), [open]);
   const editGroup = useCallback((group: string) => void open([{ label: 'Projects' }, { label: group }], async () => ({ group, declared: await getGroup(group) })), [open]);
   const configureAgents = useCallback(() => open([{ label: 'Agents' }], async () => ({ agents: await getMachine() })), [open]);
-  // A project's + and a pull request's Start from this branch: the start box set to the project (and
-  // a new branch cut from the pull request's), at the top of the page (WEB-34, WEB-274).
+  // A project's +, a pull request's Start from this branch and its Continue on this branch: the start
+  // box set to the project (and a new branch cut from the pull request's, or that branch itself), at
+  // the top of the page (WEB-34, WEB-274, WEB-316).
   const [pick, setPick] = useState<Pick>();
-  const openStart = useCallback((project: string, base = '') => {
-    setPick(p => ({ project, base, n: (p?.n ?? 0) + 1 }));
+  const openStart = useCallback((project: string, base = '', branch = '') => {
+    setPick(p => ({ project, base, ...(branch ? { branch } : {}), n: (p?.n ?? 0) + 1 }));
     window.scrollTo({ top: 0 });
   }, []);
+  // A pull request's Resume: its run's top orchestrator run (WEB-312, WEB-313), or that run's running
+  // session's chat (WEB-315).
+  const resumeRun = useCallback(async (run: RunRecord) => {
+    const top = topRun(state, run);
+    const live = runningOf(state, top.run_id);
+    if (live) show(live);
+    else await start(resumeOfRun(top));
+  }, [state, show, start]);
+  const runOnBranch = useCallback((project: string, branch: string | null | undefined) => runOn(state, project, branch), [state]);
   // An item's start (an issue's Resolve): as its role, else the one picked in a prompt where there
   // are several; then a session on the project, or the run of its group where the role orchestrates
   // that group (WEB-176..WEB-183).
@@ -74,12 +85,12 @@ export default function Dashboard() {
       groups: state.groups ?? [], projectGroups: state.project_groups, roles: state.roles, repo: plugins[project]?.repo,
     }));
   }, [state, plugins, start]);
-  const actions = useMemo<DashboardActions>(() => ({ start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart }),
-    [start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart]);
-  const itemsOf = (s: Session) => tiedItems(state, plugins, s);
+  const actions = useMemo<DashboardActions>(() => ({ start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart, resumeRun, runOn: runOnBranch }),
+    [start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart, resumeRun, runOnBranch]);
+  const itemsOf = (s: Session) => rowItems(state, plugins, s);
   const byOf = (s: Session) => startedBy(s, state.sessions);
   const endedOf = (sessions: Session[]) => sessions.map(session => ({
-    session, items: itemsOf(session), resumable: !!session.run_id && !isLive(state, session.run_id),
+    session, items: itemsOf(session), resumable: !!session.run_id && !!session.resumable && !isLive(state, session.run_id),
   }));
   const branches: Record<string, Branches> = Object.fromEntries(state.projects.map(p => {
     const info = plugins[p];

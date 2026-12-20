@@ -368,11 +368,13 @@ def kept_branch(env: dict, run_id: str) -> str:
     return found if isinstance(found, str) else ""
 
 
-def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | None = None) -> None:
+def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | None = None,
+        record: dict | None = None) -> None:
     """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
     the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), the project and
-    the branch a project group's run was started on (`on`, ORC-235), and what its composer picked
-    meanwhile, if anything."""
+    the branch a project group's run was started on (`on`, ORC-235), what its composer picked
+    meanwhile, if anything, and `record`: the run's project, the branch it works on, its role, its
+    parent run (SET-82, SET-83) and when it was started (SET-87)."""
     path = pinned_file(env, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
@@ -383,7 +385,7 @@ def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | N
                                 **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
                                 **({"branch": branch} if branch else {}), **({"on": on} if on else {}),
                                 **({"picked": picked} if picked else {}),
-                                **({"services": services} if services else {})}))
+                                **({"services": services} if services else {}), **(record or {})}))
 
 
 def service_runs(env: dict, run_id: str) -> list[str]:

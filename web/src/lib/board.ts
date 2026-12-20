@@ -23,10 +23,10 @@ export function holder(state: AppState, project: string, runId: string): Session
 /** Whether a session of that run is running, in any project. */
 export const isLive = (state: AppState, runId: string): boolean => state.sessions.some(s => s.run_id === runId && s.exit === null);
 
-/** Whether a listed run of the project works on that branch (its own, or the one it was started
- *  on), with a row that shows its items: the run's holder (WEB-161). */
-const worked = (state: AppState, project: string, said: ProjectInfo, branch: string | null | undefined): boolean =>
-  !!branch && state.sessions.some(s => ofProject(s, project) && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s, said) === branch);
+/** Whether a listed run of the project works on that branch (as its record keeps it, SET-82), with
+ *  a row that shows its items: the run's holder (WEB-161). */
+const worked = (state: AppState, project: string, branch: string | null | undefined): boolean =>
+  !!branch && state.sessions.some(s => ofProject(s, project) && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s) === branch);
 
 /** What a project's plugins list with that head branch (its pull requests), once each. */
 export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] {
@@ -34,19 +34,20 @@ export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] 
   return all.filter((i, at) => all.findIndex(o => o.url === i.url) === at);
 }
 
-/** The items on a session's row, while it is its run's holder: what plugins tied to its run, the
- *  pull requests on the branch it works on (WEB-161); then what it carries itself. While it runs,
- *  what is on its branch is on the branch's heading in running now instead (WEB-163), and so is
- *  its demo (an item marked `demo`): never on its window (WEB-32, WEB-229), nowhere while its
- *  branch is not known (WEB-231). What else it carries stays on its window. */
-export function tiedItems(state: AppState, plugins: Plugins, s: Session): Item[] {
+/** The items on a session's row, while it is its run's holder: what plugins put on its run's
+ *  session, the pull requests on the branch it works on, as its run's record keeps it (WEB-161,
+ *  SET-82); then what it carries itself. While it runs, what is on its branch is on the branch's
+ *  heading in running now instead (WEB-163), and so is its demo (an item marked `demo`): never on
+ *  its window (WEB-32, WEB-229), nowhere while its branch is not known (WEB-231). What else it
+ *  carries stays on its window. */
+export function rowItems(state: AppState, plugins: Plugins, s: Session): Item[] {
   const said = s.project ? plugins[s.project] : undefined;  // a project group's has no plugins
   const own = s.exit === null ? otherLiveItems(s) : liveItems(s);
   if (!s.run_id || !said || holder(state, s.project, s.run_id) !== s) return own;
-  const branch = branchOf(s, said);
-  const tied = runItems(said).filter(i => i.run_id === s.run_id);
-  if (s.exit === null) return tied.filter(i => !branch || i.branch !== branch).concat(own);
-  return tied.concat(onBranch(said, branch).filter(i => i.run_id !== s.run_id), own);
+  const branch = branchOf(s);
+  const mine = runItems(said, s.run_id, branch);
+  if (s.exit === null) return mine.filter(i => !branch || i.branch !== branch).concat(own);
+  return mine.concat(own);
 }
 
 /** A branch in running now: its pull requests, then the demos of the sessions running on it (a
@@ -63,7 +64,7 @@ export function branchesIn(state: AppState, plugins: Plugins, project: string): 
   const said = plugins[project];
   const found = new Map<string, Session[]>();
   for (const s of runningIn(state, project)) {
-    const b = branchOf(s, said);
+    const b = branchOf(s);
     found.set(b, [...(found.get(b) ?? []), s]);
   }
   const latest = (ss: Session[]) => Math.max(...ss.map(s => s.started));
@@ -108,10 +109,10 @@ export function runGroups(state: AppState, defined: string[]): { group: string; 
 }
 
 /** What a project's panel lists: its plugins' sections, without the items that are on a session's
- *  row instead (of their run, or of a run on their branch: WEB-162), and without the sections that
- *  leaves empty (no open issue). */
+ *  row instead (of a listed run whose record keeps their branch: WEB-162), and without the sections
+ *  that leaves empty (no open issue). */
 export function listedIn(state: AppState, project: string, said: ProjectInfo): ItemList[] {
-  const onRow = (i: Item) => (!!i.run_id && !!holder(state, project, i.run_id)) || worked(state, project, said, i.branch);
+  const onRow = (i: Item) => worked(state, project, i.branch);
   return sections(said)
     .map(list => ({ title: list.title, items: list.items.filter(i => !onRow(i)) }))
     .filter(list => list.items.length);

@@ -24,14 +24,18 @@ bad_request; one naming no tool: unknown_op, ORC-159) and by the service for wha
                                             where given (not both); its work landing on `target` where
                                             given (its pull request's base); at `effort` (one of
                                             EFFORTS), else at its role's
-    list_sessions                           the sessions it started, running and ended: their views
+    list_sessions                           the sessions it started, running and ended: their views;
+                                            and each run it started that is kept after its last session
+                                            was deleted (ORC-267), by its run id, status ended,
+                                            `"deleted": true`
     read_session {id, after?}               one of them: {session: view, events: [...], next, question}
                                             (events from the index `after` on; `next` is where to go on)
     send_message {id, text}                 a message to it
     answer_question {id, question, answers} its open question answered: {question text: answer}
     interrupt_session {id}                  stops what it is doing, not the session
     stop_session {id}                       ends the session; it stays listed, to resume
-    resume_session {id}                     starts an ended one again, where it left off
+    resume_session {id}                     starts an ended one again, where it left off; or, by its run
+                                            id, a kept run it started, as a new session (ORC-268)
     delete_session {id}                     stops it if it runs and removes it from the session list,
                                             its branch and pull request left as they are: {id, run_id}
     wait_sessions {ids?, timeout?}          a long poll: answered once one of those sessions (else every

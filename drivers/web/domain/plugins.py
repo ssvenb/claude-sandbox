@@ -195,12 +195,18 @@ def agent_offers(offer=None, project=None):
     return known
 
 
-def run_items(said, run_id):
-    """What the project's plugins put on a run's session row: its own items, run items and
-    section items tied to the run."""
-    items = [*said.get("session_items", []), *said.get("run_items", []),
-             *(i for lst in said.get("lists", []) for i in lst.get("items", []))]
-    return [i for i in items if run_id and i.get("run_id") == run_id]
+def run_items(said, run_id, branch):
+    """What the project's plugins list of a run: the run items and section items on `branch`, the
+    branch the run works on as its record keeps it (GH-16, SET-82), and the session items they name
+    the run in. No plugin ties an item to a run (PLG-67). Each once."""
+    own = [i for i in said.get("session_items", []) if isinstance(i, dict) and run_id and i.get("run_id") == run_id]
+    on = [i for i in [*said.get("run_items", []), *(i for lst in said.get("lists", []) for i in lst.get("items", []))]
+          if isinstance(i, dict) and branch and i.get("branch") == branch]
+    found = []
+    for i in on + own:
+        if not any(i is o or (i.get("url") and i.get("url") == o.get("url")) for o in found):
+            found.append(i)
+    return found
 
 
 def offers(s, said=None):
@@ -210,7 +216,7 @@ def offers(s, said=None):
     if any(o is not s and (o.project, o.run_id) == (s.project, s.run_id) for o in state.sessions.values()):
         return []
     said = state.described.get(s.project, {}) if said is None else said
-    return [i for i in run_items(said, s.run_id) if isinstance(i.get("on_delete"), dict)]
+    return [i for i in run_items(said, s.run_id, s.worked_on()) if isinstance(i.get("on_delete"), dict)]
 
 
 def tidy(s, urls, offered):

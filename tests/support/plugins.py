@@ -301,7 +301,7 @@ def sweep(view, arg):
     open(view.env["LOG"], "a").write(f"swept {arg}\\n")
     return {"swept": arg}
 def register(api):
-    api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
+    api.map('.')
     api.source("listed", 120, listed)
     api.action("sweep", sweep)
 """),
@@ -312,7 +312,7 @@ def register(api):
 @pytest.fixture
 def polled(sb, request):
     """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
-    (a source "pulls", an action "close", a command), tier (ties by branch, a source "listed" every
+    (a source "pulls", an action "close", a command), tier (a map that leaves the items be, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
     `.write(name, file, text)` rewrites a plugin's file."""
     root = sb.tmp / "plugins"

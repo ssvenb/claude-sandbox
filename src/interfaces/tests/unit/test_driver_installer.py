@@ -351,3 +351,26 @@ def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, mon
     assert installer.user_bus({"XDG_RUNTIME_DIR": "/r"}) == {"XDG_RUNTIME_DIR": "/r"}
     monkeypatch.setattr(installer.os.path, "isdir", lambda p: False)
     assert installer.user_bus({}) == {}
+
+
+def test_SVC_63_the_hourly_sweep_timer_runs_this_checkouts_run_sh_sweep_runs_enabled_and_started(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(installer, "systemctl", lambda *a: calls.append(a) or True)
+    i = install_of(tmp_path, monkeypatch, {})
+    i.sweep_timer(True)
+    service = (i.units / installer.SWEEP_SERVICE).read_text()
+    timer = (i.units / installer.SWEEP_TIMER).read_text()
+    assert f"ExecStart={tmp_path}/run.sh --sweep-runs" in service.splitlines() and "Type=oneshot" in service
+    assert "OnCalendar=hourly" in timer and f"Unit={installer.SWEEP_SERVICE}" in timer and "WantedBy=timers.target" in timer
+    assert ("--user", "enable", "--now", installer.SWEEP_TIMER) in calls
+    calls.clear()
+    i.sweep_timer(True)  # unchanged and active: nothing to do
+    assert calls == [("--user", "is-active", "--quiet", installer.SWEEP_TIMER)]
+
+
+def test_SVC_64_without_systemd_no_sweep_timer_and_the_sweep_by_hand_said(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(installer, "systemctl", lambda *a: pytest.fail(f"systemctl {a}"))
+    i = install_of(tmp_path, monkeypatch, {})
+    i.sweep_timer(False)
+    assert not (i.units / installer.SWEEP_TIMER).exists()
+    assert "run.sh --sweep-runs" in capsys.readouterr().err

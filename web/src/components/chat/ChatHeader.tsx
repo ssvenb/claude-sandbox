@@ -20,7 +20,7 @@ interface Props {
   startedBy?: string;
   /** How it is doing, or null once it ended. */
   state: SessionStatus | null;
-  /** What its project's plugins tie to its run, and what it publishes: its pull request, its ports. */
+  /** What its project's plugins list of its run (its pull request, on the branch it works on), and what it publishes: its ports. */
   items: Item[];
   /** What its project's plugins put beside its state, and with its buttons (see plugins.ts). */
   bar: ReactNode;

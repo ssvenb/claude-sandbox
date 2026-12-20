@@ -3,18 +3,18 @@ gave. It knows no plugin and runs nothing of one: it is handed data, each part a
 it applies in (plugin priority, ties by name), and says what the page draws.
 
     view = compose([{"owner": "github", "view": {...}, "filters": []},
-                    {"owner": "git-workspace", "view": {}, "filters": [["tie", '.branch[-6:]']]}],
+                    {"owner": "mapper", "view": {}, "filters": [["map", '.title |= ascii_upcase']]}],
                    base={"checkout": "..."})
 
 A part's `view` has any of `lists` (sections: `{title, items}`), `run_items`, `session_items`,
 `live`, `branches`, `branches_error`, `notes`, and the declarations `commands`, `servers`,
-`on_status`. Its `filters` are jq filters in the order its owner gave them, each `["tie", F]`
-or `["map", F]`: once every part is in, each part's filters are applied, in the parts' order, to the
-items of the parts before it alone, never its own (PLG-29..PLG-31):
+`on_status`. Its `filters` are jq filters in the order its owner gave them, each `["map", F]`:
+once every part is in, each part's filters are applied, in the parts' order, to the items of the
+parts before it alone, never its own (PLG-30, PLG-31):
 
-    tie   hands each item (a section's, a run item) and each branch to the run F names for it (a run's
-          id: the item gets it as `run_id`; null or "" leaves it be)
     map   rewrites each item (a section's, a run item) to what F makes of it
+
+There is no tie filter (PLG-67): which run works on a branch is the run's record's to say (SET-82).
 
 A filter that fails, or runs longer than FILTER_TIMEOUT seconds (jq is killed then), leaves the
 items as they were, and the view says so, naming its owner.
@@ -27,15 +27,13 @@ import json
 import subprocess
 import threading
 
-FILTER_TIMEOUT = 5  # seconds a tie or map filter may take (a plugin's jq, which may never end)
+FILTER_TIMEOUT = 5  # seconds a map filter may take (a plugin's jq, which may never end)
 LISTS = ("lists", "run_items", "session_items", "live", "notes")   # each part's laid one after the other
 DECLARED = ("commands", "servers", "on_status")                    # by owner: {owner: ...}
 
-# The items a filter applies to: a section's and the run items; a tie, the branches as well.
+# The items a filter applies to: a section's and the run items.
 _ITEMS = "(.lists[]?.items[]?, .run_items[]?)"
-_TIE = "(.lists[]?.items[]?, .run_items[]?, .branches[]?)"
 PROGRAMS = {
-    "tie": _TIE + ' |= (. as $i | ($i | ({})) as $r | if ($r // "") == "" then $i else $i + {{run_id: $r}} end)',
     "map": _ITEMS + " |= ({})",
 }
 
@@ -49,7 +47,7 @@ def compose(parts: list[dict], base: dict | None = None, runner: Runner | None =
     for k, part in enumerate(parts):
         filters = part.get("filters") or []
         for f in filters if isinstance(filters, list) else [filters]:
-            kind = f[0] if isinstance(f, list) and f and isinstance(f[0], str) else "tie or map"
+            kind = f[0] if isinstance(f, list) and f and isinstance(f[0], str) else "map"
             if k == 0:
                 continue  # nothing before it to apply to
             try:
@@ -109,7 +107,7 @@ RUNNER = Runner()  # this process's, unless a caller has one of its own
 
 
 def apply(kind: str, text: str, views: list[dict], runner: Runner | None = None) -> list[dict]:
-    """`views` with a tie or map filter (`text`, jq) applied to each one's items. ValueError where
+    """`views` with a map filter (`text`, jq) applied to each one's items. ValueError where
     jq refuses it."""
     if kind not in PROGRAMS or not isinstance(text, str) or not text.strip():
         raise ValueError(f"not a filter: {kind} {text!r}")

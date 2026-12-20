@@ -33,7 +33,7 @@ interface Props {
  *  buttons that stop and delete it, then what it was asked and what it is at right now; without
  *  pills (`bare`) its name sits beside the buttons. One an orchestrator started says so in a pill. How it is doing is its colour (its class),
  *  spelled out only for a screen reader. An ended one (an orchestrator's, WEB-168) is greyed out,
- *  with a Resume button in place of the stop button. */
+ *  with a Resume button in place of the stop button where its run's record keeps its own branch name (SET-81). */
 export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start } = useDashboardActions();
   // A project group's run started on a project (ORC-231): that project, and the branch it works on (WEB-308).
@@ -56,7 +56,7 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
       <div className="acts">
         {!ended
           ? <BusyButton className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></BusyButton>
-          : !!s.run_id && <BusyButton className="icon play" onClick={() => start(resumeOf(s))} aria-label="Resume session" title="Resume"><Icon name="play" /></BusyButton>}
+          : !!s.run_id && !!s.resumable && <BusyButton className="icon play" onClick={() => start(resumeOf(s))} aria-label="Resume session" title="Resume"><Icon name="play" /></BusyButton>}
         <BusyButton className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></BusyButton>
       </div>
       <Doing session={s} />

@@ -164,6 +164,44 @@ describe('Dashboard', () => {
     expect(container.querySelectorAll('a[href="https://example.com/pr/8"]').length).toBe(1);
   });
 
+  describe("a pull request's Resume (WEB-44, WEB-312..WEB-315)", () => {
+    const pr = item({ url: 'https://example.com/pr/9', ref: '#9', title: 'Child work', branch: 'feat/child', section: 'Pull requests', status: 'ok' });
+    const runs = [
+      { run_id: 'e00001', project: '', group: 'work', branch: 'lead/20261201-e00001', own: true, role: 'lead', parent: '', started: 1, deleted: false },
+      { run_id: 'e00002', project: 'demo', group: '', branch: 'feat/child', own: true, role: 'coder', parent: 'e00001', started: 2, deleted: true },
+    ];
+    const board = (sessions = [] as ReturnType<typeof session>[]) => {
+      const server = serve({
+        'GET /api/state': { ...state(sessions, ['demo'], ['work'], { demo: 'work' }), runs },
+        'GET /api/projects/demo': project({ lists: [{ title: 'Pull requests', items: [pr] }] }),
+        'POST /api/sessions': session({ id: 'new1', project: '', group: 'work', run_id: 'e00001' }),
+      });
+      vi.stubGlobal('fetch', vi.fn(server.fetch));
+      const opened = vi.fn((_url?: string, _name?: string) => ({ close: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() } }));
+      vi.stubGlobal('open', opened);
+      render(<Dashboard />);
+      return { server, opened };
+    };
+
+    it("resumes the top orchestrator run of the run whose record keeps the pull request's branch, with no Continue on this branch", async () => {
+      const { server } = board();
+      const resume = await screen.findByRole('button', { name: 'Resume' });
+      expect(screen.queryByRole('button', { name: 'Continue on this branch' })).toBeNull();
+      fireEvent.click(resume);
+      await vi.waitFor(() => expect(server.calls.filter(([key]) => key === 'POST /api/sessions').map(([, body]) => body))
+        .toEqual([{ group: 'work', kind: 'resume', run_id: 'e00001', role: 'lead' }]));
+    });
+
+    it("opens the chat of the top run's running session instead of starting another", async () => {
+      const live = session({ id: 'live1', project: '', group: 'work', run_id: 'e00001' });
+      const { server, opened } = board([live]);
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+      await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+      expect(String(opened.mock.calls.at(-1)?.[0] ?? '') + String(opened.mock.calls.at(-1)?.[1] ?? '')).toContain('live1');
+      expect(server.calls.filter(([key]) => key === 'POST /api/sessions')).toEqual([]);
+    });
+  });
+
   describe("an issue's Resolve", () => {
     const issue = (role?: string) => item({ url: 'https://example.com/issues/7', ref: '#7', title: 'Login fails',
       start: { label: 'Resolve', task: 'Resolve GitHub issue #7.', ...(role ? { role } : {}) } });
@@ -229,7 +267,7 @@ describe('Dashboard', () => {
   });
 
   it("says why the server refused to resume an ended session, at that session, which stays to resume later (DEV-85)", async () => {
-    const ended = session({ id: 'gone', run_id: 'r1', title: 'Fix the board', exit: 0 });
+    const ended = session({ id: 'gone', run_id: 'r1', title: 'Fix the board', exit: 0, resumable: true });
     const server = serve({
       'GET /api/state': state([ended], ['demo']),
       'GET /api/projects/demo': project(),

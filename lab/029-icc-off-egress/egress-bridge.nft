@@ -1,0 +1,8 @@
+# Root's bridge-family table: drop frames the egress bridge forwards from one of its ports to another
+# (container to container on one L2 segment). Frames to the host go through "input", not "forward".
+table bridge cs_egress_icc {
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    meta ibrname "br-egress" counter drop
+  }
+}

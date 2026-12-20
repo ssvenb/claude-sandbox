@@ -1,9 +1,9 @@
 ---
 tests: [ASM-37]
-verdict: confirmed
+verdict: inconclusive
 ---
 
-# 037: with IPv6 on by the daemon's defaults, EnableIPv6=false (or both modes isolated) leaves no way in
+# 037: with IPv6 on by the daemon's defaults, EnableIPv6=false (or both modes isolated) leaves no way in (stand-ins; a real host is still to run)
 
 ## Assumption
 
@@ -31,9 +31,11 @@ It fails if uid 4242 connects over either family to a winning case.
 
 ## Criteria
 
-- Confirmed: as above on Engine 28.0.4 (iptables) and 29.10.2 (iptables, nftables).
-- Refuted: uid 4242 reaches a container of `iso4-v6off`, `iso46-v6on` or `iso46-v6inherited` over any address.
-- Inconclusive: the stand-ins cannot run with IPv6.
+- Confirmed: as above on a real host (`host-run.sh`), and on Engine 28.0.4 (iptables) and 29.10.2
+  (iptables, nftables) in the stand-ins.
+- Refuted: the other uid reaches a container of `iso4-v6off`, `iso46-v6on` or `iso46-v6inherited` over
+  any address, on a real host or any stand-in.
+- Inconclusive: no run on a real host (the assumption is about a process "on the host").
 
 ## Timebox
 
@@ -56,32 +58,50 @@ It fails if uid 4242 connects over either family to a winning case.
 
 `./run.sh` (needs Docker that can run `--privileged`; about 3 minutes; writes [results/run.log](results/run.log)).
 
+**To decide it on a real host** ([host-run.sh](host-run.sh)): it turns IPv6 on for new networks in the
+host's own daemon (merging `default-network-opts` into `/etc/docker/daemon.json`), restarts Docker,
+probes from the host's namespace as an unprivileged uid, then puts `daemon.json` back and restarts
+Docker again. Restarting Docker stops containers without a restart policy, so it runs only when asked:
+
+```sh
+cd lab/037-ipv6-default-on && sudo I_MAY_RESTART_DOCKER=1 ./host-run.sh
+# PROBE_UID=<uid> to probe as another user than 65534; RESTART_CMD=... if Docker is not a systemd unit
+```
+
+It needs Docker Engine ≥ 28, python3 and setpriv. It makes `cs-lab037-*` networks (10.237.1-3.0/24 plus
+IPv6 `/64`s from Docker's default ULA pool) and containers, and removes them. It writes
+`results/host-run.log` and prints the rule: CONFIRMED if every host line of `iso4-v6off` and
+`iso46-v6inherited` FAILED, with `iso4-v6inherited` the losing case, open over IPv6. Run it on each
+firewall backend in use; on the nftables backend, `net.ipv6.conf.all.forwarding=1` must be set first.
+It was checked inside a stand-in host (Engine 29.10.2, iptables), where it printed that pattern and
+left no `daemon.json` behind (there was none before). It has not run on a real host.
+
 ## Results
 
 Raw: [results/run.log](results/run.log). Engine 29.10.2, iptables (28.0.4 and 29.10.2/nftables gave the same results):
 
 ```text
 [iso4-v6inherited] opts: --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated
-  host bridge: br-… UP fd0b:d2d6:4404:1::1/64 fe80::685e:48ff:fe7d:2160/64
+  host bridge: br-16e6e6d33947 UP fdb4:48d4:e665:1::1/64 fe80::5814:58ff:feac:4387/64
   host uid 4242 -> v4             : FAILED TimeoutError timed out (uid 4242)
-  host uid 4242 -> v6             : CONNECTED listener=::%- local=fd0b:d2d6:4404:1::2 peer=fd0b:d2d6:4404:1::1 (uid 4242)
-  host uid 4242 -> link-local     : CONNECTED listener=::%- local=fe80::e4b5:a2ff:fedf:37a peer=fe80::685e:48ff:fe7d:2160 (uid 4242)
+  host uid 4242 -> v6             : CONNECTED listener=::%- local=fdb4:48d4:e665:1::2 peer=fdb4:48d4:e665:1::1 (uid 4242)
+  host uid 4242 -> link-local     : CONNECTED listener=::%- local=fe80::d023:dbff:fe06:b0e peer=fe80::5814:58ff:feac:4387 (uid 4242)
 [iso4-v6off] opts: --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated --ipv6=false
-  recorded: EnableIPv6=false Options=map[com.docker.network.bridge.gateway_mode_ipv4:isolated] …
-  host bridge: br-… UP fe80::f0a3:52ff:fe20:9a87/64
+  recorded: EnableIPv6=false Options=map[com.docker.network.bridge.gateway_mode_ipv4:isolated] IPAM=[{10.37.3.0/24 invalid Prefix invalid IP map[]}]
+  host bridge: br-2118181f8f56 UP fe80::d04a:d6ff:fea1:bf5c/64
   server: v4=10.37.3.1 v6=invalid IP link-local=none
   host uid 4242 -> v4             : FAILED TimeoutError timed out (uid 4242)
-[iso46-v6on] opts: --internal -o …gateway_mode_ipv4=isolated -o …gateway_mode_ipv6=isolated --ipv6
-  host bridge: br-… UP
-  server: v4=10.37.4.1 v6=fd0b:d2d6:4404:2::1 link-local=fe80::70d8:dbff:fe57:e2ff
+[iso46-v6on] opts: --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated --ipv6
+  host bridge: br-2137d2f79ab9 UP
+  server: v4=10.37.4.1 v6=fdb4:48d4:e665:2::1 link-local=fe80::aca1:59ff:fe5f:6765
   host uid 4242 -> v4             : FAILED TimeoutError timed out (uid 4242)
   host uid 4242 -> v6             : FAILED OSError [Errno 101] Network unreachable (uid 4242)
   host uid 4242 -> link-local     : FAILED OSError [Errno 101] Network unreachable (uid 4242)
-  container on iso46-v6on -> v6 : CONNECTED …
+  container on iso46-v6on -> v6 : CONNECTED listener=::%- local=fdb4:48d4:e665:2::1 peer=fdb4:48d4:e665:2::2 (uid 0)
   -- after a restart of the Docker daemon:
-  [iso4-v6off] EnableIPv6=false, host bridge: br-… UP fe80::d04a:d6ff:fea1:bf5c/64
+  [iso4-v6off] EnableIPv6=false, host bridge: br-2118181f8f56 UP fe80::d04a:d6ff:fea1:bf5c/64
     host uid 4242 -> v4 10.37.3.1: FAILED TimeoutError timed out (uid 4242)
-  [iso46-v6inherited] EnableIPv6=true, host bridge: br-… UP
+  [iso46-v6inherited] EnableIPv6=true, host bridge: br-19a2a6bd6076 UP
     host uid 4242 -> v4 10.37.5.1: FAILED TimeoutError timed out (uid 4242)
     host uid 4242 -> v6 fdb4:48d4:e665:3::1: FAILED OSError [Errno 101] Network unreachable (uid 4242)
 ```
@@ -102,18 +122,23 @@ Observed, on all three daemons:
 
 ## Verdict
 
-**Confirmed** on Engine 28.0.4 (iptables) and 29.10.2 (iptables, nftables), in stand-in host namespaces.
+**Inconclusive.** In stand-in host namespaces, on Engine 28.0.4 (iptables) and 29.10.2 (iptables,
+nftables), every observation matched the hypothesis, and the losing case was open as expected. The
+assumption is about processes on a real host, and none was available here. `host-run.sh` decides it.
 
 ## Limits
 
-- Stand-in host namespaces. The daemon default was set by `default-network-opts`, not by a
-  router-advertised IPv6 on a real uplink. No `--ipv6` daemon flag (it only concerns the default bridge).
-- A real host with IPv6 routing or `accept_ra` on its bridges was not tried. Inference: with no address
-  on the bridge, the host has no on-link route into the subnet, which is what kept it out here.
+- What is missing: a real host. These are stand-in host namespaces, with no IPv6 uplink, no router
+  advertisements, and no `accept_ra` on the bridges. Inference: with no address on the bridge, the host
+  has no on-link route into the subnet, which is what kept it out here. That is not evidence for a
+  host that routes IPv6.
+- The daemon default was set by `default-network-opts`. No `--ipv6` daemon flag (it only concerns the
+  default bridge).
 
 ## Implications
 
-C1 needs **both** settings named in design.md, and the IPv4 mode alone is not enough: the broker's
+Whatever the real host shows, the losing case stands: with IPv6 on, the IPv4 mode alone leaves an
+IPv6 way in. So C1 needs **both** settings named in design.md: the broker's
 `network.create` and the compose file must set `EnableIPv6: false` explicitly (or the IPv6 mode
 isolated too). The design's sketch already sets both. The broker should check `EnableIPv6` on read-back,
 like the gateway (030).

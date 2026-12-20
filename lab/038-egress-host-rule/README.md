@@ -1,9 +1,9 @@
 ---
 tests: [ASM-38]
-verdict: confirmed
+verdict: inconclusive
 ---
 
-# 038: root's nftables output rule keeps host processes off the egress network's containers
+# 038: root's nftables output rule keeps host processes off the egress network's containers (stand-ins; a real host is still to run)
 
 ## Assumption
 
@@ -27,11 +27,13 @@ The losing alternative: a TCP-only rule (as the assumption words it). Expected t
 
 ## Criteria
 
-- Confirmed: under the rule, before and after the daemon restart, every host process's TCP connect is
-  refused, and the container → outside connection CONNECTED, on all three daemons.
+- Confirmed: on a real host (`host-run.sh` with `RESTART_DOCKER=1`) and on all three stand-in daemons,
+  every host process's TCP connect is refused under the rule, before and after the Docker restart, and
+  the container → internet connection CONNECTED.
 - Refuted: any host process connects under the rule, the container's outbound path breaks, or the
-  table does not survive the restart.
-- Inconclusive: the stand-ins cannot run nft.
+  table does not survive the restart, on a real host or any stand-in.
+- Inconclusive: no run on a real host (the assumption is about the host's processes and its Docker
+  daemon's restart).
 
 ## Timebox
 
@@ -53,14 +55,20 @@ The losing alternative: a TCP-only rule (as the assumption words it). Expected t
 ## How to run
 
 - Here: `./run.sh` (needs Docker that can run `--privileged`; about 3 minutes; writes [results/run.log](results/run.log)).
-- On a real host (optional confirmation in the host's own namespace, [host-run.sh](host-run.sh)): as root,
+- **To decide it on a real host** ([host-run.sh](host-run.sh)), in the host's own namespace: as root,
   with Docker Engine ≥ 28, nft, python3 and setpriv:
   ```sh
-  cd lab/038-egress-host-rule && sudo ./host-run.sh          # adds and removes table inet cs_lab038
-  sudo RESTART_DOCKER=1 ./host-run.sh                          # also: systemctl restart docker, re-check
+  cd lab/038-egress-host-rule && sudo RESTART_DOCKER=1 ./host-run.sh
+  # RESTART_DOCKER=1 runs `systemctl restart docker` and re-checks: it stops containers that have no
+  # restart policy. INET=<ip> INET_PORT=<port> to aim at another internet address than 1.1.1.1:443.
   ```
-  It was checked inside a stand-in host (Engine 29.10.2, nftables), where the host lines were refused
-  under the rule. It has not run on a real host.
+  It makes network `cs-lab038-egress` (10.238.0.0/24), one container, and table `inet cs_lab038`, and
+  removes them. It writes `results/host-run.log` and prints the rule: CONFIRMED if every host line FAILED
+  under the rule, before and after the restart, and the internet line CONNECTED. Where the host loads
+  its own ruleset (`nftables.service`, firewalld), also reload that (`systemctl reload nftables` /
+  `firewall-cmd --reload`) while the table is in place, and see whether `nft list table inet cs_lab038`
+  survives. The script was checked inside a stand-in host (Engine 29.10.2, nftables), where the host
+  lines were refused under the rule. It has not run on a real host.
 
 ## Results
 
@@ -102,23 +110,27 @@ Observed, on all three daemons:
 
 ## Verdict
 
-**Confirmed** for TCP, as the assumption states, on Engine 28.0.4 (iptables) and 29.10.2 (iptables and
-nftables), in stand-in host namespaces. The rule needs a catch-all line for other protocols (UDP).
+**Inconclusive.** In stand-in host namespaces, on Engine 28.0.4 (iptables) and 29.10.2 (iptables and
+nftables), every observation matched the hypothesis for TCP, including after a restart of `dockerd`.
+The assumption is about a real host's processes and its Docker daemon's restart (`systemctl restart
+docker` there, a `kill` and a new `dockerd` here), and no real host was available. `host-run.sh`
+decides it. Either way, the rule needs a catch-all line for other protocols (UDP).
 
 ## Limits
 
-- Stand-in host namespaces. A real host may run a firewall manager that flushes the whole ruleset on
-  reload (`nftables.service` with `flush ruleset`, firewalld). The table must then be installed by a unit
-  ordered after it, and checked by install-host.sh. That is not tested here. `host-run.sh` with
-  `RESTART_DOCKER=1` checks a real `systemctl restart docker`.
+- What is missing: a real host. These are stand-in host namespaces. Docker's restart was a `kill` and
+  a new `dockerd`, not `systemctl restart docker`. Nothing else here manages the ruleset, whereas a real
+  host may run a firewall manager that flushes it on reload (`nftables.service` with `flush ruleset`,
+  firewalld). The table must then be installed by a unit ordered after it, and checked by
+  install-host.sh.
 - IPv4 only: the egress network had IPv6 off. If it had IPv6, the table needs an `ip6 daddr` rule too.
 - The rule is by subnet. A rule by bridge name (`oifname "br-egress"`) would not depend on the subnet. Not tried.
 
 ## Implications
 
-- C6's second half holds. With root's table, no local user reaches an agent's or demo's listener on
-  the egress network, and those containers keep their outbound traffic. Write the table with a TCP reset
-  line **and** a catch-all reject, as [egress-host.nft](egress-host.nft) does.
+- If `host-run.sh` confirms it, C6's second half holds: with root's table, no local user reaches an
+  agent's or demo's listener on the egress network, and those containers keep their outbound traffic.
+  Write the table with a TCP reset line **and** a catch-all reject, as [egress-host.nft](egress-host.nft) does.
 - Ports must not be published from egress containers. They would break (docker-proxy is a host process).
   The design already relays over `box-<R>`/`sib-<R>` instead ([036](../036-web-relay-run-network/README.md)).
 - Observed beside the assumption: egress containers reach host services on the gateway address

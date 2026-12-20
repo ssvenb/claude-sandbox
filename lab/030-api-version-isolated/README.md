@@ -59,21 +59,24 @@ Raw: [results/run.log](results/run.log).
   daemon API: 1.47 (min 1.24)
 POST /v1.41/networks/create -> 400 {"message": "failed to parse com.docker.network.bridge.gateway_mode_ipv4 value: isolated (unknown gateway mode isolated)"}
 POST /v1.48/networks/create -> 400 {"message": "client version 1.48 is too new. Maximum supported API version is 1.47"}
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24'}]
+  host bridge br-45f02c73323e: br-45f02c73323e DOWN 10.30.9.1/24
 === Engine 28, iptables ===
   daemon API: 1.48 (min 1.24)
-POST /v1.41/networks/create -> 201 {"Id": "c898f58e…", "Warning": ""}
+POST /v1.41/networks/create -> 201 {"Id": "64fca38a…", "Warning": ""}
   recorded at /v1.41: Internal=True EnableIPv6=False Options={'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'} IPAM=[{'Subnet': '10.30.1.0/24'}]
-  host bridge br-c898f58e8ffd: br-c898f58e8ffd DOWN
+  host bridge br-64fca38a01f8: br-64fca38a01f8 DOWN
   host uid 4242 -> 10.30.1.1: FAILED TimeoutError timed out (uid 4242)
   container on iso-1.41 -> 10.30.1.1: CONNECTED listener=0.0.0.0%- local=10.30.1.1 peer=10.30.1.2 (uid 0)
   without the option, at /v1.41:
   recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24'}]
-  host bridge br-f5ca2e00d135: br-f5ca2e00d135 DOWN 10.30.9.1/24
+  host bridge br-ea266a69301f: br-ea266a69301f DOWN 10.30.9.1/24
 === Engine 29, iptables ===
   daemon API: 1.57 (min 1.40)
-POST /v1.41/networks/create -> 201 {"Id": "49afff73…", "Warning": ""}
-  host bridge br-49afff73ab81: br-49afff73ab81 DOWN
-  host uid 4242 -> 10.30.1.1: FAILED TimeoutError timed out (uid 4242)
+POST /v1.41/networks/create -> 201 {"Id": "c5fbeb67…", "Warning": ""}
+  host bridge br-c5fbeb67a72e: br-c5fbeb67a72e DOWN
+  recorded at /v1.41: Internal=True EnableIPv6=False Options={} IPAM=[{'Subnet': '10.30.9.0/24', 'Gateway': '10.30.9.1'}]
+  host bridge br-9b4c0d404410: br-9b4c0d404410 DOWN 10.30.9.1/24
 ```
 
 (`DOWN` only means no container was attached yet when the address was read. The address is what counts.)
@@ -83,6 +86,9 @@ Observed:
 - On 28.0.4 and 29.10.2 (both backends), `/v1.41`, `/v1.44` and `/v1.48` all answered 201 and recorded
   the options. The bridge had no IPv4 address, uid 4242 timed out, and a member connected. The same body
   without the option gave the bridge `.1/24`.
+- **The recorded `Gateway` does not tell isolated from open.** For the open network (no option), Engine
+  28.0.4 and 27.5.1 record `IPAM=[{'Subnet': '10.30.9.0/24'}]` with no gateway, exactly as for the
+  isolated one, while the bridge carries `10.30.9.1/24`. Only 29.10.2 records `'Gateway': '10.30.9.1'`.
 - Engine 27.5.1 **refused** the option at every path with 400 "unknown gateway mode isolated". It did
   not ignore it.
 
@@ -100,7 +106,14 @@ Observed:
 
 ## Implications
 
-The broker can stay at `/v1.41` for `network.create`. As defence in depth, it should read back
-`Options` and check that the network has no IPv4 gateway (`IPAM.Config[].Gateway` empty) before it
-answers. Engine 28.0.4 records no gateway for an isolated network. On a pre-28 daemon, creation fails,
-so no open network results.
+The broker can stay at `/v1.41` for `network.create`. On a pre-28 daemon creation fails, so no open
+network results. As defence in depth, the broker should check what it made before it answers, with
+checks this log supports:
+
+- read back `Internal: true`, `EnableIPv6: false` and `Options` holding
+  `com.docker.network.bridge.gateway_mode_ipv4: isolated` (and `…_ipv6: isolated`), as recorded on 28.0.4
+  and 29.10.2;
+- and, since the broker runs as root on the host, check that the network's bridge `br-<id[:12]>` has no
+  IPv4 address (`ip -4 addr show dev br-<id>` empty). That is the property that keeps the host out.
+
+**Not** an empty `IPAM.Config[].Gateway`: Engine 28.0.4 records none for an open network too.

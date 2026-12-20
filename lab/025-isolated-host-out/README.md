@@ -1,9 +1,9 @@
 ---
 tests: [ASM-25]
-verdict: confirmed
+verdict: inconclusive
 ---
 
-# 025: an isolated internal network keeps host processes of another uid out; a plain internal one does not
+# 025: an isolated internal network keeps host processes of another uid out (shown in stand-in hosts; a real host is still to run)
 
 ## Assumption
 
@@ -25,10 +25,10 @@ container on any of them, or does not connect to the plain `--internal` one.
 
 ## Criteria
 
-- Confirmed: on all three daemons, uid 4242 → plain and → internal CONNECTED, → isolated FAILED, and
-  a container on isolated → isolated CONNECTED.
-- Refuted: uid 4242 reaches the isolated network's container on any daemon.
-- Inconclusive: the stand-in hosts cannot run the daemons.
+- Confirmed: on a real host (`host-run.sh`), and on all three stand-in daemons, the other uid → plain
+  and → internal CONNECTED, → isolated FAILED, and a container on isolated → isolated CONNECTED.
+- Refuted: the other uid reaches the isolated network's container, on a real host or any stand-in.
+- Inconclusive: no run on a real host (the assumption names one), whatever the stand-ins show.
 
 ## Timebox
 
@@ -55,10 +55,19 @@ container on any of them, or does not connect to the plain `--internal` one.
 
 `./run.sh` (needs Docker that can run `--privileged`; about 2 minutes; writes [results/run.log](results/run.log)).
 
-On a real host, the same probes in the host's own namespace: `sudo ./host-run.sh` (Engine ≥ 28,
-python3, setpriv; it makes `cs-lab025-*` networks in `10.225.1-3.0/24` and removes them; writes
-`results/host-run.log`). It was checked to run inside a stand-in host (Engine 29.10.2, nftables),
-where it printed the expected pattern; it has not run on a real host.
+**To decide it on a real host** ([host-run.sh](host-run.sh)), the same probes in the host's own
+namespace. As root, on a host with Docker Engine ≥ 28, python3 and setpriv (util-linux):
+
+```sh
+cd lab/025-isolated-host-out && sudo ./host-run.sh     # PROBE_UID=<uid> to probe as another user than 65534
+```
+
+It makes networks `cs-lab025-{plain,internal,isolated}` (10.225.1-3.0/24) and one container each,
+removes them, writes `results/host-run.log`, and prints the rule: CONFIRMED if the probe uid CONNECTED
+on plain and internal, FAILED on isolated, and the container on isolated CONNECTED. Run it on each
+firewall backend in use (`"firewall-backend": "nftables"` in daemon.json for the second). It was checked
+inside a stand-in host (Engine 29.10.2, nftables), where it printed that pattern. It has not run on a
+real host.
 
 ## Results
 
@@ -90,21 +99,23 @@ Observed:
 
 ## Verdict
 
-**Confirmed** on Engine 28.0.4 (iptables) and 29.10.2 (iptables and nftables), in stand-in host
-network namespaces.
+**Inconclusive.** In stand-in host namespaces, on Engine 28.0.4 (iptables) and 29.10.2 (iptables and
+nftables), every observation matched the hypothesis. But the assumption is about a real host, and none
+was available here. `host-run.sh` decides it.
 
 ## Limits
 
-- The "host" is a dind container's network namespace on this sandbox's kernel, not a machine's initial
-  namespace. Inference: nothing the isolation rests on (no address and no route on the host, Docker's
-  filter rules) differs there. A real host may run firewall managers (ufw, firewalld) or have
-  `br_netfilter` loaded, which this run had not. `host-run.sh` decides it on a real host.
+- What is missing: a real host. The "host" here is a dind container's network namespace on this
+  sandbox's kernel, not a machine's initial namespace, with no `br_netfilter` and no firewall manager
+  (ufw, firewalld). Inference: the isolation rests on there being no address and no route on the host,
+  and on Docker's filter rules, and none of these should differ there. That is not evidence.
 - TCP only. UDP to an isolated network has no route either (inference, not run here).
 - Root in the host namespace is not kept out by design (root can also enter any namespace). Here root's
   plain connect and a root-added route failed too, but that is not a boundary to rely on.
 
 ## Implications
 
-Condition C1 holds for IPv4: every network a service listens on must be `internal` **with** the
-isolated gateway mode. A plain `--internal` network lets every local user in, as N1 found. The isolated
-mode works on Engine 28.0.4 already, on both backends of 29.
+If `host-run.sh` confirms it, condition C1 holds for IPv4: every network a service listens on must be
+`internal` **with** the isolated gateway mode. Whatever it shows, a plain `--internal` network lets every
+local user in (here, as in N1), so the isolated mode is needed in any case. In the stand-ins it worked
+on Engine 28.0.4 already, and on both backends of 29.

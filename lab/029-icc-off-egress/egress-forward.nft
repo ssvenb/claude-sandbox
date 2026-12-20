@@ -1,0 +1,8 @@
+# Root's inet table: drop traffic the host routes from the egress bridge back into it (a member that
+# routes to its peer via the gateway). Traffic out to the internet leaves by another interface.
+table inet cs_egress_fwd {
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    iifname "br-egress" oifname "br-egress" counter drop
+  }
+}

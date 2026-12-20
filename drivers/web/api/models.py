@@ -282,6 +282,7 @@ class AppState(Shape):
     groups: List[str] = Field(description="The project groups, which an orchestrator session may be started for")
     project_groups: Dict[str, str] = Field(description='The project group of each project; "" for none')
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
+    default_role: Optional[str] = Field(None, description="The role a project's + preselects: defaultRole where it names a role, else none (the first)")
     projects_file: str
     sessions: List[Session]
 

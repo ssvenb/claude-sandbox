@@ -106,7 +106,13 @@
       "env": "AGENT_EFFORT",
       "type": "enum",
       "agentTakes": true,
-      "choices": ["low", "medium", "high", "xhigh", "max"],
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
       "label": "Reasoning effort",
       "description": "How hard the group's agent thinks for this role: lower saves cost, higher suits harder autonomous work. An orchestrator's start_session may name another per session. Only for an agent that takes a reasoning effort. Default: medium.",
       "default": "medium"
@@ -120,6 +126,15 @@
       "label": "Role's target branch",
       "description": "Whether the work lands on the target branch the role sets for the project's group. Off: on the repo's default branch, for a project of the group with no such flow.",
       "default": true
+    },
+    {
+      "key": "defaultRole",
+      "scope": "system",
+      "section": "general",
+      "type": "role",
+      "label": "Start sessions as",
+      "description": "The role a project's + preselects in the start box. Unset, or naming no role of roles.json: the first role of roles.json.",
+      "placeholder": "First role"
     }
   ]
 }

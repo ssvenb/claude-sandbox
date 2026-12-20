@@ -1,7 +1,8 @@
 """Acceptance: REQUIREMENTS.md › the dashboard's session windows, in the orchestrators band (WEB-167)
-and in running now (WEB-31): one fixed height (WEB-309), text that does not fit cut off with an
-ellipsis and shown whole on hover (WEB-310), and a click anywhere on a window opening its
-conversation (WEB-311); in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
+and in running now (WEB-31): one fixed height (WEB-309), each text on one line cut off with an
+ellipsis and shown whole in the hover card (WEB-310), a click anywhere but on buttons and badges with
+an action opening its conversation (WEB-311), the compact window (WEB-312), icon badges (WEB-313),
+the hover card (WEB-314) and how it closes (WEB-315), and the VM badge (VM-72, VM-102); in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
 
 The sessions are listed by the page's /api/state answers (as test_web_sessions.py's `listed` does):
 running and ended runs of group work in the band, running sessions of proj in running now, with
@@ -24,6 +25,11 @@ def session(**over):
             "agent": "claude", "model": None, "cost": None, "context": None, "waiting": 0, "todos": None, **over}
 
 
+BADGED = ("Review the token rotation of every driver and its tests, then the secrets of each plugin "
+          "handling, and report what is left to fix")
+CONSOLE = "https://console.cloud.google.com/compute/instancesDetail/zones/europe-west1-b/instances/sbx-fe0099?project=p"
+VM = {"url": CONSOLE, "title": "VM sbx-fe0099", "ref": "VM", "icon": "vm", "run_id": "fe0099"}
+PR = {"url": "https://github.com/o/r/pull/12", "title": "Rotate the tokens", "ref": "#12", "status": "ok", "run_id": "fe0099"}
 GROUP = dict(project="", group="work")
 SESSIONS = [
     # the orchestrators band: running and ended, bare and with a project and branch (WEB-308)
@@ -36,6 +42,8 @@ SESSIONS = [
     session(run_id="fe0096", title="Tiny"),
     session(run_id="fe0097", title=LONG, said=SAID),
     session(run_id="fe0098", title="Working", status="working", activity="Bash: " + SAID),
+    # running now, with a role, an orchestrator that started it, a pull request and a VM (WEB-313, VM-72)
+    session(run_id="fe0099", title=BADGED, said=SAID, role="reviewer", parent="fe0091", items=[PR, VM]),
 ]
 BAND, RUNNING = ".orchestrators .window", ".running .window"
 
@@ -54,7 +62,7 @@ def listed(board):
     board.evaluate("document.fonts.ready")
     try:
         board.wait_for_selector(f"{BAND} >> nth=4", timeout=10_000)
-        board.wait_for_selector(f"{RUNNING} >> nth=2", timeout=10_000)
+        board.wait_for_selector(f"{RUNNING} >> nth=3", timeout=10_000)
     except Exception:
         raise AssertionError("the listed sessions' windows are not shown in the band and in running now: "
                              f"{board.locator('.window').all_inner_texts()}") from None
@@ -97,21 +105,50 @@ def test_WEB_309_a_windows_height_does_not_change_with_what_it_shows(board):
         f"the window grew from {before} to {w.bounding_box()['height']} px with what it is doing"
 
 
-# --- WEB-310: cut off with an ellipsis, whole on hover -----------------------------------------------
+# --- the hover card (WEB-314, WEB-315) -----------------------------------------------------------
 
-# Per element: whether its text is cut (it overflows its box), it is marked with an ellipsis
-# (text-overflow: ellipsis on one line, or a line clamp, which ends its last line with one), and the
-# whole text it would show on hover (its own title attribute or its nearest ancestor's).
+# The visible elements outside window `w` whose text holds `text` (squeezed): the hover card, if shown.
+_CARD = """([w, text]) => {
+    const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
+    return [...document.querySelectorAll('body *')]
+        .filter(e => !w.contains(e) && !e.contains(w) && e.getClientRects().length)
+        .filter(e => { const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.opacity !== '0'; })
+        .filter(e => sq(e.innerText).includes(sq(text)))
+        .filter(e => ![...e.children].some(c => sq(c.innerText).includes(sq(text))))
+        .map(e => { const p = e.closest('[role=tooltip], [role=dialog], .hovercard, .card') || e.parentElement.parentElement || e;
+                    return sq(p.innerText); });
+}"""
+
+
+def card(board, w, text):
+    """The texts of the hover card(s) beside window `w` that show `text` whole; [] for none."""
+    return board.evaluate(_CARD, [w.element_handle(), text])
+
+
+def hovered(board, w, text, wait=3000):
+    """Rest the pointer on window `w` (its middle) until a card with `text` shows: that card's texts."""
+    w.scroll_into_view_if_needed()
+    b = w.bounding_box()
+    board.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    for _ in range(wait // 100):
+        got = card(board, w, text)
+        if got:
+            return got
+        board.wait_for_timeout(100)
+    return []
+
+
+# --- WEB-310: one line, cut off with an ellipsis, whole in the hover card -------------------------
+
+# Per element: its lines, whether its text is cut (it overflows its box), it is marked with an
+# ellipsis on its one line, and it stays inside its window.
 _CUT = """e => {
     const s = getComputedStyle(e);
-    const clamp = s.webkitLineClamp && s.webkitLineClamp !== 'none';
-    const hover = e.closest('[title]');
     const line = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.3;
-    return {lines: Math.round(e.getBoundingClientRect().height / line), cut: e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1,
-            ellipsis: s.textOverflow === 'ellipsis' || !!clamp,
+    return {lines: Math.round(e.getBoundingClientRect().height / line), cut: e.scrollWidth > e.clientWidth + 1,
+            ellipsis: s.textOverflow === 'ellipsis' && s.whiteSpace === 'nowrap',
             inside: (() => { const w = e.closest('.window').getBoundingClientRect(), b = e.getBoundingClientRect();
-                             return b.bottom <= w.bottom + 0.5 && b.right <= w.right + 0.5; })(),
-            hover: hover ? hover.getAttribute('title') : null};
+                             return b.bottom <= w.bottom + 0.5 && b.right <= w.right + 0.5; })()};
 }"""
 
 
@@ -122,22 +159,22 @@ _CUT = """e => {
     (RUNNING, LONG, ".doing", SAID),
     (BAND, "On proj", ".branch", BRANCH),
 ], ids=["band-title", "running-title", "band-doing", "running-doing", "band-branch"])
-def test_WEB_310_text_that_does_not_fit_is_cut_off_with_an_ellipsis_and_shown_whole_on_hover(board, where, title, part, whole):
-    """WEB-310: a window's title, what it is doing and its branch, too long for its fixed height
-    (WEB-309), are cut off inside the window, marked by an ellipsis, the whole text shown on hover."""
+def test_WEB_310_text_that_does_not_fit_its_one_line_is_cut_with_an_ellipsis_and_whole_in_the_hover_card(board, where, title, part, whole):
+    """WEB-310: a window's title, what it is doing and its project and branch, too long for their one
+    line, are cut off at the line's end inside the window, marked by an ellipsis, and the window's
+    hover card (WEB-314) shows the whole text."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, where, title)
     e = w.locator(part).first
     assert e.count(), f"the window {title[:20]!r} shows no {part}"
     got = e.evaluate(_CUT)
-    if part == ".branch":  # a one-line item: cut at its line's end
-        assert got["lines"] <= 1, f"{part} of {title[:20]!r} wraps onto {got['lines']} lines, not cut at its line's end ({got})"
-    assert got["cut"], f"{part} of {title[:20]!r} is not cut off: it shows all of it ({got})"
-    assert got["ellipsis"], f"{part} of {title[:20]!r} is cut off without an ellipsis ({got})"
+    assert got["lines"] <= 1, f"{part} of {title[:20]!r} takes {got['lines']} lines, not one ({got})"
+    assert got["cut"], f"{part} of {title[:20]!r} is not cut off at its line's end ({got})"
+    assert got["ellipsis"], f"{part} of {title[:20]!r} is cut off without an ellipsis at its line's end ({got})"
     assert got["inside"], f"{part} of {title[:20]!r} runs out of its window ({got})"
-    assert got["hover"] and " ".join(got["hover"].split()) == " ".join(whole.split()), \
-        f"hovering {part} of {title[:20]!r} does not show its whole text: its title is {got['hover']!r}"
+    assert hovered(board, w, whole), \
+        f"resting the pointer on the window {title[:20]!r} shows no hover card with the whole text of its {part}"
 
 
 @pytest.mark.parametrize("where", [BAND, RUNNING], ids=["band", "running"])
@@ -150,6 +187,7 @@ def test_WEB_310_nothing_a_window_shows_runs_past_its_fixed_height(board, where)
         out += board.locator(where).nth(k).evaluate("""w => {
             const b = w.getBoundingClientRect();
             return [...w.querySelectorAll('*')].filter(e => e.getClientRects().length)
+                .filter(e => getComputedStyle(e).position !== 'fixed')
                 .filter(e => e.getBoundingClientRect().bottom > b.bottom + 0.5)
                 .map(e => (w.getAttribute('aria-label') || '').slice(0, 20) + ' ' + e.className);
         }""")
@@ -178,7 +216,7 @@ def opened(board, s_id, click, wait=6000):
 
 
 def spots(w):
-    """Points of window `w` on none of its buttons and chips: by its corners, its middle, its foot."""
+    """Points of window `w`: by its corners, its middle."""
     b = w.bounding_box()
     return {"top-left corner": (b["x"] + 12, b["y"] + 12),
             "bottom-left corner": (b["x"] + 12, b["y"] + b["height"] - 12),
@@ -190,29 +228,35 @@ def spots(w):
     (BAND, LONG, "s-fe0092"),
     (BAND, "Short", "s-fe0091"),
     (BAND, "Ended short", "s-fe0095"),
+    (BAND, "On proj", "s-fe0093"),
     (RUNNING, LONG, "s-fe0097"),
     (RUNNING, "Tiny", "s-fe0096"),
-], ids=["band-running", "band-running-bare", "band-ended", "running-now", "running-now-bare"])
-def test_WEB_311_a_click_anywhere_on_a_window_opens_its_conversation(board, where, title, sid):
-    """WEB-311: a click on any part of a session's window but its buttons and chips (its corners, its
-    middle, what it is doing), in the band (ended runs too) and in running now, opens /chat#<id>."""
+    (RUNNING, BADGED, "s-fe0099"),
+], ids=["band-running", "band-running-bare", "band-ended", "band-on-a-project", "running-now", "running-now-bare",
+        "running-now-badged"])
+def test_WEB_311_a_click_anywhere_on_a_window_but_its_buttons_and_action_badges_opens_its_conversation(board, where, title, sid):
+    """WEB-311: a click on any part of a session's window but its buttons and its badges with an
+    action of their own (its corners, its middle, what it is doing, its project and branch and its
+    badges without an action), in the band (ended runs too) and in running now, opens /chat#<id>."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, where, title)
     w.scroll_into_view_if_needed()
     points = spots(w)
-    doing = w.locator(".doing").first
-    if doing.count() and doing.bounding_box() and doing.bounding_box()["height"]:
-        d = doing.bounding_box()
-        points["what it is doing"] = (d["x"] + 8, d["y"] + d["height"] / 2)
+    for part in (".doing", ".branch"):
+        e = w.locator(part).first
+        if e.count() and e.bounding_box() and e.bounding_box()["height"]:
+            d = e.bounding_box()
+            points[part] = (d["x"] + 8, d["y"] + d["height"] / 2)
     missed = []
     for name, (x, y) in points.items():
         under = board.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); "
-                               "return e && !!e.closest('.acts, .chips > *, button:not(.open), a'); }", [x, y])
+                               "return e && !!e.closest('.acts, button:not(.open), a[href]'); }", [x, y])
         if under:
-            continue  # a button or chip there: not this test's
+            continue  # a button or a badge with an action of its own there: not this test's
         if not opened(board, sid, lambda: board.mouse.click(x, y)):
             missed.append(name)
+        board.keyboard.press("Escape")
     assert not missed, f"clicking the window {title[:20]!r} at {missed} does not open its conversation /chat#{sid}"
 
 
@@ -232,11 +276,236 @@ def test_WEB_311_a_windows_buttons_keep_their_own_action(board, where, title, si
                 q.click()
 
 
-def test_WEB_311_a_windows_chip_keeps_its_own_action(board):
-    """WEB-311: the branch and project chips of a run on a project are chips: a click on one does
-    not open the conversation (it keeps whatever action it has)."""
+# --- WEB-312: the compact window -----------------------------------------------------------------
+
+# The window's layout: its visible leaf texts with their boxes, its title, buttons and a status dot.
+_LAYOUT = """w => {
+    const box = e => { const b = e.getBoundingClientRect(); return {top: b.top, bottom: b.bottom, left: b.left, right: b.right, h: b.height}; };
+    const vis = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+    const texts = [];
+    const walk = n => { for (const c of n.childNodes) {
+        if (c.nodeType === 3 && c.textContent.trim()) { const r = document.createRange(); r.selectNodeContents(c);
+            const e = c.parentElement; if (!vis(e)) continue;
+            const s = getComputedStyle(e);
+            texts.push({text: c.textContent.trim(), lines: r.getClientRects().length > 0 ? Math.round(r.getBoundingClientRect().height / (parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.3)) : 0,
+                        top: r.getBoundingClientRect().top, mono: /mono/i.test(s.fontFamily) || /mono|courier/i.test(s.fontFamily),
+                        muted: s.color !== getComputedStyle(w).color});
+        } else if (c.nodeType === 1 && vis(c)) walk(c); } };
+    walk(w);
+    const title = w.querySelector('button.open');
+    const acts = [...w.querySelectorAll('button')].filter(b => b !== title && vis(b));
+    const wb = w.getBoundingClientRect();
+    const dot = [...w.querySelectorAll('*')].filter(vis).find(e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e);
+        return b.width >= 4 && b.width <= 16 && Math.abs(b.width - b.height) < 1.5 && parseFloat(s.borderRadius) >= b.width / 2 - 0.5
+               && !e.textContent.trim() && b.top < wb.top + 40 && title && b.right <= title.getBoundingClientRect().left + 1; });
+    return {texts, title: title && box(title), acts: acts.map(box), dot: !!dot};
+}"""
+
+
+@pytest.mark.parametrize("where,title,whole", [
+    (BAND, LONG, LONG), (BAND, "On proj", "On proj"), (BAND, "Ended short", "Ended short"),
+    (RUNNING, LONG, LONG), (RUNNING, BADGED, BADGED), (RUNNING, "Working", "Working"),
+], ids=["band-long", "band-on-a-project", "band-ended", "running-long", "running-badged", "running-working"])
+def test_WEB_312_a_window_shows_a_dot_title_and_buttons_one_line_doing_badges_and_project_branch(board, where, title, whole):
+    """WEB-312: a session's window shows no more than: a status dot, its title on one line and its
+    buttons on the first line; what it is doing on one muted line; one row of icon badges; and, for
+    a run started on a project, `project · branch` on one muted monospaced line."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
-    chip = window(board, BAND, "On proj").locator(".chips > *").first
-    assert chip.count(), "the run on proj shows no chip"
-    assert not opened(board, "s-fe0093", lambda: chip.click()), "clicking its chip opened its conversation"
+    w = window(board, where, title)
+    got = w.evaluate(_LAYOUT)
+    assert got["title"], f"the window {title[:20]!r} shows no title"
+    assert got["dot"], f"the window {title[:20]!r} shows no status dot before its title"
+    t = got["title"]
+    assert t["h"] < 30, f"the title of {title[:20]!r} takes more than one line ({t})"
+    for a in got["acts"]:
+        assert a["top"] < t["bottom"] and a["bottom"] > t["top"], f"a button of {title[:20]!r} is not on the title's line ({a}, {t})"
+    sq = lambda x: " ".join(x.split())
+    doing = sq(SAID) if title in (LONG, BADGED) else ("Bash: " + sq(SAID) if title == "Working" else "")
+    branch = f"proj · {BRANCH}" if title == "On proj" else ""
+    stray, lines = [], {}
+    for x in got["texts"]:
+        text = sq(x["text"]).rstrip("…")
+        if whole.startswith(text):
+            kind = "title"
+        elif doing and doing.startswith(text):
+            kind = "doing"
+            assert x["muted"], f"what {title[:20]!r} is doing is not muted ({x})"
+        elif branch and branch.startswith(text):
+            kind = "branch"
+            assert x["mono"] and x["muted"], f"the project and branch of {title[:20]!r} is not muted and monospaced ({x})"
+        elif text.isdigit():
+            kind = "count"
+        else:
+            stray.append(x["text"])
+            continue
+        lines.setdefault(kind, set()).add(round(x["top"]))
+        assert x["lines"] <= 1, f"the {kind} of {title[:20]!r} takes {x['lines']} lines, not one"
+    assert not stray, f"the window {title[:20]!r} shows more than WEB-312 lets it: {stray}"
+    if branch:
+        assert "branch" in lines, f"the window {title[:20]!r} shows no `proj · branch` line: {got['texts']}"
+    rows = w.evaluate("""w => { const t = w.querySelector('button.open');
+        return [...new Set([...w.querySelectorAll('[aria-label]')].filter(e => e.getClientRects().length && !e.closest('button') && e !== w && e.parentElement.closest('[aria-label]') === w)
+            .map(e => Math.round(e.getBoundingClientRect().top)))]; }""")
+    assert len(rows) <= 1, f"the badges of {title[:20]!r} take {len(rows)} rows, not one: {rows}"
+
+
+# --- WEB-313: icon badges -------------------------------------------------------------------------
+
+def test_WEB_313_role_pull_requests_vm_and_orchestrator_are_icon_badges_with_aria_labels(board):
+    """WEB-313: a window's role, pull requests (with their count), VM and orchestrator are icon badges
+    with no text but a count, each with an aria-label that names it."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    labels = w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
+        .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w)
+        .map(e => ({label: e.getAttribute('aria-label'), text: e.innerText.trim()}))""")
+    named = lambda *words: [x for x in labels if any(word.lower() in x["label"].lower() for word in words)]
+    for what, words in {"role": ("reviewer",), "pull requests": ("pull request",), "VM": ("VM",),
+                        "orchestrator": ("orchestrator",)}.items():
+        assert named(*words), f"the window shows no badge with an aria-label naming its {what}: {labels}"
+    for x in labels:
+        assert not x["text"] or x["text"].isdigit(), f"the badge {x['label']!r} shows text other than a count: {x['text']!r}"
+    assert any(x["text"] == "1" for x in named("pull request")), f"the pull requests' badge shows no count 1: {labels}"
+    text = " ".join(w.inner_text().split())
+    for word in ("reviewer", "by orchestrator", "#12", "VM"):
+        assert word not in text, f"the window still shows {word!r} as text: {text!r}"
+
+
+# --- WEB-314: the hover card ----------------------------------------------------------------------
+
+def test_WEB_314_resting_the_pointer_shows_a_hover_card_with_role_orchestrator_title_doing_and_badges(board):
+    """WEB-314: with the pointer on a window, a hover card beside it shows its role, "by
+    orchestrator N", its whole title, all it is doing and the name of each of its badges."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    got = hovered(board, w, BADGED)
+    assert got, "resting the pointer on the window shows no hover card with its whole title"
+    text = " ".join(got)
+    for want in ("reviewer", "by orchestrator fe0091", " ".join(SAID.split())):
+        assert want in text, f"the hover card does not show {want[:40]!r}: {text[:300]!r}"
+    names = w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
+        .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w).map(e => e.getAttribute('aria-label'))""")
+    assert names, "the window shows no badges (WEB-313)"
+    for n in names:
+        assert " ".join(n.split()) in text, f"the hover card does not name the badge {n!r}: {text[:300]!r}"
+
+
+def focus(board, w):
+    """Give window `w` keyboard focus: tab to it (or to its title button within it)."""
+    board.locator("body").focus()
+    for _ in range(200):
+        board.keyboard.press("Tab")
+        if w.evaluate("w => w.contains(document.activeElement)"):
+            return
+    raise AssertionError("tabbing through the page never focuses the window")
+
+
+def test_WEB_314_keyboard_focus_on_a_window_shows_its_hover_card(board):
+    """WEB-314: a window that takes keyboard focus shows its hover card."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    board.mouse.move(1, 1)
+    w = window(board, RUNNING, BADGED)
+    focus(board, w)
+    board.wait_for_timeout(600)
+    assert card(board, w, BADGED), "the focused window shows no hover card with its whole title"
+
+
+# --- WEB-315: closing the hover card --------------------------------------------------------------
+
+def test_WEB_315_the_card_stays_while_the_pointer_is_on_it_and_closes_once_it_leaves_both(board):
+    """WEB-315: the hover card stays while the pointer moves from the window onto it, and closes once
+    the pointer leaves the window and the card."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    assert hovered(board, w, BADGED), "resting the pointer on the window shows no hover card"
+    c = board.evaluate("""([w, text]) => { const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
+        const e = [...document.querySelectorAll('body *')].filter(e => !w.contains(e) && e.getClientRects().length
+            && sq(e.innerText).includes(sq(text))).pop();
+        const b = e.getBoundingClientRect(); return {x: b.left + b.width / 2, y: b.top + b.height / 2}; }""",
+                       [w.element_handle(), BADGED])
+    board.mouse.move(c["x"], c["y"], steps=8)
+    board.wait_for_timeout(500)
+    assert card(board, w, BADGED), "the hover card closed when the pointer moved onto it"
+    board.mouse.move(2, 2, steps=8)
+    board.wait_for_timeout(800)
+    assert not card(board, w, BADGED), "the hover card stays open once the pointer left the window and the card"
+
+
+def test_WEB_315_escape_closes_the_hover_card(board):
+    """WEB-315: pressing Escape closes the hover card."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    assert hovered(board, w, BADGED), "resting the pointer on the window shows no hover card"
+    board.keyboard.press("Escape")
+    board.wait_for_timeout(500)
+    assert not card(board, w, BADGED), "Escape does not close the hover card"
+
+
+def test_WEB_315_losing_keyboard_focus_closes_the_hover_card(board):
+    """WEB-315: the hover card a focused window shows closes once the window loses keyboard focus."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    board.mouse.move(1, 1)
+    w = window(board, RUNNING, BADGED)
+    focus(board, w)
+    board.wait_for_timeout(600)
+    assert card(board, w, BADGED), "the focused window shows no hover card"
+    while w.evaluate("w => w.contains(document.activeElement)"):
+        board.keyboard.press("Tab")
+    board.wait_for_timeout(600)
+    assert not card(board, w, BADGED), "the hover card stays open once the window lost keyboard focus"
+
+
+# --- VM-72, VM-102: the VM badge on a session's window --------------------------------------------
+
+def vm_badge(w):
+    return w.locator("[aria-label*='VM']:not(button)").first
+
+
+def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_hover_card_and_goes_with_the_vm(board):
+    """VM-72: while the run has its VM, its window shows a VM icon badge (no text "VM"), its label in the
+    window's hover card; the badge goes once the VM is no longer listed."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    b = vm_badge(w)
+    assert b.count() and b.is_visible(), "the window shows no badge with an aria-label naming its VM"
+    assert not b.inner_text().strip(), f"the VM badge shows text, not an icon: {b.inner_text()!r}"
+    assert b.locator("svg").count(), "the VM badge shows no icon"
+    label = b.get_attribute("aria-label")
+    got = hovered(board, w, BADGED)
+    assert got and " ".join(label.split()) in " ".join(got), f"the hover card does not name the VM badge {label!r}: {got}"
+    board.mouse.move(2, 2)
+    board.evaluate("""() => {
+        const s = dashboard.state.sessions.find(s => s.id === 's-fe0099');
+        s.items = s.items.filter(i => i.ref !== 'VM');
+        dashboard.render();
+    }""")
+    board.wait_for_timeout(300)
+    assert not vm_badge(w).count(), "the VM badge stays on the window once the VM is gone"
+
+
+def test_VM_102_WEB_311_a_click_on_the_vm_badge_opens_the_cloud_console_not_the_conversation(board):
+    """VM-102, WEB-311: a click on the window's VM badge opens the VM in the Google Cloud console,
+    not the session's conversation."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    board.context.route("https://console.cloud.google.com/**", lambda r: r.fulfill(body="console", content_type="text/html"))
+    b = vm_badge(window(board, RUNNING, BADGED))
+    assert b.count(), "the window shows no VM badge"
+    pages = []
+    board.context.on("page", lambda p: pages.append(p))
+    b.click()
+    for _ in range(50):
+        if any(p.url.startswith("https://console.cloud.google.com/") for p in pages) or board.url.startswith(CONSOLE):
+            break
+        board.wait_for_timeout(100)
+    urls = [p.url for p in pages] + [board.url]
+    assert not any("/chat#s-fe0099" in u for u in urls), f"clicking the VM badge opened the conversation: {urls}"
+    assert any(u.startswith(CONSOLE.split("?")[0]) for u in urls), f"clicking the VM badge did not open the Cloud console: {urls}"

@@ -318,16 +318,15 @@ def test_SVC_62_a_second_sweep_while_one_runs_says_so_deletes_nothing_and_exits_
         if not machine.there(on_q)[on_q]:
             pytest.skip("the first sweep took project q before p; the second's deleting nothing is not seen")
         second = machine.sweep(timeout=60)
-        still = machine.there(on_q)
+        still = machine.there(on_q, on_p)  # before GO: once released, the first sweep may rightly delete p's (SVC-57)
     finally:
         machine.go.touch()
         first.communicate(timeout=180) if first.poll() is None else None
     assert second.returncode == 0, f"SVC-62: exit {second.returncode}\n{said(second)}"
-    assert still == {on_q: True}, f"SVC-62: the second sweep deleted a run:\n{said(second)}"
+    assert still == {on_q: True, on_p: True}, f"SVC-62: the second sweep deleted a run:\n{said(second)}"
     text = said(second).lower()
     assert "sweep" in text and any(w in text for w in ("already", "another", "running", "runs")), \
         f"SVC-62: the second sweep does not say that another sweep runs:\n{said(second)}"
-    assert machine.there(on_p) == {on_p: True}
 
 
 # --- SVC-65: only the sweep deletes a kept run for good -----------------------------------------------------

@@ -155,13 +155,15 @@ def older_record(configured, run_id):
 
 
 def test_SET_85_a_record_of_no_role_resumes_as_the_role_given(configured):
-    """SET-85: a run whose record keeps no role (created before runs kept one), resumed with --role
-    reviewerq3: it runs as reviewerq3."""
+    """SET-85: a run created as reviewerq3 whose record keeps no role (created before runs kept one:
+    the role taken out of it), resumed with --role lister5: it runs as lister5, neither the role it was
+    created as nor the first role (r)."""
     setup(configured)
-    configured.run("--project", PROJECT, "--role", "r", "--run-id", "0a1b58").ok()
+    configured.roles["lister5"] = {}
+    configured.run("--project", PROJECT, "--role", ROLE, "--run-id", "0a1b58").ok()
     older_record(configured, "0a1b58")
-    again = configured.run("--project", PROJECT, "--resume", "0a1b58", "--role", ROLE).ok()
-    assert f"🎭 Role: {ROLE}" in again.said, f"SET-85: not run as the role the resume is given:\n{again.said}"
+    again = configured.run("--project", PROJECT, "--resume", "0a1b58", "--role", "lister5").ok()
+    assert "🎭 Role: lister5\n" in again.said, f"SET-85: not run as the role the resume is given:\n{again.said}"
 
 
 def test_SET_85_a_record_of_no_role_resumed_without_one_takes_the_first_role(configured):

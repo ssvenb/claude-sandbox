@@ -102,3 +102,10 @@ broker's read-back; the web server's listener on `front`; the egress table's cat
 timing. Restated the verdict on "networks only" in index.md, options.md, findings/03 and
 decisions.md: shown between containers, the host side resting on ASM-25, 29, 37, 38; T until they
 are `doable`; the real-host runs as open step S1. Effort 45–68 → 48–71 days.
+
+## [2026-12-20] lint | compose-stack: review round 1 of the verdicts' update
+
+The reviewer found that four lines (results.md, index.md, findings/03 twice) said every
+`inconclusive` assumption matched its hypothesis in the stand-ins. That holds for ASM-25, -37 and
+-38, not for ASM-29: lab/029 had no `br_netfilter`, so ICC off with the module never ran; only root's
+nftables alternative ran, in stand-ins. Corrected there and in options.md's confidence line.

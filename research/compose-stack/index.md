@@ -34,7 +34,9 @@ conditions hold ([findings/03](findings/03-identity.md#can-the-users-condition-b
   `rp_filter=1` and a peer-subnet check as defence in depth. That costs no identity. And today's
   `jobs.run` in a job container lets a double-forked escapee outlive a timeout (ASM-34), so the job
   executors **sweep** their container whenever no job runs.
-- **Still resting on a real host** (`inconclusive`, every one matched in the stand-ins): ASM-25
+- **Still resting on a real host** (`inconclusive`; ASM-25, -37 and -38 matched in the stand-ins,
+  while **ASM-29's hypothesis has not run anywhere**, as the sandbox has no `br_netfilter`, and only
+  root's nftables alternative ran, in stand-ins): ASM-25
   (other local users kept off isolated networks), ASM-29 (egress members kept apart, `br_netfilter`),
   ASM-37 (no IPv6 way in) and ASM-38 (root's egress rule, also across `systemctl restart docker`).
   **Until all four are `doable`, variant T (tokens kept) is the safe start.** The four real-host runs

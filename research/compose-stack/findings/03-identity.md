@@ -73,8 +73,8 @@ The condition: **no container that is not authorized may reach a service or anot
 of these hold.** What is **shown** in stand-in hosts: C3's basis (ASM-26, `doable`), C4 by ingress
 device (ASM-27, `doable`, and lab/028), the broker making isolated networks with older engines
 failing closed (ASM-30, `doable`), and C5's executor with a sweep (lab/034). What **still rests on a
-real host**: C1 (ASM-25, ASM-37) and C6 (ASM-29, ASM-38), all `inconclusive`: every one matched in the
-stand-ins, none ran on a real host ([../results.md](../results.md#the-real-host-runs-an-open-step-for-the-user)).
+real host**: C1 (ASM-25, ASM-37) and C6 (ASM-29, ASM-38), all `inconclusive`, none run on a real host.
+ASM-25, ASM-37 and ASM-38 matched their hypotheses in the stand-ins. ASM-29's hypothesis (ICC off with `br_netfilter` loaded) has **not run anywhere**: the sandbox has no `br_netfilter`, Docker refused the option without it, and under `DOCKER_IGNORE_BR_NETFILTER_ERROR` the members still connected. Only root's nftables alternative ran, and only in stand-ins (lab/029) ([../results.md](../results.md#the-real-host-runs-an-open-step-for-the-user)).
 Two refutations change **how** the condition is met, not whether: ASM-28 removes "or the peer
 address's subnet" from C4, and ASM-34 adds the executor's sweep to C5. C6 needs a root-owned firewall
 rule beyond Docker's own networks:
@@ -116,8 +116,9 @@ today's wire carries them) and networks decide reachability only. If ASM-29 or A
 is met another way or not at all (D10, D12), which leaves the services' identity untouched. The
 real-host runs are the user's open step ([../results.md](../results.md#the-real-host-runs-an-open-step-for-the-user)).
 
-Confidence: **medium-high**. The Docker documentation, N1/N2 and lab/025..038 agree. Every
-`inconclusive` row matched in the stand-ins. What is missing is a real host's initial network
+Confidence: **medium-high**. The Docker documentation, N1/N2 and lab/025..038 agree. ASM-25,
+ASM-37 and ASM-38 matched in the stand-ins. ASM-29's hypothesis has not run anywhere: only root's
+nftables alternative ran, in stand-ins (lab/029). What is missing is a real host's initial network
 namespace, `br_netfilter`, an IPv6-routing host and a real `systemctl restart docker`.
 
 ## Assumptions to prove

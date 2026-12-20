@@ -33,7 +33,7 @@ reaching demos and agent ports.
 **Adopt the user's compose design. Start with T (tokens kept). Switch to N, networks only, once
 ASM-25, ASM-29, ASM-37 and ASM-38 are `doable` on a real host; if ASM-25 or ASM-37 is refuted there,
 stay with T.** Confidence: medium-high that the condition holds between containers (shown on both
-backends, Engines 28 and 29), medium for the host side (stand-ins only).
+backends, Engines 28 and 29), medium for the host side (ASM-25, -37 and -38 shown in stand-ins only; ASM-29's hypothesis not run anywhere, only root's nftables alternative in stand-ins).
 
 **What the PoC results changed** ([results.md](results.md)):
 

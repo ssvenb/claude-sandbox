@@ -63,9 +63,13 @@ last tenth:
   unchanged as the executor; the sweep (variant b) restores SVC-42 and does not touch C5.
 - **Still resting on a real host** (`inconclusive`): ASM-25 (other local users kept off isolated
   networks), ASM-29 (egress members kept apart, with `br_netfilter`), ASM-37 (no IPv6 way in) and
-  ASM-38 (root's egress rule on a real host and across `systemctl restart docker`). Every one matched
-  the hypothesis in the stand-ins. Until they are `doable`, **variant T (tokens kept) is the safe
-  start**: under T the tokens still name the caller if any of them fails on a real host.
+  ASM-38 (root's egress rule on a real host and across `systemctl restart docker`). ASM-25, ASM-37
+  and ASM-38 matched their hypotheses in the stand-ins. **ASM-29's hypothesis (ICC off with
+  `br_netfilter` loaded) has not run anywhere**: the sandbox has no `br_netfilter`, Docker refused the
+  option without it, and under `DOCKER_IGNORE_BR_NETFILTER_ERROR` the members still connected. Only
+  root's nftables alternative ran, and only in stand-ins. Until all four are `doable`, **variant T
+  (tokens kept) is the safe start**: under T the tokens still name the caller if any of them fails
+  on a real host.
 
 **Inference** (medium-high): no result so far refutes the user's condition at container granularity.
 The two refutations change how it is met (C4's wording, the executor's sweep), not whether.

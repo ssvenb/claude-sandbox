@@ -257,7 +257,7 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "Authentications", "CA certificates", "GitHub", "Server"]
+        "General", "Authentications", "CA certificates", "GitHub", "Server"]
     # GH-19: the role an issue's Resolve runs as, this machine's (github's): unset, asked each time.
     board.click("[data-nav='plugin-github']")
     assert board.eval_on_selector("[data-card='plugin-github'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
@@ -359,6 +359,7 @@ def test_the_menus_settings_edit_your_authentications(board):
     auth.chmod(0o600)  # AUTH-05: a file its group or others may read is refused
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
+    board.click("[data-nav='auth']")  # the sandbox's General card leads (WEB-309)
 
     # Authentications: an entry each, its fields those of its type; what the form has none for is kept.
     assert board.input_value("input[name='auth.0.appId']") == "1"

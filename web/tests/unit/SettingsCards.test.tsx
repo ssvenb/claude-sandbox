@@ -300,6 +300,17 @@ describe('SettingsCards', () => {
       expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['auth']);
     });
 
+    it("leads with the sandbox's General card, before the sheet's own sections, where it has a setting there (WEB-309)", () => {
+      const extra = (key: string, last?: boolean) => ({ entry: { key, title: key }, last,
+        node: <Card query="" card={{ key, title: key, fields: [] }} /> });
+      const withRole = { ...scoped, kernel: { ...scoped.kernel, settings: [...scoped.kernel.settings,
+        { key: 'defaultRole', label: 'Start sessions as', scope: 'system' as const, section: 'general', type: 'role' as const }] } };
+      inForm(() => <SettingsCards declared={withRole} scope="system" draft={{}} query="" shows={c => c !== 'agents'} extras={[extra('auth'), extra('server', true)]} />);
+      expect(nav().map(b => b.dataset.nav)).toEqual(['general', 'auth', 'plugin-certs', 'server']);
+      expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['general']);
+      expect(document.querySelector('select[name=defaultRole]')).not.toBeNull();
+    });
+
     it("this machine's form has only its own, every agent's in one Agents block under its name", () => {
       at('system');
       expect(card('general')).toBeNull();  // its project groups are made in the sandbox's Projects card

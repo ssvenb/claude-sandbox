@@ -27,8 +27,8 @@ const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !
  *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group picks a
  *  Repo in place of the project: All, or one of the group's projects with its branch: it starts the group's run, an
  *  orchestrator, which starts sessions on the group's projects, on that project's repo where one is picked (WEB-207, ORC-74). */
-export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
-  projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
+export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], defaultRole, branches = {}, pick }: {
+  projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[]; defaultRole?: string;
   branches?: Record<string, Branches>; pick?: Pick;
 }) {
   const { start } = useDashboardActions();
@@ -59,7 +59,10 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
   useEffect(() => {
     if (!pick) return;
     const at = projectGroups[pick.project] ?? '';
-    if (orchestrates(as, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
+    // A project's + (no base): defaultRole where it names a role, else the first (WEB-310, WEB-311).
+    const from = pick.base ? as : offered.find(r => r.name === defaultRole) ?? offered[0];
+    if (!pick.base) setRole(from?.name ?? '');
+    if (orchestrates(from, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
     setGroup(at);
     setProject(pick.project);
     setBranch('');

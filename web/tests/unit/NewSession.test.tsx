@@ -271,4 +271,18 @@ describe('NewSession', () => {
     choose('Group', 'empty');
     expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', true);
   });
+
+  it("preselects defaultRole when a project's + opens it, else the first role (WEB-29, WEB-310, WEB-311)", () => {
+    const roles = [{ name: 'coder' }, { name: 'reviewer' }, { name: 'tester' }];
+    const box = (defaultRole: string | undefined, n?: number) =>
+      <NewSession projects={['/code/a']} roles={roles} defaultRole={defaultRole} branches={BRANCHES} pick={n ? { project: '/code/a', base: '', n } : undefined} />;
+    const { actions, rerender } = onBoard(box('reviewer'));
+    expect(pickButton('Role').textContent).toContain('coder');  // not opened by a +: the first role
+    rerender(<DashboardContext value={actions}>{box('reviewer', 1)}</DashboardContext>);
+    expect(pickButton('Role').textContent).toContain('reviewer');
+    choose('Role', 'tester');
+    expect(pickButton('Role').textContent).toContain('tester');  // another can be picked
+    rerender(<DashboardContext value={actions}>{box(undefined, 2)}</DashboardContext>);  // unset, or naming no role
+    expect(pickButton('Role').textContent).toContain('coder');
+  });
 });

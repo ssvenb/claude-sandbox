@@ -39,6 +39,13 @@ def about():
             for name, role in roles.items()]
 
 
+def default_role():
+    """The role a project's + preselects (WEB-309..WEB-311): this machine's defaultRole where it names
+    a role of roles.json, else None (the first role)."""
+    name = projects.read_json(scopes.system_file(os.environ)).get("defaultRole")
+    return name if isinstance(name, str) and any(r["name"] == name for r in about()) else None
+
+
 def check_role(role, name="this role"):
     """A role's file: its label, description and briefing, whether its sessions get a demo (`demo`,
     DEV-74: true or false, unset for off), and what it sets for each project group

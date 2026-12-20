@@ -25,6 +25,8 @@ export interface AppState {
   project_groups: Record<string, string>;
   /** The roles, in their order: every project's sessions take one */
   roles: RoleInfo[];
+  /** The role a project's + preselects: defaultRole where it names a role, else none (the first) */
+  default_role?: string | null;
   projects_file: string;
   sessions: Session[];
 }

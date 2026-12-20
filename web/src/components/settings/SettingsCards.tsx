@@ -208,11 +208,14 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     };
     const shownSections = sections.filter(used).flatMap(split);
     const extra = (e: Extra): NavEntry => ({ ...e.entry, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
-    const entries = [...extras.filter(e => !e.last).map(extra), ...shownSections.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
+    // The sandbox's own General card leads, before the extras (this machine's defaultRole, WEB-309).
+    const lead = shownSections.filter(c => c.key === 'general'), rest = shownSections.filter(c => c.key !== 'general');
+    const entries = [...lead.map(c => navEntry(c, query)), ...extras.filter(e => !e.last).map(extra), ...rest.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
     return (
       <Sections entries={entries} query={query}>
+        {lead.map(card => <Card key={card.key} card={card} query={query} />)}
         {extras.filter(e => !e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
-        {shownSections.map(card => <Card key={card.key} card={card} query={query} />)}
+        {rest.map(card => <Card key={card.key} card={card} query={query} />)}
         {extras.filter(e => e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
       </Sections>
     );

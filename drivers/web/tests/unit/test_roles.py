@@ -94,6 +94,17 @@ def test_a_role_is_checked_before_it_is_written(home, name, role, error):
     assert not (home / "roles.json").exists()
 
 
+def test_default_role_is_defaultRole_only_where_it_names_a_role(home, tmp_path):
+    """WEB-309, WEB-311: unset, or naming no role of roles.json: none (the first role)."""
+    roles.write_role("coder", {})
+    roles.write_role("reviewer", {})
+    assert roles.default_role() is None
+    (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work"], "defaultRole": "reviewer"}))
+    assert roles.default_role() == "reviewer"
+    roles.delete_role("reviewer")
+    assert roles.default_role() is None
+
+
 def test_a_roles_demo_switch_is_written_and_read_as_it_is(home):
     """WEB-74, DEV-74: on, off, or unset (off)."""
     roles.write_role("coder", {"label": "Coder", "demo": True})

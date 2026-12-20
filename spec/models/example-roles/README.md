@@ -12,7 +12,10 @@ ORC-138, ORC-165, ORC-241, ORC-258, ORC-259), what the agents' messages hold and
 engineer writes requirements (ORC-166..174) do not depend on these steps, and are not drawn; nor are how the researcher
 researches and what the reviewer checks on its pull request (ORC-197..206, ORC-208..211), nor how the
 PoC engineer experiments in `lab/`, what the reviewer checks on its pull request and where the lead
-hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259). A researcher and a PoC engineer take
+hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research
+assumptions to experiments to requirements (ORC-260..266): the researcher, or the requirements
+engineer, takes a PoC engineer's results on a base that holds its experiments (ORC-256, ORC-265), and
+CI checks the trace (CI-23). A researcher and a PoC engineer take
 their pull requests through the same states as a coder (ORC-207, ORC-250): "Coder" in the diagram
 stands for any of them, and the lead uses a researcher's or a PoC engineer's results only once its pull
 request is approved (ORC-214, ORC-255).
@@ -46,7 +49,7 @@ stateDiagram-v2
     Plan --> RE : the task changes a requirement and spec/REQUIREMENTS.md exists (ORC-164)
     Plan --> RDraft : optional, a deeper technical analysis needed, on the integration branch where there is one (ORC-212)
     RDraft --> Draft : the researcher takes its pull request through the coder's states (ORC-207)
-    Plan --> PDraft : optional, assumptions or concepts to test, a researcher's only after its pull request is approved, on the integration branch where there is one (ORC-253)
+    Plan --> PDraft : optional, assumptions or concepts to test, a researcher's only after its pull request is approved and on a base that holds that research, the integration branch as target where there is one (ORC-253)
     PDraft --> Draft : the PoC engineer takes its pull request through the coder's states (ORC-250)
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)

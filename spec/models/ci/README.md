@@ -20,7 +20,7 @@ stateDiagram-v2
     state "Changed acceptance folders run, no integration tests" as Acc
     state "Every unit test and the integration stage" as Integ
     state "No unit, integration or acceptance tests" as Nothing
-    state "Lint and Mermaid checks" as Checks
+    state "Lint, trace and Mermaid checks" as Checks
     state "Run's check failed" as Failed
     state "Run's check passed" as Passed
 
@@ -38,20 +38,22 @@ stateDiagram-v2
     Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05, CI-20), of every component on shared files (CI-12), every unit test (CI-05)
     Ready --> Integ : into the default branch with plugin, agent or service files changed, the image tests and the tests across components (CI-21)
     Draft --> Nothing : (CI-11)
-    state "Lint check only" as Lint
+    state "Lint and trace checks only" as Lint
     Acc --> Checks
     Integ --> Checks
     Nothing --> Lint : a draft, no Mermaid check (CI-14)
-    Lint --> Failed : a lint finding (CI-13)
-    Lint --> Passed : no lint finding (CI-13)
-    Checks --> Failed : a lint finding (CI-13), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
-    Checks --> Passed : no lint finding, every checked Mermaid block parses (CI-13, CI-14, CI-16)
+    Lint --> Failed : a lint finding (CI-13), or a broken trace between research/, lab/ and the requirements (CI-23)
+    Lint --> Passed : no lint finding, no broken trace (CI-13, CI-23)
+    Checks --> Failed : a lint finding (CI-13), a broken trace (CI-23), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
+    Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses (CI-13, CI-23, CI-14, CI-16)
     Failed --> [*]
     Passed --> [*]
 ```
 
 The lint check runs on every push and pull request event, drafts included, over the Python code outside
-`lab/` (CI-13); no test stage runs the experiments under `lab/` (CI-22). The Mermaid check
+`lab/` (CI-13); no test stage runs the experiments under `lab/` (CI-22). The trace check runs on every
+event too, drafts included, and reads `research/`, `lab/` and the requirements; a repository with none of
+them passes it (CI-23). The Mermaid check
 runs on a push and on a pull request event that is not a draft, on no draft (CI-14): it parses the Mermaid
 blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every
 model's README when the run changes the Mermaid check's workflow (CI-16).

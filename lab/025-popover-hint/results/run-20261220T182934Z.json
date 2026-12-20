@@ -1,0 +1,118 @@
+{
+ "chromium 161.0.8219.4 declarative": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": true
+  },
+  "hoverOpens": true,
+  "noLayoutShift": true,
+  "popoverRect": [
+   89,
+   61,
+   269,
+   25
+  ],
+  "notClipped": true,
+  "extendsPastRow": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": true,
+  "blurCloses": true,
+  "errors": []
+ },
+ "chromium 161.0.8219.4 js": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": true
+  },
+  "hoverOpens": true,
+  "noLayoutShift": true,
+  "popoverRect": [
+   89,
+   65,
+   269,
+   25
+  ],
+  "notClipped": true,
+  "extendsPastRow": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": true,
+  "blurCloses": true,
+  "errors": []
+ },
+ "firefox 162.0.1 declarative": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": false
+  },
+  "hoverOpens": false,
+  "noLayoutShift": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": false,
+  "blurCloses": true,
+  "errors": []
+ },
+ "firefox 162.0.1 js": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": false
+  },
+  "hoverOpens": true,
+  "noLayoutShift": true,
+  "popoverRect": [
+   89,
+   65,
+   269,
+   28
+  ],
+  "notClipped": true,
+  "extendsPastRow": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": true,
+  "blurCloses": true,
+  "errors": []
+ },
+ "webkit 27.2 declarative": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": false
+  },
+  "hoverOpens": false,
+  "noLayoutShift": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": false,
+  "blurCloses": true,
+  "errors": []
+ },
+ "webkit 27.2 js": {
+  "support": {
+   "popover": true,
+   "hint": true,
+   "interestForElement": false
+  },
+  "hoverOpens": true,
+  "noLayoutShift": true,
+  "popoverRect": [
+   89,
+   65,
+   269,
+   27
+  ],
+  "notClipped": true,
+  "extendsPastRow": true,
+  "leaveCloses": true,
+  "focusTarget": "c3",
+  "focusOpens": true,
+  "blurCloses": true,
+  "errors": []
+ }
+}

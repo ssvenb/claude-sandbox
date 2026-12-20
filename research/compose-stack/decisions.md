@@ -1,0 +1,24 @@
+**Feasibility:** no assumptions
+
+# Open decisions for the user
+
+Each needs the user's word before any spec or code changes. Each has a recommendation.
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| **D1** | **The goal**: isolation between services, runs and plugin code, or only operational simplicity? | isolation → this design / operational only → A′ | If isolation is wanted, **this design**. A′ gives none, at less than half the cost ([options.md](options.md#comparison-with-a)) |
+| **D2** | **Access control** | N: networks only, names claimed / T: networks for reachability, tokens for identity | **T first, N once ASM-25..30 are `doable`** ([migration.md](migration.md)). N's condition holds at container granularity, and the plugin names it cannot express are a guardrail today (SVC-33) |
+| **D3** | **Who runs compose** | R1 root's unit / R2 broker ops / R1 + `stack.restart` / R3 broker creates every container | **R1 + `stack.restart`**: start-up stays root's, and updates need no sudo ([05](findings/05-who-runs-compose.md)) |
+| **D4** | **Run networks' addresses** | the broker's own range of `/28`s (default `10.213.0.0/16`) / `default-address-pools` in `daemon.json` | **The broker's range**: Docker's global configuration stays untouched, and the broker checks it. Pick a range clear of the user's LAN and VPN routes |
+| **D5** | **What job containers mount** | exactly the files the run's resolved configuration names (read-only) / a broad read-only `$HOME` | **The resolved list**. It is narrower and checkable. lab/008 shows the sweep alone is not proof |
+| **D6** | **The web UI's loopback port has no login** (every local user can start sandboxes as the user: `drivers/web/main.py:18,87`). A pre-existing gap that networks neither open nor close | leave as today / a per-user secret in the URL or a cookie, also on loopback | Out of this research's scope. Worth a requirement of its own if other users share the host |
+| **D7** | **Demos of terminal runs** (DEV-59: `127.0.0.1:<port>` for a run started from a terminal) | only through the web UI's relay / keep `127.0.0.1` publishing for terminal runs | **The web UI's relay**: published ports are open to every local user |
+| **D8** | **"Drivers use L5 only"** vs the orchestrator driver hosting the delegation service (`drivers/orchestrator/main.py:558,630`), and plugin processes calling Docker directly (`vscode.py`, `changes.py`) | move delegation fully into `src/services/delegation` / allow a driver to host an L3 service; sandbox-service ops for the plugins' Docker needs | **Move delegation into L3**, and give the sandbox service the two ops. This is what the layering asks |
+| **D9** | **A run's processes**: two containers (`run-<R>`: holder and run process; `job-<R>`: the run job) or three (the holder apart) | two / three | **Two**: holder and run process are one principal joined by a pipe or a terminal ([04](findings/04-processes.md#the-runs-containers)) |
+| **D10** | **Agent containers' internet** | one `egress` network with ICC off (needs `br_netfilter`, ASM-29) / one egress network per run (no `br_netfilter`, one more `/28` per run from the broker's range, but not internal and so reachable by host processes) | **Shared egress with ICC off** where `br_netfilter` is available, else per-run egress |
+| **D11** | **ARCHITECTURE.md**: rules 7, 8, 9, 15, 17, 28, 33 and 35 reworded, diagrams redrawn | accept / amend | Accept the rewording in [affected-ids.md](affected-ids.md#layers-and-rules). It changes only on the user's explicit word (CLAUDE.md) |
+
+**Contradictions found**: none between requirements. Two tensions between the user's design and
+the current code are named as D8. One between the user's wording and the recommendation is D9:
+"each run's processes get a container of their own" can mean one container each, and two
+containers are recommended.

@@ -42,3 +42,36 @@ research, gave the 24 assumptions that the recommendation and the migration rest
 ASM-01..ASM-24, kept them in assumptions.md (all `untested`), listed them on their pages with the
 E-experiment that already settles each where one does, and put a Feasibility line on every page.
 SCHEMA.md now describes both conventions.
+
+## [2026-12-20] ingest | compose-stack: the code, the spec and the prior research at e6cb91fc
+
+Fetched the LLM Wiki gist again. Read README.md, spec/ARCHITECTURE.md, SECURITY.md (SVC-12, SVC-13,
+SVC-29..33, POLL-23), the docker-stack pages and the lab/001..024 verdicts, src/broker/sandbox_api.py,
+the service interface's server half and job runner, sessions.py and holder.py, the credproxy daemon,
+drivers/web (main.py, proxy.py, domain/plugins.py), drivers/orchestrator, and every plugin that starts
+a process or a container. Wrote compose-stack/plan.md first.
+
+## [2026-12-20] ingest | compose-stack: Docker networking documentation and source
+
+The bridge driver and port-publishing pages, the Engine 28 release notes, the dockerd reference, the
+run reference (capabilities), the Compose networks reference, the Engine API version matrix, and moby's
+ipamutils (default address pools). See compose-stack/sources.md.
+
+## [2026-12-20] ingest | compose-stack: experiments N1–N5
+
+Host reach to plain, internal and isolated internal networks; cross-network isolation; a NET_ADMIN
+caller against a multi-homed service, with and without SO_BINDTODEVICE listeners; the default bridge;
+ICC off (not run: no br_netfilter); network counts and timings. See compose-stack/experiments/n1-networks.md.
+
+## [2026-12-20] query | compose-stack: recommendation and the verdict on "networks only"
+
+Filed as compose-stack/index.md, design.md, options.md, affected-ids.md, migration.md and
+decisions.md. Gave the twelve assumptions the design rests on the IDs ASM-25..ASM-36 (ASM-25..30
+marked [NET]) in assumptions.md, all `untested`.
+
+## [2026-12-20] lint | compose-stack
+
+Checked the cross-links and anchors between compose-stack's pages and to docker-stack, a Feasibility
+line on every page, and that every ASM row links its page. Noted on sources.md that ASM-01..24's rows
+still read `untested` although lab/ holds their verdicts: no researcher task has relayed them yet
+(ORC-263), so this research changes none of them.

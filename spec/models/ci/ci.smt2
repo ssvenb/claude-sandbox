@@ -29,10 +29,10 @@
 (declare-const conftest Bool)       ; the root conftest.py (no component's)
 (declare-const pins Bool)           ; pyproject.toml, uv.lock (no component's)
 (declare-const tests-wf Bool)       ; .github/workflows/tests.yml (no component's)
-(declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, Dockerfile, …)
+(declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, lab/, Dockerfile, …)
 (declare-const pas Bool)            ; a file under plugins/, agents/ or src/services/, their tests included
 (declare-const dep Bool)            ; a component c's tests depend on is among those it changes
-(declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code
+(declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code outside lab/
 (declare-const m-changed Bool)      ; m is among the Markdown files it changes and leaves in place (CI-15)
 (declare-const m-readme Bool)       ; m is a model's README.md under spec/models/
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
@@ -93,8 +93,9 @@
 (clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none))
 
 ; On every event.
-(clause CI-13@ac864d494ded true (lint runs))
-(clause CI-13@ac864d494ded lint-finding (lint-check failed))
+(not-modelled CI-22@3d64e9824e83 "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18")
+(clause CI-13@d14c947f7166 true (lint runs))
+(clause CI-13@d14c947f7166 lint-finding (lint-check failed))
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed) (m-parse runs))
 (clause CI-14@e7ac560a91eb draft (m-parse none))
 (clause CI-14@e7ac560a91eb (and (not draft) m-changed m-bad) (mermaid-check failed))

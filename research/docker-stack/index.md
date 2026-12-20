@@ -43,7 +43,7 @@ flowchart LR
   web -->|"127.0.0.1 published ports"| agents
 ```
 
-**Recommendation: A′ with S1** (confidence medium-high). It rests on 24 assumptions, ASM-01..ASM-24, tested under `lab/` on 2026-12-20 ([../assumptions.md](../assumptions.md)): 22 doable, ASM-08 inconclusive (checkouts outside `$HOME`), ASM-23 not doable (only option A's wording; A′ does not rest on it). What the verdicts change: [lab-verdicts.md](lab-verdicts.md). Option A (systemd inside) needs a root PID 1 with a writable cgroup tree (not CAP_SYS_ADMIN, [lab/023](../../lab/023-systemd-pid1/README.md)); that is still a far larger grant than A′'s, so A′ over A stands. Option B (container per service) breaks the process model: pids handed
+**Recommendation: A′ with S1** (confidence medium-high). It rests on 24 assumptions, ASM-01..ASM-24, tested under `lab/` on 2026-12-20 ([../assumptions.md](../assumptions.md)): 22 doable, ASM-08 inconclusive (no real session ran; checkouts outside `$HOME` refused), ASM-23 not doable (only option A's wording; A′ does not rest on it). What the verdicts change: [lab-verdicts.md](lab-verdicts.md). Option A (systemd inside) needs a root PID 1 with a writable cgroup tree (not CAP_SYS_ADMIN, [lab/023](../../lab/023-systemd-pid1/README.md)); that is still a far larger grant than A′'s, so A′ over A stands. Option B (container per service) breaks the process model: pids handed
 as JSON numbers, `Popen` of holders and jobs, `/proc` kills. It also needs a new spawner. Details:
 [options.md](options.md).
 
@@ -52,7 +52,7 @@ updates do not. Restarting the container needs sudo (or an L1 change, S2). There
 gain if all of `$HOME` is mounted; the gain is operational: no user systemd, no lingering, and no
 uv, Node, oauth2-proxy, openconnect or claude CLI on the host.
 
-**Effort**: about 22–34 working days (revised after the lab verdicts) in 7 phases ([migration.md](migration.md)), plus 3–5 for the
+**Effort**: about 22–33 working days (revised after the lab verdicts) in 7 phases ([migration.md](migration.md)), plus 3–5 for the
 optional broker ops.
 
 **Open decisions** D1–D8 ([decisions.md](decisions.md)): why move (operational, or isolation),

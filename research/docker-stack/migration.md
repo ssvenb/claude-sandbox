@@ -17,7 +17,7 @@ confidence. Each phase ends with the system working, and phases 1–2 change no 
 | **6. Tests, CI, docs** | Rewrite the installer and unit acceptance tests; SVC-38 tests on the supervisor; CI job: install-host.sh with the unit, build the image, run acceptance against it; README; spec models refreshed (SPEC-13) | [affected-ids § Tests and CI](affected-ids.md#tests-and-ci) | 4–6 |
 | **(7. optional) Broker ops (S2)** | `host.up`, `host.down` and `host.status` in broker.py and sandbox_api.py, with a fixed shape; root-side tests; rule 28; security review | L1, rule 28, new SEC IDs | 3–5 |
 
-**Total: about 22–34 days** (was 20–31 before the lab verdicts: phase 2 gains the build-time passwd entry, `PATH` and venv placement; phase 3 the image check, `:ro` mount and drift check; a real-host check) for phases 0–6, plus 3–5 for S2.
+**Total: about 22–33 days** (was 20–31 before the lab verdicts: phase 2 gains the build-time passwd entry, `PATH` and venv placement; phase 3 the image check, `:ro` mount and drift check; a real-host check) for phases 0–6, plus 3–5 for S2.
 
 ```
  phase 0 ──► 1 ──► 2 ──► 3 ──► 4 ──► 5 ──► 6         (7: any time after 3, if D2 says so)

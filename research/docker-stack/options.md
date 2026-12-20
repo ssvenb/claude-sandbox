@@ -35,7 +35,7 @@ inference.
 | Who starts it ([4](findings/04-who-starts.md)) | root's unit | root's unit (S1) or broker ops (S2) | root's unit running **compose**, with a root-owned compose file |
 | Code changes in src/ | small (units inside) | **small–medium**: scope abstraction, daemon-side argv, venv path, supervisor restart in the web UI's update, thin run.sh | **large**: a spawner service (new L3 piece or L1 op), shared-PID wiring, per-service images or entry points |
 | Rules and IDs touched ([affected-ids](affected-ids.md)) | as A′, plus security wording for a root container | ~55 substance + ~95 wording | A′'s plus rule 35, SVC-34/37/41/42, POLL-36/38, SBX-04/05, a new spawner section |
-| Rough effort | 15–25 days, risky (systemd-in-Docker quirks) | **20–31 days** (lab verdicts added ~2) | 30–45 days |
+| Rough effort | 15–25 days, risky (systemd-in-Docker quirks) | **20–30 days** (phases 1–6 without phase 0; was 18–28 before the lab verdicts) | 30–45 days |
 | Operability | journald inside, `systemctl` inside (familiar) | one `docker logs` stream (the supervisor prefixes lines per program) or log files; one restart command | per-service logs and restarts; more moving parts |
 
 ## Recommendation: A′

@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Sources
 
 All accessed 2026-12-20. Repository files are cited at commit 075e1c18 on the pages themselves.

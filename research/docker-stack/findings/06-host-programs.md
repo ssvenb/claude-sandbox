@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 6. Host programs, and what the services image must contain
 
 Code at commit 075e1c18. From a sweep of every `subprocess`, `os.exec*`, `shutil.which` and
@@ -58,3 +60,10 @@ The host needs only Docker (rootful), systemd (for the broker's socket and root'
 python3 for the broker (`python3 -I`, standard library), plus Sysbox where wanted. uv, Node,
 openconnect, oauth2-proxy, the claude CLI, a **user** systemd manager and **lingering** are no
 longer the host's. INST-08 shrinks accordingly. This is the main practical gain of the move.
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-21**: the services image can hold every host program listed, each starting as the user's uid. Not tested.
+- **ASM-22**: a container-only venv keeps the shared checkout usable from both sides, where a shared `.venv` would not. Not tested: inference.

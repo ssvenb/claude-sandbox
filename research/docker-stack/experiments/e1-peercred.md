@@ -1,4 +1,8 @@
+**Feasibility:** no assumptions
+
 # E1: SO_PEERCRED across a bind-mounted unix socket
+
+It bears on ASM-01 and, in part, ASM-07 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so the rows stay `untested` until a PoC engineer's verdict decides them.
 
 Run on 2026-12-20 in this research session's sandbox: Docker Engine 29.10.2 (cgroup v2, runc),
 kernel 6.8.0. The sandbox itself is a container in a user namespace (uid 0 maps to 100000, 65536 ids),

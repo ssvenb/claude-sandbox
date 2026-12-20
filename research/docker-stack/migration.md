@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # Phased migration outline (option A′)
 
 The effort figures are rough: working days for one developer or agent who knows the codebase,
@@ -31,3 +33,9 @@ Risks to watch:
 - **First switch-over ends running sessions**, once. Plan it, and say so in the release notes.
 - **The `/etc/passwd` entry** for the uid in the image ([problem 3](findings/03-uid-broker.md)).
 - **Hosts with userns-remap**: `--userns host` must be in root's unit, and CI should cover it once.
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-24**: a marker file's device and inode tell a same-path mount from a missing one (the same-path drift check). Not tested.

@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Docker stack: the host side in containers, the broker alone on the host
 
 Research of 2026-12-20, against commit 075e1c18. Question, constraints and criteria:
@@ -41,7 +43,9 @@ flowchart LR
   web -->|"127.0.0.1 published ports"| agents
 ```
 
-**Recommendation: A′ with S1** (confidence medium-high). Option A (systemd inside) needs a root,
+**Recommendation: A′ with S1** (confidence medium-high). It rests on 24 assumptions, ASM-01..ASM-24, all
+`untested` until a PoC engineer tests them under `lab/`: [../assumptions.md](../assumptions.md). E1–E6
+already settle some of them in this research's sandbox (each findings page says which). Option A (systemd inside) needs a root,
 CAP_SYS_ADMIN container. Option B (container per service) breaks the process model: pids handed
 as JSON numbers, `Popen` of holders and jobs, `/proc` kills. It also needs a new spawner. Details:
 [options.md](options.md).
@@ -83,5 +87,6 @@ rules ([affected-ids.md](affected-ids.md)).
 - [decisions.md](decisions.md): what the user must decide
 - [affected-ids.md](affected-ids.md): rules, requirements, tests, CI
 - [sources.md](sources.md): documentation, project data, experiment limits
+- [../assumptions.md](../assumptions.md): the assumptions to prove, ASM-01..ASM-24
 - findings/ [1](findings/01-systemd.md) · [2](findings/02-same-paths.md) · [3](findings/03-uid-broker.md) · [4](findings/04-who-starts.md) · [5](findings/05-networking.md) · [6](findings/06-host-programs.md) · [7](findings/07-redesign.md) · [8](findings/08-blast-radius.md) · [9](findings/09-missed.md)
 - experiments/ [E1 SO_PEERCRED](experiments/e1-peercred.md) · [E2 broker paths](experiments/e2-broker-paths.md) · [E3 loopback](experiments/e3-loopback.md) · [E4 no systemd](experiments/e4-no-systemd.md) · [E5 hostname](experiments/e5-hostname.md) · [E6 holder survives](experiments/e6-holder-survives.md)

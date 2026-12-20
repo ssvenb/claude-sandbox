@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 2. Same paths inside and outside, and handoffs across a boundary
 
 Code at commit 075e1c18.
@@ -74,3 +76,13 @@ Missing from the first read: the **pid in `open_run`**, which is what makes B ne
 namespace (`pid: service:<one>` or `pid: host` for every service). Compose's spec says only that
 `pid` values are "platform specific" (compose container spec, accessed 2026-12-20). Docker's run
 reference documents `container:<name|id>` ("joins another container's PID namespace") and `host`.
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-04**: the broker accepts a mount source made inside the host-side container under a same-path mount, and refuses a container-only path or a different in-container path. [E2](../experiments/e2-broker-paths.md) (a), (b) and (c) already settle it, against the real broker in its test mode.
+- **ASM-05**: a unix socket served in the host-side container is reachable from an agent container the broker mounts it into. [E2](../experiments/e2-broker-paths.md) (d) already settles it.
+- **ASM-06**: an FD handoff (SCM_RIGHTS) crosses containers. No experiment here: the claim rests on unix(7). It matters for option B only.
+- **ASM-07**: a pid as a JSON number does not cross PID namespaces, and does cross a shared one. [E1](../experiments/e1-peercred.md) shows only that a container's pids differ from the host's (pid 1 inside, 6801 outside). Neither half was run between two containers.
+- **ASM-08**: mounting `$HOME`, `/tmp` and `/run/claude-sandbox` at their identical paths covers every mount source of a session. Not tested: the table above comes from reading the code.

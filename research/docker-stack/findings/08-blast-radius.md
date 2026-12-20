@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # 8. Blast radius
 
 The full list of rule and requirement IDs, tests and CI steps is on its own page:

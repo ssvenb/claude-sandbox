@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 5. Networking
 
 Code at commit 075e1c18.
@@ -53,3 +55,11 @@ Constraints that follow:
 The OAuth callback (`https://<host>/oauth2/callback`, WEB-18) is unaffected: oauth2-proxy listens
 on the host's `0.0.0.0:4180` as before. It must be **in the services image** (today it is
 "installed separately" on the host, WEB-16).
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-09**: the web UI reaches `127.0.0.1`-published ports only under host networking. [E3](../experiments/e3-loopback.md) (a)–(c) already settle it.
+- **ASM-10**: a host-networked server on `127.0.0.1` is reachable from the host and not from a bridged container. [E3](../experiments/e3-loopback.md) (d) and (e) already settle it.
+- **ASM-11**: host networking keeps the host's hostname. [E5](../experiments/e5-hostname.md) already settles it.

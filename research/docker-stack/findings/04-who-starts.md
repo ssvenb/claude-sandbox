@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 4. Who starts the stack
 
 Code at commit 075e1c18.
@@ -39,3 +41,11 @@ compose file from anything the user can write. A user-writable `compose.yml` run
 docker-group membership (`privileged: true`, `/:/host`). This is the same rule the broker follows
 by being copied into a root-owned directory ("nothing the user may write is ever run as root",
 broker docstring).
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-14**: root's system unit runs the container with its fixed flags on a userns-remap host (`--userns host`), and the container reaches the broker as the user. Not tested: this sandbox has no daemon-wide userns-remap. [E1](../experiments/e1-peercred.md)'s last line only simulated a remapped namespace (uid 0 seen as 50000).
+- **ASM-15**: the user can build `claude-sandbox-host:<NAME>` through `image.build`. Not tested. [E2](../experiments/e2-broker-paths.md) (e) shows only that `sandbox.create` refuses other image names.
+- **ASM-16**: a user-built image under `--user`, `--cap-drop ALL` and `no-new-privileges` gains nothing beyond the user's uid. Not tested: inference, as the table says.

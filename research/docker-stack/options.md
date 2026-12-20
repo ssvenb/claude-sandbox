@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # Options compared
 
 Criteria from [plan.md](plan.md), in order: security, behaviour kept, blast radius, effort and
@@ -78,3 +80,9 @@ config language). s6-overlay is the robust off-the-shelf fallback. This is decis
 Docker Engine (moby) is at docker-v29.10.2 (2026-12-10) and Compose at v5.8.1 (2026-11-27),
 both Apache-2.0 and active (GitHub, accessed 2026-12-20). A′ with S1 needs only `docker run`, not
 Compose.
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-23**: systemd as PID 1 (option A) needs root with CAP_SYS_ADMIN and a writable cgroup, and does not boot unprivileged. Not tested: it rests on systemd's container interface (systemd.io/CONTAINER_INTERFACE).

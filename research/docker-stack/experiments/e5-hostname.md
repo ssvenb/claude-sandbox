@@ -1,4 +1,8 @@
+**Feasibility:** no assumptions
+
 # E5: the hostname under host networking
+
+It bears on ASM-11 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so the rows stay `untested` until a PoC engineer's verdict decides them.
 
 Run on 2026-12-20 in this session's sandbox (see [E1](e1-peercred.md) for the setup).
 

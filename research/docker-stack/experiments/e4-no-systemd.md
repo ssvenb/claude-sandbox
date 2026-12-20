@@ -1,4 +1,8 @@
+**Feasibility:** no assumptions
+
 # E4: the job runner in a container without systemd
+
+It bears on ASM-12 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so the rows stay `untested` until a PoC engineer's verdict decides them.
 
 Run on 2026-12-20 in this research session's sandbox: Docker Engine 29.10.2 (cgroup v2, runc),
 kernel 6.8.0. The sandbox itself is a container in a user namespace (uid 0 maps to 100000, 65536 ids),

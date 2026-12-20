@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Research plan: the host side as a Docker stack
 
 Written 2026-12-20, before the research was done, so that it survives a loss of context.
@@ -65,3 +67,19 @@ Done. Every page planned above is written. Two changes from the plan: `recommend
 [index.md](index.md) (the summary), [migration.md](migration.md) and [decisions.md](decisions.md),
 and a ninth findings page lists the problems the first read missed. The answer:
 [index.md](index.md).
+
+## Adjustment to the assumption rules (2026-12-20)
+
+Main gained the rules for assumptions and feasibility (ORC-260..263, CI-23). The research is not
+redone. Plan for this pass:
+
+1. Find each assumption that the recommendation (A′ with S1) and the migration rest on, and that
+   one small experiment can confirm or refute. Give each an `ASM-nn` ID, starting at ASM-01
+   because no earlier ones exist in `research/`.
+2. Keep each as one row of [../assumptions.md](../assumptions.md). Every status is `untested`.
+   E1–E6 ran in this research's nested sandbox and are not `lab/` experiments, so a page can say
+   that an experiment of its own already settles an assumption, but the status changes only on a
+   PoC engineer's verdict under `lab/` (ORC-263).
+3. On each page that owns assumptions, list them in an "Assumptions to prove" section, saying which
+   E-experiment, if any, already settles each one and within what limits.
+4. Put a `**Feasibility:**` line at the top of every page under `research/` (ORC-262).

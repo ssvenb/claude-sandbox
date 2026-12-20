@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # 9. Problems the first read missed
 
 Each is detailed on the page linked. Confidence high unless said otherwise.

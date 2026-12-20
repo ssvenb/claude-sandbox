@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Log
 
 Append-only. `grep "^## \[" log.md | tail -5` shows the last five entries.
@@ -32,3 +34,11 @@ Filed as docker-stack/index.md (summary), options.md, migration.md, decisions.md
 The script files under experiments/ were moved into Markdown code blocks because
 tests/unit/test_architecture.py (rule 32, INST-100) refuses host shell scripts anywhere in the
 repository. Checked the cross-links between pages.
+
+## [2026-12-20] lint | docker-stack: assumptions and feasibility
+
+Main gained the rules for assumptions and feasibility (ORC-260..263, CI-23). Without redoing the
+research, gave the 24 assumptions that the recommendation and the migration rest on the IDs
+ASM-01..ASM-24, kept them in assumptions.md (all `untested`), listed them on their pages with the
+E-experiment that already settles each where one does, and put a Feasibility line on every page.
+SCHEMA.md now describes both conventions.

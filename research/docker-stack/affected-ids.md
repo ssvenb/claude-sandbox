@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Affected rule and requirement IDs (blast radius)
 
 Spec at commit 075e1c18. **A′** is the recommended shape (one host-side container, supervisor,

@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Open decisions for the user
 
 Each needs the user's word before any spec or code changes. Each gives a recommendation.

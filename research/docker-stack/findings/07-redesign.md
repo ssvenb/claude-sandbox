@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 7. What needs redesigning
 
 Code at commit 075e1c18. The redesigns below assume the recommended shape A′ (one host-side
@@ -104,3 +106,12 @@ Restart=on-failure
 
 A system unit of this kind is root's to write (INST-81 area). Its shape must be fixed in
 install-host.sh, not read from the checkout (see [problem 4](04-who-starts.md)).
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-17**: the container runs after a reboot without the user logged in and without lingering (7.2). Not tested.
+- **ASM-18**: the web UI's update restarts the services and itself through the supervisor, and sessions survive (7.1). Not tested. It builds on ASM-13.
+- **ASM-19**: `git pull` and install.sh's in-container part work in the container as the user's uid (7.1). Not tested.
+- **ASM-20**: run.sh's thin client works with the system `python3` alone against a daemon in the container (7.4). Not tested.

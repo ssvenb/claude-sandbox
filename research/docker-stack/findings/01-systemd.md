@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 1. What systemd does today, and what replaces it in containers
 
 Code at commit 075e1c18.
@@ -84,3 +86,10 @@ in A′ gives at process level anyway.
   runs), and a new requirement set for the spawner.
 
 Full list: [affected-ids.md](../affected-ids.md).
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-12**: the job runner works in a container without systemd. [E4](../experiments/e4-no-systemd.md) already settles it: `jobs.scopes()` returned `None`, a job answered, and a job past its timeout was killed.
+- **ASM-13**: a holder and a run job of the real sandbox daemon survive a supervisor's restart of that daemon (process group only, no systemd), and the restarted daemon takes the run back. [E6](../experiments/e6-holder-survives.md) settles only the kernel part, with a stand-in: a `sleep` started with `start_new_session=True` survived the kill of its parent's process group and was reparented to the init. It ran no real daemon, holder or supervisor, and no take-back (SVC-37).

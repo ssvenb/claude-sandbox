@@ -1,3 +1,5 @@
+**Feasibility:** open
+
 # 3. UID and broker access from a container
 
 Code at commit 075e1c18.
@@ -52,3 +54,11 @@ check passes too (E2 a).
 **Open question (low risk):** a host where the user's uid has no `/etc/passwd` entry inside the
 image. Python's `pwd.getpwuid` is used at `plugins/token-auth/plugin.py:118`. The image needs an
 entry for that uid (written at start, or a `nss_wrapper`), or the code must tolerate its absence.
+
+## Assumptions to prove
+
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+
+- **ASM-01**: SO_PEERCRED identifies the user from a container running as their uid. [E1](../experiments/e1-peercred.md) already settles it: a container run with `--user 999` was seen as uid 999.
+- **ASM-02**: the real broker serves a container running as the user's uid, and closes one running as root. [E2](../experiments/e2-broker-paths.md) (a), (d) and (g) already settle it, against the real broker in its test mode.
+- **ASM-03**: an `/etc/passwd` entry written at start makes `pwd.getpwuid` work for a uid the image does not know. Not tested: the open question above.

@@ -1,3 +1,5 @@
+**Feasibility:** no assumptions
+
 # Schema of this research wiki
 
 This directory is an LLM wiki in the sense of Andrej Karpathy's "LLM Wiki" pattern
@@ -27,6 +29,16 @@ or an architecture rule: those live in `spec/`, and change only as `CLAUDE.md` s
 - Facts and inference are kept apart: **Fact** (checked against its source), **Inference** (our
   reasoning), and a **Confidence** of high, medium or low on each finding. Open questions and
   contradictions between sources are named as such.
+- Every assumption that needs proving has an ID, `ASM-nn`, unique across `research/`, never changed
+  or reused, a new one taking the next number not yet used. Each is one row of
+  [assumptions.md](assumptions.md) (`| ID | Page | Assumption | Status | Experiment |`), worded so
+  that one small experiment can confirm or refute it. Its status (`untested`, `doable`,
+  `not doable`, `inconclusive`) changes only on a PoC engineer's verdict under `lab/`, which the row
+  links. A topic's own experiments may already settle one; its page says so, and the row stays
+  `untested`.
+- Every page but `assumptions.md` starts with `**Feasibility:** <flag>`: `no assumptions` where no
+  row belongs to it, `doable` where all its rows are `doable`, `not doable` where any is, and `open`
+  otherwise.
 - Code is quoted in fenced blocks only, never kept as files: the repository's architecture test
   refuses host shell scripts outside the installation (rule 32, INST-100).
 

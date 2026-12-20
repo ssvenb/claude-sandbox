@@ -55,3 +55,7 @@ Recommendation unchanged: A′ with S1.
 ## [2026-12-20] ingest | session-cards
 
 Read PR #497 (ce566bb3), the requirements, Linear, MDN (Popover, title) and Primer. Wrote session-cards/ with options A–E; recommended B. Added ASM-25.
+
+## [2026-12-20] verdict | session-cards ASM-25
+
+PR #503 (lab/025-popover-hint) refuted ASM-25 as worded: `interestfor` opens the hint popover without JS only in Chromium 161, not in Firefox 162 or WebKit 27.2. The `showPopover()` JS fallback passed in all three. Set ASM-25 to `not doable`; session-cards index, options and 02-patterns flagged `not doable` with a note that option B stays feasible with the JS hook.

@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** not doable (ASM-25 refuted as worded: the no-JS `interestfor` way works only in Chromium; the `showPopover()` JS hook, [lab/025](../../lab/025-popover-hint/) works in Chromium, Firefox and WebKit, so option B stays feasible with that hook)
 
 # Options and recommendation
 
@@ -14,4 +14,5 @@
 
 - **Why:** it cuts the text at rest by about two thirds and keeps WEB-32's two facts and WEB-308. It drops the `title` tooltips that keyboard and touch users cannot reach (S5). It needs no new dependency: the web UI already uses the Popover API (S2).
 - **Trade-offs:** icon badges need learning, so each has an `aria-label` and its name in the hover card. A one-line "doing" hides more, but the hover card and the chat (WEB-311) show it in full. Two requirements need rewording, by the user's decision.
-- **Open:** ASM-25 (do `popover="hint"` and `interestfor` work in the browsers in use, or is a JS hover fallback needed); whether the role should stay visible (it tells orchestrators from workers at a glance; one small icon could keep it); screenshots of the PR and of a mock-up of B were not taken.
+- **Feasibility of B:** ASM-25 was refuted as worded (lab/025): `interestfor` works only in Chromium, so B needs the small `showPopover()` JS hook, which passed in Chromium, Firefox and WebKit. B stays feasible with it.
+- **Open:** touch, screen readers, hover delay and outside-click/Escape for the hook are untested; the card does not follow a row scrolled while it is open (anchor positioning or re-placing on scroll); whether the role should stay visible (it tells orchestrators from workers at a glance; one small icon could keep it); screenshots of the PR and of a mock-up of B were not taken.

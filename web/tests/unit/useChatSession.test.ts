@@ -8,7 +8,7 @@ import { LEAVE } from '@ui/plugins';
 import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from './fixtures';
 import { answering } from './notices';
 
-const mine = session({ id: 'ab12', run_id: 'r1' });
+const mine = session({ id: 'ab12', run_id: 'r1', branch: 'feat/r1' });
 let server: ReturnType<typeof serve>;
 let notices: ReturnType<typeof answering>;
 
@@ -30,7 +30,7 @@ describe('useChatSession', () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     server = serve({
       'GET /api/state': state([mine]),
-      'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'pr', run_id: 'r1' }), item({ url: 'other', run_id: 'r2' })] }] }),
+      'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'pr', branch: 'feat/r1' }), item({ url: 'other', branch: 'feat/r2' }), item({ url: 'named', run_id: 'r1' })] }] }),
       'POST /api/sessions/ab12/messages': {},
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
@@ -39,7 +39,7 @@ describe('useChatSession', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("draws the conversation from the session's stream, and what plugins tied to its run", async () => {
+  it("draws the conversation from the session's stream, and the pull requests on its run's branch (its record's, SET-82; none a plugin names the run for, PLG-67)", async () => {
     const { result, stream } = await opened(snapshot(mine, { events: [{ type: 'user', text: 'Hi' }] }));
     expect(stream.url).toBe('/api/sessions/ab12/events');
     expect(result.current.transcript.log).toMatchObject([{ kind: 'you', text: 'Hi' }]);

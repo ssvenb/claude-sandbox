@@ -277,13 +277,13 @@ def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, viewed):
     assert viewed()["commands"]["git-workspace"]["changes"][1:] == []  # the run's own base, in its container
 
 
-def test_git_workspace_ties_a_pull_request_on_a_runs_branch_to_that_run(sb, viewed, polled):
-    """Its tie filter, over a lower-priority plugin's items: a branch <prefix>/<yyyymmdd>-<RUN_ID> is
-    that run's; any other branch none's."""
+def test_git_workspace_hands_no_pull_request_to_a_run(sb, viewed, polled):
+    """PLG-67: no tie: a pull request on a per-run branch <prefix>/<yyyymmdd>-<RUN_ID> is listed as it
+    is, handed to no run (the runs' records say which run works on a branch, SET-82)."""
     (polled.root / "git-workspace").symlink_to(REPO / "plugins/git-workspace")
     sb.config({"repo": "https://example.com/w.git", "plugins": {"lister": {"enabled": True}, "git-workspace": {"enabled": True}}})
     [item] = viewed()["run_items"]
-    assert item["branch"] == "claude-code/20261112-09fc4c" and item["run_id"] == "09fc4c"
+    assert item["branch"] == "claude-code/20261112-09fc4c" and "run_id" not in item
 
 
 # --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---

@@ -66,6 +66,8 @@ stateDiagram-v2
 
 ## A pull request on the dashboard
 
+Which run works on a branch is what the runs' records on this machine keep (SET-82), not a plugin's tie.
+
 ```mermaid
 stateDiagram-v2
     state "Pull request in the project's view" as Pull
@@ -73,17 +75,31 @@ stateDiagram-v2
     state "On the ended run's row" as Row
     state "Under the project's pull requests" as Listed
     state "Resume button" as Resume
-    state "Start from this branch button" as StartFrom
+    state "Continue on this branch button" as Continue
+    state "Start from this branch button too" as StartFrom
+    state "Top orchestrator run resumed" as Top
+    state "The run itself resumed" as Itself
+    state "Last run with a record resumed" as LastKnown
+    state "Its running session's chat opened" as OpenChat
 
     [*] --> Pull
-    Pull --> Heading : a running session works on its branch, Merged chip or CI status (WEB-163)
-    Pull --> Row : git-workspace on, an ended run works on its branch, Merged chip or CI status (WEB-161)
-    Pull --> Listed : open, no listed run works on its branch (WEB-162)
-    Listed --> Resume : on a per-run branch (WEB-44)
-    Listed --> StartFrom : on any other branch (WEB-274)
+    Pull --> Heading : a running session's record keeps its branch, Merged chip or CI status (WEB-163)
+    Pull --> Row : an ended listed run's record keeps its branch, Merged chip or CI status (WEB-161)
+    Pull --> Listed : open, no listed run's record keeps its branch (WEB-162)
+    Listed --> Resume : a run's record on this machine keeps its branch and its own branch name (WEB-44, WEB-314)
+    Listed --> Continue : no such record, or it keeps no own branch name (WEB-316)
+    Listed --> StartFrom : not on a per-run branch (WEB-274)
+    Resume --> Top : clicked, the run has a parent with a record (WEB-312)
+    Resume --> Itself : clicked, the run has no parent (WEB-312)
+    Resume --> LastKnown : clicked, a parent has no record here (WEB-313)
+    Resume --> OpenChat : clicked, the run to resume has a running session (WEB-315)
     Heading --> [*]
     Row --> [*]
-    Resume --> [*]
+    Top --> [*]
+    Itself --> [*]
+    LastKnown --> [*]
+    OpenChat --> [*]
+    Continue --> [*]
     StartFrom --> [*]
 ```
 
@@ -145,14 +161,14 @@ stateDiagram-v2
     Running --> Ended : Stop (WEB-102)
     Running --> Removed : Close Session or an offer's option in the delete dialog (WEB-294, WEB-104)
     Ended --> Removed : Close Session or an offer's option in the delete dialog (WEB-294, WEB-104)
-    Ended --> Resumed : Resume, tag if stopped mid-turn, early input kept (WEB-105, WEB-140, WEB-141)
+    Ended --> Resumed : Resume where its run's record keeps its own branch name (WEB-127), tag if stopped mid-turn, early input kept (WEB-105, WEB-140, WEB-141)
     Resumed --> Restored : agent home mounted (WEB-105)
     Resumed --> Fresh : not mounted (WEB-107)
     Restored --> Running
     Fresh --> Running
     Running --> Resumed : server start after a reboot, holder silent (WEB-37)
     Running --> Ended : server start, exit file empty or unreadable, status -1 (WEB-240)
-    Removed --> [*]
+    Removed --> [*] : its run deleted for good, or kept while an open item is on its branch (SVC-53..SVC-56)
 ```
 
 A model or effort picked in the composer is applied from the next turn when the agent lists it, else

@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import Repeated, agents, config, delegation, get_logger, say, sessions, views  # noqa: E402
+from interfaces.driver.host import Repeated, config, delegation, get_logger, records, say, sessions, views  # noqa: E402
 
 wire = delegation.wire
 Error, Refused, Service = delegation.server.Error, delegation.server.Refused, delegation.server.Service
@@ -172,7 +172,24 @@ class Orchestrator:
         return self.view(started["session"])
 
     def list_(self):
-        return [self.view(s) for s in sorted(self.mine(), key=lambda s: s.get("started") or 0)]
+        listed = self.mine()
+        return [self.view(s) for s in sorted(listed, key=lambda s: s.get("started") or 0)] + \
+            [self.kept_view(r, rec) for r, rec in self.kept(listed).items()]
+
+    def kept(self, listed=None):
+        """The kept runs it started (SVC-54): {run id: record} of those whose record names its run as
+        their parent (SET-83), marked deleted, with no session listed (ORC-267)."""
+        held = {s["run_id"] for s in (self.mine() if listed is None else listed)}
+        return {r: rec for r, rec in records.records(self.env).items()
+                if rec.get("parent") == self.run_id and rec.get(records.DELETED) is True and r not in held}
+
+    @staticmethod
+    def kept_view(run_id, rec):
+        """A kept run as list_sessions returns it (ORC-267): by its run id, ended, marked deleted."""
+        role = rec.get("role")
+        return {"id": run_id, "run_id": run_id, "project": records.project_of(rec),
+                "role": role if isinstance(role, str) else "", "status": "ended", "title": "", "said": "",
+                "started": None, "exit": None, "deleted": True}
 
     def read(self, id, after=None):
         s = self._own(id)
@@ -216,6 +233,9 @@ class Orchestrator:
 
     def resume(self, id):
         with self.lock:
+            rec = self.kept().get(id)
+            if rec is not None:  # ORC-268: a kept run it started, by its run id
+                return self._resume_kept(id, rec)
             s = self._own(id)
             if s["exit"] is None:
                 return self.view(s)
@@ -228,16 +248,30 @@ class Orchestrator:
                                     base=meta.get("base", ""), target=meta.get("target", ""))  # and on its base and target again (ORC-179)
         return self._acted(self.view(started["session"]), "starting")
 
+    def _resume_kept(self, run_id, rec):
+        """A kept run of its own resumed as a new session (ORC-268), as the role and with the parent its
+        record keeps (SET-84), on the branch it works on; its deleted mark cleared by the resume (SVC-66).
+        Called with the lock held."""
+        project, role = records.project_of(rec), rec.get("role") if isinstance(rec.get("role"), str) else ""
+        self._may(project, role)
+        self._room()
+        works_on = records.works_on(rec)
+        started = self.held.run(project, "resume", run_id, role=role,
+                                branch=works_on if works_on != rec.get("branch") else "", parent=self.run_id, env=self.env)
+        return self._acted(self.view(started["session"]), "starting")
+
     def delete(self, id):
         """Stopped if it runs and gone from the session list, as the dashboard's Delete does; its
         branch and its pull request stay as they are (nothing of its run is tidied up). The last
-        session of its run takes what its agent kept of the run on this machine with it."""
+        session of its run deletes the run, for good or kept while something keeps it (SVC-53..SVC-56):
+        the driver interface's records.delete_run."""
         s = self._own(id)
         self.held.remove(s["id"])
         with self.seen_lock:
             self.seen.pop(s["run_id"], None)
         if not any(o["run_id"] == s["run_id"] for o in self.held.list()):
-            for failed in agents.forget_run(s["run_id"], env=self.env):
+            project = (s.get("meta") or {}).get("project", "")
+            for failed in records.delete_run(self.env, s["run_id"], project):
                 log.warning(f"run {s['run_id']}: deleting it failed: {failed}; the session is gone all the same")
         return {"id": s["id"], "run_id": s["run_id"], "deleted": True}
 
@@ -314,13 +348,18 @@ class Orchestrator:
             said = self.described.get(project)
         if not isinstance(said, dict) or said.get("described") is False:
             return UNKNOWN
-        branch = (s.get("meta") or {}).get("branch") or next(
-            (b.get("branch") for b in said.get("branches") or [] if isinstance(b, dict) and b.get("run_id") == s["run_id"]), "")
+        branch = self._works_on(s)
         items = [i for lst in said.get("lists") or [] for i in lst.get("items") or []] + list(said.get("run_items") or [])
         for i in items:
-            if isinstance(i, dict) and i.get("branch") and (i["branch"] == branch or i.get("run_id") == s["run_id"]):
+            if isinstance(i, dict) and branch and i.get("branch") == branch:
                 return (str(i.get("url") or ""), i.get("status"))
         return None
+
+    def _works_on(self, s):
+        """The branch a session's run works on: its run's record's (SET-82, SET-86), else the branch
+        it was started on, "" for none known."""
+        rec = records.record(self.env, s["run_id"])
+        return (records.works_on(rec) if rec else "") or (s.get("meta") or {}).get("branch") or ""
 
     def _viewed(self, project, view):
         """A project's view as it came: kept, unless it says not described yet where the last one

@@ -169,9 +169,9 @@ def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **
     sb.config({"repo": repo, "plugins": plugins_})
 
 
-def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties_them_to_runs(sb, github, viewed):
+def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, github, viewed):
     """GH-12, GH-13 (newest first, each with its last commit's time), GH-15, GH-16, GH-18: with the
-    group's token without a role, as the App."""
+    group's token without a role, as the App. No item or branch is handed to a run (no tie, PLG-67)."""
     project(sb)
     assert '"enabled": true' in (sb.tmp / "groups/test.json").read_text()  # the group's switch
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
@@ -179,20 +179,20 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
                        {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
     said = viewed()
     assert "github" in said["plugins"] and said["notes"] == []
-    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z", "run_id": "09fc4c"},
+    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z"},
                                 {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
     assert {(m, p, t) for m, p, t, _ in github.requests} == {("POST", "/graphql", "tok")}
     assert {json.dumps(b["variables"]) for *_, b in github.requests} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
     close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github", "option": "Close session and PR"}  # noqa: E731 GH-16
     assert said["run_items"] == [
         {"ref": "#3", "title": "t", "url": "u3", "branch": "claude-code/20261112-09fc4c", "sha": "c3", "section": "Pull requests",
-         "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running", "run_id": "09fc4c"},
+         "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running"},
         {"ref": "#4", "title": "by hand", "url": "u4", "branch": "feature/login", "sha": "c4", "section": "Pull requests",
          "on_delete": close("4", "by hand")},
         {"ref": "#5", "title": "fork", "url": "u5", "sha": "c5", "section": "Pull requests",  # a fork's: no branch (#407)
          "on_delete": close("5", "fork")},
         {"ref": "#2", "title": "m", "url": "u2", "branch": "claude-code/20261111-0a0a0a",
-         "note": "Merged", "status": "done", "status_text": "Merged", "run_id": "0a0a0a"}]
+         "note": "Merged", "status": "done", "status_text": "Merged"}]
     assert {s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {60}  # GH-18
     [issues] = said["lists"]
     [issue] = issues["items"]

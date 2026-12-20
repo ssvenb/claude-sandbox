@@ -12,8 +12,9 @@ import { useDashboardActions } from './DashboardContext';
 /** A project's branches for the start box, and why they could not be listed, if they could not. */
 export interface Branches { choices: BranchChoice[]; error?: string | null }
 /** What the start box is to be set to: a project (its +), and a branch to cut a new one from (a pull
- *  request's Start from this branch, "" for none); `n` tells one ask from the next. */
-export interface Pick { project: string; base: string; n: number }
+ *  request's Start from this branch, "" for none) or an existing branch to work on (a pull request's
+ *  Continue on this branch, WEB-316); `n` tells one ask from the next. */
+export interface Pick { project: string; base: string; branch?: string; n: number }
 /** The Branch pick's value of a new branch cut from `base` (no branch's name has a colon). */
 const FROM = 'from:';
 
@@ -65,9 +66,10 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     if (orchestrates(from, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
     setGroup(at);
     setProject(pick.project);
-    setBranch('');
     // Its branch only on its own project: one the box cannot pick (in no group there is) gets none.
-    setBase((groups.includes(at) ? at : groups[0] ?? '') === at && projects.includes(pick.project) ? pick.base : '');
+    const own = (groups.includes(at) ? at : groups[0] ?? '') === at && projects.includes(pick.project);
+    setBranch(own ? pick.branch ?? '' : '');
+    setBase(own && !pick.branch ? pick.base : '');
     text.current?.focus();
   }, [pick]);
   const [busy, setBusy] = useState(false);

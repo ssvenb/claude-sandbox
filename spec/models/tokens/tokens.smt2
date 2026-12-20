@@ -338,7 +338,7 @@
 (clause GH-33@d1d7eca8ac7e (and github-on on-github view-token (not api-error)) (default-named yes))
 (not-modelled GH-14@439cda592385 "a pull request's CI status from its checks: a fact of one pull request, no outcome of the model")
 (clause GH-15@5cf27f6b98db (and github-on on-github view-token (not api-error)) (merged listed))
-(not-modelled GH-16@9eb3b3cc569d "an offer with a run's last session: the web UI's tidy-up, no outcome of the model")
+(not-modelled GH-16@9185ffd7a3d9 "an offer with a run's last session, for the pull request on the branch its record keeps: the web UI's tidy-up, no outcome of the model")
 (not-modelled GH-17@b51f8cb1d503 "what closing a pull request does: no outcome of the model")
 (not-modelled GH-18@480d3a3735b8 "how often the sources are polled: timing, no outcome of the model")
 (not-modelled GH-19@efba115cce97 "the role an issue's Resolve runs as: a setting of this machine, no outcome of the model")

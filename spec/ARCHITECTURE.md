@@ -74,6 +74,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
  ║     runs: start · resume · remove · the same as a process of its own                                    ║
+ ║     a run's record (runs/<RUN_ID>.json): branch, project, role, parent; kept, marked deleted, while an  ║
+ ║     open item is listed on its branch or a child of it is kept · sweep_deleted_runs (--sweep-runs)      ║
  ║     runs: open_run · close_run · forget_run on every service; the services' client wrappers             ║
  ║     the job commands the services run: run job · mint · provider · catalog · source · action            ║
  ╚══════════════╤══════════════════════════════════════╤══════════════════════════════════╤════════════════╝
@@ -82,7 +84,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ╔═══════════════════════════════════════════╗  ╔═══════════════════════════════════╗     │ directly
  ║ L4  PLUGIN INTERFACE  interfaces/plugin/  ║  ║ L4  AGENT INTERFACE               ║     │
  ║  plugin.json · plugin.py: register(api)   ║  ║     src/interfaces/agent/         ║     │
- ║  (host hooks · sources · actions · tie/map║  ║     agent.json · host/ container/ ║     │
+ ║  (host hooks · sources · actions · map    ║  ║     agent.json · host/ container/ ║     │
  ║   · declarations) · container/: shell     ║  ║  ┌─────────────────────────────┐  ║     │
  ║                                           ║  ║  │ agents/claude agents/copilot│  ║     │
  ║  ┌─────────────────────────────────────┐  ║  ║  │  agents/deepseek            │  ║     │
@@ -186,6 +188,11 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
    delegation   delegation/   ── the orchestrator runs' sockets (its unit is the orchestrator driver's)
    poll         poll/         ── jobs: a project's catalog; one action; a worker per source, its calls one at a time
  every job and every holder in a systemd scope of its own: a daemon's restart ends none of them
+
+ claude-sandbox-sweep-runs.timer (a systemd user timer install.sh registers beside the units, hourly)
+   └─ run.sh --sweep-runs → the driver interface's sweep_deleted_runs: for each project a kept run names,
+      poll's refresh; each kept run with no open item on its branch, and no kept child, forgotten
+      (forget_run on every service); a project whose refresh failed is skipped
 ```
 
 Every service daemon is a systemd user unit, enabled and started by install.sh (SVC-03; lingering on, SVC-04); a client
@@ -332,7 +339,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
-| `tie(jq)`, `map(jq)` | by the view's composer, over lower-priority plugins' items |
+| `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
 | `provide(name, fn)` | an operation the core declares (`forge.create-branch`, `forge.merge`; PLG-55), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
@@ -362,7 +369,7 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 | `on_start` | in the run's host stage, after every plugin's host stage; handed `run` |
 | `after_host_stages`, `on_exit` | as a `plugin.py`'s |
 | `after_sign_in` | by the driver interface (`agents.py`), after a sign-in on the dashboard |
-| `forget_run` | by the driver interface, once a run is deleted; handed its RUN_ID |
+| `forget_run` | by the driver interface, once a run is deleted for good (at its last session's delete, or by the sweep for a kept run); handed its RUN_ID |
 
 `run` is a `plugin.py`'s, as `agent:<name>@<run>`, plus `agent_auth_provided` and the agent service's home copy helpers `agent_home()`, `agent_home_copy(source, target, exclude)`, `agent_home_put(path, data)`, `agent_home_remove(path)` and `agent_home_prune(keep)` (AGS-02..AGS-04); an agent writes no file of the run's itself. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
 
@@ -481,7 +488,7 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
                          provided(project, name, arg): the one enabled provider's action (PLG-58)
           ▼
  polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
-   cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → tie → map
+   cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → map
           │ the service interface's job runner, own session, own scope:
           │   catalog P, action P PLUGIN NAME ARG: a short-lived job each
           │   worker P PLUGIN NAME: one long-lived job worker per source of a project with open wants,
@@ -540,6 +547,8 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26); the orchestrator's branch on the project it was started on is created at run start through the same route (`views.provided` → `forge.create-branch`, ORC-236) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
+| A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |
+| Deferred forget | deleting a run's last session forgets it, or keeps it marked deleted while an open item is listed on its branch or a child of it is kept (SVC-53..SVC-56); the sweep timer alone forgets a kept run later (SVC-57..SVC-65), since no service daemon calls another (rule 8) |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |
 | VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |
 | dev-server's and gcp-vm's web UI items | entries of the run in the plugin data service, read back by their sources (DATA-09) |

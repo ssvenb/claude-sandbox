@@ -46,7 +46,7 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .credentials import RunCredentials, service_run
-from . import plugin_data
+from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
@@ -243,6 +243,14 @@ def run(opts: dict) -> int:
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
+    # A resumed run whose record keeps a role runs as that role and with the parent run it keeps,
+    # whatever the resume is given (SET-84); one whose record keeps none, as given (SET-85).
+    if opts["resume"] and opts["run_id"]:
+        opts = {**opts, **kept_role(env, opts["run_id"])}
+        # Resumed with neither --project nor --group nor a project's file (a kept run's resume,
+        # SVC-66): the project or the project group its record keeps.
+        if opts["project"] is None and opts["group"] is None and not env.get("PROJECT_CONFIG_FILE"):
+            opts = {**opts, **kept_where(env, opts["run_id"])}
     # A project group's run started on a project is resumed on that project and its branch, as kept
     # with the run, whatever --project and --branch say now (ORC-235).
     if opts["group"] and opts["resume"] and opts["run_id"]:
@@ -323,6 +331,7 @@ def run(opts: dict) -> int:
         if not own:
             raise Die(f"Run {env['RUN_ID']} was created before runs kept their branch, so it cannot be resumed:"
                       " start a new run instead.")
+        records.resumed(env, env["RUN_ID"])  # SET-87; a kept run's deleted mark cleared (SVC-66)
     else:
         own = own_branch(env, env["RUN_ID"], agent)
     env["RUN_BRANCH"] = opts["branch"] or own
@@ -351,7 +360,11 @@ def run(opts: dict) -> int:
     agents.refuse_bash(agent)
 
     if not opts["resume"]:
-        pin(env, env["RUN_ID"], project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None)
+        # Its record: its project, the branch it works on, its role, its parent (SET-82, SET-83), when started (SET-87).
+        mine = on if on is not None else "" if opts["group"] else opts["project"] or Path(project.config_file).stem
+        pin(env, env["RUN_ID"], project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None,
+            record={"project": mine, "group": opts["group"] or "", "works_on": env["RUN_BRANCH"], "role": project.role, "parent": opts["parent"],
+                    "started": records.now()})
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
@@ -473,6 +486,29 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
             for service in (data, agent_service, proxy_service, delegating):
                 if service is not None:
                     service.close()
+
+
+def kept_role(env: dict, run_id: str) -> dict:
+    """The role and the parent run a run's record keeps ({"role", "parent"}), each where it keeps
+    one (SET-84): {} for a record of neither (SET-85)."""
+    found = read_pinned(env, run_id) or {}
+    kept = {}
+    if isinstance(found.get("role"), str) and found["role"]:
+        kept["role"] = found["role"]
+    if isinstance(found.get("parent"), str) and (not found["parent"] or RUN_ID.fullmatch(found["parent"])):
+        kept["parent"] = found["parent"]
+    return kept
+
+
+def kept_where(env: dict, run_id: str) -> dict:
+    """Whose run its record says it is: {"group"} for a project group's run, {"project"} for a
+    project's, {} where it says neither."""
+    found = read_pinned(env, run_id) or {}
+    if isinstance(found.get("group"), str) and ROLE_NAME.fullmatch(found["group"]):
+        return {"group": found["group"]}
+    if isinstance(found.get("project"), str) and found["project"]:
+        return {"project": found["project"]}
+    return {}
 
 
 def started_on(env: dict, run_id: str) -> dict:

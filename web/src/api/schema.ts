@@ -29,6 +29,8 @@ export interface AppState {
   default_role?: string | null;
   projects_file: string;
   sessions: Session[];
+  /** The runs whose records this machine keeps (SET-82, SET-83, SET-87): where a pull request's Resume goes (WEB-44, WEB-312) */
+  runs?: RunRecord[];
 }
 
 /** Your authentications' file, every secret masked, and what each type of entry holds. */
@@ -66,8 +68,6 @@ export interface Branch {
   branch: string;
   /** When its last commit was made (ISO 8601) */
   date?: string | null;
-  /** The run whose branch it is, as a plugin tied it (api.tie) */
-  run_id?: string | null;
   /** Whether it is the repo's default branch, which no session works on (GH-33, GW-42) */
   default?: boolean | null;
 }
@@ -119,7 +119,7 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
-/** Something a plugin lists for a project or ties to a run: a pull request, an issue, a published port. */
+/** Something a plugin lists for a project or a run: a pull request, an issue, a published port. */
 export interface Item {
   url: string;
   title: string;
@@ -135,6 +135,7 @@ export interface Item {
   note?: string | null;
   status?: "ok" | "fail" | "pending" | "done" | null;
   status_text?: string | null;
+  /** The run a plugin's session item or live item is of (its demo); a pull request names none: its branch says whose it is (PLG-67) */
   run_id?: string | null;
   section?: string | null;
   /** The branch it is on: a pull request's, which a new session can be started on */
@@ -300,6 +301,26 @@ export interface RoleInfo {
   orchestrates?: string[];
 }
 
+/** A run whose record this machine keeps, as the dashboard reads it. */
+export interface RunRecord {
+  run_id: string;
+  /** Its project (a project group's run's, the one it was started on); "" for none */
+  project: string;
+  /** The project group whose run it is; "" for a project's run */
+  group: string;
+  /** The branch it works on (SET-82, SET-86) */
+  branch: string;
+  /** Whether its record keeps its own branch name, which a resume needs (SET-81) */
+  own: boolean;
+  role: string;
+  /** The run that started it (SET-83); "" for none */
+  parent: string;
+  /** When it was last started or resumed, epoch seconds (SET-87); 0 for not known */
+  started: number;
+  /** Kept after its last session was deleted (SVC-54) */
+  deleted: boolean;
+}
+
 /** A section of the settings form the sandbox defines, which agents and plugins may put settings in. */
 export interface Section {
   key: string;
@@ -319,8 +340,10 @@ export interface Session {
   run_id: string | null;
   /** The role it runs as; "" for none */
   role: string;
-  /** The existing branch its run works on (a pull request's); "" for one of its own */
+  /** The branch its run works on, as its record keeps it (SET-82), else the one it was started on; "" while not known */
   branch?: string;
+  /** Whether its run's record keeps its own branch name, which a resume needs (SET-81, WEB-127, WEB-168) */
+  resumable?: boolean;
   started: number;
   /** Its exit code once it has ended */
   exit: number | null;

@@ -165,6 +165,16 @@ describe('NewSession', () => {
     expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
   });
 
+  it("is set to a project and a pull request's branch itself, to work on, when asked (WEB-316)", async () => {
+    const { actions, rerender } = onBoard(<NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} />);
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} pick={{ project: '/code/a', base: '', branch: 'fix/login', n: 1 }} /></DashboardContext>);
+    expect(branchButton().textContent).toContain('fix/login');
+    expect(branchButton().textContent).not.toContain('New branch');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', branch: 'fix/login' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
+  });
+
   it("keeps no pull request's branch for a project it cannot pick, in no group there is (#406)", async () => {
     const groups = { groups: ['work'], projectGroups: { '/code/a': 'work' } };
     const { actions, rerender } = onBoard(<NewSession projects={['/code/a', '/code/x']} {...groups} branches={BRANCHES} />);

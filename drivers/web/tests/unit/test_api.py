@@ -19,6 +19,7 @@ from domain import (
     errors,
     plugins,
     projects,
+    recorded,
     roles,
     sessions,
     signin,
@@ -59,6 +60,9 @@ class Chat:
             raise ValueError(f"the agent offers no {kind} 'unlisted'")
         self.told.append(("pick", kind, value))
 
+    def worked_on(self):
+        return ""  # no record of its run here (SET-82)
+
     def json(self):
         return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "role": "", "started": 1.0, "exit": self.exit,
                 "status": "idle", "workspace": None, "plugins": [], "run_plugins": [], "items": [], "title": "", "activity": "", "said": "",
@@ -83,7 +87,7 @@ def api(tmp_path, monkeypatch):
         await api_app.app(scope, receive, send)
     monkeypatch.setattr(state, "sessions", {"c1": Chat()})
     monkeypatch.setattr(state, "described", {})
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id: [])  # no agent's hook on this machine
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": [])  # no agent's hook on this machine
     client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
     client.chat = state.sessions["c1"]
     return client
@@ -241,7 +245,7 @@ def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeyp
     monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
     monkeypatch.setattr(plugins, "end_servers", lambda *_: pytest.fail("no servers"))
     monkeypatch.setattr(plugins, "plugin_command", lambda *_: pytest.fail("no plugins"))
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or [])
     state.sessions["g1"] = group_chat()
     assert api.get("/api/sessions/g1/cleanup-offers").json() == {"offers": []}
     assert api.get("/api/sessions/g1/plugins/p/commands/list").json() == {"result": None}
@@ -251,9 +255,10 @@ def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeyp
 
 def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
     """ORC-103: each as WEB-104 does (stopped, forgotten, its run's servers and agent's copy gone),
-    their branches and pull requests left as they are; another orchestrator's and a person's stay."""
+    their branches and pull requests left as they are; another orchestrator's and a person's stay.
+    SVC-56: the sessions it started are deleted before its own."""
     forgotten, tidied, ended = [], [], []
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or [])
     monkeypatch.setattr(plugins, "offers", lambda s, said=None: ["close the pull request"])
     monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: tidied.append((s.id, urls)) or [])
     monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append(run_id) or [])
@@ -266,12 +271,13 @@ def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_u
     assert api.delete("/api/sessions/g1").json() == {"failed": []}
     assert set(state.sessions) == {"c1", "k3"}
     assert all(k.told == [("stop",)] for k in kids)
-    assert tidied == [("g1", []), ("k1", []), ("k2", [])]  # nothing of theirs tidied up
-    assert forgotten == ["abc123", "111111", "222222"] and ended == ["111111", "222222"]
+    # Theirs first, so that whether the orchestrator's run is kept is decided on what is left of them (SVC-56).
+    assert tidied == [("k1", []), ("k2", []), ("g1", [])]  # nothing of theirs tidied up
+    assert forgotten == ["111111", "222222", "abc123"] and ended == ["111111", "222222"]
 
 
 def test_an_orchestrators_session_whose_run_goes_on_leaves_its_sessions(api, monkeypatch):
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id: [])
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": [])
     state.sessions["g1"], state.sessions["g2"] = group_chat("g1"), group_chat("g2")  # the same run, 0a1b2c
     state.sessions["k1"] = Chat("k1")
     state.sessions["k1"].run_id, state.sessions["k1"].parent = "111111", "0a1b2c"
@@ -322,7 +328,7 @@ def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
 def test_deleting_a_runs_last_session_drops_what_its_agent_kept_of_it(api, monkeypatch):
     """#86: the run's agent home copy (its conversations) went nowhere, and piled up on the host."""
     forgotten = []
-    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or ["claude: busy"])
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or ["claude: busy"])
     state.sessions["c2"] = Chat("c2")  # the run goes on in another session
     assert api.delete("/api/sessions/c1").json() == {"failed": []} and forgotten == []
     assert api.delete("/api/sessions/c2").json() == {"failed": ["claude: busy"]} and forgotten == ["0a1b2c"]
@@ -363,6 +369,18 @@ def test_the_dashboards_state_is_one_call(api, monkeypatch):
     assert got["project_groups"] == {"proj": "work"}  # the start box picks a group, then one of its projects
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
+    assert got["runs"] == []  # no run's record on this machine
+
+
+def test_the_dashboards_state_lists_the_runs_records(api, monkeypatch):
+    """WEB-44, WEB-312: the runs whose records this machine keeps, as the dashboard reads them."""
+    run = {"run_id": "0a1b2c", "project": "proj", "group": "", "branch": "feat/x", "own": True, "role": "coder",
+           "parent": "", "started": 5.0, "deleted": True}
+    monkeypatch.setattr(roles, "about", lambda: [])
+    monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(projects, "group_of", lambda name: "work")
+    monkeypatch.setattr(recorded, "listed", lambda: [run])
+    assert api.get("/api/state").json()["runs"] == [run]
 
 
 def test_roles_are_read_written_and_deleted(api, monkeypatch):

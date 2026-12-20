@@ -6,6 +6,7 @@ import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
 import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
 import { resumeOf, startedBy } from '../lib/session';
+import { runItems } from '../lib/items';
 import { notify } from '../lib/notices';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
@@ -19,7 +20,7 @@ export interface ChatSession {
   /** The conversation. It changes in place: `version` goes up whenever it did. */
   transcript: Transcript;
   version: number;
-  /** What the project's plugins tie to this run (its pull request). */
+  /** What the project's plugins list of this run (its pull request, on the branch it works on: SET-82). */
   items: Item[];
   /** The roles there are, to name the one the session runs as. */
   roles: RoleInfo[];
@@ -97,8 +98,7 @@ export function useChatSession(id: string): ChatSession {
     const said = await server.getProject(session.project).catch(() => null);
     if (!said) return;
     described.current = true;
-    setItems([...(said.session_items ?? []), ...(said.run_items ?? []), ...(said.lists ?? []).flatMap(l => l.items)]
-      .filter(i => i.run_id === session.run_id));
+    setItems(runItems({ ...said, lists: said.lists ?? [] }, session.run_id, session.branch));
   }, [transcript]);
 
   const closeStream = useEventStream(server.eventsUrl(id), {

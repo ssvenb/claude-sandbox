@@ -128,13 +128,14 @@ def test_a_refresh_has_the_polling_service_call_the_projects_sources_and_is_its_
     """WEB-234, POLL-17: what the cleanup offers are listed from: the refresh's answer itself, not
     the kept view, which a push of an older view may have overwritten meanwhile (#277 review)."""
     plugins.viewed("p", {"lists": [], "run_items": [], "notes": []})  # older: no pull request yet
-    polling.answers["refresh"] = {"lists": [], "run_items": [{**GOOD, "on_delete": {"action": "close"}}, {"title": "x"}], "notes": []}
+    pr = {**GOOD, "branch": "feat/x", "on_delete": {"action": "close"}}
+    polling.answers["refresh"] = {"lists": [], "run_items": [pr, {"title": "x"}], "notes": []}
     said = plugins.refresh("p")
-    assert said["run_items"] == [{**GOOD, "on_delete": {"action": "close"}}]  # fit for the page
+    assert said["run_items"] == [pr]  # fit for the page
     assert polling.asked == [("refresh", "p")] and state.described["p"]["run_items"] == []  # the watch's to keep
-    s = NS(project="p", run_id="0a1b2c")
+    s = NS(project="p", run_id="0a1b2c", worked_on=lambda: "feat/x")
     state.sessions["a"] = s
-    assert plugins.offers(s) == [] and plugins.offers(s, said) == [{**GOOD, "on_delete": {"action": "close"}}]
+    assert plugins.offers(s) == [] and plugins.offers(s, said) == [pr]
 
 
 @pytest.mark.parametrize("error", [plugins.views.Failed("no polling service answers"), plugins.views.Refused("client refused"),
@@ -278,11 +279,15 @@ def test_an_offer_that_cannot_be_kept_is_still_the_projects_now(monkeypatch, tmp
     assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
 
 
-def test_a_runs_row_has_the_items_of_its_run_wherever_its_plugins_listed_them():
-    said = {"session_items": [{"run_id": "r1", "ref": "s"}], "run_items": [{"run_id": "r1", "ref": "r"}, {"run_id": "r2"}],
-            "lists": [{"items": [{"run_id": "r1", "ref": "l"}, {"ref": "none"}]}]}
-    assert [i["ref"] for i in plugins.run_items(said, "r1")] == ["s", "r", "l"]
-    assert plugins.run_items(said, None) == [] and plugins.run_items({}, "r1") == []
+def test_a_runs_items_are_its_sessions_and_those_on_the_branch_it_works_on_wherever_its_plugins_listed_them():
+    """GH-16, PLG-67: a session item naming the run, and run and section items on its branch (its
+    record's), each once; an item naming the run but on no branch of its is none of its."""
+    said = {"session_items": [{"run_id": "r1", "ref": "s"}, {"run_id": "r2", "ref": "other"}],
+            "run_items": [{"branch": "b1", "ref": "r", "url": "u"}, {"run_id": "r1", "ref": "tied"}, {"branch": "b2"}],
+            "lists": [{"items": [{"branch": "b1", "ref": "l"}, {"branch": "b1", "ref": "again", "url": "u"}, {"ref": "none"}]}]}
+    assert [i["ref"] for i in plugins.run_items(said, "r1", "b1")] == ["r", "l", "s"]
+    assert plugins.run_items(said, None, "") == [] and plugins.run_items({}, "r1", "b1") == []
+    assert [i["ref"] for i in plugins.run_items(said, "r9", "b1")] == ["r", "l"]
 
 
 def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
@@ -291,13 +296,14 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
     user said yes to, and says what failed."""
     close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}  # noqa: E731
     state.described["/p"] = {"lists": [], "run_items": [
-        {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
-        {"title": "PR 9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},
-        {"ref": "#2", "url": "u2", "run_id": "0a1b2c"},                          # merged: nothing to do
-        {"ref": "#4", "url": "u4", "run_id": "ffffff", "on_delete": close("4")},  # another run's
-        {"ref": "#5", "url": "u5", "run_id": "0a1b2c", "on_delete": "junk"},
+        {"ref": "#3", "url": "u3", "branch": "feat/x", "on_delete": close("3")},
+        {"title": "PR 9", "url": "u9", "branch": "feat/x", "on_delete": close("9")},
+        {"ref": "#2", "url": "u2", "branch": "feat/x"},                          # merged: nothing to do
+        {"ref": "#4", "url": "u4", "branch": "feat/y", "on_delete": close("4")},  # another run's branch
+        {"ref": "#5", "url": "u5", "branch": "feat/x", "on_delete": "junk"},
     ]}
-    s, other = NS(project="/p", run_id="0a1b2c"), NS(project="/p", run_id="0a1b2c")
+    on = lambda: "feat/x"  # noqa: E731  the branch its run's record keeps (SET-82)
+    s, other = NS(project="/p", run_id="0a1b2c", worked_on=on), NS(project="/p", run_id="0a1b2c", worked_on=on)
     state.sessions.update(a=s, b=other)
     assert plugins.offers(s) == []  # the run goes on in its other session
     del state.sessions["b"]

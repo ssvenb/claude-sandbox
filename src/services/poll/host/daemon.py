@@ -46,7 +46,9 @@ Its ops, each the driver's alone (POLL-01; the service interface's wire, hello f
 
 A project is polled from its first ask until its file is gone or the service leaves (POLL-03). A view
 is what compose.py makes of the sources' last results, in the catalog's order, with the catalog's
-agent, plugins and repo, and `described`: whether a source of the project has answered yet (POLL-15).
+agent, plugins and repo, `described`: whether a source of the project has answered yet (POLL-15),
+and `sources`: how each source's last call went (POLL-39), [{plugin, source, last_call: "succeeded" |
+"failed" | "not yet", error?}], so that a client never takes a failed source's kept result for a fresh one.
 """
 from __future__ import annotations
 
@@ -114,7 +116,8 @@ class Source:
     def __init__(self, plugin: str, name: str, seconds: float, timeout: float):
         self.plugin, self.name, self.seconds, self.timeout = plugin, name, seconds, timeout
         self.result: dict | None = None  # its last answer
-        self.note: str | None = None     # why its last call failed
+        self.note: str | None = None     # why its last call failed, as the view's notes say it
+        self.why: str | None = None      # why its last call failed, as the view's sources say it (POLL-39)
         self.running = False
         self.again = False               # a refresh or an action asked for a call
         self.last: float | None = None   # when its last call started
@@ -563,6 +566,7 @@ class Poll(Service):
             before = (s.result, s.note)
             if s.failing is None:
                 s.failing = Repeated(LOG, f"project {p.name}: plugin {s.plugin}'s source {s.name}")
+            s.why = None if ok else str(said)
             if ok:
                 s.result, s.note = said, None
                 s.failing.succeeded()  # LOG-36
@@ -582,7 +586,7 @@ class Poll(Service):
     def _compose(self, p: Project):
         """Has the project's view made anew (POLL-13) and sent to its subscribers where it changed
         (POLL-16). Called with the lock held. Until its catalog is in, the view is what it says of
-        the project at once; after, the composer makes it, outside the lock: the plugins' tie and
+        the project at once; after, the composer makes it, outside the lock: the plugins'
         map filters run there, each held to compose.FILTER_TIMEOUT."""
         if p.catalog is None:
             self._show(p, self.compose(p))
@@ -632,7 +636,8 @@ class Poll(Service):
 
     def _inputs(self, p: Project) -> tuple:
         """What its view is made of, as it is now (called with the lock held)."""
-        return (p.catalog, [(s.plugin, s.result, s.note) for s in p.sources.values()], p.error)
+        return (p.catalog, [(s.plugin, s.result, s.note, s.name, s.why, s.ended is not None)
+                            for s in p.sources.values()], p.error)
 
     def compose(self, p: Project) -> dict:
         """The project's view, at once (called with the lock held)."""
@@ -641,7 +646,7 @@ class Poll(Service):
     @staticmethod
     def compose_from(catalog, sources, error, runner=None, failed=None) -> dict:
         """Each plugin's part (its declarations, its sources' last results, why a call failed), in
-        the catalog's order, composed with the plugins' tie and map filters; the catalog's agent,
+        the catalog's order, composed with the plugins' map filters; the catalog's agent,
         plugins, repo and notes with it. Until a source answered, it says it is not described yet
         (POLL-15): a project whose plugins have none is described once its catalog is in."""
         if catalog is None:
@@ -649,20 +654,26 @@ class Poll(Service):
             view["notes"] = [error] if error else [NOT_DESCRIBED]
             return {**view, "described": False}
         parts = []
+        sources = [(*s, *(None,) * (6 - len(s))) for s in sources]  # (plugin, result, note, name, why, called)
         for entry in catalog["plugins"]:
-            mine = [(result, note) for plugin, result, note in sources if plugin == entry["name"]]
+            mine = [(result, note) for plugin, result, note, *_ in sources if plugin == entry["name"]]
             views = [entry.get("declarations") or {}, *(result for result, _ in mine if result is not None),
                      {"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]}]
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": list(entry.get("filters") or [])})
         view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
-        described = not sources or any(result is not None for _, result, _ in sources)
+        described = not sources or any(result is not None for _, result, *_ in sources)
         if error:
             view["notes"].append(error)
         if not described:
             view["notes"].append(NOT_DESCRIBED)
         return {**view, "agent": catalog.get("agent", ""), "plugins": [e["name"] for e in catalog["plugins"]],
                 "repo": catalog.get("repo", ""), "described": described,
+                # How each source's last call went (POLL-39): a failed one's kept result is no fresh one.
+                "sources": [{"plugin": plugin, "source": name or "",
+                             "last_call": "failed" if note else "succeeded" if called else "not yet",
+                             **({"error": why or note} if note else {})}
+                            for plugin, _, note, name, why, called in sources],
                 # The operations each of its plugins provides (POLL-13, PLG-56): {plugin: [operation, …]}.
                 "provides": {e["name"]: list(e["provides"]) for e in catalog["plugins"] if e.get("provides")}}
 

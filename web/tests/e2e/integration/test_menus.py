@@ -2,7 +2,7 @@
 web/tests/e2e/conftest.py (`board`)."""
 import json
 
-from support.browser import choices, choose
+from support.browser import RUN, choices, choose
 
 
 def test_the_gear_configures_the_projects_plugins_in_its_file(board):
@@ -237,7 +237,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 
     # …and on the branch of the open pull request picked, which the run is given again (--branch).
-    assert choices(board, "Branch") == ["New branch", "fix/by-hand"]  # #3 says no branch; #2 is merged
+    assert choices(board, "Branch") == ["New branch", f"claude-code/20261112-{RUN}", "fix/by-hand"]  # #3's and #4's; #2 is merged
     choose(board, "Branch", "fix/by-hand")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")

@@ -72,6 +72,34 @@ sums them up.
  7. DONE
    lead: summary to the user, deletes its sessions
    a person merges the pull request
+
+
+ OPTIONAL, OUTSIDE THE STEPS ABOVE  (the lead starts them only where the task needs them)
+
++------------+   only for a deeper technical analysis: researches the question, writes an
+| researcher |   LLM wiki under research/ (its assumptions with ASM IDs in
++------------+   research/assumptions.md); nothing outside research/
+   |
+   |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
+   v
+   approved, CI green: the lead uses its results
+   |
+   |  assumptions to test (or ones from the user, a task, a design discussion)
+   v
++--------------+   on a branch that holds the research it tests: builds the smallest experiment
+| poc-engineer |   per assumption under lab/<NNN>-<slug>/, gives each a verdict:
++--------------+   confirmed, refuted or inconclusive; nothing outside lab/
+   |
+   |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
+   v
+   approved, CI green: the lead hands on its verdicts
+   |
+   +-- on research/ assumptions --> a researcher (on a branch that holds the experiments)
+   |                                sets their statuses and its pages' Feasibility flags
+   |
+   +-- confirmed experiments -----> the requirements engineer (1.), on a branch that holds
+                                    them: a requirement that rests on one cites it,
+                                    `(PoC: lab/NNN-slug)`
 ```
 
 ## Questions along the way

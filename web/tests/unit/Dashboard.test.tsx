@@ -27,7 +27,7 @@ describe('Dashboard', () => {
     // Running and ended, under their group's heading; "quiet" has none.
     expect([...container.querySelectorAll('.orchestrators .cluster')].map(c => [c.querySelector('h3')!.textContent, [...c.querySelectorAll('.open')].map(o => o.textContent)]))
       .toEqual([['work', ['Split it up', 'Earlier']]]);
-    expect(container.querySelector('.running .parent')!.getAttribute('title')).toBe('Started by orchestrator ffffff (Split it up)');
+    expect(container.querySelector('.running .badge.parent')!.getAttribute('aria-label')).toBe('Started by orchestrator ffffff (Split it up)');
     expect([...container.querySelectorAll('.running .group > h3')].map(h => h.textContent)).toEqual(['demo']);
     // The start box: a group ("demo" is in none, so not offered: WEB-154), then one of its projects.
     fireEvent.click(screen.getByRole('button', { name: 'Group' }));
@@ -87,7 +87,7 @@ describe('Dashboard', () => {
     const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
     expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
     // Never on a window (WEB-32); what else a session publishes stays on its own, its branch known or not.
-    expect([...container.querySelectorAll('.running .window a.chip')].map(a => a.textContent)).toEqual([':3000', ':3000']);
+    expect([...container.querySelectorAll('.running .window a.badge')].map(a => a.getAttribute('aria-label'))).toEqual(['Server :3000, starting', 'Server :3000, starting']);
     expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-231)
     expect([...container.querySelectorAll('.running a.chip.live')].filter(a => a.textContent === 'demo')).toHaveLength(1);
     fireEvent.click(tag, { button: 0 });

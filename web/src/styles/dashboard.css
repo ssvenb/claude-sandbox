@@ -131,47 +131,74 @@
   .orchestrators .cluster > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .orchestrators .windows { display: flex; }
   .orchestrators .window { width: 270px; flex: none; }
-  /* A session's window (WEB-309..WEB-311): a card of one fixed height, in the band and in running now alike,
-     whatever it shows. On top its pills beside its buttons, then its name and what it is at, two lines
-     each at most, cut off with an ellipsis, what it is at along its foot; without pills, its name beside the buttons. A click anywhere on it but its buttons and pills opens it (SessionWindow's own handler). */
-  .window { --title: 15.5px; --title-line: 1.3; --doing-line: 19px;
-            position: relative; display: grid; grid-template: "chips acts" 24px "title title" auto "doing doing" minmax(0, 1fr) / minmax(0, 1fr) auto;
-            gap: 6px 8px; height: 140px; padding: 13px 10px 12px 16px; min-width: 0; text-align: left; cursor: pointer;
-            background: var(--panel); border: 1px solid var(--rule); border-radius: 14px;
-            box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
-            transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, opacity .15s ease; }
-  .window.bare { grid-template: "title acts" auto "doing doing" minmax(0, 1fr) / minmax(0, 1fr) auto; }
-  /* The colour along its top is cut to the card's own rounded shape: a layer as large as the card, painted 4px deep. */
-  .window::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
-                    background: linear-gradient(var(--top, var(--rule)) 4px, transparent 4px); }
-  .window.working, .window.starting { --top: var(--lamp-fill); }
-  .window.question { --top: var(--ask); border-color: var(--ask); background: linear-gradient(var(--ask-wash), transparent 70%), var(--panel); }
-  .window.idle { --top: var(--ok); }
-  .window:hover { border-color: color-mix(in srgb, var(--muted) 55%, var(--rule)); box-shadow: var(--shadow); transform: translateY(-1px); }
-  .window.question:hover { border-color: var(--ask); }
-  @media (prefers-reduced-motion: reduce) { .window, .window:hover { transition: none; transform: none; } }
+  /* A session's window (WEB-309..WEB-313): a quiet card of one fixed height, in the band and in running now
+     alike. Its status dot, title and buttons; what it is at, muted; a project group's run's `project · branch`,
+     muted and mono; a row of icon badges at its foot. One line each, cut with an ellipsis; the rest is in its
+     hover card. A click anywhere on it but its buttons and the badges that open something opens it. */
+  .window { position: relative; display: grid; align-content: start; gap: 4px 8px; height: 104px; padding: 11px 8px 10px 14px;
+            grid-template: "dot title acts" 24px "doing doing doing" 18px "branch branch branch" 16px "badges badges badges" 22px
+                           / auto minmax(0, 1fr) auto;
+            min-width: 0; text-align: left; cursor: pointer;
+            background: var(--panel); border: 1px solid var(--rule); border-radius: 12px;
+            box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+            transition: border-color .15s ease, box-shadow .15s ease, opacity .15s ease; }
+  .window.question { border-color: var(--ask); background: linear-gradient(var(--ask-wash), transparent 70%), var(--panel); }
+  .window:hover, .window:focus-within { border-color: color-mix(in srgb, var(--muted) 50%, var(--rule)); box-shadow: var(--shadow); }
+  .window.question:hover, .window.question:focus-within { border-color: var(--ask); }
+  @media (prefers-reduced-motion: reduce) { .window { transition: none; } }
   /* An ended run: greyed out, with its Resume button where the stop button was. */
   .window.ended { opacity: .6; background: var(--sunk); }
   .window.ended:hover, .window.ended:focus-within { opacity: 1; }
-  .window .acts { grid-area: acts; display: flex; align-items: flex-start; gap: 4px; margin-top: -3px; }
-  .window button.open { all: unset; grid-area: title; align-self: start; cursor: pointer; min-width: 0; border-radius: 6px;
-                        font-size: var(--title); font-weight: 650; letter-spacing: -.012em; line-height: var(--title-line); color: var(--ink);
-                        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .window.bare button.open { margin-top: 1px; }
+  .window > .dot { grid-area: dot; align-self: center; width: 8px; height: 8px; }
+  .window .acts { grid-area: acts; display: flex; align-items: center; gap: 2px; margin: -2px -2px 0 0; }
+  .window .acts .icon { opacity: .55; }
+  .window:hover .acts .icon, .window:focus-within .acts .icon { opacity: 1; }
+  .window button.open { all: unset; grid-area: title; align-self: center; cursor: pointer; min-width: 0; border-radius: 5px;
+                        font-size: 14.5px; font-weight: 620; letter-spacing: -.01em; line-height: 20px; color: var(--ink);
+                        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .window button.open:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
-  .window .doing { grid-area: doing; align-self: end; min-height: 0; color: var(--muted); font-size: 13px; line-height: var(--doing-line);
-                   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .window .doing.tool { font-family: var(--mono); font-size: 11.5px; color: color-mix(in srgb, var(--ink) 70%, var(--muted)); }
-  /* Its pills, on one line (not wrapped, as settings.css's `.chips` are): each cut at its end, the whole on hover (its title). */
-  .window .chips { grid-area: chips; display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
-  .window .chips > * { flex: none; max-width: 100%; }
-  .window .chips .role, .window .chips .parent, .window .chips .repo, .window .chips .branch {
-    display: block; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sunk);
-    color: var(--muted); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
-  .window .chips .role { color: var(--ink); font-weight: 550; }
-  .window .chips .parent, .window .chips .branch { flex: 0 1 auto; min-width: 0; }
-  .window .chips .repo { max-width: 45%; }  /* whole beside a long branch, which gives way first */
-  .window .chips .branch { font-family: var(--mono); font-size: 11px; }
+  .window .doing, .window .branch { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .window .doing { grid-area: doing; font-size: 12.5px; line-height: 18px; }
+  .window .doing.tool { font-family: var(--mono); font-size: 11.5px; }
+  .window .branch { grid-area: branch; font-family: var(--mono); font-size: 11px; line-height: 16px; }
+  /* Its badges (WEB-313): icons only, a count beside the pull requests'; their names are in the hover card. */
+  .window .badges { grid-area: badges; display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; margin-left: -5px; }
+  .badge { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px;
+           border-radius: 6px; color: var(--muted); text-decoration: none; }
+  .badge svg { width: 14px; height: 14px; }
+  .badge b { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  a.badge:hover { background: var(--sunk); color: var(--ink); }
+  a.badge:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
+  .badge.pr.ok { color: var(--ok); }
+  .badge.pr.fail { color: var(--fail); }
+  .badge.pr.done { color: var(--ask); }
+  .badge .lamp { width: 7px; height: 7px; }
+  .badge .lamp.up { border-color: var(--ok); background: var(--ok); }
+
+  /* A window's hover card (WEB-314): beside the window, in the top layer (placed by useHoverCard), its
+     status, whole title, all it is at, its project and branch, and each badge by name. */
+  .hovercard { position: fixed; inset: auto; margin: 0; width: 340px; max-width: calc(100vw - 16px); max-height: min(60vh, 420px); overflow: hidden;
+               padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink);
+               box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; }
+  .hovercard:popover-open { animation: drop .12s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .hovercard:popover-open { animation: none; } }
+  .hovercard p { margin: 0; }
+  .hovercard p + p { margin-top: 4px; }
+  .hovercard .says { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .hovercard .says .dot { width: 7px; height: 7px; }
+  .hovercard .title { font-weight: 620; font-size: 14px; }
+  .hovercard .doing { color: var(--muted); }
+  .hovercard .doing.tool, .hovercard .branch { font-family: var(--mono); font-size: 11.5px; }
+  .hovercard .branch { color: var(--muted); }
+  .hovercard ul { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+  .hovercard li { display: flex; align-items: flex-start; gap: 8px; min-height: 0; font-size: 12.5px; }
+  .hovercard li > :first-child { flex: none; margin-top: 2px; }
+  .hovercard li svg { width: 14px; height: 14px; color: var(--muted); }
+  .hovercard li.pr.ok svg { color: var(--ok); }
+  .hovercard li.pr.fail svg { color: var(--fail); }
+  .hovercard li .lamp { width: 7px; height: 7px; margin: 5px 3.5px 0; }
+  .hovercard li .lamp.up { border-color: var(--ok); background: var(--ok); }
+  .hovercard li small { display: block; color: var(--muted); font-size: 12px; white-space: pre-line; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }

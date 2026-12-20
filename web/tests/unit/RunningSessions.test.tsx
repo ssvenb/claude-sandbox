@@ -46,7 +46,7 @@ describe('RunningSessions', () => {
     const { container } = onBoard(<RunningSessions clusters={[{ group: '', projects: [{ project: '/p/demo', branches: [{ branch: '', items: [], sessions: [a, b, c] }] }] }]}
       itemsOf={() => []} roles={[{ name: 'coder', label: 'Coder' }, { name: 'reviewer' }]} startedBy={s => (s.parent ? 'Started by orchestrator ' + s.parent : '')} />);
     const windows = [...container.querySelectorAll('.window')];
-    expect(windows.map(w => w.querySelector('.role')?.textContent ?? null)).toEqual(['Coder', 'reviewer', null]);
-    expect(windows.map(w => w.querySelector('.parent')?.getAttribute('title') ?? null)).toEqual([null, 'Started by orchestrator ffffff', null]);
+    expect(windows.map(w => w.querySelector('.badge.role')?.getAttribute('aria-label') ?? null)).toEqual(['Role: Coder', 'Role: reviewer', null]);
+    expect(windows.map(w => w.querySelector('.badge.parent')?.getAttribute('aria-label') ?? null)).toEqual([null, 'Started by orchestrator ffffff', null]);
   });
 });

@@ -1,0 +1,10 @@
+# 2026-12-20T14:39:44Z docker 29.10.2 kernel 6.8.0-136-generic
+--- listening on 127.0.0.1:18710
+  [the host's loopback] http://127.0.0.1:18710/ -> 200
+  [another host-network container] http://127.0.0.1:18710/ -> 200
+  [bridged, host-gateway] http://host.docker.internal:18710/ -> URLError <urlopen error [Errno 111] Connection refused>
+  [bridged, gateway 172.17.0.1] http://172.17.0.1:18710/ -> URLError <urlopen error [Errno 111] Connection refused>
+  [bridged, its own 127.0.0.1] http://127.0.0.1:18710/ -> URLError <urlopen error [Errno 111] Connection refused>
+--- control: listening on 0.0.0.0:18711
+  [the host's loopback] http://127.0.0.1:18711/ -> 200
+  [bridged, gateway 172.17.0.1] http://172.17.0.1:18711/ -> 200

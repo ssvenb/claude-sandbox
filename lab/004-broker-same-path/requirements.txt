@@ -1,0 +1,6 @@
+# No Python packages: the experiment's code uses Python's standard library alone.
+# What it needs instead:
+#   docker (CLI and daemon; run here on Docker Engine 29.10.2), the user in a position to start a
+#   privileged container (here: the docker group of this nested sandbox), to run the broker as root;
+#   image python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 (pulled once);
+#   the repository's src/broker/broker.py and sandbox_api.py (the system under test, copied at run time).

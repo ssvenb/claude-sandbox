@@ -1,0 +1,18 @@
+# Root's unit of findings/07-redesign.md 7.5, with this stand-in's values (uid/gid 1000, HOME /home/%i).
+[Unit]
+Description=claude-sandbox host side of %i
+After=docker.service lab-broker.service
+Requires=docker.service
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f claude-sandbox-host-%i
+ExecStart=/usr/bin/docker run --rm --name claude-sandbox-host-%i \
+  --user 1000:1000 --userns host --network host --init \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -e HOME=/home/%i -v /home/%i:/home/%i -v /tmp:/tmp \
+  -v /run/claude-sandbox:/run/claude-sandbox \
+  -v /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro \
+  claude-sandbox-host:%i
+ExecStop=/usr/bin/docker stop -t 30 claude-sandbox-host-%i
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

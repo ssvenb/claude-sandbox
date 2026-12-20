@@ -1,0 +1,124 @@
++ docker version --format docker {{.Server.Version}}
+docker 29.10.2
++ uname -r
+6.8.0-136-generic
++ docker build -q -t lab023-systemd .
+sha256:2928bc2a155d7659562b8c0fcd3e326aab08ddbcb6673ba41c23593b7a5039b5
++ set +x
+=== 1-uid-capdrop: docker run --user 999:1000 --cap-drop ALL --security-opt no-new-privileges
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      Failed to mount tmpfs (type tmpfs) on /run (MS_NOSUID|MS_NODEV|MS_STRICTATIME "mode=0755,size=20%,nr_inodes=800k"): Operation not permitted
+      [!!!!!!] Failed to mount API filesystems.
+      Exiting PID 1...
+=== 2-root-default: docker run 
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      Failed to mount tmpfs (type tmpfs) on /run (MS_NOSUID|MS_NODEV|MS_STRICTATIME "mode=0755,size=20%,nr_inodes=800k"): Operation not permitted
+      [!!!!!!] Failed to mount API filesystems.
+      Exiting PID 1...
+=== 3-root-tmpfs: docker run --tmpfs /run --tmpfs /run/lock --tmpfs /tmp
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      Welcome to Debian GNU/Linux 13 (trixie)!
+      
+      Failed to create /init.scope control group: Read-only file system
+      Failed to allocate manager object: Read-only file system
+      [!!!!!!] Failed to allocate manager object.
+      Exiting PID 1...
+=== 4-root-sysadmin-rocgroup: docker run --cap-add SYS_ADMIN --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      Welcome to Debian GNU/Linux 13 (trixie)!
+      
+      Failed to create /init.scope control group: Read-only file system
+      Failed to allocate manager object: Read-only file system
+      [!!!!!!] Failed to allocate manager object.
+      Exiting PID 1...
+=== 5-root-sysadmin-unconfined-rocgroup: docker run --cap-add SYS_ADMIN --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      Welcome to Debian GNU/Linux 13 (trixie)!
+      
+      Failed to create /init.scope control group: Read-only file system
+      Failed to allocate manager object: Read-only file system
+      [!!!!!!] Failed to allocate manager object.
+      Exiting PID 1...
+=== 6-root-rwcgroup-nosysadmin: docker run --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+    running=true exit=0
+    is-system-running: running
+    user manager: active scope-ok plain dir (no tmpfs) 
+    log (last lines):
+               Starting systemd-user-sessions.service - Permit User Sessions...
+      [  OK  ] Started dbus.service - D-Bus System Message Bus.
+      [  OK  ] Finished systemd-user-sessions.service - Permit User Sessions.
+      [  OK  ] Started systemd-logind.service - User Login Management.
+      [  OK  ] Reached target multi-user.target - Multi-User System.
+      [  OK  ] Reached target graphical.target - Graphical Interface.
+=== 7-root-sysadmin-rwcgroup: docker run --cap-add SYS_ADMIN --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp
+    running=true exit=0
+    is-system-running: running
+    user manager: active scope-ok tmpfs 
+    log (last lines):
+               Starting systemd-user-sessions.service - Permit User Sessions...
+      [  OK  ] Started dbus.service - D-Bus System Message Bus.
+      [  OK  ] Finished systemd-user-sessions.service - Permit User Sessions.
+      [  OK  ] Started systemd-logind.service - User Login Management.
+      [  OK  ] Reached target multi-user.target - Multi-User System.
+      [  OK  ] Reached target graphical.target - Graphical Interface.
+=== 8-root-sysadmin-rwcgroup-unconfined: docker run --cap-add SYS_ADMIN --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+    running=true exit=0
+    is-system-running: running
+    user manager: active scope-ok tmpfs 
+    log (last lines):
+               Starting systemd-user-sessions.service - Permit User Sessions...
+      [  OK  ] Started dbus.service - D-Bus System Message Bus.
+      [  OK  ] Finished systemd-user-sessions.service - Permit User Sessions.
+      [  OK  ] Started systemd-logind.service - User Login Management.
+      [  OK  ] Reached target multi-user.target - Multi-User System.
+      [  OK  ] Reached target graphical.target - Graphical Interface.
+=== 9-uid-sysadmin-rwcgroup: docker run --user 999:1000 --cap-add SYS_ADMIN --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+    running=false exit=255
+    is-system-running: (no exec: container not running)
+    log (last lines):
+      
+      [0;1;38:5:185mFailed to copy os-release for propagation, ignoring: Permission denied
+      Failed to create /docker/06389e7d8fa74b10a898d0336734d45466961f1119c86c325cc3e8ff267f0165/init.scope control group: Permission denied
+      Failed to allocate manager object: Permission denied
+      [!!!!!!] Failed to allocate manager object.
+      Exiting PID 1...
+=== 10-root-capdrop-rwcgroup: docker run --cap-drop ALL --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock --tmpfs /tmp
+    running=true exit=0
+    is-system-running: degraded
+    failed units:
+      dbus.service loaded failed failed D-Bus System Message Bus
+      dbus.socket  loaded failed failed D-Bus System Message Bus Socket
+    user manager: Failed to connect to system scope bus via local transport: Connection refused inactive su: Authentication failure plain dir (no tmpfs) 
+    log (last lines):
+      [FAILED] Failed to start dbus.service - D-Bus System Message Bus.
+      See 'systemctl status dbus.service' for details.
+      [FAILED] Failed to start dbus.service - D-Bus System Message Bus.
+      See 'systemctl status dbus.service' for details.
+      [  OK  ] Reached target multi-user.target - Multi-User System.
+      [  OK  ] Reached target graphical.target - Graphical Interface.
+=== 11-privileged: docker run --privileged --cgroupns private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp
+    running=true exit=0
+    is-system-running: degraded
+    failed units:
+      sys-kernel-config.mount      loaded failed failed Kernel Configuration File System
+      sys-kernel-debug.mount       loaded failed failed Kernel Debug File System
+      sys-kernel-tracing.mount     loaded failed failed Kernel Trace File System
+      systemd-modules-load.service loaded failed failed Load Kernel Modules
+    user manager: active scope-ok tmpfs 
+    log (last lines):
+               Starting systemd-user-sessions.service - Permit User Sessions...
+      [  OK  ] Started dbus.service - D-Bus System Message Bus.
+      [  OK  ] Finished systemd-user-sessions.service - Permit User Sessions.
+      [  OK  ] Started systemd-logind.service - User Login Management.
+      [  OK  ] Reached target multi-user.target - Multi-User System.
+      [  OK  ] Reached target graphical.target - Graphical Interface.

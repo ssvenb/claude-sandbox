@@ -1,0 +1,4 @@
+# ASM-14's dependencies (no Python packages: standard library only)
+docker:dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+apk: python3 (Alpine, unpinned by apk; 3.14.11 when run)

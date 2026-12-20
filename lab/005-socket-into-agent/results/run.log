@@ -1,0 +1,22 @@
+== lab/005, 2026-12-20T14:41:55Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab005/broker.py --user node --socket /run/claude-sandbox-lab005/broker.sock --stage-dir /run/claude-sandbox-broker-lab005
+its socket: srw------- node root /run/claude-sandbox-lab005/broker.sock; its directory: drwxr-xr-x root
+
+The host-side container (S1's flags, $HOME, /tmp and the broker's directory at their own paths) serves /home/node/.local/state/lab005/runs/r1/sockets/0/s.sock and asks the broker for three agent containers
+    server in the host-side container: pid=55 uid=999 listening on /home/node/.local/state/lab005/runs/r1/sockets/0/s.sock
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/.local/state/lab005/runs/r1/sockets/0
+    srw------- 1 999 1000    0 Dec 20 14:41 /home/node/.local/state/lab005/runs/r1/sockets/0/s.sock
+(a) its directory mounted read-only at /run/svc, the agent as root (the image default)
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "6fde6579c49adaf26cfc52de263aa60f36d6e4b668bc2b5a2e6cf576bf55a4c7"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "agent container got: hello from the host-side container (pid 55); you said 'agent container pid=1 uid=0'; your SO_PEERCRED here: pid=0 uid=0 gid=0\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+(b) the same, the agent as the user (999:1000)
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "101ab84dc5c66cdb1de45d5e2ba806894a05256d00b20a66447eabb32d2495a1"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "agent container got: hello from the host-side container (pid 55); you said 'agent container pid=1 uid=999'; your SO_PEERCRED here: pid=0 uid=999 gid=1000\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+(c) the socket file itself as the source, at /run/one.sock
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "fe15086c2d28d0ca7cc4d9e73b69177dc0b82401628d35bd20ff00c0456211bd"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "agent container got: hello from the host-side container (pid 55); you said 'agent container pid=1 uid=999'; your SO_PEERCRED here: pid=0 uid=999 gid=1000\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+
+== done

@@ -1,0 +1,43 @@
+# 2026-12-20T14:43:33Z docker 29.10.2 kernel 6.8.0-136-generic
+host markers: {'/tmp/lab024/home/state': [225, 7345267], '/home/node/.lab024-root': [225, 7605864]}
+host: df of the two roots: overlayfs / overlayfs
+[1. both roots mounted at their identical paths]
+    /tmp/lab024/home/state: SAME (host dev=225 ino=7345267; here dev=225 ino=7345267)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> pass
+    exit=0
+[1b. the same, read-only, with root's unit's flags]
+    /tmp/lab024/home/state: SAME (host dev=225 ino=7345267; here dev=225 ino=7345267)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> pass
+    exit=0
+[1c. a parent mounted at its identical path (all of /tmp/lab024 and $HOME)]
+    /tmp/lab024/home/state: SAME (host dev=225 ino=7345267; here dev=225 ino=7345267)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> pass
+    exit=0
+[2. A not mounted at all]
+    /tmp/lab024/home/state: MISSING (not mounted at its host path)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> FAIL
+    exit=1
+[3. A mounted at a different path (/state)]
+    /tmp/lab024/home/state: MISSING (not mounted at its host path)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> FAIL
+    exit=1
+[4. another directory with a copy of the marker mounted at A's path]
+    /tmp/lab024/home/state: DIFFERENT (host dev=225 ino=7345267; here dev=225 ino=7345269)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> FAIL
+    exit=1
+[5. a named volume (holding a copy of the marker) at A's path]
+    /tmp/lab024/home/state: DIFFERENT (host dev=225 ino=7345267; here dev=2049 ino=17375413)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> FAIL
+    exit=1
+[6. the marker baked into the image at A's path]
+    /tmp/lab024/home/state: DIFFERENT (host dev=225 ino=7345267; here dev=92 ino=17382439)
+    /home/node/.lab024-root: SAME (host dev=225 ino=7605864; here dev=225 ino=7605864)
+    -> FAIL
+    exit=1

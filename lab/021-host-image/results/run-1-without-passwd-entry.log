@@ -1,0 +1,29 @@
+== build (2026-12-20T14:37:42Z, commit 5bfd281b)
+build: ok
+image: claude-sandbox-host:lab021 id=sha256:783a53d6709eda39fe2bbaa606ed5e60309b05347133a58fbd9e93141896115b size=1199358188 bytes
+== each program as --user 999:1000 --cap-drop ALL --security-opt no-new-privileges --userns host
+[0] python3 --version -> Python 3.13.5 
+[0] uv --version -> uv 0.14.0 (x86_64-unknown-linux-musl) 
+[0] /opt/venv/bin/python -c 'import fastapi,uvicorn,httpx,jwt,requests,websockets,google.auth;print("venv imports ok, python",__import__("sys").version.split()[0])' -> venv imports ok, python 3.13.5 
+[0] git --version -> git version 2.47.3 
+[0] jq --version -> jq-1.7 
+[0] openssl version -> OpenSSL 3.5.10 1 Dec 2026 (Library: OpenSSL 3.5.10 1 Dec 2026) 
+[255] ssh -V -> No user exists for uid 999 
+[127] openconnect --version -> sh: 1: openconnect: not found 
+[0] hostname -> e32f43418a4f 
+[0] oauth2-proxy --version -> oauth2-proxy v7.15.6 (built with go1.26.10) 
+[0] node --version -> v22.24.0 
+[0] npm --version -> 10.9.9 
+[0] claude --version -> 2.1.353 (Claude Code) 
+[0] ls /opt/web-dist/index.html -> /opt/web-dist/index.html 
+[0] test -s /etc/ssl/certs/ca-certificates.crt && echo ca-certificates bundle present -> ca-certificates bundle present 
+[0] python3 -c 'import os;print("uid",os.getuid(),"euid",os.geteuid(),open("/proc/self/status").read().split("CapEff:")[1].split()[0],"= CapEff")' -> uid 999 euid 999 0000000000000000 = CapEff 
+== versions of the apt packages
+ca-certificates 20250419+deb13u1
+git 1:2.47.3-0+deb13u1
+hostname 3.25
+jq 1.7.1-6+deb13u4
+openconnect 9.12-3+deb13u2
+openssh-client 1:10.0p1-7+deb13u4
+openssl 3.5.10-1~deb13u1
+python3 3.13.5-1

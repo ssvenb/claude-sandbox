@@ -1,0 +1,8 @@
+# 2026-12-20T14:39:37Z docker 29.10.2 kernel 6.8.0-136-generic
+agent's port published on 127.0.0.1:32768 (127.0.0.1:32768 )
+  [the host itself] http://127.0.0.1:32768/ -> 200
+  [host network] http://127.0.0.1:32768/ -> 200
+  [host network, A' flags] http://127.0.0.1:32768/ -> 200
+  [bridge, 127.0.0.1] http://127.0.0.1:32768/ -> URLError <urlopen error [Errno 111] Connection refused>
+  [bridge + host-gateway] http://host.docker.internal:32768/ -> URLError <urlopen error [Errno 111] Connection refused>
+  [bridge, the bridge gateway 172.17.0.1] http://172.17.0.1:32768/ -> URLError <urlopen error [Errno 111] Connection refused>

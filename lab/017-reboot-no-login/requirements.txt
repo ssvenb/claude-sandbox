@@ -1,0 +1,4 @@
+# ASM-17's dependencies (no Python packages: standard library only)
+debian:trixie@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
+  + apt (trixie): systemd systemd-sysv dbus libpam-systemd docker.io docker-cli procps python3 iptables ca-certificates uidmap
+python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14

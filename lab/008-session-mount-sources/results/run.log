@@ -1,0 +1,72 @@
+== lab/008, 2026-12-20T14:41:34Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab008/broker.py --user node --socket /run/claude-sandbox-lab008/broker.sock --stage-dir /run/claude-sandbox-broker-lab008
+its socket: srw------- node root /run/claude-sandbox-lab008/broker.sock; its directory: drwxr-xr-x root
+
+The host-side container makes the sources and hands each to the broker (sources held open while it asks)
+[pass_socket] /home/node/lab008-home/.local/state/claude-sandbox/sessions/runs/lab008run/sockets/0 (ro)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/state/claude-sandbox/sessions/runs/lab008run/sockets/0
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "192703b7d550e43b9a968e31a16bcb3962008260e99ea59ae38d0984f4139b1b"}}
+[credentials] /home/node/lab008-home/.local/state/claude-sandbox/credentials/runs/lab008run/credentials (ro)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/state/claude-sandbox/credentials/runs/lab008run/credentials
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "b7ad82453ceb9cfcd4cebf09314147fcdd312e93cc4bf3cfa9d4473d41d79e42"}}
+[credproxy] /home/node/lab008-home/.local/state/claude-sandbox/credproxy/runs/lab008run/sockets (ro)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/state/claude-sandbox/credproxy/runs/lab008run/sockets
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "71915a9198a343d71d05a9529ca681d63e72b04e2cacacc8e6444044aa96f17c"}}
+[delegation] /home/node/lab008-home/.local/state/claude-sandbox/delegation/runs/lab008run (ro)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/state/claude-sandbox/delegation/runs/lab008run
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "9175ac185c7999a93305a1750df7cfcb6fd5551fa54b596ed0376c4f89dc46c8"}}
+[agent_home] /home/node/lab008-home/.local/state/claude-sandbox/agent/homes/claude/lab008run (rw)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/state/claude-sandbox/agent/homes/claude/lab008run
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "8cb4ea4a357c83b2311d802f89481f67c536c3f6bc2702bc5dc3c5eba893fc1e"}}
+[workspace_mirror] /home/node/lab008-home/.agent-workspaces/lab008-project/lab008run (rw)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.agent-workspaces/lab008-project/lab008run
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "6035aeb175e2cd1d6149138e45d49d31401e77cc45e00b9ab4d04d3e9271b429"}}
+[data_dir] /home/node/lab008-home/.local/share/claude-sandbox/data/lab008-project (rw)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/share/claude-sandbox/data/lab008-project
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "4ff808a71a7250e1842eaa2bad2062c02c7e4ebc60cef819ce905798c9e235f0"}}
+[vscode_store_data] /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data (rw)
+    drwx------ 3 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "422274b5864e188d07fc93f00c4124704c68de5b0091e5af39e8f92cb6a28452"}}
+[vscode_store_data_data] /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data/data (rw)
+    drwx------ 3 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data/data
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "e894efa37b455f28c14db4e4724a16b9a469bd1b3608141f4bf692236e2ed4dd"}}
+[vscode_store_data_user] /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data/data/User (rw)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/data/data/User
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "ca98c8c6211865219446bc77543a87093492247d05d31376e0cd8f6d3460d51e"}}
+[vscode_settings_json] /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/settings.json (ro)
+    -rw-r--r-- 1 999 1000 3 Dec 20 14:41 /home/node/lab008-home/.local/share/claude-sandbox/vscode/lab008run/settings.json
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "0cfa525f0cd1206937f5f63a812a66cd5cf385293c15c2fbff77863d1be3562a"}}
+[vscode_web_socket_dir] /tmp/sandbox-vs-code-lab008run-m1k5w_sd (rw)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /tmp/sandbox-vs-code-lab008run-m1k5w_sd
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "76e46c46b1023d7937e4599e8fd68d7f08ab412935f7e266aadee7d68bddccb3"}}
+[vscode_plugin_dir_checkout_under_home] /home/node/lab008-home/claude-sandbox/plugins/vs-code/host (ro)
+    drwx------ 2 999 1000 4096 Dec 20 14:41 /home/node/lab008-home/claude-sandbox/plugins/vs-code/host
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "a98c572eef488dbd2157631fb7e9727f4928597b56bd185bc301b79938ecb04a"}}
+[vscode_plugin_dir_checkout_elsewhere] /workspace/plugins/vs-code/host (ro)
+    drwxr-xr-x 2 999 1000 4096 Dec 20 14:33 /workspace/plugins/vs-code/host
+    sandbox.create [uid=999 gid=1000] -> {"error": "refused: mount source '/workspace/plugins/vs-code/host': outside the directories the broker mounts from (/home/node, /tmp, /var/tmp)", "refused": true}
+[ca_certs] /usr/local/share/ca-certificates (ro)
+    drwxr-xr-x 2 root root 4096 Dec 19 02:56 /usr/local/share/ca-certificates
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "77fc12328a8206a9a147be6c19ee2d563d625f8f205a05680b389132b36050ef"}}
+
+Every accepted source in one container, started: what each mount shows
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "c52f4c886d38bff910c72d51fef64f49c166b60573f29153c28b73102f5e0d89"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/agent_home: made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/ca_certs: \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/credentials: made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/credproxy: route-0.sock \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/data_dir: made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/delegation: daemon.sock \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/pass_socket: vm.sock \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_plugin_dir_checkout_under_home: made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_settings_json: /m/vscode_settings_json \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_store_data: data made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_store_data_data: User \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_store_data_user: \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/vscode_web_socket_dir: web.sock \n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "/m/workspace_mirror: made-by \n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+
+Who owns this sandbox's checkout, and where: drwx------ 15 node node 4096 Dec 20 14:36 /workspace
+
+== done

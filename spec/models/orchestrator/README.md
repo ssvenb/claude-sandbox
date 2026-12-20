@@ -75,7 +75,7 @@ stateDiagram-v2
     state "Session started again" as Restarted
     state "Nothing changed" as Same
     state "Sessions and kept child runs listed" as Listed
-    state "Session deleted, branch and pull request kept; its run kept while an open item is on its branch (SVC-54)" as Gone
+    state "Session deleted, branch and pull request kept, its run kept while an open item is on its branch (SVC-54)" as Gone
     state "wait_sessions (below)" as Wait
     state "create_branch or merge_pull_request (below)" as Forge
 

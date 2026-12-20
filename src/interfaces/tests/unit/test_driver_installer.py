@@ -356,6 +356,7 @@ def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, mon
 def test_SVC_63_the_hourly_sweep_timer_runs_this_checkouts_run_sh_sweep_runs_enabled_and_started(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(installer, "systemctl", lambda *a: calls.append(a) or True)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
     i = install_of(tmp_path, monkeypatch, {})
     i.sweep_timer(True)
     service = (i.units / installer.SWEEP_SERVICE).read_text()
@@ -370,6 +371,7 @@ def test_SVC_63_the_hourly_sweep_timer_runs_this_checkouts_run_sh_sweep_runs_ena
 
 def test_SVC_64_without_systemd_no_sweep_timer_and_the_sweep_by_hand_said(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(installer, "systemctl", lambda *a: pytest.fail(f"systemctl {a}"))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     i = install_of(tmp_path, monkeypatch, {})
     i.sweep_timer(False)
     assert not (i.units / installer.SWEEP_TIMER).exists()

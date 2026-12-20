@@ -646,8 +646,9 @@ def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
 
 
 def drivers_calls(made: list, root=REPO) -> list:
-    """The calls of `made` that name none of the services' units (SVC-03): the drivers' alone."""
-    services = service_units(root)
+    """The calls of `made` that name none of the services' units (SVC-03) nor the sweep's timer (SVC-63):
+    the drivers' alone."""
+    services = service_units(root) | {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
     return [c for c in made if not services & set(c.split())]
 
 

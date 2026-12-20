@@ -70,6 +70,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     board.record(RUN)  # its run's record, which keeps the branch it works on (SET-82)
     board.reload()
     board.wait_for_selector(f"{HEADING} a.chip:has-text('demo')")
+    board.wait_for_selector(f"{ROW} a.chip:has-text('preview')")  # the row's chips all in: none moves under the click
     assert board.text_content(f"{HEADING} .name") == f"claude-code/20261112-{RUN}"
     assert board.query_selector(f"{ROW} a.chip:has-text('demo')") is None and board.query_selector(f"{HEADING} a.chip:has-text(':3000')") is None
     published = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text(':3000')"))

@@ -1,0 +1,47 @@
+checkout HEAD before: 5bfd281b, origin/main: a7f1b48d
+== (a) git pull --ff-only origin main, as 999:1000 (the checkout's owner)
+   From /home/node/lab019/origin
+    * branch              main       -> FETCH_HEAD
+      5bfd281b..a7f1b48d  main       -> origin/main
+   Updating 5bfd281b..a7f1b48d
+   Fast-forward
+    LAB019 | 1 +
+    1 file changed, 1 insertion(+)
+    create mode 100644 LAB019
+   HEAD now: a7f1b48d; LAB019 owned by: 999:1000; .git/FETCH_HEAD by: 999:1000
+== (b) the same pull as another uid (1234:1234), the alternative expected to fail
+   fatal: cannot change to '/home/node/lab019/checkout': Permission denied
+== (b2) the same pull as root in the container (capabilities kept, so past the modes): git's ownership check
+   fatal: detected dubious ownership in repository at '/home/node/lab019/checkout'
+   To add an exception for this directory, call:
+   
+== (c) install.sh's environment step, in the container: uv sync --frozen --no-dev --inexact, UV_PROJECT_ENVIRONMENT=/opt/venv (the image's venv)
+   Checked 28 packages in 5ms
+   exit 0
+   the checkout has a .venv afterwards: no
+== (c2) a sync that must install something (the dev group, as a uv.lock change would) into the image's root-owned venv
+     cause: Failed to create directory `/opt/venv/lib/python3.13/site-packages/iniconfig-2.3.1.dist-info`
+     cause: failed to create directory `/opt/venv/lib/python3.13/site-packages/iniconfig-2.3.1.dist-info`: Permission denied (os error 13)
+   exit 2
+== (c3) the same, into a venv the user owns (UV_PROJECT_ENVIRONMENT=/home/node/lab019/venv, under the mounted $HOME)
+   exit 0
+   venv ok
+== (d) the web UI's build in the mounted checkout (setup.sh: cd web && npm ci && npm run build)
+   exit 0
+   - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+   ✓ built in 2.26s
+   web/dist/index.html owned by: 999:1000
+== (e) the whole install.sh --yes --no-launchers in the container, as it is today (what is not the container's)
+   
+   ▸ Checking what the host needs
+     ✓ git
+     ✓ jq
+     ✓ curl
+     ✓ python3
+   ⚠️  install.sh: docker is missing: sandboxes are containers.
+   ⚠️  install.sh: sysbox-runc is not set up: the virtualization plugin's docker option runs sandboxes under it.
+   ⚠️  install.sh: Docker's build cache is not set up: below 40GB (in /etc/docker/daemon.json), nearly every session start rebuilds the image from scratch.
+   ❌ install.sh: Missing: docker. Have them installed as root, then run ./install.sh again:
+      run: sudo /home/node/lab019/checkout/install-host.sh --user node
+   exit 1
+   git status of the checkout: (empty = clean)

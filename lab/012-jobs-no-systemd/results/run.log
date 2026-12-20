@@ -1,0 +1,15 @@
+date: 2026-12-20T14:38:06Z  commit: 5bfd281b  docker: 29.10.2  kernel: 6.8.0-136-generic
+== (a) in the container: --user 999:1000 --userns host --network host --init --cap-drop ALL --security-opt no-new-privileges
+probe pid=55 uid=999 pid1='/sbin/docker-init -- python3 -I /workspace/lab/012-jobs-no-systemd/probe.py /workspace'
+jobs.scopes() -> None
+a job's answer -> 42
+a job's [pid, sid, pgid] -> [57, 57, 57] (probe's sid 1): own session = True
+a job past its timeout -> timeout: the job ran longer than 1 s, and was killed (after 1.0 s)
+processes left of it -> none
+== (b) on this machine (the sandbox, systemd-run installed, no user manager), the system python3
+probe pid=16871 uid=999 pid1='/sbin/docker-init -- /usr/local/lib/sandbox/orchestration/container/entrypoint.sh'
+jobs.scopes() -> None
+a job's answer -> 42
+a job's [pid, sid, pgid] -> [16874, 16874, 16874] (probe's sid 15010): own session = True
+a job past its timeout -> timeout: the job ran longer than 1 s, and was killed (after 1.0 s)
+processes left of it -> none

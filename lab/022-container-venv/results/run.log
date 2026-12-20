@@ -1,0 +1,25 @@
+host: /usr/bin/python3 Python 3.13.5, uv 0.14.0 (x86_64-unknown-linux-gnu); container: /usr/local/bin/python3
+Python 3.12.16
+== 1. the host makes the checkout's .venv (uv sync --frozen, its default groups)
+   home=/usr/bin version=3.13.5 python->/usr/bin/python3
+   host .venv ok: /tmp/lab022/checkout/.venv/bin/python 3.13.5 pytest 9.2.0
+== 2. the container runs the shared .venv's python as it is
+   docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: "/tmp/lab022/checkout/.venv/bin/python": stat /tmp/lab022/checkout/.venv/bin/python: no such file or directory
+== 3. the container runs 'uv run' (its own python) on the shared .venv
+    Downloaded playwright
+   Installed 38 packages in 198ms
+   container uv run ok: /tmp/lab022/checkout/.venv/bin/python 3.12.16
+   .venv now: home=/usr/local/bin version=3.12.16 python->/usr/local/bin/python3
+   the host after it: ./run.sh: 13: .venv/bin/python: not found
+== 4. the host makes its .venv again; the container uses UV_PROJECT_ENVIRONMENT=/tmp/cvenv, a path only it has
+   host .venv fingerprint before: fc44179d1c15f5d8 (home=/usr/bin version=3.13.5 python->/usr/bin/python3)
+   container uv run ok: /tmp/cvenv/bin/python 3.12.16 fastapi 0.165.0
+   host .venv fingerprint after:  fc44179d1c15f5d8 (home=/usr/bin version=3.13.5 python->/usr/bin/python3)
+   the host after it: host .venv ok: /tmp/lab022/checkout/.venv/bin/python 3.13.5 pytest 9.2.0
+   git status of the checkout: (empty = clean)
+== 5. a container whose python is the host's very path and version (/usr/bin/python3 Python 3.13.5) on the shared .venv
+   shared .venv as it is: ok 3.13.5
+   the container syncs it as the service's runtime would (uv sync --frozen --no-dev):
+    - pytest-xdist==3.9.0
+    - ruff==0.17.7
+   the host after it: ModuleNotFoundError: No module named 'pytest'

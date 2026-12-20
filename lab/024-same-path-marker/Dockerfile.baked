@@ -1,0 +1,4 @@
+# ASM-24 case: the marker copied into the image at the root's path (an image that "has" the path itself).
+FROM python@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+ARG ROOT
+COPY marker ${ROOT}/.claude-sandbox-marker

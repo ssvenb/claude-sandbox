@@ -1,0 +1,105 @@
+date: 2026-12-20T14:41:24Z  commit: 5bfd281b  docker: 29.10.2  kernel: 6.8.0-136-generic
+== (1) run A: a terminal session and a run's job, through the real daemon
+    start (a terminal session, run 0a1b2c) -> {'id': '603f092e', 'ui': 'terminal', 'status': 'working', 'exit': None}
+    open_run (job: job.py) -> {'ok': {'dir': '/tmp/lab013/home/.local/state/claude-sandbox/sessions/runs/0a1b2c'}}
+    holder pid=66, its process pid=67, the run's job pid=73, the run's process pid=71, printed 45 bytes
+  processes:
+    pid=1     ppid=0     pgid=1     sid=1     /sbin/docker-init -- python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs
+    pid=52    ppid=1     pgid=52    sid=1     python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs.json /tmp/lab013/ctl
+    pid=53    ppid=52    pgid=53    sid=53    /usr/local/bin/python3 -I …/src/services/sandbox/host/daemon.py
+    pid=66    ppid=53    pgid=66    sid=66    /usr/local/bin/python3 …/src/services/sandbox/host/holder.py …/sessions/603f092e --pty 24x80 -- sh -
+    pid=67    ppid=66    pgid=67    sid=67    sh -c i=0; while :; do i=$((i+1)); echo 0a1b2c tick $i; sleep 1; done
+    pid=71    ppid=57    pgid=71    sid=71    sleep 1000
+    pid=73    ppid=53    pgid=73    sid=73    python3 -I /tmp/lab013/job.py stage 0a1b2c 71
+== (2) the supervisor restarts the daemon: SIGTERM to its process group only (A')
+    supervisor -> {"name": "sandbox", "old": 53, "new": 88}
+    list -> [{'id': '603f092e', 'title': '0a1b2c', 'status': 'working', 'exit': None, 'lost': False}]
+  processes:
+    pid=1     ppid=0     pgid=1     sid=1     /sbin/docker-init -- python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs
+    pid=52    ppid=1     pgid=52    sid=1     python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs.json /tmp/lab013/ctl
+    pid=66    ppid=1     pgid=66    sid=66    /usr/local/bin/python3 …/src/services/sandbox/host/holder.py …/sessions/603f092e --pty 24x80 -- sh -
+    pid=67    ppid=66    pgid=67    sid=67    sh -c i=0; while :; do i=$((i+1)); echo 0a1b2c tick $i; sleep 1; done
+    pid=71    ppid=1     pgid=71    sid=71    sleep 1000
+    pid=73    ppid=1     pgid=73    sid=73    python3 -I /tmp/lab013/job.py stage 0a1b2c 71
+    pid=88    ppid=52    pgid=88    sid=88    /usr/local/bin/python3 -I …/src/services/sandbox/host/daemon.py
+  run 0a1b2c:
+    holder  pid=66   the same process alive: True; its parent: 1
+    process pid=67   the same process alive: True; its parent: 66
+    job     pid=73   the same process alive: True; its parent: 1
+    run     pid=71   the same process alive: True; its parent: 1
+    the daemon answers: True
+    snapshot -> printed 120 bytes (was 45), last: 0a1b2c tick 8; exit=None lost=False status=working
+    stage(run, wait 1) -> {'ok': None}
+    the job calls the daemon back (staged, its token) -> {"ok": null}
+    stage(run, wait 10) -> {'ok': {'entries': [], 'build': []}}
+== (3) run B, started by the restarted daemon; then the alternative: the daemon restarted with every
+   process under it, as a control-group kill (systemd without scopes) would
+    start (a terminal session, run 1b2c3d) -> {'id': 'ce58da2b', 'ui': 'terminal', 'status': 'working', 'exit': None}
+    open_run (job: job.py) -> {'ok': {'dir': '/tmp/lab013/home/.local/state/claude-sandbox/sessions/runs/1b2c3d'}}
+    holder pid=125, its process pid=126, the run's job pid=132, the run's process pid=130, printed 45 bytes
+  processes:
+    pid=1     ppid=0     pgid=1     sid=1     /sbin/docker-init -- python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs
+    pid=52    ppid=1     pgid=52    sid=1     python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs.json /tmp/lab013/ctl
+    pid=66    ppid=1     pgid=66    sid=66    /usr/local/bin/python3 …/src/services/sandbox/host/holder.py …/sessions/603f092e --pty 24x80 -- sh -
+    pid=67    ppid=66    pgid=67    sid=67    sh -c i=0; while :; do i=$((i+1)); echo 0a1b2c tick $i; sleep 1; done
+    pid=71    ppid=1     pgid=71    sid=71    sleep 1000
+    pid=73    ppid=1     pgid=73    sid=73    python3 -I /tmp/lab013/job.py stage 0a1b2c 71
+    pid=88    ppid=52    pgid=88    sid=88    /usr/local/bin/python3 -I …/src/services/sandbox/host/daemon.py
+    pid=125   ppid=88    pgid=125   sid=125   /usr/local/bin/python3 …/src/services/sandbox/host/holder.py …/sessions/ce58da2b --pty 24x80 -- sh -
+    pid=126   ppid=125   pgid=126   sid=126   sh -c i=0; while :; do i=$((i+1)); echo 1b2c3d tick $i; sleep 1; done
+    pid=130   ppid=117   pgid=130   sid=130   sleep 1000
+    pid=132   ppid=88    pgid=132   sid=132   python3 -I /tmp/lab013/job.py stage 1b2c3d 130
+    supervisor -> {"name": "sandbox", "old": 88, "new": 151}
+  run 1b2c3d:
+    holder  pid=125  the same process alive: False
+    process pid=126  the same process alive: False
+    job     pid=132  the same process alive: False
+    run     pid=130  the same process alive: True; its parent: 1
+    the daemon answers: True
+    snapshot -> printed 75 bytes (was 45), last: 1b2c3d tick 5; exit=-1 lost=False status=None
+    stage(run, wait 1) -> {'ok': None}
+  run 0a1b2c:
+    holder  pid=66   the same process alive: True; its parent: 1
+    process pid=67   the same process alive: True; its parent: 66
+    job     pid=73   the same process alive: True; its parent: 1
+    run     pid=71   the same process alive: True; its parent: 1
+    the daemon answers: True
+    snapshot -> printed 327 bytes (was 45), last: 0a1b2c tick 21; exit=None lost=False status=working
+    stage(run, wait 1) -> {'ok': {'entries': [], 'build': []}}
+== (4) the container itself restarted (docker restart: what an image update's re-creation does too)
+    list -> [{'id': '603f092e', 'title': '0a1b2c', 'status': None, 'exit': -1, 'lost': True}, {'id': 'ce58da2b', 'title': '1b2c3d', 'status': None, 'exit': -1, 'lost': False}]
+  processes:
+    pid=1     ppid=0     pgid=1     sid=1     /sbin/docker-init -- python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs
+    pid=54    ppid=1     pgid=54    sid=1     python3 -I …/lab/013-holder-survives-restart/supervisor.py /tmp/lab013/programs.json /tmp/lab013/ctl
+    pid=55    ppid=54    pgid=55    sid=55    /usr/local/bin/python3 -I …/src/services/sandbox/host/daemon.py
+  run 0a1b2c:
+    holder  pid=66   the same process alive: False
+    process pid=67   the same process alive: False
+    job     pid=73   the same process alive: False
+    run     pid=71   the same process alive: False
+    the daemon answers: True
+    snapshot -> printed 327 bytes (was 45), last: 0a1b2c tick 21; exit=-1 lost=True status=None
+    stage(run, wait 1) -> {'error': {'kind': 'not_found', 'message': 'stage: run 0a1b2c is not open on the sandbox service'}}
+== the supervisor's log
+    supervisor: started sandbox pid=53
+    supervisor: pid=52 pgid=52 control=/tmp/lab013/ctl.sock
+    supervisor: started sandbox pid=88
+    supervisor: restarted sandbox (group): 53 -> 88
+    supervisor: started sandbox pid=151
+    supervisor: restarted sandbox (tree): 88 -> 151
+    supervisor: started sandbox pid=55
+    supervisor: pid=54 pgid=54 control=/tmp/lab013/ctl.sock
+== the daemon's log (every daemon of the run)
+    2026-12-20T14:41:25+00:00 INFO sandbox service: serving (version unknown), listening on /tmp/lab013/home/.local/state/claude-sandbox/sessions/daemon.sock
+    2026-12-20T14:41:27+00:00 INFO sandbox service: run 0a1b2c: opened (process 71)
+    2026-12-20T14:41:31+00:00 INFO sandbox service: stops on SIGTERM
+    2026-12-20T14:41:32+00:00 INFO sandbox service: run 0a1b2c: taken back (process 71)
+    2026-12-20T14:41:32+00:00 INFO sandbox service: serving (version unknown), listening on /tmp/lab013/home/.local/state/claude-sandbox/sessions/daemon.sock
+    2026-12-20T14:41:37+00:00 INFO sandbox service: run 1b2c3d: opened (process 130)
+    2026-12-20T14:41:41+00:00 INFO sandbox service: stops on SIGTERM
+    2026-12-20T14:41:42+00:00 INFO sandbox service: run 0a1b2c: taken back (process 71)
+    2026-12-20T14:41:42+00:00 INFO sandbox service: run 1b2c3d: taken back (process 130)
+    2026-12-20T14:41:42+00:00 INFO sandbox service: serving (version unknown), listening on /tmp/lab013/home/.local/state/claude-sandbox/sessions/daemon.sock
+    2026-12-20T14:41:48+00:00 INFO sandbox service: run 0a1b2c: closed
+    2026-12-20T14:41:48+00:00 INFO sandbox service: run 1b2c3d: closed
+    2026-12-20T14:41:48+00:00 INFO sandbox service: serving (version unknown), listening on /tmp/lab013/home/.local/state/claude-sandbox/sessions/daemon.sock

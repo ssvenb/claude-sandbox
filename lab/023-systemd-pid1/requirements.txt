@@ -1,0 +1,1 @@
+# ASM-23: the Dockerfile is the dependency file (debian:trixie pinned by digest; systemd systemd-sysv dbus libpam-systemd from trixie)

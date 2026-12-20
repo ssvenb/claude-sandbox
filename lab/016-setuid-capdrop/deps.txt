@@ -1,0 +1,4 @@
+Images (pinned by digest in Dockerfile):
+  gcc:14@sha256:88d9a01a358648badc61610626de8e576d67aaa619f013159442fdb304cac595 (build stage only)
+  python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+No other dependency: whoami_caps.c is C with libc only, built static.

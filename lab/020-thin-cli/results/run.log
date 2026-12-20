@@ -1,0 +1,35 @@
+date: 2026-12-20T14:47:16Z  commit: 5bfd281b  docker: 29.10.2  kernel: 6.8.0-136-generic
+== (a) drivers/cli/main.py imported by a python3 alone (-I, no venv), from /
+    python 3.13.5 at /usr/bin/python3: imported; modules from neither the standard library nor the checkout: {'sitecustomize': '/usr/lib/python3.13/sitecustomize.py'}
+    python 3.9.25 at /usr/local/bin/python3: imported (no stdlib list before 3.10 to check the rest against)
+    python 3.10.22 at /usr/local/bin/python3: imported; modules from neither the standard library nor the checkout: {'_distutils_hack': '/usr/local/lib/python3.10/site-packages/_distutils_hack/__init__.py'}
+    python 3.11.18 at /usr/local/bin/python3: imported; modules from neither the standard library nor the checkout: {'_distutils_hack': '/usr/local/lib/python3.11/site-packages/_distutils_hack/__init__.py'}
+    python 3.12.16 at /usr/local/bin/python3: imported; modules from neither the standard library nor the checkout: none
+== (b) a terminal session started in the container (as the web UI's server would)
+    session: 1aa61b5d
+== (c) on the host, the system python3, no venv: run.sh --list, --attach (on a pty), --stop
+    SESSION   PROJECT  RUN  ROLE  PARENT  STATUS   STARTED           TITLE
+    1aa61b5d  -        -    -     -       working  2026-12-20 14:47  lab020
+    attached, the session's first line seen: True
+    typed 'hello from the host', the session's echo seen: True
+    Ctrl-P Ctrl-Q, detached: True
+    run.sh --attach exit status: 0
+    what the terminal showed:
+      | ready in pid 65, uid 999
+      | hello from the host
+      | the container got: hello from the host
+      | ⏏  Detached: session 1aa61b5d runs on.  run.sh --attach 1aa61b5d   run.sh --stop 1aa61b5d
+    --list from a python:3.9-slim container (its system python3), on the same socket:
+      SESSION   PROJECT  RUN  ROLE  PARENT  STATUS   STARTED           TITLE
+      1aa61b5d  -        -    -     -       working  2026-12-20 14:47  lab020
+    --list from a python:3.11-slim container (its system python3), on the same socket:
+      SESSION   PROJECT  RUN  ROLE  PARENT  STATUS   STARTED           TITLE
+      1aa61b5d  -        -    -     -       working  2026-12-20 14:47  lab020
+    Stopped 1aa61b5d.
+== (d) a run started from the host as run.sh starts one today (argv, cwd and env the host's)
+    runs.command() -> ['/usr/bin/python3', '/workspace/src/interfaces/driver/host/__main__.py'], cwd /home/node/lab020-cwd
+    held.terminal() refused: Failed: FileNotFoundError: [Errno 2] No such file or directory: '/home/node/lab020-cwd'
+    runs.command() -> ['/usr/bin/python3', '/workspace/src/interfaces/driver/host/__main__.py'], cwd /tmp/lab020/cwd
+    held.terminal() refused: Failed: FileNotFoundError: [Errno 2] No such file or directory
+== the daemon's log
+    2026-12-20T14:47:17+00:00 INFO sandbox service: serving (version unknown), listening on /tmp/lab020/home/.local/state/claude-sandbox/sessions/daemon.sock

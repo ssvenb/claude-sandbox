@@ -1,0 +1,40 @@
+# 2026-12-20T14:42:52Z docker 29.10.2 kernel 6.8.0-136-generic uid=999 gid=1000
+built lab016-suid:latest
+-rwsr-xr-x 1 0 0 939488 Dec 20 14:42 /usr/local/bin/whoami_caps
+[A': --user 999:1000 --cap-drop ALL --security-opt no-new-privileges]
+    ruid=999 euid=999 suid=999 | CapInh:	0000000000000000 | CapPrm:	0000000000000000 | CapEff:	0000000000000000 | CapBnd:	0000000000000000 | CapAmb:	0000000000000000 | NoNewPrivs:	1
+    open /etc/shadow: Permission denied
+    setuid(0): Operation not permitted
+[A' + --userns host --network host --init (root's unit's full flags)]
+    ruid=999 euid=999 suid=999 | CapInh:	0000000000000000 | CapPrm:	0000000000000000 | CapEff:	0000000000000000 | CapBnd:	0000000000000000 | CapAmb:	0000000000000000 | NoNewPrivs:	1
+    open /etc/shadow: Permission denied
+    setuid(0): Operation not permitted
+[control: --user 999:1000 --cap-drop ALL (no no-new-privileges)]
+    ruid=999 euid=0 suid=0 | CapInh:	0000000000000000 | CapPrm:	0000000000000000 | CapEff:	0000000000000000 | CapBnd:	0000000000000000 | CapAmb:	0000000000000000 | NoNewPrivs:	0
+    open /etc/shadow: OK (root's file read)
+    setuid(0): OK (became root)
+[control: --user 999:1000 --security-opt no-new-privileges (default caps)]
+    ruid=999 euid=999 suid=999 | CapInh:	0000000000000000 | CapPrm:	0000000000000000 | CapEff:	0000000000000000 | CapBnd:	00000000a80425fb | CapAmb:	0000000000000000 | NoNewPrivs:	1
+    open /etc/shadow: Permission denied
+    setuid(0): Operation not permitted
+[control: --user 999:1000 only (default caps, setuid honoured)]
+    ruid=999 euid=0 suid=0 | CapInh:	0000000000000000 | CapPrm:	00000000a80425fb | CapEff:	00000000a80425fb | CapBnd:	00000000a80425fb | CapAmb:	0000000000000000 | NoNewPrivs:	0
+    open /etc/shadow: OK (root's file read)
+    setuid(0): OK (became root)
+[A' flags: the user's own files on a bind mount stay the user's; a root-owned host file stays closed]
+mine
+999 1000
+cat: /etc/shadow: Permission denied
+[a root-owned 0755 host directory mounted rw (as /run/claude-sandbox is): who can write in it]
+drwxr-xr-x 2 0 0 4096 Dec 20 14:42 /tmp/lab016-rootdir
+ flags: --user 999:1000 --cap-drop ALL --security-opt no-new-privileges
+    ruid=999 euid=999 suid=999
+    create /tmp/lab016-rootdir/planted.sock: Permission denied
+ flags: --user 999:1000 --cap-drop ALL
+    ruid=999 euid=0 suid=0
+    create /tmp/lab016-rootdir/planted.sock: OK (written as this euid)
+total 0
+-rw-r--r-- 1 0 1000 0 Dec 20 14:42 planted.sock
+[a unix socket in a directory bind-mounted read-only: connect still works (so /run/claude-sandbox can be :ro)]
+  host server: accepted
+  client, mount :ro: connected

@@ -1,0 +1,28 @@
+(0) no entry for uid 999 in the image
+  pwd.getpwuid(999) -> KeyError 'getpwuid(): uid not found: 999'
+  token-auth _user() -> 'uid 999'
+  ssh -V -> exit 255: No user exists for uid 999
+  ssh -V, clean env -> exit 255: No user exists for uid 999
+(a0) entrypoint appends to /etc/passwd, as shipped (root 644)
+/lab/entry-append.sh: 3: cannot create /etc/passwd: Permission denied
+  entrypoint: cannot write /etc/passwd
+  pwd.getpwuid(999) -> KeyError 'getpwuid(): uid not found: 999'
+  token-auth _user() -> 'uid 999'
+  ssh -V -> exit 255: No user exists for uid 999
+  ssh -V, clean env -> exit 255: No user exists for uid 999
+(a) entrypoint appends to /etc/passwd made world-writable (666) in the image
+  pwd.getpwuid(999) -> name=user home=/home/node
+  token-auth _user() -> 'user'
+  ssh -V -> exit 0: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.10 1 Dec 2026
+  ssh -V, clean env -> exit 0: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.10 1 Dec 2026
+(b) nss_wrapper: LD_PRELOAD=libnss_wrapper.so with its own passwd and group
+  pwd.getpwuid(999) -> name=user home=/home/node
+  token-auth _user() -> 'user'
+  ssh -V -> exit 0: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.10 1 Dec 2026
+  ssh -V, clean env -> exit 255: No user exists for uid 999
+(c) the entry baked at build time (build args USER_UID=999 USER_GID=1000)
+  pwd.getpwuid(999) -> name=node home=/home/node
+  token-auth _user() -> 'node'
+  ssh -V -> exit 0: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.10 1 Dec 2026
+  ssh -V, clean env -> exit 0: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.10 1 Dec 2026
+versions: libnss-wrapper 1.1.16-1 openssh-client 1:10.0p1-7+deb13u4 

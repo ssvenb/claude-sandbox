@@ -1,0 +1,37 @@
+sha256:73cc1fbdf95ac6d641b28c9f359640ee6fa25a5b0541295a36d0d4700d44c094
+=== 1. boot the stand-in host (privileged, systemd PID 1)
+    systemd: degraded (failed units: sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-modules-load.service )
+=== 2. install (as install-host.sh would): user, userns-remap, broker, root's unit; never log in
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:e7f269f14e9f3457d3a63b7249a46d91b317441b910b74371b3b664ed9467e45
+Created symlink '/etc/systemd/system/multi-user.target.wants/lab-broker.service' → '/etc/systemd/system/lab-broker.service'.
+Created symlink '/etc/systemd/system/multi-user.target.wants/claude-sandbox-host@name.service' → '/etc/systemd/system/claude-sandbox-host@.service'.
+    docker: 26.1.5+dfsg1 [name=seccomp,profile=builtin name=userns name=cgroupns]
+    linger files: (none listed = no lingering)
+    units enabled: enabled enabled 
+    host-side container before the reboot: (none: never started)
+=== 3. reboot: a clean shutdown (SIGRTMIN+3 to systemd) and a fresh boot
+    reboot at 1797778078
+    systemd: degraded (failed units: sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-modules-load.service )
+=== 4. after the boot, nobody logged in
+    uptime of PID 1 (boot): 8 s
+    loginctl list-sessions: []
+    loginctl list-users: []
+    linger files: []
+    user@1000.service: inactive
+    claude-sandbox-host@name.service: active
+    docker ps:
+claude-sandbox-host-name Up 6 seconds claude-sandbox-host:name
+    docker inspect: user=1000:1000 userns=host net=host capdrop=[ALL] secopt=[no-new-privileges]
+    processes of uid 1000 (seen from the host):  1701 name /sbin/docker-init -- python3 /heartbeat.py; 1776 name python3 /heartbeat.py;
+    heartbeat: -rw-r--r-- 1 1000 1000 253 Dec 20 14:48 /home/name/heartbeat
+    heartbeat content: {"t": 1797778087.3429527, "uid": 1000, "broker": "{\"result\":[{\"id\":\"sha256:e7f269f14e9f3457d3a63b7249a46d91b317441b910b74371b3b664ed9467e45\",\"tags\":[\"claude-sandbox-host:name\"],\"labels\":{},\"created\":\"2026-12-20T14:47:57.234384808Z\"}]}"}
+    user-unit heartbeat (the alternative): cat: /home/name/user-heartbeat: No such file or directory
+    heartbeat written after the reboot: yes (1797778087 >= 1797778078)
+=== 5. control: the user logs in once (a login session), so the user unit starts
+    loginctl list-sessions while logged in: [c1 1000 name - 1928 background - no -
+c2 1000 name - 1998 manager - no -]
+    user-unit heartbeat: 1797778092

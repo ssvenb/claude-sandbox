@@ -1,0 +1,11 @@
+# 2026-12-20T14:40:27Z docker 29.10.2 kernel 6.8.0-136-generic
+  [host] gethostname()='e32f43418a4f' uid=999 host_id=433674d4fdac
+  [host network, 1st container] gethostname()='e32f43418a4f' uid=999 host_id=433674d4fdac
+  [host network, re-created] gethostname()='e32f43418a4f' uid=999 host_id=433674d4fdac
+  [host network, A' flags] gethostname()='e32f43418a4f' uid=999 host_id=433674d4fdac
+  [bridge, 1st container] gethostname()='9187ad725ced' uid=999 host_id=95886a63166f
+  [bridge, re-created] gethostname()='7e0a8732095a' uid=999 host_id=3abea5466315
+  [bridge, --hostname set to the host's] gethostname()='e32f43418a4f' uid=999 host_id=433674d4fdac
+--- UTS namespaces (own one even with host network, as Docker's reference says)
+  host: uts:[4026533181]
+  host network: uts:[4026532584]

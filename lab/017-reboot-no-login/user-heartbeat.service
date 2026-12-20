@@ -1,0 +1,7 @@
+# The alternative expected to lose: a user unit (today's deployment) of the same user, without lingering.
+[Unit]
+Description=user-unit heartbeat (lab)
+[Service]
+ExecStart=/bin/sh -c 'while :; do date +%%s > %h/user-heartbeat; sleep 2; done'
+[Install]
+WantedBy=default.target

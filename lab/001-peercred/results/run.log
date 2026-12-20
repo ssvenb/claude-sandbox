@@ -1,0 +1,19 @@
+# 2026-12-20T14:36:23Z docker 29.10.2 kernel 6.8.0-136-generic host uid=999 gid=1000
+server pid=1752 uid=999 gid=1000 socket mode=600
+  [host process: my pid=1754 uid=999 gid=1000] -> SO_PEERCRED pid=1754 uid=999 gid=1000
+  [container --user 999:1000: my pid=1 uid=999 gid=1000] -> SO_PEERCRED pid=1815 uid=999 gid=1000
+  [container --user 999:1000 --userns host: my pid=1 uid=999 gid=1000] -> SO_PEERCRED pid=2036 uid=999 gid=1000
+  [container --user 999:1000 --pid host: my pid=2263 uid=999 gid=1000] -> SO_PEERCRED pid=2263 uid=999 gid=1000
+  [container --user 999:1000, A' flags (host net, init, cap-drop ALL, nnp): my pid=55 uid=999 gid=1000] -> SO_PEERCRED pid=2556 uid=999 gid=1000
+  client (container --user 1234) uid=1234: connect failed: [Errno 13] Permission denied
+  [container as root: my pid=1 uid=0 gid=0] -> SO_PEERCRED pid=2869 uid=0 gid=0
+  client (user namespace: uid 0 inside = 50000 outside) uid=0: connect failed: [Errno 13] Permission denied
+server pid=3488 uid=999 gid=1000 socket mode=666
+  [host process: my pid=3498 uid=999 gid=1000] -> SO_PEERCRED pid=3498 uid=999 gid=1000
+  [container --user 999:1000: my pid=1 uid=999 gid=1000] -> SO_PEERCRED pid=3557 uid=999 gid=1000
+  [container --user 999:1000 --userns host: my pid=1 uid=999 gid=1000] -> SO_PEERCRED pid=3826 uid=999 gid=1000
+  [container --user 999:1000 --pid host: my pid=4051 uid=999 gid=1000] -> SO_PEERCRED pid=4051 uid=999 gid=1000
+  [container --user 999:1000, A' flags (host net, init, cap-drop ALL, nnp): my pid=54 uid=999 gid=1000] -> SO_PEERCRED pid=4339 uid=999 gid=1000
+  [container --user 1234: my pid=1 uid=1234 gid=1234] -> SO_PEERCRED pid=4447 uid=1234 gid=1234
+  [container as root: my pid=1 uid=0 gid=0] -> SO_PEERCRED pid=4665 uid=0 gid=0
+  [user namespace: uid 0 inside = 50000 outside: my pid=1 uid=0 gid=0] -> SO_PEERCRED pid=4883 uid=50000 gid=50000

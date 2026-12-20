@@ -1,0 +1,10 @@
+# The real broker (src/broker/broker.py, copied root-owned to /opt/broker), as root's system service.
+# (On a real host install-host.sh's socket unit activates it; a plain service is enough here.)
+[Unit]
+Description=claude-sandbox broker (lab)
+After=docker.service
+Requires=docker.service
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/broker/broker.py --user name
+[Install]
+WantedBy=multi-user.target

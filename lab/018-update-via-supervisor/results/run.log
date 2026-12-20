@@ -1,0 +1,84 @@
+date: 2026-12-20T14:44:14Z  commit: 5bfd281b  docker: 29.10.2  kernel: 6.8.0-136-generic
+image: Python 3.13.18 git version 2.47.3 
+== (1) a terminal session and a run's job through the real sandbox daemon; every daemon answers
+    start (a terminal session, run 0a1b2c) -> {'id': 'e3667f05', 'ui': 'terminal', 'status': 'working', 'exit': None}
+    open_run (job: job.py) -> {'ok': {'dir': '/tmp/lab018/home/.local/state/claude-sandbox/sessions/runs/0a1b2c'}}
+    holder pid=90, its process pid=91, the run's job pid=97, the run's process pid=95, printed 45 bytes
+  processes:
+    pid=1     ppid=0     pgid=1     sid=1     /sbin/docker-init -- python3 -I …/lab/018-update-via-supervisor/supervisor.py /tmp/lab018/programs.j
+    pid=53    ppid=1     pgid=53    sid=1     python3 -I …/lab/018-update-via-supervisor/supervisor.py /tmp/lab018/programs.json /tmp/lab018/ctl.s
+    pid=54    ppid=53    pgid=54    sid=54    /usr/local/bin/python3 -I …/src/services/sandbox/host/daemon.py
+    pid=56    ppid=53    pgid=56    sid=56    /usr/local/bin/python3 -I …/src/services/credentials/host/daemon.py
+    pid=58    ppid=53    pgid=58    sid=58    /usr/local/bin/python3 -I …/src/services/plugin_data/host/daemon.py
+    pid=60    ppid=53    pgid=60    sid=60    /usr/local/bin/python3 -I …/src/services/agent/host/daemon.py
+    pid=62    ppid=53    pgid=62    sid=62    /usr/local/bin/python3 -I …/src/services/poll/host/daemon.py python3 -I …/src/interfaces/driver/host
+    pid=64    ppid=53    pgid=64    sid=64    /usr/local/bin/python3 -I …/src/services/credproxy/host/daemon.py python3 -I …/src/interfaces/driver
+    pid=66    ppid=53    pgid=66    sid=66    python3 -I …/lab/018-update-via-supervisor/web.py 18718 /tmp/lab018/checkout /tmp/lab018/ctl.sock …
+    pid=90    ppid=54    pgid=90    sid=90    /usr/local/bin/python3 …/src/services/sandbox/host/holder.py …/sessions/e3667f05 --pty 24x80 -- sh -
+    pid=91    ppid=90    pgid=91    sid=91    sh -c i=0; while :; do i=$((i+1)); echo 0a1b2c tick $i; sleep 1; done
+    pid=95    ppid=82    pgid=95    sid=95    sleep 1000
+    pid=97    ppid=54    pgid=97    sid=97    python3 -I /tmp/lab018/job.py stage 0a1b2c 95
+    sessions     hello -> sandbox
+    credentials  hello -> credentials
+    plugin-data  hello -> plugin-data
+    agent        hello -> agent
+    poll         hello -> poll
+    credproxy    hello -> credproxy
+== (2) the programs before the update (supervisor status); the web server, from the host's loopback
+    supervisor -> {"sandbox": 54, "credentials": 56, "plugin-data": 58, "agent": 60, "poll": 62, "credproxy": 64, "web": 66}
+    GET http://127.0.0.1:18718/ -> {"pid": 66, "since": 1797777856.3052447}
+   checkout at: a61dd0a one
+== (3) the update, asked of the web server from the host: POST /update
+    POST http://127.0.0.1:18718/update -> {"sync": {"restarting": false, "failed": []}, "restarted": [{"name": "sandbox", "old": 54, "new": 142}, {"name": "credentials", "old": 56, "new": 146}, {"name": "plugin-data", "old": 58, "new": 150}, {"name": "agent", "old": 60, "new": 154}, {"name": "poll", "old": 62, "new": 158}, {"name": "credproxy", "old": 64, "new": 162}], "then": "web restarts itself, last"}
+== (4) after it
+    supervisor -> {"sandbox": 142, "credentials": 146, "plugin-data": 150, "agent": 154, "poll": 158, "credproxy": 162, "web": 169}
+    GET http://127.0.0.1:18718/ -> {"pid": 169, "since": 1797777864.861551}
+   checkout at: b6e42ff two
+    sessions     hello -> sandbox
+    credentials  hello -> credentials
+    plugin-data  hello -> plugin-data
+    agent        hello -> agent
+    poll         hello -> poll
+    credproxy    hello -> credproxy
+  run 0a1b2c:
+    holder  pid=90   the same process alive: True; its parent: 1
+    process pid=91   the same process alive: True; its parent: 90
+    job     pid=97   the same process alive: True; its parent: 1
+    run     pid=95   the same process alive: True; its parent: 1
+    the daemon answers: True
+    snapshot -> printed 183 bytes (was 45), last: 0a1b2c tick 12; exit=None lost=False status=working
+    stage(run, wait 1) -> {'ok': None}
+    the job calls the daemon back (staged, its token) -> {"ok": null}
+    stage(run, wait 10) -> {'ok': {'entries': [], 'build': []}}
+== the supervisor's log
+    supervisor: started sandbox pid=54
+    supervisor: started credentials pid=56
+    supervisor: started plugin-data pid=58
+    supervisor: started agent pid=60
+    supervisor: started poll pid=62
+    supervisor: started credproxy pid=64
+    supervisor: started web pid=66
+    supervisor: pid=53 pgid=53 control=/tmp/lab018/ctl.sock
+    supervisor: started sandbox pid=142
+    supervisor: restarted sandbox (group): 54 -> 142
+    supervisor: started credentials pid=146
+    supervisor: restarted credentials (group): 56 -> 146
+    supervisor: started plugin-data pid=150
+    supervisor: restarted plugin-data (group): 58 -> 150
+    supervisor: started agent pid=154
+    supervisor: restarted agent (group): 60 -> 154
+    supervisor: started poll pid=158
+    supervisor: restarted poll (group): 62 -> 158
+    supervisor: started credproxy pid=162
+    supervisor: restarted credproxy (group): 64 -> 162
+    supervisor: started web pid=169
+    supervisor: restarted web (group): 66 -> 169
+== the sandbox daemon's log
+    2026-12-20T14:44:16+00:00 INFO sandbox service: serving (version 5bfd281ba894), listening on /tmp/lab018/home/.local/state/claude-sandbox/sessions/daemon.sock
+    2026-12-20T14:44:19+00:00 INFO sandbox service: run 0a1b2c: opened (process 95)
+    2026-12-20T14:44:23+00:00 INFO sandbox service: stops on SIGTERM
+    2026-12-20T14:44:24+00:00 INFO sandbox service: run 0a1b2c: taken back (process 95)
+    2026-12-20T14:44:24+00:00 INFO sandbox service: serving (version 5bfd281ba894), listening on /tmp/lab018/home/.local/state/claude-sandbox/sessions/daemon.sock
+== the web server's log
+    web (stand-in) pid=66 on 127.0.0.1:18718
+    web (stand-in) pid=169 on 127.0.0.1:18718

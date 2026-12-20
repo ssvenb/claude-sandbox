@@ -1,0 +1,46 @@
+=== start the remapped daemon (dind, privileged)
+Python 3.14.11
+host-side image claude-sandbox-host:name = sha256:723f5e668f1236dad0dddf33cafd94cf6761ae91d42885cc04213133fb41d6d9
+--- host:  0 100000 65536  (the dind container's own map)
+dockerd 29.10.2, security options: [name=seccomp,profile=builtin name=userns name=cgroupns]
+--- /etc/subuid: dockremap:10000:50000
+total 0
+srw-------    1 999      0                0 Dec 20 14:44 broker.sock
+srw-rw-rw-    1 0        0                0 Dec 20 14:44 peer.sock
+
+=== (a) root's unit as sketched: --userns host
+  in container: uid=999 gid=999 HOME=/home/name
+  host's SO_PEERCRED saw uid 999
+  wrote /home/name/lab014/run1/f
+  broker sandbox.create -> {"result": {"id": "1092480fbe7c54c2450a51d40a15b6458a265c57cbd360567e866032ec319121"}}
+    peercred: [uid 999 in container] -> uid=999 gid=999
+  on the host: -rw-r--r--    1 999      999             31 Dec 20 14:44 /home/name/lab014/run1/f
+  start the agent container the broker created:
+    {'err': 'Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "proc" to rootfs at "/proc": mount src=proc, dst=/proc, dstFd=/proc/thread-self/fd/15, flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not permitted'}
+    {'exit': 1}
+
+=== (b) the alternative: the same flags without --userns host
+docker: Error response from daemon: cannot share the host's network namespace when user namespaces are enabled
+
+Run 'docker run --help' for more information
+  on the host: ls: /home/name/lab014/run1/f: No such file or directory
+
+=== (b2) the alternative that docker accepts: without --userns host and without --network host
+docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "proc" to rootfs at "/proc": mount src=proc, dst=/proc, dstFd=/proc/thread-self/fd/15, flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not permitted
+
+Run 'docker run --help' for more information
+  on the host: ls: /home/name/lab014/run1/f: No such file or directory
+  and a file the remapped container may write (/tmp): owner on the host:
+docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "proc" to rootfs at "/proc": mount src=proc, dst=/proc, dstFd=/proc/thread-self/fd/15, flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not permitted
+
+Run 'docker run --help' for more information
+
+=== (c) without --userns host and without --network host: is the container remapped?
+  uid_map: docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "proc" to rootfs at "/proc": mount src=proc, dst=/proc, dstFd=/proc/thread-self/fd/15, flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not permitted
+  uid_map: 
+  uid_map: Run 'docker run --help' for more information
+
+=== (d) with --userns host: the uid map is the host's
+  uid_map:          0     100000      65536
+
+--- broker log:

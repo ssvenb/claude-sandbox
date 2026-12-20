@@ -1,0 +1,17 @@
+# 2026-12-20T14:38:23Z docker 29.10.2 kernel 6.8.0-136-generic
+lab006-sender namespaces: mnt:[4026532841] pid:[4026532844] net:[4026532982] 
+lab006-receiver namespaces: mnt:[4026533040] pid:[4026533043] net:[4026533179] 
+--- a client in the receiver's own namespaces, TCP 127.0.0.1:46061 (control: its loopback is another one)
+  refused: [Errno 111] Connection refused
+--- a client in the sender's namespaces (where the listeners were made), which no longer holds them
+client: tcp answer: 'hello from receiver pid 1'
+client: unix answer: 'hello from receiver pid 1'
+--- sender log
+sender pid=1 tcp=('127.0.0.1', 46061) unix=/tmp/private/l.sock (only in this container)
+sender: sent both listening descriptors; closing its own copies
+sender: its open socket descriptors now: [] (none: only the receiver holds the listeners)
+--- receiver log
+receiver pid=1 got b'tcp,unix': tcp ('127.0.0.1', 46061), unix '/tmp/private/l.sock'; /tmp/private exists here: False
+receiver: accepted on the tcp listener: 'client via tcp'
+receiver: accepted on the unix listener: 'client via unix'
+receiver: exited exit=0

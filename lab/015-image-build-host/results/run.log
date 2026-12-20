@@ -1,0 +1,31 @@
+== lab/015, 2026-12-20T14:42:00Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab015/broker.py --user node --socket /run/claude-sandbox-lab015/broker.sock --stage-dir /run/claude-sandbox-broker-lab015
+its socket: srw------- node root /run/claude-sandbox-lab015/broker.sock; its directory: drwxr-xr-x root
+
+(a) who the client is, and that it has no Docker of its own
+uid=999 gid=1000 groups=1000
+ls: cannot access '/var/run/docker.sock': No such file or directory
+no docker CLI
+
+(b) image.build --tag claude-sandbox-host:node, the context streamed through the broker
+    image.build [uid=999 gid=1000] -> {"err": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load remote build context\n#1 CACHED\n\n#2 copy /context /\n#2 CACHED\n\n#3 [internal] load metadata for docker.io/library/python@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14\n#3 DONE 0.0s\n\n#4 [1/2] FROM docker.io/library/python@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0
+    image.build [uid=999 gid=1000] -> {"exit": 0}
+
+(c) image.list, through the broker
+    image.list [uid=999 gid=1000] -> {"result": [{"id": "sha256:11d60c904780a629da6aeadcc595d90c33e5f9560da33500c9d55ca3a8c9daed", "tags": ["claude-sandbox-host:node"], "labels": {"claude-sandbox.lab": "015", "claude-sandbox.owner": "999"}, "created": "2026-12-20T14:40:24.562269503Z"}]}
+
+(d) image.build with a tag outside claude-agent / claude-sandbox-* (lab015-host:node)
+    image.build [uid=999 gid=1000] -> {"error": "refused: image tag 'lab015-host:node'", "refused": true}
+    image.build [uid=999 gid=1000] -> ConnectionResetError: [Errno 104] Connection reset by peer
+
+(e) what Docker itself holds (read with the docker CLI here, not by the client)
+    [claude-sandbox-host:node] sha256:11d60c904780a629da6aeadcc595d90c33e5f9560da33500c9d55ca3a8c9daed labels={"claude-sandbox.lab":"015","claude-sandbox.owner":"999"}
+    
+    Error response from daemon: No such image: lab015-host:node
+
+(f) root (as root's unit would) runs the built image with S1's flags
+    built through the broker's image.build
+    Python 3.12.16
+    uid=999 gid=1000 groups=1000
+
+== done

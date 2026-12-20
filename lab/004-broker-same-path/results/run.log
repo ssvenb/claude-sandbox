@@ -1,0 +1,28 @@
+== lab/004, 2026-12-20T14:41:49Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab004/broker.py --user node --socket /run/claude-sandbox-lab004/broker.sock --stage-dir /run/claude-sandbox-broker-lab004
+its socket: srw------- node root /run/claude-sandbox-lab004/broker.sock; its directory: drwxr-xr-x root
+
+(a) a directory the host-side container made under $HOME, mounted at its own path
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "07cadf20961b1e1dd5453b12180ec2ada7c5ff658a544f6127ed8d76eb302d4d"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "written-in-the-host-side-container\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+    on the host: written-in-the-host-side-container
+
+(b) a path that exists only inside the container (its own /var/tmp, an allowed root on the host, not mounted)
+    sandbox.create [uid=999 gid=1000] -> {"error": "refused: mount source '/var/tmp/lab004-only-here': No such file or directory", "refused": true}
+    on the host: ls: cannot access '/var/tmp/lab004-only-here': No such file or directory
+
+(c) a host directory named by a different in-container path (/state), not under an allowed root
+    sandbox.create [uid=999 gid=1000] -> {"error": "refused: mount source '/state/run2': outside the directories the broker mounts from (/home/node, /tmp, /var/tmp)", "refused": true}
+
+(d) a host directory (/home/node/.local/state/lab004/real) mounted at a different in-container path that ALSO exists on the host (/home/node/.local/state/lab004/decoy)
+    in the container, /home/node/.local/state/lab004/decoy/f: written-in-the-host-side-container
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "1d5d835317d5c25b4fbf8bdcfd6b5e21bbe30cd5161b0b2f363e0168b48aa4c5"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "the host's own decoy, never written by the services\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+    on the host: /home/node/.local/state/lab004/real/f: written-in-the-host-side-container; /home/node/.local/state/lab004/decoy/f: the host's own decoy, never written by the services
+
+(e) a symlink the container made, at the same path, pointing at (a)'s directory
+    sandbox.create [uid=999 gid=1000] -> {"error": "refused: mount source '/home/node/.local/state/lab004/link': a symlink", "refused": true}
+
+== done

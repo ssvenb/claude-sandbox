@@ -1,0 +1,9 @@
+# 2026-12-20T14:38:59Z docker 29.10.2 kernel 6.8.0-136-generic
+sender: run pid=66 marker=lab007-run-1-1797777539870752587 (in the sender's PID namespace)
+  JSON handed: {"pid": 66, "marker": "lab007-run-1-1797777539870752587"}
+--- receivers
+  [own PID namespace, fresh container] /proc/66: no such process
+  [own PID namespace, a container with processes] /proc/66: 66 (sleep) -> a DIFFERENT process: b'sleep 600 '
+  [--pid container:lab007-sender] /proc/66: 66 (python3) -> SAME process (marker found)
+  [the host (the sandbox's PID namespace)] /proc/66: no such process
+  [--pid host] /proc/66: no such process

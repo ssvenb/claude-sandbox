@@ -1,0 +1,38 @@
+== lab/002, 2026-12-20T14:41:44Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+user: uid=999(node) gid=1000(node) groups=1000(node),996(docker)
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab002/broker.py --user node --socket /run/claude-sandbox-lab002/broker.sock --stage-dir /run/claude-sandbox-broker-lab002
+its socket: srw------- node root /run/claude-sandbox-lab002/broker.sock; its directory: drwxr-xr-x root
+
+(0) baseline: a host process as the user
+    host.info [uid=999 gid=1000] -> {"result": {"runtimes": ["io.containerd.runc.v2", "runc"], "version": "29.10.2"}}
+
+(a) host-side container --user 999:1000 --userns host --cap-drop ALL --security-opt no-new-privileges
+uid=999 gid=1000 groups=1000
+    ls: cannot access '/var/run/docker.sock': No such file or directory
+    sandbox.create [uid=999 gid=1000] -> {"result": {"id": "d2b47d6c4bad8ac786deac2ca1c506833265fa8a77bb3039c21aacece1411e0b"}}
+    sandbox.start [uid=999 gid=1000] -> {"out": "written-in-the-host-side-container\n"}
+    sandbox.start [uid=999 gid=1000] -> {"out": "uid=0(root) gid=0(root) groups=0(root)\n"}
+    sandbox.start [uid=999 gid=1000] -> {"exit": 0}
+    what docker was handed as that mount's source (the broker's staged bind, not the path):
+    /run/claude-sandbox-broker-lab002/eaa06d2b8c150e0e/1 -> /run/x; label claude-sandbox.owner=999
+
+(b) the same container as root (uid 0, Docker's default capabilities: CAP_DAC_OVERRIDE passes the socket's 0600)
+uid=0(root) gid=0(root) groups=0(root)
+    host.info [uid=0 gid=0] -> ConnectionResetError: [Errno 104] Connection reset by peer
+    host.info [uid=0 gid=0] -> the broker closed the connection with no answer
+    sandbox.list [uid=0 gid=0] -> ConnectionResetError: [Errno 104] Connection reset by peer
+    sandbox.list [uid=0 gid=0] -> the broker closed the connection with no answer
+
+(c) as root with --cap-drop ALL (no DAC override)
+uid=0(root) gid=0(root) groups=0(root)
+    host.info [uid=0 gid=0] -> connect failed: PermissionError: [Errno 13] Permission denied
+
+(d) as another uid, 1234:1234
+uid=1234 gid=1234 groups=1234
+    host.info [uid=1234 gid=1234] -> connect failed: PermissionError: [Errno 13] Permission denied
+
+(e) the user's uid with another gid, 999:1234 (the broker checks the uid alone)
+uid=999 gid=1234 groups=1234
+    host.info [uid=999 gid=1234] -> {"result": {"runtimes": ["io.containerd.runc.v2", "runc"], "version": "29.10.2"}}
+
+== done

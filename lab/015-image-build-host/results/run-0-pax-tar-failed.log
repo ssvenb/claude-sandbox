@@ -1,0 +1,36 @@
+== lab/015, 2026-12-20T14:40:08Z, commit 5bfd281b, docker 29.10.2, kernel 6.8.0-136-generic
+broker (as root, real binding unless --no-bind): root     nsenter -t 1 -m -u -n -i -p python3 -I /usr/local/lib/claude-sandbox-lab015/broker.py --user node --socket /run/claude-sandbox-lab015/broker.sock --stage-dir /run/claude-sandbox-broker-lab015
+its socket: srw------- node root /run/claude-sandbox-lab015/broker.sock; its directory: drwxr-xr-x root
+
+(a) who the client is, and that it has no Docker of its own
+uid=999 gid=1000 groups=1000
+ls: cannot access '/var/run/docker.sock': No such file or directory
+no docker CLI
+
+(b) image.build --tag claude-sandbox-host:node, the context streamed through the broker
+    image.build [uid=999 gid=1000] -> {"err": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n"}
+    image.build [uid=999 gid=1000] -> {"err": "#1 transferring dockerfile: 10.28kB done\n#1 DONE 0.0s\n"}
+    image.build [uid=999 gid=1000] -> {"err": "Dockerfile:1\n--------------------\n   1 | >>> ././@PaxHeader\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000
+    image.build [uid=999 gid=1000] -> {"err": "ERROR: failed to build: failed to solve: dockerfile parse error on line 1: unknown instruction: ././@PaxHeader\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000
+    image.build [uid=999 gid=1000] -> {"exit": 1}
+
+(c) image.list, through the broker
+    image.list [uid=999 gid=1000] -> {"result": []}
+
+(d) image.build with a tag outside claude-agent / claude-sandbox-* (lab015-host:node)
+    image.build [uid=999 gid=1000] -> {"error": "refused: image tag 'lab015-host:node'", "refused": true}
+    image.build [uid=999 gid=1000] -> ConnectionResetError: [Errno 104] Connection reset by peer
+
+(e) what Docker itself holds (read with the docker CLI here, not by the client)
+
+Error response from daemon: No such image: claude-sandbox-host:node
+    
+    Error response from daemon: No such image: lab015-host:node
+
+(f) root (as root's unit would) runs the built image with S1's flags
+Unable to find image 'claude-sandbox-host:node' locally
+docker: Error response from daemon: pull access denied for claude-sandbox-host, repository does not exist or may require 'docker login': denied: requested access to the resource is denied
+
+Run 'docker run --help' for more information
+
+== done

@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import type { Item, RoleInfo, Session } from '../../api/types';
 import { isGroupRun, projectName, resumeOf, roleName, SAYS, titled } from '../../lib/session';
 import { BusyButton } from '../common/BusyButton';
@@ -12,11 +13,13 @@ export function SessionChips({ session, items }: { session: Session; items: Item
 }
 
 /** What a running session is at right now: the messages waiting for its sandbox, the tool it
- *  runs, else what it last said. */
+ *  runs, else what it last said. Cut off to the lines its window has room for, whole on hover (WEB-310). */
 function Doing({ session: s }: { session: Session }) {
-  if (s.status === 'starting') return <div className="doing">{s.waiting ? `${s.waiting} message${s.waiting > 1 ? 's' : ''} waiting` : ''}</div>;
-  if (s.status === 'working' && s.activity) return <div className="doing tool">{s.activity}</div>;
-  return <div className="doing">{(s.said ?? '').replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').slice(0, 180)}</div>;
+  const text = s.status === 'starting' ? (s.waiting ? `${s.waiting} message${s.waiting > 1 ? 's' : ''} waiting` : '')
+    : s.status === 'working' && s.activity ? s.activity
+    : (s.said ?? '').replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').slice(0, 1000);
+  const tool = s.status === 'working' && !!s.activity;
+  return <div className={tool ? 'doing tool' : 'doing'} title={text || undefined}>{text}</div>;
 }
 
 interface Props {
@@ -33,7 +36,8 @@ interface Props {
  *  buttons that stop and delete it, then what it was asked and what it is at right now; without
  *  pills (`bare`) its name sits beside the buttons. One an orchestrator started says so in a pill. How it is doing is its colour (its class),
  *  spelled out only for a screen reader. An ended one (an orchestrator's, WEB-168) is greyed out,
- *  with a Resume button in place of the stop button where its run's record keeps its own branch name (SET-81). */
+ *  with a Resume button in place of the stop button where its run's record keeps its own branch name (SET-81). All windows are of one height, what does not fit cut
+ *  off (WEB-309, WEB-310); a click anywhere on one but its buttons and chips opens its session (WEB-311). */
 export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start } = useDashboardActions();
   // A project group's run started on a project (ORC-231): that project, and the branch it works on (WEB-308).
@@ -41,15 +45,17 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const bare = !role && !items.length && !startedBy && !on;
   const ended = s.exit !== null;
   const says = ended ? 'ended' : s.status ? SAYS[s.status] : '';
+  // Its title button opens it from the keyboard; the window itself takes the pointer's clicks.
+  const open = (e: MouseEvent) => { if (!(e.target as Element).closest('button, a, .chips > *')) show(s); };
   return (
-    <article className={'window ' + (ended ? 'ended' : s.status) + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${says}`}>
+    <article className={'window ' + (ended ? 'ended' : s.status) + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${says}`} onClick={open}>
       <button className="open" onClick={() => show(s)} title={s.title || ''}>{titled(s)}</button>
       {!bare && (
         <div className="chips">
           {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
           {startedBy && <span className="parent" title={startedBy}>by orchestrator {s.parent}</span>}
           {on && <span className="repo" title={`Started on the project ${projectName(on)}`}>{projectName(on)}</span>}
-          {on && s.branch && <span className="branch mono" title={`On the branch ${s.branch}`}>{s.branch}</span>}
+          {on && s.branch && <span className="branch mono" title={s.branch}>{s.branch}</span>}
           <SessionChips session={s} items={items} />
         </div>
       )}

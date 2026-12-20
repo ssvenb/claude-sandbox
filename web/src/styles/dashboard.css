@@ -125,42 +125,53 @@
   .branch > h4 > svg { width: 14px; height: 14px; }
   /* The orchestrators: one row across the page, scrolling sideways, each group's windows side by side. */
   .orchestrators { flex: none; margin-top: 20px; min-width: 0; }
-  .orchestrators .row { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: thin; padding: 2px 2px 8px; }
+  /* Its class is not `row`: the settings' `.row` rules (settings.css) would reach into its windows. */
+  .orchestrators .strip { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: thin; padding: 4px 4px 14px; margin: -4px -4px 0; }
   .orchestrators .cluster { flex: none; }
   .orchestrators .cluster > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .orchestrators .windows { display: flex; }
-  .orchestrators .window { width: 270px; flex: none; min-height: 96px; }
-  /* An ended run: greyed out, with its Resume button where the stop button was. */
-  .window.ended { opacity: .6; }
-  .window.ended:hover, .window.ended:focus-within { opacity: 1; }
-  /* Its pills on top beside its buttons, then its name and what it is at; without pills, its name beside the buttons. */
-  .window { position: relative; display: grid; grid-template: "chips acts" auto "title title" auto "doing doing" 1fr / minmax(0, 1fr) auto; gap: 6px; min-height: 112px; padding: 12px 10px 10px 16px;
-            background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; text-align: left; min-width: 0; }
+  .orchestrators .window { width: 270px; flex: none; }
+  /* A session's window (WEB-309..WEB-311): a card of one fixed height, in the band and in running now alike,
+     whatever it shows. On top its pills beside its buttons, then its name and what it is at, two lines
+     each at most, cut off with an ellipsis, what it is at along its foot; without pills, its name beside the buttons. A click anywhere on it but its buttons and pills opens it (SessionWindow's own handler). */
+  .window { --title: 15.5px; --title-line: 1.3; --doing-line: 19px;
+            position: relative; display: grid; grid-template: "chips acts" 24px "title title" auto "doing doing" minmax(0, 1fr) / minmax(0, 1fr) auto;
+            gap: 6px 8px; height: 140px; padding: 13px 10px 12px 16px; min-width: 0; text-align: left; cursor: pointer;
+            background: var(--panel); border: 1px solid var(--rule); border-radius: 14px;
+            box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
+            transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, opacity .15s ease; }
+  .window.bare { grid-template: "title acts" auto "doing doing" minmax(0, 1fr) / minmax(0, 1fr) auto; }
   /* The colour along its top is cut to the card's own rounded shape: a layer as large as the card, painted 4px deep. */
   .window::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
                     background: linear-gradient(var(--top, var(--rule)) 4px, transparent 4px); }
   .window.working, .window.starting { --top: var(--lamp-fill); }
-  .window.question { --top: var(--ask); }
+  .window.question { --top: var(--ask); border-color: var(--ask); background: linear-gradient(var(--ask-wash), transparent 70%), var(--panel); }
   .window.idle { --top: var(--ok); }
-  .window.question { border-color: var(--ask); }
-  /* How it is doing is the colour along its top, and nothing else: its name, and the buttons that stop and delete it. */
-  .window.bare { grid-template: "title acts" auto "doing doing" 1fr / minmax(0, 1fr) auto; }
-  .window .acts { grid-area: acts; display: flex; align-items: flex-start; gap: 4px; }
-  .window .acts .icon { margin-top: -2px; position: relative; z-index: 1; }  /* above the window's own click */
-  .window button.open { all: unset; grid-area: title; cursor: pointer; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.25;
-                        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .window button.open::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }  /* the whole window opens it */
-  .window button.open:focus-visible::after { outline: 2px solid var(--link); outline-offset: 2px; }
-  .window:hover { border-color: var(--muted); }
+  .window:hover { border-color: color-mix(in srgb, var(--muted) 55%, var(--rule)); box-shadow: var(--shadow); transform: translateY(-1px); }
   .window.question:hover { border-color: var(--ask); }
-  .window .doing { color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; padding-right: 6px;
-                   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; align-self: start; grid-area: doing; }
-  .window .doing.tool { font-family: var(--mono); font-size: 12px; }
-  .window .chips { grid-area: chips; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-  .window .chips > * { position: relative; z-index: 1; }
-  .window .chips .role, .window .chips .parent { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--rule);
-                         color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; }
-  .window .chips .parent { display: block; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }  /* started by an orchestrator */
+  @media (prefers-reduced-motion: reduce) { .window, .window:hover { transition: none; transform: none; } }
+  /* An ended run: greyed out, with its Resume button where the stop button was. */
+  .window.ended { opacity: .6; background: var(--sunk); }
+  .window.ended:hover, .window.ended:focus-within { opacity: 1; }
+  .window .acts { grid-area: acts; display: flex; align-items: flex-start; gap: 4px; margin-top: -3px; }
+  .window button.open { all: unset; grid-area: title; align-self: start; cursor: pointer; min-width: 0; border-radius: 6px;
+                        font-size: var(--title); font-weight: 650; letter-spacing: -.012em; line-height: var(--title-line); color: var(--ink);
+                        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .window.bare button.open { margin-top: 1px; }
+  .window button.open:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .window .doing { grid-area: doing; align-self: end; min-height: 0; color: var(--muted); font-size: 13px; line-height: var(--doing-line);
+                   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .window .doing.tool { font-family: var(--mono); font-size: 11.5px; color: color-mix(in srgb, var(--ink) 70%, var(--muted)); }
+  /* Its pills, on one line (not wrapped, as settings.css's `.chips` are): each cut at its end, the whole on hover (its title). */
+  .window .chips { grid-area: chips; display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+  .window .chips > * { flex: none; max-width: 100%; }
+  .window .chips .role, .window .chips .parent, .window .chips .repo, .window .chips .branch {
+    display: block; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sunk);
+    color: var(--muted); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+  .window .chips .role { color: var(--ink); font-weight: 550; }
+  .window .chips .parent, .window .chips .branch { flex: 0 1 auto; min-width: 0; }
+  .window .chips .repo { max-width: 45%; }  /* whole beside a long branch, which gives way first */
+  .window .chips .branch { font-family: var(--mono); font-size: 11px; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }
@@ -201,7 +212,6 @@
     .board { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 28px; margin-top: 10px; }
     .board > * { overflow: visible; padding: 0; }
     .board:not(.quiet) .projects { border-left: 0; margin-left: 0; padding-left: 0; }
-    .window { min-height: 0; }
     /* A pull request's buttons (Resume, Continue on this branch, Start from this branch) wrap under
        its title rather than push the page sideways (WEB-99). */
     .project li { flex-wrap: wrap; }

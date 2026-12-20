@@ -32,6 +32,26 @@ describe('SessionWindow', () => {
     expect(doing(session({ status: 'idle', said: '# Done\n\nAll **good**' }))).toBe(' Done All good');
   });
 
+  it('shows the whole of what it is at on hover, however much its window cuts off (WEB-310)', () => {
+    const said = 'word '.repeat(100).trim();
+    const at = (s: Session) => onBoard(<SessionWindow session={s} items={[]} />).container.querySelector('.doing')!;
+    expect([at(session({ said })).textContent, at(session({ said })).getAttribute('title')]).toEqual([said, said]);
+    expect(at(session({ status: 'working', activity: 'Bash: make' })).getAttribute('title')).toBe('Bash: make');
+    expect(at(session({ said: '' })).hasAttribute('title')).toBe(false);
+  });
+
+  it('opens its session on a click anywhere on it but its buttons and chips (WEB-311)', () => {
+    const s = session({ project: 'proj', group: 'work', branch: 'lead/x', said: 'Reading' });
+    const { container, actions } = onBoard(<SessionWindow session={s} items={[item({ ref: '#3' })]} role={{ name: 'coder' }} />);
+    for (const q of ['article', '.doing']) fireEvent.click(container.querySelector(q)!);
+    expect(actions.show.mock.calls).toEqual([[s], [s]]);
+    for (const q of ['.chips .role', '.chips .repo', '.chips .branch', 'a.chip']) fireEvent.click(container.querySelector(q)!);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    fireEvent.click(screen.getByRole('button', { name: s.title || 'Session 0a1b2c' }));
+    expect(actions.show.mock.calls.length).toBe(3);  // its title, once: not again through the window
+  });
+
   it('names the role it runs as beside its chips, its description on hover; nothing without one', () => {
     const { container, unmount } = onBoard(<SessionWindow session={session()} items={[item({ ref: '#3' })]} role={{ name: 'coder', label: 'Coder', description: 'Writes it' }} />);
     const role = container.querySelector('.chips .role')!;
@@ -89,6 +109,7 @@ describe('SessionWindow', () => {
     const { container } = onBoard(<SessionWindow session={s} items={[]} />);
     expect([container.querySelector('.chips .repo')!.textContent, container.querySelector('.chips .branch')!.textContent])
       .toEqual(['proj', 'lead/20261219-fe0031']);
+    expect(container.querySelector('.chips .branch')!.getAttribute('title')).toBe('lead/20261219-fe0031');  // whole on hover (WEB-310)
     expect(container.querySelector('article')!.className).toBe('window idle');  // not bare
     const none = onBoard(<SessionWindow session={session({ project: '', group: 'work' })} items={[]} />).container;
     expect(none.querySelector('.chips .repo')).toBeNull();

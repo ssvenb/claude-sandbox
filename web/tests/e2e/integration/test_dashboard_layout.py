@@ -111,7 +111,7 @@ def test_the_orchestrators_band_is_one_row_across_the_page_that_scrolls_sideways
     assert len({w["y"] for w in windows}) == 1  # one row
     band = box(".orchestrators")
     assert box(".starter")["y"] + box(".starter")["height"] <= band["y"] and band["y"] + band["height"] <= box(".running")["y"]
-    assert board.eval_on_selector(".orchestrators .row", "e => e.scrollWidth > e.clientWidth")  # wider than the page: it scrolls
+    assert board.eval_on_selector(".orchestrators .strip", "e => e.scrollWidth > e.clientWidth")  # wider than the page: it scrolls
     assert board.evaluate("document.documentElement.scrollWidth <= innerWidth")  # not the page
     assert board.eval_on_selector(".orchestrators .window.ended", "e => getComputedStyle(e).opacity") == "0.6"
 

@@ -9,7 +9,7 @@ export function Orchestrators({ groups, itemsOf, roles = [] }: { groups: { group
   return (
     <section className="orchestrators" aria-label="Orchestrators">
       <h2 className="band">Orchestrators</h2>
-      <div className="row">
+      <div className="strip">
         {groups.map(({ group, runs }) => (
           <div className="cluster" key={group}>
             <h3 title={`Project group ${group}`}>{group}</h3>

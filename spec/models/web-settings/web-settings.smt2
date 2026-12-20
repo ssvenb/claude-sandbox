@@ -130,6 +130,7 @@
 
 (not-modelled WEB-62@fb9b786e1855 "what the General sheet holds; how auth.json is saved is the authentications' model's")
 (not-modelled WEB-63@4a8c337321b0 "the General sheet's JSON view: a standalone fact, cannot conflict")
+(not-modelled WEB-309@1067edbcccbb "defaultRole, a role setting of the General sheet: its saving is WEB-185's, its effect the sessions' model's")
 (clause WEB-64@ddd75f01c4a6 update (pull-install run))
 (clause WEB-64@ddd75f01c4a6 (and goes-on systemd (not no-cgroup) (not program-gone)) (self restarts))
 (clause WEB-64@ddd75f01c4a6 (and goes-on systemd (not no-cgroup) program-gone) (self stays) (report not-in-full))

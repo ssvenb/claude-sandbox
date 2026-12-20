@@ -24,6 +24,7 @@ stateDiagram-v2
     state "Nothing starts" as Nothing
 
     [*] --> Box : the user writes a first message, or a panel's + opens it (WEB-34)
+    Box --> Box : opened by a project's +, several roles: defaultRole preselected where it names a role of roles.json, else the first role (WEB-29, WEB-310, WEB-311)
     Box --> Repo : the picked role orchestrates the group, as the server's RoleInfo says (WEB-207, WEB-307, WEB-292)
     Repo --> GroupRun : All picked (WEB-207)
     Repo --> GroupRunRepo : a project picked (WEB-207, WEB-30)

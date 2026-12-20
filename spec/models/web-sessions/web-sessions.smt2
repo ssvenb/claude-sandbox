@@ -48,6 +48,12 @@
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
 (assert (=> (= event e-start-box) (not (= groups c-none))))   ; a start box has a group to pick
 (define-fun box () Bool (= event e-start-box))
+(declare-const plus-box Bool)        ; the start box was opened by a project's + (WEB-34)
+(declare-datatype DR ((dr-unset) (dr-held) (dr-missing)))   ; defaultRole: unset, names a role of roles.json, names none
+(declare-const default-role DR)
+(assert (=> (not box) (not plus-box)))
+(assert (=> (= default-role dr-held) (not (= roles c-none))))
+(define-fun plus-set () Bool (and plus-box (not (= default-role dr-unset))))   ; + with defaultRole set (WEB-310, WEB-311)
 (define-fun box-project () Bool (and box (not picked-orch)))  ; a project's session is to start
 (define-fun box-orch () Bool (and box picked-orch))           ; the group's run is to start
 (define-fun box-branches () Bool (or box-project (and box-orch repo-picked)))  ; a project's branches are offered
@@ -135,6 +141,7 @@
 
 (outcome group-pick (offered name-shown) box)                     ; the start box's project group pick
 (outcome role-pick (offered label-shown) (and box (not (= roles c-none))))
+(outcome preselect (first-role default-role) (and box (= roles c-many)))   ; the role the role pick preselects
 (outcome project-pick (offered none) box)
 (outcome repo-pick (offered) box-orch)                            ; the Repo pick: All and the group's projects
 (outcome repo-default (prior-project all) false)                  ; what the Repo pick takes when the role is picked
@@ -197,8 +204,11 @@
 (clause WEB-207@6703ca5ed952 (and box-orch (not repo-picked)) (branch-pick none) (group-run-on no-project))
 (clause WEB-307@c74404e65ce1 (and box-orch prior-project) (repo-default prior-project))
 (clause WEB-307@c74404e65ce1 (and box-orch (not prior-project)) (repo-default all))
-(clause WEB-29@d02c84a6534f (and box (= roles c-many)) (role-pick offered))
-(clause WEB-29@d02c84a6534f (and box (= roles c-one)) (role-pick label-shown))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-many)) (role-pick offered))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-many) (not plus-set)) (preselect first-role))
+(clause WEB-310@b84bdfbd5a1d (and box plus-box (= default-role dr-held) (= roles c-many)) (preselect default-role) (role-pick offered))
+(clause WEB-311@bf7c60a4dfaf (and box plus-box (= default-role dr-missing) (= roles c-many)) (preselect first-role))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-one)) (role-pick label-shown))
 (clause WEB-123@92796a06f07a box-project (project-pick offered) (starts project-session))
 (clause WEB-30@e0ea31326e63 box-project (branch-pick offered) (new-branch offered) (default-branch left-out))
 (not-modelled WEB-148@c1fd4b4c1f3a "how the branch pick is searched: a standalone fact, cannot conflict")

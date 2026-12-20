@@ -320,7 +320,8 @@ def test_WEB_312_a_window_shows_a_dot_title_and_buttons_one_line_doing_badges_an
     assert t["h"] < 30, f"the title of {title[:20]!r} takes more than one line ({t})"
     for a in got["acts"]:
         assert a["top"] < t["bottom"] and a["bottom"] > t["top"], f"a button of {title[:20]!r} is not on the title's line ({a}, {t})"
-    sq = lambda x: " ".join(x.split())
+    def sq(x):
+        return " ".join(x.split())
     doing = sq(SAID) if title in (LONG, BADGED) else ("Bash: " + sq(SAID) if title == "Working" else "")
     branch = f"proj · {BRANCH}" if title == "On proj" else ""
     stray, lines = [], {}
@@ -361,7 +362,8 @@ def test_WEB_313_role_pull_requests_vm_and_orchestrator_are_icon_badges_with_ari
     labels = w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
         .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w)
         .map(e => ({label: e.getAttribute('aria-label'), text: e.innerText.trim()}))""")
-    named = lambda *words: [x for x in labels if any(word.lower() in x["label"].lower() for word in words)]
+    def named(*words):
+        return [x for x in labels if any(word.lower() in x["label"].lower() for word in words)]
     for what, words in {"role": ("reviewer",), "pull requests": ("pull request",), "VM": ("VM",),
                         "orchestrator": ("orchestrator",)}.items():
         assert named(*words), f"the window shows no badge with an aria-label naming its {what}: {labels}"

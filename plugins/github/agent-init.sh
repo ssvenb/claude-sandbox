@@ -60,8 +60,9 @@ probably went out with the wrong token: name the repository with \`--repo\`, or 
 e.g. \`GH_TOKEN=\$(cat /run/credentials/github-token-all) /usr/bin/gh …\`. Writing anything but
 issues to another repository is not possible.
 
-A pull request you open is not done until its CI is green: watch its checks
-(\`gh pr checks --watch\`), and where one fails, read why, fix it and push again.
+A pull request you open is not done until its CI is green. You learn of its CI's results from the
+messages your role's triggers send you: do not wait for, watch or poll its checks. Where one fails,
+read why, fix it and push again.
 BRIEF
 unset _gh_may _gh_granted
 [ "$_gh_writes" = true ] || { unset _gh_writes; return 0; }

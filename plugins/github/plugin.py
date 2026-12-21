@@ -9,7 +9,11 @@ token-auth's role `tokens` in a run, its group `hostTokens` in the view).
                   read-only at /run/credentials (GH-03, CRED-06), for agent-init.sh's gh, git and
                   briefing. No such token for the run: none of them (GH-11)
     pulls         the project's open pull requests with their CI (GH-12, GH-14), each offering to be
-                  closed with its run's last session (GH-16), and the merged ones (GH-15)
+                  closed with its run's last session (GH-16), and the merged ones (GH-15); each with its
+                  number, head branch and commit, draft, CI and reviews (GH-35), for its events function
+    branch-ci     the repo's latest GitHub Actions workflow runs, in one request (GH-41)
+    events        on pulls: github.pr.* (GH-36..GH-40); on branch-ci: github.branch.* (GH-41), what
+                  changed from the source's previous result to its new one (PLG-69)
     issues        its open issues, each with a Resolve as resolveRole where that is set (GH-19)
     branches      the repo's branches, up to 5,000, newest first, for the start box; a note
                   where it has more (GH-13); the default branch among them marked `default` (GH-33)
@@ -19,7 +23,7 @@ token-auth's role `tokens` in a run, its group `hostTokens` in the view).
     forge.merge   the forge operation: a pull request merged into `base` with a merge commit, at the
                   head commit it checked, where it may be (GH-26, GH-28..GH-30, PLG-64)
 
-The sources run every minute (GH-18), with the project's token without a role; none, the view says
+pulls and branch-ci run every 10 s, issues and branches every minute (GH-18), with the project's token without a role; none, the view says
 why (GH-21). Only the run's tokens enter its container, never the view's (GH-22).
 """
 import importlib.util
@@ -30,7 +34,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOKEN = "github-app"  # the authentication type its tokens are of
-EVERY = 60  # seconds between two looks at the project's pull requests, issues and branches (GH-18)
+EVERY = 60  # seconds between two looks at the project's issues and branches (GH-18)
+OFTEN = 10  # seconds between two looks at its pull requests and its branches' CI (GH-18)
+REVIEWED = {"APPROVED": "github.pr.approved", "CHANGES_REQUESTED": "github.pr.changes-requested",
+            "COMMENTED": "github.pr.commented"}  # a review's state, and its event (GH-39)
+RUN_FAILED = ("failure", "cancelled", "timed_out", "action_required", "startup_failure")  # a run's failing conclusions (GH-41)
 REFRESH = 2400  # seconds: installation tokens live an hour; 40 minutes leaves room for failed attempts
 CREDENTIALS = (("github-token", "repo"), ("github-token-all", "all"), ("github-permissions", "granted"))
 FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")
@@ -53,9 +61,12 @@ def register(api):
     api.on_start(start)
     for name, which in CREDENTIALS:
         api.credential(name, REFRESH, partial(_token, which))
-    api.source("pulls", EVERY, pulls)
+    api.source("pulls", OFTEN, pulls)
+    api.source("branch-ci", OFTEN, branch_ci)
     api.source("issues", EVERY, issues)
     api.source("branches", EVERY, branches)
+    api.events("pulls", pull_events)
+    api.events("branch-ci", branch_events)
     api.action("close-pr", close_pr)
     api.provide("forge.create-branch", create_branch)
     api.provide("forge.merge", merge_pr)
@@ -135,14 +146,111 @@ def pulls(view):
         branch = {} if pr.get("isCrossRepository") else {"branch": pr["headRefName"]}
         item = {"ref": f"#{number}", "title": pr["title"], "url": pr["url"], **branch,
                 "sha": pr.get("headRefOid"), "section": "Pull requests",
-                "on_delete": {"action": "close-pr", "arg": str(number), "option": "Close session and PR"}}  # GH-16
+                "on_delete": {"action": "close-pr", "arg": str(number), "option": "Close session and PR"},  # GH-16
+                # What its events function compares (GH-35).
+                "number": number, "head_branch": pr["headRefName"], "fork": bool(pr.get("isCrossRepository")),
+                "draft": bool(pr.get("isDraft")), "reviews": list(pr.get("reviews") or [])}
         if pr.get("isDraft"):
             item["note"] = "Draft"
         items.append({**item, **ci(pr.get("statusCheckRollup"))})
     for pr in found["merged"]:
         items.append({"ref": f"#{pr['number']}", "title": pr["title"], "url": pr["url"], "branch": pr["headRefName"],
-                      "note": "Merged", "status": "done", "status_text": "Merged"})
+                      "note": "Merged", "status": "done", "status_text": "Merged",
+                      "number": pr["number"], "head_branch": pr["headRefName"],
+                      **({"sha": pr["headRefOid"]} if pr.get("headRefOid") else {}),
+                      "fork": bool(pr.get("isCrossRepository")), "merged": True})
     return {"run_items": items}
+
+
+def _prs(result) -> tuple[dict, dict]:
+    """A `pulls` result's pull requests from a branch of the repo (no fork's): ({number: open one},
+    {number: merged one})."""
+    opened, merged = {}, {}
+    for item in (result or {}).get("run_items") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("number"), int) or item.get("fork") \
+                or not isinstance(item.get("head_branch"), str) or not item["head_branch"]:
+            continue
+        (merged if item.get("merged") else opened)[item["number"]] = item
+    return opened, merged
+
+
+def pull_events(previous, current):
+    """The github.pr.* events of what changed from `pulls`' previous result to its new one (GH-36..GH-40),
+    each on the pull request's head branch, a fork's left out."""
+    was, was_merged = _prs(previous)
+    now, merged = _prs(current)
+    events = []
+
+    def emit(name, pr, **more):
+        events.append({"name": name, "branch": pr["head_branch"],
+                       "fields": {"number": pr["number"], "url": pr.get("url"), "head": pr.get("sha") or "", **more}})
+    for number, pr in sorted(now.items()):
+        before = was.get(number)
+        if pr.get("status") in ("ok", "fail") and (before is None or before.get("sha") != pr.get("sha")
+                                                   or before.get("status") != pr.get("status")):
+            emit("github.pr.ci-passed" if pr["status"] == "ok" else "github.pr.ci-failed", pr,
+                 status=pr.get("status_text") or "")
+        if before is None or before.get("sha") != pr.get("sha"):
+            emit("github.pr.pushed", pr)
+        if not pr.get("draft") and (before is None or before.get("draft")):
+            emit("github.pr.ready", pr)
+        if pr.get("draft") and (before is None or not before.get("draft")):
+            emit("github.pr.draft", pr)
+        seen = {r.get("id") for r in (before or {}).get("reviews") or [] if isinstance(r, dict)}
+        for review in pr.get("reviews") or []:
+            if isinstance(review, dict) and review.get("id") not in seen and review.get("state") in REVIEWED:
+                emit(REVIEWED[review["state"]], pr, reviewer=review.get("login") or "")
+    for number, pr in sorted(merged.items()):
+        if number not in was_merged:
+            emit("github.pr.merged", pr)
+    return [e for e in events if e["fields"]["head"]]
+
+
+def branch_ci(view):
+    """The repo's latest workflow runs, newest first, in one request (GH-41): what its events function
+    compares; nothing to show."""
+    project = Project(view, note=False)  # pulls says why there is no token
+    if project.token is None:
+        return {}
+    found = project.ask("runs")
+    if found is None:
+        return {}
+    keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url")
+    return {"workflow_runs": [{k: r.get(k) for k in keep} for r in found if isinstance(r, dict)
+                              and (r.get("head_repository") is None
+                                   or (r["head_repository"] or {}).get("full_name") == "/".join(project.slug))]}
+
+
+def _latest(result) -> dict:
+    """Each branch's latest head commit's runs in a `branch-ci` result: {branch: (sha, [run, …])},
+    newest first."""
+    out = {}
+    for run in (result or {}).get("workflow_runs") or []:
+        if not isinstance(run, dict) or not isinstance(run.get("head_branch"), str) or not run["head_branch"] \
+                or not isinstance(run.get("head_sha"), str) or not run["head_sha"]:
+            continue
+        sha, runs = out.setdefault(run["head_branch"], (run["head_sha"], []))
+        if run["head_sha"] == sha:
+            runs.append(run)
+    return out
+
+
+def branch_events(previous, current):
+    """github.branch.ci-passed or -failed for each branch whose latest head commit's runs have all
+    finished in `branch-ci`'s new result, where its previous one had one of them unfinished or not
+    that commit (GH-41)."""
+    was = _latest(previous)
+    events = []
+    for branch, (sha, runs) in sorted(_latest(current).items()):
+        if not all(r.get("status") == "completed" for r in runs):
+            continue
+        before = was.get(branch)
+        if before is not None and before[0] == sha and all(r.get("status") == "completed" for r in before[1]):
+            continue
+        failed = [r for r in runs if r.get("conclusion") in RUN_FAILED]
+        events.append({"name": "github.branch.ci-failed" if failed else "github.branch.ci-passed", "branch": branch,
+                       "fields": {"branch": branch, "head": sha, "url": (failed or runs)[0].get("html_url") or ""}})
+    return events
 
 
 def resolve_task(issue: dict) -> str:

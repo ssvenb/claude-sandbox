@@ -6,6 +6,7 @@ Through a run end to end as a driver starts one (the driver interface's run, wit
 --resume), against the stand-in docker, with plugin.py plugins of the test's own in a checkout of
 its own (the `sandbox` fixture's: SEC-28), the run started from that checkout. What a plugin's hook saw, it prints on the run's output as `SAW <what> <value>`."""
 import datetime
+import json
 import os
 import re
 import subprocess
@@ -268,15 +269,20 @@ def test_PLG_16_a_register_that_raises_stops_the_run_naming_the_plugin_and_the_m
     assert re.search(r"broken.*cannot register here", done.stderr), done.stderr[-2000:]
 
 
-def test_PLG_57_providing_an_operation_the_sandbox_does_not_declare_stops_the_run_naming_it(run):
-    """PLG-57 (PLG-16): odd's register provides `forge.delete-repo`, which the sandbox does not declare
-    (PLG-55): register raises, and the run stops naming odd and the operation; a declared one
-    (forge.merge) provided the same way stops nothing."""
-    run.sandbox.plugin("odd", "def register(api):\n    api.provide('forge.delete-repo', lambda view, arg: {})\n")
+@pytest.mark.parametrize("operation", ["forge.delete-repo", "forge.merge"])
+def test_PLG_57_providing_an_operation_its_manifest_does_not_declare_stops_the_run_naming_it(run, operation):
+    """PLG-57 (PLG-16): odd's register provides an operation its manifest does not declare (the sandbox
+    declaring none itself, PLG-55: forge.merge no more than forge.delete-repo): register raises, and the
+    run stops naming odd and the operation; fine, whose manifest declares forge.merge (PLG-68), provides
+    it the same way and stops nothing."""
+    run.sandbox.plugin("odd", f"def register(api):\n    api.provide({operation!r}, lambda view, arg: {{}})\n")
     done = run(enabled("odd"), "--run-id", "b1b2c8")
     assert stopped(done), done.stdout + done.stderr
-    assert re.search(r"odd.*forge\.delete-repo", done.stderr), done.stderr[-2000:]
+    assert re.search(rf"odd.*{re.escape(operation)}", done.stderr), done.stderr[-2000:]
     run.sandbox.plugin("fine", "def register(api):\n    api.provide('forge.merge', lambda view, arg: {})\n")
+    manifest = run.sandbox.plugins / "fine" / "plugin.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "operations": {"forge.merge": {
+        "takes": {"number": "integer", "base": "string"}, "answers": {"merge_commit": "string", "message": "string"}}}}))
     assert run(enabled("fine"), "--run-id", "b1b2c9").returncode == 0
 
 

@@ -18,7 +18,10 @@ engineer, takes a PoC engineer's results on a base that holds its experiments (O
 CI checks the trace (CI-23). A researcher and a PoC engineer take
 their pull requests through the same states as a coder (ORC-207, ORC-250): "Coder" in the diagram
 stands for any of them, and the lead uses a researcher's or a PoC engineer's results only once its pull
-request is approved (ORC-214, ORC-255).
+request is approved (ORC-214, ORC-255). Between the steps an agent waits for, watches and polls
+nothing: it ends its turn, and goes on when its role's triggers message it that CI has finished, a review
+came, or the pull request was pushed or marked ready (ORC-277..ORC-280); the lead goes on when
+`wait_sessions` reports a session's status changed.
 
 ```mermaid
 stateDiagram-v2
@@ -28,12 +31,12 @@ stateDiagram-v2
     state "Coder: draft pull request" as Draft
     state "Researcher: draft pull request of research/" as RDraft
     state "PoC engineer: draft pull request of lab/" as PDraft
-    state "Lead: wait_sessions reports CI ok" as CiOk
+    state "Lead: wait_sessions reports the coder's status changed" as CiOk
     state "Coder reports draft, CI green" as Report
     state "Reviewer reviews the head commit" as Verdict
     state "Coder fixes the requested changes" as Fix
     state "Coder marks ready (integration stage)" as Ready
-    state "Reviewer waits for CI to finish" as Waiting
+    state "Reviewer ends its turn until CI has finished" as Waiting
     state "Coder and reviewer stop: a third round" as Stopped
     state "Approved" as Approved
     state "Lead asks the user how to go on" as StepIn
@@ -54,20 +57,20 @@ stateDiagram-v2
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)
     QE --> Draft : on that branch, with its head commit, CI run and failing tests (ORC-139)
-    Draft --> Draft : CI red: fix and push (ORC-175)
+    Draft --> Draft : messaged CI red: fix, push, end its turn (ORC-175, ORC-277)
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
     Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
     CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
-    Draft --> Report : CI green on the head commit (ORC-162)
-    Report --> CiOk : the coder keeps waiting (ORC-218), its message no change for wait_sessions (ORC-97), its CI ok is
-    CiOk --> Verdict : lead reads the session (read_session), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
+    Draft --> Report : messaged CI green on the head commit (ORC-162, ORC-277), a researcher's or PoC engineer's head commit no check started on counts as green (ORC-208, ORC-281)
+    Report --> CiOk : the coder ends its turn (ORC-162, ORC-218): its status changes (ORC-97)
+    CiOk --> Verdict : lead reads the session (read_session, ORC-105), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
     Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)
     Verdict --> Stopped : the third request of changes (ORC-153)
     Verdict --> Ready : draft, no blocking finding, CI green: a comment (ORC-119), coder marks ready (ORC-145)
     Verdict --> Approved : ready, no blocking finding, CI green (ORC-119, ORC-151)
-    Fix --> Waiting : pushed, turned back into a draft first where it was ready (ORC-146)
-    Ready --> Waiting : integration stage runs (ORC-119)
-    Waiting --> Verdict : CI finished on the head commit (ORC-119, ORC-151)
+    Fix --> Waiting : pushed, turned back into a draft first where it was ready, the coder ends its turn (ORC-146, ORC-152)
+    Ready --> Waiting : reviewer messaged it is ready, integration stage runs (ORC-119, ORC-278)
+    Waiting --> Verdict : messaged CI finished on the head commit (ORC-119, ORC-151, ORC-278)
     Stopped --> StepIn : the cycle is stuck (ORC-147)
     Approved --> Done : into the default branch: lead checks the CI only now, not done before it is green (ORC-104)
     Approved --> PartMerged : into an integration branch, CI green: lead merges a part's, a researcher's or a PoC engineer's unless merged already (ORC-194)

@@ -173,7 +173,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 ```
  web UI server (drivers/web)     delegation service (drivers/orchestrator)    run.sh (drivers/cli)
-   │ every service: the driver     │ sessions · views (wait_sessions)            │ sessions
+   │ every service: the driver     │ sessions · views (events → triggers)        │ sessions
    │                               │      ▲ a run's socket, mounted into its     │ (in a terminal:
    │                               │      │ container at /run/delegation         │  its shell's env)
    ▼                               ▼      │                                      ▼
@@ -330,7 +330,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `web/index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back (WEB-282, WEB-283) |
 | `web/package.json`, `web/package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the core's `web/package.json`, and the pages load nothing of them from elsewhere (WEB-289..WEB-291, SEC-85) |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`.
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`, `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
 
 ### `plugin.py` — `register(api)`
 
@@ -339,10 +339,11 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
+| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers: `fn(previous, current)`, the source's last two results as it returned them (`{}` for a missing previous: the current state's events), returns `[{name, branch, fields}]`, `fields.head` and, for a pull request, `fields.number` among them (POLL-40, POLL-41, PLG-69); the names its manifest declares for the source alone are sent (POLL-42) |
 | `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
-| `provide(name, fn)` | an operation the core declares (`forge.create-branch`, `forge.merge`; PLG-55), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
+| `provide(name, fn)` | an operation its manifest declares (the github plugin's `forge.create-branch`, `forge.merge`; PLG-55, PLG-68), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
 
 `run` offers, each a call of the service that owns it on the service interface as `plugin:<name>@<run>`:
 
@@ -391,8 +392,10 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 
 ### The provider interface
 
-The core declares operations, and plugins provide them, so that a driver uses a plugin's work without
-naming the plugin (rule 1). The forge operations (PLG-55) are the first:
+A plugin declares the operations it provides in its manifest (`operations`, PLG-68) and provides them,
+so that a driver asks for one by its name alone and uses a plugin's work without naming the plugin
+(rule 1); the core declares none (PLG-55). The forge operations, which the github plugin declares
+(GH-26), are the first:
 
 | Operation | Takes | Answers |
 |---|---|---|
@@ -407,10 +410,11 @@ naming the plugin (rule 1). The forge operations (PLG-55) are the first:
    polling service: the one enabled provider's action, a job (POLL-18), as plugin:<name>
           │   none → "nothing provides it" · two or more → a configuration error naming them
           ▼
-   its answer, checked against the declared shape, the declared fields alone handed on
+   its answer, checked against the shape its manifest declares, the declared fields alone handed on
 ```
 
-An operation the core does not declare is refused at `register` (PLG-57). `tests/unit/test_architecture.py`
+An operation, or a source given an events function, that the plugin's manifest does not declare is
+refused at `register` (PLG-57). `tests/unit/test_architecture.py`
 holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
 (`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or `web/src`; comments,
 docstrings and test code may name them (PLG-63).
@@ -450,7 +454,9 @@ A plugin's setting may take the keys it allows from a file of the plugin's: `key
 | `notes` | why there is nothing to list |
 | `on_status` | a status command |
 
-An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`.
+An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`. A source may
+return other keys, and items other fields, beside these: the view keeps all of it, and each client takes what it
+needs (PLG-23).
 An item's `on_delete` is `{action, arg, option?, ask?}`: `option` is the label of a button of its own in the delete dialog (WEB-294, PLG-66); without one, `ask` is the question of a Yes/No notice of its own (WEB-297).
 
 ## The driver interface
@@ -486,6 +492,7 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
  web UI server ──────┐   driver interface `views` (the driver alone):
  delegation service ─┘   hello · get · subscribe · want · refresh · action   (the service interface's wire)
                          provided(project, name, arg): the one enabled provider's action (PLG-58)
+                         subscribe streams the view and, beside it, the project's events {name, branch, fields}
           ▼
  polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
    cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → map
@@ -495,6 +502,9 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
           │     its calls one at a time · a timeout kills that worker alone
           │   after a new catalog, old workers finish their running call and end
           │   leftover processes swept only when a job or worker ends or is killed
+          │   a source with an events function: after a call that answers, fn(previous, current) in the same
+          │     worker; previous kept in memory (`{}` after a restart or a new catalog: the current state's events);
+          │     its events, those its manifest declares alone, sent once to the project's subscribers
           ▼
  views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG
           ▼
@@ -545,6 +555,7 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
+| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message (field values as tagged, cut, control-free data, ORC-283) to the live sessions on the event's branch through `held.prompt`, at most once per (session, name, pull request or branch, head commit): the keys sent, and a session's triggers from its start, kept in its run's record, so that they hold across restarts (ORC-270, ORC-282); an ended session's is dropped and logged |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26); the orchestrator's branch on the project it was started on is created at run start through the same route (`views.provided` → `forge.create-branch`, ORC-236) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
 | A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |

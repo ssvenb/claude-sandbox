@@ -1,5 +1,5 @@
 ; The polling model (SPEC-31): the polling service, the plugin interface's host side (register,
-; sources, actions, filters, declarations, the provider interface, no bash host side) and the
+; sources, events functions, actions, filters, declarations, the provider interface, no bash host side) and the
 ; workspace mirror, as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event: a run's start (the sandbox's run, whichever driver started it: its
@@ -35,9 +35,10 @@
 (declare-const reg-exc Bool)       ; a plugin's register(api) raises an exception of its own
 (declare-const bad-interval Bool)  ; a source's interval is not a whole number of seconds from 2 to 3600
 (declare-const bad-timeout Bool)   ; a source's timeout is not a whole number of seconds from 1 to 120
-(declare-const unknown-op Bool)    ; a plugin provides (api.provide) an operation the sandbox does not declare
+(declare-const unknown-op Bool)    ; a plugin provides (api.provide) an operation, or attaches an events function (api.events)
+                                   ; to a source, that its manifest does not declare (or a source it does not register)
 (define-fun loading () Bool (or in-run in-cat))
-; A bad interval or timeout, or an undeclared operation, makes register raise (PLG-24, PLG-26, PLG-57):
+; A bad interval or timeout, or an undeclared operation or events source, makes register raise (PLG-24, PLG-26, PLG-57):
 ; the model reads them as its exceptions.
 (define-fun raises () Bool (or reg-exc bad-interval bad-timeout unknown-op))
 (assert (=> (not loading) (not (or has-bash reg-exc bad-interval bad-timeout unknown-op))))
@@ -87,6 +88,14 @@
 (assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part no-worker worker-dies))))
 (assert (=> worker-dies call-fails))   ; a worker that dies under a call fails it
 (define-fun call-ok () Bool (and in-call (not call-fails) (not call-long) (not call-big) (not no-part)))
+; The source's events function (api.events, PLG-69), after a call that answers.
+(declare-const has-events Bool)    ; the source has an events function
+(declare-const ev-fails Bool)      ; the events function raises, runs past the source's timeout, or returns no list of events
+(declare-const ev-undeclared Bool) ; it returns an event whose name the manifest does not declare for the source
+(assert (=> (not in-call) (not (or has-events ev-fails ev-undeclared))))
+(assert (=> (or ev-fails ev-undeclared) (and call-ok has-events)))
+; Called after every answer, a missing previous result taken as empty (POLL-41).
+(define-fun ev-runs () Bool (and call-ok has-events))
 
 ; --- the situation: a client's request ------------------------------------------------------------------
 
@@ -201,6 +210,10 @@
 (outcome result (new kept) in-call)
 (outcome call-note (named) false)
 (outcome source-status (succeeded failed) in-call)   ; what the view says of the source's last call (POLL-39)
+(outcome events-fn (called) (and call-ok has-events))   ; whether the events function is called
+(outcome events-sent (each none) (and call-ok has-events))         ; whether the call's events go to the subscribers
+(outcome undeclared (dropped-logged) false)  ; an undeclared event: sent to none, written to the log
+(outcome ev-note (named) false)              ; the view's note naming the plugin, the source and why
 ; Requests.
 (outcome client (refused) false)
 (outcome conn (ended) false)
@@ -300,12 +313,17 @@
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
 (not-modelled POLL-31@eb41faca62f7 "that each catalog, action and source's job worker is a job of the service interface's job runner: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
 (not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
+(clause POLL-40@84c2acc7bd20 ev-runs (events-fn called))
+(clause POLL-40@84c2acc7bd20 (and ev-runs (not ev-fails)) (events-sent each))
+(not-modelled POLL-41@1a4b72b47539 "what the previous result is (the last answer since the catalog, else empty): the events function's argument, no outcome; that it is called at all is POLL-40's")
+(clause POLL-42@a82e35231180 (and ev-runs ev-undeclared (not ev-fails)) (undeclared dropped-logged))
+(clause POLL-43@247530b73e16 (and ev-runs ev-fails) (events-sent none) (ev-note named))
 
 ; --- Plugins › The plugin interface ----------------------------------------------------------------------
 
-(not-modelled PLG-14@5013a315d169 "what the sandbox takes of a plugin.py (its registrations alone): a standalone fact")
+(not-modelled PLG-14@7f1d0b013cf5 "what the sandbox takes of a plugin.py (its registrations alone): a standalone fact")
 (clause PLG-16@dfc101130701 (and in-run raises) (run-stops yes) (names-plugin yes))
-(clause PLG-17@7eaf6d529d9d (and in-cat raises) (plugin-parts left-out) (reg-note named) (others shown))
+(clause PLG-17@67790c577bb0 (and in-cat raises) (plugin-parts left-out) (reg-note named) (others shown))
 (not-modelled PLG-18@bb99141ec4ac "the order of the host stages: no outcome of the model")
 (not-modelled PLG-19@99734e4892ae "the order of after_host_stages: no outcome of the model")
 (not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
@@ -316,7 +334,7 @@
 (not-modelled PLG-53@081784e2c502 "which plugin data helpers hooks, sources and actions are given: a standalone fact")
 (not-modelled PLG-54@953009d42361 "a helper a host hook is given: a standalone fact; the socket is the sandbox service's (SBX-06)")
 (clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
-(clause PLG-23@a8417e337483 call-ok (result new))
+(clause PLG-23@b19d886a7f2d call-ok (result new))
 (clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))
 (clause PLG-25@791ae81b49ce (and in-call declares-timeout) (timeout declared))
 (clause PLG-25@791ae81b49ce (and in-call (not declares-timeout)) (timeout thirty))
@@ -326,6 +344,8 @@
 (not-modelled PLG-28@240894cf4033 "where the web UI shows an action's message: no outcome of the model")
 (not-modelled PLG-30@fcbb5affa594 "what a map filter does to items: no outcome of the model")
 (not-modelled PLG-31@c37710e381d1 "the filters' order: no outcome of the model")
+(not-modelled PLG-68@862703ada368 "where the sandbox takes a plugin's operations and event names from (its manifest): a standalone fact; what an undeclared one does is PLG-57's and POLL-42's")
+(not-modelled PLG-69@360fa8b241ed "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
 (not-modelled PLG-67@5b633c4db26b "a registration the plugin API does not offer: a standalone fact, cannot conflict")
 (clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
 (not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")
@@ -335,14 +355,14 @@
 
 ; --- Plugins › The plugin interface › The provider interface ---------------------------------------------
 
-(not-modelled PLG-55@25f8be1378f6 "which operations and answer shapes the sandbox declares: a standalone fact; a bad shape is PLG-61's")
-(not-modelled PLG-56@6c878c84084b "that a plugin may provide and the driver ask without naming each other: a standalone fact; what an ask answers is PLG-58..PLG-62's")
-(clause PLG-57@92e468f28c21 (and loading unknown-op) (names-op yes))
+(not-modelled PLG-55@898b068f4dae "that the core declares no operation, their shapes being their providers' manifests': a standalone fact; a bad shape is PLG-61's")
+(not-modelled PLG-56@62114270cf49 "that a plugin may provide and the driver ask without naming each other: a standalone fact; what an ask answers is PLG-58..PLG-62's")
+(clause PLG-57@ae03e08ae4e0 (and loading unknown-op) (names-op yes))
 (clause PLG-58@d2522a814b82 (and in-prov (= providers pv-one)) (provider-run one))
 (clause PLG-58@d2522a814b82 (and in-prov (= providers pv-one) (not prov-fails) (not prov-shape)) (provided answered))
 (clause PLG-59@22df1dc9261b (and in-prov (= providers pv-none)) (provided none) (provider-run none))
 (clause PLG-60@e20aa02d8570 (and in-prov (= providers pv-more)) (provided config-error) (provider-run none))
-(clause PLG-61@dacd514c3a87 (and in-prov prov-shape) (provided failed))
+(clause PLG-61@94b92037bef8 (and in-prov prov-shape) (provided failed))
 (clause PLG-62@66732f5c1cf6 (and in-prov prov-fails) (provided failed))
 (not-modelled PLG-64@ff965e294a91 "what a forge.merge provider merges: a provider's duty, the orchestrator's model takes it as an assumption (ORC-190)")
 (not-modelled PLG-65@bab7a71d6563 "what a forge.create-branch provider creates: a provider's duty; the github plugin's GH-27 in the tokens' model")

@@ -453,13 +453,11 @@ def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(serv
 
 
 @pytest.mark.parametrize("part, why", [
-    ({"filters": [["map", "."]]}, "its part has what no part has: filters"),  # a plugin's are its catalog's
-    ({"poll": 2}, "its part has what no part has: poll"),  # a source's interval is its catalog's
     ({"live": ["/tmp/live.json"]}, "its part's live not of their shape"),
     ({"lists": [{"title": 1, "items": []}]}, "its part's lists not of their shape"),
     ({"on_status": {"other": ["x"]}}, "its part declares for another plugin: other"),
     ({"commands": {"p": {"c": ["x"]}}}, "its part has what no part has: commands"),  # declared at register
-    ({"run_items": [{}], "eval": "x"}, "its part has what no part has: eval"),
+    ({"servers": {"p": ["x"]}, "eval": "x"}, "its part has what no part has: servers"),  # declared at register
     (["not", "a", "part"], "its part is list, not an object"),
 ])
 def test_a_part_not_of_a_parts_shape_is_a_note_and_the_last_result_stands(service, world, part, why):
@@ -784,3 +782,141 @@ def test_the_view_says_which_operations_each_plugin_provides():
     view = daemon.Poll.compose_from(catalog, [], None)
     assert view["provides"] == {"hub": ["forge.create-branch", "forge.merge"]}
     assert "provides" not in daemon.Poll.compose_from(None, [], None)  # no catalog yet
+
+
+# --- events functions (POLL-40..POLL-43) -------------------------------------------------------------
+
+def events_pushed(held, within=5.0) -> list:
+    """The events pushed on `held` within `within` seconds: [{name, branch, fields}, …], in order."""
+    import queue
+    found, end = [], time.monotonic() + within
+    while (left := end - time.monotonic()) > 0:
+        try:
+            line = held.pushes.get(timeout=left)
+        except queue.Empty:
+            break
+        if line is None:
+            held.pushes.put(None)
+            break
+        m = json.loads(line)
+        if "events" in m:
+            assert m["project"] == "p" and "view" not in m, m
+            found += m["events"]
+    return found
+
+
+PING = {"name": "t.ping", "branch": "feat/x", "fields": {"head": "c0ffee", "number": 7}}
+
+
+def test_an_events_function_is_called_after_each_call_that_answers_with_its_previous_and_its_new_result(service, world):
+    """POLL-40, POLL-41: {} and the first result, then the first and the second; a call that fails runs
+    none, and the next one's previous is the last that answered."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [], declared=["t.ping"])
+    c = d.client()
+    first = {"lists": [{"title": "pulls", "items": [{"title": "lister/pulls", "url": "u"}]}]}
+    c.refresh("p")
+    assert world.events_calls() == [[{}, first]]
+    world.answer("p", "lister", "pulls", error="rate limited")
+    c.refresh("p")
+    assert len(world.events_calls()) == 1
+    second = {"lists": [], "raw": {"k": 1}}
+    world.answer("p", "lister", "pulls", second)
+    c.refresh("p")
+    assert world.events_calls()[-1] == [first, second]
+    assert c.get("p")["raw"] == {"k": 1}  # PLG-23: kept in the view
+
+
+def test_a_source_without_an_events_function_is_asked_for_no_events(service, world):
+    d = service()
+    world.project()
+    d.client().refresh("p")
+    assert world.events_calls() == []
+
+
+def test_its_events_are_sent_once_to_each_subscriber_then_and_kept_nowhere(service, world):
+    """POLL-40: each subscriber gets the call's events once, as {project, events}; the view holds none."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [PING])
+    c = d.client()
+    one, two = c.hold(), c.hold()
+    one.subscribe("p")
+    two.subscribe("p")
+    assert events_pushed(one) == [PING] and events_pushed(two, 1) == [PING]
+    late = c.hold()
+    late.subscribe("p")
+    assert events_pushed(late, 1) == [] and "c0ffee" not in json.dumps(c.get("p"))
+
+
+def test_an_event_its_manifest_does_not_declare_for_the_source_is_logged_and_left_out(service, world, capsys):
+    """POLL-42: the others are sent."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [PING, {**PING, "name": "t.secret"}], declared=["t.ping"])
+    held = d.client().hold()
+    held.subscribe("p")
+    assert events_pushed(held) == [PING]
+    err = capsys.readouterr().err
+    assert re.search(r"WARNING polling service: project p: plugin lister's source pulls: its events function returned "
+                     r"the event 't.secret', which its manifest does not declare for that source: not sent", err), err
+
+
+@pytest.mark.parametrize("said, why", [
+    ({"error": "it went wrong"}, "it went wrong"),
+    ({"ok": {"name": "t.ping"}}, "it returned dict, not a list of events"),
+    ({"ok": [PING, 1]}, "its event 1 is int, not an object"),
+    ({"ok": [{**PING, "name": ""}]}, "its event 0 has no name (a non-empty string)"),
+    ({"ok": [{**PING, "branch": 7}]}, "its event 0 has no branch (a non-empty string)"),
+    ({"ok": [{**PING, "fields": "x"}]}, "its event 0 has no fields (an object)"),
+    ({"ok": [{**PING, "fields": {"number": 7}}]}, "its event 0's fields have no head (a non-empty string)"),
+    ({"ok": [], "sleep": 5}, "the job worker did not answer within 2 s, and was killed"),
+], ids=["raises", "not-a-list", "not-an-object", "name", "branch", "fields", "head", "past-its-timeout"])
+def test_an_events_function_that_fails_sends_nothing_of_the_call_and_is_a_note_until_one_returns(service, world, said, why):
+    """POLL-43: a note naming the plugin and the source; the source's result stands (its call succeeded)."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [PING])
+    world.data["events"]["p/lister/pulls"] = said
+    world.save()
+    c = d.client()
+    held = c.hold()
+    held.subscribe("p")
+    view = c.refresh("p")
+    note = f"Plugin 'lister': source 'pulls': its events function: {why}"
+    assert note in view["notes"], view["notes"]
+    assert view["lists"][0]["title"] == "pulls" and view["sources"][0]["last_call"] == "succeeded"
+    assert events_pushed(held, 1) == []
+    world.emits("p", "lister", "pulls", [PING])
+    view = c.refresh("p")
+    assert note not in view["notes"] and events_pushed(held) == [PING]
+
+
+def test_a_catalog_made_anew_gives_the_events_function_an_empty_previous(service, world):
+    """POLL-41 (POLL-05)."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [], declared=["t.ping"])
+    c = d.client()
+    c.refresh("p")
+    c.refresh("p")
+    assert world.events_calls()[-1][0] != {}
+    world.keep_files = False
+    catalog = world.project()  # its file written again: the catalog is made anew
+    world.emits("p", "lister", "pulls", [], declared=["t.ping"])
+    until(lambda: d.projects["p"].catalog is catalog or d.projects["p"].catalog == catalog)
+    c.refresh("p")
+    assert world.events_calls()[-1][0] == {}, world.events_calls()
+
+
+def test_an_events_function_runs_in_its_sources_job_worker(service, world):
+    """POLL-40 (POLL-10): in the process its source's call ran in."""
+    d = service()
+    world.project()
+    world.emits("p", "lister", "pulls", [], declared=["t.ping"])
+    d.client().refresh("p")
+    lines = world.log.read_text().splitlines()
+    [worker] = [line.split()[-1] for line in lines if line.startswith("worker p lister pulls ")]
+    [events] = [line.split()[4] for line in lines if line.startswith("events p lister pulls ")]
+    assert events == worker

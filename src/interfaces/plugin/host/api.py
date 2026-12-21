@@ -8,13 +8,15 @@ plugin (PLG-14):
         api.on_exit(tidy)                # once the run's container is gone
 
         api.source("pulls", 60, pulls)   # its part of the project's view, every 2..3600 s (timeout=1..120, 30)
+        api.events("pulls", changed)     # changed(previous, current) after each call of it that answers:
+                                         # [{name, branch, fields}], the names its manifest's `events` declares
         api.action("close-pr", close_pr) # an item's on_delete, once the page's user said yes
         api.map(jq)                      # a jq filter over the items of the plugins of a lower priority
         api.command("changes", ["host/changes.py"])   # what the web UI runs for the plugin's page
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
         api.provide_token("github-app", mint, gives)   # the token interface: tokens of a type, for others
-        api.provide("forge.merge", merge)  # an operation the core declares (OPERATIONS): its action of that name
+        api.provide("forge.merge", merge)  # an operation its manifest's `operations` declares: its action of that name
         api.credential("github-token", 2400, minted)   # a timed credential: minted by the credentials service
 
     def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
@@ -87,10 +89,7 @@ from .plugins import PLUGIN_PY, Plugin
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a source's, an action's, a command's
 SOURCE_SECONDS, SOURCE_TIMEOUT = (2, 3600), (1, 120)  # a source's interval and timeout: whole seconds (PLG-24, PLG-26)
 TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), and an action's
-# The operations the core declares, which a plugin may provide (PLG-55): what each answers, field by
-# field, with the field's type. What each takes: forge.create-branch {name}, forge.merge {number, base}.
-OPERATIONS = {"forge.create-branch": {"created": bool, "message": str},
-              "forge.merge": {"merge_commit": str, "message": str}}
+DECLARED_AT_REGISTER = ("commands", "servers")  # a plugin's, by register(api) alone: never a source's
 PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
 OPEN = "credentials.open"  # in a run's spec's state: what opens the run on the credentials service, where it is not yet
 SERVICE_RUN = "credentials.run"  # in a run's spec's state: the run's id on the services (its RUN_ID and its key's digest)
@@ -137,9 +136,13 @@ class Data:
 class Api:
     """What `register(api)` is handed: each registration in the order it was made."""
 
-    def __init__(self, name: str, directory: Path | None = None):
+    def __init__(self, name: str, directory: Path | None = None, operations: dict | None = None,
+                 events: dict | None = None):
         self.name = name
         self.dir = Path(directory) if directory is not None else None  # the plugin's own directory
+        self.operations = dict(operations or {})  # what its manifest declares it provides (PLG-68)
+        self.declared_events = dict(events or {})  # its manifest's `events`: {source: [name, …]} (PLG-68)
+        self.event_fns: dict = {}  # source: its events function fn(previous, current) (PLG-69)
         self.starts: list = []
         self.afters: list = []
         self.exits: list = []
@@ -150,7 +153,7 @@ class Api:
         self.server_argv: list | None = None     # its server's argv
         self.on_status_argv: list | None = None  # its status command's argv
         self.providers: list = []  # [(type, mint, gives)]: the token types it provides
-        self.provides: list = []   # the operations it provides (OPERATIONS), each an action of its name
+        self.provides: list = []   # the operations it provides (its manifest's), each an action of its name
         self.credentials: list = []  # [(name, interval, mint, timeout)]: its timed credentials (PLG-52)
 
     def on_start(self, fn):
@@ -192,15 +195,28 @@ class Api:
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
         return fn
 
+    def events(self, source: str, fn):
+        """`fn(previous, current)` after each call of its source `source` that answers (PLG-69, POLL-40):
+        the source's previous result ({} where there is none, POLL-41) and its new one, as it returned
+        them; it returns a list of events, each {name, branch, fields} (`fields.head` among them). A
+        source its manifest's `events` does not declare, or that it does not register, is refused (PLG-57)."""
+        if source not in self.declared_events:
+            raise Die(f"Plugin '{self.name}': attaches an events function to the source {source!r}, for which its "
+                      f"manifest's `events` declares no events.")
+        if source in self.event_fns:
+            raise Die(f"Plugin '{self.name}': attaches an events function to the source '{source}' twice.")
+        self.event_fns[source] = _function(self.name, f"events of source '{source}'", fn)
+        return fn
+
     def provide(self, name: str, fn):
-        """`fn(view, arg)` provides the operation `name` the core declares (OPERATIONS, PLG-55, PLG-56):
-        registered as the plugin's action of that name, which the polling service runs when a driver
-        asks for the operation on a project (the driver interface's views.provided, PLG-58). `arg` is
-        the operation's argument, as data; it returns the operation's answer, or raises with what
-        failed (PLG-62). An operation the core does not declare is refused (PLG-57)."""
-        if name not in OPERATIONS:
-            raise Die(f"Plugin '{self.name}': provides the operation {name!r}, which the sandbox does not declare"
-                      f" (it declares: {', '.join(OPERATIONS)}).")
+        """`fn(view, arg)` provides the operation `name` its manifest's `operations` declares (PLG-55,
+        PLG-56, PLG-68): registered as the plugin's action of that name, which the polling service runs
+        when a driver asks for the operation on a project (the driver interface's views.provided,
+        PLG-58). `arg` is the operation's argument, as data; it returns the operation's answer, or
+        raises with what failed (PLG-62). An operation its manifest does not declare is refused (PLG-57)."""
+        if name not in self.operations:
+            raise Die(f"Plugin '{self.name}': provides the operation {name!r}, which its manifest's `operations` "
+                      f"does not declare.")
         self.action(name, fn)
         self.provides.append(name)
         return fn
@@ -335,7 +351,7 @@ def load(plugin: Plugin, root: Path) -> Api:
     """Imports the plugin's plugin.py and has its `register(api)` say what it does. What fails stops
     the run, the plugin and the exception's message named (PLG-16)."""
     path = root / plugin.name / PLUGIN_PY
-    api = Api(plugin.name, root / plugin.name)
+    api = Api(plugin.name, root / plugin.name, plugin.operations, plugin.events)
     try:
         spec = importlib.util.spec_from_file_location(f"sandbox_plugin_{re.sub(r'[^0-9A-Za-z_]', '_', plugin.name)}", path)
         module = importlib.util.module_from_spec(spec)
@@ -344,6 +360,10 @@ def load(plugin: Plugin, root: Path) -> Api:
         if not callable(register):
             raise Die(f"Plugin '{plugin.name}': its {PLUGIN_PY} has no register(api).")
         register(api)
+        for source in api.event_fns:
+            if source not in api.sources:
+                raise Die(f"Plugin '{plugin.name}': attaches an events function to the source '{source}', "
+                          f"which it does not register.")
     except Die:
         raise
     except Exception as e:
@@ -682,15 +702,17 @@ def part(name: str, result, who: str, directory: Path | None = None, declares_on
     `branches`, `branches_error`, `notes`, `on_status` (a command, as api.on_status takes it, relative to the
     plugin's `directory`: a status command that depends on the project's configuration, which
     register(api) never sees; left out, with a note, where the plugin `declares_on_status` with
-    api.on_status: PLG-40). An item's `on_delete` is stamped with the plugin's name. What is not of
-    that shape is left out, with a note naming `who`."""
+    api.on_status: PLG-40). An item's `on_delete` is stamped with the plugin's name. What of those
+    keys is not of its shape is left out, with a note naming `who`; any other key is kept as it was
+    returned, for the clients that take it (PLG-23)."""
     out = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": []}
     if result is None:
         return out
     if not isinstance(result, dict):
         out["notes"].append(f"{who}: returned {type(result).__name__}, not its part of the view.")
         return out
-    wrong = [k for k in result if k not in PART]
+    wrong = [k for k in result if k in DECLARED_AT_REGISTER]
+    out.update({k: v for k, v in result.items() if k not in PART and k not in DECLARED_AT_REGISTER})
     for key in PART:
         value = result.get(key)
         if value is None:

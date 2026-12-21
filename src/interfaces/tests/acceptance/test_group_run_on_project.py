@@ -44,6 +44,8 @@ def create_branch(view, arg):
 def register(api):
     api.provide("forge.create-branch", create_branch)
 """
+# What the forger's manifest declares of the operation it provides (PLG-56, PLG-68: the sandbox declares none).
+OPERATIONS = {"forge.create-branch": {"takes": {"name": "string"}, "answers": {"created": "boolean", "message": "string"}}}
 
 
 @pytest.fixture
@@ -71,7 +73,7 @@ def forge(lead, own_checkout, sb):
     project's); `.calls()` what it was asked; `.answer(a)` what it answers next; `.run(*args)` a run
     of that checkout."""
     calls, answer = sb.tmp / "forge-calls.jsonl", sb.tmp / "forge-answer.json"
-    own_checkout.plugin("forger", {"scope": "project", "priority": 90},
+    own_checkout.plugin("forger", {"scope": "project", "priority": 90, "operations": OPERATIONS},
                         FORGER.format(calls=str(calls), answer=str(answer), docker=str(sb.tmp / "fake-docker/calls.jsonl")))
     for name in ("p", "q"):
         lead.projects[name]["plugins"]["forger"] = {"enabled": True}
@@ -269,7 +271,7 @@ def test_ORC_237_a_provider_answer_lacking_a_field_stops_the_run(forge):
 def test_ORC_237_two_providers_stop_the_run_with_the_configuration_error(forge, lead, own_checkout, sb):
     """ORC-237 (PLG-60): two plugins enabled for p provide forge.create-branch: the run stops before its
     container, exit status 1, the configuration error naming both, in one line."""
-    own_checkout.plugin("smith", {"scope": "project", "priority": 91},
+    own_checkout.plugin("smith", {"scope": "project", "priority": 91, "operations": OPERATIONS},
                         FORGER.format(calls=str(sb.tmp / "smith-calls.jsonl"), answer=str(sb.tmp / "none.json"),
                                       docker=str(sb.tmp / "fake-docker/calls.jsonl")))
     lead.projects["p"]["plugins"]["smith"] = {"enabled": True}

@@ -1,7 +1,8 @@
 """Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
 of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
-› The plugin interface › The provider interface (PLG-55..PLG-62)
+› The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
+declares, PLG-68)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
@@ -889,10 +890,17 @@ def register(api):
 '''
 
 DECLARED = {"forge.create-branch": {"created", "message"}, "forge.merge": {"merge_commit", "message"}}
+# The forge operations as a provider's manifest declares them (PLG-55, PLG-68: the sandbox declares none).
+OPERATIONS = {"forge.create-branch": {"takes": {"name": "string"}, "answers": {"created": "boolean", "message": "string"}},
+              "forge.merge": {"takes": {"number": "integer", "base": "string"},
+                              "answers": {"merge_commit": "string", "message": "string"}}}
 
 
 def provider(poll, name, priority=50):
+    """A PROVIDER plugin, its manifest declaring the forge operations it provides (PLG-56, PLG-68)."""
     poll.plugin(name, PROVIDER.format(name=name), priority)
+    manifest = poll.root / name / "plugin.json"
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "operations": OPERATIONS}))
 
 
 def provided(c, project, name, arg):
@@ -981,8 +989,9 @@ def test_POLL_13_PLG_56_the_view_lists_the_operations_each_plugin_provides(poll)
 
 
 def test_PLG_57_providing_an_operation_the_sandbox_does_not_declare_raises_in_register(poll):
-    """PLG-57 (PLG-17): odd provides `forge.delete-repo`, which the sandbox does not declare: its
-    register raises, the view's note naming odd and the operation; a's part shows."""
+    """PLG-57 (PLG-17): odd provides `forge.delete-repo`, which its manifest does not declare (nor does
+    the sandbox declare any operation, PLG-55): its register raises, the view's note naming odd and the
+    operation; a's part shows."""
     poll.lister("a")
     poll.plugin("odd", '''
 def register(api):

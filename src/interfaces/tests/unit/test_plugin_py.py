@@ -102,8 +102,11 @@ def test_register_is_handed_the_api_and_what_it_registers_is_kept_in_order(sb):
     ("def register(api):\n    api.provide_token('x', print, answers=['repo', 'key'])\n", "Plugin 'p': provide_token 'x' answers some of"),
     ("def register(api):\n    api.on_start('start')\n", "Plugin 'p': on_start takes a function, not 'start'."),
     ("def register(api):\n    api.provide('forge.delete-repo', print)\n",
-     "Plugin 'p': provides the operation 'forge.delete-repo', which the sandbox does not declare"),  # PLG-57
-    ("def register(api):\n    api.provide('forge.merge', 'merge')\n", "Plugin 'p': action 'forge.merge' takes a function"),
+     "Plugin 'p': provides the operation 'forge.delete-repo', which its manifest's `operations` does not declare"),  # PLG-57
+    ("def register(api):\n    api.provide('forge.merge', print)\n",  # PLG-55: the core declares none
+     "Plugin 'p': provides the operation 'forge.merge', which its manifest's `operations` does not declare"),
+    ("def register(api):\n    api.source('s', 60, print)\n    api.events('s', print)\n",  # PLG-57
+     "Plugin 'p': attaches an events function to the source 's', for which its manifest's `events` declares no events."),
     ("def register(api) oops\n", "Plugin 'p': register(api) failed: "),
     ("raise KeyError('x')\n", "Plugin 'p': register(api) failed: 'x'"),
     ("x = 1\n", "Plugin 'p': its plugin.py has no register(api)."),
@@ -123,13 +126,52 @@ def test_a_provided_operation_is_an_action_of_its_name_and_listed_as_provided(sb
     """PLG-55, PLG-56: api.provide registers the function as the plugin's action of the operation's name."""
     root = sb.tmp / "plugins"
     (root / "p").mkdir(parents=True)
-    (root / "p/plugin.json").write_text("{}")
+    declared = {"takes": {"name": "string"}, "answers": {"created": "boolean"}}
+    (root / "p/plugin.json").write_text(json.dumps({"operations": {"forge.create-branch": declared, "forge.merge": declared}}))
     (root / "p/plugin.py").write_text("def make(view, arg):\n    return arg\n"
                                       "def register(api):\n    api.provide('forge.create-branch', make)\n    api.provide('forge.merge', make)\n")
     loaded = api.load(plugins.discover(root)[0], root)
     assert loaded.provides == ["forge.create-branch", "forge.merge"]
     assert sorted(loaded.actions) == ["forge.create-branch", "forge.merge"] and loaded.actions["forge.merge"](None, 1) == 1
-    assert set(api.OPERATIONS) == {"forge.create-branch", "forge.merge"}
+    assert loaded.operations == {"forge.create-branch": declared, "forge.merge": declared}
+    (root / "p/plugin.py").write_text("def register(api):\n    api.provide('forge.merge', 'merge')\n")
+    with pytest.raises(Die, match="Plugin 'p': action 'forge.merge' takes a function"):
+        api.load(plugins.discover(root)[0], root)
+
+
+def test_an_events_function_is_attached_to_a_source_its_manifest_declares_events_for(sb):
+    """PLG-69, PLG-57: api.events on a declared source it registers; one it does not register is refused
+    (in either order), as is a second one on the same source, or one that is no function."""
+    root = sb.tmp / "plugins"
+    (root / "p").mkdir(parents=True)
+    (root / "p/plugin.json").write_text(json.dumps({"events": {"s": ["p.x"], "ghost": ["p.y"]}}))
+    found = "def found(previous, current):\n    return []\n"
+    (root / "p/plugin.py").write_text(found + "def register(api):\n    api.events('s', found)\n    api.source('s', 60, print)\n")
+    loaded = api.load(plugins.discover(root)[0], root)
+    assert list(loaded.event_fns) == ["s"] and loaded.declared_events == {"s": ["p.x"], "ghost": ["p.y"]}
+    for body, why in (("api.source('s', 60, print)\n    api.events('ghost', found)",
+                       "Plugin 'p': attaches an events function to the source 'ghost', which it does not register."),
+                      ("api.source('s', 60, print)\n    api.events('s', found)\n    api.events('s', found)",
+                       "Plugin 'p': attaches an events function to the source 's' twice."),
+                      ("api.source('s', 60, print)\n    api.events('s', 'found')",
+                       "Plugin 'p': events of source 's' takes a function")):
+        (root / "p/plugin.py").write_text(found + f"def register(api):\n    {body}\n")
+        with pytest.raises(Die) as e:
+            api.load(plugins.discover(root)[0], root)
+        assert str(e.value).startswith(why), str(e.value)
+
+
+@pytest.mark.parametrize("manifest", [
+    {"operations": []}, {"operations": {"o": {"takes": {"x": "str"}}}}, {"operations": {"o": {"gives": {}}}},
+    {"operations": {"o": "x"}}, {"events": ["p.x"]}, {"events": {"s": "p.x"}}, {"events": {"s": [""]}},
+])
+def test_a_manifests_operations_or_events_not_of_their_shape_is_a_malformed_manifest(sb, manifest):
+    """PLG-68: {name: {takes, answers}} of JSON types; {source: [event name, …]}."""
+    root = sb.tmp / "plugins"
+    (root / "p").mkdir(parents=True)
+    (root / "p/plugin.json").write_text(json.dumps(manifest))
+    with pytest.raises(Die, match="Malformed manifest"):
+        plugins.discover(root)
 
 
 @pytest.mark.parametrize("files", [["plugin.py", "host.sh"], ["plugin.py", "web.sh"], ["host.sh"], ["web.sh"]])

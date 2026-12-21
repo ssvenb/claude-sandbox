@@ -115,12 +115,16 @@ def register(api):
     api.provide("forge.merge", op("forge.merge"))
 """
 PROVIDERS = ("forger", "smith")  # two stand-in providers: a second makes two (PLG-60)
+# The forge operations as each provider's manifest declares them (PLG-56, PLG-68: the sandbox declares none).
+OPERATIONS = {"forge.create-branch": {"takes": {"name": "string"}, "answers": {"created": "boolean", "message": "string"}},
+              "forge.merge": {"takes": {"number": "integer", "base": "string"},
+                              "answers": {"merge_commit": "string", "message": "string"}}}
 
 
 def add_providers(plugins: Path, calls: Path, answers: Path) -> None:
     for name in PROVIDERS:
         (plugins / name).mkdir()
-        (plugins / name / "plugin.json").write_text(json.dumps({"name": name, "scope": "group", "priority": 90}))
+        (plugins / name / "plugin.json").write_text(json.dumps({"name": name, "scope": "group", "priority": 90, "operations": OPERATIONS}))
         (plugins / name / "plugin.py").write_text(FORGER.format(calls=str(calls), answers=str(answers), name=name))
 
 

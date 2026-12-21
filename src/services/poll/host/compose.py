@@ -19,7 +19,8 @@ There is no tie filter (PLG-67): which run works on a branch is the run's record
 A filter that fails, or runs longer than FILTER_TIMEOUT seconds (jq is killed then), leaves the
 items as they were, and the view says so, naming its owner.
 
-check(part, owner) is what a part may be: a source's answer is held to it before it is composed.
+check(part, owner) is what a part may be: a source's answer is held to it before it is composed. A part
+may have other keys beside those, which the view keeps as they are (PLG-23).
 """
 from __future__ import annotations
 
@@ -132,6 +133,11 @@ def merge(views: list[dict], base: dict | None = None) -> dict:
         for key in DECLARED:
             if isinstance(view.get(key), dict):
                 out[key].update(view[key])
+        # Any other key a source returned, kept as it gave it (PLG-23): a later part's over an earlier's.
+        for key, value in view.items():
+            if key not in LISTS and key not in DECLARED and key not in ("branches", "branches_error") \
+                    and key not in (base or {}):
+                out[key] = value
     return out
 
 
@@ -141,8 +147,8 @@ DICTS = lambda v: isinstance(v, list) and all(isinstance(x, dict) for x in v)  #
 
 def check(part, owner: str) -> dict:
     """`part`, a source of plugin `owner`'s answer, as the composer takes it; ValueError naming
-    what is wrong with it: a key that is none of a part's, a value not of its key's shape, a
-    declaration of another plugin's."""
+    what is wrong with it: a value not of its key's shape, a declaration of another plugin's. Other
+    keys are kept (PLG-23)."""
     if not isinstance(part, dict):
         raise ValueError(f"its part is {type(part).__name__}, not an object")
     shapes = {
@@ -154,10 +160,10 @@ def check(part, owner: str) -> dict:
         "branches_error": lambda v: isinstance(v, str),
         "on_status": lambda v: isinstance(v, dict) and all(STRINGS(a) and a for a in v.values()),
     }
-    wrong = sorted(k for k in part if k not in shapes)
+    wrong = sorted(k for k in part if k in DECLARED and k not in shapes)  # declared at register alone
     if wrong:
         raise ValueError(f"its part has what no part has: {', '.join(map(str, wrong))}")
-    bad = sorted(k for k, v in part.items() if v is not None and not shapes[k](v))
+    bad = sorted(k for k, v in part.items() if k in shapes and v is not None and not shapes[k](v))
     if bad:
         raise ValueError(f"its part's {', '.join(bad)} not of their shape")
     theirs = sorted(k for k in (part.get("on_status") or {}) if k != owner)

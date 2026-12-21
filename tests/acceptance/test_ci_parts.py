@@ -2,7 +2,8 @@
 Plugins jobs into parts, only the parts with tests to run started; faketime only where token-auth's
 tests run; the image's layers cached per agent and day, with the agent's latest CLI. Proposals 2 and
 5: the Unit, Core, Plugins and Across jobs' tests in four pytest-xdist workers (each job's XDIST,
-which set empty runs them one after another), the Web jobs' serial."""
+which set empty runs them one after another), the image's and the model check's serial. Issue #510:
+the Web job's pages in a browser in four workers too (-n 4 --dist loadfile)."""
 import importlib.util
 import json
 import re
@@ -143,12 +144,32 @@ def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
     assert text.count("-n 4") == 1 and text.count("--dist") == 1, "the flags anywhere but XDIST"
 
 
-@pytest.mark.parametrize("job", ("web", "image", "spec"))
-def test_the_web_image_and_model_check_jobs_stay_serial(job):
-    """Issue #461, proposal 2: the browser pages and drivers/web's server one test after another."""
+@pytest.mark.parametrize("job", ("image", "spec"))
+def test_the_image_and_model_check_jobs_stay_serial(job):
+    """Issue #461, proposal 2: the image's and the model check's tests one after another."""
     text = job_text(job)
     assert "XDIST" not in text and "--dist" not in text and "xdist" not in text
     assert not re.search(r"pytest [^\n|;]*( -n |--numprocesses)", text)
+
+
+def _step(text, name):
+    rest = text[text.index(f"- name: {name}\n"):]
+    following = re.search(r"\n      - ", rest[1:])
+    return rest[:following.start() + 1] if following else rest
+
+
+def test_the_web_jobs_browser_pages_run_in_four_workers_by_file_and_its_server_step_serial():
+    """Issue #510 (lifting #461 proposal 2's serial Web jobs): the pages in a browser in four
+    pytest-xdist workers, each file on one (test_dev_server.py's fixed ports on one worker), the
+    slowest 25 shown; drivers/web's server tests still one after another."""
+    text = job_text("web")
+    pages = [line for line in _step(text, "The pages in a browser").splitlines() if "pytest" in line]
+    assert len(pages) == 1, pages
+    assert re.search(r"pytest [^\n|;]*-n 4 --dist loadfile", pages[0]), pages[0]
+    assert "--durations=25" in pages[0], pages[0]
+    server = _step(text, "The server")
+    assert "pytest" in server and not re.search(r"( -n |--numprocesses|--dist|XDIST)", server), server
+    assert text.count("-n 4") == 1 and text.count("--dist") == 1, "xdist anywhere but the pages' step"
 
 
 def _run_cross_step(tmp_path, xdist):

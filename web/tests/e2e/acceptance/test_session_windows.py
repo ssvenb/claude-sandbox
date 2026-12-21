@@ -769,7 +769,7 @@ def test_WEB_325_project_and_branch_stand_in_a_monospaced_chip_of_their_own(boar
             const fill = !/rgba\\(0, 0, 0, 0\\)|transparent/.test(s.backgroundColor) && e !== v;
             const border = parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== 'none' && e !== v;
             return (fill || border) && /mono|courier|consol/i.test(s.fontFamily) && !sq(e.innerText).includes(sq(said).slice(0, 30)); });
-        return chips.map(e => sq(e.innerText)); }""", [v, BRANCH, SAID])
+        return chips.map(e => sq(e.innerText)); }""", [BRANCH, SAID])
     assert got, "the project and branch do not stand in a monospaced chip of their own, apart from what the session is doing"
     assert any("proj" in c for c in got), f"the chip does not hold the project: {got}"
 

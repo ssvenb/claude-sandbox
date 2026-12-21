@@ -580,7 +580,6 @@ def register(api):
 """),
         "tier": (20, "plugin.py", """
 def register(api):
-    api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
     api.source("listed", 120, lambda view: {"lists": [{"title": "Tier", "items": [
         {"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}]}]})
 """),
@@ -601,17 +600,17 @@ def register(api):
     return {"LOG": str(sb.tmp / "log"), "config": config}
 
 
-def test_the_view_composes_the_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
-    """PLG-23, PLG-29..PLG-32, PLG-17: each plugin's part in priority order; a tie and a map apply
-    to the plugins before their own alone; a register that raises is a note, the others' parts
+def test_the_view_composes_the_plugins_with_their_maps(sb, run_sh, mixed):
+    """PLG-23, PLG-30..PLG-32, PLG-17, PLG-67: each plugin's part in priority order; a map applies
+    to the plugins before its own alone, and no item is handed to a run (no tie); a register that raises is a note, the others' parts
     shown."""
     said = viewed(sb, **mixed)
     assert said["plugins"] == ["lister", "tier", "mapper", "broken", "after"]
-    # lister's pull request: tied to its run by tier's filter, mapped by mapper's.
-    assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "run_id": "09fc4c",
+    # lister's pull request: mapped by mapper's filter, handed to no run.
+    assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c",
                                   "mapped": True, "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?",
                                                                 "plugin": "lister"}}]
-    # tier's own section: mapped (mapper comes after it), not tied (its own filter); after's: neither.
+    # tier's own section: mapped (mapper comes after it); after's: not.
     assert said["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c", "mapped": True}]},
                              {"title": "After", "items": [{"title": "a", "url": "ua"}]}]
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]

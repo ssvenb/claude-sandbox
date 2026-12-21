@@ -202,5 +202,9 @@
     .board > * { overflow: visible; padding: 0; }
     .board:not(.quiet) .projects { border-left: 0; margin-left: 0; padding-left: 0; }
     .window { min-height: 0; }
+    /* A pull request's buttons (Resume, Continue on this branch, Start from this branch) wrap under
+       its title rather than push the page sideways (WEB-99). */
+    .project li { flex-wrap: wrap; }
+    .project li > a:first-child { flex: 1 1 55%; }
   }
 }

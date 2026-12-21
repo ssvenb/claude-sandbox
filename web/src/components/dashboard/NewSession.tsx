@@ -12,8 +12,9 @@ import { useDashboardActions } from './DashboardContext';
 /** A project's branches for the start box, and why they could not be listed, if they could not. */
 export interface Branches { choices: BranchChoice[]; error?: string | null }
 /** What the start box is to be set to: a project (its +), and a branch to cut a new one from (a pull
- *  request's Start from this branch, "" for none); `n` tells one ask from the next. */
-export interface Pick { project: string; base: string; n: number }
+ *  request's Start from this branch, "" for none) or an existing branch to work on (a pull request's
+ *  Continue on this branch, WEB-316); `n` tells one ask from the next. */
+export interface Pick { project: string; base: string; branch?: string; n: number }
 /** The Branch pick's value of a new branch cut from `base` (no branch's name has a colon). */
 const FROM = 'from:';
 
@@ -27,8 +28,8 @@ const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !
  *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group picks a
  *  Repo in place of the project: All, or one of the group's projects with its branch: it starts the group's run, an
  *  orchestrator, which starts sessions on the group's projects, on that project's repo where one is picked (WEB-207, ORC-74). */
-export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
-  projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
+export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], defaultRole, branches = {}, pick }: {
+  projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[]; defaultRole?: string;
   branches?: Record<string, Branches>; pick?: Pick;
 }) {
   const { start } = useDashboardActions();
@@ -59,12 +60,16 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
   useEffect(() => {
     if (!pick) return;
     const at = projectGroups[pick.project] ?? '';
-    if (orchestrates(as, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
+    // A project's + (no base): defaultRole where it names a role, else the first (WEB-310, WEB-311).
+    const from = pick.base ? as : offered.find(r => r.name === defaultRole) ?? offered[0];
+    if (!pick.base) setRole(from?.name ?? '');
+    if (orchestrates(from, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
     setGroup(at);
     setProject(pick.project);
-    setBranch('');
     // Its branch only on its own project: one the box cannot pick (in no group there is) gets none.
-    setBase((groups.includes(at) ? at : groups[0] ?? '') === at && projects.includes(pick.project) ? pick.base : '');
+    const own = (groups.includes(at) ? at : groups[0] ?? '') === at && projects.includes(pick.project);
+    setBranch(own ? pick.branch ?? '' : '');
+    setBase(own && !pick.branch ? pick.base : '');
     text.current?.focus();
   }, [pick]);
   const [busy, setBusy] = useState(false);

@@ -73,10 +73,11 @@ def test_the_dashboard_shows_the_sessions_waiting_on_you_first(board):
     board.resume()  # a second one, idle after its boot
     board.wait_for_selector(".window.idle")
     board.wait_for_selector(".window.question")
-    first, second = board.query_selector_all(".window")
+    # By branch: RUN's (its record's) first, the new one's not known yet last (WEB-164, WEB-166).
+    first, second = board.query_selector(".window.question"), board.query_selector(".window.idle")
     assert "question" in first.get_attribute("class") and first.query_selector(".open").inner_text() == "please ask me"
     assert "An earlier answer." in second.query_selector(".doing").inner_text()  # idle: what it last said
-    assert [c.text_content() for c in second.query_selector_all("a.chip")] == ["✕#3", "⇥#2", "preview"]
+    assert [c.text_content() for c in second.query_selector_all("a.chip")] == ["preview"]  # its pull requests: on its branch's heading (WEB-163)
     again_opens_nothing(board, lambda: board.click(".window.question .open"))  # its tab is open already
     assert board.input_value(".starter textarea") == ""
 

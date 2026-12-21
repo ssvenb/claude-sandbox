@@ -9,8 +9,7 @@ plugin (PLG-14):
 
         api.source("pulls", 60, pulls)   # its part of the project's view, every 2..3600 s (timeout=1..120, 30)
         api.action("close-pr", close_pr) # an item's on_delete, once the page's user said yes
-        api.tie(jq)                      # jq filters over the items of the plugins of a lower priority
-        api.map(jq)
+        api.map(jq)                      # a jq filter over the items of the plugins of a lower priority
         api.command("changes", ["host/changes.py"])   # what the web UI runs for the plugin's page
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
@@ -146,7 +145,7 @@ class Api:
         self.exits: list = []
         self.sources: dict = {}   # name: Source
         self.actions: dict = {}   # name: fn(view, arg)
-        self.filters: list = []   # ["tie" | "map", jq filter], in their order
+        self.filters: list = []   # ["map", jq filter], in their order (no tie: PLG-67)
         self.commands: dict = {}  # name: argv
         self.server_argv: list | None = None     # its server's argv
         self.on_status_argv: list | None = None  # its status command's argv
@@ -205,11 +204,6 @@ class Api:
         self.action(name, fn)
         self.provides.append(name)
         return fn
-
-    def tie(self, filter: str):
-        """A jq filter naming, for each item and branch of the plugins of a lower priority, the run
-        it is that run's (a RUN_ID; null or "" leaves it be) (PLG-29)."""
-        self.filters.append(["tie", _filter(self.name, "tie", filter)])
 
     def map(self, filter: str):
         """A jq filter rewriting each item of the plugins of a lower priority (PLG-30)."""

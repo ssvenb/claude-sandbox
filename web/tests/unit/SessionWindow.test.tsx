@@ -15,7 +15,7 @@ describe('SessionWindow', () => {
   });
 
   it('is greyed out once ended, with a Resume button in place of the stop button (WEB-168)', () => {
-    const s = session({ title: 'Split it up', project: '', group: 'work', exit: 0, status: null });
+    const s = session({ title: 'Split it up', project: '', group: 'work', exit: 0, status: null, resumable: true });
     const { container, actions } = onBoard(<SessionWindow session={s} items={[]} />);
     expect(container.querySelector('article')!.className).toBe('window ended bare');
     expect(screen.getByRole('article').getAttribute('aria-label')).toBe('Split it up: ended');

@@ -8,6 +8,8 @@ export type Session = Api.Session;
 export type SessionKind = Session['kind'];
 export type SessionStatus = NonNullable<Session['status']>;
 export type AppState = Api.AppState;
+/** A run whose record this machine keeps (SET-82, SET-83, SET-87). */
+export type RunRecord = Api.RunRecord;
 export type RoleInfo = Api.RoleInfo;
 export type NewSession = Api.NewSession;
 

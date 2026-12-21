@@ -165,6 +165,16 @@ describe('NewSession', () => {
     expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
   });
 
+  it("is set to a project and a pull request's branch itself, to work on, when asked (WEB-316)", async () => {
+    const { actions, rerender } = onBoard(<NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} />);
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} pick={{ project: '/code/a', base: '', branch: 'fix/login', n: 1 }} /></DashboardContext>);
+    expect(branchButton().textContent).toContain('fix/login');
+    expect(branchButton().textContent).not.toContain('New branch');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', branch: 'fix/login' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
+  });
+
   it("keeps no pull request's branch for a project it cannot pick, in no group there is (#406)", async () => {
     const groups = { groups: ['work'], projectGroups: { '/code/a': 'work' } };
     const { actions, rerender } = onBoard(<NewSession projects={['/code/a', '/code/x']} {...groups} branches={BRANCHES} />);
@@ -270,5 +280,19 @@ describe('NewSession', () => {
     onBoard(<NewSession projects={['/code/a']} groups={['work', 'empty']} projectGroups={{ '/code/a': 'work' }} />);
     choose('Group', 'empty');
     expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', true);
+  });
+
+  it("preselects defaultRole when a project's + opens it, else the first role (WEB-29, WEB-310, WEB-311)", () => {
+    const roles = [{ name: 'coder' }, { name: 'reviewer' }, { name: 'tester' }];
+    const box = (defaultRole: string | undefined, n?: number) =>
+      <NewSession projects={['/code/a']} roles={roles} defaultRole={defaultRole} branches={BRANCHES} pick={n ? { project: '/code/a', base: '', n } : undefined} />;
+    const { actions, rerender } = onBoard(box('reviewer'));
+    expect(pickButton('Role').textContent).toContain('coder');  // not opened by a +: the first role
+    rerender(<DashboardContext value={actions}>{box('reviewer', 1)}</DashboardContext>);
+    expect(pickButton('Role').textContent).toContain('reviewer');
+    choose('Role', 'tester');
+    expect(pickButton('Role').textContent).toContain('tester');  // another can be picked
+    rerender(<DashboardContext value={actions}>{box(undefined, 2)}</DashboardContext>);  // unset, or naming no role
+    expect(pickButton('Role').textContent).toContain('coder');
   });
 });

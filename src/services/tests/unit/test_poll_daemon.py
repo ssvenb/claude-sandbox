@@ -175,6 +175,30 @@ def test_a_failed_call_keeps_the_last_result_and_says_why(service, world):
     assert c.get("p")["notes"] == [] and c.get("p")["lists"] == []
 
 
+def test_the_view_says_how_each_sources_last_call_went(service, world):
+    """POLL-39: failed, with why, beside its kept result; succeeded again once it answers."""
+    d = service()
+    world.project()
+    c = d.client()
+    c.refresh("p")
+    assert c.get("p")["sources"] == [{"plugin": "lister", "source": "pulls", "last_call": "succeeded"}]
+    world.answer("p", "lister", "pulls", error="rate limited")
+    c.refresh("p")
+    assert c.get("p")["sources"] == [{"plugin": "lister", "source": "pulls", "last_call": "failed", "error": "rate limited"}]
+    world.answer("p", "lister", "pulls", {"lists": []})
+    c.refresh("p")
+    assert c.get("p")["sources"] == [{"plugin": "lister", "source": "pulls", "last_call": "succeeded"}]
+
+
+def test_a_source_not_called_yet_is_said_so():
+    """POLL-39: the composer's inputs of an older shape (plugin, result, note) are taken too."""
+    catalog = {"agent": "", "repo": "", "notes": [], "checkout": "", "plugins": [{"name": "a"}]}
+    view = daemon.Poll.compose_from(catalog, [("a", None, None, "s", None, False)], None)
+    assert view["sources"] == [{"plugin": "a", "source": "s", "last_call": "not yet"}]
+    view = daemon.Poll.compose_from(catalog, [("a", {}, "Plugin 'a': source 's': x")], None)
+    assert view["sources"] == [{"plugin": "a", "source": "", "last_call": "failed", "error": "Plugin 'a': source 's': x"}]
+
+
 def test_a_failing_sources_poll_is_warned_once_a_reason_and_its_recovery_said(service, world, capsys):
     """LOG-34..LOG-37: a source's poll, a repeated operation: its failure a warning naming the project,
     the plugin's source and why; the same failure again at debug alone; its recovery one info line."""

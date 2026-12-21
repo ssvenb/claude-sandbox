@@ -45,7 +45,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     lister, tier, broken = said["plugins"]
     assert lister["actions"] == ["close"] and lister["filters"] == []
     assert lister["declarations"]["commands"] == {"lister": {"changes": [f"{plugins.plugin_root()}/lister/host/changes.py", "{arg}"]}}
-    assert tier["actions"] == ["sweep"] and tier["filters"][0][0] == "tie" and tier["declarations"] == {
+    assert tier["actions"] == ["sweep"] and tier["filters"][0][0] == "map" and tier["declarations"] == {
         "commands": {}, "servers": {}, "on_status": {}}
     assert broken["notes"] == ["Plugin 'broken': register(api) failed: no App key"]
     assert said["sources"] == [{"plugin": "lister", "name": "pulls", "seconds": 60, "timeout": 30},

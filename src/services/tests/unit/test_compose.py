@@ -1,11 +1,11 @@
 """src/services/poll/host/compose.py: a project's view from its parts, in their order, then each
-part's tie and map filters applied to the parts before it alone (PLG-29..PLG-31)."""
+part's map filters applied to the parts before it alone (PLG-30, PLG-31); no tie (PLG-67)."""
 import pytest
 
 from services.poll.host import compose
 
 PR = {"title": "pr", "url": "u1", "branch": "claude-code/20261112-09fc4c"}
-TIE = 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
+TIE = 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'  # what git-workspace's tie was
 
 
 def part(owner, filters=(), **view):
@@ -36,15 +36,16 @@ def test_branches_show_only_where_a_part_lists_them_and_the_last_error_counts():
     assert view["branches"] == [{"branch": "main"}, {"branch": "dev"}] and view["branches_error"] == "two"
 
 
-def test_a_tie_hands_the_items_and_branches_of_the_parts_before_it_to_their_runs():
+def test_a_tie_is_no_filter_and_hands_nothing_to_a_run():
+    """PLG-67: a part's tie (an older catalog's) is said as a filter that failed; no item or branch gets a run_id."""
     build = {"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}
     view = compose.compose([part("github", lists=[{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}],
                                  run_items=[PR], branches=[{"branch": PR["branch"]}, {"branch": "main"}]),
                             part("git-workspace", [("tie", TIE)])])
-    assert view["run_items"] == [{**PR, "run_id": "09fc4c"}]
-    # A section's item: tied to its run, in its section still (the page moves it); null: left be.
-    assert view["lists"] == [{"title": "Builds", "items": [{**build, "run_id": "0a1b2c"}, {"title": "i", "url": "ui"}]}]
-    assert view["branches"] == [{"branch": PR["branch"], "run_id": "09fc4c"}, {"branch": "main"}]
+    assert view["run_items"] == [PR]
+    assert view["lists"] == [{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}]
+    assert view["branches"] == [{"branch": PR["branch"]}, {"branch": "main"}]
+    assert view["notes"] == [f"git-workspace's tie filter failed: not a filter: tie {TIE!r}"]
 
 
 def test_a_filter_applies_to_the_parts_before_its_own_alone_in_the_parts_order():
@@ -52,9 +53,9 @@ def test_a_filter_applies_to_the_parts_before_its_own_alone_in_the_parts_order()
     plugin's applies to what the earlier ones' filters made."""
     view = compose.compose([part("a", run_items=[{"title": "a", "url": "u"}]),
                             part("b", [("map", '.title += "-b"')], run_items=[{"title": "b", "url": "u"}]),
-                            part("c", [("map", '.title += "-c"'), ("tie", ".title")], run_items=[{"title": "c", "url": "u"}])])
-    assert view["run_items"] == [{"title": "a-b-c", "url": "u", "run_id": "a-b-c"},
-                                 {"title": "b-c", "url": "u", "run_id": "b-c"}, {"title": "c", "url": "u"}]
+                            part("c", [("map", '.title += "-c"'), ("map", '. + {n: .title}')], run_items=[{"title": "c", "url": "u"}])])
+    assert view["run_items"] == [{"title": "a-b-c", "url": "u", "n": "a-b-c"},
+                                 {"title": "b-c", "url": "u", "n": "b-c"}, {"title": "c", "url": "u"}]
 
 
 def test_a_map_rewrites_section_and_run_items_but_not_branches_or_live_ones():
@@ -69,14 +70,14 @@ def test_a_map_rewrites_section_and_run_items_but_not_branches_or_live_ones():
 
 def test_a_filter_that_fails_leaves_the_items_and_says_whose_it_was():
     items = [{"title": "a", "url": "u"}]
-    view = compose.compose([part("a", run_items=items), part("b", [("tie", "(((")]), part("c", [("frob", ".")])])
+    view = compose.compose([part("a", run_items=items), part("b", [("map", "(((")]), part("c", [("frob", ".")])])
     assert view["run_items"] == items
-    assert view["notes"][0].startswith("b's tie filter failed: jq: ")
+    assert view["notes"][0].startswith("b's map filter failed: jq: ")
     assert view["notes"][1] == "c's frob filter failed: not a filter: frob '.'"
 
 
 def test_the_first_parts_filters_have_nothing_to_apply_to():
-    assert compose.compose([part("a", [("tie", "(((")], run_items=[{"title": "a", "url": "u"}])])["notes"] == []
+    assert compose.compose([part("a", [("map", "(((")], run_items=[{"title": "a", "url": "u"}])])["notes"] == []
 
 
 def test_a_filter_that_never_ends_is_killed_and_said(monkeypatch):
@@ -89,7 +90,7 @@ def test_a_filter_that_never_ends_is_killed_and_said(monkeypatch):
 def test_a_filter_that_is_none_is_said_not_raised():
     view = compose.compose([part("a", run_items=[PR]), {"owner": "b", "view": {}, "filters": ["oops", ["map"]]}])
     assert view["run_items"] == [PR]
-    assert view["notes"] == ["b's tie or map filter failed: not a filter: 'oops'", "b's map filter failed: not a filter: ['map']"]
+    assert view["notes"] == ["b's map filter failed: not a filter: 'oops'", "b's map filter failed: not a filter: ['map']"]
 
 
 def test_a_part_is_checked_against_its_shape():

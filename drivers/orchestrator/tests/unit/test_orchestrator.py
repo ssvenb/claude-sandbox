@@ -124,7 +124,7 @@ def orch(tmp_path):
     for name, group in (("app", "work"), ("api", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"description": "Codes"}, "reviewer": {}}))
-    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": "/h",  # projects/ and roles.json (SET-31)
+    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path / "home"),  # projects/ and roles.json (SET-31)
            "RUN_ID": "abc123", "GH_AUTH": "lead"}
     held = Held()
     polling = Polling()  # each project's view, as a test has the polling service compose it
@@ -424,19 +424,20 @@ def test_what_the_daemon_refuses_or_cannot_do_is_a_refusal_of_the_contracts(orch
 def test_a_delete_removes_its_session_stopped_first_and_tidies_up_nothing_of_its_branch(orch, monkeypatch):
     """ORC-94, ORC-95: as the dashboard's Delete (the daemon's remove stops it first); no pull request
     is closed, no branch deleted: nothing is asked but the remove. The run's last session takes what
-    its agent kept of the run with it."""
+    its agent kept of the run with it: the run is deleted through the driver interface, for good or
+    kept (SVC-53), its session's project named."""
     forgotten = []
-    monkeypatch.setattr(main.agents, "forget_run", lambda run_id, env=None: forgotten.append((run_id, env)) or [])
+    monkeypatch.setattr(main.records, "delete_run", lambda env, run_id, project="": forgotten.append((run_id, env, project)) or [])
     orch.held.add("s1", "111111")
     orch.held.add("s2", "222222", exit=0)
     assert ask(orch, "delete", id="111111") == {"id": "s1", "run_id": "111111", "deleted": True}
     assert orch.held.asked == [("remove", "s1")] and [v["id"] for v in ask(orch, "list")] == ["s2"]
-    assert forgotten == [("111111", orch.env)]
+    assert forgotten == [("111111", orch.env, "app")]
 
 
 def test_a_delete_of_a_run_with_another_session_listed_keeps_what_its_agent_kept(orch, monkeypatch):
     forgotten = []
-    monkeypatch.setattr(main.agents, "forget_run", lambda run_id, env=None: forgotten.append(run_id) or [])
+    monkeypatch.setattr(main.records, "delete_run", lambda env, run_id, project="": forgotten.append(run_id) or [])
     orch.held.add("old", "111111", exit=0)
     orch.held.add("new", "111111")
     ask(orch, "delete", id="new")
@@ -716,18 +717,25 @@ def test_a_resumed_session_is_a_change(orch, quick):
     assert ask(orch, "wait", timeout=0) == [{"id": "s1b", "run_id": "111111", "status": "starting", "next": 9}]
 
 
-def pulls(branch, status, run_id=None):
-    item = {"url": "https://github.com/o/app/pull/7", "title": "Fix", "ref": "#7", "branch": branch, "status": status,
-            **({"run_id": run_id} if run_id else {})}
-    return {"lists": [{"title": "Pull requests", "items": [item]}],
-            "branches": [{"branch": "claude-code/20261209-111111", "run_id": "111111"}]}
+def pulls(branch, status):
+    item = {"url": "https://github.com/o/app/pull/7", "title": "Fix", "ref": "#7", "branch": branch, "status": status}
+    return {"lists": [{"title": "Pull requests", "items": [item]}]}
+
+
+def keep_record(orch, run_id, **rec):
+    """A run's record on this machine (SET-82), as the driver interface keeps it."""
+    folder = Path(orch.env["HOME"]) / ".local/state/claude-sandbox/runs"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{run_id}.json").write_text(json.dumps({"agent": "claude", "profile": "", **rec}))
 
 
 @pytest.mark.parametrize("branch", ["", "fix/x"])
 def test_the_ci_of_the_pull_request_on_its_branch_changing_is_a_change(orch, quick, monkeypatch, branch):
-    """ORC-97: as the dashboard shows it, on the branch the session was started on or its run's own.
+    """ORC-97: as the dashboard shows it, on the branch the session's run works on as its record keeps
+    it (SET-82: its own branch where it was started on none), else the branch it was started on.
     Learning it the first time is no change; its status turning is (pushed by the polling service)."""
     head = branch or "claude-code/20261209-111111"
+    keep_record(orch, "111111", branch="claude-code/20261209-111111", works_on=head)
     orch.held.add("s1", "111111", exit=0, events=3, branch=branch)
     orch.polling_.set("app", pulls(head, "pending"))
     settled(orch)
@@ -735,6 +743,21 @@ def test_the_ci_of_the_pull_request_on_its_branch_changing_is_a_change(orch, qui
     later(0.1, lambda: orch.polling_.set("app", pulls(head, "ok")))
     assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
                                              "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
+
+
+def test_a_pull_request_on_its_own_branch_is_found_by_its_record_without_a_tie(orch, quick):
+    """ORC-97, PLG-67: no item names the run (no tie): its record's branch (here kept before runs kept
+    the branch they work on: its own branch, SET-86) finds the pull request."""
+    keep_record(orch, "111111", branch="claude-code/20261209-111111")
+    orch.held.add("s1", "111111", exit=0, events=3)
+    orch.described["app"] = pulls("claude-code/20261209-111111", "pending")  # its view, as pushed
+    assert orch._pull(orch.held.sessions["s1"]) == ("https://github.com/o/app/pull/7", "pending")
+
+
+def test_a_session_of_no_known_branch_has_no_pull_request(orch, quick):
+    orch.held.add("s1", "111111", exit=0, events=3)
+    orch.described["app"] = pulls("claude-code/20261209-111111", "pending")
+    assert orch._pull(orch.held.sessions["s1"]) is None
 
 
 def test_a_pull_request_on_another_branch_is_none_of_its(orch, quick, monkeypatch):
@@ -1346,3 +1369,52 @@ def test_its_own_action_leaves_an_unreported_ci_result_a_change(orch, quick):
     ask(orch, "send", id="s1", text="hi")
     orch.held.sessions["s1"]["status"] = "working"
     assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["ok"]
+
+
+# --- kept runs it started (ORC-267, ORC-268, ORC-65) ------------------------------------------------------
+
+def test_list_returns_a_kept_run_it_started_by_its_run_id_marked_deleted(orch):
+    """ORC-267: a kept run (its record marked deleted, no session listed) whose record names its run
+    as parent is listed by its run id, ended, `"deleted": true`; another's, a live one's and an
+    unmarked one's are not."""
+    keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True)
+    keep_record(orch, "888888", project="app", role="coder", parent="ffffff", deleted=True)
+    keep_record(orch, "999999", project="app", role="coder", parent="abc123")
+    keep_record(orch, "111111", project="app", role="coder", parent="abc123", deleted=True)
+    orch.held.add("s1", "111111", exit=0)
+    assert ask(orch, "list") == [orch.view(orch.held.sessions["s1"]),
+                                 {"id": "777777", "run_id": "777777", "project": "app", "role": "coder", "status": "ended",
+                                  "title": "", "said": "", "started": None, "exit": None, "deleted": True}]
+
+
+def test_resume_of_a_kept_run_it_started_resumes_it_with_its_role_on_its_branch(orch):
+    """ORC-268: resume_session by a kept run's id resumes it as a new session, as its kept role, its
+    parent this orchestrator's run, on the branch it works on where that is not its own."""
+    keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True,
+                branch="claude-code/20261220-777777", works_on="fix/x")
+    view = ask(orch, "resume", id="777777")
+    assert view["run_id"] == "777777" and view["status"] == "starting"
+    [(_, project, kind, run_id, kw)] = orch.held.asked
+    assert (project, kind, run_id, kw["role"], kw["parent"], kw["branch"]) == ("app", "resume", "777777", "coder", "abc123", "fix/x")
+
+
+def test_resume_of_a_kept_run_on_its_own_branch_names_no_branch(orch):
+    keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True,
+                branch="claude-code/20261220-777777", works_on="claude-code/20261220-777777")
+    ask(orch, "resume", id="777777")
+    assert orch.held.asked[0][4]["branch"] == ""
+
+
+def test_resume_of_a_kept_run_another_orchestrator_started_is_refused(orch):
+    """ORC-65: refused as unknown, nothing started."""
+    keep_record(orch, "888888", project="app", role="coder", parent="ffffff", deleted=True)
+    refused(orch, "resume", "not_found", "no session '888888'", id="888888")
+    assert orch.held.asked == []
+
+
+def test_resume_of_a_kept_run_beyond_its_limit_is_refused(orch):
+    """ORC-65: maxSessions holds for a kept run's resume too."""
+    keep_record(orch, "777777", project="app", role="coder", parent="abc123", deleted=True)
+    orch.held.add("s1", "111111")
+    orch.held.add("s2", "222222")
+    refused(orch, "resume", "refused", "the most it may have at once", id="777777")

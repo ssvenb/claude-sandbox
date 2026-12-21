@@ -74,7 +74,8 @@ stateDiagram-v2
     state "Session started" as Started
     state "Session started again" as Restarted
     state "Nothing changed" as Same
-    state "Session deleted, branch and pull request kept" as Gone
+    state "Sessions and kept child runs listed" as Listed
+    state "Session deleted, branch and pull request kept, its run kept while an open item is on its branch (SVC-54)" as Gone
     state "wait_sessions (below)" as Wait
     state "create_branch or merge_pull_request (below)" as Forge
 
@@ -82,13 +83,15 @@ stateDiagram-v2
     Request --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
     Request --> Refused : bad branch, base or target (ORC-82), effort (ORC-85) or timeout (ORC-101)
     Request --> Refused : start_session with both a branch and a base (ORC-178)
-    Request --> Refused : a session it did not start (ORC-65)
+    Request --> Refused : a session it did not start, or a kept run whose record does not name it as parent (ORC-65)
     Request --> Refused : send_message to a session with an open question: conflict naming answer_question and the question's id, nothing delivered (ORC-225)
     Request --> Refused : start or resume: project not the group's, or role its own, one that orchestrates the group, or not in roles (ORC-65, ORC-73)
     Request --> Refused : start, or resume of an ended session, with maxSessions running (ORC-65)
     Request --> Started : start_session allowed (ORC-73), on its branch (ORC-81), cut from its base (ORC-176), aimed at its target (ORC-177), at its effort (ORC-84)
     Request --> Restarted : resume_session of an ended session, allowed (ORC-80), with its base and target (ORC-179), at its effort unless the composer picked one (ORC-86)
     Request --> Same : resume_session of a running session (ORC-80)
+    Request --> Restarted : resume_session of a kept child run by its run id, back in the session list with its conversation, role and parent (ORC-268)
+    Request --> Listed : list_sessions, its kept child runs among them, marked deleted (ORC-267)
     Request --> Gone : delete_session (ORC-94, ORC-95)
     Request --> Wait : wait_sessions
     Request --> Forge : create_branch or merge_pull_request
@@ -97,6 +100,7 @@ stateDiagram-v2
     Started --> [*]
     Restarted --> [*]
     Same --> [*]
+    Listed --> [*]
     Gone --> [*]
     Wait --> [*]
 ```

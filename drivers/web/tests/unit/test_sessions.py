@@ -260,7 +260,7 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
     s = start("resume", "0a1b2c")
     got = s.json()
     assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], str(tmp_path / "x-0a1b2c"), [{**good, "up": True}])
-    assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit", "status", "workspace", "plugins",
+    assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "resumable", "started", "exit", "status", "workspace", "plugins",
                         "run_plugins", "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
     ended(holds, s)
     assert s.json()["items"] == [] and s.json()["exit"] == 0  # an ended one shows none
@@ -470,14 +470,16 @@ def test_a_daemon_that_does_not_answer_is_said_and_asked_again(monkeypatch, caps
 
 
 def test_forgetting_a_run_says_what_failed_and_a_refusal_too(monkeypatch):
-    """forget_run(): the driver interface's agents.forget_run, a refusal (a Die) one more failure."""
-    from interfaces.driver.host import Die, agents
-    monkeypatch.setattr(agents, "forget_run", lambda run_id: [f"claude: {run_id} busy"])
-    assert sessions.forget_run("0a1b2c") == ["claude: 0a1b2c busy"]
+    """forget_run(): the driver interface's records.delete_run (SVC-53), with the session's project for
+    a record that keeps none; a refusal (a Die) one more failure."""
+    from interfaces.driver.host import Die, records
+    asked = []
+    monkeypatch.setattr(records, "delete_run", lambda env, run_id, project="": asked.append((run_id, project)) or [f"claude: {run_id} busy"])
+    assert sessions.forget_run("0a1b2c", "/p") == ["claude: 0a1b2c busy"] and asked == [("0a1b2c", "/p")]
 
-    def refuse(run_id):
+    def refuse(env, run_id, project=""):
         raise Die("not a run id: 'x'")
-    monkeypatch.setattr(agents, "forget_run", refuse)
+    monkeypatch.setattr(records, "delete_run", refuse)
     assert sessions.forget_run("x") == ["not a run id: 'x'"]
 
 
@@ -614,3 +616,17 @@ def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypat
     with pytest.raises(errors.Conflict, match="ended"):
         s.pick("model", "gpt-b")
     assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
+
+
+def test_a_session_works_on_the_branch_its_runs_record_keeps_and_is_resumable_where_it_keeps_its_own(holds, monkeypatch):
+    """SET-82, WEB-150, WEB-161..WEB-163: its run's record's branch, in its project, over the one it was
+    started on; WEB-127, WEB-168: resumable where the record keeps its own branch name (SET-81)."""
+    from domain import recorded
+    kept = {"0a1b2c": {"project": "/p", "works_on": "feat/kept", "branch": "c/20261201-0a1b2c"}}
+    monkeypatch.setattr(recorded, "record", lambda run_id: kept.get(run_id))
+    s = start("resume", "0a1b2c")
+    assert (s.json()["branch"], s.json()["resumable"]) == ("feat/kept", True)
+    kept["0a1b2c"] = {"project": "/other", "works_on": "feat/kept"}  # another project's: not its; no own branch name
+    assert (s.json()["branch"], s.json()["resumable"]) == ("", False)
+    kept.clear()
+    assert (s.json()["branch"], s.json()["resumable"]) == ("", False)

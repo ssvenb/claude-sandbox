@@ -12,7 +12,7 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
-                                               and the services (their key and user units, SVC-03..SVC-06)
+                                               and the services (their key and user units, SVC-03..SVC-06), and the sweep of kept runs' timer (SVC-63)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
 """
 from __future__ import annotations
@@ -463,6 +463,10 @@ def write(path: Path, text: str) -> bool:
     return True
 
 
+SWEEP_TIMER = "claude-sandbox-sweep-runs.timer"      # SVC-63
+SWEEP_SERVICE = "claude-sandbox-sweep-runs.service"
+
+
 def flag_env(flag: str) -> str:
     return "DRIVER_FLAG_" + flag[2:].upper().replace("-", "_")
 
@@ -491,6 +495,7 @@ class Install:
             self.launchers()
         self.services()
         self.service_units(systemd)
+        self.sweep_timer(systemd)
 
     # --- the sandbox's services (src/services/<name>/service.json) ---------------------------------
 
@@ -572,6 +577,29 @@ class Install:
                 ok(f"{unit['name']} (restarted: its files changed since it started)")
                 continue
             ok(f"{unit['name']} (user service)")
+
+    def sweep_timer(self, systemd: bool):
+        """SVC-63: the hourly timer of the sweep of kept runs (this checkout's run.sh --sweep-runs) and its
+        service, the timer enabled and started; SVC-64: none without systemd, saying how to sweep by hand."""
+        step("The sweep of kept runs (systemd timer)")
+        if not systemd:
+            host.warn(COMPONENT, f"no systemd here: {SWEEP_TIMER} not registered; runs kept after their last session was"
+                                 f" deleted are deleted for good only by {self.root}/run.sh --sweep-runs, run by hand.")
+            return
+        service = (f"[Unit]\nDescription=claude-sandbox: delete for good the kept runs nothing keeps any more\n\n"
+                   f"[Service]\nType=oneshot\n{exec_start(str(self.root / 'run.sh'), ['--sweep-runs'])}\n"
+                   f"{environment('PATH', os.environ.get('PATH', ''))}\n")
+        timer = (f"[Unit]\nDescription=claude-sandbox: the sweep of kept runs, hourly\n\n"
+                 f"[Timer]\nOnCalendar=hourly\nPersistent=true\nUnit={SWEEP_SERVICE}\n\n"
+                 "[Install]\nWantedBy=timers.target\n")
+        changed = write(self.units / SWEEP_SERVICE, service)
+        changed = write(self.units / SWEEP_TIMER, timer) or changed
+        if changed:
+            systemctl("--user", "daemon-reload")
+        if changed or not systemctl("--user", "is-active", "--quiet", SWEEP_TIMER):
+            if not systemctl("--user", "enable", "--now", SWEEP_TIMER):
+                raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
+        ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
 
     def updated(self, service: str, unit: str) -> bool:
         """SVC-06: whether the unit's daemon runs and a file it was started from (its service's, the

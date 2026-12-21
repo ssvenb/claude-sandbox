@@ -21,6 +21,18 @@ from support.web import FAKE_DOCKER, STUB, vscode_engine
 FONTS = "https://fonts.googleapis.com/**"
 
 
+OWN = f"claude-code/20261112-{RUN}"  # RUN's own branch (SET-78), the one it works on
+
+
+def record(home, run_id, **kept):
+    """A run's record on the machine of HOME `home` (~/.local/state/claude-sandbox/runs/<RUN_ID>.json),
+    as run.sh keeps one (SET-82, SET-83, SET-87): `kept` over a run of no role and no parent."""
+    path = home / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261112", "role": "", "parent": "",
+                                "started": "2026-12-01T00:00:00+00:00", **kept}))
+
+
 def stand_in(route):
     route.fulfill(content_type="text/css", body="")
 
@@ -111,6 +123,10 @@ def board(tmp_path, browser, ui_dist):
     (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    # The runs' records, as run.sh keeps them (SET-82): RUN's, which works on its own branch OWN (its
+    # pull requests #3 and #2 are on it: no plugin ties one to a run, PLG-67); #4's fix/by-hand, none's
+    # (a pull request opened by hand: Continue on this branch, WEB-316).
+    record(tmp_path, RUN, branch=OWN, project="proj", works_on=OWN)
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
@@ -133,10 +149,10 @@ def board(tmp_path, browser, ui_dist):
         "live": [],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
         "run_items": [
-            {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
+            {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "branch": OWN, "section": "Pull requests",
              "status": "fail", "status_text": "CI: 1 of 2 checks failed",
              "on_delete": {"plugin": "github", "action": "close-pr", "arg": "3", "option": "Close session and PR"}},
-            {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
+            {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "branch": OWN,
              "note": "Merged", "status": "done", "status_text": "Merged"},
             {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "branch": "fix/by-hand", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
              "on_delete": {"plugin": "github", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
@@ -175,6 +191,9 @@ def board(tmp_path, browser, ui_dist):
         page.wait_for_selector(".window")
         return s
     page.resume = resume
+    # A run's record on the board's machine, made again as the fixture made it, or taken away.
+    page.record = lambda run_id, **kept: record(tmp_path, run_id, **{"branch": OWN, "project": "proj", "works_on": OWN, **kept})
+    page.unrecord = lambda run_id: (tmp_path / ".local/state/claude-sandbox/runs" / f"{run_id}.json").unlink(missing_ok=True)
     page.base, page.checkout = base, checkout
 
     def publish(items):

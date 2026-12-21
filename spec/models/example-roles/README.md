@@ -61,7 +61,7 @@ stateDiagram-v2
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
     Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
     CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
-    Draft --> Report : messaged CI green on the head commit (ORC-162, ORC-277); a researcher's or PoC engineer's head commit no check started on counts as green (ORC-208, ORC-281)
+    Draft --> Report : messaged CI green on the head commit (ORC-162, ORC-277), a researcher's or PoC engineer's head commit no check started on counts as green (ORC-208, ORC-281)
     Report --> CiOk : the coder ends its turn (ORC-162, ORC-218): its status changes (ORC-97)
     CiOk --> Verdict : lead reads the session (read_session, ORC-105), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)
     Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)

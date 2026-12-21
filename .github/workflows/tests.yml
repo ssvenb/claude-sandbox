@@ -455,6 +455,8 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
       # This part's share of the pages' tests (PART_TAKE's, or the rest's), as plugins-agents splits its own.
+      # pytest-xdist (in the dev group): four workers, each test file on one (test_dev_server.py, the only
+      # one on fixed ports, 5173 and 8787, stays on one worker); the slowest 25 shown.
       - name: The pages in a browser
         if: >-
           !matrix.server && steps.install.outcome == 'success'
@@ -464,7 +466,7 @@ jobs:
         run: |
           set -- ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
           set -- $(python3 -I .github/ci.py take "$PART_TAKE" "$TAKEN" "$@")
-          if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs "$@"; fi
+          if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs -n 4 --dist loadfile --durations=25 "$@"; fi
 
   image:
     name: Image boot tests (${{ matrix.agent }})

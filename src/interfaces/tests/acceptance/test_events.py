@@ -268,7 +268,7 @@ def test_POLL_41_a_catalog_made_anew_gives_the_events_function_an_empty_previous
     """POLL-41 (POLL-05): once the project's catalog is made anew (plugin b switched on in its file),
     the source's next call that answers is given {} as previous."""
     emitter(poll)
-    poll.lister("b")
+    poll.lister("b", scope="project")  # switched on in the project's own file
     c = poll.start(["emitter"])
     c.refresh(PROJECT)
     called(poll, c)
@@ -276,7 +276,7 @@ def test_POLL_41_a_catalog_made_anew_gives_the_events_function_an_empty_previous
     called(poll, c, 2)
     assert calls_of(poll)[-1][1] != {}, calls_of(poll)
     data = json.loads(poll.project_file().read_text())
-    data["plugins"]["b"] = {"enabled": True}
+    data.setdefault("plugins", {})["b"] = {"enabled": True}
     poll.project_file().write_text(json.dumps(data))
     until(lambda: (v := c.refresh(PROJECT)) and "b" in v.get("plugins", []), timeout=20)
     c.refresh(PROJECT)

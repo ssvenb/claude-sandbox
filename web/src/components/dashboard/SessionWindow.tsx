@@ -24,7 +24,7 @@ export function doing(s: Session): { text: string; tool: boolean } {
   return { text, tool };
 }
 
-/** An icon badge on a window (WEB-313): its name (its aria-label, and its line in the hover card),
+/** An icon badge on a window (WEB-321): its name (its aria-label, and its line in the hover card),
  *  what it draws, a count, and the item it opens, if it opens one. */
 export interface Badge {
   kind: 'role' | 'parent' | 'pr' | 'server' | 'link';
@@ -43,7 +43,7 @@ export interface Badge {
 const WORST = ['fail', 'pending', 'ok', 'done'];
 const named = (i: Item) => tip(i).split('\n').join(', ');
 /** A pull request: an item its plugin refers to by number (`#12`). */
-const isPull = (i: Item) => /^#\d+$/.test(i.ref ?? '');
+export const isPull = (i: Item) => /^#\d+$/.test(i.ref ?? '');
 
 /** A window's badges: its role, the orchestrator that started it, its pull requests (one badge, with
  *  their count, opening the open one), its servers' lamps and the rest of its items (its VM, VM-72) by their icons. */
@@ -80,14 +80,14 @@ interface Props {
   startedBy?: string;
 }
 
-/** A running session as a window, compact (WEB-312): a status dot in the colour of how it is doing
- *  (spelled out only for a screen reader), its title and the buttons that stop and delete it; what it
+/** A running session as a window, compact (WEB-320): a bar along its top edge in the colour of how it
+ *  is doing (its class; spelled out only for a screen reader), its title and the buttons that stop and delete it; what it
  *  is at, on one muted line; a project group's run's `project · branch`; and a row of icon badges
- *  (WEB-313). Each line cut off with an ellipsis (WEB-310), all windows of one height (WEB-309). The
- *  rest, and each line whole, is in its hover card (WEB-314, WEB-315). An ended one (an orchestrator's,
+ *  (WEB-321). Each line cut off with an ellipsis (WEB-318), all windows of one height (WEB-317). The
+ *  rest, and each line whole, is in its hover card (WEB-322, WEB-323). An ended one (an orchestrator's,
  *  WEB-168) is greyed out, with a Resume button in place of the stop button where its run's record
  *  keeps its own branch name (SET-81). A click anywhere on it but its buttons and the badges that open
- *  something opens its session (WEB-311). */
+ *  something opens its session (WEB-319). */
 export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove, start, openItem } = useDashboardActions();
   const hover = useHoverCard<HTMLElement, HTMLDivElement>();
@@ -105,7 +105,6 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
     <>
       <article ref={hover.anchor} className={('window ' + state).trim()} aria-label={`${titled(s)}: ${says}`}
         aria-describedby={cardId} onClick={open} {...hover.anchorProps}>
-        <span className={'dot lamp ' + state} />
         <button className="open" onClick={() => show(s)}>{titled(s)}</button>
         <div className="acts">
           {!ended

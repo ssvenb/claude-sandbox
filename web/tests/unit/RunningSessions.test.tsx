@@ -49,4 +49,15 @@ describe('RunningSessions', () => {
     expect(windows.map(w => w.querySelector('.badge.role')?.getAttribute('aria-label') ?? null)).toEqual(['Role: Coder', 'Role: reviewer', null]);
     expect(windows.map(w => w.querySelector('.badge.parent')?.getAttribute('aria-label') ?? null)).toEqual([null, 'Started by orchestrator ffffff', null]);
   });
+
+  it("shows no pull-request badge on a window, only its other items' badges: its pull request is on its branch's heading (WEB-321)", () => {
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3', status: 'ok' });
+    const preview = item({ url: 'https://example.com/preview', ref: 'preview', title: 'The preview' });
+    const a = session({ id: 'a' });
+    const { container } = onBoard(<RunningSessions clusters={[{ group: '', projects: [{ project: '/p/demo', branches: [{ branch: '', items: [], sessions: [a] }] }] }]}
+      itemsOf={() => [pr, preview]} />);
+    const w = container.querySelector('.window')!;
+    expect(w.querySelector('.badge.pr')).toBeNull();
+    expect([...w.querySelectorAll('.badge')].map(b => b.getAttribute('aria-label'))).toEqual(['preview The preview']);
+  });
 });

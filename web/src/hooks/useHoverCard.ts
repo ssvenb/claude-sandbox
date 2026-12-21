@@ -15,7 +15,7 @@ export function place(at: DOMRect, card: { width: number; height: number }, view
   return { top, left };
 }
 
-/** A hover card (WEB-314, WEB-315): a `popover="hint"` shown beside its window while the pointer
+/** A hover card (WEB-322, WEB-323): a `popover="hint"` shown beside its window while the pointer
  *  rests on the window or the window has keyboard focus, closed once the pointer leaves both the
  *  window and the card, on blur and on Escape. Opened by this hook in every browser (`interestfor`
  *  is Chromium's alone), placed from the window's rectangle on screen in the top layer, so no

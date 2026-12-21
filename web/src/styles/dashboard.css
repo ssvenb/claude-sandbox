@@ -131,17 +131,23 @@
   .orchestrators .cluster > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .orchestrators .windows { display: flex; }
   .orchestrators .window { width: 270px; flex: none; }
-  /* A session's window (WEB-309..WEB-313): a quiet card of one fixed height, in the band and in running now
-     alike. Its status dot, title and buttons; what it is at, muted; a project group's run's `project · branch`,
+  /* A session's window (WEB-317..WEB-321): a quiet card of one fixed height, in the band and in running now
+     alike. Its status as a bar along its top edge; its title and buttons; what it is at, muted; a project group's run's `project · branch`,
      muted and mono; a row of icon badges at its foot. One line each, cut with an ellipsis; the rest is in its
      hover card. A click anywhere on it but its buttons and the badges that open something opens it. */
   .window { position: relative; display: grid; align-content: start; gap: 4px 8px; height: 104px; padding: 11px 8px 10px 14px;
-            grid-template: "dot title acts" 24px "doing doing doing" 18px "branch branch branch" 16px "badges badges badges" 22px
-                           / auto minmax(0, 1fr) auto;
+            grid-template: "title acts" 24px "doing doing" 18px "branch branch" 16px "badges badges" 22px
+                           / minmax(0, 1fr) auto;
             min-width: 0; text-align: left; cursor: pointer;
             background: var(--panel); border: 1px solid var(--rule); border-radius: 12px;
             box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
             transition: border-color .15s ease, box-shadow .15s ease, opacity .15s ease; }
+  /* Its status colour, a bar 4 px deep along its top edge (WEB-320). */
+  .window::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+                    background: linear-gradient(var(--top, var(--rule)) 4px, transparent 4px); }
+  .window.working, .window.starting { --top: var(--lamp-fill); }
+  .window.question { --top: var(--ask); }
+  .window.idle { --top: var(--ok); }
   .window.question { border-color: var(--ask); background: linear-gradient(var(--ask-wash), transparent 70%), var(--panel); }
   .window:hover, .window:focus-within { border-color: color-mix(in srgb, var(--muted) 50%, var(--rule)); box-shadow: var(--shadow); }
   .window.question:hover, .window.question:focus-within { border-color: var(--ask); }
@@ -149,7 +155,6 @@
   /* An ended run: greyed out, with its Resume button where the stop button was. */
   .window.ended { opacity: .6; background: var(--sunk); }
   .window.ended:hover, .window.ended:focus-within { opacity: 1; }
-  .window > .dot { grid-area: dot; align-self: center; width: 8px; height: 8px; }
   .window .acts { grid-area: acts; display: flex; align-items: center; gap: 2px; margin: -2px -2px 0 0; }
   .window .acts .icon { opacity: .55; }
   .window:hover .acts .icon, .window:focus-within .acts .icon { opacity: 1; }
@@ -161,7 +166,7 @@
   .window .doing { grid-area: doing; font-size: 12.5px; line-height: 18px; }
   .window .doing.tool { font-family: var(--mono); font-size: 11.5px; }
   .window .branch { grid-area: branch; font-family: var(--mono); font-size: 11px; line-height: 16px; }
-  /* Its badges (WEB-313): icons only, a count beside the pull requests'; their names are in the hover card. */
+  /* Its badges (WEB-321): icons only, a count beside the pull requests'; their names are in the hover card. */
   .window .badges { grid-area: badges; display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; margin-left: -5px; }
   .badge { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px;
            border-radius: 6px; color: var(--muted); text-decoration: none; }
@@ -175,7 +180,7 @@
   .badge .lamp { width: 7px; height: 7px; }
   .badge .lamp.up { border-color: var(--ok); background: var(--ok); }
 
-  /* A window's hover card (WEB-314): beside the window, in the top layer (placed by useHoverCard), its
+  /* A window's hover card (WEB-322): beside the window, in the top layer (placed by useHoverCard), its
      status, whole title, all it is at, its project and branch, and each badge by name. */
   .hovercard { position: fixed; inset: auto; margin: 0; width: 340px; max-width: calc(100vw - 16px); max-height: min(60vh, 420px); overflow: hidden;
                padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink);

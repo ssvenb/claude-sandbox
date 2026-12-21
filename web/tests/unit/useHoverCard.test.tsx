@@ -26,7 +26,7 @@ function Card() {
 }
 
 describe('useHoverCard', () => {
-  it('shows the card as a popover while open and places it again when anything scrolls (WEB-314)', () => {
+  it('shows the card as a popover while open and places it again when anything scrolls (WEB-322)', () => {
     const { getByTestId } = render(<Card />);
     const a = getByTestId('a'), c = getByTestId('c');
     let top = 100, shown = false;  // jsdom has no popovers: stood in for

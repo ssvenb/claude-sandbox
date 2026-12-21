@@ -32,7 +32,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     board.wait_for_function("document.querySelector('.project h4 .count')?.textContent === '1'")
     assert board.query_selector(".project li:has-text(\"Agent's work\")") is None
     assert [c.text_content() for c in board.query_selector_all(f"{HEADING} a.chip")] == ["✕#3", "⇥#2"]
-    # On its session's window, its preview's badge only (WEB-313).
+    # On its session's window, its preview's badge only (WEB-321).
     assert [c.get_attribute("aria-label") for c in board.query_selector(ROW).query_selector_all("a.badge")] == ["preview The run's preview"]
     assert "Agent's work" in board.get_attribute(f"{HEADING} a.chip.fail", "title")
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{HEADING} a.chip.fail", "title")

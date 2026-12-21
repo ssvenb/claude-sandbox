@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Orchestrators } from '@ui/components/dashboard/Orchestrators';
 import { onBoard } from './board';
-import { session } from './fixtures';
+import { item, session } from './fixtures';
 
 describe('Orchestrators', () => {
   it("draws a window per project group's run under its group's heading, an ended one greyed out with Resume (WEB-167, WEB-168)", () => {
@@ -15,5 +15,12 @@ describe('Orchestrators', () => {
       .toEqual([['work', ['window idle', 'window ended']], ['play', ['window idle']]]);
     expect(screen.getAllByRole('button', { name: 'Stop session' }).length).toBe(2);
     expect(screen.getAllByRole('button', { name: 'Resume session' }).length).toBe(1);
+  });
+
+  it('shows its pull requests as one badge with their count on a window in the band (WEB-321)', () => {
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3', status: 'ok' });
+    const live = session({ id: 'l', project: '', group: 'work', title: 'Split it up' });
+    const { container } = onBoard(<Orchestrators itemsOf={() => [pr]} groups={[{ group: 'work', runs: [live] }]} />);
+    expect(container.querySelector('.window .badge.pr')!.textContent).toBe('1');
   });
 });

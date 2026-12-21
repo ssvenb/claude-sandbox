@@ -46,13 +46,20 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
 
 def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     board.resume()
-    # How it is doing is its status dot's colour, and nothing else: no word for it (WEB-312).
-    assert board.query_selector(".window > .dot.lamp.idle") and "Idle" not in board.inner_text(".window")
+    # How it is doing is the colour along its top, and nothing else: no dot, no word for it (WEB-320).
+    assert board.query_selector(".window > .dot, .window > .lamp, .window .spin, .window .state") is None and "Idle" not in board.inner_text(".window")
+    # A strip cut to the card's own rounded shape: a layer as large as the card, painted 4px deep.
+    strip = board.eval_on_selector(".window.idle", "e => { const c = getComputedStyle(e, '::before'), r = e.getBoundingClientRect();"
+                                   " return [c.backgroundImage, c.borderTopLeftRadius, Math.abs(parseFloat(c.width) - r.width) < 0.5]; }")
+    assert strip[1:] == [board.eval_on_selector(".window", "e => getComputedStyle(e).borderTopLeftRadius"), True]
+    assert "4px" in strip[0] and strip[0].startswith("linear-gradient(" +
+        board.evaluate("(() => { const p = document.createElement('p'); p.style.color = 'var(--ok)'; document.body.append(p);"
+                       " const c = getComputedStyle(p).color; p.remove(); return c; })()"))
     # Stop, then delete, in the window's top right corner.
     stop, delete, card = (board.locator(q).bounding_box() for q in
                           (".window button[aria-label='Stop session']", ".window button[aria-label='Delete session']", ".window"))
     assert stop["y"] - card["y"] < 20 and stop["x"] < delete["x"] and card["x"] + card["width"] - delete["x"] - delete["width"] < 20
-    # Its badges (its preview, its pull request) in a row at its foot, under its name (WEB-312, WEB-313).
+    # Its badges (its preview; its pull request is on its branch's heading) in a row at its foot, under its name (WEB-320, WEB-321).
     badge, name = (board.locator(q).bounding_box() for q in (".window .badges a.badge >> nth=0", ".window .open"))
     assert card["y"] + card["height"] - badge["y"] - badge["height"] < 20 and badge["x"] - card["x"] < 30 and name["y"] + name["height"] <= badge["y"]
     board.click(".window button[aria-label='Stop session']")

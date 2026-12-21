@@ -14,11 +14,11 @@ const server = item({ ref: ':5173', title: 'demo', port: 5173, up: true, url: 'h
 describe('SessionWindow', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('is a window named for its session, how it is doing spelled out for a screen reader and drawn as its dot', () => {
+  it('is a window named for its session, how it is doing spelled out for a screen reader and drawn by its class, with no dot (WEB-320)', () => {
     const c = at(session({ title: 'Fix it', status: 'question' }));
     expect(screen.getByRole('article').getAttribute('aria-label')).toBe('Fix it: waiting on your answer');
     expect(c.querySelector('article')!.className).toBe('window question');
-    expect(c.querySelector('article > .dot')!.className).toBe('dot lamp question');
+    expect(c.querySelector('article > .dot, article > .lamp')).toBeNull();
   });
 
   it('is greyed out once ended, with a Resume button in place of the stop button (WEB-168)', () => {
@@ -40,11 +40,11 @@ describe('SessionWindow', () => {
     expect(at(session({ status: 'working', activity: 'Run make' })).querySelector('article > .doing')!.className).toBe('doing tool');
   });
 
-  it('shows at rest no more than its dot, title, buttons, one line of what it is at, project · branch and badges (WEB-312, WEB-313)', () => {
+  it('shows at rest no more than its title, buttons, one line of what it is at, project · branch and badges (WEB-320, WEB-321)', () => {
     const s = session({ title: 'Fix it', project: 'proj', group: 'work', branch: 'lead/x', said: 'Reading', parent: 'ffffff', role: 'coder' });
     const { container } = onBoard(<SessionWindow session={s} items={[pr, vm]} role={{ name: 'coder', label: 'Coder' }} startedBy="Started by orchestrator ffffff" />);
     const w = container.querySelector('article')!;
-    expect([...w.children].map(e => e.className)).toEqual(['dot lamp idle', 'open', 'acts', 'doing', 'branch mono', 'badges']);
+    expect([...w.children].map(e => e.className)).toEqual(['open', 'acts', 'doing', 'branch mono', 'badges']);
     expect(w.querySelector('.branch')!.textContent).toBe('proj · lead/x');
     expect(w.textContent).toBe('Fix itReadingproj · lead/x1');
     expect([...w.querySelectorAll('.badges > *')].map(b => [b.getAttribute('aria-label'), b.textContent, !!b.querySelector('svg')])).toEqual([
@@ -53,7 +53,7 @@ describe('SessionWindow', () => {
     expect(at(session({ project: '', group: 'work' })).querySelector('.branch')).toBeNull();
   });
 
-  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-311, VM-102)', () => {
+  it('opens its session on a click anywhere on it but its buttons and the badges that open something (WEB-319, VM-102)', () => {
     const s = session({ project: 'proj', group: 'work', branch: 'lead/x', said: 'Reading' });
     const { container, actions } = onBoard(<SessionWindow session={s} items={[pr, vm]} role={{ name: 'coder' }} />);
     for (const q of ['article', '.doing', '.branch', '.badge.role']) fireEvent.click(container.querySelector(q)!);
@@ -85,7 +85,7 @@ describe('SessionWindow', () => {
     }
   });
 
-  it('has a hover card with its status, whole title, all it is at, project · branch and each badge by name (WEB-310, WEB-314)', () => {
+  it('has a hover card with its status, whole title, all it is at, project · branch and each badge by name (WEB-318, WEB-322)', () => {
     const said = 'word '.repeat(100).trim();
     const s = session({ title: 'A long title', project: 'proj', group: 'work', branch: 'lead/x', said, parent: 'ffffff' });
     const { container } = onBoard(<SessionWindow session={s} items={[pr]} role={{ name: 'coder', description: 'Writes it' }} startedBy="Started by orchestrator ffffff" />);
@@ -108,7 +108,7 @@ describe('SessionWindow', () => {
       { kind: 'link', label: 'preview The preview', icon: 'open', item: link }]);
   });
 
-  it('opens its hover card on pointer and focus, and closes it once the pointer leaves both, on blur and on Escape (WEB-314, WEB-315)', () => {
+  it('opens its hover card on pointer and focus, and closes it once the pointer leaves both, on blur and on Escape (WEB-322, WEB-323)', () => {
     vi.useFakeTimers();
     const { container } = onBoard(<SessionWindow session={session()} items={[pr]} />);
     const w = container.querySelector('article')!, card = container.querySelector<HTMLElement>('.hovercard')!;

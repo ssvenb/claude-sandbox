@@ -3,7 +3,10 @@ token the view was given (the token interface's: GitHub's API is asked through `
 machine needs no gh CLI):
 
     pulls(api, token, owner, name)        {"open": [...], "merged": [...]}: each pull request in the shape
-                                          `gh pr list --json` gives (statusCheckRollup a list)
+                                          `gh pr list --json` gives (statusCheckRollup a list, reviews
+                                          [{id, login, state}], oldest first)
+    runs(api, token, owner, name)         the repo's latest GitHub Actions workflow runs, newest first,
+                                          in one request
     issues(api, token, owner, name)       the open issues: [{number, title, url}]
     branches(api, token, owner, name)     every branch, newest commit first, page by page:
                                           {"branches": [{name, date}], "more": whether there were more
@@ -35,10 +38,11 @@ TIMEOUT = 20  # seconds a request may take
 PULLS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   open: pullRequests(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
     number title url headRefName headRefOid isDraft isCrossRepository
+    reviews(last: 100) { nodes { databaseId author { login } state } }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
       __typename ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } } }
   merged: pullRequests(states: MERGED, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
-    number title url headRefName } }
+    number title url headRefName headRefOid isCrossRepository } }
 } }"""
 ISSUES = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url } }
@@ -115,7 +119,14 @@ def pulls(api: str, token: str, owner: str, name: str) -> dict:
         commits = (pr.pop("commits", None) or {}).get("nodes") or []
         rollup = commits and (commits[0].get("commit") or {}).get("statusCheckRollup")
         pr["statusCheckRollup"] = ((rollup.get("contexts") or {}).get("nodes") or []) if rollup else []
+        pr["reviews"] = [{"id": r.get("databaseId"), "login": str((r.get("author") or {}).get("login") or ""),
+                          "state": str(r.get("state") or "")} for r in (pr.get("reviews") or {}).get("nodes") or []]
     return {"open": open_, "merged": (data.get("merged") or {}).get("nodes") or []}
+
+
+def runs(api: str, token: str, owner: str, name: str) -> list:
+    """The repo's latest workflow runs, newest first: one request (GH-41)."""
+    return call("GET", f"{api}/repos/{owner}/{name}/actions/runs?per_page=100", token).get("workflow_runs") or []
 
 
 def issues(api: str, token: str, owner: str, name: str) -> list:

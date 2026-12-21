@@ -23,9 +23,16 @@ if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a li
     out = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     out.write(json.dumps({"ready": True}) + "\n"); out.flush()
-    for _ in sys.stdin:
+    for line in sys.stdin:
         import subprocess
         world = json.load(open(os.environ["FAKE_WORLD"]))
+        request = json.loads(line)
+        if "events" in request:  # its source's events function (POLL-40): world's "events" answer, its sleep first
+            log.write(" ".join(["events", *args[:3], str(os.getpid()), json.dumps(request["events"], sort_keys=True)]) + "\n"); log.flush()
+            said = dict(world.get("events", {}).get("/".join(args[:3]), {"ok": []}))
+            time.sleep(said.pop("sleep", 0))
+            out.write(json.dumps(said) + "\n"); out.flush()
+            continue
         log.write(" ".join(["source", *args[:3], "start"]) + "\n"); log.flush()
         said = world.get("source", {}).get("/".join(args[:3]), {"error": "nothing for " + "/".join(args[:3])})
         if "escape" in said:
@@ -38,6 +45,8 @@ if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a li
         if said.pop("vary", False):
             said["ok"] = {**said["ok"], "notes": [str(time.time())]}
         log.write(" ".join(["source", *args[:3], "end"]) + "\n"); log.flush()
+        if request.get("raw") and "ok" in said:  # what it returned, too: as its part, here
+            said = {"ok": {"part": said["ok"], "raw": said["ok"] or {}}}
         out.write(json.dumps(said) + "\n"); out.flush()
     sys.exit(0)
 world = json.load(open(os.environ["FAKE_WORLD"]))
@@ -120,6 +129,22 @@ class World:
         said = {"ok": part} if error is None else {"error": error}
         self.data["source"][f"{project}/{plugin}/{source}"] = {**said, "sleep": sleep}
         self.save()
+
+    def emits(self, project, plugin, source, events=None, error=None, sleep=0, declared=None):
+        """The source's events function: its catalog entry given the event names `declared` (those of
+        `events` where not given), and each call of it answering `events`, or failing with `error`."""
+        names = declared if declared is not None else sorted({e["name"] for e in events or [] if isinstance(e, dict)})
+        for s in self.data["catalog"][project]["ok"]["sources"]:
+            if (s["plugin"], s["name"]) == (plugin, source):
+                s["events"] = names
+        said = {"ok": events if events is not None else []} if error is None else {"error": error}
+        self.data.setdefault("events", {})[f"{project}/{plugin}/{source}"] = {**said, "sleep": sleep}
+        self.save()
+
+    def events_calls(self, project="p", plugin="lister", source="pulls"):
+        """Each call of the events function so far: [previous, current]."""
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        return [json.loads(line.split(" ", 5)[5]) for line in lines if line.startswith(f"events {project} {plugin} {source} ")]
 
     def calls(self, kind="source", what="start"):
         lines = self.log.read_text().splitlines() if self.log.exists() else []

@@ -33,7 +33,7 @@ def github(sb, request):
     checkout's: Sandbox.own_checkout) says token "tok":
     the authentication "coder" (auth.json, its key in place), which a role's `tokens` or a group's
     `hostTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
-    .branch_pages to page them), .fail (a status to answer with); read .requests: (method, path,
+    .branch_pages to page them), .runs (the repo's workflow runs, as GitHub's REST list gives them), .fail (a status to answer with); read .requests: (method, path,
     token, body)."""
     class Api(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
@@ -65,11 +65,25 @@ def github(sb, request):
             self.wfile.write(data)
         do_PATCH = do_POST
 
+        def do_GET(self):
+            api.requests.append((self.command, self.path, self.headers["Authorization"].split()[-1], None))
+            if api.fail:
+                out, status = {"message": "Bad credentials"}, api.fail
+            elif self.path.split("?")[0].endswith("/actions/runs"):  # the repo's workflow runs (GH-41)
+                out, status = {"total_count": len(api.runs), "workflow_runs": api.runs}, 200
+            else:
+                out, status = {"message": "Not Found"}, 404
+            data = json.dumps(out).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def log_message(self, *a):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], branch_pages=None, fail=None, requests=[])
+    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], branch_pages=None, runs=[], fail=None, requests=[])
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sb.env["GITHUB_API_URL"] = f"http://127.0.0.1:{server.server_port}"
     plugins = sb.tmp / "plugins"

@@ -339,7 +339,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
-| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers and has a previous result (none: the baseline): `fn(previous, current)`, the source's last two results as it returned them, returns `[{name, branch, fields}]` (POLL-40, POLL-41); the names its manifest declares for the source alone are sent (POLL-42) |
+| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers: `fn(previous, current)`, the source's last two results as it returned them (`{}` for a missing previous: the current state's events), returns `[{name, branch, fields}]`, `fields.head` and, for a pull request, `fields.number` among them (POLL-40, POLL-41, PLG-69); the names its manifest declares for the source alone are sent (POLL-42) |
 | `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
@@ -503,7 +503,7 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
           │   after a new catalog, old workers finish their running call and end
           │   leftover processes swept only when a job or worker ends or is killed
           │   a source with an events function: after a call that answers, fn(previous, current) in the same
-          │     worker; previous kept in memory (none after a restart or a new catalog: the baseline, no events);
+          │     worker; previous kept in memory (`{}` after a restart or a new catalog: the current state's events);
           │     its events, those its manifest declares alone, sent once to the project's subscribers
           ▼
  views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG
@@ -555,7 +555,7 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
-| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message to the live sessions on the event's branch through `held.prompt`; an ended session's is dropped and logged |
+| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message (field values as tagged, cut, control-free data, ORC-283) to the live sessions on the event's branch through `held.prompt`, at most once per (session, name, pull request or branch, head commit): the keys sent, and a session's triggers from its start, kept in its run's record, so that they hold across restarts (ORC-270, ORC-282); an ended session's is dropped and logged |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26); the orchestrator's branch on the project it was started on is created at run start through the same route (`views.provided` → `forge.create-branch`, ORC-236) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
 | A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |

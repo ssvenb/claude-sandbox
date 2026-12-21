@@ -180,7 +180,8 @@
 (declare-const live Bool)          ; the session has not ended
 (declare-const bad-entry Bool)     ; the trigger entry is malformed (not an object of exactly a non-empty event and message), or triggers is no list
 (declare-const matching Bool)      ; the entry is a trigger whose `event` equals the event's name (ORC-276)
-(assert (=> (not deliver) (not (or on-branch live bad-entry matching))))
+(declare-const already Bool)       ; the session's run's record holds the event's key (ORC-282)
+(assert (=> (not deliver) (not (or on-branch live bad-entry matching already))))
 (assert (=> bad-entry (not matching)))   ; a malformed entry is no trigger (ORC-275)
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
@@ -229,6 +230,7 @@
 (outcome resumes (no) false)                             ; whether an ended session is resumed for it
 (outcome drop-log (written) false)                       ; the drop logged, without the message's text
 (outcome bad-log (warned) false)                         ; a warning naming the role and the entry
+(outcome key-kept (before-send none) false)              ; the event's key kept in the run's record
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator ------------------------------------------------------------
 
@@ -338,11 +340,13 @@
 (clause ORC-184@af4768de1111 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
 (not-modelled ORC-269@992c6ac4d51d "the shape of a role's triggers setting: a standalone fact; a malformed entry is the situation's bad-entry")
-(not-modelled ORC-270@c75910112dd1 "which roles.json the triggers are taken from (the session's start or last resume): the situation's matching")
+(not-modelled ORC-270@0c2ae4b916a1 "which roles.json the triggers are taken from (the session's start or last resume, kept in its run's record): the situation's matching")
 (not-modelled ORC-271@5c01671b2f01 "which sessions the service watches and which projects it subscribes to and wants: no outcome of one event; the wants are ORC-111's")
-(clause ORC-272@60b9c876540e (and deliver on-branch live matching) (delivery sent) (sent-when at-once))
-(not-modelled ORC-273@8a63f9529d28 "how a message's placeholders are filled: its text, no outcome of the model")
-(clause ORC-274@95902f902643 (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written))
+(clause ORC-272@4e32fd4f8944 (and deliver on-branch live matching (not already)) (delivery sent) (sent-when at-once))
+(clause ORC-282@79524a719adf (and deliver on-branch live matching (not already)) (key-kept before-send))
+(clause ORC-282@79524a719adf (and deliver on-branch live matching already) (delivery nothing))
+(not-modelled ORC-273@d668733d4b5a "how a message's placeholders are filled: its text, no outcome of the model")
+(clause ORC-274@0fff6dbf5562 (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written) (key-kept none))
 (clause ORC-275@19d3dee8a1cd (and deliver bad-entry) (bad-log warned))
 (not-modelled ORC-276@4e3f71a120fd "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
 (not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
@@ -374,4 +378,5 @@
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))
 (waive redundancy ORC-190@d8543443472c "every provider fails a merge whose pull request has another base (PLG-64), so ORC-189 refuses it too; SECURITY.md's rule kept so the two cannot part")
 (not-modelled ORC-191@dce4012f6f5a "that no other branch is created, moved, reset or deleted: a standalone fact; ORC-181 and ORC-182 are the only branch the model's requests touch")
+(not-modelled ORC-283@297ada8a177b "how a field's value is inserted into a message (stripped, cut, tagged, noted): its text, no outcome of the model")
 (not-modelled ORC-192@f7268eed81ca "what the answers hold (no token), not whether there is one: a standalone fact")

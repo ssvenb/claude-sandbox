@@ -357,10 +357,10 @@
 (not-modelled GH-34@bf6ddf4010ec "which events the manifest declares per source, and that both sources have an events function: a standalone fact of the plugin; an undeclared one is the polling model's POLL-42")
 (not-modelled GH-35@6cbadbaa4a5e "what the pulls source's result holds of each pull request: a fact of one result, no outcome of the model")
 (not-modelled GH-36@29e07be617f7 "which CI events two results of pulls make: a fact of two results, no outcome of the model")
-(not-modelled GH-37@1cbc6977b3ea "which pushed events two results of pulls make: a fact of two results, no outcome of the model")
-(not-modelled GH-38@f77bb98fe222 "which ready and draft events two results of pulls make: a fact of two results, no outcome of the model")
+(not-modelled GH-37@4a4a7c45b3ce "which pushed events two results of pulls make: a fact of two results, no outcome of the model")
+(not-modelled GH-38@95b7f1dccba3 "which ready and draft events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-39@67783fc7c993 "which review events two results of pulls make: a fact of two results, no outcome of the model")
-(not-modelled GH-40@872cdfa7f7db "which merged events two results of pulls make: a fact of two results, no outcome of the model")
+(not-modelled GH-40@f471dbff651a "which merged events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-41@d40dba65593e "the branch-ci source and the events two of its results make: a fact of two results, no outcome of the model; where GitHub fails it, GH-25's note")
 
 ; --- SECURITY.md: Plugins › token-auth, › github ----------------------------------------------------------

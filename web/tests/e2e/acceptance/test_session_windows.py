@@ -396,7 +396,7 @@ def test_WEB_321_in_running_now_role_vm_and_orchestrator_are_icon_badges_and_no_
     w = window(board, RUNNING, BADGED)
     labels = w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
         .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w)
-        .map(e => ({label: e.getAttribute('aria-label'), text: e.innerText.trim()}))""")
+        .map(e => ({label: e.getAttribute('aria-label'), text: (e.innerText ?? e.textContent ?? '').trim()}))""")
     def named(*words):
         return [x for x in labels if any(word.lower() in x["label"].lower() for word in words)]
     for what, words in {"role": ("reviewer",), "VM": ("VM",),
@@ -415,7 +415,7 @@ def test_WEB_321_in_running_now_role_vm_and_orchestrator_are_icon_badges_and_no_
 def badges(w):
     return w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
         .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w)
-        .map(e => ({label: e.getAttribute('aria-label'), text: e.innerText.trim()}))""")
+        .map(e => ({label: e.getAttribute('aria-label'), text: (e.innerText ?? e.textContent ?? '').trim()}))""")
 
 
 def test_WEB_321_in_the_band_the_pull_requests_are_an_icon_badge_with_their_count(board):
@@ -748,7 +748,7 @@ def test_WEB_325_nothing_in_the_extended_view_is_cut_off_and_its_text_wraps(boar
     cut = v.evaluate("""v => [v, ...v.querySelectorAll('*')].filter(e => e.getClientRects().length).filter(e => {
         const s = getComputedStyle(e);
         return (s.textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1) || (s.webkitLineClamp && s.webkitLineClamp !== 'none')
-            || /…$/.test(e.innerText.trim()); }).map(e => e.className + ': ' + e.innerText.slice(0, 40))""")
+            || /…$/.test((e.innerText ?? e.textContent ?? '').trim()); }).map(e => (e.getAttribute('class') || e.tagName) + ': ' + (e.innerText ?? e.textContent ?? '').slice(0, 40))""")
     assert not cut, f"these are cut off in the extended view: {cut}"
     wraps = v.evaluate("""v => { const r = document.createRange(); r.selectNodeContents(v);
         return {lines: new Set([...r.getClientRects()].map(x => Math.round(x.top))).size}; }""")

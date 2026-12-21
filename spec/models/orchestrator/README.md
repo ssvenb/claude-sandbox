@@ -157,7 +157,7 @@ stateDiagram-v2
     state "Ended unanswered, changes kept for the next wait" as Unanswered
 
     [*] --> Called
-    Called --> Changes : a session changed since the previous answer, at once (ORC-99, ORC-98)
+    Called --> Changes : a session's status changed or it asked a new question since the previous answer, at once (ORC-97, ORC-99, ORC-98)
     Called --> Previous : within 2 s of the last counted answer, nothing called between, none changed, at once (ORC-112, ORC-113)
     Called --> Blocking : otherwise (ORC-96, ORC-100)
     Blocking --> Changes : a session changes (ORC-96, ORC-98)
@@ -183,4 +183,30 @@ stateDiagram-v2
     SvcStart --> SvcStopped : another service answers there (ORC-161)
     SvcStart --> Serving : otherwise (ORC-58), each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
     SvcStopped --> [*]
+```
+
+## An event delivered
+
+One event the polling service sends the delegation service (POLL-40), for one session of the event's
+project and one entry of that session's triggers, as its role's `triggers` were at its start (ORC-269,
+ORC-270). The delegation service wants and subscribes to every project with a live session that has
+triggers (ORC-271, ORC-111).
+
+```mermaid
+stateDiagram-v2
+    state "Event of the project" as Event
+    state "Message filled and sent at once, idle or mid-turn" as Sent
+    state "Nothing sent, nothing resumed, the drop logged" as Dropped
+    state "Entry skipped, warning logged" as Skipped
+    state "Nothing for this session" as Nothing
+
+    [*] --> Event
+    Event --> Sent : a live session on the event's branch, an entry naming the event (ORC-272, ORC-273, ORC-276)
+    Event --> Dropped : an ended session on the event's branch, an entry naming the event (ORC-274)
+    Event --> Skipped : the entry is malformed (ORC-275)
+    Event --> Nothing : another branch, or no entry naming the event
+    Sent --> [*]
+    Dropped --> [*]
+    Skipped --> [*]
+    Nothing --> [*]
 ```

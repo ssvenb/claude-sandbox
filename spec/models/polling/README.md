@@ -25,7 +25,7 @@ stateDiagram-v2
 
     [*] --> Start
     Start --> Stopped : an enabled plugin has a host.sh or web.sh (PLG-39)
-    Start --> Stopped : register raises, a bad interval or timeout or an undeclared provided operation among it (PLG-16, PLG-24, PLG-26, PLG-57)
+    Start --> Stopped : register raises, a bad interval or timeout, or an operation or events source its manifest does not declare among it (PLG-16, PLG-24, PLG-26, PLG-57, PLG-68)
     Start --> Loaded : every register returns (PLG-14)
     Loaded --> Staged : mirrors of runs with no running session in the same HOME's session daemon removed (MIR-11, MIR-05)
     Staged --> Stopped : a host hook raises or calls die (PLG-22)
@@ -56,6 +56,7 @@ stateDiagram-v2
     state "Polled, not described yet" as Undescribed
     state "Polled, described" as Described
     state "Source call in the source's job worker" as Call
+    state "Events function in the same worker, fn(previous, current)" as Events
     state "Worker ended" as WorkerEnded
     state "Dropped, subscribers told it is gone" as Gone
 
@@ -67,6 +68,10 @@ stateDiagram-v2
     Undescribed --> Call : each source at once, a new worker where none runs (POLL-03, POLL-10, POLL-33)
     Described --> Call : due at the shortest of its interval and the open wants, clamped to 2..3600 s, a new worker where none runs (POLL-06, POLL-07, POLL-08, POLL-33)
     Call --> Described : answered, its part composed in priority order, then the map filters, the source said to have succeeded (PLG-23, POLL-13, PLG-31, POLL-39)
+    Call --> Events : answered, the source has an events function and a previous result (POLL-40, PLG-69)
+    Call --> Described : answered with no previous result: the baseline, no events function called, no event (POLL-41)
+    Events --> Described : each declared event sent once to the project's subscribers, an undeclared one dropped and logged (POLL-40, POLL-42)
+    Events --> Described : it raises, runs past the timeout or returns no list of events: none sent, a note (POLL-43)
     Call --> Described : failed, its worker dead, killed at its timeout or over 64 MiB (that worker alone), last result kept with a note, the source said to have failed, next call to a new worker (POLL-11, POLL-12, POLL-35, POLL-39, SEC-46)
     Described --> WorkerEnded : no open want names a source whose worker runs no call (POLL-37)
     WorkerEnded --> Described
@@ -150,7 +155,7 @@ stateDiagram-v2
     Asked --> NoneProv : no enabled plugin provides it (PLG-59)
     Asked --> ConfigError : more than one enabled plugin provides it (PLG-60)
     Asked --> Running : exactly one enabled plugin provides it (PLG-58)
-    Running --> Answered : its answer has the declared shape (PLG-58, PLG-55)
+    Running --> Answered : its answer has the shape its plugin's manifest declares (PLG-58, PLG-55, PLG-68)
     Running --> Failed : a declared field missing or of another type (PLG-61)
     Running --> Failed : it raises, says it failed or is killed at its timeout (PLG-62)
     NoneProv --> [*]

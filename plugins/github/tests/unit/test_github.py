@@ -261,9 +261,8 @@ def test_a_failing_github_api_is_a_note_and_the_start_box_says_why(sb, github, v
     said = viewed()
     assert said["lists"] == said["run_items"] == []
     assert said["branches_error"].startswith("GitHub did not list them")
-    # GH-25: one note of each of pulls, issues and branches; branch-ci's runs are no list the page shows.
-    assert sorted(n.split(":")[0] for n in said["notes"]) == ["github branches", "github issues", "github pulls"]
-    assert all(n.endswith("/graphql: HTTP 401 Bad credentials") for n in said["notes"])
+    assert sorted(n.split(":")[0] for n in said["notes"]) == ["github branches", "github issues", "github pulls", "github runs"]
+    assert all(n.endswith(": HTTP 401 Bad credentials") for n in said["notes"])
 
 
 @pytest.mark.parametrize("token_auth", [None, {"tokens": []}])

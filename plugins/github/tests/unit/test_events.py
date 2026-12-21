@@ -117,13 +117,7 @@ def test_branch_ci_returns_the_runs_it_read_in_one_request_without_a_forks(plugi
     class Project:
         def __init__(self, view, note):
             self.token, self.slug, self.github, self.api, self.view = "t", ("o", "r"), github, "api", view
+        ask = plugin.Project.ask
     monkeypatch.setattr(plugin, "Project", Project)
-    notes = []
-    view = types.SimpleNamespace(note=notes.append)
-    assert plugin.branch_ci(view) == {"workflow_runs": [run(2, "a", "a1")]}
+    assert plugin.branch_ci(types.SimpleNamespace(note=lambda t: None)) == {"workflow_runs": [run(2, "a", "a1")]}
     assert asked == [("api", "t", "o", "r")]
-
-    def fails(*a):
-        raise github.GitHubError("HTTP 403 Resource not accessible")
-    github.runs = fails
-    assert plugin.branch_ci(view) == {} and notes == []  # GH-25: pulls, issues and branches say GitHub failed

@@ -199,6 +199,12 @@ describe('NewSession', () => {
     expect(branchButton().textContent).toBe('New branch');
   });
 
+  it("keeps defaultRole when a project's + opens it, though it orchestrates the project's group, the project in its Repo pick (WEB-310, WEB-307)", () => {
+    onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} defaultRole="lead" branches={BRANCHES}
+      pick={{ project: '/code/b', base: '', n: 1 }} />);
+    expect([pickButton('Role').textContent, pickButton('Group').textContent, pickButton('Repo').textContent]).toEqual(['lead', 'work', 'b']);
+  });
+
   it('offers its picks in the order role, project group, project, branch (WEB-28, WEB-206)', () => {
     const { container } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
     expect([...container.querySelectorAll('.picks .pick')].map(e => e.getAttribute('aria-label'))).toEqual(['Role', 'Group', 'Project', 'Branch']);

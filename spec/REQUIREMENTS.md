@@ -513,6 +513,13 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-168** The orchestrators band shall show an ended run's window greyed out, with a **Resume** button in place of the stop button where the run's record keeps its own branch name (SET-78, SET-81).
 - **WEB-169** The orchestrators band shall list a project group's running runs first (in the order of WEB-165), then its ended runs, the latest first.
 - **WEB-170** The orchestrators band shall lay its windows out in one row that scrolls sideways when wider than the page.
+- **WEB-317** The dashboard shall show every session's window, in the orchestrators band (WEB-167) and in running now (WEB-31) alike, at one and the same height, at every window width, whatever the window shows.
+- **WEB-318** If a session window's text (its title, its project and branch (WEB-308) or what it is doing (WEB-32)) does not fit its one line, then the dashboard shall cut it off at the line's end, marked by an ellipsis (`…`), and show the whole text in the window's hover card (WEB-322).
+- **WEB-319** When the user clicks anywhere on a session's window, in the orchestrators band (WEB-167) and in running now (WEB-31) alike, other than on its buttons (such as **Stop**, WEB-102, **Delete**, WEB-294, and **Resume**, WEB-168) and its badges that have an action of their own (such as the **VM** badge, VM-102), the web UI shall open that session's conversation (`/chat#<id>`, WEB-11).
+- **WEB-320** The dashboard shall show on each session's window, in the orchestrators band (WEB-167) and in running now (WEB-31) alike, no more than: a bar 4 px deep along its top edge in the session's status colour (amber while it is working or starting, the question colour while it asks a question, green while it is idle); its title on one line and its buttons (WEB-32, WEB-168) on the first line; what it is doing on one muted line; one row of icon badges (WEB-321); and, where WEB-308 applies, the project and branch as `project · branch` on one muted monospaced line.
+- **WEB-321** The dashboard shall show each item of a session's window that is not its title, what it is doing, its project and branch or its buttons (its role, its server lamp, its VM (VM-72), its orchestrator and, in the orchestrators band (WEB-167) only, its pull requests with their count) as an icon badge with no text other than a count, each with an `aria-label` that names it; a window in running now (WEB-31) shall show no pull-request badge, its pull request being on its branch's heading (WEB-163).
+- **WEB-322** When the pointer rests on a session's window or the window takes keyboard focus, the dashboard shall show beside it a hover card with the session's role, the orchestrator that started it ("by orchestrator N"), its whole title, all of what it is doing and the name of each of its badges (WEB-321).
+- **WEB-323** When the pointer leaves a session's window and its hover card, the window loses keyboard focus or the user presses Escape, the dashboard shall close the window's hover card.
 - **WEB-171** While no run of a project group is listed, the dashboard shall omit the orchestrators band.
 - **WEB-172** The dashboard shall order the project groups as `groups` in `settings.json` lists them, a project group's projects by name, and the projects of no defined project group (WEB-173) after all of them, by name.
 - **WEB-173** If a project's file names no project group, or one that `groups` in `settings.json` does not define (which CFG-19 forbids), then the dashboard shall still list the project, after the project groups' projects and under no project group's heading, with an error on its panel naming the group it names (or saying it names none) and the groups `settings.json` defines.
@@ -1920,8 +1927,8 @@ the `status` tool says so, and says when it has room again.
 
 #### Web UI
 
-- **VM-72** While the broker has the run's VM, the web UI shall show a **VM** chip with a server icon on the run's session card and its chat header; the chip shall go once the broker no longer has it.
-- **VM-102** When the user clicks the **VM** chip, the web UI shall open the VM in the Google Cloud console.
+- **VM-72** While the broker has the run's VM, the web UI shall show a **VM** icon badge (WEB-321) on the run's session window, its label in the window's hover card (WEB-322), and a **VM** chip with a server icon in its chat header; the badge and the chip shall go once the broker no longer has it.
+- **VM-102** When the user clicks the **VM** badge on a session's window or the **VM** chip in its chat header, the web UI shall open the VM in the Google Cloud console.
 
 #### SSH
 

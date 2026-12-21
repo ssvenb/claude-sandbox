@@ -32,7 +32,8 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     board.wait_for_function("document.querySelector('.project h4 .count')?.textContent === '1'")
     assert board.query_selector(".project li:has-text(\"Agent's work\")") is None
     assert [c.text_content() for c in board.query_selector_all(f"{HEADING} a.chip")] == ["✕#3", "⇥#2"]
-    assert [c.text_content() for c in board.query_selector(ROW).query_selector_all("a.chip")] == ["preview"]
+    # On its session's window, its preview's badge only (WEB-321).
+    assert [c.get_attribute("aria-label") for c in board.query_selector(ROW).query_selector_all("a.badge")] == ["preview The run's preview"]
     assert "Agent's work" in board.get_attribute(f"{HEADING} a.chip.fail", "title")
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{HEADING} a.chip.fail", "title")
     assert board.query_selector("a.chip.done")  # the run's merged one, too
@@ -41,7 +42,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     pr = opens_tab(board, lambda: board.click(f"{HEADING} a.chip.fail"))
     assert pr.url.endswith("/pr/3")
     again_opens_nothing(board, lambda: board.click(f"{HEADING} a.chip.fail"))  # the same tab, clicked again
-    preview = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text('preview')"))
+    preview = opens_tab(board, lambda: board.click(f"{ROW} a.badge[aria-label^='preview']"))
     assert preview.url.endswith("/preview")
     # Ended, the session is listed on its project's panel, its pull requests with it.
     board.click(".window button[aria-label='Stop session']")
@@ -64,16 +65,16 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
                     "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
     # answer of the server brings as the demo, and the demo nowhere (WEB-231).
-    board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
+    board.wait_for_selector(f"{ROW} a.badge[aria-label^=':3000']")
     assert board.query_selector("a.chip:has-text('demo')") is None and board.query_selector(HEADING) is None
     # Pushed: its branch is known, a heading of its own, the demo's tag on it (WEB-229), the port still on its window.
     board.record(RUN)  # its run's record, which keeps the branch it works on (SET-82)
     board.reload()
     board.wait_for_selector(f"{HEADING} a.chip:has-text('demo')")
-    board.wait_for_selector(f"{ROW} a.chip:has-text('preview')")  # the row's chips all in: none moves under the click
+    board.wait_for_selector(f"{ROW} a.badge[aria-label^='preview']")  # the row's chips all in: none moves under the click
     assert board.text_content(f"{HEADING} .name") == f"claude-code/20261112-{RUN}"
-    assert board.query_selector(f"{ROW} a.chip:has-text('demo')") is None and board.query_selector(f"{HEADING} a.chip:has-text(':3000')") is None
-    published = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text(':3000')"))
+    assert board.query_selector(f"{ROW} a.badge[aria-label^='demo']") is None and board.query_selector(f"{HEADING} a.chip:has-text(':3000')") is None
+    published = opens_tab(board, lambda: board.click(f"{ROW} a.badge[aria-label^=':3000']"))
     assert published.url == f"{board.base}/published"
     # A server it runs that says its port is a button, its lamp lit once it answers: nothing answers the demo.
     assert board.query_selector(f"{HEADING} a.chip.live:has-text('demo') .lamp:not(.up)")
@@ -82,10 +83,10 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     # Where the chat's demo button opens (WEB-230).
     assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"//{RUN}-5173.{host}/"
     board.publish([])  # its servers stopped
-    board.wait_for_selector("a.chip:has-text(':3000')", state="detached")
+    board.wait_for_selector("a.badge[aria-label^=':3000']", state="detached")
     board.wait_for_selector("a.chip:has-text('demo')", state="detached")
     board.publish([{"run_id": RUN, "ref": ":3000", "title": "t", "url": f"http://{{host}}:{port}/published"}])
-    board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
+    board.wait_for_selector(f"{ROW} a.badge[aria-label^=':3000']")
     delete(board)
     closes(published, board)  # deleting the session closes its port's tab too
 

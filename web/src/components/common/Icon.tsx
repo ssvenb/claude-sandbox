@@ -29,6 +29,10 @@ const ICONS = {
   folder: { body: stroke('M3 6a1.5 1.5 0 0 1 1.5-1.5h3.5l1.5 2h6A1.5 1.5 0 0 1 17 8v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z', 1.8) },
   // An agent: a robot's head.
   bot: { body: stroke('M5.5 7h9A1.5 1.5 0 0 1 16 8.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.5v-6A1.5 1.5 0 0 1 5.5 7zM10 7V4M8 11v1M12 11v1', 1.8) },
+  // A pull request: a branch's line coming back into the trunk.
+  pr: { body: <g fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><circle cx="5.5" cy="4.5" r="1.8" /><circle cx="5.5" cy="15.5" r="1.8" /><circle cx="14.5" cy="15.5" r="1.8" /><path d="M5.5 6.3v7.4M14.5 13.7V8a2.5 2.5 0 0 0-2.5-2.5H9.5M11 3.8 9.3 5.5 11 7.2" /></g> },
+  // An orchestrator: one node that the others hang from.
+  hub: { body: <g fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><circle cx="10" cy="4.5" r="2" /><circle cx="4.5" cy="15.5" r="1.8" /><circle cx="10" cy="15.5" r="1.8" /><circle cx="15.5" cy="15.5" r="1.8" /><path d="M10 6.5v7.2M8.8 6.2l-3.5 7.6M11.2 6.2l3.5 7.6" /></g> },
   // A machine of its own (a sandbox's VM): a server, two units high.
   vm: { body: stroke('M4.5 3.5h11A1.5 1.5 0 0 1 17 5v3a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 8V5a1.5 1.5 0 0 1 1.5-1.5zM4.5 10.5h11A1.5 1.5 0 0 1 17 12v3a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15v-3a1.5 1.5 0 0 1 1.5-1.5zM6.5 6.5h.01M6.5 13.5h.01', 1.8) },
   more: { body: <g fill="currentColor"><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></g> },

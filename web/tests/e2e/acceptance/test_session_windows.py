@@ -763,7 +763,7 @@ def test_WEB_325_project_and_branch_stand_in_a_monospaced_chip_of_their_own(boar
     w = window(board, BAND, "On proj")
     assert extended(board, w, BRANCH), "the extended view does not show the whole branch"
     v = views(board, w, BRANCH)[0]
-    got = v.evaluate("""([v, branch, said]) => { const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
+    got = v.evaluate("""(v, [branch, said]) => { const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
         const all = [v, ...v.querySelectorAll('*')].filter(e => sq(e.innerText).includes(branch));
         const chips = all.filter(e => { const s = getComputedStyle(e);
             const fill = !/rgba\\(0, 0, 0, 0\\)|transparent/.test(s.backgroundColor) && e !== v;

@@ -92,7 +92,7 @@ describe('SessionWindow', () => {
     const { container } = onBoard(<SessionWindow session={s} items={[pr]} role={{ name: 'coder', description: 'Writes it' }} />);
     const card = container.querySelector('.extended')!;
     const b = screen.getByRole('button', { name: 'Session details' });
-    expect([card.getAttribute('popover'), card.getAttribute('role'), b.getAttribute('aria-controls')]).toEqual(['manual', 'dialog', card.id]);
+    expect([card.getAttribute('popover'), card.getAttribute('role'), b.getAttribute('aria-controls')]).toEqual(['manual', 'group', card.id]);
     expect(b.closest('.acts')).toBeTruthy();
     expect([...card.children].map(e => [e.className, e.textContent])).toEqual([['title', title], ['doing', said], ['branch chip mono', 'proj · lead/x'],
       ['', 'CoRole: coderStarted by orchestrator ffffffPull request #3 Fix it']]);

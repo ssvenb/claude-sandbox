@@ -132,7 +132,7 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
           })}
         </div>
       </article>
-      <div ref={tip.card} id={cardId} popover="manual" role="dialog" aria-label="Session details" className={('extended ' + state).trim()}
+      <div ref={tip.card} id={cardId} popover="manual" role="group" aria-label="Session details" className={('extended ' + state).trim()}
         data-open={tip.open || undefined}>
         <p className="title">{wholeTitle(s)}</p>
         {now.text && <p className={now.tool ? 'doing tool' : 'doing'}>{now.text}</p>}

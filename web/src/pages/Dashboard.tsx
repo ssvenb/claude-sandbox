@@ -18,7 +18,7 @@ import { RolePrompt } from '../components/dashboard/RolePrompt';
 import { RunningSessions } from '../components/dashboard/RunningSessions';
 import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { useSettingsWindow } from '../hooks/useSettingsWindow';
-import { projectName, startedBy } from '../lib/session';
+import { byOrchestrator, projectName } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
 import { branchesIn, endedIn, isLive, listedIn, rowItems, runGroups } from '../lib/board';
 import { resumeOfRun, runOn, runningOf, topRun } from '../lib/runs';
@@ -88,7 +88,6 @@ export default function Dashboard() {
   const actions = useMemo<DashboardActions>(() => ({ start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart, resumeRun, runOn: runOnBranch }),
     [start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, openStart, resumeRun, runOnBranch]);
   const itemsOf = (s: Session) => rowItems(state, plugins, s);
-  const byOf = (s: Session) => startedBy(s, state.sessions);
   const endedOf = (sessions: Session[]) => sessions.map(session => ({
     session, items: itemsOf(session), resumable: !!session.run_id && !!session.resumable && !isLive(state, session.run_id),
   }));
@@ -125,7 +124,7 @@ export default function Dashboard() {
             {!!orchestrators.length && <Orchestrators groups={orchestrators} itemsOf={itemsOf} roles={state.roles} />}
             {state.projects.length ? (
               <div className={'board' + (running.length ? '' : ' quiet')}>
-                {!!running.length && <RunningSessions clusters={running} itemsOf={itemsOf} startedBy={byOf} roles={state.roles} />}
+                {!!running.length && <RunningSessions clusters={running} itemsOf={itemsOf} startedBy={byOrchestrator} roles={state.roles} />}
                 <aside className="projects">
                   <h2 className="band">Projects</h2>
                   {/* A group's panels in a box of their own, which the columns go in: the side scrolls, the box is as tall as they are. */}

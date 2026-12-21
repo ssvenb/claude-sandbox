@@ -27,7 +27,7 @@ describe('Dashboard', () => {
     // Running and ended, under their group's heading; "quiet" has none.
     expect([...container.querySelectorAll('.orchestrators .cluster')].map(c => [c.querySelector('h3')!.textContent, [...c.querySelectorAll('.open')].map(o => o.textContent)]))
       .toEqual([['work', ['Split it up', 'Earlier']]]);
-    expect(container.querySelector('.running .badge.parent')!.getAttribute('aria-label')).toBe('Started by orchestrator ffffff (Split it up)');
+    expect(container.querySelector('.running .badge.parent')!.getAttribute('aria-label')).toBe('Started by orchestrator ffffff');  // its run alone (WEB-322)
     expect([...container.querySelectorAll('.running .group > h3')].map(h => h.textContent)).toEqual(['demo']);
     // The start box: a group ("demo" is in none, so not offered: WEB-154), then one of its projects.
     fireEvent.click(screen.getByRole('button', { name: 'Group' }));

@@ -35,6 +35,8 @@ const ICONS = {
   hub: { body: <g fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><circle cx="10" cy="4.5" r="2" /><circle cx="4.5" cy="15.5" r="1.8" /><circle cx="10" cy="15.5" r="1.8" /><circle cx="15.5" cy="15.5" r="1.8" /><path d="M10 6.5v7.2M8.8 6.2l-3.5 7.6M11.2 6.2l3.5 7.6" /></g> },
   // A machine of its own (a sandbox's VM): a server, two units high.
   vm: { body: stroke('M4.5 3.5h11A1.5 1.5 0 0 1 17 5v3a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 8V5a1.5 1.5 0 0 1 1.5-1.5zM4.5 10.5h11A1.5 1.5 0 0 1 17 12v3a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15v-3a1.5 1.5 0 0 1 1.5-1.5zM6.5 6.5h.01M6.5 13.5h.01', 1.8) },
+  // About it: an i in a ring (a window's details, WEB-322).
+  info: { body: <>{stroke('M10 9.2v4.8M10 6.3v.01', 2)}<circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" strokeWidth="1.8" /></> },
   more: { body: <g fill="currentColor"><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></g> },
   sync: { body: stroke('M16 10a6 6 0 0 1-10.6 3.9M4 10a6 6 0 0 1 10.6-3.9M15 2.5v3.8h-3.8M5 17.5v-3.8h3.8', 1.8) },
   clip: { body: stroke('M15.5 9.5 9.6 15.4a3.5 3.5 0 0 1-5-5l6.4-6.4a2.3 2.3 0 0 1 3.3 3.3L7.9 13.7a1.2 1.2 0 0 1-1.7-1.7L12 6.2', 1.8) },

@@ -2,7 +2,7 @@ import { BusyButton } from '../common/BusyButton';
 import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
 import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
-import { isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
+import { cut, isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { HomeLink } from '../common/HomeLink';
 import { Icon } from '../common/Icon';
@@ -52,7 +52,7 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
       {start}
       <HomeLink />
       <div className="who">
-        <b title={session.title || ''}>{titled(session)}</b>
+        <b title={cut(session.title || '')}>{titled(session)}</b>
         <span title={role?.description ?? ''}>{[placeName(session) + (isGroupRun(session) ? ' (project group)' : ''), session.run_id, role && roleName(role), agent].filter(Boolean).join(' / ')}</span>
         {startedBy && <span className="parent" title={startedBy}>{startedBy}</span>}
       </div>

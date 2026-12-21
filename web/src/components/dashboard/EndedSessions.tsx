@@ -1,5 +1,5 @@
 import type { Item, Session } from '../../api/types';
-import { resumeOf, titled } from '../../lib/session';
+import { cut, resumeOf, titled } from '../../lib/session';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
 import { useDashboardActions } from './DashboardContext';
@@ -23,7 +23,7 @@ export function EndedSessions({ ended }: { ended: EndedSession[] }) {
     <ul className="ended">
       {ended.map(({ session: s, items, resumable }) => (
         <li key={s.id}>
-          <button className="session" onClick={() => show(s)} title={s.title || ''}>
+          <button className="session" onClick={() => show(s)} title={cut(s.title || '')}>
             <span className="lamp" />
             <span className="name">{titled(s)}</span>
           </button>

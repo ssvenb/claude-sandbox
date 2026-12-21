@@ -137,12 +137,12 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
         <p className="title">{wholeTitle(s)}</p>
         {now.text && <p className={now.tool ? 'doing tool' : 'doing'}>{now.text}</p>}
         {on && <p className="branch chip mono">{on}</p>}
-        {/* Each badge by its name: the monogram of a role, no icons (WEB-325's view is text). */}
+        {/* Each badge by its name, after what it draws on the window (its icon, lamp or monogram), in one column. */}
         {!!badges.length && (
           <ul>
             {badges.map((b, k) => (
               <li key={k} className={[b.kind, b.tone].filter(Boolean).join(' ')}>
-                {b.monogram && <span className="monogram" style={{ background: b.fill }} aria-hidden="true">{b.monogram}</span>}
+                <span className={b.monogram ? 'mark monogram' : 'mark'} style={b.fill ? { background: b.fill } : undefined} aria-hidden="true"><Drawn b={b} /></span>
                 <span>{b.label}</span>
               </li>
             ))}

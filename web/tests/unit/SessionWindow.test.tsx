@@ -99,7 +99,9 @@ describe('SessionWindow', () => {
     expect([container.querySelector('button.open')!.textContent, container.querySelector('article > .doing')!.textContent])
       .toEqual([title.slice(0, 140), said.slice(0, 200)]);  // its one line holds no more than it shows (WEB-318)
     expect(container.querySelector('article')!.getAttribute('aria-label')).toBe(`${title}: idle, waiting for its next task`);
-    expect(card.querySelector('svg')).toBeNull();
+    // each badge's line after what the badge draws on the window, in one column
+    expect([...card.querySelectorAll('li')].map(li => [li.querySelector('.mark')!.className, !!li.querySelector('.mark svg'), li.querySelector('.mark')!.textContent]))
+      .toEqual([['mark monogram', false, 'Co'], ['mark', true, ''], ['mark', true, '']]);
     expect(card.textContent).not.toContain('Idle');
     expect(card.textContent).not.toContain('Writes it');
     expect(card.parentElement).toBe(container);  // outside the window: no row clips it

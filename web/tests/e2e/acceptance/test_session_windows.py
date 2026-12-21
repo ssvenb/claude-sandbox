@@ -1,8 +1,9 @@
 """Acceptance: REQUIREMENTS.md › the dashboard's session windows, in the orchestrators band (WEB-167)
 and in running now (WEB-31): one fixed height (WEB-317), each text on one line cut off with an
-ellipsis and shown whole in the hover card (WEB-318), a click anywhere but on buttons and badges with
+ellipsis and shown whole in the extended view (WEB-318), a click anywhere but on buttons and badges with
 an action opening its conversation (WEB-319), the compact window (WEB-320), icon badges (WEB-321),
-the hover card (WEB-322) and how it closes (WEB-323), and the VM badge (VM-72, VM-102); in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
+the info button and its extended view (WEB-322) and how it closes (WEB-323), the role badge's
+monogram (WEB-324), the extended view's layout (WEB-325), and the VM badge (VM-72, VM-102); in a real browser, on the dashboard of web/tests/e2e/conftest.py (`board`).
 
 The sessions are listed by the page's /api/state answers (as test_web_sessions.py's `listed` does):
 running and ended runs of group work in the band, running sessions of proj in running now, with
@@ -46,7 +47,15 @@ SESSIONS = [
     session(run_id="fe009a", title="Asking", status="question"),  # WEB-320: the question colour
     # running now, with a role, an orchestrator that started it, a pull request and a VM (WEB-321, VM-72)
     session(run_id="fe0099", title=BADGED, said=SAID, role="reviewer", parent="fe0091", items=[PR, VM]),
+    # running now, with roles of a two-word, a one-word and a one-letter label (WEB-324)
+    session(run_id="fe009b", title="Coder", role="coding-agent"),
+    session(run_id="fe009c", title="Second reviewer", role="reviewer"),
+    session(run_id="fe009d", title="Lettered", role="q"),
 ]
+REVIEWER_DESCRIPTION = "Reads every change against the specification and reports what breaks"
+ROLES = [{"name": "reviewer", "label": "Reviewer", "description": REVIEWER_DESCRIPTION},
+         {"name": "coding-agent", "label": "Coding agent", "description": "Writes the code"},
+         {"name": "q", "label": "q", "description": "A role of one letter"}]
 BAND, RUNNING = ".orchestrators .window", ".running .window"
 
 
@@ -57,6 +66,8 @@ def listed(board):
         body = got.json()
         body["groups"] = sorted(set(body.get("groups") or []) | {"work"})
         body["sessions"] = body["sessions"] + [dict(s) for s in SESSIONS]
+        mine = {r["name"] for r in ROLES}
+        body["roles"] = [r for r in body.get("roles") or [] if r.get("name") not in mine] + [dict(r) for r in ROLES]
         route.fulfill(response=got, json=body)
     board.route("**/api/state", answer)
     board.reload()
@@ -107,31 +118,49 @@ def test_WEB_317_a_windows_height_does_not_change_with_what_it_shows(board):
         f"the window grew from {before} to {w.bounding_box()['height']} px with what it is doing"
 
 
-# --- the hover card (WEB-322, WEB-323) -----------------------------------------------------------
+# --- the extended view (WEB-322, WEB-323) --------------------------------------------------------
 
-# The visible elements outside window `w` whose text holds `text` (squeezed): the hover card, if shown.
-_CARD = """([w, text]) => {
+# The visible elements that show `text` (squeezed) outside window `w`'s own face (outside it, or in a
+# popover or dialog within it): of each, the extended view that holds it, as an element.
+_VIEWS = """([w, text]) => {
     const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
-    return [...document.querySelectorAll('body *')]
-        .filter(e => !w.contains(e) && !e.contains(w) && e.getClientRects().length)
+    const pop = e => e.closest('[popover], [role=dialog], [role=tooltip]');
+    const off = e => !w.contains(e) || (pop(e) && w.contains(pop(e)) && pop(e) !== w);
+    const leaves = [...document.querySelectorAll('body *')]
+        .filter(e => off(e) && !e.contains(w) && e.getClientRects().length)
         .filter(e => { const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.opacity !== '0'; })
         .filter(e => sq(e.innerText).includes(sq(text)))
-        .filter(e => ![...e.children].some(c => sq(c.innerText).includes(sq(text))))
-        .map(e => { const p = e.closest('[role=tooltip], [role=dialog], .hovercard, .card') || e.parentElement.parentElement || e;
-                    return sq(p.innerText); });
+        .filter(e => ![...e.children].some(c => sq(c.innerText).includes(sq(text))));
+    return leaves.map(e => { let p = pop(e);
+        if (!p) { p = e; while (p.parentElement && p.parentElement !== document.body && !p.parentElement.contains(w)) p = p.parentElement; }
+        return p; });
 }"""
 
 
+def views(board, w, text):
+    """The extended views beside window `w` that show `text` whole, as element handles; [] for none."""
+    got = board.evaluate_handle(_VIEWS, [w.element_handle(), text])
+    out = [v.as_element() for v in got.get_properties().values()]
+    return [v for v in out if v]
+
+
 def card(board, w, text):
-    """The texts of the hover card(s) beside window `w` that show `text` whole; [] for none."""
-    return board.evaluate(_CARD, [w.element_handle(), text])
+    """The texts of the extended view(s) beside window `w` that show `text` whole; [] for none."""
+    return [" ".join(v.inner_text().split()) for v in views(board, w, text)]
 
 
-def hovered(board, w, text, wait=3000):
-    """Rest the pointer on window `w` (its middle) until a card with `text` shows: that card's texts."""
+def info(w):
+    """Window `w`'s info button (WEB-322)."""
+    return w.locator("button[aria-label='Session details']")
+
+
+def extended(board, w, text, wait=3000):
+    """Click window `w`'s info button and wait for its extended view to show `text`: its texts."""
     w.scroll_into_view_if_needed()
-    b = w.bounding_box()
-    board.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    b = info(w)
+    assert b.count(), (f"the window shows no info button with the aria-label 'Session details' (WEB-322): its buttons "
+                       f"are {w.locator('button').evaluate_all('bs => bs.map(b => b.getAttribute(`aria-label`) || b.innerText)')}")
+    b.first.click()
     for _ in range(wait // 100):
         got = card(board, w, text)
         if got:
@@ -140,7 +169,7 @@ def hovered(board, w, text, wait=3000):
     return []
 
 
-# --- WEB-318: one line, cut off with an ellipsis, whole in the hover card -------------------------
+# --- WEB-318: one line, cut off with an ellipsis, whole in the extended view -------------------------
 
 # Per element: its lines, whether its text is cut (it overflows its box), it is marked with an
 # ellipsis on its one line, and it stays inside its window.
@@ -161,10 +190,10 @@ _CUT = """e => {
     (RUNNING, LONG, ".doing", SAID),
     (BAND, "On proj", ".branch", BRANCH),
 ], ids=["band-title", "running-title", "band-doing", "running-doing", "band-branch"])
-def test_WEB_318_text_that_does_not_fit_its_one_line_is_cut_with_an_ellipsis_and_whole_in_the_hover_card(board, where, title, part, whole):
+def test_WEB_318_text_that_does_not_fit_its_one_line_is_cut_with_an_ellipsis_and_whole_in_the_extended_view(board, where, title, part, whole):
     """WEB-318: a window's title, what it is doing and its project and branch, too long for their one
     line, are cut off at the line's end inside the window, marked by an ellipsis, and the window's
-    hover card (WEB-322) shows the whole text."""
+    extended view (WEB-322, opened by its info button) shows the whole text."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, where, title)
@@ -175,8 +204,8 @@ def test_WEB_318_text_that_does_not_fit_its_one_line_is_cut_with_an_ellipsis_and
     assert got["cut"], f"{part} of {title[:20]!r} is not cut off at its line's end ({got})"
     assert got["ellipsis"], f"{part} of {title[:20]!r} is cut off without an ellipsis at its line's end ({got})"
     assert got["inside"], f"{part} of {title[:20]!r} runs out of its window ({got})"
-    assert hovered(board, w, whole), \
-        f"resting the pointer on the window {title[:20]!r} shows no hover card with the whole text of its {part}"
+    assert extended(board, w, whole), \
+        f"the info button of the window {title[:20]!r} opens no extended view with the whole text of its {part}"
 
 
 @pytest.mark.parametrize("where", [BAND, RUNNING], ids=["band", "running"])
@@ -341,6 +370,8 @@ def test_WEB_320_a_window_shows_no_dot_but_a_title_and_buttons_one_line_doing_ba
             assert x["mono"] and x["muted"], f"the project and branch of {title[:20]!r} is not muted and monospaced ({x})"
         elif text.isdigit():
             kind = "count"
+        elif len(text) <= 2 and text.isalpha():
+            kind = "count"  # the role badge's monogram (WEB-324)
         else:
             stray.append(x["text"])
             continue
@@ -372,6 +403,8 @@ def test_WEB_321_in_running_now_role_vm_and_orchestrator_are_icon_badges_and_no_
                         "orchestrator": ("orchestrator",)}.items():
         assert named(*words), f"the window shows no badge with an aria-label naming its {what}: {labels}"
     for x in labels:
+        if "role" in x["label"].lower():
+            continue  # its monogram (WEB-324)
         assert not x["text"] or x["text"].isdigit(), f"the badge {x['label']!r} shows text other than a count: {x['text']!r}"
     assert not named("pull request"), f"a window in running now shows a pull-request badge (its pull request is on its branch's heading, WEB-163): {labels}"
     text = " ".join(w.inner_text().split())
@@ -440,24 +473,112 @@ def test_WEB_320_a_window_shows_a_4px_bar_along_its_top_edge_in_its_status_colou
     assert not near(got["rows"][8][xs[1]]), f"the window {title!r} is {var} below its bar, not only along its top edge"
 
 
-# --- WEB-322: the hover card ----------------------------------------------------------------------
+# --- WEB-322: the info button and the extended view ----------------------------------------------
 
-def test_WEB_322_resting_the_pointer_shows_a_hover_card_with_role_orchestrator_title_doing_and_badges(board):
-    """WEB-322: with the pointer on a window, a hover card beside it shows its role, "by
-    orchestrator N", its whole title, all it is doing and the name of each of its badges."""
+def sq(x):
+    return " ".join(x.split())
+
+
+@pytest.mark.parametrize("where,title", [(BAND, "Short"), (RUNNING, BADGED)], ids=["band", "running-now"])
+def test_WEB_322_a_window_has_an_info_button_beside_its_buttons_that_toggles_aria_expanded(board, where, title):
+    """WEB-322: a window shows an (i) icon button with the aria-label "Session details" in its button
+    row, on its first line beside Stop and Delete; its aria-expanded is false, and true once clicked (the
+    extended view open)."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, where, title)
+    b = info(w)
+    assert b.count() == 1, f"the window {title[:20]!r} shows no info button with the aria-label 'Session details'"
+    b = b.first
+    assert b.is_visible() and b.locator("svg").count(), "the info button is not shown as an icon"
+    assert not sq(b.inner_text()), f"the info button shows text, not an (i) icon: {b.inner_text()!r}"
+    stop = w.locator("button[aria-label='Stop session']").first.bounding_box()
+    mine = b.bounding_box()
+    assert mine["y"] < stop["y"] + stop["height"] and mine["y"] + mine["height"] > stop["y"], \
+        f"the info button {mine} is not in the button row beside Stop {stop}"
+    assert b.get_attribute("aria-expanded") == "false", f"the closed info button's aria-expanded is {b.get_attribute('aria-expanded')!r}"
+    b.click()
+    board.wait_for_timeout(300)
+    assert b.get_attribute("aria-expanded") == "true", f"with the extended view open, aria-expanded is {b.get_attribute('aria-expanded')!r}"
+    assert card(board, w, title), "a click on the info button opens no extended view with the window's whole title"
+
+
+def test_WEB_322_the_extended_view_shows_title_doing_role_name_orchestrator_line_and_badges(board):
+    """WEB-322: the extended view shows the whole title, all the session is doing, the name of its
+    role (not its description), "Started by orchestrator <id>" with no title in parentheses after it,
+    and the name of each of its badges."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, RUNNING, BADGED)
-    got = hovered(board, w, BADGED)
-    assert got, "resting the pointer on the window shows no hover card with its whole title"
+    got = extended(board, w, BADGED)
+    assert got, "the info button opens no extended view with the window's whole title"
     text = " ".join(got)
-    for want in ("reviewer", "by orchestrator fe0091", " ".join(SAID.split())):
-        assert want in text, f"the hover card does not show {want[:40]!r}: {text[:300]!r}"
-    names = w.evaluate("""w => [...w.querySelectorAll('[aria-label]')]
-        .filter(e => e !== w && e.getClientRects().length && !e.closest('button') && e.parentElement.closest('[aria-label]') === w).map(e => e.getAttribute('aria-label'))""")
+    for want in ("Reviewer", "Started by orchestrator fe0091", sq(SAID)):
+        assert want in text, f"the extended view does not show {want[:40]!r}: {text[:400]!r}"
+    assert REVIEWER_DESCRIPTION not in text, f"the extended view shows the role's description: {text[:400]!r}"
+    import re
+    after = re.search(r"Started by orchestrator fe0091\s*(\S?)", text)
+    assert after and after.group(1) != "(", f"the line 'Started by orchestrator fe0091' is followed by a title in parentheses: {text[:400]!r}"
+    names = [x["label"] for x in badges(w)]
     assert names, "the window shows no badges (WEB-321)"
     for n in names:
-        assert " ".join(n.split()) in text, f"the hover card does not name the badge {n!r}: {text[:300]!r}"
+        assert sq(n) in text, f"the extended view does not name the badge {n!r}: {text[:400]!r}"
+
+
+@pytest.mark.parametrize("where,title,status", [(RUNNING, BADGED, "idle"), (RUNNING, "Working", "working"),
+                                                (RUNNING, "Asking", "question")], ids=["idle", "working", "question"])
+def test_WEB_322_the_extended_view_shows_no_status(board, where, title, status):
+    """WEB-322: the extended view does not show the session's status (idle, working, asking)."""
+    import re
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, where, title)
+    got = extended(board, w, title)
+    assert got, f"the info button of {title!r} opens no extended view with its title"
+    text = " ".join(got)
+    words = r"\b(idle|working|starting|asks? a question|asking|waiting for (an )?answer|status)\b"
+    rest = text.replace(title, "").replace(sq(SAID), "")
+    for n in badges(w):
+        rest = rest.replace(sq(n["label"]), "")
+    hit = re.search(words, rest, re.I)
+    assert not hit, f"the extended view of the {status} session {title!r} shows its status ({hit.group(0)!r}): {text[:300]!r}"
+
+
+def test_WEB_322_the_extended_view_shows_the_project_and_branch(board):
+    """WEB-322, WEB-308: the extended view of a run on a project shows its project and its whole branch."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, BAND, "On proj")
+    got = extended(board, w, BRANCH)
+    assert got, "the extended view of a run on a project does not show its whole branch"
+    assert "proj" in " ".join(got).replace(BRANCH, ""), f"the extended view does not show the project: {got}"
+
+
+def test_WEB_322_resting_the_pointer_or_keyboard_focus_opens_no_extended_view(board):
+    """WEB-322: the extended view does not open when the pointer rests on the window or the window
+    takes keyboard focus."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, BADGED)
+    assert info(w).count(), "the window shows no info button with the aria-label 'Session details'"
+    w.scroll_into_view_if_needed()
+    bb = w.bounding_box()
+    board.mouse.move(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
+    board.wait_for_timeout(1500)
+    assert not card(board, w, SAID), "resting the pointer on the window opens its extended view"
+    board.mouse.move(1, 1)
+    focus(board, w)
+    board.wait_for_timeout(1000)
+    assert not card(board, w, SAID), "keyboard focus on the window opens its extended view"
+
+
+def test_WEB_319_a_click_on_the_info_button_does_not_open_the_conversation(board):
+    """WEB-319, WEB-322: a click on the window's info button opens its extended view, not /chat#<id>."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, RUNNING, "Tiny")
+    assert info(w).count(), "the window shows no info button with the aria-label 'Session details'"
+    assert not opened(board, "s-fe0096", lambda: info(w).first.click()), "a click on the info button opened the conversation"
 
 
 def focus(board, w):
@@ -470,63 +591,205 @@ def focus(board, w):
     raise AssertionError("tabbing through the page never focuses the window")
 
 
-def test_WEB_322_keyboard_focus_on_a_window_shows_its_hover_card(board):
-    """WEB-322: a window that takes keyboard focus shows its hover card."""
-    board.set_viewport_size({"width": 1400, "height": 900})
-    listed(board)
-    board.mouse.move(1, 1)
-    w = window(board, RUNNING, BADGED)
-    focus(board, w)
-    board.wait_for_timeout(600)
-    assert card(board, w, BADGED), "the focused window shows no hover card with its whole title"
+# --- WEB-323: closing the extended view -----------------------------------------------------------
 
-
-# --- WEB-323: closing the hover card --------------------------------------------------------------
-
-def test_WEB_323_the_card_stays_while_the_pointer_is_on_it_and_closes_once_it_leaves_both(board):
-    """WEB-323: the hover card stays while the pointer moves from the window onto it, and closes once
-    the pointer leaves the window and the card."""
+def _opened(board):
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, RUNNING, BADGED)
-    assert hovered(board, w, BADGED), "resting the pointer on the window shows no hover card"
-    c = board.evaluate("""([w, text]) => { const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
-        const e = [...document.querySelectorAll('body *')].filter(e => !w.contains(e) && e.getClientRects().length
-            && sq(e.innerText).includes(sq(text))).pop();
-        const b = e.getBoundingClientRect(); return {x: b.left + b.width / 2, y: b.top + b.height / 2}; }""",
-                       [w.element_handle(), BADGED])
-    board.mouse.move(c["x"], c["y"], steps=8)
-    board.wait_for_timeout(500)
-    assert card(board, w, BADGED), "the hover card closed when the pointer moved onto it"
-    board.mouse.move(2, 2, steps=8)
-    board.wait_for_timeout(800)
-    assert not card(board, w, BADGED), "the hover card stays open once the pointer left the window and the card"
+    assert extended(board, w, BADGED), "the info button opens no extended view"
+    return w
 
 
-def test_WEB_323_escape_closes_the_hover_card(board):
-    """WEB-323: pressing Escape closes the hover card."""
-    board.set_viewport_size({"width": 1400, "height": 900})
-    listed(board)
-    w = window(board, RUNNING, BADGED)
-    assert hovered(board, w, BADGED), "resting the pointer on the window shows no hover card"
+def test_WEB_323_escape_closes_the_extended_view(board):
+    """WEB-323: pressing Escape closes the extended view."""
+    w = _opened(board)
     board.keyboard.press("Escape")
     board.wait_for_timeout(500)
-    assert not card(board, w, BADGED), "Escape does not close the hover card"
+    assert not card(board, w, BADGED), "Escape does not close the extended view"
+    assert info(w).first.get_attribute("aria-expanded") == "false", "aria-expanded stays true once Escape closed the view"
 
 
-def test_WEB_323_losing_keyboard_focus_closes_the_hover_card(board):
-    """WEB-323: the hover card a focused window shows closes once the window loses keyboard focus."""
+def test_WEB_323_a_click_outside_closes_the_extended_view(board):
+    """WEB-323: a click outside the extended view (on the page's empty corner) closes it."""
+    w = _opened(board)
+    board.mouse.click(3, board.viewport_size["height"] - 3)
+    board.wait_for_timeout(500)
+    assert not card(board, w, BADGED), "a click outside the extended view does not close it"
+
+
+def test_WEB_323_a_click_inside_the_extended_view_keeps_it_open(board):
+    """WEB-323: only a click outside closes the view: one on the view's own text keeps it open."""
+    w = _opened(board)
+    v = views(board, w, BADGED)[0]
+    bb = v.bounding_box()
+    board.mouse.click(bb["x"] + bb["width"] / 2, bb["y"] + 6)
+    board.wait_for_timeout(500)
+    assert card(board, w, BADGED), "a click inside the extended view closed it"
+
+
+def test_WEB_323_a_second_click_on_the_info_button_closes_the_extended_view(board):
+    """WEB-323: clicking the info button again closes the extended view; aria-expanded is false."""
+    w = _opened(board)
+    info(w).first.click()
+    board.wait_for_timeout(500)
+    assert not card(board, w, BADGED), "a second click on the info button does not close the extended view"
+    assert info(w).first.get_attribute("aria-expanded") == "false", "aria-expanded stays true once the view closed"
+
+
+def test_WEB_323_the_extended_view_stays_open_when_the_pointer_leaves_the_window(board):
+    """WEB-323: the view closes only on Escape, a click outside or the info button: moving the pointer
+    away (the old hover card's close) keeps it open."""
+    w = _opened(board)
+    board.mouse.move(2, 2, steps=8)
+    board.wait_for_timeout(800)
+    assert card(board, w, BADGED), "the extended view closed when the pointer left the window"
+
+
+# --- WEB-324: the role badge's monogram ---------------------------------------------------------
+
+def role_badge(w):
+    return w.evaluate_handle("""w => [...w.querySelectorAll('[aria-label]')]
+        .find(e => e !== w && e.getClientRects().length && !e.closest('button') && /role/i.test(e.getAttribute('aria-label')))""").as_element()
+
+
+@pytest.mark.parametrize("title,label,mono", [(BADGED, "Reviewer", "Re"), ("Coder", "Coding agent", "CA"), ("Lettered", "q", "Q")],
+                         ids=["one-word", "two-words", "one-letter"])
+def test_WEB_324_the_role_badge_is_round_holding_the_monogram_of_the_roles_label(board, title, label, mono):
+    """WEB-324: the role badge is round, holds the monogram of the role's label (`CA` for "Coding
+    agent", `Re` for "Reviewer", `Q` for "q"), with an aria-label and a title naming the role."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
-    board.mouse.move(1, 1)
-    w = window(board, RUNNING, BADGED)
-    focus(board, w)
-    board.wait_for_timeout(600)
-    assert card(board, w, BADGED), "the focused window shows no hover card"
-    while w.evaluate("w => w.contains(document.activeElement)"):
-        board.keyboard.press("Tab")
-    board.wait_for_timeout(600)
-    assert not card(board, w, BADGED), "the hover card stays open once the window lost keyboard focus"
+    w = window(board, RUNNING, title)
+    b = role_badge(w)
+    assert b, f"the window {title[:20]!r} shows no badge whose aria-label names its role: {badges(w)}"
+    assert sq(b.inner_text()) == mono, f"the role badge of {label!r} shows {b.inner_text()!r}, not the monogram {mono!r}"
+    for attr in ("aria-label", "title"):
+        v = b.get_attribute(attr) or ""
+        assert label.lower() in v.lower(), f"the role badge's {attr} {v!r} does not name the role {label!r}"
+    shape = b.evaluate("e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); "
+                       "return {w: r.width, h: r.height, radius: parseFloat(s.borderTopLeftRadius)}; }")
+    assert abs(shape["w"] - shape["h"]) < 1.5 and shape["radius"] >= shape["w"] / 2 - 0.5, f"the role badge is not round: {shape}"
+
+
+# The badge's fill and its text's colour as [r, g, b] (the fill of the nearest ancestor with one).
+_FILL = """e => { const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number);
+    let f = e; while (f && rgb(getComputedStyle(f).backgroundColor)[3] === 0) f = f.parentElement;
+    const bg = f ? rgb(getComputedStyle(f).backgroundColor) : [255, 255, 255];
+    const t = [...e.querySelectorAll('*')].find(c => c.childNodes.length && [...c.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) || e;
+    return {bg: bg.slice(0, 3), fg: rgb(getComputedStyle(t).color).slice(0, 3), own: f === e}; }"""
+
+
+def contrast(a, b):
+    def lum(c):
+        c = [x / 255 for x in c]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted([lum(a), lum(b)], reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_WEB_324_the_role_badges_colour_is_taken_by_the_roles_name_alone(board):
+    """WEB-324: the role badge is filled with a colour of its own (not the window's), the same for a
+    role of the same name on every window, unchanged when the role's label and description change,
+    and different roles are not all one colour (a palette)."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    fills = {}
+    for title in (BADGED, "Second reviewer", "Coder", "Lettered"):
+        b = role_badge(window(board, RUNNING, title))
+        assert b, f"the window {title!r} shows no role badge"
+        fills[title] = b.evaluate(_FILL)
+    assert all(f["own"] for f in fills.values()), f"a role badge has no fill of its own: {fills}"
+    assert fills[BADGED]["bg"] == fills["Second reviewer"]["bg"], f"two windows of the role reviewer have different colours: {fills}"
+    assert len({tuple(f["bg"]) for f in fills.values()}) >= 2, f"every role gets one and the same colour, not one from a palette by name: {fills}"
+    board.evaluate("""() => { for (const r of dashboard.state.roles) if (r.name === 'reviewer') { r.label = 'Zeta checker'; r.description = 'other'; }
+                              dashboard.render(); }""")
+    board.wait_for_timeout(300)
+    b = role_badge(window(board, RUNNING, BADGED))
+    assert b and b.evaluate(_FILL)["bg"] == fills[BADGED]["bg"], \
+        f"the reviewer badge's colour changed with the role's label: {b and b.evaluate(_FILL)} vs {fills[BADGED]}"
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_WEB_324_every_role_badges_monogram_has_a_contrast_of_at_least_4_5(board, theme):
+    """WEB-324: in the light and the dark theme, each role badge's monogram has a contrast ratio of at
+    least 4.5:1 against its fill, for many role names (so for every palette colour in use)."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    board.evaluate("""t => { document.documentElement.dataset.theme = t; document.dispatchEvent(new Event('themechange'));
+        const ss = dashboard.state.sessions.filter(s => s.id === 's-fe0096');
+        const extra = 'abcdefghijklmnopqrstuvwx'.split('').map((c, i) => ({...ss[0], id: 's-ro' + i, run_id: 'ro' + i,
+            title: 'Role ' + c, role: 'role-' + c + i}));
+        dashboard.state.sessions.push(...extra); dashboard.render(); }""", theme)
+    board.wait_for_timeout(500)
+    low = []
+    for k in range(24):
+        w = window(board, RUNNING, f"Role {'abcdefghijklmnopqrstuvwx'[k]}")
+        b = role_badge(w)
+        assert b, f"the window of role-{k} shows no role badge"
+        f = b.evaluate(_FILL)
+        assert f["own"] and sq(b.inner_text()), f"the role badge of role-{k} is no filled monogram: {f}, {b.inner_text()!r}"
+        if contrast(f["bg"], f["fg"]) < 4.5:
+            low.append((k, f, round(contrast(f["bg"], f["fg"]), 2)))
+    assert not low, f"in the {theme} theme these role badges' monograms have a contrast below 4.5:1: {low}"
+
+
+# --- WEB-325: nothing in the extended view is cut off ---------------------------------------------
+
+def test_WEB_325_nothing_in_the_extended_view_is_cut_off_and_its_text_wraps(board):
+    """WEB-325: no element of the extended view is cut off with an ellipsis (or clamped); its long
+    title and what it is doing wrap over several lines."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, BAND, LONG)
+    assert extended(board, w, LONG), "the info button opens no extended view with the whole title"
+    v = views(board, w, LONG)[0]
+    cut = v.evaluate("""v => [v, ...v.querySelectorAll('*')].filter(e => e.getClientRects().length).filter(e => {
+        const s = getComputedStyle(e);
+        return (s.textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1) || (s.webkitLineClamp && s.webkitLineClamp !== 'none')
+            || /…$/.test(e.innerText.trim()); }).map(e => e.className + ': ' + e.innerText.slice(0, 40))""")
+    assert not cut, f"these are cut off in the extended view: {cut}"
+    wraps = v.evaluate("""v => { const r = document.createRange(); r.selectNodeContents(v);
+        return {lines: new Set([...r.getClientRects()].map(x => Math.round(x.top))).size}; }""")
+    assert wraps["lines"] >= 4, f"the extended view's long title and doing do not wrap: {wraps}"
+
+
+def test_WEB_325_project_and_branch_stand_in_a_monospaced_chip_of_their_own(board):
+    """WEB-325: in the extended view the project and branch stand in a monospaced chip (an element with
+    a fill or border of its own) that holds nothing of what the session is doing."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    w = window(board, BAND, "On proj")
+    assert extended(board, w, BRANCH), "the extended view does not show the whole branch"
+    v = views(board, w, BRANCH)[0]
+    got = v.evaluate("""([v, branch, said]) => { const sq = t => (t || '').replace(/\\s+/g, ' ').trim();
+        const all = [v, ...v.querySelectorAll('*')].filter(e => sq(e.innerText).includes(branch));
+        const chips = all.filter(e => { const s = getComputedStyle(e);
+            const fill = !/rgba\\(0, 0, 0, 0\\)|transparent/.test(s.backgroundColor) && e !== v;
+            const border = parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== 'none' && e !== v;
+            return (fill || border) && /mono|courier|consol/i.test(s.fontFamily) && !sq(e.innerText).includes(sq(said).slice(0, 30)); });
+        return chips.map(e => sq(e.innerText)); }""", [v, BRANCH, SAID])
+    assert got, "the project and branch do not stand in a monospaced chip of their own, apart from what the session is doing"
+    assert any("proj" in c for c in got), f"the chip does not hold the project: {got}"
+
+
+def test_WEB_325_an_extended_view_taller_than_the_room_scrolls(board):
+    """WEB-325: where the extended view is taller than the room beside the window, it stays within the
+    page and scrolls."""
+    board.set_viewport_size({"width": 1400, "height": 900})
+    listed(board)
+    board.evaluate(f"""() => {{ const s = dashboard.state.sessions.find(s => s.id === 's-fe0097');
+        s.said = Array(8).fill({SAID!r}).join(' '); dashboard.render(); }}""")
+    board.set_viewport_size({"width": 1400, "height": 320})
+    w = window(board, RUNNING, LONG)
+    assert extended(board, w, LONG), "the info button opens no extended view"
+    v = views(board, w, LONG)[0]
+    got = v.evaluate("""v => { const b = v.getBoundingClientRect();
+        const scrolls = [v, ...v.querySelectorAll('*')].some(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1);
+        return {top: b.top, bottom: b.bottom, h: innerHeight, scrolls}; }""")
+    assert got["top"] >= -1 and got["bottom"] <= got["h"] + 1, f"the tall extended view runs off the page: {got}"
+    assert got["scrolls"], f"the extended view taller than the room does not scroll: {got}"
 
 
 # --- VM-72, VM-102: the VM badge on a session's window --------------------------------------------
@@ -535,9 +798,9 @@ def vm_badge(w):
     return w.locator("[aria-label*='VM']:not(button)").first
 
 
-def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_hover_card_and_goes_with_the_vm(board):
+def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_extended_view_and_goes_with_the_vm(board):
     """VM-72: while the run has its VM, its window shows a VM icon badge (no text "VM"), its label in the
-    window's hover card; the badge goes once the VM is no longer listed."""
+    window's extended view (WEB-322); the badge goes once the VM is no longer listed."""
     board.set_viewport_size({"width": 1400, "height": 900})
     listed(board)
     w = window(board, RUNNING, BADGED)
@@ -546,9 +809,9 @@ def test_VM_72_the_vm_is_an_icon_badge_on_the_window_named_in_its_hover_card_and
     assert not b.inner_text().strip(), f"the VM badge shows text, not an icon: {b.inner_text()!r}"
     assert b.locator("svg").count(), "the VM badge shows no icon"
     label = b.get_attribute("aria-label")
-    got = hovered(board, w, BADGED)
-    assert got and " ".join(label.split()) in " ".join(got), f"the hover card does not name the VM badge {label!r}: {got}"
-    board.mouse.move(2, 2)
+    got = extended(board, w, BADGED)
+    assert got and " ".join(label.split()) in " ".join(got), f"the extended view does not name the VM badge {label!r}: {got}"
+    board.keyboard.press("Escape")
     board.evaluate("""() => {
         const s = dashboard.state.sessions.find(s => s.id === 's-fe0099');
         s.items = s.items.filter(i => i.ref !== 'VM');

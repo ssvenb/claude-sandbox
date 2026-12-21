@@ -13,7 +13,7 @@ import urllib.request
 
 import pytest
 from support.browser import DOCKER, RUN, tool
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.harness import REPO, host_environment
 from support.poll import Daemon, write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
@@ -134,6 +134,11 @@ def board(tmp_path, browser, ui_dist):
     host_environment(tmp_path, env)
     # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
     daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
+    # And the other services a run is opened on, as their units have them answer: deleting a run's last
+    # session tells each that the run is gone (SVC-36), and one that does not answer is waited for 10 s
+    # (SVC-08). Started side by side, waited for once the page is up (issue #510).
+    services = [ServiceDaemon(tmp_path, env, name=name, root=sandbox, folder=folder).start(wait=False)
+                for folder, name in (("credentials", "credentials"), (data_folder(sandbox), DATA), AGENT, CREDPROXY)]
     # HOME's polling service, as its unit has it answer (POLL-01), its jobs the stand-in's.
     polling = Daemon(tmp_path, env, job=[sys.executable, "-I", str(sandbox / "poll_job.py")], root=sandbox).start()
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
@@ -179,6 +184,8 @@ def board(tmp_path, browser, ui_dist):
     page.add_init_script(f"({_ANSWER})()")
     page.goto(base)
     page.wait_for_selector("a .num")
+    for service in services:
+        assert until(service.answers, 20, 0.2), f"the {service.name} service did not answer:\n{service.said()}"
     page.evaluate("document.fonts.ready")  # the web fonts are in: nothing changes its width under a test that measures
     page.actions = sandbox / "actions"
     page.web_json = sandbox / "web.json"
@@ -217,3 +224,5 @@ def board(tmp_path, browser, ui_dist):
     if daemon is not None:
         daemon.stop()
     polling.stop()  # and the polling service
+    for service in services:  # and the other services
+        service.stop()

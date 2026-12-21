@@ -63,7 +63,9 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     // A project's + (no base): defaultRole where it names a role, else the first (WEB-310, WEB-311).
     const from = pick.base ? as : offered.find(r => r.name === defaultRole) ?? offered[0];
     if (!pick.base) setRole(from?.name ?? '');
-    if (orchestrates(from, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
+    // An explicitly chosen defaultRole always wins: it keeps the project in its Repo pick (WEB-310, WEB-307).
+    const chosen = !pick.base && from !== undefined && from.name === defaultRole;
+    if (!chosen && orchestrates(from, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
     setGroup(at);
     setProject(pick.project);
     // Its branch only on its own project: one the box cannot pick (in no group there is) gets none.

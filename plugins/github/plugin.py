@@ -208,12 +208,13 @@ def pull_events(previous, current):
 
 def branch_ci(view):
     """The repo's latest workflow runs, newest first, in one request (GH-41): what its events function
-    compares; nothing to show."""
+    compares; nothing to show, and no note where GitHub fails (pulls, issues and branches say it: GH-25)."""
     project = Project(view, note=False)  # pulls says why there is no token
     if project.token is None:
         return {}
-    found = project.ask("runs")
-    if found is None:
+    try:
+        found = project.github.runs(project.api, project.token, *project.slug)
+    except project.github.GitHubError:
         return {}
     keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url")
     return {"workflow_runs": [{k: r.get(k) for k in keep} for r in found if isinstance(r, dict)

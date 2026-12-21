@@ -151,7 +151,7 @@ class Orchestrator:
         meta = s.get("meta") or {}
         return {"id": s["id"], "run_id": s["run_id"], "project": meta.get("project", ""), "role": meta.get("role", ""),
                 "status": "ended" if s["exit"] is not None else (s.get("status") or "starting"),
-                "title": s.get("title") or "", "said": s.get("said") or "", "started": s.get("started"), "exit": s["exit"]}
+                "title": (s.get("title") or "")[:140], "said": (s.get("said") or "")[-400:], "started": s.get("started"), "exit": s["exit"]}
 
     # --- the ops --------------------------------------------------------------------------------
 

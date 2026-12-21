@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { badgesOf, doing, SessionWindow } from '@ui/components/dashboard/SessionWindow';
-import { GRACE_MS } from '@ui/hooks/useHoverCard';
+import { roleFill } from '@ui/lib/session';
 import type { Item, Session } from '@ui/api/types';
 import { onBoard } from './board';
 import { item, session } from './fixtures';
@@ -46,9 +46,9 @@ describe('SessionWindow', () => {
     const w = container.querySelector('article')!;
     expect([...w.children].map(e => e.className)).toEqual(['open', 'acts', 'doing', 'branch mono', 'badges']);
     expect(w.querySelector('.branch')!.textContent).toBe('proj · lead/x');
-    expect(w.textContent).toBe('Fix itReadingproj · lead/x1');
+    expect(w.textContent).toBe('Fix itReadingproj · lead/xCo1');  // the role's monogram is the badge's own (WEB-324)
     expect([...w.querySelectorAll('.badges > *')].map(b => [b.getAttribute('aria-label'), b.textContent, !!b.querySelector('svg')])).toEqual([
-      ['Role: Coder', '', true], ['Started by orchestrator ffffff', '', true], ['Pull request #3 Fix it', '1', true], ['VM sbx-1', '', true]]);
+      ['Role: Coder', 'Co', false], ['Started by orchestrator ffffff', '', true], ['Pull request #3 Fix it', '1', true], ['VM sbx-1', '', true]]);
     expect(at(session({ project: 'proj', group: 'work' })).querySelector('.branch')!.textContent).toBe('proj');
     expect(at(session({ project: '', group: 'work' })).querySelector('.branch')).toBeNull();
   });
@@ -65,6 +65,7 @@ describe('SessionWindow', () => {
     expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), pr, s);
     fireEvent.click(screen.getByRole('button', { name: 'Stop session' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Session details' }));
     expect(actions.show.mock.calls.length).toBe(4);
     fireEvent.click(container.querySelector('button.open')!);
     expect(actions.show.mock.calls.length).toBe(5);  // its title, once: not again through the window
@@ -85,15 +86,24 @@ describe('SessionWindow', () => {
     }
   });
 
-  it('has a hover card with its status, whole title, all it is at, project · branch and each badge by name (WEB-318, WEB-322)', () => {
-    const said = 'word '.repeat(100).trim();
-    const s = session({ title: 'A long title', project: 'proj', group: 'work', branch: 'lead/x', said, parent: 'ffffff' });
-    const { container } = onBoard(<SessionWindow session={s} items={[pr]} role={{ name: 'coder', description: 'Writes it' }} startedBy="Started by orchestrator ffffff" />);
-    const card = container.querySelector('.hovercard')!;
-    expect([card.getAttribute('popover'), card.getAttribute('role'), container.querySelector('article')!.getAttribute('aria-describedby')])
-      .toEqual(['hint', 'tooltip', card.id]);
-    expect([...card.children].map(e => e.textContent)).toEqual(['Idle, waiting for its next task', 'A long title', said, 'proj · lead/x',
-      'Role: coderWrites itStarted by orchestrator ffffffPull request #3 Fix it']);
+  it('has an extended view with its whole title, all it is at, project · branch in a chip and each badge by name, and not its status or role description (WEB-318, WEB-322, WEB-325)', () => {
+    const said = 'word '.repeat(300).trim(), title = 'long '.repeat(60).trim();
+    const s = session({ title, project: 'proj', group: 'work', branch: 'lead/x', said, parent: 'ffffff' });
+    const { container } = onBoard(<SessionWindow session={s} items={[pr]} role={{ name: 'coder', description: 'Writes it' }} />);
+    const card = container.querySelector('.extended')!;
+    const b = screen.getByRole('button', { name: 'Session details' });
+    expect([card.getAttribute('popover'), card.getAttribute('role'), b.getAttribute('aria-controls')]).toEqual(['manual', 'group', card.id]);
+    expect(b.closest('.acts')).toBeTruthy();
+    expect([...card.children].map(e => [e.className, e.textContent])).toEqual([['title', title], ['doing', said], ['branch chip mono', 'proj · lead/x'],
+      ['', 'CoRole: coderStarted by orchestrator ffffffPull request #3 Fix it']]);
+    expect([container.querySelector('button.open')!.textContent, container.querySelector('article > .doing')!.textContent])
+      .toEqual([title.slice(0, 140), said.slice(0, 200)]);  // its one line holds no more than it shows (WEB-318)
+    expect(container.querySelector('article')!.getAttribute('aria-label')).toBe(`${title}: idle, waiting for its next task`);
+    // each badge's line after what the badge draws on the window, in one column
+    expect([...card.querySelectorAll('li')].map(li => [li.querySelector('.mark')!.className, !!li.querySelector('.mark svg'), li.querySelector('.mark')!.textContent]))
+      .toEqual([['mark monogram', false, 'Co'], ['mark', true, ''], ['mark', true, '']]);
+    expect(card.textContent).not.toContain('Idle');
+    expect(card.textContent).not.toContain('Writes it');
     expect(card.parentElement).toBe(container);  // outside the window: no row clips it
   });
 
@@ -108,31 +118,38 @@ describe('SessionWindow', () => {
       { kind: 'link', label: 'preview The preview', icon: 'open', item: link }]);
   });
 
-  it('opens its hover card on pointer and focus, and closes it once the pointer leaves both, on blur and on Escape (WEB-322, WEB-323)', () => {
-    vi.useFakeTimers();
+  it('opens its extended view by its info button alone, and closes it on a second click, Escape and a press outside (WEB-322, WEB-323)', () => {
     const { container } = onBoard(<SessionWindow session={session()} items={[pr]} />);
-    const w = container.querySelector('article')!, card = container.querySelector<HTMLElement>('.hovercard')!;
-    const open = () => card.hasAttribute('data-open');
+    const w = container.querySelector('article')!, card = container.querySelector<HTMLElement>('.extended')!;
+    const b = screen.getByRole('button', { name: 'Session details' });
+    const open = () => [card.hasAttribute('data-open'), b.getAttribute('aria-expanded')];
     fireEvent.pointerEnter(w);
-    expect(open()).toBe(true);
+    fireEvent.focus(container.querySelector('button.open')!);
+    expect(open()).toEqual([false, 'false']);
+    fireEvent.click(b);
+    expect(open()).toEqual([true, 'true']);
     fireEvent.pointerLeave(w);
-    fireEvent.pointerEnter(card);  // on its way to the card
-    act(() => vi.advanceTimersByTime(GRACE_MS * 2));
-    expect(open()).toBe(true);
-    fireEvent.pointerLeave(card);
-    act(() => vi.advanceTimersByTime(GRACE_MS + 1));
-    expect(open()).toBe(false);
+    fireEvent.pointerDown(b);
+    fireEvent.pointerDown(card);  // its own
+    expect(open()).toEqual([true, 'true']);
+    fireEvent.click(b);
+    expect(open()).toEqual([false, 'false']);
 
-    fireEvent.pointerEnter(w);
+    fireEvent.click(b);
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(open()).toBe(false);
+    expect(open()).toEqual([false, 'false']);
 
-    const title = container.querySelector<HTMLElement>('button.open')!, badge = container.querySelector<HTMLElement>('a.badge')!;
-    fireEvent.focus(title);
-    expect(open()).toBe(true);
-    fireEvent.blur(title, { relatedTarget: badge });  // still in the window
-    expect(open()).toBe(true);
-    fireEvent.blur(badge, { relatedTarget: document.body });
-    expect(open()).toBe(false);
+    fireEvent.click(b);
+    act(() => { fireEvent.pointerDown(document.body); });
+    expect(open()).toEqual([false, 'false']);
+  });
+});
+
+describe('the role badge (WEB-324)', () => {
+  it('is round, holds the monogram of its role, is named by its aria-label and title, on its role\'s fill', () => {
+    const { container } = onBoard(<SessionWindow session={session({ role: 'coding-agent' })} items={[]} role={{ name: 'coding-agent', label: 'Coding agent' }} />);
+    const b = container.querySelector<HTMLElement>('.badge.role')!;
+    expect([b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.style.background]).toEqual(['CA', 'Role: Coding agent', 'Role: Coding agent', expect.stringMatching(/rgb|#/)]);
+    expect(badgesOf([], { name: 'coding-agent', label: 'Coding agent' })[0]).toEqual({ kind: 'role', label: 'Role: Coding agent', monogram: 'CA', fill: roleFill('coding-agent') });
   });
 });

@@ -1418,3 +1418,12 @@ def test_resume_of_a_kept_run_beyond_its_limit_is_refused(orch):
     orch.held.add("s1", "111111")
     orch.held.add("s2", "222222")
     refused(orch, "resume", "refused", "the most it may have at once", id="777777")
+
+
+def test_a_sessions_view_keeps_its_title_and_last_words_as_short_as_before(orch):
+    """The daemon lists a session's whole first and last message (for the dashboard, WEB-322); an
+    orchestrator is shown its title's first 140 characters and the last 400 of what it said."""
+    s = orch.held.add("s1", "111111")
+    s.update(title="t" * 300, said="a" * 300 + "b" * 400)
+    [view] = ask(orch, "list")
+    assert (view["title"], view["said"]) == ("t" * 140, "b" * 400)

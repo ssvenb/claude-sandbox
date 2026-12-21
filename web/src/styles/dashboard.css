@@ -134,9 +134,10 @@
   /* A session's window (WEB-317..WEB-321): a quiet card of one fixed height, in the band and in running now
      alike. Its status as a bar along its top edge; its title and buttons; what it is at, muted; a project group's run's `project · branch`,
      muted and mono; a row of icon badges at its foot. One line each, cut with an ellipsis; the rest is in its
-     hover card. A click anywhere on it but its buttons and the badges that open something opens it. */
-  .window { position: relative; display: grid; align-content: start; gap: 4px 8px; height: 104px; padding: 11px 8px 10px 14px;
-            grid-template: "title acts" 24px "doing doing" 18px "branch branch" 16px "badges badges" 22px
+     extended view. A click anywhere on it but its buttons and the badges that open something opens it. */
+  .window { position: relative; display: grid; align-content: start; gap: 3px 8px; height: 104px; padding: 9px 8px 8px 14px;
+            /* rows and gaps (85 px) fill the room inside its border and padding exactly: nothing runs into its padding */
+            grid-template: "title acts" 24px "doing doing" 18px "branch branch" 16px "badges badges" 18px
                            / minmax(0, 1fr) auto;
             min-width: 0; text-align: left; cursor: pointer;
             background: var(--panel); border: 1px solid var(--rule); border-radius: 12px;
@@ -166,8 +167,9 @@
   .window .doing { grid-area: doing; font-size: 12.5px; line-height: 18px; }
   .window .doing.tool { font-family: var(--mono); font-size: 11.5px; }
   .window .branch { grid-area: branch; font-family: var(--mono); font-size: 11px; line-height: 16px; }
-  /* Its badges (WEB-321): icons only, a count beside the pull requests'; their names are in the hover card. */
-  .window .badges { grid-area: badges; display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; margin-left: -5px; }
+  /* Its badges (WEB-321): icons only, a count beside the pull requests'; their names are in the extended view. */
+  .window .badges { grid-area: badges; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; margin-left: -4px; }
+  .window .badge { height: 18px; min-width: 18px; }
   .badge { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px;
            border-radius: 6px; color: var(--muted); text-decoration: none; }
   .badge svg { width: 14px; height: 14px; }
@@ -180,30 +182,33 @@
   .badge .lamp { width: 7px; height: 7px; }
   .badge .lamp.up { border-color: var(--ok); background: var(--ok); }
 
-  /* A window's hover card (WEB-322): beside the window, in the top layer (placed by useHoverCard), its
-     status, whole title, all it is at, its project and branch, and each badge by name. */
-  .hovercard { position: fixed; inset: auto; margin: 0; width: 340px; max-width: calc(100vw - 16px); max-height: min(60vh, 420px); overflow: hidden;
-               padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink);
-               box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; }
-  .hovercard:popover-open { animation: drop .12s ease-out; }
-  @media (prefers-reduced-motion: reduce) { .hovercard:popover-open { animation: none; } }
-  .hovercard p { margin: 0; }
-  .hovercard p + p { margin-top: 4px; }
-  .hovercard .says { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-  .hovercard .says .dot { width: 7px; height: 7px; }
-  .hovercard .title { font-weight: 620; font-size: 14px; }
-  .hovercard .doing { color: var(--muted); }
-  .hovercard .doing.tool, .hovercard .branch { font-family: var(--mono); font-size: 11.5px; }
-  .hovercard .branch { color: var(--muted); }
-  .hovercard ul { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
-  .hovercard li { display: flex; align-items: flex-start; gap: 8px; min-height: 0; font-size: 12.5px; }
-  .hovercard li > :first-child { flex: none; margin-top: 2px; }
-  .hovercard li svg { width: 14px; height: 14px; color: var(--muted); }
-  .hovercard li.pr.ok svg { color: var(--ok); }
-  .hovercard li.pr.fail svg { color: var(--fail); }
-  .hovercard li .lamp { width: 7px; height: 7px; margin: 5px 3.5px 0; }
-  .hovercard li .lamp.up { border-color: var(--ok); background: var(--ok); }
-  .hovercard li small { display: block; color: var(--muted); font-size: 12px; white-space: pre-line; }
+  /* A role's badge (WEB-324): round, its label's monogram in white on its role's fill. */
+  .window .badge.role { width: 18px; min-width: 0; padding: 0; border-radius: 50%; color: #fff; font-size: 8.5px; font-weight: 700; letter-spacing: .02em; line-height: 1; }
+
+  /* A window's extended view (WEB-322, WEB-325): a toggletip beside the window, in the top layer (placed
+     by useToggletip): its whole title, all it is at, its project and branch in a chip of their own, and each
+     badge by name. Its text wraps; where it is taller than the room beside its window, it scrolls. */
+  .extended { position: fixed; inset: auto; margin: 0; width: 360px; max-width: calc(100vw - 16px); overflow-y: auto; overscroll-behavior: contain;
+              padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink);
+              box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: auto; }
+  .extended:popover-open { animation: drop .12s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .extended:popover-open { animation: none; } }
+  .extended p { margin: 0; }
+  .extended p + p { margin-top: 6px; }
+  .extended .title { font-weight: 620; font-size: 14px; }
+  .extended .doing { color: var(--muted); }
+  .extended .doing.tool { font-family: var(--mono); font-size: 11.5px; }
+  .extended .chip { display: inline-block; max-width: 100%; padding: 1px 7px; border: 1px solid var(--rule); border-radius: 6px;
+                    background: var(--sunk); color: var(--ink); font-family: var(--mono); font-size: 11.5px; }
+  .extended ul { margin: 8px 0 0; padding: 8px 0 0; list-style: none; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+  .extended li { display: flex; align-items: flex-start; gap: 8px; min-height: 0; font-size: 12.5px; }
+  .extended li .mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; color: var(--muted); }
+  .extended li .mark svg { width: 14px; height: 14px; }
+  .extended li.pr.ok .mark { color: var(--ok); }
+  .extended li.pr.fail .mark { color: var(--fail); }
+  .extended li .mark .lamp { width: 7px; height: 7px; }
+  .extended li .mark .lamp.up { border-color: var(--ok); background: var(--ok); }
+  .extended li .monogram { border-radius: 50%; color: #fff; font-size: 7.5px; font-weight: 700; line-height: 1; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }

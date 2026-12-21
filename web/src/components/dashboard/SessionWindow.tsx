@@ -113,7 +113,7 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
       <article ref={tip.anchor} className={('window ' + state).trim()} aria-label={`${wholeTitle(s)}: ${says}`} onClick={open}>
         <button className="open" onClick={() => show(s)}>{titled(s)}</button>
         <div className="acts">
-          <button className="icon info" {...tip.buttonProps} aria-controls={cardId} aria-label="Session details" title="Details"><Icon name="info" /></button>
+          <button className="icon details" {...tip.buttonProps} aria-controls={cardId} aria-label="Session details" title="Details"><Icon name="info" /></button>
           {!ended
             ? <BusyButton className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></BusyButton>
             : !!s.run_id && !!s.resumable && <BusyButton className="icon play" onClick={() => start(resumeOf(s))} aria-label="Resume session" title="Resume"><Icon name="play" /></BusyButton>}

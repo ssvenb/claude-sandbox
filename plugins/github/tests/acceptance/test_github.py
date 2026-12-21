@@ -215,7 +215,7 @@ def test_GH_25_github_answering_with_an_error_is_a_note_in_one_line_and_the_bran
     said = viewed()
     assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls"]
+    assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls", "github runs"]  # GH-41: branch-ci's too
     assert all(f"HTTP {fail}" in n and "Bad credentials" in n and "\n" not in n for n in notes)
 
 
@@ -228,7 +228,7 @@ def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, vie
     said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
     assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert len(notes) == 3 and all("\n" not in n for n in notes)
+    assert len(notes) == 4 and all("\n" not in n for n in notes)  # pulls, issues, branches, branch-ci (GH-41)
 
 
 

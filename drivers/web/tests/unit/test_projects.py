@@ -38,6 +38,7 @@ def shipped(tmp_path, monkeypatch):
     put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "title": "Virtual machines", "scope": "project",
                                                "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
     put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",  # no such key any more: not handed on
+                                              "events": {"pulls": ["gh.pr.merged", "", 3], "broken": "gh.x"},  # PLG-68, what is no name left out
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
     put(tmp_path / "plugins/list/plugin.json", [])
     put(tmp_path / "example.json", {"plugins": {"kvm": {"briefing": "VMs"}}})
@@ -64,9 +65,10 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
     gh, kvm = projects.plugin_manifests()
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
     assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "enabledBy": "switch", "title": "Virtual machines", "requiredAgent": None,
-                   "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
+                   "example": {"briefing": "VMs"}, "events": {}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
     assert (gh["name"], gh["description"], gh["scope"], gh.get("defaultEnabled"), gh["requiredAgent"], gh["example"]) == ("gh", "", "project", None, "claude", None)
+    assert gh["events"] == {"pulls": ["gh.pr.merged"]}  # the event names it declares, which a role's triggers are offered (WEB-326)
 
 
 def test_an_agent_without_a_chat_bridge_is_no_choice_of_a_groups_agent(shipped):

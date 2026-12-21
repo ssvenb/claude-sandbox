@@ -376,6 +376,7 @@ class PluginManifest(SettingsPart):
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
     suggest: bool = Field(None, description="Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls")
+    events: Dict[str, List[str]] = Field(None, description="The event names it declares (PLG-68), by source: what a role's triggers are offered")
 
 
 class Section(Shape):

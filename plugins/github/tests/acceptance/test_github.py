@@ -125,9 +125,16 @@ def test_GH_08_a_pull_request_on_the_runs_repo_without_a_base_targets_the_runs_t
 
 
 def test_GH_09_GH_10_the_agent_is_briefed_on_what_its_tokens_may_do_and_on_seeing_ci_to_green(container):
+    """GH-09; GH-10: seeing its pull request's CI through to green is in the briefing, which tells the
+    session it learns of its CI's results from the messages its role's triggers send it (ORC-272), and
+    not to wait for, watch or poll its checks (no `gh pr checks --watch`)."""
     run = container(REPO_URL=REPO_URL).ok()
     assert "which it may use with these permissions and no others: contents: write, metadata: read, pull_requests: write" in run.prompt
-    assert "gh pr checks --watch" in run.prompt and "CI is green" in run.prompt
+    assert "CI is green" in run.prompt
+    assert "--watch" not in run.prompt and "gh run watch" not in run.prompt, \
+        f"GH-10: the briefing still tells the session to watch its checks: {run.prompt}"
+    assert "trigger" in run.prompt.lower() and "message" in run.prompt.lower(), \
+        f"GH-10: the briefing does not say the CI's results come as messages of its role's triggers: {run.prompt}"
 
 
 @pytest.mark.parametrize("granted, briefed", [

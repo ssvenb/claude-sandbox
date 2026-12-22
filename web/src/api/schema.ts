@@ -251,6 +251,8 @@ export interface PluginManifest {
   example?: unknown;
   /** Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls */
   suggest?: boolean;
+  /** The event names it declares (PLG-68), by source: what a role's triggers are offered */
+  events?: Record<string, string[]>;
 }
 
 export interface PluginResult {

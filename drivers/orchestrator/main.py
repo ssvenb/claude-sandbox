@@ -376,6 +376,12 @@ class Orchestrator:
         n = s.get("events") or 0
         return max(n - 1, 0) if s["exit"] is None and s.get("status") == "working" else n
 
+    def end_wait(self):
+        """Its open wait, if any, answered [] at once, its sessions' changes left to the next wait:
+        a triggered message was sent to its own session (ORC-285)."""
+        with self.seen_lock:
+            self.waiting.set()
+
     def wait(self, ids=None, timeout=None, gone=lambda: False):
         """Answers once one of those sessions (every one it started, without ids) has changed since
         the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none.
@@ -559,11 +565,12 @@ class Triggers:
     every LOOK seconds, whoever started it; each live one's triggers taken from its role when it is first
     seen live (its start or resume) and kept in its run's record (ORC-270); the projects with a live
     session with triggers wanted and subscribed to at the polling service, naming no interval (ORC-111);
-    each event they send handed to the live sessions of its project on its branch every time it comes,
-    nothing of it kept (ORC-272). It runs no plugin code (ORC-276)."""
+    each event they send handed to the live sessions of its project one of whose branches is its branch
+    every time it comes, nothing of it kept (ORC-272, ORC-284). It runs no plugin code (ORC-276).
+    `sent(run_id)` is told each run whose session it sent a triggered message (ORC-285)."""
 
-    def __init__(self, held, env, polling=polling):
-        self.held, self.env, self.polling = held, env, polling
+    def __init__(self, held, env, polling=polling, sent=lambda run_id: None):
+        self.held, self.env, self.polling, self.sent = held, env, polling, sent
         self.stopping = threading.Event()
         self.events = queue.Queue()  # (project, events) as the polling service sent them
         self.watch, self.wanted = None, frozenset()
@@ -626,14 +633,17 @@ class Triggers:
     def want(self, projects):
         """`projects` wanted and subscribed to at the polling service; where one is no longer among
         them, the connection made anew without it, so its want ends (POLL-07)."""
+        views_kept = None
         if self.watch is not None and not self.wanted <= projects:
             self.watch.close()
+            views_kept = {p: self.watch.view(p) for p in projects}  # the views as last sent, for ORC-284
             self.watch = None
         self.wanted = projects
         if not projects:
             return
         if self.watch is None:
-            self.watch = views.Watch(self.polling(self.env), events=lambda p, e: self.events.put((p, e)))
+            self.watch = views.Watch(self.polling(self.env), events=lambda p, e: self.events.put((p, e)),
+                                     views={p: v for p, v in (views_kept or {}).items() if v is not None})
         self.watch.want(projects)
         if self.watch.error:
             self.asking.failed(self.watch.error, f"asked again every {LOOK:g} s")
@@ -654,9 +664,32 @@ class Triggers:
                 except Exception as e:  # noqa: BLE001 - the next event is delivered all the same
                     log.warning(f"an event of project {project} could not be delivered: {e}")
 
+    def default_branch(self, project):
+        """The branch the project's view, as the polling service last sent it, marks as the repo's
+        default branch among its `branches`, naming no plugin (ORC-284): "" where it marks none or
+        more than one, or there is no view."""
+        watch = self.watch
+        view = watch.view(project) if watch is not None else None
+        listed = view.get("branches") if isinstance(view, dict) else None
+        marked = {b["branch"] for b in listed if isinstance(b, dict) and b.get("default") is True
+                  and isinstance(b.get("branch"), str) and b["branch"]} if isinstance(listed, list) else set()
+        return next(iter(marked)) if len(marked) == 1 else ""
+
+    def branches(self, project, rec, meta):
+        """A session's branches (ORC-284): the branch its run's record works on, and its target as the
+        record keeps it (SET-88), the default-branch mark resolved through the project's view; its own
+        alone for a record of no target or a view of no single default branch. An orchestrator's are
+        its own: never those of the sessions it started."""
+        own = (records.works_on(rec) if rec else "") or meta.get("branch") or ""
+        target = (rec or {}).get("target")
+        if not (isinstance(target, str) and target):
+            target = self.default_branch(project) if (rec or {}).get("target_default") is True else ""
+        return {b for b in (own, target) if b}
+
     def deliver(self, project, event):
-        """An event of `project` (POLL-40) sent to each live session of the project on its branch, as
-        the session's triggers for its name say (ORC-272); an ended one's dropped and logged (ORC-274)."""
+        """An event of `project` (POLL-40) sent to each live session of the project one of whose
+        branches is its branch (ORC-284), as the session's triggers for its name say, once each
+        (ORC-272); an ended one's dropped and logged (ORC-274)."""
         if not isinstance(event, dict) or not isinstance(event.get("name"), str) or not event["name"] \
                 or not isinstance(event.get("branch"), str) or not event["branch"]:
             return
@@ -667,7 +700,7 @@ class Triggers:
             if meta.get("project") != project:
                 continue
             rec = records.record(self.env, run_id)
-            if ((records.works_on(rec) if rec else "") or meta.get("branch") or "") != branch:
+            if branch not in self.branches(project, rec, meta):
                 continue
             if s["exit"] is not None:
                 kept = (rec or {}).get("triggers")
@@ -679,6 +712,8 @@ class Triggers:
             messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
             for message in messages:
                 self.held.prompt(s["id"], filled(message, event))
+            if messages:
+                self.sent(run_id)  # an orchestrator's own session: its open wait ends (ORC-285)
 
 
 # The tools of ORC-55, each an op of the service's on a run's socket (ORC-216), and the Orchestrator's
@@ -846,7 +881,15 @@ class Delegation(Service):
         if self.held is None:
             self.held = sessions.connect()
         super().start(environ)
-        self.triggers = Triggers(self.held, dict(os.environ if environ is None else environ)).start()
+        self.triggers = Triggers(self.held, dict(os.environ if environ is None else environ), sent=self.triggered).start()
+
+    def triggered(self, run_id):
+        """A triggered message was sent to a session of run `run_id`: where that is an orchestrator's
+        run, its open wait ends with [] (ORC-285)."""
+        with self.lock:
+            found = [o for o in self.orchestrators.values() if o.run_id == run_id]
+        for orchestrator in found:
+            orchestrator.end_wait()
 
     def stop(self, why: str = "asked to"):
         """Its event triggers' delivery ends with it, its wants at the polling service too."""

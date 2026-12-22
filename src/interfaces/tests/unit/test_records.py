@@ -59,6 +59,14 @@ def test_works_on_is_the_records_else_the_branch_a_group_run_was_started_on_else
     assert records.works_on({}) == ""
 
 
+def test_target_keys_name_the_target_branch_expanded_else_mark_the_default_branch():
+    """SET-88: a named target kept by name, each {branch} replaced by the branch the run works on;
+    none named: the default-branch mark, no name."""
+    assert records.target_keys("rel/x", "fix/a") == {"target": "rel/x"}
+    assert records.target_keys("integ/{branch}/{branch}", "fix/a") == {"target": "integ/fix/a/fix/a"}
+    assert records.target_keys("", "fix/a") == {"target_default": True}
+
+
 def test_project_of_is_the_records_else_the_one_a_group_run_was_started_on():
     assert records.project_of({"project": "p"}) == "p"
     assert records.project_of({"project": "", "on": {"project": "q"}}) == "q"

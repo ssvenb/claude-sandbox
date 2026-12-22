@@ -61,6 +61,8 @@ TOOLS = {
                       "`after` for read_session); [] when none changed. "
                       "Once it reports that a session's status changed, read that session's messages, such as its report "
                       "of green CI, with read_session. "
+                      "A message of your own triggers ends an open wait at once with an empty list ([]), your "
+                      "sessions' changes left to your next wait. "
                       "Send at most one wait_sessions call per message, never several in parallel: wait on several "
                       "sessions in one call (their `ids`, or none for every session).",
                       {"ids": {"type": "array", "items": ID, "minItems": 1, "maxItems": 100,

@@ -158,14 +158,14 @@
 
 ; How a wait_sessions call goes.
 (declare-const changed-at-call Bool) ; a session it waits on changed since the previous answer (ORC-97, ORC-99)
-(declare-const within2 Bool)       ; called within 2 s of the last counted answer (ORC-113)
+(declare-const within-half-s Bool) ; called within 0.5 s of the last counted answer (ORC-113)
 (declare-const between Bool)       ; another of the orchestrator's tools was called since that answer
 (declare-const prev-entries Bool)  ; that answer had entries for the sessions it waits on
 (declare-datatype First ((f-change) (f-timeout) (f-newer) (f-cancel) (f-trigger)))
 (declare-const first First)        ; while it blocks, what comes first: a change, its timeout, a newer wait, the agent giving up,
                                    ; a triggered message sent to the orchestrator's own session (ORC-285)
 (define-fun wait-ok () Bool (and wait args-ok))
-(define-fun at112 () Bool (and wait-ok within2 (not between) (not changed-at-call)))
+(define-fun at112 () Bool (and wait-ok within-half-s (not between) (not changed-at-call)))
 (define-fun blocks () Bool (and wait-ok (not changed-at-call) (not at112)))
 
 ; The run's end.
@@ -304,9 +304,9 @@
 (clause ORC-99@f248444bdbaf (and wait-ok changed-at-call) (wait-when at-once))
 (clause ORC-158@4a467d1c976e (and blocks (= first f-newer)) (wait-when on-newer) (wait-content empty) (counted no))
 (clause ORC-285@523ee6da1809 (and blocks (= first f-trigger)) (wait-when on-trigger) (wait-content empty) (counted no))
-(clause ORC-112@5ef7629815f0 (and at112 prev-entries) (wait-when at-once) (wait-content previous))
-(clause ORC-112@5ef7629815f0 (and at112 (not prev-entries)) (wait-when at-once) (wait-content empty))
-(not-modelled ORC-113@4c195debcfca "what ORC-112's 2 s count from: the situation's within2")
+(clause ORC-112@78f69f852e4a (and at112 prev-entries) (wait-when at-once) (wait-content previous))
+(clause ORC-112@78f69f852e4a (and at112 (not prev-entries)) (wait-when at-once) (wait-content empty))
+(not-modelled ORC-113@fd0bb085321e "what ORC-112's 0.5 s count from: the situation's within-half-s")
 (clause ORC-100@9d5d6c0c1aa5 (and wait-ok (not timeout-given)) (wait-limit s600))
 (clause ORC-101@cc544071759b (and wait shape-ok timeout-given (not timeout-ok)) (request refused))
 (not-modelled ORC-102@3537d28c209c "how long the agent waits for a tool call's answer: a standalone fact of the agent's MCP set-up")

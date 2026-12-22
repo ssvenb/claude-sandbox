@@ -24,7 +24,13 @@
 ;     integration branch, merged already by the repository's own workflow or not);
 ; A researcher's or a PoC engineer's pull request whose head commit no check started on counts as green CI (ORC-208): the
 ; situation's ci is that count.
-;   - lead-all-merged: every part's pull request is merged into the repository's integration branch.
+;   - lead-all-merged: every part's pull request is merged into the repository's integration branch;
+;   - lead-branch-ci: the lead is messaged by its triggers (ORC-286) that CI finished on the repository's
+;     default branch or on its own branch (its integration branch), passed or failed, and, on its own
+;     branch, whether the session whose work it is is live and acting on a failure;
+;   - target-event: a coder, reviewer, researcher, PoC engineer or quality engineer is messaged by its
+;     triggers of an event on its target branch, not its own: whether it reports failed CI, and whether
+;     the failure comes from its own branch's changes (ORC-289).
 ; Between these steps an agent ends its turn and goes on when messaged (ORC-280): the outcome coder-ends-turn,
 ; the reviewer's look-does end-turn. Every other briefing instruction bears on none of these steps: it is not
 ; modelled, with its reason.
@@ -35,7 +41,8 @@
 ; --- the situation ---------------------------------------------------------------------------------------
 
 (declare-datatype Step ((s-plan) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
-                        (s-lead-status) (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)))
+                        (s-lead-status) (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)
+                        (s-lead-branch-ci) (s-target-event)))
 (declare-const step Step)
 (define-fun plan () Bool (= step s-plan))
 (define-fun look () Bool (= step s-look))
@@ -47,6 +54,8 @@
 (define-fun lead-watch () Bool (= step s-lead-watch))
 (define-fun lead-approved () Bool (= step s-lead-approved))
 (define-fun lead-all-merged () Bool (= step s-lead-all-merged))
+(define-fun lead-branch-ci () Bool (= step s-lead-branch-ci))
+(define-fun target-event () Bool (= step s-target-event))
 
 ; The lead's plan.
 (declare-const changes-req Bool)   ; the task changes a requirement (not a bug fix, not a change the requirements cover)
@@ -95,6 +104,14 @@
 (declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
 (assert (=> (not pr-int) (not merged)))
 
+; The lead messaged of CI on a branch (ORC-286), and an agent messaged of an event on its target branch.
+(declare-const on-default Bool)    ; the lead's message names the default branch, else its own branch
+(declare-const acting Bool)        ; on its own branch: the session whose work it is is live and acting on the failure
+(declare-const related Bool)       ; the target branch's failure comes from the agent's own branch's changes
+(assert (=> (or lead-branch-ci target-event) (not (= ci pending))))   ; CI has finished: passed or failed
+(assert (=> (not lead-branch-ci) (and (not on-default) (not acting))))
+(assert (=> (not target-event) (not related)))
+
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
 (outcome first (requirements-engineer coder) plan)       ; the first session the lead starts for the repository
@@ -115,7 +132,9 @@
 (outcome int-branch (create) false)                      ; the lead creates an integration branch first
 (outcome lead-merges (yes no) (and pr-int (or lead-report lead-watch lead-approved)))   ; the lead merges the part's pull request
 (outcome final (coder-then-reviewer) lead-all-merged)
-(outcome uses-results (no) false)                        ; the lead uses a researcher's or a PoC engineer's results
+(outcome uses-results (no) false)
+(outcome lead-ci-does (read-then-fix-or-ask instruct leave nothing) lead-branch-ci)   ; the lead, on its trigger's message
+(outcome target-does (act-as-own nothing) target-event)  ; the agent, on an event of its target branch                        ; the lead uses a researcher's or a PoC engineer's results
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator › Example roles --------------------------------------------
 
@@ -186,6 +205,13 @@
 (clause ORC-194@732f5aef3a0d (and pr-int lead-approved (= ci green) (not merged)) (lead-merges yes))
 (clause ORC-194@732f5aef3a0d (and pr-int lead-approved (or (not (= ci green)) merged)) (lead-merges no))
 (clause ORC-195@2526d035a540 lead-all-merged (final coder-then-reviewer))
+(clause ORC-287@49b044554b24 (and lead-branch-ci on-default (= ci red)) (lead-ci-does read-then-fix-or-ask))
+(clause ORC-287@49b044554b24 (and lead-branch-ci on-default (= ci green)) (lead-ci-does nothing))
+(clause ORC-288@b64b56bf9760 (and lead-branch-ci (not on-default) (= ci red) (not acting)) (lead-ci-does instruct))
+(clause ORC-288@b64b56bf9760 (and lead-branch-ci (not on-default) (= ci red) acting) (lead-ci-does leave))
+(clause ORC-288@b64b56bf9760 (and lead-branch-ci (not on-default) (= ci green)) (lead-ci-does nothing))
+(clause ORC-289@891ceee74d80 (and target-event (= ci red) related) (target-does act-as-own))
+(clause ORC-289@891ceee74d80 (and target-event (or (= ci green) (not related))) (target-does nothing))
 
 ; Briefing instructions that bear on none of the steps above.
 (not-modelled ORC-105@2b43300576c2 "how the lead waits for and reads its sessions (wait_sessions, no sleep, read_session on a change of status or question): no step of the cycle")
@@ -272,8 +298,9 @@
 (not-modelled ORC-264@6d5cad87a91a "an experiment's front matter: a standalone fact of lab/, CI-23 checks it")
 (not-modelled ORC-265@d065c582e144 "which experiments the lead hands the requirements engineer, and on which base: no step of the cycle")
 (not-modelled ORC-266@25ded77e9cfd "how the requirements engineer cites a PoC: a standalone fact of the requirement's text, CI-23 checks it")
-(not-modelled ORC-277@1d4dc2457a39 "the coding, researcher and PoC-engineer roles' triggers: a standalone fact of the roles' files; what a message makes the author do is its coder-review and coder-ci steps")
-(not-modelled ORC-278@3f0350c3defb "the reviewer role's triggers: a standalone fact of the role's file; what a message makes it do is its look step")
-(not-modelled ORC-279@a61a5678c9a1 "the quality-engineer role's triggers: a standalone fact of the role's file, no step of the review cycle")
-(not-modelled ORC-280@2d4aa8090d29 "that the roles wait, watch and poll for nothing but end their turn: the coder-ends-turn and end-turn outcomes of the steps; the lead's file has no triggers, a standalone fact")
+(not-modelled ORC-277@91db78b7536c "the coding, researcher and PoC-engineer roles' triggers: a standalone fact of the roles' files; what a message makes the author do is its coder-review and coder-ci steps")
+(not-modelled ORC-278@7f19f29387cd "the reviewer role's triggers: a standalone fact of the role's file; what a message makes it do is its look step")
+(not-modelled ORC-279@266a4f174b00 "the quality-engineer role's triggers: a standalone fact of the role's file, no step of the review cycle")
+(not-modelled ORC-280@b9b22af266e6 "that the roles wait, watch and poll for nothing but end their turn: the coder-ends-turn and end-turn outcomes of the steps; that the lead watches no branch's CI but learns of it from its triggers: the lead-branch-ci step's premise")
+(not-modelled ORC-286@fd50137180ed "the lead role's triggers: a standalone fact of the role's file; what a message makes the lead do is its lead-branch-ci step")
 (not-modelled ORC-281@2c11b683ffce "what the researcher's and PoC engineer's message after a push holds: no step of the cycle; the lead goes on from it in its lead-status and lead-report steps")

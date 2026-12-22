@@ -163,6 +163,7 @@ stateDiagram-v2
     Blocking --> Changes : a session changes (ORC-96, ORC-98)
     Blocking --> Empty : the timeout passes (ORC-96, ORC-98)
     Blocking --> Empty : a newer wait is called, changes left to it (ORC-158)
+    Blocking --> Empty : a triggered message is sent to the orchestrator's own session, changes left to the next wait (ORC-285)
     Blocking --> Unanswered : the agent gives up on the call (ORC-108)
     Changes --> [*]
     Previous --> [*]
@@ -190,21 +191,33 @@ stateDiagram-v2
 One event the polling service sends the delegation service (POLL-40), for one session of the event's
 project and one entry of that session's triggers, as its role's `triggers` were at its start (ORC-269,
 ORC-270), kept in its run's record. The delegation service wants and subscribes to every project with a live session that has
-triggers (ORC-271, ORC-111).
+triggers (ORC-271, ORC-111). A session's branches (ORC-284) are the branch its run's record works on and
+the run's target branch as the record keeps it (SET-88): a name, or the default-branch mark, for which
+the delegation service takes the branch the project's view, as last sent, marks as the default; the
+first alone where the record keeps no target or the view marks no single default branch. An
+orchestrator's session is matched on its own branches alone, never on those of the sessions it started.
 
 ```mermaid
 stateDiagram-v2
     state "Event of the project" as Event
-    state "Message filled (values tagged, cut, control-free) and sent at once, idle or mid-turn" as Sent
+    state "Session's branches: its own, and its target (named, or the view's default branch)" as Branches
+    state "Session's branches: its own alone" as OwnAlone
+    state "Message filled (values tagged, cut, control-free) and sent at once, idle or mid-turn, once per trigger" as Sent
     state "Nothing sent, nothing resumed, the drop logged" as Dropped
     state "Entry skipped, warning logged" as Skipped
     state "Nothing for this session" as Nothing
 
     [*] --> Event
-    Event --> Sent : a live session on the event's branch, an entry naming the event, each time it comes, nothing of it kept in the record (ORC-272, ORC-273, ORC-276, ORC-283)
-    Event --> Dropped : an ended session on the event's branch, an entry naming the event, nothing of it kept (ORC-274)
-    Event --> Skipped : the entry is malformed (ORC-275)
-    Event --> Nothing : another branch, or no entry naming the event
+    Event --> Branches : the record names a target, or marks the default branch and the view marks exactly one (ORC-284, SET-88)
+    Event --> OwnAlone : the record keeps no target, or the view marks no single default branch (ORC-284)
+    Branches --> Sent : a live session, one of its branches the event's, an entry naming the event, each time it comes, nothing of it kept in the record (ORC-272, ORC-273, ORC-276, ORC-283)
+    OwnAlone --> Sent : the same, on its own branch (ORC-272)
+    Branches --> Dropped : an ended session, one of its branches the event's, an entry naming the event, nothing of it kept (ORC-274)
+    OwnAlone --> Dropped : the same, on its own branch (ORC-274)
+    Branches --> Skipped : the entry is malformed (ORC-275)
+    OwnAlone --> Skipped : the entry is malformed (ORC-275)
+    Branches --> Nothing : none of its branches, or no entry naming the event
+    OwnAlone --> Nothing : another branch, or no entry naming the event
     Sent --> [*]
     Dropped --> [*]
     Skipped --> [*]

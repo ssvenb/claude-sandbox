@@ -1,5 +1,5 @@
 """Fixtures and helpers of the acceptance tests of REQUIREMENTS.md › Plugins › orchestrator › Event
-triggers (ORC-269..ORC-276, ORC-282) and SECURITY.md (ORC-283, ORC-111), test_triggers_*.py (conftest.py
+triggers (ORC-269..ORC-276) and SECURITY.md (ORC-283, ORC-111), test_triggers_*.py (conftest.py
 hands them their fixtures `hub` and `lead`): the delegation service delivering the events the polling service sends it to the
 live sessions on the event's branch, as each session's role's `triggers` in `roles.json` say.
 

@@ -165,7 +165,7 @@ def notes_naming(view, *names):
 def test_PLG_69_POLL_40_an_events_functions_events_reach_a_subscriber_with_the_projects_name(poll):
     """PLG-69, POLL-40: emitter attaches an events function to its source `pulse` (api.events), its
     manifest declaring t.ping for it (PLG-68); once the source answers, the event it returns, {name,
-    branch, fields} with `head` and `number`, is sent to the project's subscriber, as it returned it."""
+    branch, fields}, is sent to the project's subscriber, as it returned it."""
     emitter(poll)
     sent = event(number=7, url="https://x/7")
     emit(poll, "emitter", [sent])

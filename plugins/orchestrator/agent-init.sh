@@ -39,6 +39,8 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   description says, and that by default) have passed: the changed ones, with their run id, status and `next`; [] when none changed.
   Once it reports that a session's status changed, read that session's messages, such as its report of
   green CI, with read_session.
+  A message of your own triggers ends an open wait at once with an empty list ([]), your sessions'
+  changes left to your next wait: read the message, then wait again.
   Nothing tells you otherwise when a session changes: wait with it, not with `sleep`.
   Send at most one `wait_sessions` call per message, never several in parallel: to wait on several
   sessions, name them all in one call's `ids` (or leave `ids` out for every session).

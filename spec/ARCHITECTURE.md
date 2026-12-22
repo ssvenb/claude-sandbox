@@ -74,8 +74,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
  ║     runs: start · resume · remove · the same as a process of its own                                    ║
- ║     a run's record (runs/<RUN_ID>.json): branch, project, role, parent; kept, marked deleted, while an  ║
- ║     open item is listed on its branch or a child of it is kept · sweep_deleted_runs (--sweep-runs)      ║
+ ║     a run's record (runs/<RUN_ID>.json): branch, target, project, role, parent; kept, marked deleted,   ║
+ ║     while an open item is listed on its branch or a child is kept · sweep_deleted_runs (--sweep-runs)   ║
  ║     runs: open_run · close_run · forget_run on every service; the services' client wrappers             ║
  ║     the job commands the services run: run job · mint · provider · catalog · source · action            ║
  ╚══════════════╤══════════════════════════════════════╤══════════════════════════════════╤════════════════╝
@@ -450,7 +450,7 @@ A plugin's setting may take the keys it allows from a file of the plugin's: `key
 |---|---|
 | `lists` | sections of items on the project's panel |
 | `run_items`, `session_items`, `live` | items on a run's session row |
-| `branches`, `branches_error` | the start box's branches |
+| `branches`, `branches_error` | the start box's branches; the one marked `default` is the repo's default branch, which the delegation service takes as a session's target where its run's record marks the target as the default branch (ORC-284) |
 | `notes` | why there is nothing to list |
 | `on_status` | a status command |
 
@@ -555,10 +555,10 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
-| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message (field values as tagged, cut, control-free data, ORC-283) to the live sessions on the event's branch through `held.prompt`, each time the polling service sends one, keeping no record of events sent; a session's triggers from its start are kept in its run's record, so that they hold across restarts (ORC-270); an ended session's is dropped and logged |
+| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message (field values as tagged, cut, control-free data, ORC-283) to the live sessions one of whose branches is the event's (ORC-284: the branch its run's record works on, and the run's target branch the record keeps, SET-88, the default branch named by the project's view as last sent; never the branches of an orchestrator's sessions) through `held.prompt`, once per trigger, each time the polling service sends one, keeping no record of events sent; a message to an orchestrator's own session ends its open `wait_sessions` with an empty list (ORC-285); a session's triggers from its start are kept in its run's record, so that they hold across restarts (ORC-270); an ended session's is dropped and logged |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26); the orchestrator's branch on the project it was started on is created at run start through the same route (`views.provided` → `forge.create-branch`, ORC-236) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
-| A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |
+| A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83), and its target branch as resolved at creation, `{branch}` expanded, or that it is the default branch (SET-88); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |
 | Deferred forget | deleting a run's last session forgets it, or keeps it marked deleted while an open item is listed on its branch or a child of it is kept (SVC-53..SVC-56); the sweep timer alone forgets a kept run later (SVC-57..SVC-65), since no service daemon calls another (rule 8) |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |
 | VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |

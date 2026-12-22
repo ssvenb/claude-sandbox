@@ -360,11 +360,12 @@ def run(opts: dict) -> int:
     agents.refuse_bash(agent)
 
     if not opts["resume"]:
-        # Its record: its project, the branch it works on, its role, its parent (SET-82, SET-83), when started (SET-87).
+        # Its record: its project, the branch it works on, its role, its parent (SET-82, SET-83), its
+        # target branch (SET-88), when started (SET-87). A resume keeps the record's target as it is.
         mine = on if on is not None else "" if opts["group"] else opts["project"] or Path(project.config_file).stem
         pin(env, env["RUN_ID"], project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None,
             record={"project": mine, "group": opts["group"] or "", "works_on": env["RUN_BRANCH"], "role": project.role, "parent": opts["parent"],
-                    "started": records.now()})
+                    **records.target_keys(env.get("TARGET_BRANCH", ""), env["RUN_BRANCH"]), "started": records.now()})
     made = []  # the run's files of its own on this machine, gone with it however it ends
     try:
         stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)

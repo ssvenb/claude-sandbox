@@ -21,7 +21,11 @@ stands for any of them, and the lead uses a researcher's or a PoC engineer's res
 request is approved (ORC-214, ORC-255). Between the steps an agent waits for, watches and polls
 nothing: it ends its turn, and goes on when its role's triggers message it that CI has finished, a review
 came, or the pull request was pushed or marked ready (ORC-277..ORC-280); the lead goes on when
-`wait_sessions` reports a session's status changed.
+`wait_sessions` reports a session's status changed. Each message names the event's branch: the agent's
+own, or its target branch, whose events it acts on only where CI failed there because of its own
+branch's changes (ORC-289). The lead's own triggers tell it when CI finished on the default branch or
+on its own branch (ORC-286, ORC-280), and it acts on a failure there (ORC-287, ORC-288); the second
+diagram shows these steps, which may come at any point of the first.
 
 ```mermaid
 stateDiagram-v2
@@ -80,6 +84,31 @@ stateDiagram-v2
     Done --> Person : the pull request into the default branch (ORC-195)
     Person --> [*]
     StepIn --> [*]
+```
+
+```mermaid
+stateDiagram-v2
+    state "Lead messaged: CI finished on a branch" as LeadCi
+    state "Lead reads why (gh run view --log-failed), starts a session to fix it or asks the user" as LeadFix
+    state "Lead instructs the session whose work it is (send_message, or resume_session)" as LeadInstruct
+    state "Lead leaves it to that session" as LeadLeave
+    state "Agent messaged: an event on its target branch" as TargetEvent
+    state "Agent acts on it as on its own branch's failure" as TargetAct
+    state "Nothing more for it" as NoMore
+
+    [*] --> LeadCi
+    LeadCi --> LeadFix : failed on the default branch (ORC-287)
+    LeadCi --> LeadInstruct : failed on its own branch, that session not live or not acting on it (ORC-288)
+    LeadCi --> LeadLeave : failed on its own branch, that session live and acting on it (ORC-288)
+    LeadCi --> NoMore : passed (ORC-287, ORC-288)
+    [*] --> TargetEvent
+    TargetEvent --> TargetAct : CI failed there, from its own branch's changes (ORC-289)
+    TargetEvent --> NoMore : no failure, or one not from its own changes (ORC-289)
+    LeadFix --> [*]
+    LeadInstruct --> [*]
+    LeadLeave --> [*]
+    TargetAct --> [*]
+    NoMore --> [*]
 ```
 
 While the cycle runs and is not stuck, the lead leaves it to the coder and the reviewer and checks no

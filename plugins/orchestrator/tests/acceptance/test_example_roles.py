@@ -570,26 +570,89 @@ def _check_triggers(name, events, placeholders):
 def test_orc_277_the_example_coder_researcher_and_poc_engineer_have_triggers_for_their_pull_requests_ci_and_reviews(name):
     """ORC-277: triggers for `github.pr.ci-passed`, `github.pr.ci-failed`, `github.pr.approved`,
     `github.pr.changes-requested` and `github.pr.commented`, each message saying which happened and
-    naming the pull request's number (`{number}`) and head commit (`{head}`), and the reviewer
-    (`{reviewer}`) for a review."""
-    _check_triggers(name, PULL_EVENTS, ("{number}", "{head}"))
+    naming the event's branch (`{branch}`, changed), the pull request's number (`{number}`) and head
+    commit (`{head}`), and the reviewer (`{reviewer}`) for a review."""
+    _check_triggers(name, PULL_EVENTS, ("{branch}", "{number}", "{head}"))
 
 
 def test_orc_278_the_example_reviewer_has_triggers_for_pushes_ready_and_ci():
     """ORC-278: triggers for `github.pr.pushed`, `github.pr.ready`, `github.pr.ci-passed` and
-    `github.pr.ci-failed`, each message saying which happened and naming `{number}` and `{head}`."""
-    _check_triggers("reviewer", REVIEWER_EVENTS, ("{number}", "{head}"))
+    `github.pr.ci-failed`, each message saying which happened and naming `{branch}` (changed), `{number}`
+    and `{head}`."""
+    _check_triggers("reviewer", REVIEWER_EVENTS, ("{branch}", "{number}", "{head}"))
 
 
 def test_orc_279_the_example_quality_engineer_has_triggers_for_its_branchs_ci():
     """ORC-279: triggers for `github.branch.ci-passed` and `github.branch.ci-failed`, each message
-    saying which happened and naming the head commit (`{head}`) and the run's URL (`{url}`)."""
-    _check_triggers("quality-engineer", BRANCH_EVENTS, ("{head}", "{url}"))
+    saying which happened and naming the branch (`{branch}`, changed), the head commit (`{head}`) and the
+    run's URL (`{url}`)."""
+    _check_triggers("quality-engineer", BRANCH_EVENTS, ("{branch}", "{head}", "{url}"))
 
 
-def test_orc_280_the_example_lead_has_no_triggers():
-    """ORC-280: the example orchestrator role has no triggers."""
-    assert not _role("lead").get("triggers"), f"the lead has triggers: {_role('lead').get('triggers')}"
+def test_orc_286_the_example_lead_has_triggers_for_branch_ci():
+    """ORC-286: the lead (`lead.json`) has triggers for `github.branch.ci-passed` and
+    `github.branch.ci-failed` and no other, each message saying which happened and naming the branch
+    (`{branch}`), the head commit (`{head}`) and the run's URL (`{url}`)."""
+    _check_triggers("lead", BRANCH_EVENTS, ("{branch}", "{head}", "{url}"))
+
+
+def _default_branch_ci(p):
+    return "default branch" in p and re.search(r"\bci\b", p) and re.search(MESSAGED, p)
+
+
+def _own_branch_ci(p):
+    return re.search(r"\byour own branch\b|\bintegration branch\b", p) and re.search(r"\bci\b", p) \
+        and re.search(MESSAGED, p)
+
+
+def test_orc_280_the_example_lead_watches_no_ci_of_the_default_or_its_own_branch_but_learns_of_it_from_its_triggers():
+    """ORC-280 (changed): the lead is briefed to wait for, watch or poll no CI run of the default branch
+    or of its own branch (no `gh run watch`, no `sleep`), but to learn of each from its triggers'
+    messages (ORC-286)."""
+    hit = [p for p in _paragraphs("lead") if (_default_branch_ci(p) or _own_branch_ci(p))
+           and re.search(r"\b(no|not|never|nor|don't|without)\b[^.;]*(gh run watch|\bwatch|\bpoll|\bwait for)", p)]
+    assert hit, "ORC-280: no bullet of the lead's has it watch no CI run of the default or its own branch " \
+                "but learn of it when messaged"
+    said = " ".join(hit)
+    assert "gh run watch" in said and "sleep" in said, f"ORC-280: it names neither `gh run watch` nor `sleep`: {said}"
+    assert "default branch" in said and re.search(r"\byour own branch\b|\bintegration branch\b", said), said
+
+
+def test_orc_287_the_example_lead_makes_sure_each_push_to_the_default_branch_deploys():
+    """ORC-287: the default branch has deployment workflows that run on a push to it, and the lead makes
+    sure each push to it succeeds: messaged that CI failed there, it reads why (`gh run view
+    --log-failed` on the run its message names), then starts a session to fix it or asks the user how
+    to go on; messaged that CI passed there, it does nothing more for it."""
+    hit = [p for p in _paragraphs("lead") if "default branch" in p and re.search(r"\bdeploy", p)]
+    assert hit, "ORC-287: no bullet of the lead's says the default branch has deployment workflows"
+    said = " ".join(hit)
+    assert re.search(r"\bpush", said) and re.search(r"\bsucceed|\bsuccess", said), \
+        f"ORC-287: it does not have the lead make sure each push to the default branch succeeds: {said}"
+    assert "gh run view --log-failed" in said and re.search(r"\bfail", said), \
+        f"ORC-287: messaged that CI failed there, it does not read why with `gh run view --log-failed`: {said}"
+    assert re.search(r"start(s|ing)? a session", said) and re.search(r"\bask[^.;]*\buser\b", said), \
+        f"ORC-287: it does not start a session to fix it or ask the user: {said}"
+    assert re.search(r"\b(pass|green|succeed)[^.;]*\bnothing more\b|\bnothing more\b[^.;]*\b(pass|green|succeed)", said), \
+        f"ORC-287: messaged that CI passed there, it is not told to do nothing more for it: {said}"
+
+
+def test_orc_288_the_example_lead_sees_that_a_failure_on_its_own_branch_is_acted_on():
+    """ORC-288: messaged that CI failed on its own branch (its integration branch), the lead checks
+    whether the session whose work it is (the live session on that branch, else the one whose pull
+    request was last merged into it) is live and acting on it (`list_sessions`, `read_session`), and
+    where not, instructs it (`send_message`, or `resume_session` where it has ended); messaged that CI
+    passed there, it does nothing more for it."""
+    hit = [p for p in _paragraphs("lead") if _own_branch_ci(p) and re.search(r"\bfail", p) and "send_message" in p]
+    assert hit, "ORC-288: no bullet of the lead's says what to do when messaged that CI failed on its own branch"
+    said = " ".join(hit)
+    for tool in ("list_sessions", "read_session", "send_message", "resume_session"):
+        assert tool in said, f"ORC-288: it does not name `{tool}`: {said}"
+    assert re.search(r"\blast merged\b|\bmerged[^.;]*\blast\b", said), \
+        f"ORC-288: it does not name the session whose pull request was last merged into it: {said}"
+    assert re.search(r"\blive\b", said) and re.search(r"\bact(s|ing)? on\b", said), \
+        f"ORC-288: it does not check that the session is live and acting on the failure: {said}"
+    assert re.search(r"\b(pass|green|succeed)[^.;]*\bnothing more\b|\bnothing more\b[^.;]*\b(pass|green|succeed)", said), \
+        f"ORC-288: messaged that CI passed there, it is not told to do nothing more for it: {said}"
 
 
 WAITING = (r"--watch", r"\bgh run watch\b", r"\bsleep\b", r"\bevery minute\b", r"\bminute or so\b",
@@ -613,3 +676,23 @@ def test_orc_280_the_example_roles_with_triggers_end_their_turn_and_go_on_when_m
     triggers, ORC-277..ORC-279)."""
     hit = [p for p in _paragraphs(name) if ends_turn_until_messaged(p)]
     assert hit, f"ORC-280: no bullet of the {name}'s has it end its turn and go on when it is messaged"
+
+
+@pytest.mark.parametrize("name", ["coder", "reviewer", "researcher", "poc-engineer", "quality-engineer"])
+def test_orc_289_the_example_roles_act_on_their_target_branchs_events_only_for_failures_of_their_own_changes(name):
+    """ORC-289: a message of their triggers names the event's branch, their own branch or their target
+    branch (`TARGET_BRANCH` where they have one, else the default branch); for one naming their
+    target branch (not their own), they act only where it reports CI failed: read why (such as `gh run
+    view --log-failed`) and, only where the failure comes from their own branch's changes (the
+    reviewer's: the pull request it reviews), act on it as on their own branch, else do nothing."""
+    hit = [p for p in _paragraphs(name) if "target_branch" in p and re.search(MESSAGED + r"|\btriggers?\b", p)
+           and re.search(r"\bfail", p)]
+    assert hit, f"ORC-289: no bullet of the {name}'s says what to do with a message naming its target branch"
+    said = " ".join(hit)
+    assert "default branch" in said and re.search(r"\b(your|its) own branch\b", said), \
+        f"ORC-289: the {name} is not told the branch is its own or its target (else the default branch): {said}"
+    assert "gh run view --log-failed" in said, f"ORC-289: the {name} does not read why it failed: {said}"
+    own = r"\bpull request (you|it) review" if name == "reviewer" else r"\b(your|its) own (branch'?s? )?changes\b"
+    assert re.search(own, said), f"ORC-289: the {name} does not act only on failures from its own changes: {said}"
+    assert re.search(r"\bnothing\b", said) and re.search(r"\bonly\b", said), \
+        f"ORC-289: the {name} is not told to do nothing for any other event of its target branch: {said}"

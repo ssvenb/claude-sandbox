@@ -693,6 +693,18 @@ def test_SET_82_SET_83_SET_87_a_new_run_keeps_its_project_branch_role_parent_and
     assert "deleted" not in again and again["started"] > "2020-01-01T00:00:00+00:00"
 
 
+def test_SET_88_a_new_run_keeps_its_target_and_a_resume_leaves_it(sb, orchestrate):
+    """SET-88: --target kept by name; no target: the default-branch mark; a resume changes neither."""
+    assert orchestrate("--run-id", "0a1b2c", "--branch", "fix/y", "--target", "rel/x", config=BASE) == 0
+    path = config.pinned_file(sb._env({}), "0a1b2c")
+    assert json.loads(path.read_text())["target"] == "rel/x"
+    assert orchestrate("--resume", "0a1b2c", "--target", "rel/z", config=BASE) == 0
+    assert json.loads(path.read_text())["target"] == "rel/x"
+    assert orchestrate("--run-id", "0a1b2d", "--branch", "fix/y", config=BASE) == 0
+    rec = json.loads(config.pinned_file(sb._env({}), "0a1b2d").read_text())
+    assert rec["target_default"] is True and "target" not in rec
+
+
 def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them(sb):
     env = sb._env({})
     path = config.pinned_file(env, "0a1b2c")

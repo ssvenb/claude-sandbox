@@ -167,6 +167,7 @@
 (outcome run-branch (given own) true)
 (outcome record-run (kept) (not resumed))                ; the record keeps the project and RUN_BRANCH (SET-82)
 (outcome record-role (kept) (not resumed))               ; the record keeps the role and the parent run (SET-83)
+(outcome record-target (kept unchanged) true)            ; the record's target branch: kept as resolved at creation (SET-88), left as it is on a resume
 (outcome record-time (kept) true)                        ; the record keeps when the run was last started or resumed (SET-87)
 (outcome resumed-as (record given-or-first) resumed)     ; the role and parent a resumed run runs with (SET-84, SET-85)
 (outcome guard (on) false)
@@ -252,6 +253,8 @@
 (clause SET-81@bee281d4c653 (and resumed (not kept-branch)) (run refused))
 (clause SET-82@d1b683cefcd8 (not resumed) (record-run kept))
 (not-modelled SET-86@7c1542475a59 "which branch an older record that keeps no RUN_BRANCH counts as: how a record is read, a standalone fact, cannot conflict")
+(clause SET-88@b8607065fe6d (not resumed) (record-target kept))
+(clause SET-88@b8607065fe6d resumed (record-target unchanged))
 (clause SET-83@df734700ccc3 (not resumed) (record-role kept))
 (clause SET-87@9ce1d76a655e true (record-time kept))
 (clause SET-84@cc9e5f062785 (and resumed role-kept) (resumed-as record))

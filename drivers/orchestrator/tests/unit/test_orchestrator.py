@@ -1434,3 +1434,128 @@ def test_the_polling_services_events_reach_the_sessions(trig, orch):
             break
         time.sleep(0.01)
     assert prompts(orch.held) == [("s1", "pushed")]
+
+
+# --- a session's branches: its own and its target (ORC-284, SET-88) --------------------------------
+
+def default_view(*marked, others=("dev",)):
+    """A project's view whose `branches` mark `marked` as the repo's default branch (ORC-284)."""
+    return {"lists": [], "described": True,
+            "branches": [{"branch": b} for b in others] + [{"branch": b, "default": True} for b in marked]}
+
+
+def test_an_event_on_a_sessions_named_target_reaches_it_and_not_a_session_of_another_target(trig, orch):
+    """ORC-284, ORC-272: `"target"` of the record is one of the session's branches, beside its own."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("111111", works_on="fix/x", target="integ/a")
+    trig.keep("222222", works_on="fix/y", target="integ/b")
+    orch.held.add("s1", "111111")
+    orch.held.add("s2", "222222")
+    trig.look()
+    trig.deliver("app", ev(branch="integ/a"))
+    trig.deliver("app", ev(branch="fix/x"))
+    assert prompts(orch.held) == [("s1", "m"), ("s1", "m")]
+
+
+@pytest.mark.parametrize("marked, branches", [(("main",), {"fix/x", "main"}), ((), {"fix/x"}),
+                                              (("main", "trunk"), {"fix/x"})])
+def test_the_default_branch_mark_is_the_one_branch_the_view_marks_default(trig, orch, marked, branches):
+    """ORC-284: `"target_default"` resolves through the view's `branches`; none or two marked: its own alone."""
+    orch.polling_.set("app", default_view(*marked))
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("111111", works_on="fix/x", target_default=True)
+    orch.held.add("s1", "111111")
+    trig.look()
+    assert trig.branches("app", trig.record("111111"), {}) == branches
+
+
+def test_a_record_of_no_target_and_no_view_leave_the_own_branch_alone(trig, orch):
+    """ORC-284: a record created before SET-88; a default-branch mark with no view sent yet."""
+    assert trig.branches("app", {"works_on": "fix/x"}, {}) == {"fix/x"}
+    assert trig.branches("app", {"works_on": "fix/x", "target_default": True}, {}) == {"fix/x"}
+    assert trig.branches("app", None, {"branch": "fix/m"}) == {"fix/m"}
+
+
+def test_the_default_branch_is_kept_when_the_connection_is_made_anew(trig, orch):
+    """ORC-284: the view as last sent outlives a new connection (a project no longer wanted) that
+    cannot reach the polling service."""
+    orch.polling_.set("app", default_view("main"))
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    trig.keep("111111", works_on="fix/x", target_default=True)
+    trig.keep("222222", works_on="fix/y")
+    orch.held.add("s1", "111111")
+    orch.held.add("s2", "222222", project="api")
+    trig.look()
+    assert trig.default_branch("app") == "main"
+    orch.held.sessions["s2"]["exit"] = 0
+    orch.polling_.down = True
+    trig.look()
+    assert trig.default_branch("app") == "main"
+
+
+def test_where_its_own_branch_is_its_target_each_message_goes_once_and_the_run_is_told(trig, orch):
+    """ORC-272: once per trigger, also where both branches are one; `sent` is told the run (ORC-285)."""
+    told = []
+    trig.sent = told.append
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "one"}, {"event": PASSED, "message": "two"}]}})
+    trig.keep("111111", works_on="integ/a", target="integ/a")
+    orch.held.add("s1", "111111")
+    trig.look()
+    trig.deliver("app", ev(branch="integ/a"))
+    trig.deliver("app", ev("other", branch="integ/a"))
+    assert prompts(orch.held) == [("s1", "one"), ("s1", "two")] and told == ["111111"]
+
+
+def test_an_ended_sessions_event_on_its_target_is_logged_and_nothing_else(trig, orch, caplog):
+    """ORC-274, ORC-284."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "secret text"}]}})
+    trig.keep("111111", works_on="fix/x", target="integ/a")
+    orch.held.add("s1", "111111")
+    trig.look()
+    orch.held.sessions["s1"]["exit"] = 0
+    trig.deliver("app", ev(branch="integ/a"))
+    assert prompts(orch.held) == []
+    assert f"session s1 has ended: event {PASSED} on branch integ/a" in caplog.text and "secret text" not in caplog.text
+
+
+def test_an_orchestrators_session_is_matched_on_its_own_branches_never_its_sessions(trig, orch):
+    """ORC-284: the lead's session (on integ/l) gets nothing for an event on fix/c, its coder's branch."""
+    trig.roles({"lead": {"triggers": [{"event": PASSED, "message": "lead"}]},
+                "coder": {"triggers": [{"event": PASSED, "message": "coder"}]}})
+    trig.keep("abc123", works_on="integ/l", target_default=True)
+    trig.keep("111111", works_on="fix/c", target="integ/l", parent="abc123")
+    orch.held.add("s0", "abc123", parent="", role="lead")
+    orch.held.add("s1", "111111")
+    trig.look()
+    trig.deliver("app", ev(branch="fix/c"))
+    assert prompts(orch.held) == [("s1", "coder")]
+
+
+# --- a triggered message ends the orchestrator's open wait (ORC-285) --------------------------------
+
+def test_end_wait_answers_the_open_wait_with_an_empty_list_and_leaves_its_changes_to_the_next(orch, quick):
+    """ORC-285, ORC-98: answered [] at once; a change meanwhile is answered by the next wait."""
+    orch.held.add("s1", "111111", events=1)
+    settled(orch)
+    answers = []
+    waiting = threading.Thread(target=lambda: answers.append(ask(orch, "wait", timeout=30)))
+    waiting.start()
+    time.sleep(0.2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
+    began = time.monotonic()
+    orch.end_wait()
+    waiting.join(5)
+    assert answers == [[]] and time.monotonic() - began < 1
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
+
+
+def test_a_triggered_message_to_an_orchestrators_run_ends_its_wait(orch, quick):
+    """ORC-285: the Delegation ends the wait of the orchestrator of the run told, not another's."""
+    svc = main.Delegation(held=orch.held)
+    other = main.Orchestrator(orch.held, run_id="def456", group="work", role="lead", env=orch.env)
+    svc.orchestrators.update({"abc123-0f0f0f0f": orch, "def456": other})
+    ended = []
+    orch.end_wait, other.end_wait = (lambda: ended.append("abc123")), (lambda: ended.append("def456"))
+    svc.triggered("abc123")
+    svc.triggered("111111")
+    assert ended == ["abc123"]

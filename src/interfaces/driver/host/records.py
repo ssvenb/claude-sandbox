@@ -6,6 +6,7 @@ what a driver asks of them, and a run's deletion: for good, or kept while someth
     amend(env, run_id, change)     a run's record changed in place by change(rec), under the records'
                                    lock: whether it has one
     works_on(rec), project_of(rec) the branch the run works on (SET-82, SET-86) and its project
+    target_keys(target, works_on)  what a new run's record keeps of its target branch (SET-88)
     started(env, run_id, resumed)  the time it was last started or resumed (SET-87); a resumed one's
                                    deleted mark cleared (SVC-66)
     delete_run(env, run_id, project)
@@ -18,7 +19,9 @@ what a driver asks of them, and a run's deletion: for good, or kept while someth
 
 A record's keys besides pin's (config.pin): "project" (its project, a project group's run's the one it
 was started on, else ""), "group" (a project group's run's group, else ""), "works_on" (the branch it works on), "role", "parent" (the RUN_ID of the
-orchestrator run that started it, else ""), "started" (ISO 8601, UTC) and "deleted" (true while kept).
+orchestrator run that started it, else ""), "target" (its target branch's name) or "target_default"
+(true: its target is the repo's default branch), neither in a record created before SET-88, "started"
+(ISO 8601, UTC) and "deleted" (true while kept).
 """
 from __future__ import annotations
 
@@ -103,6 +106,13 @@ def works_on(rec: dict) -> str:
 def project_of(rec: dict) -> str:
     on = rec.get("on") if isinstance(rec.get("on"), dict) else {}
     return _text(rec.get("project")) or _text(on.get("project"))
+
+
+def target_keys(target: str, works_on: str) -> dict:
+    """A new run's target branch as its record keeps it (SET-88): {"target": name}, each `{branch}`
+    replaced by the branch the run works on (SET-16), for a target it is given or its role's
+    (`target`, TARGET_BRANCH as SET-13 resolves it), else {"target_default": True}."""
+    return {"target": target.replace("{branch}", works_on)} if target else {"target_default": True}
 
 
 def now() -> str:

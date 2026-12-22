@@ -3,7 +3,8 @@
 exactly what ORC-97 and ORC-217 count (another status, a new question) and states that new events alone,
 a pull request's CI, and a session's change to `working` or `starting` after the orchestrator's own
 `send_message`, `answer_question` or `resume_session` to it do not count; it points to `read_session`
-for a session's messages once `wait_sessions` reports its status changed."""
+for a session's messages once `wait_sessions` reports its status changed; and it says that a message of the
+orchestrator's own triggers ends its open wait with an empty list (ORC-285)."""
 import json
 import os
 import re
@@ -86,3 +87,25 @@ def test_ORC_215_the_wait_sessions_description_points_to_read_session_for_a_sess
     """ORC-215 (changed): the same in the `wait_sessions` tool's description: `read_session` once
     `wait_sessions` reports a session's status changed."""
     points_to_read_session(description())
+
+
+def ends_on_own_trigger(text):
+    """ORC-215 (changed), ORC-285: a sentence that says a message of the orchestrator's own triggers ends
+    its open wait with an empty list."""
+    hit = [x for x in sentences(text)
+           if re.search(r"\btriggers?\b", x) and re.search(r"\b(your|its|the orchestrator's) own\b", x)
+           and re.search(r"\bend(s|ed)?\b[^.;]*\bwait|\bwait[^.;]*\bend(s|ed)?\b|\banswer(s|ed)? at once\b", x)
+           and re.search(r"\bempty (list|\[\])|`?\[\]`?", x)]
+    assert hit, "ORC-215: it does not say that a message of the orchestrator's own triggers ends its open wait " \
+                f"with an empty list (ORC-285): {text}"
+
+
+def test_ORC_215_ORC_285_the_briefing_says_a_message_of_its_own_triggers_ends_the_wait():
+    """ORC-215 (changed): the briefing's `wait_sessions` entry says that a message of the orchestrator's
+    own triggers ends its open wait with an empty list (ORC-285)."""
+    ends_on_own_trigger(briefing_on_wait())
+
+
+def test_ORC_215_ORC_285_the_wait_sessions_description_says_a_message_of_its_own_triggers_ends_the_wait():
+    """ORC-215 (changed): the same in the `wait_sessions` tool's description."""
+    ends_on_own_trigger(description())

@@ -180,8 +180,7 @@
 (declare-const live Bool)          ; the session has not ended
 (declare-const bad-entry Bool)     ; the trigger entry is malformed (not an object of exactly a non-empty event and message), or triggers is no list
 (declare-const matching Bool)      ; the entry is a trigger whose `event` equals the event's name (ORC-276)
-(declare-const already Bool)       ; the session's run's record holds the event's key (ORC-282)
-(assert (=> (not deliver) (not (or on-branch live bad-entry matching already))))
+(assert (=> (not deliver) (not (or on-branch live bad-entry matching))))
 (assert (=> bad-entry (not matching)))   ; a malformed entry is no trigger (ORC-275)
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
@@ -230,7 +229,6 @@
 (outcome resumes (no) false)                             ; whether an ended session is resumed for it
 (outcome drop-log (written) false)                       ; the drop logged, without the message's text
 (outcome bad-log (warned) false)                         ; a warning naming the role and the entry
-(outcome key-kept (before-send none) false)              ; the event's key kept in the run's record
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator ------------------------------------------------------------
 
@@ -342,11 +340,9 @@
 (not-modelled ORC-269@992c6ac4d51d "the shape of a role's triggers setting: a standalone fact; a malformed entry is the situation's bad-entry")
 (not-modelled ORC-270@0c2ae4b916a1 "which roles.json the triggers are taken from (the session's start or last resume, kept in its run's record): the situation's matching")
 (not-modelled ORC-271@5c01671b2f01 "which sessions the service watches and which projects it subscribes to and wants: no outcome of one event; the wants are ORC-111's")
-(clause ORC-272@4e32fd4f8944 (and deliver on-branch live matching (not already)) (delivery sent) (sent-when at-once))
-(clause ORC-282@79524a719adf (and deliver on-branch live matching (not already)) (key-kept before-send))
-(clause ORC-282@79524a719adf (and deliver on-branch live matching already) (delivery nothing))
+(clause ORC-272@234bde37da03 (and deliver on-branch live matching) (delivery sent) (sent-when at-once))
 (not-modelled ORC-273@d668733d4b5a "how a message's placeholders are filled: its text, no outcome of the model")
-(clause ORC-274@0fff6dbf5562 (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written) (key-kept none))
+(clause ORC-274@dcef33c2ee81 (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written))
 (clause ORC-275@19d3dee8a1cd (and deliver bad-entry) (bad-log warned))
 (not-modelled ORC-276@4e3f71a120fd "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
 (not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")

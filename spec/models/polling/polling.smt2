@@ -345,7 +345,7 @@
 (not-modelled PLG-30@fcbb5affa594 "what a map filter does to items: no outcome of the model")
 (not-modelled PLG-31@c37710e381d1 "the filters' order: no outcome of the model")
 (not-modelled PLG-68@862703ada368 "where the sandbox takes a plugin's operations and event names from (its manifest): a standalone fact; what an undeclared one does is PLG-57's and POLL-42's")
-(not-modelled PLG-69@360fa8b241ed "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
+(not-modelled PLG-69@0e0b05b2c986 "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
 (not-modelled PLG-67@5b633c4db26b "a registration the plugin API does not offer: a standalone fact, cannot conflict")
 (clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
 (not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")

@@ -195,20 +195,17 @@ triggers (ORC-271, ORC-111).
 ```mermaid
 stateDiagram-v2
     state "Event of the project" as Event
-    state "Key kept in the run's record, message filled (values tagged, cut, control-free) and sent at once, idle or mid-turn" as Sent
-    state "Sent before: nothing" as Again
+    state "Message filled (values tagged, cut, control-free) and sent at once, idle or mid-turn" as Sent
     state "Nothing sent, nothing resumed, the drop logged" as Dropped
     state "Entry skipped, warning logged" as Skipped
     state "Nothing for this session" as Nothing
 
     [*] --> Event
-    Event --> Sent : a live session on the event's branch, an entry naming the event, its key not in the record (ORC-272, ORC-273, ORC-276, ORC-282, ORC-283)
-    Event --> Again : the same, its key (session, name, pull request or branch, head) in the record already, across restarts (ORC-282)
-    Event --> Dropped : an ended session on the event's branch, an entry naming the event, no key kept (ORC-274)
+    Event --> Sent : a live session on the event's branch, an entry naming the event, each time it comes, nothing of it kept in the record (ORC-272, ORC-273, ORC-276, ORC-283)
+    Event --> Dropped : an ended session on the event's branch, an entry naming the event, nothing of it kept (ORC-274)
     Event --> Skipped : the entry is malformed (ORC-275)
     Event --> Nothing : another branch, or no entry naming the event
     Sent --> [*]
-    Again --> [*]
     Dropped --> [*]
     Skipped --> [*]
     Nothing --> [*]

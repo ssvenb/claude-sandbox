@@ -247,6 +247,14 @@ def hub(forge):
         s.close()
 
 
+def baseline(hub):
+    """POLL-41: the project's first poll, `pulls` and `branch-ci` answering with no previous result (a
+    baseline, no events function called): waits until GitHub was asked for both, then a little more."""
+    hub.refresh()
+    until(lambda: {"/graphql", "/repos/o/app/actions/runs"} <= {r[1] for r in hub.github.requests}, timeout=30)
+    time.sleep(3)
+
+
 H1, H2, H4, H5, H6, H9 = ("1" * 40, "2" * 40, "4" * 40, "5" * 40, "6" * 40, "9" * 40)
 
 
@@ -254,18 +262,32 @@ def url(n):
     return f"https://github.com/o/app/pull/{n}"
 
 
-def test_GH_36_GH_37_GH_38_GH_39_GH_40_the_first_result_gives_the_events_of_the_pull_requests_as_they_are(hub):
-    """GH-36..GH-40 (POLL-41: no previous result, {}): #3 open, ready, CI passing, approved by rita;
+def test_POLL_41_GH_36_GH_41_the_first_result_is_a_baseline_and_gives_no_event(hub):
+    """POLL-41 (GH-36..GH-41): pull requests and finished workflow runs already there when the project is
+    first polled give no event: that poll has no previous result, so no events function is called."""
+    hub.pr(3, H1, reviews=[(98765, "rita", "APPROVED")])
+    hub.pr(4, H4, draft=True, ci=FAILURE)
+    hub.runs = [hub.run(20, "a/ok", "a1" * 20)]
+    stream = hub.stream()
+    baseline(hub)
+    time.sleep(5)
+    assert stream.events() == [], f"POLL-41: the first poll's results gave events: {stream.events()}"
+
+
+def test_GH_36_GH_37_GH_38_GH_39_GH_40_pull_requests_new_since_the_last_result_give_the_events_of_their_state(hub):
+    """GH-36..GH-40 (POLL-41: a first poll with no pull request, then they appear): #3 open, ready, CI passing, approved by rita;
     #4 a draft, CI failing, commented on by carl; #5 open, CI running; #6 a fork's; #9 merged. The
     subscriber gets, each on the pull request's head branch: ci-passed #3, ci-failed #4 (their
     `status` the CI's status text), pushed #3 #4 #5, ready #3 #5, draft #4, approved #3 (reviewer rita),
     commented #4 (reviewer carl), merged #9; nothing of #6, and no CI event of #5."""
+    baseline(hub)  # no pull request yet
     hub.pr(3, H1, reviews=[(98765, "rita", "APPROVED")])
     hub.pr(4, H4, draft=True, ci=FAILURE, reviews=[(98766, "carl", "COMMENTED")])
     hub.pr(5, H5, ci=RUNNING)
     hub.pr(6, H6, fork=True, reviews=[(98767, "fred", "APPROVED")])
     hub.pr(9, H9, merged=True)
     stream = hub.stream()
+    hub.refresh()
     got = stream.take(11)
     assert keys(got) == sorted([
         ("github.pr.ci-passed", "fix/3", 3), ("github.pr.ci-failed", "fix/4", 4),
@@ -285,7 +307,7 @@ def test_GH_36_GH_37_GH_38_GH_39_GH_40_the_first_result_gives_the_events_of_the_
 
 
 def test_GH_36_GH_37_GH_38_GH_39_GH_40_a_later_result_gives_the_events_of_what_changed_alone(hub):
-    """GH-36..GH-40: after the first result's events, nothing changed gives none; then #3 pushed (head
+    """GH-36..GH-40: after the first result (a baseline, POLL-41), nothing changed gives none; then #3 pushed (head
     H2, CI running) and changes requested by rita, #4 made ready, #5 made a draft: pushed #3,
     changes-requested #3, ready #4, draft #5 (no CI event of #3: its CI runs); then #3's CI fails on H2:
     ci-failed #3; then #3 merged: merged #3."""
@@ -293,7 +315,8 @@ def test_GH_36_GH_37_GH_38_GH_39_GH_40_a_later_result_gives_the_events_of_what_c
     hub.pr(4, H4, draft=True, ci=FAILURE)
     hub.pr(5, H5, ci=RUNNING)
     stream = hub.stream()
-    stream.take(9)  # the first result's: ci-passed #3, ci-failed #4, pushed ×3, ready #3 #5, draft #4, approved #3
+    baseline(hub)  # POLL-41: the first result, a baseline
+    stream.take(0, quiet=2)  # whatever came of it, left aside
     hub.refresh()
     time.sleep(3)
     assert stream.take(0, quiet=2) == [], "events came of a result that changed nothing"
@@ -336,13 +359,14 @@ def test_GH_35_PLG_23_the_pulls_data_carries_each_pull_requests_head_ci_and_revi
 
 
 def test_GH_41_branch_ci_gives_each_branchs_finished_ci_on_its_latest_commit(hub):
-    """GH-41 (POLL-41: no previous result): the workflow runs, newest first: on a/ok its latest commit's
+    """GH-41 (POLL-41: a first poll with no runs, then they appear): the workflow runs, newest first: on a/ok its latest commit's
     two runs succeeded (an older commit's failed); on b/bad one of its latest commit's runs failed; one
     branch per further failing conclusion (cancelled, timed out, action required, startup failure); on
     s/skip one skipped; on r/run one still runs. Each finished branch gets its event, whether or not it
     has a pull request (none here), with `branch`, `head` and `url` (a failed run's where one failed,
     else the latest run's); r/run none."""
     a1, a0, b1 = "a1" * 20, "a0" * 20, "b1" * 20
+    baseline(hub)  # no workflow run yet
     hub.runs = [
         hub.run(20, "a/ok", a1), hub.run(19, "a/ok", a1),
         hub.run(18, "b/bad", b1), hub.run(17, "b/bad", b1, conclusion="failure"),
@@ -355,6 +379,7 @@ def test_GH_41_branch_ci_gives_each_branchs_finished_ci_on_its_latest_commit(hub
         hub.run(10, "a/ok", a0, conclusion="failure"),
     ]
     stream = hub.stream()
+    hub.refresh()
     got = [e for e in stream.take(7) if e["name"].startswith("github.branch.")]
     by = {e["branch"]: e for e in got}
     assert sorted((e["branch"], e["name"]) for e in got) == sorted([

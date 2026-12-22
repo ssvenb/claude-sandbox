@@ -101,6 +101,14 @@ def called(poll, client, count=1, timeout=20, name="emitter"):
                              f"within {timeout} s; the view's notes: {notes}") from None
 
 
+def baseline(poll, client, name="emitter"):
+    """POLL-41: the project's first poll, `name`'s source answering with no previous result: a baseline,
+    its events function not called. Waits until the source has answered once."""
+    client.refresh(PROJECT)
+    until(lambda: len(poll.calls(name)) >= 1, timeout=20)
+    settle(1)
+
+
 def shaped(x) -> bool:
     return isinstance(x, dict) and {"name", "branch", "fields"} <= set(x)
 
@@ -170,8 +178,10 @@ def test_PLG_69_POLL_40_an_events_functions_events_reach_a_subscriber_with_the_p
     sent = event(number=7, url="https://x/7")
     emit(poll, "emitter", [sent])
     c = poll.start(["emitter"])
+    baseline(poll, c)
     stream = Stream(c)
     try:
+        c.refresh(PROJECT)
         got = stream.wait(c)
         assert got[0] == sent, got
         pushed = next(p for p in stream.pushes if events_of(p))
@@ -180,19 +190,27 @@ def test_PLG_69_POLL_40_an_events_functions_events_reach_a_subscriber_with_the_p
         stream.close()
 
 
-def test_POLL_40_POLL_41_the_first_call_gets_an_empty_previous_and_each_later_one_the_last_result(poll):
-    """POLL-40, POLL-41, PLG-69: the events function is called as fn(previous, current) after each call
-    that answers: the first with {} and the source's result, the next with that result and the new one."""
+def test_POLL_40_POLL_41_the_first_call_runs_no_events_function_and_each_later_one_gets_the_last_result(poll):
+    """POLL-40, POLL-41, PLG-69: the project's first poll is a baseline: the source answers, its events
+    function is not called and no event is sent; the next call that answers calls it as
+    fn(previous, current), with the first call's result and the new one."""
     emitter(poll)
+    emit(poll, "emitter", [event(marker="baseline-4712")])
     c = poll.start(["emitter"])
-    c.refresh(PROJECT)
-    first = called(poll, c)
-    assert first[0][1:] == ({}, {"lists": [{"title": "s", "items": [{"title": "emitter-0", "url": "https://x/emitter-0"}]}]}), first
+    stream = Stream(c)
+    try:
+        baseline(poll, c)
+        settle(2)
+        assert calls_of(poll) == [], f"POLL-41: the events function ran with no previous result: {calls_of(poll)}"
+        assert stream.events() == [], f"POLL-41: the first poll sent events: {stream.events()}"
+    finally:
+        stream.close()
+    first = {"lists": [{"title": "s", "items": [{"title": "emitter-0", "url": "https://x/emitter-0"}]}]}
     newer = {"lists": [{"title": "s", "items": [{"title": "emitter-1", "url": "https://x/emitter-1"}]}]}
     poll.answer("emitter", newer)
     c.refresh(PROJECT)
-    calls = called(poll, c, 2, timeout=20)
-    assert calls[-1][1:] == (first[0][2], newer), calls
+    calls = called(poll, c, 1, timeout=20)
+    assert calls[0][1:] == (first, newer), calls
 
 
 def test_POLL_40_previous_and_current_are_as_the_source_returned_them_before_any_map_filter(poll):
@@ -201,6 +219,7 @@ def test_POLL_40_previous_and_current_are_as_the_source_returned_them_before_any
     emitter(poll, priority=10)
     poll.plugin("m", "def register(api):\n    api.map('.title = \"mapped\"')\n", priority=90)
     c = poll.start(["emitter", "m"])
+    baseline(poll, c)
     c.refresh(PROJECT)
     calls = called(poll, c)
     assert titles(c.get(PROJECT)) == ["mapped"], c.get(PROJECT)  # the filter applies to the view
@@ -211,6 +230,7 @@ def test_POLL_40_the_events_function_runs_in_its_sources_job_worker(poll):
     """POLL-40 (POLL-10): the events function runs in the process the source's call ran in."""
     emitter(poll)
     c = poll.start(["emitter"])
+    baseline(poll, c)
     c.refresh(PROJECT)
     calls = called(poll, c)
     assert calls[-1][0] in poll.calls("emitter"), (calls, poll.log())
@@ -221,6 +241,7 @@ def test_POLL_40_POLL_41_a_call_that_fails_runs_no_events_function_and_previous_
     answers is given, as previous, the result of the last call that answered."""
     emitter(poll)
     c = poll.start(["emitter"])
+    baseline(poll, c)
     c.refresh(PROJECT)
     first = called(poll, c)
     poll.answer("emitter", "fail")
@@ -240,6 +261,7 @@ def test_POLL_40_each_event_goes_once_to_every_subscriber_and_none_is_kept(poll)
     gets none of it, and the view holds none of it."""
     emitter(poll)
     c = poll.start(["emitter"])
+    baseline(poll, c)
     c.refresh(PROJECT)
     called(poll, c)
     one, two = Stream(c), Stream(c)
@@ -264,41 +286,74 @@ def test_POLL_40_each_event_goes_once_to_every_subscriber_and_none_is_kept(poll)
         two.close()
 
 
-def test_POLL_41_a_catalog_made_anew_gives_the_events_function_an_empty_previous(poll):
+def test_POLL_41_a_catalog_made_anew_keeps_the_sources_previous_result_and_replays_nothing(poll):
     """POLL-41 (POLL-05): once the project's catalog is made anew (plugin b switched on in its file),
-    the source's next call that answers is given {} as previous."""
+    the source, still in the catalog, keeps its previous result: the next call's events function is
+    given the last result as previous, not {}, and the same state sends no event again."""
     emitter(poll)
     poll.lister("b", scope="project")  # switched on in the project's own file
     c = poll.start(["emitter"])
+    baseline(poll, c)
     c.refresh(PROJECT)
-    called(poll, c)
-    c.refresh(PROJECT)
-    called(poll, c, 2)
-    assert calls_of(poll)[-1][1] != {}, calls_of(poll)
+    calls = called(poll, c, 1)
+    last = calls[-1][2]
     data = json.loads(poll.project_file().read_text())
     data.setdefault("plugins", {})["b"] = {"enabled": True}
     poll.project_file().write_text(json.dumps(data))
     until(lambda: (v := c.refresh(PROJECT)) and "b" in v.get("plugins", []), timeout=20)
     c.refresh(PROJECT)
-    calls = called(poll, c, 3, timeout=20)
-    assert calls[2][1] == {}, calls
+    calls = called(poll, c, 2, timeout=20)
+    assert all(k[1] == last for k in calls[1:]), f"POLL-41: the remade catalog lost the previous result: {calls}"
 
 
-def test_POLL_41_a_restarted_polling_service_gives_the_events_function_an_empty_previous(poll):
-    """POLL-41 (POLL-20): the polling service started anew, the source's first call that answers is
-    given {} as previous: its events those of the current state."""
+def test_POLL_41_a_source_new_to_the_catalog_has_no_previous_result_and_sends_no_event(poll):
+    """POLL-41 (POLL-05): a plugin switched on later (its source new to the catalog): its first call that
+    answers calls no events function and sends no event; its next one is given that result as previous."""
+    emitter(poll)
+    poll.plugin("late", EMITTER.format(name="late", timeout=30), scope="project")
+    manifest(poll, "late", events={"pulse": ["t.ping"]})
+    (poll.root / "late" / "plugin.json").write_text(json.dumps(
+        {**json.loads((poll.root / "late" / "plugin.json").read_text()), "scope": "project"}))
+    emit(poll, "late", [event(marker="late-4713")])
+    c = poll.start(["emitter"])
+    baseline(poll, c)
+    stream = Stream(c)
+    try:
+        data = json.loads(poll.project_file().read_text()) if poll.project_file().exists() else {}
+        data.setdefault("plugins", {})["late"] = {"enabled": True}
+        poll.project_file().write_text(json.dumps(data))
+        until(lambda: (c.refresh(PROJECT) or True) and len(poll.calls("late")) >= 1, timeout=30)
+        settle(2)
+        assert calls_of(poll, "late") == [], f"POLL-41: the new source's first call ran its events function: {poll.log()}"
+        assert stream.events() == [], f"POLL-41: the new source's first call sent events: {stream.events()}"
+        c.refresh(PROJECT)
+        calls = called(poll, c, 1, name="late")
+        assert calls[0][1] != {}, calls
+    finally:
+        stream.close()
+
+
+def test_POLL_41_a_restarted_polling_service_calls_no_events_function_on_its_first_poll(poll):
+    """POLL-41 (POLL-20): the polling service started anew has no previous result: the source's first
+    call that answers calls no events function; the next is given that call's result as previous."""
     if not as_unit():
         pytest.skip("the polling service is no unit of this checkout's")
     emitter(poll)
     c = poll.start(["emitter"])
+    baseline(poll, c)
     c.refresh(PROJECT)
-    called(poll, c)
-    c.refresh(PROJECT)
-    called(poll, c, 2)
+    called(poll, c, 1)
+    before, answered = len(calls_of(poll)), len(poll.calls("emitter"))
+    restarted = {"lists": [{"title": "s", "items": [{"title": "emitter-r", "url": "https://x/r"}]}]}
+    poll.answer("emitter", restarted)
     c = poll.start(["emitter"])  # HOME's daemon stopped and started again
     c.refresh(PROJECT)
-    calls = called(poll, c, 3, timeout=30)
-    assert calls[2][1] == {}, calls
+    until(lambda: len(poll.calls("emitter")) > answered, timeout=30)
+    settle(2)
+    assert len(calls_of(poll)) == before, f"POLL-41: the restarted service ran the events function: {calls_of(poll)}"
+    c.refresh(PROJECT)
+    calls = called(poll, c, before + 1, timeout=30)
+    assert calls[-1][1] == restarted, calls
 
 
 # --- POLL-42: an event its manifest does not declare -------------------------------------------------
@@ -313,8 +368,10 @@ def test_POLL_42_an_undeclared_event_is_dropped_and_logged_and_the_others_sent(p
     manifest(poll, "emitter", events={"pulse": ["t.ping"], "other": ["t.other"]})
     emit(poll, "emitter", [event("t.ping"), event("t.secret"), event("t.other")])
     c = poll.start(["emitter"])
+    baseline(poll, c)
     stream = Stream(c)
     try:
+        c.refresh(PROJECT)
         stream.wait(c)
         settle()
         assert [e["name"] for e in stream.events()] == ["t.ping"], stream.events()
@@ -349,8 +406,10 @@ def test_POLL_43_an_events_function_that_fails_sends_no_event_of_the_call_and_no
     good = event(marker="good")
     emit(poll, "emitter", returns if returns in ("raise",) or isinstance(returns, dict) else [good, *returns])
     c = poll.start(["emitter"])
+    baseline(poll, c)
     stream = Stream(c)
     try:
+        c.refresh(PROJECT)
         try:
             view = until(lambda: (v := c.get(PROJECT)) and notes_naming(v, "emitter", "pulse") and v, timeout=30)
         except AssertionError:
@@ -383,8 +442,10 @@ def register(api, _register=register):
     manifest(poll, "broken", 90, events={"pulse": ["t.ping"]})
     emit(poll, "broken", [event(marker="from-broken")])
     c = poll.start(["emitter", "broken"])
+    baseline(poll, c)
     stream = Stream(c)
     try:
+        c.refresh(PROJECT)
         stream.wait(c)
         settle()
         assert [e["fields"].get("marker") for e in stream.events()] == ["from-emitter"], stream.events()

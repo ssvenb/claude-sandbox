@@ -232,6 +232,7 @@ def test_a_projects_events_are_told_to_events_and_no_view_of_them(served):
     w = views.Watch(served.client(), lambda project, view: views_told.append(project),
                     events=lambda project, events: told.append((project, events)))
     w.want(["p"])
-    until(lambda: told, timeout=15)
+    until(lambda: w.view("p") is not None, timeout=15)  # its first result: a baseline, no events (POLL-41)
+    until(lambda: served.client().refresh("p") and told, timeout=15)
     assert told[0] == ("p", [one]) and w.view("p") is not None
     w.close()

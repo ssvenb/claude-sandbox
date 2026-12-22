@@ -92,10 +92,11 @@
 (declare-const has-events Bool)    ; the source has an events function
 (declare-const ev-fails Bool)      ; the events function raises, runs past the source's timeout, or returns no list of events
 (declare-const ev-undeclared Bool) ; it returns an event whose name the manifest does not declare for the source
-(assert (=> (not in-call) (not (or has-events ev-fails ev-undeclared))))
-(assert (=> (or ev-fails ev-undeclared) (and call-ok has-events)))
-; Called after every answer, a missing previous result taken as empty (POLL-41).
-(define-fun ev-runs () Bool (and call-ok has-events))
+(declare-const has-prev Bool)      ; the polling service has a previous result of the source (kept across a new catalog, POLL-41)
+(assert (=> (not in-call) (not (or has-events ev-fails ev-undeclared has-prev))))
+(assert (=> (or ev-fails ev-undeclared) (and call-ok has-events has-prev)))
+; Called after an answer with a previous result alone; with none, a baseline with no events (POLL-41).
+(define-fun ev-runs () Bool (and call-ok has-events has-prev))
 
 ; --- the situation: a client's request ------------------------------------------------------------------
 
@@ -210,7 +211,7 @@
 (outcome result (new kept) in-call)
 (outcome call-note (named) false)
 (outcome source-status (succeeded failed) in-call)   ; what the view says of the source's last call (POLL-39)
-(outcome events-fn (called) (and call-ok has-events))   ; whether the events function is called
+(outcome events-fn (called skipped) (and call-ok has-events))   ; whether the events function is called
 (outcome events-sent (each none) (and call-ok has-events))         ; whether the call's events go to the subscribers
 (outcome undeclared (dropped-logged) false)  ; an undeclared event: sent to none, written to the log
 (outcome ev-note (named) false)              ; the view's note naming the plugin, the source and why
@@ -313,9 +314,9 @@
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
 (not-modelled POLL-31@eb41faca62f7 "that each catalog, action and source's job worker is a job of the service interface's job runner: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
 (not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
-(clause POLL-40@84c2acc7bd20 ev-runs (events-fn called))
-(clause POLL-40@84c2acc7bd20 (and ev-runs (not ev-fails)) (events-sent each))
-(not-modelled POLL-41@1a4b72b47539 "what the previous result is (the last answer since the catalog, else empty): the events function's argument, no outcome; that it is called at all is POLL-40's")
+(clause POLL-40@9b9b1c6a2d70 ev-runs (events-fn called))
+(clause POLL-40@9b9b1c6a2d70 (and ev-runs (not ev-fails)) (events-sent each))
+(clause POLL-41@7219d782d257 (and call-ok has-events (not has-prev)) (events-fn skipped) (events-sent none))
 (clause POLL-42@a82e35231180 (and ev-runs ev-undeclared (not ev-fails)) (undeclared dropped-logged))
 (clause POLL-43@247530b73e16 (and ev-runs ev-fails) (events-sent none) (ev-note named))
 
@@ -345,7 +346,7 @@
 (not-modelled PLG-30@fcbb5affa594 "what a map filter does to items: no outcome of the model")
 (not-modelled PLG-31@c37710e381d1 "the filters' order: no outcome of the model")
 (not-modelled PLG-68@862703ada368 "where the sandbox takes a plugin's operations and event names from (its manifest): a standalone fact; what an undeclared one does is PLG-57's and POLL-42's")
-(not-modelled PLG-69@0e0b05b2c986 "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
+(not-modelled PLG-69@c4d95b4e4a01 "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
 (not-modelled PLG-67@5b633c4db26b "a registration the plugin API does not offer: a standalone fact, cannot conflict")
 (clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
 (not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")

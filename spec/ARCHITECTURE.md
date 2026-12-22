@@ -339,7 +339,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
-| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers: `fn(previous, current)`, the source's last two results as it returned them (`{}` for a missing previous: the current state's events), returns `[{name, branch, fields}]`, `fields.head` and, for a pull request, `fields.number` among them (POLL-40, POLL-41, PLG-69); the names its manifest declares for the source alone are sent (POLL-42) |
+| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers where a previous result exists: `fn(previous, current)`, the source's last two results as it returned them, previous kept across a new catalog; with no previous (a restart, a first poll, a new source) no call, that answer a baseline with no events (POLL-40, POLL-41, PLG-69), returns `[{name, branch, fields}]`; the names its manifest declares for the source alone are sent (POLL-42) |
 | `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
@@ -503,7 +503,7 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
           │   after a new catalog, old workers finish their running call and end
           │   leftover processes swept only when a job or worker ends or is killed
           │   a source with an events function: after a call that answers, fn(previous, current) in the same
-          │     worker; previous kept in memory (`{}` after a restart or a new catalog: the current state's events);
+          │     worker; previous kept in memory across a new catalog (none after a restart or a first poll: no call);
           │     its events, those its manifest declares alone, sent once to the project's subscribers
           ▼
  views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG

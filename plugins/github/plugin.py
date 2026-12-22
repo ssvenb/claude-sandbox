@@ -176,7 +176,10 @@ def _prs(result) -> tuple[dict, dict]:
 
 def pull_events(previous, current):
     """The github.pr.* events of what changed from `pulls`' previous result to its new one (GH-36..GH-40),
-    each on the pull request's head branch, a fork's left out."""
+    each on the pull request's head branch, a fork's left out. A result without `run_items` (a failed
+    request: no token, a GitHub error) is no previous result: no events (POLL-41)."""
+    if "run_items" not in (previous or {}) or "run_items" not in (current or {}):
+        return []
     was, was_merged = _prs(previous)
     now, merged = _prs(current)
     events = []
@@ -238,7 +241,10 @@ def _latest(result) -> dict:
 def branch_events(previous, current):
     """github.branch.ci-passed or -failed for each branch whose latest head commit's runs have all
     finished in `branch-ci`'s new result, where its previous one had one of them unfinished or not
-    that commit (GH-41)."""
+    that commit (GH-41). A result without `workflow_runs` (a failed request) is no previous result: no
+    events (POLL-41)."""
+    if "workflow_runs" not in (previous or {}) or "workflow_runs" not in (current or {}):
+        return []
     was = _latest(previous)
     events = []
     for branch, (sha, runs) in sorted(_latest(current).items()):

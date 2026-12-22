@@ -42,11 +42,11 @@ def test_the_manifest_declares_the_forge_operations_and_each_sources_events():
     assert len(m["events"]["pulls"]) == 9 and m["events"]["branch-ci"] == ["github.branch.ci-passed", "github.branch.ci-failed"]
 
 
-def test_without_a_previous_result_the_events_are_those_of_the_pull_requests_as_they_are(plugin):
-    """GH-36..GH-40 (POLL-41: previous {}); a fork's none, a running CI none."""
+def test_from_no_pull_requests_the_events_are_those_of_the_pull_requests_as_they_are(plugin):
+    """GH-36..GH-40 (previous: no pull request); a fork's none, a running CI none."""
     now = pulls(pr(3, status="ok", reviews=[(9, "rita", "APPROVED")]), pr(4, status="fail", draft=True, reviews=[(8, "carl", "COMMENTED")]),
                 pr(5, status="pending"), pr(6, status="ok", fork=True), pr(9, merged=True))
-    events = plugin.pull_events({}, now)
+    events = plugin.pull_events(pulls(), now)
     assert keys(events) == sorted([
         ("github.pr.ci-passed", "fix/3", 3), ("github.pr.ci-failed", "fix/4", 4), ("github.pr.pushed", "fix/3", 3),
         ("github.pr.pushed", "fix/4", 4), ("github.pr.pushed", "fix/5", 5), ("github.pr.ready", "fix/3", 3),
@@ -76,7 +76,7 @@ def test_a_later_result_gives_the_events_of_what_changed_alone(plugin):
 
 def test_a_pending_or_dismissed_review_gives_no_event_and_what_is_no_pull_request_is_left_out(plugin):
     now = pulls(pr(3, reviews=[(1, "x", "PENDING"), (2, "y", "DISMISSED")]), {"title": "no number"}, pr(7, head=None))
-    assert keys(plugin.pull_events(None, now)) == [("github.pr.pushed", "fix/3", 3), ("github.pr.ready", "fix/3", 3)]
+    assert keys(plugin.pull_events(pulls(), now)) == [("github.pr.pushed", "fix/3", 3), ("github.pr.ready", "fix/3", 3)]
 
 
 def run(id_, branch, sha, status="completed", conclusion="success"):
@@ -90,7 +90,7 @@ def test_each_branchs_latest_commit_whose_runs_all_finished_gives_its_ci_event(p
     runs = {"workflow_runs": [run(20, "a", "a1"), run(19, "a", "a1"), run(18, "b", "b1"), run(17, "b", "b1", conclusion="failure"),
                               run(16, "c", "c1", conclusion="cancelled"), run(15, "s", "s1", conclusion="skipped"),
                               run(14, "r", "r1", status="in_progress"), run(10, "a", "a0", conclusion="failure")]}
-    events = plugin.branch_events({}, runs)
+    events = plugin.branch_events({"workflow_runs": []}, runs)
     assert [(e["name"], e["branch"], e["fields"]) for e in events] == [
         ("github.branch.ci-passed", "a", {"branch": "a", "head": "a1", "url": "r20"}),
         ("github.branch.ci-failed", "b", {"branch": "b", "head": "b1", "url": "r17"}),
@@ -121,3 +121,12 @@ def test_branch_ci_returns_the_runs_it_read_in_one_request_without_a_forks(plugi
     monkeypatch.setattr(plugin, "Project", Project)
     assert plugin.branch_ci(types.SimpleNamespace(note=lambda t: None)) == {"workflow_runs": [run(2, "a", "a1")]}
     assert asked == [("api", "t", "o", "r")]
+
+
+def test_a_failed_request_between_two_good_results_replays_nothing(plugin):
+    """POLL-41, GH-25: a source's failed request ({}: no token, a GitHub error) is no previous result, so
+    the good result after it gives no events; nor does the failed one itself."""
+    good = pulls(pr(3, status="ok", reviews=[(9, "rita", "CHANGES_REQUESTED")]), pr(9, merged=True))
+    assert plugin.pull_events(good, {}) == [] and plugin.pull_events({}, good) == []
+    runs = {"workflow_runs": [run(20, "a", "a1")]}
+    assert plugin.branch_events(runs, {}) == [] and plugin.branch_events({}, runs) == []

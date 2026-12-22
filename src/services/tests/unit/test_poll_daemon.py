@@ -809,22 +809,22 @@ PING = {"name": "t.ping", "branch": "feat/x", "fields": {"head": "c0ffee", "numb
 
 
 def test_an_events_function_is_called_after_each_call_that_answers_with_its_previous_and_its_new_result(service, world):
-    """POLL-40, POLL-41: {} and the first result, then the first and the second; a call that fails runs
-    none, and the next one's previous is the last that answered."""
+    """POLL-40, POLL-41: none on the first result (a baseline), then the first and the second; a call
+    that fails runs none, and the next one's previous is the last that answered."""
     d = service()
     world.project()
     world.emits("p", "lister", "pulls", [], declared=["t.ping"])
     c = d.client()
     first = {"lists": [{"title": "pulls", "items": [{"title": "lister/pulls", "url": "u"}]}]}
     c.refresh("p")
-    assert world.events_calls() == [[{}, first]]
+    assert world.events_calls() == []
     world.answer("p", "lister", "pulls", error="rate limited")
     c.refresh("p")
-    assert len(world.events_calls()) == 1
+    assert world.events_calls() == []
     second = {"lists": [], "raw": {"k": 1}}
     world.answer("p", "lister", "pulls", second)
     c.refresh("p")
-    assert world.events_calls()[-1] == [first, second]
+    assert world.events_calls() == [[first, second]]
     assert c.get("p")["raw"] == {"k": 1}  # PLG-23: kept in the view
 
 
@@ -841,9 +841,11 @@ def test_its_events_are_sent_once_to_each_subscriber_then_and_kept_nowhere(servi
     world.project()
     world.emits("p", "lister", "pulls", [PING])
     c = d.client()
+    c.refresh("p")  # the baseline (POLL-41)
     one, two = c.hold(), c.hold()
     one.subscribe("p")
     two.subscribe("p")
+    c.refresh("p")
     assert events_pushed(one) == [PING] and events_pushed(two, 1) == [PING]
     late = c.hold()
     late.subscribe("p")
@@ -855,8 +857,11 @@ def test_an_event_its_manifest_does_not_declare_for_the_source_is_logged_and_lef
     d = service()
     world.project()
     world.emits("p", "lister", "pulls", [PING, {**PING, "name": "t.secret"}], declared=["t.ping"])
-    held = d.client().hold()
+    c = d.client()
+    c.refresh("p")  # the baseline (POLL-41)
+    held = c.hold()
     held.subscribe("p")
+    c.refresh("p")
     assert events_pushed(held) == [PING]
     err = capsys.readouterr().err
     assert re.search(r"WARNING polling service: project p: plugin lister's source pulls: its events function returned "
@@ -881,6 +886,7 @@ def test_an_events_function_that_fails_sends_nothing_of_the_call_and_is_a_note_u
     world.data["events"]["p/lister/pulls"] = said
     world.save()
     c = d.client()
+    c.refresh("p")  # the baseline (POLL-41)
     held = c.hold()
     held.subscribe("p")
     view = c.refresh("p")
@@ -893,21 +899,38 @@ def test_an_events_function_that_fails_sends_nothing_of_the_call_and_is_a_note_u
     assert note not in view["notes"] and events_pushed(held) == [PING]
 
 
-def test_a_catalog_made_anew_gives_the_events_function_an_empty_previous(service, world):
-    """POLL-41 (POLL-05)."""
+def test_a_catalog_made_anew_keeps_the_sources_previous_result(service, world):
+    """POLL-41 (POLL-05): the source still in it keeps its previous result, so no event is replayed."""
     d = service()
     world.project()
     world.emits("p", "lister", "pulls", [], declared=["t.ping"])
     c = d.client()
     c.refresh("p")
     c.refresh("p")
-    assert world.events_calls()[-1][0] != {}
+    [[before, _]] = world.events_calls()
     world.keep_files = False
     catalog = world.project()  # its file written again: the catalog is made anew
     world.emits("p", "lister", "pulls", [], declared=["t.ping"])
     until(lambda: d.projects["p"].catalog is catalog or d.projects["p"].catalog == catalog)
     c.refresh("p")
-    assert world.events_calls()[-1][0] == {}, world.events_calls()
+    calls = world.events_calls()
+    assert len(calls) == 2 and calls[-1][0] == before and calls[-1][0] != {}, calls
+
+
+def test_a_source_new_to_the_catalog_has_no_previous_result_and_its_first_call_runs_no_events_function(service, world):
+    """POLL-41: a new catalog's new source starts afresh: its first result is a baseline."""
+    d = service()
+    world.project()
+    c = d.client()
+    c.refresh("p")
+    world.keep_files = False
+    catalog = world.project()
+    world.emits("p", "lister", "pulls", [PING], declared=["t.ping"])
+    until(lambda: d.projects["p"].catalog is catalog or d.projects["p"].catalog == catalog)
+    c.refresh("p")
+    assert world.events_calls() == []
+    c.refresh("p")
+    assert len(world.events_calls()) == 1
 
 
 def test_an_events_function_runs_in_its_sources_job_worker(service, world):
@@ -916,7 +939,8 @@ def test_an_events_function_runs_in_its_sources_job_worker(service, world):
     world.project()
     world.emits("p", "lister", "pulls", [], declared=["t.ping"])
     d.client().refresh("p")
+    d.client().refresh("p")  # the first was the baseline (POLL-41)
     lines = world.log.read_text().splitlines()
-    [worker] = [line.split()[-1] for line in lines if line.startswith("worker p lister pulls ")]
+    worker = [line.split()[-1] for line in lines if line.startswith("worker p lister pulls ")][-1]  # the second call's
     [events] = [line.split()[4] for line in lines if line.startswith("events p lister pulls ")]
     assert events == worker

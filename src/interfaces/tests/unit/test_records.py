@@ -223,3 +223,11 @@ def test_a_second_sweep_while_one_runs_deletes_nothing(env, world):
         said = []
         assert records.sweep_deleted_runs(env, said.append) == 0
     assert world.forgot == [] and "Another sweep" in said[0]
+
+
+def test_amend_changes_a_record_in_place_and_writes_none_without_one(env):
+    write(env, "111111", project="app")
+    assert records.amend(env, "111111", lambda rec: rec.update(triggers=[]))
+    assert records.record(env, "111111") == {"project": "app", "triggers": []}
+    assert records.amend(env, "222222", lambda rec: rec.update(x=1)) is False
+    assert records.record(env, "222222") is None

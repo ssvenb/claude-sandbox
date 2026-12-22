@@ -3,6 +3,8 @@ what a driver asks of them, and a run's deletion: for good, or kept while someth
 
     record(env, run_id)            a run's record, None for none
     records(env)                   {RUN_ID: record} of every run this machine keeps a record of
+    amend(env, run_id, change)     a run's record changed in place by change(rec), under the records'
+                                   lock: whether it has one
     works_on(rec), project_of(rec) the branch the run works on (SET-82, SET-86) and its project
     started(env, run_id, resumed)  the time it was last started or resumed (SET-87); a resumed one's
                                    deleted mark cleared (SVC-66)
@@ -72,6 +74,19 @@ def _write(env: dict, run_id: str, rec: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(rec))
     tmp.replace(path)
+
+
+def amend(env: dict, run_id: str, change) -> bool:
+    """A run's record changed by `change(rec)` (which changes the dict it is given) and written back,
+    under the records' lock, so that no other amend's change in between is lost. False where the run
+    has no record: nothing is written."""
+    with locked(env):
+        rec = record(env, run_id)
+        if rec is None:
+            return False
+        change(rec)
+        _write(env, run_id, rec)
+        return True
 
 
 def _text(value) -> str:

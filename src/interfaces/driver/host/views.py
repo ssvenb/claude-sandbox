@@ -11,9 +11,10 @@ it meets a plugin (SEC-30).
                                         plugin's forge.create-branch, forge.merge: PLG-55, PLG-68), run as
                                         the one enabled provider's action (PLG-58)
     h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
-    w = Watch(v, changed); w.want(projects); w.view(P); w.close()
+    w = Watch(v, changed, events=…); w.want(projects); w.view(P); w.close()
                                         projects' views as the service pushes them, wanted
-                                        and subscribed to on one connection, made again when lost
+                                        and subscribed to on one connection, made again when lost;
+                                        `events(P, events)` told each project's events (POLL-40)
 
     python -I views.py job paths                       this process's settings and projects
                                                        directories, resolved (POLL-22)
@@ -177,10 +178,11 @@ class Watch:
     until a described one comes (kept()): a new service has none yet (POLL-20). What kept it from
     the service is `error`. `changed(project, view)` is told each view as it is kept (None: the
     project's file is gone), in the order they were kept, from a thread of the connection's own;
-    `views` is what it starts from (a driver's, kept from an earlier Watch)."""
+    `views` is what it starts from (a driver's, kept from an earlier Watch). `events(project, events)`
+    is told the events of a project as the service sends them (POLL-40), from that thread too."""
 
-    def __init__(self, client: Views, changed=None, views: dict | None = None):
-        self.client, self.changed = client, changed
+    def __init__(self, client: Views, changed=None, views: dict | None = None, events=None):
+        self.client, self.changed, self.events = client, changed, events
         self.lock = threading.Lock()     # over what follows
         self.asking = threading.Lock()   # one want() at a time
         self.telling = threading.Lock()  # one tell at a time, each the view kept then: none older after a newer
@@ -242,8 +244,15 @@ class Watch:
     def _read(self, held):
         for push in held:
             project = push.get("project")
+            if isinstance(project, str) and isinstance(push.get("events"), list):
+                with self.lock:
+                    if self.held is not held:
+                        return
+                if self.events is not None:
+                    self.events(project, push["events"])  # a project's events (POLL-40): no view of it
+                continue
             if not isinstance(project, str) or not ("view" in push or push.get("gone")):
-                continue  # a project's events (POLL-40): no view of it
+                continue
             with self.lock:
                 if self.held is not held:
                     return

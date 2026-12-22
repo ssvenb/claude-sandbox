@@ -30,6 +30,7 @@ STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 LEAD = "abc123"  # an orchestrator's run, where a test opens one
 TASK = "look around"  # every session's first message: a turn that ends idle
+DEFAULT = ":default:"  # hub.start's target: the record's mark of the repo's default branch (SET-88); no branch's name
 
 PASSED, FAILED, APPROVED, PUSHED = "github.pr.ci-passed", "github.pr.ci-failed", "github.pr.approved", "github.pr.pushed"
 OPAQUE = "made.up/Évent ✓"  # a name of no plugin's meaning (ORC-276)
@@ -119,15 +120,18 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
         return config.pinned_file(env, run_id)
     h.record_file = record_file
 
-    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent=""):
+    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None):
         """A session of a new run `run_id`, idle after its task: its summary. Its record, as run.sh
-        keeps it when it creates the run (SET-78, SET-82), works on `branch`, else its own branch."""
+        keeps it when it creates the run (SET-78, SET-82), works on `branch`, else its own branch; its
+        target (SET-88): `"target": <target>` for a name, `"target_default": true` for DEFAULT, none
+        for None (a record created before SET-88)."""
         own = f"claude-code/20261221-{run_id}"
         path = record_file(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
+        aimed = {} if target is None else {"target_default": True} if target == DEFAULT else {"target": target}
         path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261221", "branch": own,
                                     "project": project, "group": "", "works_on": branch or own, "role": role,
-                                    "parent": parent, "started": "2026-12-21T10:00:00Z"}))
+                                    "parent": parent, "started": "2026-12-21T10:00:00Z", **aimed}))
         s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent)["session"]
         h.until(lambda: held.get(s["id"])["status"] == "idle", 30)
         return s

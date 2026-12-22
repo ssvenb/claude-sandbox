@@ -502,6 +502,65 @@ def test_ORC_96_ORC_98_a_wait_with_no_change_answers_an_empty_list_once_its_time
     assert 1 <= took < 5
 
 
+def answered(agent):
+    """A new session's id, and a wait's answer that it changed (it is idle, and stays so): the next
+    call is the first after that answer (ORC-112)."""
+    sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
+    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    entries, failed = agent.tool("wait_sessions", ids=[sid], timeout=5)
+    assert not failed and [(e["id"], e["status"]) for e in entries] == [(sid, "idle")], entries
+    return sid, entries
+
+
+def test_ORC_112_a_wait_sent_1_s_after_the_previous_answer_waits_anew(world):
+    """ORC-112 (0.5 s): a wait sent 1 s after the previous answer, nothing called in between and nothing
+    changed, was not sent in the same message: it waits for its own timeout and answers []."""
+    agent = world.open()
+    sid, before = answered(agent)
+    time.sleep(1)
+    began = time.monotonic()
+    changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=2)
+    took = time.monotonic() - began
+    assert (changed, failed) == ([], False), \
+        f"ORC-112: a wait 1 s after the previous answer {before} was given it again, after {took:.2f}s: {changed}"
+    assert took >= 2, f"ORC-112: it did not wait for its timeout: answered after {took:.2f}s"
+
+
+def test_ORC_113_the_window_counts_from_the_answer_not_from_its_repeats(world):
+    """ORC-113 (0.5 s): however many waits ORC-112 answered since, a wait sent more than 0.5 s after the
+    last answer that reported a change is not given that answer again. Each wait is sent straight after
+    the one before; the time is taken from that answer's arrival, so a slow runner only adds to it."""
+    agent = world.open()
+    sid, before = answered(agent)
+    since = time.monotonic()
+    after = 0
+    while after <= 0.5:
+        after = time.monotonic() - since
+        changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=0)
+        assert not failed, changed
+        if not changed:
+            break  # past the window in the service, which answered a moment before `since`
+    assert changed == [], f"ORC-113: a wait {after:.2f}s after the answer {before} was given it again: {changed}"
+
+
+def test_ORC_112_waits_sent_straight_after_one_another_get_the_previous_answer_at_once(world):
+    """ORC-112 (#265): waits sent as one message's are, each straight after the one before, get the
+    previous answer's entries at once: none blocks for its timeout. A runner that stalls past the 0.5 s
+    between two of them makes the later one wait anew, rightly: hence three tries, each on a session of
+    its own."""
+    agent = world.open()
+    tries = []
+    for _ in range(3):
+        sid, before = answered(agent)
+        began = time.monotonic()
+        again = [agent.tool("wait_sessions", ids=[sid], timeout=5) for _ in range(2)]
+        took = time.monotonic() - began
+        if again == [(before, False)] * 2 and took < 5:
+            return
+        tries.append(f"{again} after {took:.2f}s, not {before}")
+    raise AssertionError("ORC-112: not the previous answer's entries at once: " + "; ".join(tries))
+
+
 def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
     """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
     `working`, with no new question and no pull request, does not count as changed: the wait runs to

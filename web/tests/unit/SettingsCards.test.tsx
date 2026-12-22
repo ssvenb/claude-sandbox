@@ -187,7 +187,7 @@ describe('SettingsCards', () => {
       const draft: JsonObject = {};
       at('role', draft);
       expect(titles()).toEqual(['General', 'Group work', 'Group home']);
-      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing', 'Demo']);
+      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing', 'Demo', 'Triggers']);
       expect(labels('group-work')).toEqual(['Target', 'Tokens', 'Prefix']);  // the sandbox's own first
       expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name; the sandbox's under none
       expect(card('group-home').textContent).toContain('Minted.');
@@ -225,6 +225,24 @@ describe('SettingsCards', () => {
       expect(demo().getAttribute('aria-checked')).toBe('true');
       fireEvent.click(demo());
       expect(draft).toEqual({});
+    });
+
+    it("a role's form lists its triggers, adds, changes and removes one, offering every plugin's event names (WEB-74, WEB-326)", () => {
+      const eventful = { ...scoped, plugins: [...scoped.plugins,
+        plugin({ name: 'forge', events: { pulls: ['forge.pr.merged', 'forge.pr.opened'] } }),
+        plugin({ name: 'ci', scope: 'system', events: { runs: ['ci.passed', 'forge.pr.merged'] } })] };
+      const draft: JsonObject = { triggers: [{ event: 'ci.passed', message: 'Green.' }] };
+      inForm(() => <SettingsCards declared={eventful} scope="role" groups={['work']} draft={draft} query="" />);
+      const field = (n: string) => card('general').querySelector<HTMLInputElement>(`[name='triggers.${n}']`)!;
+      expect([field('0.event').value, field('0.message').value]).toEqual(['ci.passed', 'Green.']);
+      // Every plugin's, enabled or not, once each.
+      expect([...field('0.event').list!.options].map(o => o.value)).toEqual(['ci.passed', 'forge.pr.merged', 'forge.pr.opened']);
+      fireEvent.click(card('general').querySelector<HTMLButtonElement>('.entries > button.add')!);
+      fireEvent.change(field('1.event'), { target: { value: 'my.own' } });  // a name no plugin declares
+      fireEvent.change(field('1.message'), { target: { value: 'Mine.' } });
+      expect(draft.triggers).toEqual([{ event: 'ci.passed', message: 'Green.' }, { event: 'my.own', message: 'Mine.' }]);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove ci.passed' }));
+      expect(draft.triggers).toEqual([{ event: 'my.own', message: 'Mine.' }]);
     });
 
     it("a role's group card offers the model and the effort only where the group's agent takes them (WEB-186, WEB-187, SET-64)", () => {

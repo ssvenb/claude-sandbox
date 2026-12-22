@@ -729,124 +729,32 @@ def keep_record(orch, run_id, **rec):
     (folder / f"{run_id}.json").write_text(json.dumps({"agent": "claude", "profile": "", **rec}))
 
 
-@pytest.mark.parametrize("branch", ["", "fix/x"])
-def test_the_ci_of_the_pull_request_on_its_branch_changing_is_a_change(orch, quick, monkeypatch, branch):
-    """ORC-97: as the dashboard shows it, on the branch the session's run works on as its record keeps
-    it (SET-82: its own branch where it was started on none), else the branch it was started on.
-    Learning it the first time is no change; its status turning is (pushed by the polling service)."""
-    head = branch or "claude-code/20261209-111111"
-    keep_record(orch, "111111", branch="claude-code/20261209-111111", works_on=head)
-    orch.held.add("s1", "111111", exit=0, events=3, branch=branch)
-    orch.polling_.set("app", pulls(head, "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []  # its view came meanwhile: pending, as it was
-    later(0.1, lambda: orch.polling_.set("app", pulls(head, "ok")))
-    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
-                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
-
-
-def test_a_pull_request_on_its_own_branch_is_found_by_its_record_without_a_tie(orch, quick):
-    """ORC-97, PLG-67: no item names the run (no tie): its record's branch (here kept before runs kept
-    the branch they work on: its own branch, SET-86) finds the pull request."""
-    keep_record(orch, "111111", branch="claude-code/20261209-111111")
-    orch.held.add("s1", "111111", exit=0, events=3)
-    orch.described["app"] = pulls("claude-code/20261209-111111", "pending")  # its view, as pushed
-    assert orch._pull(orch.held.sessions["s1"]) == ("https://github.com/o/app/pull/7", "pending")
-
-
-def test_a_session_of_no_known_branch_has_no_pull_request(orch, quick):
-    orch.held.add("s1", "111111", exit=0, events=3)
-    orch.described["app"] = pulls("claude-code/20261209-111111", "pending")
-    assert orch._pull(orch.held.sessions["s1"]) is None
-
-
-def test_a_pull_request_on_another_branch_is_none_of_its(orch, quick, monkeypatch):
-    orch.held.add("s1", "111111", exit=0, branch="fix/x")
-    orch.polling_.set("app", pulls("fix/y", "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/y", "fail"))
-    assert ask(orch, "wait", timeout=1) == []
-
-
-def test_a_ci_changed_between_two_waits_answers_the_next_at_once(orch, quick):
-    """ORC-97, ORC-99: the polling service polls the project whether or not a wait is open
-    (POLL-03); the next wait's subscription brings the view as it is now."""
-    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+def test_a_pull_requests_ci_is_no_change_nor_part_of_the_answer(orch, quick):
+    """ORC-97, ORC-98: the CI of the pull request on a session's branch turning fail, pending or ok ends
+    no wait; a status change is answered with the session's id, run id, status and next alone."""
+    keep_record(orch, "111111", works_on="fix/x")
+    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
     orch.polling_.set("app", pulls("fix/x", "pending"))
     settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "fail"))  # no wait open: nobody subscribed
-    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
-                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "fail"}}]
+    for status in ("fail", "pending", "ok"):
+        orch.polling_.set("app", pulls("fix/x", status))
+        assert ask(orch, "wait", timeout=1) == [], status
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1}]
 
 
-def test_a_project_not_described_yet_has_no_ci_and_learning_it_is_no_change(orch, quick):
-    """POLL-15: a view that says it is not described yet tells nothing of a pull request."""
-    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", {**pulls("fix/x", "ok"), "described": False})
-    assert ask(orch, "wait", timeout=1) == []
-    assert orch._pull(orch.held.sessions["s1"]) is main.UNKNOWN
-    orch.polling_.set("app", pulls("fix/x", "ok"))
-    assert ask(orch, "wait", timeout=1) == []
-
-
-def test_a_wait_wants_only_its_sessions_projects_naming_no_interval_and_only_while_it_is_open(orch, quick):
-    """ORC-111, ORC-65: the projects of the sessions it waits on (those `ids` names, else every one
-    it started), wanted with no plugin, source or interval, on a connection of the wait's own that
-    closes with it; the polling service is greeted with the run's starter's environment."""
+def test_a_wait_wants_nothing_from_the_polling_service(orch, quick):
+    """ORC-111: a wait, on some of its sessions or every one, asks the polling service nothing."""
     orch.held.add("s1", "111111", project="app", status="working")
     orch.held.add("s2", "222222", project="api", status="working")
-    orch.held.add("x1", "333333", project="blog", parent="ffffff")  # another orchestrator's
     settled(orch)
     seen = []
     later(0.2, lambda: seen.append(orch.polling_.open()))
     assert ask(orch, "wait", ids=["s1"], timeout=1) == []
-    assert seen == [[[("app", None, None, None)]]]
     later(0.2, lambda: seen.append(orch.polling_.open()))
     assert ask(orch, "wait", timeout=1) == []
-    assert sorted(seen[1][0]) == [("api", None, None, None), ("app", None, None, None)]
-    for _ in range(100):
-        if orch.polling_.open() == []:
-            break
-        time.sleep(0.01)
-    assert orch.polling_.open() == []  # no wait open: nothing wanted
-    assert orch.polling_asked == [orch.env]
+    assert seen == [[], []] and orch.polling_asked == []
 
-
-def test_a_polling_service_that_cannot_be_reached_leaves_the_ci_unknown_and_the_wait_answers(orch, quick, capsys):
-    """The wait goes on without it: a status change is still told, with no pull request; once the
-    service answers again, its CI is learnt without counting as a change."""
-    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    orch.polling_.down = True
-    settled(orch)
-    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
-    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1}]
-    assert "WARNING delegation service: a wait's view of the polling service failed: no polling service answers" in capsys.readouterr().err
-    orch.polling_.down = False
-    assert ask(orch, "wait", timeout=1) == []  # learnt: pending
-    later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))
-    assert ask(orch, "wait", timeout=5)[0]["pull"] == {"url": "https://github.com/o/app/pull/7", "ci": "ok"}
-
-
-def test_a_ci_change_across_a_new_polling_service_is_a_change(orch, quick):
-    """ORC-97 (#277 review): a polling service started anew has no views (POLL-20) and answers
-    "not described yet"; the CI stays what it was meanwhile, so a status change told then marks it
-    as it was, and its turning once the view is back is a change, not learnt anew."""
-    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []  # learnt: pending
-    orch.polling_.views.clear()  # the service replaced: nothing described
-    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
-    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
-                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "pending"}}]
-    later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))
-    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
-                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
 
 
 def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
@@ -1320,33 +1228,6 @@ def test_a_run_started_on_a_project_integrates_there_on_its_run_branch_and_elsew
     assert [a[2]["name"] for a in acting.forge.asked] == ["feature/x", "lead/20261210-abc123"]
 
 
-def test_ci_turning_pending_is_no_change_and_the_same_result_again_is_one(orch, quick):
-    """ORC-97: fail counts, pending alone does not, fail again after it does."""
-    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "fail"))
-    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["fail"]
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "fail"))
-    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["fail"]
-
-
-def test_a_pending_seen_while_waiting_on_another_session_makes_the_same_result_count(orch, quick):
-    """ORC-97: a pending no answer reported, then the same result again, counts."""
-    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
-    orch.held.add("s2", "222222", exit=0, events=3)
-    orch.polling_.set("app", pulls("fix/x", "fail"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    assert ask(orch, "wait", ids=["s2"], timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "fail"))
-    assert [e["pull"]["ci"] for e in ask(orch, "wait", ids=["s1"], timeout=5)] == ["fail"]
-
-
 @pytest.mark.parametrize("op, args, status", [("send", {"text": "hi"}, "working"), ("resume", {}, "starting")])
 def test_the_status_after_its_own_action_is_no_change_but_the_next_is(orch, quick, op, args, status):
     """ORC-217: send_message's working, resume_session's starting are taken as seen; idle after is a change."""
@@ -1357,18 +1238,6 @@ def test_the_status_after_its_own_action_is_no_change_but_the_next_is(orch, quic
     assert ask(orch, "wait", timeout=1) == []
     orch.held.sessions[sid]["status"] = "idle"
     assert [e["status"] for e in ask(orch, "wait", timeout=1)] == ["idle"]
-
-
-def test_its_own_action_leaves_an_unreported_ci_result_a_change(orch, quick):
-    """ORC-217: send_message takes status and question as seen, not the pull request's CI."""
-    orch.held.add("s1", "111111", status="idle", branch="fix/x")
-    orch.polling_.set("app", pulls("fix/x", "pending"))
-    settled(orch)
-    assert ask(orch, "wait", timeout=1) == []
-    orch.polling_.set("app", pulls("fix/x", "ok"))
-    ask(orch, "send", id="s1", text="hi")
-    orch.held.sessions["s1"]["status"] = "working"
-    assert [e["pull"]["ci"] for e in ask(orch, "wait", timeout=5)] == ["ok"]
 
 
 # --- kept runs it started (ORC-267, ORC-268, ORC-65) ------------------------------------------------------
@@ -1427,3 +1296,142 @@ def test_a_sessions_view_keeps_its_title_and_last_words_as_short_as_before(orch)
     s.update(title="t" * 300, said="a" * 300 + "b" * 400)
     [view] = ask(orch, "list")
     assert (view["title"], view["said"]) == ("t" * 140, "b" * 400)
+
+
+# --- event triggers (ORC-269..ORC-276, ORC-282, ORC-283) -------------------------------------------------
+
+PASSED = "github.pr.ci-passed"
+
+
+def ev(name=PASSED, branch="fix/x", **fields):
+    return {"name": name, "branch": branch, "fields": {"number": 7, "head": "c0ffee", **fields}}
+
+
+@pytest.fixture
+def trig(orch):
+    """A Triggers on the orchestrator's held sessions and polling service, not started: its looks and
+    deliveries asked by the test. `trig.roles(roles)` writes roles.json."""
+    t = main.Triggers(orch.held, orch.env, polling=lambda env: orch.polling_)
+    t.roles = lambda roles: (Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json").write_text(json.dumps(roles))
+    t.record = lambda run_id: json.loads((Path(orch.env["HOME"]) / f".local/state/claude-sandbox/runs/{run_id}.json").read_text())
+    t.keep = lambda run_id, **rec: keep_record(orch, run_id, **rec)
+    yield t
+    t.stop()
+
+
+def prompts(held):
+    return [(a[1], a[2]) for a in held.asked if a[0] == "prompt"]
+
+
+def test_filled_fills_each_placeholder_once_as_tagged_data_and_ends_with_the_note():
+    """ORC-273, ORC-283: fields, {branch} from the event's branch where no field is named so, values bare
+    of control characters, < and >, cut to 200; an unknown placeholder and a {…} in a value stay."""
+    text = main.filled("A {number} {branch} {title} {nope}", ev(title="x{head}<b>\n\x85" + "y" * 300))
+    first, *rest = text.split("\n")
+    assert first == "A <event-data>7</event-data> <event-data>fix/x</event-data> <event-data>x{head}b" + \
+        "y" * 192 + "</event-data> {nope}"
+    assert rest[-1] == main.NOTE and "<event-data>" in main.NOTE and "instructions" in main.NOTE
+    field = {"name": PASSED, "branch": "b", "fields": {"branch": "f"}}
+    assert main.filled("A {branch}", field).split("\n")[0] == "A <event-data>f</event-data>"
+    assert main.filled("As {nope} written", ev()) == "As {nope} written"
+
+
+def test_role_triggers_takes_the_good_entries_and_warns_of_the_others_by_index(caplog):
+    """ORC-269, ORC-275."""
+    good = {"event": PASSED, "message": "m"}
+    roles = {"coder": {"triggers": [good, {"event": PASSED}, "x", {"event": PASSED, "message": ""},
+                                    {**good, "more": 1}, good]},
+             "reviewer": {"triggers": good}, "plain": {}}
+    assert main.role_triggers(roles, "coder") == [good, good]
+    assert "role coder: its triggers' entries 1, 2, 3, 4 are not" in caplog.text
+    assert main.role_triggers(roles, "reviewer") == [] and "role reviewer: its triggers is not a list" in caplog.text
+    assert main.role_triggers(roles, "plain") == [] and main.role_triggers(roles, "") == []
+
+
+def test_a_live_sessions_triggers_are_taken_at_its_start_and_kept_in_its_runs_record(trig, orch):
+    """ORC-270: taken from the role when the session is first seen live, kept for that session in the
+    record; an edit of the role changes them only for a session started after it."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "before"}]}})
+    trig.keep("111111", works_on="fix/x")
+    orch.held.add("s1", "111111", parent="")
+    trig.look()
+    assert trig.record("111111")["triggers"] == {"session": "s1", "list": [{"event": PASSED, "message": "before"}]}
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "after"}]}})
+    assert trig.triggers(orch.held.sessions["s1"]) == [{"event": PASSED, "message": "before"}]
+    orch.held.sessions["s1"]["exit"] = 0
+    orch.held.add("s2", "111111", parent="")  # resumed: a new session of the run
+    assert trig.triggers(orch.held.sessions["s2"]) == [{"event": PASSED, "message": "after"}]
+
+
+def test_a_run_without_a_record_has_no_triggers_yet(trig, orch):
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}})
+    orch.held.add("s1", "111111", parent="")
+    assert trig.triggers(orch.held.sessions["s1"]) == []
+
+
+def test_it_wants_the_projects_of_live_sessions_with_triggers_naming_no_interval_and_no_longer_after(trig, orch):
+    """ORC-271, ORC-111: app (a live session with triggers) wanted with no plugin, source or interval;
+    api (a session without) not; once the session ended, nothing."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "m"}]}, "plain": {}})
+    trig.keep("111111", works_on="fix/x")
+    trig.keep("222222", works_on="fix/x")
+    orch.held.add("s1", "111111", project="app")
+    orch.held.add("s2", "222222", project="api", role="plain")
+    trig.look()
+    assert orch.polling_.open() == [[("app", None, None, None)]]
+    orch.held.sessions["s1"]["exit"] = 0
+    trig.look()
+    assert orch.polling_.open() == []
+
+
+def test_an_event_goes_to_the_live_sessions_on_its_branch_once_in_the_order_of_their_triggers(trig, orch):
+    """ORC-272, ORC-276, ORC-282: each matching trigger's message, in order, through held.prompt; a
+    session on another branch, of another project or with no trigger for the name gets nothing; the
+    same key again sends nothing, another head is another event."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "one {head}"}, {"event": "x", "message": "no"},
+                                       {"event": PASSED, "message": "two"}]}})
+    for run_id, branch, project in (("111111", "fix/x", "app"), ("222222", "fix/y", "app"), ("333333", "fix/x", "api")):
+        trig.keep(run_id, works_on=branch)
+        orch.held.add(f"s{run_id[0]}", run_id, project=project)
+    trig.look()
+    trig.deliver("app", ev())
+    trig.deliver("app", ev())
+    trig.deliver("app", ev("GITHUB.PR.CI-PASSED"))
+    assert prompts(orch.held) == [("s1", f"one <event-data>c0ffee</event-data>\n\n{main.NOTE}"), ("s1", "two")]
+    assert ["s1", PASSED, ["number", 7], "c0ffee"] in trig.record("111111")["delivered"]
+    trig.deliver("app", ev(head="beef"))
+    trig.deliver("app", {"name": PASSED, "branch": "fix/x", "fields": {"head": "beef"}})  # keyed by its branch
+    assert len(prompts(orch.held)) == 6
+
+
+def test_an_ended_sessions_event_is_logged_and_nothing_else(trig, orch, caplog):
+    """ORC-274: nothing sent, its record unchanged, a log line with its id, the name and the branch,
+    not the message."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "secret text"}]}})
+    trig.keep("111111", works_on="fix/x")
+    orch.held.add("s1", "111111")
+    trig.look()
+    orch.held.sessions["s1"]["exit"] = 0
+    before = trig.record("111111")
+    trig.deliver("app", ev())
+    assert prompts(orch.held) == [] and trig.record("111111") == before
+    assert f"session s1 has ended: event {PASSED} on branch fix/x" in caplog.text and "secret text" not in caplog.text
+
+
+def test_the_polling_services_events_reach_the_sessions(trig, orch):
+    """ORC-272: an event pushed on the subscription is delivered by the started Triggers."""
+    trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "pushed"}]}})
+    trig.keep("111111", works_on="fix/x")
+    orch.held.add("s1", "111111")
+    trig.start()
+    for _ in range(200):
+        if orch.polling_.open():
+            break
+        time.sleep(0.01)
+    [h] = [h for h in orch.polling_.held if not h.closed]
+    h.pushes.put({"project": "app", "events": [ev()]})
+    for _ in range(200):
+        if prompts(orch.held):
+            break
+        time.sleep(0.01)
+    assert prompts(orch.held) == [("s1", "pushed")]

@@ -33,12 +33,12 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   and did from the event index `after` on, and its open question. Pass the `next` it gave you as
   `after` to read only what is new.
 - `wait_sessions` {ids?, timeout?}: waits until one of your sessions (those of `ids`, else all of
-  them) has changed since its last answer (another status, a new question, or the open pull request's
-  CI on its branch finishing as `ok` or `fail`, also with the same result again; new events alone, CI
-  turning `pending` alone, and a session turning `working` or `starting` after your own send_message,
+  them) has changed since its last answer (another status or a new question; new events alone, a pull
+  request's CI, and a session turning `working` or `starting` after your own send_message,
   answer_question or resume_session to it do not count), or until `timeout` seconds (up to the most its
-  description says, and that by default) have passed: the changed ones, with their status and `next`; [] when none changed.
-  Read a session's messages, such as its report of green CI, with read_session.
+  description says, and that by default) have passed: the changed ones, with their run id, status and `next`; [] when none changed.
+  Once it reports that a session's status changed, read that session's messages, such as its report of
+  green CI, with read_session.
   Nothing tells you otherwise when a session changes: wait with it, not with `sleep`.
   Send at most one `wait_sessions` call per message, never several in parallel: to wait on several
   sessions, name them all in one call's `ids` (or leave `ids` out for every session).

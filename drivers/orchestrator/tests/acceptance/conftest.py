@@ -539,3 +539,7 @@ def until(check, within=10.0):
     return check()
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+# The fixtures of the event triggers' tests (test_triggers_*.py): triggering.py's.
+_triggering = load("drivers/orchestrator/tests/acceptance/triggering.py")
+hub, lead = _triggering.hub, _triggering.lead

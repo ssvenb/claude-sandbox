@@ -146,7 +146,7 @@ class Source:
         self.generation = -1             # of the catalog its worker was made from
         self.failing: Repeated | None = None  # its poll, a repeated operation (LOG-34..LOG-37)
         self.events: list | None = None  # the event names its manifest declares, where it has an events function (POLL-42)
-        self.previous: dict | None = None  # what its last call that answered returned, since the catalog was made (POLL-41)
+        self.previous: dict | None = None  # what its last call that answered returned, kept across catalogs made anew (POLL-41)
         self.events_note: str | None = None  # why its events function's last call failed (POLL-43)
 
     def interval(self, wants) -> float:
@@ -543,7 +543,7 @@ class Poll(Service):
 
     def _take_catalog(self, p: Project, catalog: dict):
         """The project's plugins and sources as the catalog lists them: a source it listed before
-        keeps its last result (POLL-12), one it no longer lists is gone (its job worker with it), a
+        keeps its last result (POLL-12) and its previous one for its events (POLL-41), one it no longer lists is gone (its job worker with it), a
         new one is called at once; every later call goes to a job worker of this catalog (POLL-34)."""
         sources = {}
         for entry in catalog["sources"]:
@@ -552,7 +552,6 @@ class Poll(Service):
             s.seconds, s.timeout = float(entry["seconds"]), float(entry["timeout"])
             events = entry.get("events")
             s.events = [str(e) for e in events] if isinstance(events, list) else None
-            s.previous = None  # a catalog made anew: its next events are the current state's (POLL-41)
             if s.events is None:
                 s.events_note = None
             sources[(plugin, name)] = s
@@ -570,7 +569,7 @@ class Poll(Service):
     def _call(self, p: Project, s: Source):
         worker = None
         with self.plock:
-            generation, events, previous = p.generation, s.events, s.previous
+            events, previous = s.events, s.previous
         raw = sent = why = None
         try:
             worker = self._worker(p, s)
@@ -583,7 +582,9 @@ class Poll(Service):
             said, ok = e.message, False
         except Exception as e:  # noqa: BLE001 - the call failed, whatever it was: the source is called again
             said, ok = f"{type(e).__name__}: {e}", False
-        if ok and raw is not None:  # its events function, in the same worker, after a call that answered (POLL-40)
+        # its events function, in the same worker, after a call that answered, where there is a previous
+        # result: the first is a baseline, with no events (POLL-40, POLL-41)
+        if ok and raw is not None and previous is not None:
             sent, why = self._events(p, s, worker, previous, raw, events)
         if worker is not None and worker.exited:  # LOG-25: a job worker that ended on its own, failing
             LOG.info(f"project {p.name}: plugin {s.plugin}'s source {s.name}: "
@@ -607,7 +608,7 @@ class Poll(Service):
             if ok:
                 s.result, s.note = said, None
                 s.failing.succeeded()  # LOG-36
-                if raw is not None and generation == p.generation:  # the next call's previous (POLL-41)
+                if raw is not None and p.sources.get((s.plugin, s.name)) is s:  # the next call's previous (POLL-41)
                     s.previous = raw
                 if raw is not None:
                     s.events_note = why and f"Plugin '{s.plugin}': source '{s.name}': its events function: {why}"
@@ -629,7 +630,7 @@ class Poll(Service):
         worker, held to the source's timeout: (the events to send, None), or (None, why it failed:
         POLL-43). An event its manifest does not declare for the source is left out and logged (POLL-42)."""
         try:
-            said = worker.call({"events": [previous if previous is not None else {}, current]}, s.timeout)
+            said = worker.call({"events": [previous, current]}, s.timeout)
         except Error as e:
             return None, e.message
         except Exception as e:  # noqa: BLE001 - it failed, whatever it was

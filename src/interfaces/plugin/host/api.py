@@ -197,8 +197,8 @@ class Api:
 
     def events(self, source: str, fn):
         """`fn(previous, current)` after each call of its source `source` that answers (PLG-69, POLL-40):
-        the source's previous result ({} where there is none, POLL-41) and its new one, as it returned
-        them; it returns a list of events, each {name, branch, fields} (`fields.head` among them). A
+        the source's previous result and its new one, as it returned them; not called where there is no
+        previous result (POLL-41); it returns a list of events, each {name, branch, fields}. A
         source its manifest's `events` does not declare, or that it does not register, is refused (PLG-57)."""
         if source not in self.declared_events:
             raise Die(f"Plugin '{self.name}': attaches an events function to the source {source!r}, for which its "

@@ -1298,7 +1298,7 @@ def test_a_sessions_view_keeps_its_title_and_last_words_as_short_as_before(orch)
     assert (view["title"], view["said"]) == ("t" * 140, "b" * 400)
 
 
-# --- event triggers (ORC-269..ORC-276, ORC-282, ORC-283) -------------------------------------------------
+# --- event triggers (ORC-269..ORC-276, ORC-283) -------------------------------------------------------
 
 PASSED = "github.pr.ci-passed"
 
@@ -1384,24 +1384,23 @@ def test_it_wants_the_projects_of_live_sessions_with_triggers_naming_no_interval
     assert orch.polling_.open() == []
 
 
-def test_an_event_goes_to_the_live_sessions_on_its_branch_once_in_the_order_of_their_triggers(trig, orch):
-    """ORC-272, ORC-276, ORC-282: each matching trigger's message, in order, through held.prompt; a
-    session on another branch, of another project or with no trigger for the name gets nothing; the
-    same key again sends nothing, another head is another event."""
+def test_an_event_goes_to_the_live_sessions_on_its_branch_each_time_in_the_order_of_their_triggers(trig, orch):
+    """ORC-272, ORC-276: each matching trigger's message, in order, through held.prompt, every time the
+    event comes, nothing of it kept in the record; a session on another branch, of another project or
+    with no trigger for the name gets nothing."""
     trig.roles({"coder": {"triggers": [{"event": PASSED, "message": "one {head}"}, {"event": "x", "message": "no"},
                                        {"event": PASSED, "message": "two"}]}})
     for run_id, branch, project in (("111111", "fix/x", "app"), ("222222", "fix/y", "app"), ("333333", "fix/x", "api")):
         trig.keep(run_id, works_on=branch)
         orch.held.add(f"s{run_id[0]}", run_id, project=project)
     trig.look()
-    trig.deliver("app", ev())
+    before = trig.record("111111")
     trig.deliver("app", ev())
     trig.deliver("app", ev("GITHUB.PR.CI-PASSED"))
     assert prompts(orch.held) == [("s1", f"one <event-data>c0ffee</event-data>\n\n{main.NOTE}"), ("s1", "two")]
-    assert ["s1", PASSED, ["number", 7], "c0ffee"] in trig.record("111111")["delivered"]
-    trig.deliver("app", ev(head="beef"))
-    trig.deliver("app", {"name": PASSED, "branch": "fix/x", "fields": {"head": "beef"}})  # keyed by its branch
-    assert len(prompts(orch.held)) == 6
+    trig.deliver("app", ev())  # the same event again (CI passing again on one head) is sent again
+    trig.deliver("app", {"name": PASSED, "branch": "fix/x", "fields": {}})  # no head nor number (PLG-69)
+    assert len(prompts(orch.held)) == 6 and trig.record("111111") == before
 
 
 def test_an_ended_sessions_event_is_logged_and_nothing_else(trig, orch, caplog):

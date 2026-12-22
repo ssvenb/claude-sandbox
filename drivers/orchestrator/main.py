@@ -22,7 +22,7 @@ nothing from the polling service (ORC-97, ORC-111).
 
 It watches every session of the sandbox service, whether or not an orchestrator run is open, and
 delivers the polling service's events to them as their roles' `triggers` say (Triggers, ORC-269..ORC-276,
-ORC-282, ORC-283).
+ORC-283).
 
 Nothing a run's socket carries is trusted. For every request it checks that the project is one of
 the group's, that the role is not the orchestrator's own nor one that orchestrates the group (and one
@@ -491,7 +491,7 @@ def hung_up(conn):
         return True
 
 
-# --- event triggers (ORC-269..ORC-276, ORC-282, ORC-283) ---------------------------------------------
+# --- event triggers (ORC-269..ORC-276, ORC-283) ---------------------------------------------------
 
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")  # a `{<name>}` in a trigger's message (ORC-273)
 MOST = 200  # characters of an event's value inserted at most (ORC-283: ORC-82's longest branch name)
@@ -559,8 +559,8 @@ class Triggers:
     every LOOK seconds, whoever started it; each live one's triggers taken from its role when it is first
     seen live (its start or resume) and kept in its run's record (ORC-270); the projects with a live
     session with triggers wanted and subscribed to at the polling service, naming no interval (ORC-111);
-    each event they send handed to the live sessions of its project on its branch, at most once by its
-    key, kept in the run's record before it is sent (ORC-282). It runs no plugin code (ORC-276)."""
+    each event they send handed to the live sessions of its project on its branch every time it comes,
+    nothing of it kept (ORC-272). It runs no plugin code (ORC-276)."""
 
     def __init__(self, held, env, polling=polling):
         self.held, self.env, self.polling = held, env, polling
@@ -677,25 +677,8 @@ class Triggers:
                              "delivered to it (nothing sent, nothing resumed)")
                 continue
             messages = [t["message"] for t in self.triggers(s) if t["event"] == name]
-            if messages and self.first(s, event):
-                for message in messages:
-                    self.held.prompt(s["id"], filled(message, event))
-
-    def first(self, s, event):
-        """Whether the session has not had this event yet, by its key (ORC-282): kept in its run's
-        record now, before it is sent, so that it is sent once, also after either service restarts."""
-        fields = event["fields"]
-        key = [s["id"], event["name"], ["number", fields["number"]] if "number" in fields else ["branch", event["branch"]],
-               fields.get("head")]
-        new = []
-
-        def add(rec):
-            had = rec.get("delivered") if isinstance(rec.get("delivered"), list) else []
-            if key not in had:
-                new.append(key)
-                rec["delivered"] = [*had, key]
-        records.amend(self.env, s["run_id"], add)
-        return bool(new)
+            for message in messages:
+                self.held.prompt(s["id"], filled(message, event))
 
 
 # The tools of ORC-55, each an op of the service's on a run's socket (ORC-216), and the Orchestrator's

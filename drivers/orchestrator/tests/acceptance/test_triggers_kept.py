@@ -37,7 +37,8 @@ def test_ORC_270_a_resumed_session_takes_its_roles_triggers_as_they_are_then(hub
     hub.roles({"coder": {"triggers": [trig(PASSED, "Rail new")]}})
     r = hub.resume("a5a5a5")
     assert hub.fire([event(head="3333cc")], lambda: has(hub.sent(r["id"]), "Rail")), hub.sent(r["id"])
-    assert has(hub.sent(r["id"]), "Rail") == ["Rail new"], f"ORC-270: {hub.sent(r['id'])}"
+    # ORC-272: fire's source repeats the event each refresh, each repeat delivered: only which triggers counts
+    assert set(has(hub.sent(r["id"]), "Rail")) == {"Rail new"}, f"ORC-270: {hub.sent(r['id'])}"
 
 
 def test_ORC_272_the_same_event_emitted_again_reaches_the_session_again(hub):
@@ -76,6 +77,8 @@ def test_ORC_272_nothing_of_a_delivered_event_is_kept_in_the_runs_record(hub):
     neither its head nor its number)."""
     hub.roles({"coder": {"triggers": [trig(APPROVED, "Curlew")]}})
     s = hub.start("d3d3d3")
+    assert hub.until(lambda: "Curlew" in hub.record_file("d3d3d3").read_text(), 15), \
+        f"ORC-270: the session's triggers are not in its run's record: {hub.record_file('d3d3d3').read_text()}"
     before = hub.record_file("d3d3d3").read_text()
     assert hub.fire([event(APPROVED, number=4242, head="feedface99")],
                     lambda: has(hub.sent(s["id"]), "Curlew")), hub.sent(s["id"])

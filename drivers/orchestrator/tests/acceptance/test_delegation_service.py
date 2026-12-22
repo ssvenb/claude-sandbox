@@ -625,61 +625,40 @@ def during(agent, ids, timeout, change):
     return json.loads(result["content"][0]["text"])
 
 
-def cis(changed):
-    return [(c["id"], c.get("pull", {}).get("ci")) for c in changed]
-
-
 def idle(agent, *sids):
     for s in sids:
         agent.until(s, lambda r: r["session"]["status"] == "idle")
         settled(agent, s)
 
 
-def test_ORC_97_ci_turning_pending_is_no_change_and_the_same_result_again_is_one(world, ci):
-    """ORC-97: the pull request's CI turning `ok` or `fail` counts; turning `pending` alone does not
-    end a wait; `fail`, then `pending`, then `fail` counts once more."""
+def test_ORC_97_a_pull_requests_ci_is_no_change(world, ci):
+    """ORC-97 (changed): the CI of the open pull request on a session's branch counts no more: its
+    turning `fail`, `pending` or `ok` ends no wait."""
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="look around", branch="fix/x")[0]["id"]
     idle(agent, sid)
-    assert cis(during(agent, [sid], 10, lambda: ci("fail"))) == [(sid, "fail")], "ORC-97: pending to fail"
-    changed = during(agent, [sid], 4, lambda: ci("pending"))
-    assert changed == [], f"ORC-97: CI turning pending counted: {changed}"
-    assert cis(during(agent, [sid], 10, lambda: ci("fail"))) == [(sid, "fail")], \
-        "ORC-97: fail, pending, fail must count once more"
-    changed = during(agent, [sid], 4, lambda: ci("pending"))
-    assert changed == [], f"ORC-97: CI turning pending counted: {changed}"
-    assert cis(during(agent, [sid], 10, lambda: ci("ok"))) == [(sid, "ok")], "ORC-97: pending to ok"
+    for status in ("fail", "pending", "fail", "ok"):
+        changed = during(agent, [sid], 4, lambda: ci(status))
+        assert changed == [], f"ORC-97: the pull request's CI turning {status} counted as a change: {changed}"
 
 
-def test_ORC_97_a_ci_result_after_an_unreported_pending_counts_though_it_is_the_same(world, ci):
-    """ORC-97: fail (reported), then pending that no answer reports (the service has it through a wait
-    on another session of the project), then fail again counts as a change."""
+def test_ORC_98_ORC_217_an_answer_names_no_pull_request_nor_its_ci(world, ci):
+    """ORC-98 (changed): each changed session's id, run id, status and `next`, and nothing of the pull
+    request on its branch, though its project's view has one with green CI; ORC-217: the change after
+    the orchestrator's own send_message is what counts, not the CI."""
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="look around", branch="fix/x")[0]["id"]
-    other = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    idle(agent, sid, other)
-    assert cis(during(agent, [sid], 10, lambda: ci("fail"))) == [(sid, "fail")]
-    assert during(agent, [other], 4, lambda: ci("pending")) == []
-    changed = during(agent, [sid], 10, lambda: ci("fail"))
-    assert cis(changed) == [(sid, "fail")], f"ORC-97: fail, unreported pending, fail must count: {changed}"
-
-
-def test_ORC_217_a_ci_result_not_yet_reported_counts_after_send_message(world, ci):
-    """ORC-217: send_message takes the session's status and question as seen, not its pull request's
-    CI: a CI result (ok, from pending) the service had through a wait on another session of the
-    project, but no answer reported, still ends the next wait on the session."""
-    agent = world.open()
-    sid = agent.tool("start_session", project="app", role="coder", task="look around", branch="fix/x")[0]["id"]
-    other = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    idle(agent, sid, other)
-    assert during(agent, [sid], 3, lambda: None) == []  # the service has app's view: CI pending, seen
-    assert during(agent, [other], 4, lambda: ci("ok")) == []
+    idle(agent, sid)
+    during(agent, [sid], 4, lambda: ci("ok"))  # the service has app's view: its pull request's CI green
+    agent.tool("list_sessions")
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
-    changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=6)
     agent.tool("interrupt_session", id=sid)
-    assert cis(changed) == [(sid, "ok")], \
-        f"ORC-217: the CI result not reported yet must still count after send_message: {changed}"
+    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
+    assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
+    assert set(changed[0]) == {"id", "run_id", "status", "next"}, \
+        f"ORC-98: the answer has more than id, run id, status and next: {changed[0]}"
 
 
 def test_ORC_158_a_second_wait_answers_the_open_one_at_once_with_an_empty_list(world):

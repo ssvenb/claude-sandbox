@@ -65,6 +65,14 @@ def plugin_suggestions(plugin, group, value):
         raise ValueError(str(e)) from None
 
 
+def _events(value):
+    """The event names a manifest declares (PLG-68), by source: {} where it declares none; a source
+    whose names are not a list, and a name that is not a non-empty string, left out."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: [n for n in v if isinstance(n, str) and n] for k, v in value.items() if isinstance(k, str) and isinstance(v, list)}
+
+
 def plugin_manifests():
     """Every plugin the sandbox ships, as its manifest says, for the page's configuration dialog:
     the settings it declares, and its section from the example config."""
@@ -80,7 +88,7 @@ def plugin_manifests():
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
                       **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
                       **({"suggest": True} if isinstance(meta.get("suggest"), str) else {}),
-                      "settings": meta.get("settings", [])})
+                      "events": _events(meta.get("events")), "settings": meta.get("settings", [])})
     return found
 
 

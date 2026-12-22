@@ -93,13 +93,22 @@ def test_a_filter_that_is_none_is_said_not_raised():
     assert view["notes"] == ["b's map filter failed: not a filter: 'oops'", "b's map filter failed: not a filter: ['map']"]
 
 
+def test_a_parts_other_keys_are_kept_in_the_view_a_later_parts_over_an_earlier_s_never_the_bases():
+    """PLG-23: a key no part has, and an item's other fields, kept as the source returned them."""
+    part = {"run_items": [{"title": "a", "url": "u", "sha": "c0", "reviews": [{"id": 1}]}], "raw": {"k": 1}}
+    assert compose.check(part, "p") is part
+    view = compose.merge([part, {"raw": {"k": 2}, "checkout": "x"}, {"other": [1]}], base={"checkout": "/c"})
+    assert view["raw"] == {"k": 2} and view["other"] == [1] and view["checkout"] == "/c"
+    assert view["run_items"] == part["run_items"]
+
+
 def test_a_part_is_checked_against_its_shape():
     good = {"lists": [{"title": "t", "items": [{"title": "a", "url": "u"}]}], "run_items": [], "session_items": [],
             "live": [{"title": "d", "url": "u", "run_id": "0a1b2c"}], "notes": ["n"], "branches": [],
             "branches_error": "e", "on_status": {"p": ["n"]}}
     assert compose.check(good, "p") is good
     for bad, why in (({"notes": [1]}, "notes not of their shape"), ({"live": ["/f"]}, "live not of their shape"),
-                     ({"on_status": {"q": ["s"]}}, "declares for another plugin: q"), ({"x": 1}, "has what no part has: x"),
+                     ({"on_status": {"q": ["s"]}}, "declares for another plugin: q"), ({"commands": {}}, "has what no part has: commands"),
                      ({"on_status": {"p": []}}, "on_status not of their shape"), ("x", "is str, not an object")):
         with pytest.raises(ValueError, match=why):
             compose.check(bad, "p")

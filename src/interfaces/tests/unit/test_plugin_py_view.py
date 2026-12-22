@@ -194,8 +194,8 @@ def test_a_source_of_a_plugin_that_declares_its_status_command_returns_none():
 
 @pytest.mark.parametrize("said, notes", [
     ([1], [f"{WHO}: returned list, not its part of the view."]),
-    ({"lists": [{"items": []}], "run_items": "x", "junk": 1, "notes": ["kept"]},
-     ["kept", f"{WHO}: left out what is not its part of the view: junk, lists, run_items."]),
+    ({"lists": [{"items": []}], "run_items": "x", "commands": {"p": {}}, "notes": ["kept"]},
+     ["kept", f"{WHO}: left out what is not its part of the view: commands, lists, run_items."]),
     ({"branches_error": 1, "notes": [2]}, [f"{WHO}: left out what is not its part of the view: branches_error, notes."]),
 ])
 def test_what_is_not_a_sources_part_is_left_out_with_a_note_naming_the_plugin_and_the_source(said, notes):

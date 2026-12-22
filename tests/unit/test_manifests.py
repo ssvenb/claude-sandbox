@@ -347,7 +347,7 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     assert "Call `read_session` only on a session whose status or question changed" in steer  # ORC-105
     assert "very regular intervals" not in steer and "; `sleep` between" not in briefing
     flat = " ".join(briefing.split())
-    assert "(`gh pr checks`, `gh run`); before that, learn of its CI changes from `wait_sessions` alone" in flat  # ORC-104
+    assert "(`gh pr checks`, `gh run`); before that, learn of its CI from your sessions' reports alone (`read_session`)" in flat  # ORC-104
     assert "not done until the pull request into its default branch has green CI on its head commit" in flat  # ORC-104
     assert "`git merge-tree --write-tree --name-only origin/BASE origin/BRANCH`" in flat  # ORC-107
     assert "the quality engineer where every conflicted file lies under its push paths" in flat  # ORC-107
@@ -407,8 +407,8 @@ def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_
     assert ("`--approve` on a pull request ready for review with no blocking finding and green CI on its head commit"
             in finishing)  # ORC-119
     assert "on a draft with no blocking finding, `--comment` that says so" in finishing  # ORC-119
-    assert ("wait until the coder marks it ready for review and its CI has finished on its head commit "
-            "(`gh pr checks <number> --watch`), and approve it where that CI is green") in finishing  # ORC-119
+    assert ("end your turn until you are messaged that the coder marked it ready for review and that its CI has "
+            "finished on its head commit, and approve it where that CI is green") in finishing  # ORC-119, ORC-280
     assert "`--request-changes` where anything blocks" in finishing
     assert "Post only blocking findings in the pull request" in finishing  # ORC-118
 
@@ -609,10 +609,11 @@ def test_the_example_coder_opens_a_draft_and_marks_it_ready_only_after_the_revie
     assert ("Where it comments that it found no blocking finding, mark the pull request ready for review "
             "(`gh pr ready`)") in finishing  # ORC-145
     assert "turn it back into a draft (`gh pr ready --undo`) before you push a fix" in finishing  # ORC-146
-    assert "the fix needs a new review, so wait for it as above" in finishing  # ORC-146
+    assert ("the fix needs a new review, so end your turn until you are messaged with the reviewer's new review"
+            in finishing)  # ORC-146, ORC-280
     assert "tell your user that the fix needs a new review" not in finishing
-    assert ("Where it requests changes, fix them, push, watch CI until it is green again, and wait for its next "
-            "review.") in finishing  # ORC-152, the first two rounds (ORC-153)
+    assert ("Where it requests changes, fix them and push, then end your turn until you are messaged with its next "
+            "review.") in finishing  # ORC-152, the first two rounds (ORC-153), ORC-280
     assert ("The task is not finished until the reviewer has approved the pull request and its CI is green."
             in finishing)  # ORC-152
     assert ("Stop once the reviewer has requested changes a third time: fix the requested changes of the first two "
@@ -624,7 +625,8 @@ def test_the_example_reviewer_stays_with_its_pull_request_until_it_approves():
     finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
     assert "Stay with the pull request until you approve it or stop" in finishing
     assert ("after you requested changes, or after the coder turned the pull request back into a draft, review again "
-            "what the coder pushed since your last review, once CI has finished on the new head commit") in finishing
+            "what the coder pushed since your last review when you are messaged that CI has finished on the new head "
+            "commit") in finishing  # ORC-280
     assert "the coder turns it back into a draft and pushes a fix: review that as above" in finishing
     assert "stop once you have requested changes a third time" in finishing
 
@@ -696,5 +698,5 @@ def test_the_examples_readme_names_every_example_role_and_the_draft_step():
 def test_the_example_coder_waits_for_the_review_once_it_opened_its_draft():
     """ORC-218."""
     finishing = " ".join(_section(_briefing("coder"), "## Finishing", None).split())
-    assert ("Once you have opened a draft pull request, do not end your turn: wait for the reviewer's review of "
-            "its head commit") in finishing
+    assert ("Once you have opened a draft pull request, end your turn: you will be messaged when its CI has "
+            "finished and when the reviewer reviews its head commit") in finishing

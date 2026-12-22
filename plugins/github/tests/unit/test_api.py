@@ -67,11 +67,29 @@ def test_pulls_gives_each_open_pull_request_its_last_commits_checks(api, github)
                            {"number": 3, "commits": {"nodes": []}}]},  # no commits
         "merged": {"nodes": [{"number": 9}]}}}})]
     assert github.pulls(API, "ghs-tok", "o", "r") == {
-        "open": [{"number": 1, "statusCheckRollup": checks}, {"number": 2, "statusCheckRollup": []},
-                 {"number": 3, "statusCheckRollup": []}],
+        "open": [{"number": 1, "statusCheckRollup": checks, "reviews": []}, {"number": 2, "statusCheckRollup": [], "reviews": []},
+                 {"number": 3, "statusCheckRollup": [], "reviews": []}],
         "merged": [{"number": 9}]}
     [(method, at, body, token)] = api.calls  # one query, as the token given
     assert (method, at, body["variables"], token) == ("POST", f"{API}/graphql", {"owner": "o", "name": "r"}, "Bearer ghs-tok")
+
+
+def test_pulls_gives_each_open_pull_request_its_reviews(api, github):
+    """GH-35: each review's id, its reviewer's login and its state."""
+    reviews = {"nodes": [{"databaseId": 5, "author": {"login": "rita"}, "state": "APPROVED"},
+                         {"databaseId": 6, "author": None, "state": "COMMENTED"}]}
+    api.replies = [(200, {"data": {"repository": {"open": {"nodes": [{"number": 1, "reviews": reviews}]}, "merged": {}}}})]
+    assert github.pulls(API, "t", "o", "r")["open"][0]["reviews"] == [
+        {"id": 5, "login": "rita", "state": "APPROVED"}, {"id": 6, "login": "", "state": "COMMENTED"}]
+    assert "reviews(" in api.calls[0][2]["query"]
+
+
+def test_runs_are_the_repos_latest_workflow_runs_in_one_request(api, github):
+    """GH-41."""
+    api.replies = [(200, {"total_count": 1, "workflow_runs": [{"id": 1}]})]
+    assert github.runs(API, "t", "o", "r") == [{"id": 1}]
+    [(method, at, _, _)] = api.calls
+    assert (method, at) == ("GET", f"{API}/repos/o/r/actions/runs?per_page=100")
 
 
 def test_issues_are_the_open_ones(api, github):

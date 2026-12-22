@@ -108,7 +108,7 @@ def register(api):
         "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
         "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
         "branches": [{"branch": "main", "date": "2026-12-01"}], "branches_error": "partly",
-        "notes": ["first", "second", "Plugin 'lister': source 's': left out what is not its part of the view: junk."]}}
+        "notes": ["first", "second"], "junk": 1}}  # PLG-23: any other key kept as it was returned
 
 
 def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, polled):
@@ -341,8 +341,15 @@ class Asked(views.Views):
         return self.done
 
 
+# The forge operations as the github plugin's manifest declares them (PLG-55, PLG-68).
+FORGE = {"forge.create-branch": {"takes": {"name": "string"}, "answers": {"created": "boolean", "message": "string"}},
+         "forge.merge": {"takes": {"number": "integer", "base": "string"},
+                         "answers": {"merge_commit": "string", "message": "string"}}}
+
+
 def view(**provides):
-    return {"plugins": ["a", *provides], "provides": provides, "notes": []}
+    return {"plugins": ["a", *provides], "provides": provides, "notes": [],
+            "operations": {p: {n: FORGE[n] for n in ops if n in FORGE} for p, ops in provides.items()}}
 
 
 def test_provided_runs_the_one_providers_action_with_the_argument_and_answers_the_declared_fields():
@@ -375,11 +382,26 @@ def test_provided_refuses_none_or_two_providers_running_nothing(provides, says):
     assert not [a for a in client.asked if a[0] == "action"]
 
 
-def test_provided_refuses_an_operation_the_core_does_not_declare():
+def test_provided_runs_no_operation_no_enabled_plugin_provides():
+    """PLG-55, PLG-59: the sandbox declares none itself: one no provider declares is provided by none."""
     client = Asked(view(hub=["forge.merge"]))
-    with pytest.raises(views.NotProvided, match="no operation the sandbox declares"):
+    with pytest.raises(views.NoProvider, match="provides forge.delete-repo"):
         client.provided("app", "forge.delete-repo", {})
-    assert client.asked == []
+    assert not [a for a in client.asked if a[0] == "action"]
+
+
+def test_provided_answers_the_fields_its_providers_manifest_declares_each_of_its_json_type():
+    """PLG-61, PLG-68: the declared fields alone, of the declared JSON types; another field's type fails."""
+    declared = {"s": "string", "b": "boolean", "n": "number", "i": "integer", "o": "object", "a": "array"}
+    good = {"s": "x", "b": False, "n": 1.5, "i": 2, "o": {}, "a": [], "extra": 1}
+    client = Asked({**view(kit=["kit.stamp"]), "operations": {"kit": {"kit.stamp": {"takes": {}, "answers": declared}}}},
+                   {"done": True, "message": "", "result": good})
+    assert client.provided("app", "kit.stamp", {}) == {k: good[k] for k in declared}
+    for field, wrong in (("s", 1), ("b", 0), ("n", True), ("i", 1.5), ("i", False), ("o", []), ("a", {})):
+        client = Asked({**view(kit=["kit.stamp"]), "operations": {"kit": {"kit.stamp": {"takes": {}, "answers": declared}}}},
+                       {"done": True, "message": "", "result": {**good, field: wrong}})
+        with pytest.raises(views.ProviderFailed, match=f"Plugin 'kit' failed kit.stamp: its answer has a .* as {field} "):
+            client.provided("app", "kit.stamp", {})
 
 
 @pytest.mark.parametrize("done, says", [

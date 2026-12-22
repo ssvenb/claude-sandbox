@@ -193,10 +193,10 @@ def test_a_session_started_at_an_effort_reasons_at_it(world):
     assert heard()[0] == {"type": "effort", "level": "high"}
 
 
-def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_deletes_it(world, short_tmp, monkeypatch):
-    """ORC-96..ORC-99, ORC-94, ORC-95, ORC-110, ORC-111: through its MCP server, on a real session
-    daemon; the project's view, which a polling service of its own process keeps (its job the test's
-    stand-in: the plugins are tested on their own), gives the pull request's CI."""
+def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world, short_tmp, monkeypatch):
+    """ORC-96..ORC-99, ORC-94, ORC-95, ORC-111: through its MCP server, on a real session daemon; the
+    pull request's CI in the project's view, which a polling service of its own process keeps (its job
+    the test's stand-in: the plugins are tested on their own), is no change and no part of an answer."""
     monkeypatch.setattr(main, "LOOK", 0.05)
     monkeypatch.setattr(main, "AGAIN", -1)  # each wait here read the previous answer (ORC-112: its own test)
     served = Served(short_tmp, monkeypatch, env=world.env)
@@ -220,6 +220,7 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
                 return mine[0]
         raise AssertionError("no such change")
     asked = waited(lambda c: c["status"] == "question")
+    assert set(asked) == {"id", "run_id", "status", "next"}  # ORC-98: nothing of its pull request
     read, _ = world.tool("read_session", id=sid)
     assert read["question"] and asked["next"] == read["next"]
     world.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "SQLite"})
@@ -228,7 +229,7 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
 
     pull("ok")
     served.client().refresh("app")  # as the dashboard's cleanup offers would: its source called again (POLL-17)
-    assert waited(lambda c: c.get("pull", {}).get("ci") == "ok")["pull"]["url"] == "https://github.com/o/app/pull/7"
+    assert world.tool("wait_sessions", ids=[sid], timeout=2)[0] == []  # ORC-97: its CI turning ok is no change
     assert len(served.world.calls()) == 2  # its one source: once when first asked, once refreshed; never by a wait
     served.stop()
 

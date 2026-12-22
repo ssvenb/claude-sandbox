@@ -34,8 +34,9 @@
 (declare-const role-missing Bool)    ; a setting of type role, or a list of roles, names a role roles.json does not hold (WEB-185)
 (declare-const model-unlisted Bool)  ; a role's model for a group: the agent's list could be read and lacks it,
                                      ; and it is not the one roles.json already holds for that role and group (WEB-281)
+(declare-const triggers-bad Bool)    ; a role's triggers is not a list of objects of exactly a non-empty event and message (WEB-327)
 (define-fun save () Bool (= event e-save))
-(define-fun saved () Bool (and save typed-ok (not role-missing) (not model-unlisted)))
+(define-fun saved () Bool (and save typed-ok (not role-missing) (not model-unlisted) (not triggers-bad)))
 
 ; Deleting.
 (declare-const has-sessions Bool)    ; the project has sessions
@@ -79,6 +80,7 @@
 (outcome write (refused) false)                      ; the file saved
 (outcome names-role (named) false)                    ; a refusal names the role
 (outcome names-model (named) false)                   ; a refusal names the model and the group
+(outcome names-trigger (named) false)                 ; a refusal names the setting and each entry at fault
 (outcome kept (unknown-keys) false)                  ; what the form has no control for
 (outcome next-session (reads-file) false)
 (outcome deletes (project-file-only group-and-settings refused) (or (= event e-del-project) (= event e-del-group)))
@@ -168,7 +170,9 @@
 
 ; --- › Roles -----------------------------------------------------------------------------------------------
 
-(not-modelled WEB-74@818c6a397307 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
+(not-modelled WEB-74@8ccd0d9c8fd2 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
+(not-modelled WEB-326@b401bf58b183 "how a role's triggers are edited and which event names are offered: a standalone fact, cannot conflict")
+(clause WEB-327@7ccb352f7407 (and save triggers-bad) (write refused) (names-trigger named))
 (not-modelled WEB-275@9863866aba67 "a plugin's switch and the orchestrates switch in a role's form: a standalone fact, cannot conflict")
 (clause WEB-186@7c7ca8b95e1a (and form takes-effort) (effort-entry dropdown-five))
 (clause WEB-187@ad080c6d86cf (and form takes-model) (model-entry dropdown-of-listed))

@@ -63,6 +63,12 @@
 (declare-const refresh-fails Bool) ; a later refresh of the run's tokens fails
 (declare-const kept-fresh Bool)  ; view: a token for the same request was minted less than 40 minutes ago
 (declare-const api-error Bool)   ; view: GitHub answers the github plugin's sources with an error, or not at all
+(declare-const rate-answer Bool) ; view: that error says that a rate limit is exceeded (GH-45)
+(declare-const paused Bool)      ; view: an earlier call got such an answer, and its time has not passed (GH-45)
+(declare-const has-last Bool)    ; view: the polling service keeps a last result of the source (POLL-12)
+(declare-const pulls-earlier Bool)  ; view: pulls' job worker has an earlier result (GH-43)
+(declare-const pulls-changed Bool)  ; view: one of the two lists changed since that result was asked for (GH-42)
+(declare-const pulls-old Bool)      ; view: 5 minutes or more have passed since it was asked for (GH-43)
 ; The group's hostTokens as its file holds them, which the web UI may not have written (TOK-63): an
 ; entry not of a role's tokens entry's shape (TOK-03, TOK-38), the github-app one, the gcp one.
 (declare-const poll-wrong Bool)
@@ -117,7 +123,11 @@
 (define-fun gh-ok () Bool (and gh-kind (not gh-fails)))
 (define-fun view-token () Bool (and in-view has-repo gh-ok))     ; the view's github-token
 (define-fun mounted () Bool (and gh-registered (not stops)))     ; the run has its GitHub tokens
-(assert (=> api-error view-token))
+(assert (=> api-error (and view-token (not paused))))   ; a paused source asks nothing, so nothing answers
+(assert (=> rate-answer api-error))
+(assert (=> paused view-token))
+(assert (=> (or pulls-changed pulls-old) pulls-earlier))
+(define-fun gh-answers () Bool (and view-token (not api-error) (not paused)))
 
 ; --- the situation: the settings form ----------------------------------------------------------------------
 
@@ -207,11 +217,12 @@
 (outcome brief-ci (yes no) (and in-run github-on (not stops)))
 (outcome brief-file-issue (yes no) (and in-run github-on (not stops) (or granted-write (not gh-kind))))
 ; The project's view (the github plugin's sources).
-(outcome view-lists (yes no) (and in-view github-on))
-(outcome branches (listed cannot none) (and in-view github-on))
+(outcome view-lists (yes no kept) (and in-view github-on))
+(outcome branches (listed cannot none kept) (and in-view github-on))
 (outcome default-named (yes) false)         ; the view names the repo's default branch, for the start box
 (outcome merged (listed) false)
-(outcome view-note (no-token api-error none) false)
+(outcome view-note (no-token api-error rate-limit none) false)
+(outcome pulls-asks (full lists-only nothing) (and github-on on-github view-token (not api-error)))  ; what a call of pulls asks GitHub for
 ; The settings form.
 (outcome form-asks (yes no) form)
 (outcome form-lists (union own) form)
@@ -333,11 +344,11 @@
 (clause GH-23@9e8ac41bd845 (and mounted granted-write) (brief-file-issue yes))
 (clause GH-11@eeaf5d952943 (and in-run github-on (not gh-kind))
   (gh-mount none) (gh-login nothing) (git-repo none) (git-other none) (brief nothing) (brief-ci no) (brief-file-issue no))
-(clause GH-12@681fe60ca797 (and github-on on-github view-token (not api-error)) (view-lists yes))
-(clause GH-13@17df30904a0a (and github-on on-github view-token (not api-error)) (branches listed))
-(clause GH-33@d1d7eca8ac7e (and github-on on-github view-token (not api-error)) (default-named yes))
+(clause GH-12@681fe60ca797 (and github-on on-github gh-answers) (view-lists yes))
+(clause GH-13@17df30904a0a (and github-on on-github gh-answers) (branches listed))
+(clause GH-33@d1d7eca8ac7e (and github-on on-github gh-answers) (default-named yes))
 (not-modelled GH-14@439cda592385 "a pull request's CI status from its checks: a fact of one pull request, no outcome of the model")
-(clause GH-15@5cf27f6b98db (and github-on on-github view-token (not api-error)) (merged listed))
+(clause GH-15@5cf27f6b98db (and github-on on-github gh-answers) (merged listed))
 (not-modelled GH-16@9185ffd7a3d9 "an offer with a run's last session, for the pull request on the branch its record keeps: the web UI's tidy-up, no outcome of the model")
 (not-modelled GH-17@b51f8cb1d503 "what closing a pull request does: no outcome of the model")
 (not-modelled GH-18@721b42f1b277 "how often the sources are polled (pulls and branch-ci every 10 s, the others every 60 s): timing, no outcome of the model")
@@ -345,7 +356,9 @@
 (clause GH-21@c0a48adc0187 (and in-view github-on has-repo (not view-token))
   (view-lists no) (branches cannot) (view-note no-token))
 (clause GH-24@22be725a1b80 (and in-view github-on (not has-repo)) (view-lists no) (branches none) (view-note none))
-(clause GH-25@e0852ac6a5b7 (and in-view github-on api-error) (view-lists no) (branches cannot) (view-note api-error))
+(clause GH-25@7bc5e0057e1b (and in-view github-on api-error has-last) (view-lists kept) (branches kept))
+(clause GH-25@7bc5e0057e1b (and in-view github-on api-error (not has-last)) (view-lists no) (branches cannot))
+(clause GH-25@7bc5e0057e1b (and in-view github-on api-error (not rate-answer)) (view-note api-error))
 (clause GH-26@14e812e702ab (and in-view github-on) (provides forge-ops))
 (clause GH-27@d0a77164720f (and (= op op-create) forge-answered (not br-on-repo)) (forge-result created))
 (clause GH-27@d0a77164720f (and (= op op-create) forge-answered br-on-repo) (forge-result existed))
@@ -361,7 +374,14 @@
 (not-modelled GH-38@95b7f1dccba3 "which ready and draft events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-39@67783fc7c993 "which review events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-40@f471dbff651a "which merged events two results of pulls make: a fact of two results, no outcome of the model")
-(not-modelled GH-41@d40dba65593e "the branch-ci source and the events two of its results make: a fact of two results, no outcome of the model; where GitHub fails it, GH-25's note")
+(not-modelled GH-41@6465f4a2cbce "the branch-ci source and the events two of its results make: a fact of two results, no outcome of the model; where GitHub fails it, GH-25's note")
+(clause GH-42@ea854096f74f (and github-on on-github gh-answers pulls-earlier (not pulls-changed) (not pulls-old)) (pulls-asks lists-only))
+(clause GH-43@d3ba7271facb (and github-on on-github gh-answers (or (not pulls-earlier) pulls-changed pulls-old)) (pulls-asks full))
+(not-modelled GH-44@27cd361b5544 "branch-ci's conditional request and its earlier result: a fact of two results, no outcome of the model")
+(clause GH-45@1a01db225e94 (and github-on on-github paused) (pulls-asks nothing))
+(clause GH-46@3c57ba63e18c (and in-view github-on (or rate-answer paused)) (view-note rate-limit))
+(clause GH-46@3c57ba63e18c (and in-view github-on paused has-last) (view-lists kept) (branches kept))
+(clause GH-46@3c57ba63e18c (and in-view github-on paused (not has-last)) (view-lists no) (branches cannot))
 
 ; --- SECURITY.md: Plugins › token-auth, › github ----------------------------------------------------------
 

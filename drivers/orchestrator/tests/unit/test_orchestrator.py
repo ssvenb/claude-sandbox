@@ -926,7 +926,7 @@ def test_ORC_108_a_wait_whose_asker_is_gone_leaves_its_change_to_the_next(connec
 
 def test_ORC_300_events_are_delivered_while_it_is_connected_alone_and_it_connects_again(connected):
     c = connected(opened(), refuse=[delegation.Error("failed", "it does not answer")] * 2)
-    assert until(lambda: len(c.triggers) == 1 and c.triggers[0].on)
+    assert until(lambda: len(c.triggers) == 1 and c.triggers[0].on and c.orchestrators)  # connected, and told of its runs
     c.service.ask("r1", "wait_sessions", timeout=60)
     before = c.orchestrators["abc123-0f0f0f0f"]
     c.service.refuse = [delegation.Error("failed", "it restarts")] * 3

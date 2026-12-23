@@ -2,7 +2,7 @@
 
 The PoC engineer's experiments, one directory each (`<NNN>-<slug>/`: README.md, run.sh, results/).
 Here each experiment's number is the ID of the assumption it tests, ASM-nn of
-[research/assumptions.md](../research/assumptions.md), from the docker-stack research (001–024) and the session-cards research (025)
+[research/assumptions.md](../research/assumptions.md), from the docker-stack research (001–024) and the session-cards research (039)
 ([research/docker-stack/](../research/docker-stack/index.md)). All ran on 2026-12-20 in a nested sandbox
 (Docker 29.10.2 in a user namespace, kernel 6.8.0), not on a real host; each README says what that limits.
 
@@ -32,4 +32,4 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 | [022-container-venv](022-container-venv/README.md) | ASM-22 | a container-only `UV_PROJECT_ENVIRONMENT` keeps the shared checkout usable; a shared `.venv` does not | confirmed | 2026-12-20 |
 | [023-systemd-pid1](023-systemd-pid1/README.md) | ASM-23 | systemd as PID 1 fails unprivileged and needs root, CAP_SYS_ADMIN and a writable cgroup | refuted | 2026-12-20 |
 | [024-same-path-marker](024-same-path-marker/README.md) | ASM-24 | a marker's device and inode tell a same-path mount from a missing or different one | confirmed | 2026-12-20 |
-| [025-popover-hint](025-popover-hint/README.md) | ASM-25 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |
+| [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |

@@ -1,10 +1,10 @@
 ---
-tests: [ASM-25]
+tests: [ASM-39]
 verdict: refuted
 ---
-# 025 — `popover="hint"` + `interestfor` without JS in three engines
+# 039 — `popover="hint"` + `interestfor` without JS in three engines
 
-**Assumption (ASM-25)**, from [research/assumptions.md](../../research/assumptions.md) /
+**Assumption (ASM-39)**, from [research/assumptions.md](../../research/assumptions.md) /
 [session-cards/findings/02-patterns.md](../../research/session-cards/findings/02-patterns.md):
 "A `popover="hint"` card opened by `interestfor` on a session window shows on pointer hover and on keyboard
 focus in current Chrome, Firefox and Safari without JS; where not, `showPopover()` on pointerenter/focus does."

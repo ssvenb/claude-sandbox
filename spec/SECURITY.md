@@ -257,3 +257,12 @@ content.
 - **SEC-88** The sandbox shall write to its diagnostics no body of a request or of a response that passes through the credential proxy (its forwarder in the container included) or the upstream proxy, at any level, debug included.
 - **SEC-89** The sandbox shall write to its diagnostics no user content (a chat message, a prompt, the agent's answer, an image, a workspace file's contents), at any level, debug included.
 - **SEC-90** When the sandbox writes an external command's line or the last lines of its standard error to its diagnostics (LOG-24), it shall replace in them each secret value it handed the command (in an argument, an environment variable or a file) with `***`, and write none of the command's environment.
+
+## Tests in CI
+
+What a pull request that CI merges by itself (CI-24) brings in is plugin code, which runs on the host as
+the user (SEC-28) with no person having approved it: the reviewer app's approval is enough.
+
+- **CI-28** CI shall count a review as the approval CI-24 needs only where it approves the pull request's current head commit, is its author's latest review that approves or requests changes, has not been dismissed, and is by the GitHub App `agent-sandbox-reviewer-app` or by a person with write access to the repository: the repository is public, and anyone can submit an approving review.
+- **CI-29** If a pull request's head branch is in another repository (a fork), then CI shall not merge it by CI-24, whoever approved it.
+- **CI-30** CI shall take the auto-merge's code and the rule it applies from the default branch, never from the pull request, and shall run nothing the pull request contains in a run that holds a token that can merge.

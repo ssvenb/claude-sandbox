@@ -2269,7 +2269,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 How the repository's tests are laid out and when CI runs them: unit tests on every push and all of them
 on a pull request that is not a draft, integration and acceptance tests in the integration stage, a pull
-request that is not a draft, and besides only the acceptance tests a push changes.
+request that is not a draft, and besides only the acceptance tests a push changes. And which pull requests
+CI merges by itself.
 
 - **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`); `spec/` is no component: the model check's tests in `spec/tests/` keep no such split and run only as SPEC-10 says.
 - **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
@@ -2306,3 +2307,10 @@ On every push and pull request, the checks beside the tests:
 A superseded run:
 
 - **CI-19** When a newer push to a branch, or a newer pull request event for a pull request, starts a run of a CI workflow, CI shall cancel that workflow's run of the same event kind (push or pull request) for the same branch or pull request that is still queued or in progress for an older commit, and shall cancel no run of the other event kind; the requirements above that name what CI runs on an event hold for the run that is not cancelled so.
+
+A pull request CI merges by itself, the auto-merge (whose approval counts, and what the auto-merge trusts: [SECURITY.md](SECURITY.md#tests-in-ci), CI-28 to CI-30):
+
+- **CI-24** When a pull request into the default branch comes to meet the last of these conditions, whichever that is, CI shall merge it with a merge commit, only while its head is still the commit CI checked them on: it is open and not a draft, it changes only files under `plugins/` (CI-25), its head commit is approved (CI-28), no reviewer's latest review that approves or requests changes requests changes, and its CI is green (CI-26).
+- **CI-25** CI shall take a pull request as changing only files under `plugins/`, for CI-24, only where the complete list of what it changes (CI-07) can be established, names at least one file and has every path under `plugins/`, a renamed or moved file counting with both its old and its new path.
+- **CI-26** CI shall take a pull request's CI as green, for CI-24, only where the tests that CI-05, CI-12 and CI-21 name for it, as a pull request into the default branch that is not a draft, have run on its head commit, and every check and commit status on that commit, each counted by its latest run and the auto-merge's own left out, has finished and none failed (GH-14), a skipped one counting as passed.
+- **CI-27** If a pull request does not meet every condition of CI-24, or GitHub refuses its merge (such as for a merge conflict or the default branch's protection), then CI shall leave it unmerged for a person, bypassing no branch protection, and name in the log of the auto-merge's run each condition not met or GitHub's reason.

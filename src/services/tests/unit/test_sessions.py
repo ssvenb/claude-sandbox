@@ -2,6 +2,7 @@
 in-process, its holder stood in for; and all of them (Sessions): started, taken back, listed."""
 import base64
 import json
+import os
 import queue
 import secrets
 import socket
@@ -67,6 +68,15 @@ def start(kind="run", run_id=None, task=None, images=None, meta=None, **kw):
     s, _ = ALL.start(argv=["run.sh", kind, run_id], cwd="/", run_id=run_id, key=f"/p/{run_id}",
                      meta={"project": "/p", "kind": kind, **(meta or {})}, prompt={"text": task or "", "images": images} if task or images else None, **kw)
     return s
+
+
+def bind(holder, folder):
+    """The socket bound as `folder`/sock, whatever its path's length (an AF_UNIX one is at most 108 bytes)."""
+    fd = os.open(folder, os.O_PATH)
+    try:
+        holder.bind(f"/proc/self/fd/{fd}/sock")
+    finally:
+        os.close(fd)
 
 
 def restored(s, meta=None, saved=None):
@@ -589,7 +599,7 @@ def test_a_session_talks_to_its_holder_on_its_socket(monkeypatch, tmp_path):
     with pytest.raises(FileNotFoundError):
         s._attach(0, tries=1)
     holder = socket.socket(socket.AF_UNIX)
-    holder.bind(str(s.dir / "sock"))
+    bind(holder, s.dir)
     holder.listen()
     (s.dir / "pid").write_text("99")
     s._attach(-5)
@@ -1087,7 +1097,7 @@ def test_a_holder_that_went_without_telling_left_how_it_ended_written_down(monke
     s._fresh()
     s.dir.mkdir(parents=True)
     holder = socket.socket(socket.AF_UNIX)
-    holder.bind(str(s.dir / "sock"))
+    bind(holder, s.dir)
     holder.listen()
     (s.dir / "pid").write_text("99")
     s.exit = None

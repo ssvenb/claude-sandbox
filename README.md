@@ -94,8 +94,8 @@ Once `CODEOWNERS` is on `main`, in this order:
    installation: only then does its approval count towards the review `main` requires, and can it merge.
    Before step 1, its approval alone would satisfy that review on every pull request.
 
-Until all of this is set up, the workflow merges nothing; the log of the `auto-merge` run names a missing
-secret. Without the write permission its `Merge` job fails.
+Until the secrets exist and the app may write, nothing is merged: the log of the `auto-merge` run names a
+missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 

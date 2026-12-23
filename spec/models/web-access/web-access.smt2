@@ -69,8 +69,8 @@
 (declare-const path Path)
 (declare-const published Bool)    ; a live session publishes the demo's run and port
 ; What the server finds for a request for a run's VS Code: its server answers; the project's view has
-; not declared it within 20 s; no run named, no session of it, the plugin not enabled, or its server
-; exits before it listens.
+; not declared it within 20 s; no run named, the plugin not enabled, or its server exits before it
+; listens. That the run has no running session is `session-runs`' to say.
 (declare-datatype Vsc ((v-ok) (v-late) (v-bad)))
 (declare-const vsc Vsc)
 
@@ -96,6 +96,7 @@
 (declare-const hook-fails Bool)   ; an after-sign-in hook failed (AGT-81)
 
 ; VS Code.
+(declare-const session-runs Bool) ; the session runs (a click); a session of the run runs (a request, a server's start)
 (declare-const vsc-error Bool)    ; the run's VS Code server answers the page's first request with an error
 (declare-const tab-open Bool)     ; the page opened a VS Code tab for the run
 (declare-const server-up Bool)    ; the web UI server runs as the run's last session is deleted
@@ -112,6 +113,10 @@
 (define-fun check () Bool (= ev e-check))
 (define-fun dev () Bool (= ev e-dev))
 (define-fun vsc-start () Bool (= ev e-vsc-start))
+
+(assert (=> (= ev e-click) session-runs))   ; an ended session has no button to click (WEB-328)
+(assert (=> vsc-start session-runs))        ; WEB-110's trigger; SBX-16 refuses its container otherwise
+(assert (=> (= vsc v-ok) session-runs))     ; its container went with the session (SBX-14)
 
 (define-fun avail () Bool (or node-ok (and consent sum-ok)))   ; Node there, or installed by WEB-243
 
@@ -187,6 +192,7 @@
 (outcome hook-warning (shown) (and (= ev e-signed-in) hook-fails))   ; the dashboard's warning of the failed hook
 (outcome tab (shows-vscode closed) (or (= ev e-click) (and (= ev e-leave) tab-open))) ; the run's VS Code tab
 (outcome tab-per-run (one) false)
+(outcome vsc-button (none) false)                                    ; the VS Code button among the session's buttons
 (outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's VS Code server and data directory (its container went with the session, SBX-14)
 (outcome image (built) false)                                        ; claude-sandbox-vscode
 (outcome vsc-server (started) vsc-start)                             ; code serve-web, licence accepted
@@ -272,10 +278,11 @@
 
 ; --- REQUIREMENTS.md: Web UI › VS Code -------------------------------------------------------------------
 
-(clause WEB-108@f393a0bfe8cb (and (= ev e-click) (not vsc-error)) (tab shows-vscode) (tab-per-run one))
+(clause WEB-108@7e3051d3b8b6 (and (= ev e-click) session-runs (not vsc-error)) (tab shows-vscode) (tab-per-run one))
+(clause WEB-328@5b0b005a452e (not session-runs) (vsc-button none))
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
-(clause WEB-110@b6b342573edc vsc-start (vsc-server started))
-(clause WEB-110@b6b342573edc (and vsc-start stale) (image built))
+(clause WEB-110@b3ed64d61fd4 vsc-start (vsc-server started))
+(clause WEB-110@b3ed64d61fd4 (and vsc-start stale) (image built))
 (clause WEB-111@7d5377d434de vsc-start (vsc-user user) (vsc-caps none) (vsc-net none))
 (clause WEB-142@42fbf76b12b5 vsc-start (vsc-mounts run-only))
 (clause WEB-112@512ff70f487b (and (= ev e-delete) server-up) (cleanup removed))
@@ -283,8 +290,8 @@
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))
 (clause WEB-116@f77d788269fe vsc-start (vsc-socket user-only))
 (clause WEB-143@c204234bd8f9 (and passes (= path p-vscode) (= vsc v-ok)) (answer vscode))
-(clause WEB-252@5706e542ba7f (and passes (= path p-vscode) (= vsc v-bad)) (answer r502))
-(clause WEB-253@735d57baaf95 (and passes (= path p-vscode) (= vsc v-late)) (answer r503))
+(clause WEB-252@f0c634fd31fe (and passes (= path p-vscode) (or (not session-runs) (= vsc v-bad))) (answer r502))
+(clause WEB-253@960364c37a2a (and passes (= path p-vscode) session-runs (= vsc v-late)) (answer r503))
 (clause WEB-251@50b29cf7d317 (and (= ev e-click) vsc-error) (tab closed))
 (clause WEB-254@9a62cee4096f (and (= ev e-leave) tab-open) (tab closed))
 (not-modelled WEB-117@f0815da23810 "what the plugin's description says, a text: no outcome of the model")

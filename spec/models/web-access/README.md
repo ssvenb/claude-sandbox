@@ -84,8 +84,8 @@ stateDiagram-v2
     Guard --> Api : accepted Host, any other path
     Page --> Unbuilt : web/dist not built (WEB-09)
     Vsc --> VscOk : its server answers (WEB-143)
-    Vsc --> Vsc502 : no run, no session, plugin off, server exits (WEB-252)
-    Vsc --> Vsc503 : view not come within 20 s (WEB-253)
+    Vsc --> Vsc502 : no run, no running session of it, plugin off, server exits (WEB-252)
+    Vsc --> Vsc503 : a session of the run runs, view not come within 20 s (WEB-253)
     Demo --> [*]
     Demo502 --> [*]
     R403 --> [*]
@@ -161,18 +161,21 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
+    state "No VS Code button" as NoButton
     state "VS Code button clicked" as Clicked
     state "Tab of the run's own shows VS Code" as Shown
     state "Tab closed, error shown" as Closed
     state "Server started" as Started
     state "Server stopped, data directory removed" as Removed
 
-    [*] --> Clicked : vs-code enabled, run mirrored
+    [*] --> NoButton : the session has ended (WEB-328)
+    [*] --> Clicked : vs-code enabled, run mirrored, the session runs (WEB-108)
     Clicked --> Shown : its server answers without an error (WEB-108)
     Clicked --> Closed : its server answers with an error (WEB-251)
     Shown --> Closed : the session's page goes with its session (WEB-254)
-    [*] --> Started : first request for the run's VS Code, image built where stale (WEB-110)
+    [*] --> Started : first request for the run's VS Code while a session of it runs, image built where stale (WEB-110)
     Started --> Removed : run's last session deleted while the server runs, its container gone with the session before (WEB-112)
+    NoButton --> [*]
     Shown --> [*]
     Closed --> [*]
     Removed --> [*]

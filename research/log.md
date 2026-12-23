@@ -97,6 +97,10 @@ the inventory and moved to the `jobs` executor on a `runless` network (C5); (3) 
 service instead of one shared, C3 reworded for servers that share a network, and the SVC-01 claim
 narrowed; (4) the isolated mode is per address family: IPv6 off on every network (C1, ASM-37).
 
+## [2026-12-20] ingest | session-cards
+
+Read PR #497 (ce566bb3), the requirements, Linear, MDN (Popover, title) and Primer. Wrote session-cards/ with options A–E; recommended B. Added ASM-39.
+
 ## [2026-12-20] ingest | compose-stack: the PoC engineer's verdicts on ASM-25..ASM-38
 
 Source: lab/025..038 (pull request #501). Set the fourteen rows of assumptions.md: `doable` ASM-26, 27,
@@ -118,6 +122,14 @@ The reviewer found that four lines (results.md, index.md, findings/03 twice) sai
 `inconclusive` assumption matched its hypothesis in the stand-ins. That holds for ASM-25, -37 and
 -38, not for ASM-29: lab/029 had no `br_netfilter`, so ICC off with the module never ran; only root's
 nftables alternative ran, in stand-ins. Corrected there and in options.md's confidence line.
+
+## [2026-12-20] verdict | session-cards ASM-39
+
+PR #503 (lab/039-popover-hint) refuted ASM-39 as worded: `interestfor` opens the hint popover without JS only in Chromium 161, not in Firefox 162 or WebKit 27.2. The `showPopover()` JS fallback passed in all three. Set ASM-39 to `not doable`; session-cards index, options and 02-patterns flagged `not doable` with a note that option B stays feasible with the JS hook.
+
+## [2026-12-23] renumber | session-cards ASM-25 → ASM-39
+
+PR #504 (compose-stack) uses ASM-25..ASM-38 and lab/025..lab/038 for other assumptions and experiments. The user kept both pull requests, so the session-cards assumption is now ASM-39 (was ASM-25) and its experiment lab/039-popover-hint (was lab/025-popover-hint), also in the entries above. A deliberate exception to "an ASM ID never changes": the old ID never reached the default branch for this assumption. Content, status and recommendation unchanged.
 
 ## [2026-12-23] lint | compose-stack: review of the merge with main
 

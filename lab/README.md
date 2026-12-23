@@ -5,9 +5,11 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 [research/assumptions.md](../research/assumptions.md): 001–024 from the docker-stack research
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
-"networks only" verdict rests on). All ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+"networks only" verdict rests on), 039 from the session-cards research
+([research/session-cards/](../research/session-cards/index.md)). All ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
-containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends). Each
+containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
+Playwright container with headless Chromium, Firefox and WebKit builds. Each
 README says what that limits, and where a verdict needs a real host, the commands to decide it there.
 
 | Experiment | Tests | Assumption (short) | Verdict | Date |
@@ -50,3 +52,4 @@ README says what that limits, and where a verdict needs a real host, the command
 | [036-web-relay-run-network](036-web-relay-run-network/README.md) | ASM-36 | the web server relays HTTP and WebSocket over a run network; the agent reaches none of its listeners | confirmed | 2026-12-20 |
 | [037-ipv6-default-on](037-ipv6-default-on/README.md) | ASM-37 [NET] | with IPv6 on by daemon default, `EnableIPv6=false` or both modes isolated leave no way in (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |
+| [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |

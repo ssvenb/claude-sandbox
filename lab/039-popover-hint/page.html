@@ -1,0 +1,29 @@
+<!doctype html><meta charset=utf-8>
+<style>
+body{margin:0;font:14px sans-serif}
+.row{display:flex;gap:8px;overflow-x:auto;width:300px;height:60px;margin:20px;border:1px solid #888}
+.card{flex:0 0 120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:40px;border:1px solid #333;background:#eee;color:inherit;font:inherit;text-align:left}
+[popover]{margin:0;width:260px;border:1px solid #333;background:#ffe;position-area:bottom span-right;position-try-fallbacks:flip-block}
+#far{height:30px}
+</style>
+<div class=row id=row>
+  <button class=card id=c1 interestfor=p1>Session one with a very long title</button>
+  <button class=card id=c2 interestfor=p2>Session two</button>
+  <button class=card id=c3 interestfor=p3>Session three</button>
+</div>
+<div id=p1 popover=hint>Full: session one with a very long title — doing X, role Y, items 3</div>
+<div id=p2 popover=hint>Full: session two</div>
+<div id=p3 popover=hint>Full: session three</div>
+<button id=far>elsewhere</button>
+<script>
+// JS fallback, only when ?js=1 (also explicit anchoring for engines without anchor positioning of popovers)
+if (location.search.includes('js=1')) for (const c of document.querySelectorAll('.card')) {
+  const p = document.getElementById(c.getAttribute('interestfor'));
+  c.removeAttribute('interestfor');
+  const show = () => { if (!p.matches(':popover-open')) { const r = c.getBoundingClientRect(); p.style.position='fixed'; p.style.left=r.left+'px'; p.style.top=r.bottom+4+'px'; p.showPopover(); } };
+  const hide = () => { if (p.matches(':popover-open')) p.hidePopover(); };
+  c.addEventListener('pointerenter', show); c.addEventListener('focusin', show);
+  c.addEventListener('pointerleave', () => { if (document.activeElement !== c) hide(); });
+  c.addEventListener('focusout', hide);
+}
+</script>

@@ -218,6 +218,14 @@ class Branch(Shape):
     default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on (GH-33, GW-42)")
 
 
+class SourceCall(Shape):
+    """How the last call of one of a project's sources went, as its view says it (POLL-39)."""
+    plugin: str
+    source: str
+    last_call: Literal["succeeded", "failed", "not yet"]
+    error: Optional[str] = Field(None, description="Why it failed")
+
+
 class ProjectInfo(Shape):
     """What a project's plugins say about it (its view, as the polling service composed it), as far as the page is concerned."""
     lists: List[ItemList]
@@ -228,6 +236,7 @@ class ProjectInfo(Shape):
     session_items: Optional[List[Item]] = None
     branches: Optional[List[Branch]] = Field(None, description="Its remote's branches, as a plugin listed them; none listed: null")
     branches_error: Optional[str] = Field(None, description="Why its branches could not be listed")
+    sources: Optional[List[SourceCall]] = None
     repo: Optional[str] = Field(None, description="Its repo (the core's REPO_URL): a git URL, or none")
 
 

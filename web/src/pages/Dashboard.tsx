@@ -22,7 +22,7 @@ import { byOrchestrator, projectName } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
 import { branchesIn, endedIn, isLive, listedIn, rowItems, runGroups } from '../lib/board';
 import { resumeOfRun, runOn, runningOf, topRun } from '../lib/runs';
-import { branchChoices } from '../lib/branches';
+import { branchChoices, branchesError } from '../lib/branches';
 import { roleFor, sessionFor } from '../lib/resolve';
 import { notify } from '../lib/notices';
 import { Notices } from '../components/common/Notices';
@@ -93,8 +93,7 @@ export default function Dashboard() {
   }));
   const branches: Record<string, Branches> = Object.fromEntries(state.projects.map(p => {
     const info = plugins[p];
-    const error = info?.branches_error ?? (info && !info.branches ? 'no plugin of the project lists its branches' : null);
-    return [p, { choices: branchChoices(p, info, state.sessions, state.roles), error }];
+    return [p, { choices: branchChoices(p, info, state.sessions, state.roles), error: branchesError(info) }];
   }));
   const projectGroups = state.groups ?? [];
   // The projects by project group, in the order settings.json lists them; those of no group it

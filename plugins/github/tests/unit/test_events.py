@@ -105,8 +105,8 @@ def test_each_branchs_latest_commit_whose_runs_all_finished_gives_its_ci_event(p
         ("github.branch.ci-failed", "a2", "r21")]
 
 
-def test_a_result_without_a_token_between_two_good_ones_replays_nothing(plugin):
-    """POLL-41: a source's result without a token ({}) is no previous result, so the good result after it
+def test_a_result_without_a_repo_between_two_good_ones_replays_nothing(plugin):
+    """POLL-41: a source's result without a repo ({}) is no previous result, so the good result after it
     gives no events; nor does that one itself."""
     good = pulls(pr(3, status="ok", reviews=[(9, "rita", "CHANGES_REQUESTED")]), pr(9, merged=True))
     assert plugin.pull_events(good, {}) == [] and plugin.pull_events({}, good) == []

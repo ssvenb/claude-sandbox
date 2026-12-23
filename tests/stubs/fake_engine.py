@@ -2,6 +2,7 @@
 /v1.41/containers/create, which the tests' docker stand-ins (CLIs, which keep their containers in
 files) cannot answer. `on_create(name, body)` keeps the container where its CLI stand-in finds it
 and answers its id, or raises Answer for an error status."""
+import fcntl
 import json
 import os
 import socketserver
@@ -80,15 +81,17 @@ def fake_docker_create(directory, name, body):
     with open(os.path.join(directory, "calls.jsonl"), "a") as f:
         f.write(json.dumps(["create", name, body]) + "\n")
     state = os.path.join(directory, "containers.json")
-    kept = []
-    if os.path.exists(state):
-        with open(state) as f:
-            kept = json.load(f)
-    cid = f"{len(kept) + 1:064x}"
-    kept.append({"Id": cid, "Name": "/" + name, "Image": body["Image"], "create": body,
-                 "Config": {"Tty": body["Tty"], "Labels": body["Labels"]}, "State": {"Status": "created"},
-                 "NetworkSettings": {"Ports": {}}})
-    with open(state + f".{os.getpid()}-{threading.get_ident()}.tmp", "w") as f:  # whole, or not at all: another session may read it now
-        json.dump(kept, f)
-    os.replace(state + f".{os.getpid()}-{threading.get_ident()}.tmp", state)
+    with open(os.path.join(directory, "containers.lock"), "w") as lock:  # fake_docker.py's changing()
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = []
+        if os.path.exists(state):
+            with open(state) as f:
+                kept = json.load(f)
+        cid = f"{len(kept) + 1:064x}"
+        kept.append({"Id": cid, "Name": "/" + name, "Image": body["Image"], "create": body,
+                     "Config": {"Tty": body["Tty"], "Labels": body["Labels"]}, "State": {"Status": "created"},
+                     "NetworkSettings": {"Ports": {}}})
+        with open(state + f".{os.getpid()}-{threading.get_ident()}.tmp", "w") as f:  # whole, or not at all: another session may read it now
+            json.dump(kept, f)
+        os.replace(state + f".{os.getpid()}-{threading.get_ident()}.tmp", state)
     return cid

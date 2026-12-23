@@ -13,6 +13,8 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
   on-start, on-exec, on-build   sh run for an attached start, an exec, a build (their argv as
                   "$@"), its status theirs; on-detached: for a detached start, whose container has then ended
 """
+import contextlib
+import fcntl
 import json
 import os
 import subprocess
@@ -40,11 +42,17 @@ containers = load("containers.json", [])
 images = load("images.json", [])
 
 
-def save():
-    tmp = path(f"containers.json.{os.getpid()}.tmp")
-    with open(tmp, "w") as f:  # whole, or not at all: another session's docker may read it now
-        json.dump(containers, f)
-    os.replace(tmp, path("containers.json"))
+@contextlib.contextmanager
+def changing():
+    """`containers` as they are now, saved after the change, one caller at a time (fake_docker_create too)."""
+    with open(path("containers.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        containers[:] = load("containers.json", [])
+        yield
+        tmp = path(f"containers.json.{os.getpid()}.tmp")
+        with open(tmp, "w") as f:  # whole, or not at all: another session's docker may read it now
+            json.dump(containers, f)
+        os.replace(tmp, path("containers.json"))
 
 
 def values(flag):
@@ -80,24 +88,23 @@ elif verb == "inspect":
         missing(args[3 + found.index(None)])
     print(json.dumps(found))
 elif verb == "start":
-    c = find(args[-1]) or missing(args[-1])
-    c["State"] = {"Status": "running", "Running": True}
-    if os.path.exists(path("ports.json")):
-        c["NetworkSettings"]["Ports"] = load("ports.json", {})
-    save()
+    with changing():
+        c = find(args[-1]) or missing(args[-1])
+        c["State"] = {"Status": "running", "Running": True}
+        if os.path.exists(path("ports.json")):
+            c["NetworkSettings"]["Ports"] = load("ports.json", {})
     if "--attach" in args:
         sys.exit(hook("on-start"))
     if os.path.exists(path("on-detached")):  # a container that does its work at once, and has ended
         hook("on-detached")
-        c["State"] = {"Status": "exited", "Running": False}
-        save()
+        with changing():
+            if c := find(args[-1]):  # none where it was removed meanwhile
+                c["State"] = {"Status": "exited", "Running": False}
 elif verb == "exec":
     sys.exit(hook("on-exec"))
 elif verb == "rm":
-    if not find(args[-1]):
-        missing(args[-1])
-    containers = [c for c in containers if c is not find(args[-1])]
-    save()
+    with changing():
+        containers.remove(find(args[-1]) or missing(args[-1]))
 elif verb == "stop":
     find(args[-1]) or missing(args[-1])
 elif verb == "images":

@@ -279,7 +279,7 @@ def test_the_plugin_provides_both_forge_operations(plugin):
 
     class Api:
         def __getattr__(self, name):
-            return lambda *a: registered.setdefault(name, []).append(a[0])
+            return lambda *a, **k: registered.setdefault(name, []).append(a[0])
     plugin.register(Api())
     assert registered["action"] == ["close-pr"]
     assert registered["provide"] == ["forge.create-branch", "forge.merge"]

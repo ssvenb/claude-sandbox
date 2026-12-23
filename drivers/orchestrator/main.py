@@ -52,7 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import (Repeated, config, delegation, environment, get_logger, records, say, scopes,  # noqa: E402
+from interfaces.driver.host import (Die, Repeated, config, delegation, environment, get_logger, records, say, scopes,  # noqa: E402
                                     sessions, views)
 
 MAX_SESSIONS = 3
@@ -827,6 +827,8 @@ class Connection:
             answer = {"ok": orchestrator.handle(TOOLS[request["op"]], request["args"], gone=gone.is_set)}
         except delegation.Refused as e:
             answer = {"error": {"kind": e.kind, "message": str(e)}}
+        except Die as e:  # the driver interface's refusal: a record that cannot be read (SVC-69), say
+            answer = {"error": {"kind": "failed", "message": str(e)}}
         except Exception as e:  # noqa: BLE001 - whatever it was, the run's agent hears of it
             log.debug(f"{request['op']} failed", exc_info=True)  # LOG-06: a stack trace at debug alone
             answer = {"error": {"kind": "failed", "message": f"{type(e).__name__}: {e}"}}

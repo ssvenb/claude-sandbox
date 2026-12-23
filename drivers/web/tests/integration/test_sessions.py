@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from domain import errors, sessions, state
 from support.locks import Watched
+from support.records import keep
 from support.web import restart, sent_prompts
 
 from interfaces.driver.host import sessions as held
@@ -22,19 +23,19 @@ from services.sandbox.host import sessions as service
 def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(chat, monkeypatch):
     monkeypatch.setenv("STUB_BOOT", "0.2")
     s = chat(task="first, please")  # a task is simply the first message
-    assert (s.shown(), s.json()["title"]) == ("starting", "first, please")
+    assert (s.shown(), s.json(s.records())["title"]) == ("starting", "first, please")
     s.prompt("then ask me")
     real = chat.real(s)
     assert [(e["text"], e.get("queued")) for e in real.events if e["type"] == "user"] == [
         ("first, please", True), ("then ask me", True)]
-    assert s.json()["waiting"] == 2 and not (chat.tmp / "commands").exists()  # nothing sent yet
+    assert s.json(s.records())["waiting"] == 2 and not (chat.tmp / "commands").exists()  # nothing sent yet
     commands = chat.tmp / "commands"  # what the stand-in agent was sent, as it reads it
     chat.until(s, lambda r: r.ready and commands.exists() and len(commands.read_text().splitlines()) == 2)
     sent = [json.loads(line) for line in commands.read_text().splitlines()]
     assert sent == [{"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
-    assert not any(e.get("queued") for e in real.events) and s.json()["waiting"] == 0
+    assert not any(e.get("queued") for e in real.events) and s.json(s.records())["waiting"] == 0
     chat.until(s, lambda r: r.status() == "question")
-    assert s.shown() == "question" and s.json()["model"] == "fable"
+    assert s.shown() == "question" and s.json(s.records())["model"] == "fable"
     boot = "\n".join(e["text"] for e in real.events if e["type"] == "boot")  # a message typed meanwhile sits in between
     assert "🤖 Agent: claude" in boot and "Cloning into /workspace" in boot
     assert [c["name"] for c in s.info["commands"]][0] == "compact"
@@ -58,7 +59,6 @@ def test_a_chat_stopped_mid_turn_carries_on_when_resumed(chat):
 def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer(chat, monkeypatch):
     """SET-75, WEB-216: kept with the run, told its agent ahead of anything else when it is resumed;
     one it no longer offers is a warning naming it, and it stays on its own (WEB-219)."""
-    monkeypatch.setenv("HOME", str(chat.tmp))
     s = chat()
     chat.until(s, lambda r: r.ready)
     s.pick("effort", "high")
@@ -74,7 +74,7 @@ def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer
         {"type": "model", "id": "opus"}, {"type": "effort", "level": "high"}]
     assert (real.info["model"], real.info["effort"]) == ("opus", "high")
     # The model it last ran with, no longer offered by the time it is resumed.
-    held.config.pick({"HOME": str(chat.tmp)}, s.run_id, "model", "fable-old")
+    held.config.pick({"HOME": str(chat.daemon.home)}, s.run_id, "model", "fable-old")
     again.stop()
     chat.until(again, lambda r: r.exit is not None)
     third = chat("resume", s.run_id)
@@ -87,14 +87,11 @@ def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer
 def test_a_resumed_chat_whose_start_model_is_no_longer_offered_warns_and_runs_on_its_own(chat, monkeypatch):
     """WEB-219 with no pick: the model it started on (its pin, as run.sh kept it) is told its agent,
     which no longer offers it: a warning naming it, and it stays on the model it runs on."""
-    monkeypatch.setenv("HOME", str(chat.tmp))
     s = chat()
     chat.until(s, lambda r: r.ready)
     s.stop()
     chat.until(s, lambda r: r.exit is not None)
-    pin = held.config.pinned_file({"HOME": str(chat.tmp)}, s.run_id)
-    pin.parent.mkdir(parents=True, exist_ok=True)
-    pin.write_text(json.dumps({"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""}))
+    keep({"HOME": str(chat.daemon.home)}, s.run_id, {"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""})
     again = chat("resume", s.run_id)
     real = chat.until(again, lambda r: any(e["type"] == "notice" and "claude-old-1" in e["text"] for e in r.events))
     chat.until(again, lambda r: r.info.get("model") == "fable")
@@ -167,7 +164,7 @@ def test_a_project_groups_session_runs_as_a_projects_does(chat):
     s = sessions.start("", "run", None, "split it up", group="work")
     real = chat.until(s, lambda r: r.ready and len(sent_prompts(chat)) == 1)
     assert (real.key, real.meta["group"]) == (f"@work/{s.run_id}", "work") and sent_prompts(chat) == ["split it up"]
-    assert (s.json()["project"], s.json()["group"], s.json()["workspace"], s.json()["plugins"]) == ("", "work", None, [])
+    assert (s.json(s.records())["project"], s.json(s.records())["group"], s.json(s.records())["workspace"], s.json(s.records())["plugins"]) == ("", "work", None, [])
     s.stop()
     chat.until(s, lambda r: r.exit is not None)
 

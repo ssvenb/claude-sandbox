@@ -1,8 +1,9 @@
 """The sessions: every run held on this machine, whoever started it, and all that is known of each.
 One Sessions is what the daemon (daemon.py) keeps and serves; client.py is how the driver interface
 reaches it. A session's process runs under a holder of its own (holder.py), so neither a restart
-of the daemon nor one of a driver ends it: the next daemon takes every session back from its
-folder under ~/.local/state/claude-sandbox/sessions, running or ended.
+of the daemon nor one of a driver ends it: the next daemon takes every session back, running or ended,
+from what is kept of it in the service's namespace of the storage port (KEEPS). In its directory
+under ~/.local/state/claude-sandbox/sessions are its holder's socket and log alone.
 
 The conversation of a chat lives here and nowhere else: its events folded, the prompts typed
 before its agent was ready, the question that is open, its side chats. A client is told it whole
@@ -27,13 +28,19 @@ import time
 from pathlib import Path
 
 from common.host import Die, get_logger
+from orchestration.host.storage import PortError, Storage
 
 from . import sandbox
 
 LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 
 HOLDER = Path(__file__).resolve().parent / "holder.py"
-# Of a session, what never changes (meta.json) and what the daemon before this one knew of it (state.json).
+# What is kept of a session, each by its id: who it is, what the daemon knows of it (a chat's conversation
+# folded), what its process printed, that process and how it ended (its holder's to put).
+KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1), "processes": ("record", 1),
+         "exits": ("record", 1)}
+WORKING = ("sock", "log")  # in its directory: its holder's socket, and what the holder itself says
+# Of a session, what never changes (`sessions`) and what the daemon before this one knew of it (`conversations`).
 META = ("id", "ui", "run_id", "key", "started", "meta", "locks")
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool",
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming")  # of a chat
@@ -60,15 +67,8 @@ class Conflict(Exception):
     """Not now: the session has ended, or its agent is not ready."""
 
 
-def state_dir(env=None) -> Path:
-    """Where the sessions are kept, each in a folder of its own beside the daemon's socket: under
-    HOME alone, whatever XDG_STATE_HOME says, so every process of a HOME reaches one daemon (INST-141)."""
-    env = os.environ if env is None else env
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/sessions"
-
-
 def current(meta: dict) -> dict:
-    """A session's meta.json as it is written now. One the web UI's server wrote, before the
+    """A session's record as it is put now. One the web UI's server wrote, before the
     sessions were this service's, named its project, role and branch itself: they are its
     starter's (`meta`), and its project and run are what made it one run (`key`)."""
     if "meta" in meta:
@@ -183,16 +183,17 @@ def holder_scope():
     return list(words) if words else []
 
 
-def hold(folder, argv, cwd, env=None, size=None):
+def hold(home, folder, argv, cwd, env=None, size=None):
     """Starts a session's process under holder.py, which outlives this daemon, in a scope of its
-    own: on pipes, or with `size` (rows, columns) on a terminal of its own."""
+    own: on pipes, or with `size` (rows, columns) on a terminal of its own. `home` is this daemon's HOME,
+    where the holder keeps what the process prints, `folder` the session's directory, named by its id."""
     terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
     words = holder_scope()
     if words:  # systemd-run's, to reach the user's systemd: the session's own where it has them
         from services.interface.server import jobs
         env = {**jobs.bus(), **(os.environ if env is None else env)}
     with open(folder / "log", "ab") as log:  # what the holder itself says, should it fail
-        subprocess.Popen(words + [sys.executable, str(HOLDER), str(folder), *terminal, "--", *argv], cwd=cwd, env=env,
+        subprocess.Popen(words + [sys.executable, str(HOLDER), str(home), folder.name, *terminal, "--", *argv], cwd=cwd, env=env,
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
 
@@ -232,14 +233,33 @@ class Session:
         self.info = dict(info or {})  # what its agent offered the last time, until it says so itself
         self.title = title
         self.dir = sessions.dir / self.id
-        self.dir.mkdir(parents=True)
-        (self.dir / "meta.json").write_text(json.dumps({k: getattr(self, k) for k in META}))
+        self.dir.mkdir(mode=0o700, parents=True)
         try:
-            hold(self.dir, argv, cwd, env, **({"size": size or SIZE} if ui == "terminal" else {}))
+            self._ask("record.put", "sessions", value={k: getattr(self, k) for k in META})
+            hold(sessions.home, self.dir, argv, cwd, env, **({"size": size or SIZE} if ui == "terminal" else {}))
             self._attach(0)
-        except OSError:
-            shutil.rmtree(self.dir, ignore_errors=True)
+        except (OSError, PortError):
+            self.forget()
             raise
+
+    def _ask(self, op, collection, **fields):
+        """The storage port's answer on this session's item in `collection`."""
+        return self.all.store.ask(op, {"collection": collection, "key": [self.id], **fields})
+
+    def forget(self):
+        """Nothing kept of it any more, first the record it is found by; nor its directory."""
+        self.forgotten = True
+        for name in WORKING:
+            (self.dir / name).unlink(missing_ok=True)
+        for collection, (shape, _) in KEEPS.items():
+            try:
+                self._ask(f"{shape}.remove", collection)
+            except PortError as e:
+                LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
+        try:
+            self.dir.rmdir()
+        except OSError:
+            pass  # gone with its last item
 
     def _attach(self, start, tries=100):
         """Talks to its holder from here on: output from byte `start` on (negative: the last bytes)."""
@@ -259,7 +279,10 @@ class Session:
         finally:
             os.close(folder)
         self.sock, self.sending = sock, threading.Lock()
-        self.pid = int((self.dir / "pid").read_text())
+        kept = self._ask("record.get", "processes")
+        if kept is None:
+            raise OSError(f"session {self.id}'s holder kept no process")
+        self.pid = kept["value"]
         self._ctl({"from": start})
         threading.Thread(target=self._pump, daemon=True).start()
 
@@ -287,11 +310,8 @@ class Session:
                     break
         except (OSError, ValueError):
             pass
-        if code == -1:  # it went without telling us: what it wrote down, if it ended in order
-            try:
-                code = int((self.dir / "exit").read_text())
-            except (OSError, ValueError):
-                pass
+        if code == -1:  # it went without telling us: what it kept, if it ended in order
+            code = self._exited()[1]
         with self.lock:
             self._end(code)
             if self.id not in self.all.sessions:  # deleted while it ran: drop() left the rest to us
@@ -299,43 +319,50 @@ class Session:
             else:
                 self.save()
 
+    def _exited(self):
+        """How its holder said it ended: (whether it said so, the exit status). -1 where it did not, or
+        what it said cannot be read (WEB-240)."""
+        try:
+            found = self._ask("record.get", "exits")
+        except PortError:
+            return True, -1
+        code = found and found["value"]
+        return found is not None, code if isinstance(code, int) else -1
+
     def save(self):
         """What a server started later takes it back from. Caller holds `lock`. Replaced whole: a
         daemon that goes as it writes (one that leaves exits under its pumps) leaves the state
         saved before, never one cut short that the next could not read."""
-        tmp = self.dir / f".state.json.{os.getpid()}"  # its own: the daemon leaving and the next may both save
+        if self.forgotten:
+            return
         try:
-            tmp.write_text(json.dumps(self.saved()))
-            os.replace(tmp, self.dir / "state.json")
-        except OSError:  # deleted, or it could not be written: the state saved before stays, and nothing beside it
-            tmp.unlink(missing_ok=True)
+            self._ask("blob.put", "conversations", data=json.dumps(self.saved()).encode())
+        except PortError as e:  # the state saved before stays
+            LOG.warning(f"session {self.id}: {e}; what was kept of it before stays")
 
     @classmethod
-    def restore(cls, sessions, folder, meta, saved):
+    def restore(cls, sessions, meta, saved):
         """A session the daemon before this one left: back to its holder, or ended."""
         s = cls.__new__(cls)
         s.all, s.lock = sessions, sessions.lock
         meta = current(meta)
         for k in META:
             setattr(s, k, meta[k])
-        s.dir = folder
+        s.dir = sessions.dir / s.id
         s._fresh()
         s._load(saved)
         s.exit = saved.get("exit")
         if s.exit is None:
             try:
                 s._attach(s._resume_from(), tries=1)
-            except OSError:  # its holder is gone too: ended, maybe while no server listened
+            except (OSError, PortError):  # its holder is gone too: ended, maybe while no server listened
                 # Gone without a word, killed with the machine (a reboot): resumed (revive()).
                 # One that ended by itself, saying how, stays ended, as it would have under a server.
-                s.revive = not (folder / "exit").exists()
-                out = folder / "out"
-                if out.exists():
-                    s._data(out.read_bytes()[max(0, s._resume_from()):])
-                try:  # none, or one its holder was killed writing (WEB-240): -1, as _pump() has it
-                    code = int((folder / "exit").read_text())
-                except (OSError, ValueError):
-                    code = -1
+                said, code = s._exited()
+                s.revive = not said
+                printed = s._ask("log.read", "output", start=max(0, s._resume_from()))
+                if printed:
+                    s._data(printed["data"])
                 with s.lock:
                     s._end(code)
                     s.save()
@@ -345,11 +372,11 @@ class Session:
         """Lets go of what an ended session still holds, its saved state too. Caller holds `lock`."""
         if hasattr(self, "sock"):
             self.sock.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
-
+        self.forget()
 
     def _fresh(self):
         self.listeners, self.events = [], []
+        self.forgotten = False  # deleted: nothing is kept of it any more
         self.tasks = []  # what its agent runs in the background right now
         self.ready, self.state, self.waiting = False, "idle", []  # (event, command) of prompts typed before `ready`
         self.info, self.todos = {}, []
@@ -555,13 +582,15 @@ class Session:
         """The last of what a terminal session printed, as its holder kept it (all of it with
         `most` None), or what it printed from its byte `since` on (someone attaching anew, who saw
         the rest). Caller holds `lock`: up to what was handed on so far, and not a byte more."""
+        start = 0 if most is None else max(0, self.offset - most)
+        if isinstance(since, int):
+            start = min(self.offset, max(0, since))
         try:
-            with open(self.dir / "out", "rb") as out:
-                start = 0 if most is None else max(0, self.offset - most)
-                out.seek(min(self.offset, max(0, since)) if isinstance(since, int) else start)
-                return out.read(self.offset - out.tell())
-        except OSError:
-            return b""
+            found = self._ask("log.read", "output", start=start, most=self.offset - start)
+        except PortError as e:
+            LOG.warning(f"session {self.id}: what it printed cannot be shown: {e}; what follows is")
+            found = None
+        return found["data"] if found else b""
 
     def side(self, sid, text, close=False):
         """A question for a side chat (a new one without `sid`), or the end of one. Says which."""
@@ -733,12 +762,21 @@ def carry_on(resuming):
 
 # --- all of them -------------------------------------------------------------------------------------
 
-class Sessions:
-    """Every session of this user, in `folder`: started, taken back, listed, forgotten. `lock`
-    guards them all, and every session's events, listeners and exit."""
+def _started(meta) -> float:
+    """When a session started, as its record says; 0 where it does not."""
+    at = meta.get("started") if isinstance(meta, dict) else None
+    return at if isinstance(at, (int, float)) else 0
 
-    def __init__(self, folder):
-        self.dir = Path(folder)
+
+class Sessions:
+    """Every session of this user: started, taken back, listed, forgotten; what is kept of them in `store`,
+    the service's namespace of the storage port (this process's HOME's, by default), their working files in
+    `folder`, the service's directory. `home` is the HOME `store` is of. `lock` guards them all, and every
+    session's events, listeners and exit."""
+
+    def __init__(self, folder, store=None, home=None):
+        self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
+        self.store = store or Storage("sandbox", KEEPS, {"HOME": str(self.home)})
         self.lock = threading.RLock()
         self.sessions = {}
         self.watchers = []  # a queue each: the ids of the sessions whose summary changed, or went
@@ -747,16 +785,19 @@ class Sessions:
         """Takes back the sessions the daemon before this one (or the web UI's server, before the
         sessions were the daemon's) left, running or ended. One whose holder went without saying
         how it ended (the machine rebooted) is ended and `lost`: for its starter to resume."""
-        for meta in sorted(self.dir.glob("*/meta.json"), key=lambda m: m.stat().st_mtime):
-            last = meta.parent / "state.json"  # what the last daemon knew of it
+        kept = self.store.ask("record.list", {"collection": "sessions"})
+        for found in sorted(kept, key=lambda found: _started(found.get("value"))):
+            [sid] = found["key"]
             # Under the lock: one whose holder says at once how it ended is ended by its pump, which
             # takes one that is not listed yet for a deleted one, and lets go of its folder.
             with self.lock:
                 try:
-                    saved = json.loads(last.read_text()) if last.exists() else {}
-                    s = Session.restore(self, meta.parent, json.loads(meta.read_text()), saved)
-                except Exception as e:  # whatever it is: one broken session must not keep the daemon from the rest
-                    LOG.warning(f"could not take back the session in {meta.parent}: {e or type(e).__name__}; it is left out")
+                    if "error" in found:
+                        raise ValueError(found["error"]["message"])
+                    last = self.store.ask("blob.get", {"collection": "conversations", "key": [sid]})  # what the last daemon knew of it
+                    s = Session.restore(self, {**found["value"], "id": sid}, json.loads(last) if last else {})
+                except Exception as e:  # noqa: BLE001 - whatever it is: one broken session must not keep the daemon from the rest
+                    LOG.warning(f"could not take back session {sid}: {e or type(e).__name__}; it is left out")
                     continue
                 self.sessions[s.id] = s
 

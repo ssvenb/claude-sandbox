@@ -7,25 +7,28 @@
     3  services                    src/services/<name>
        the service interface       src/services/interface         the base of layer 3: every service is built on it
     2  the runtime port            src/orchestration
+       the storage port            src/orchestration/host/storage.py, apart from it
     1  the broker                  src/broker
+       the storage's backends      src/storage
     beside them: src/common, what every layer writes with (a refusal, a line, diagnostics); it uses nothing
 
 A layer uses only the one below it, without exception (rule 7, SVC-68): layer 5 the plugin and the
 agent interface and the service client, layer 4 the services through the service client alone, the
-services layer 2, layer 2 the broker. Components of one layer do not use each other but for its base
+services layer 2, layer 2 the broker and the storage's backends. Components of one layer do not use each other but for its base
 (rule 8). A plugin or an agent uses its own interface and what that may use; a driver its interface alone
 (rule 10).
 
 Every core component keeps what runs on the host (host/) apart from what runs in the image
-(container/), and only container/ directories are copied into the image; the broker, which only
-ever runs on the host, has no such split (HOST_ONLY). In the image no service runs: what a service has
+(container/), and only container/ directories are copied into the image; the broker and the storage's
+backends, which only ever run on the host, have no such split (HOST_ONLY). In the image no service runs: what a service has
 there (its container/) is what the service client is made of on that side, and counts as its
 (services_side).
 
 "Uses" is what can be read off the code without running it: a Python import, a path to another
 component's files, a shell function another component defines. A comment or a docstring may name
 anything. And of host code, RTM-06 is held line by line: what uses the runtime port, the broker, the
-broker's own names for the port's operations, or the `docker` command.
+broker's own names for the port's operations, or the `docker` command. So is STO-14: what uses the storage
+port or its backends, and what reaches a service's state past it.
 
 Plugins and the agent share one process on the host and the container's environment, so they could
 also talk through variables. They may not: a plugin or an agent reads only variables of its own (it
@@ -47,7 +50,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-LAYER = {"broker": 1, "orchestration": 2, "interfaces/service": 4, "interfaces/plugin": 4, "interfaces/agent": 4,
+LAYER = {"broker": 1, "storage": 1, "orchestration": 2, "interfaces/service": 4, "interfaces/plugin": 4, "interfaces/agent": 4,
          "interfaces/driver": 5}
 SERVICE_LAYER = 3
 # What each kind of implementation is written against.
@@ -66,7 +69,7 @@ INTERFACE_PARTS = {"server", "wire.py", "__init__.py"}
 SERVICE_MANIFEST = "service.json"
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
 # Components that only ever run on the host: no host/ and container/ in them, and none in the image.
-HOST_ONLY = {"broker"}
+HOST_ONLY = {"broker", "storage"}
 
 
 def layer(component: str):
@@ -243,7 +246,7 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 # started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are.
 # It loads and runs none of them, so only a path is excepted here, never an import; and it has them from
 # nowhere else, as it runs before there is any service to ask.
-COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker"}}
+COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}}
 
 
 def excepted(path: str, used: str, how: str) -> bool:
@@ -268,7 +271,7 @@ def test_every_layer_uses_only_what_it_may():
 def test_the_installers_exception_is_for_paths_alone_and_for_what_it_names():
     path = "src/interfaces/driver/host/installer.py"
     patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
-    for text, passes in (('X = "src/orchestration"\n', True), ('X = "src/broker"\nY = "src/services/interface"\n', True),
+    for text, passes in (('X = "src/orchestration"\n', True), ('X = "src/broker"\nY = "src/services/interface"\nZ = "src/storage"\n', True),
                          ('from orchestration.host import runtime\nX = "src/orchestration"\n', False),
                          ("from services.interface import wire\n", False), ('X = "src/services/sandbox/host/sandbox.py"\n', False)):
         assert all(excepted(path, used, how) for used, how in uses(path, text, patterns, functions).items()) is passes, text
@@ -359,7 +362,7 @@ def past_the_port(path: str, text: str, names: set[str]) -> list[str]:
     found = set()
     for line, module in imports_at(text, path):
         used = component_of_module(module)
-        if used == "orchestration" and own != "orchestration" and layer(own) != SERVICE_LAYER:
+        if used == "orchestration" and own != "orchestration" and layer(own) != SERVICE_LAYER and module != PORT_MODULE:
             found.add((line, f"imports {module}, the runtime port"))
         if used == "broker" and path != ADAPTER:
             found.add((line, f"imports {module}, the broker"))
@@ -661,6 +664,9 @@ def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, foun
 
 @pytest.mark.parametrize("user, used, ok", [
     ("orchestration", "broker", True),
+    ("orchestration", "storage", True),                 # of layer 2 the storage port alone (STO-14)
+    ("storage", "broker", False),
+    ("services/agent", "storage", False),
     ("services/credproxy", "orchestration", True),
     ("services/sandbox", "orchestration", True),
     ("services/credproxy", "broker", False),            # strict: only layer 2
@@ -1337,6 +1343,300 @@ def test_SVC_50_SVC_51_no_host_code_writes_in_a_place_another_owns():
     service's place. Each write found is named by its file and line."""
     wrong = [w for path in tracked() if is_host_program(path) for w in foreign_writes(path, (REPO / path).read_text())]
     assert not wrong, "written on the host by another than the place's owner (SVC-50): " + " ".join(wrong)
+
+
+# --- STO-14: a service's state is reached through the storage port alone -----------------------------------
+#
+# What uses the port (outside layer 3) or its backend (outside the port), and a service that opens another
+# namespace than its own, is read off the imports and the calls. For the files, each path expression is worked
+# out as far as the code writes it out (Places): a string, a sum, an f-string, a `/`, os.path.join, a constant or
+# a variable of the file, a function of it that answers one, a service's own directory (self.dir, wire.directory)
+# and a run's in it (run.dir). What is only known as it runs is an X, and matches a `*` alone.
+
+STORAGE_PORT = "src/orchestration/host/storage.py"  # the one user of its backends
+PORT_MODULE = "orchestration.host.storage"
+STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.S)
+# Each service's working files (ARCHITECTURE.md › What stays out of the port), under claude-sandbox; `**`: and
+# all below. Every service's socket and its directories on the way to them are too.
+WORKING = {
+    "sandbox": ("sessions/*/sock", "sessions/*/log", "sessions/runs/*/sockets/**"),
+    "agent": ("agent/homes/**",),
+    "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
+    "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),
+    "credproxy": ("credproxy/runs/*/*/**",),  # a route set's directory
+    "delegation": ("delegation/run-*/**",),
+    "poll": (),
+    "interface": ("service.key", "*/daemon.sock", "*/runs/*/*/**"),  # what every service's server half does for it
+}
+NAME = r"(?!(?:run|home|tied|meta|state)\.json(?:/|$))[^/]*"  # what a `*` stands for: any name but a kept item's
+# Files that name a place there and may, each with why.
+NAMES_A_PLACE = {
+    "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key",
+}
+READ_CALLS = {"open", "io.open", "os.open", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.access",
+              "glob.glob", "glob.iglob"} | {f"os.path.{f}" for f in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime")}
+READ_METHODS = {"open", "read_text", "read_bytes", "iterdir", "glob", "rglob", "exists", "is_file", "is_dir", "is_symlink", "stat",
+                "lstat", "readlink", "walk"}
+# What may be done to a directory on the way to a working file: made, closed to others, looked at, entered, removed once empty.
+ON_THE_WAY = {"mkdir", "makedirs", "chmod", "rmdir", "exists", "lexists", "isdir", "is_dir", "is_symlink", "islink", "stat", "lstat", "open"}
+
+
+class Places:
+    """The paths of a Python file: `of(node)`, the texts an expression may be."""
+
+    def __init__(self, path: str, tree):
+        from services.interface import wire
+        self.wire, self.aliases = wire, _aliases(tree)
+        self.service = path.split("/")[2].replace("_", "-") if path.startswith("src/services/") else ""
+        own = "*" if self.service == "interface" else wire.DIRECTORIES.get(self.service, "X")
+        self.own = f"~/{wire.STATE}/{own.replace('*', 'X')}"
+        self.inside, self.functions = {}, {}  # node: the function and the class it is in; a function's name: it
+
+        def visit(node, function, cls):
+            for child in ast.iter_child_nodes(node):
+                self.inside[child] = (function, cls)
+                is_function = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+                if isinstance(child, ast.FunctionDef):
+                    self.functions[child.name] = child
+                visit(child, child if is_function else function, child if isinstance(child, ast.ClassDef) else cls)
+        visit(tree, tree, None)
+        self.assigned = {}  # (the function or the class it is in, a name or "self.name"): the expressions it is given
+        for node, (function, cls) in self.inside.items():
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AnnAssign, ast.For, ast.comprehension)) else []
+            value = node.iter if isinstance(node, (ast.For, ast.comprehension)) else getattr(node, "value", None)
+            for target in targets if value is not None else ():
+                where = cls if isinstance(target, ast.Attribute) else function
+                if isinstance(target, (ast.Name, ast.Attribute)):
+                    self.assigned.setdefault((where, ast.unparse(target)), []).append(value)
+        self.tree, self.working_on = tree, set()
+
+    def of(self, node) -> set:
+        if node is None or node in self.working_on or len(self.working_on) > 40:
+            return {"X"}
+        self.working_on.add(node)
+        try:
+            return set(sorted(self._of(node))[:50]) or {"X"}
+        finally:
+            self.working_on.discard(node)
+
+    def join(self, *parts) -> set:
+        texts = {""}
+        for part in parts:
+            texts = {b if b.startswith(("/", "~")) else f"{a}/{b}".strip("/") if not a.startswith(("/", "~")) else f"{a}/{b}"
+                     for a in texts for b in self.of(part)}
+        return texts
+
+    def named(self, node, name: str) -> set | None:
+        """What a name, or a `self.name`, was given: in its function (or class), else in the module."""
+        function, cls = self.inside.get(node, (self.tree, None))
+        given = self.assigned.get((cls if "." in name else function, name)) or ([] if "." in name else self.assigned.get((self.tree, name)))
+        return set().union(*map(self.of, given)) if given else None
+
+    def _of(self, node) -> set:
+        if isinstance(node, ast.Constant):
+            return {node.value} if isinstance(node.value, str) else {"X"}
+        if isinstance(node, (ast.Tuple, ast.List)):  # what a loop goes over
+            return set().union(*map(self.of, node.elts))
+        if isinstance(node, ast.IfExp):
+            return self.of(node.body) | self.of(node.orelse)
+        if isinstance(node, ast.BoolOp):
+            return set().union(*map(self.of, node.values))
+        if isinstance(node, ast.JoinedStr):
+            texts = {""}
+            for v in node.values:
+                texts = {a + b for a in texts for b in self.of(v.value if isinstance(v, ast.FormattedValue) else v)}
+            return texts
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Div):
+                return self.join(node.left, node.right)
+            if isinstance(node.op, ast.Add):
+                return {a + b for a in self.of(node.left) for b in self.of(node.right)}
+            if isinstance(node.op, ast.Mod):
+                return {re.sub(r"%[sd]", "X", a) for a in self.of(node.left)}
+        if isinstance(node, ast.Name):
+            return self.named(node, node.id) or {"X"}
+        if isinstance(node, ast.Attribute):
+            return self._attribute(node)
+        if isinstance(node, ast.Call):
+            return self._call(node)
+        return {"X"}
+
+    def _attribute(self, node) -> set:
+        text, dotted = ast.unparse(node), _dotted(node, self.aliases)
+        if dotted.startswith("services.interface.wire.") and isinstance(getattr(self.wire, node.attr, None), str):
+            return {getattr(self.wire, node.attr)}
+        if node.attr == "parent":
+            return {t.rsplit("/", 1)[0] for t in self.of(node.value)}
+        found = self.named(node, text) if text.startswith("self.") else None
+        if found and any(STATE_PLACE.search(t) for t in found):
+            return found
+        if node.attr == "dir" and self.service:  # a service's directory, or a run's in it
+            return {f"{self.own}/runs/X"} if re.search(r"(?:^|\.)run\.dir$", text) else {self.own} if text in ("self.dir", "sessions.dir") else {"X"}
+        return found or {"X"}
+
+    def _call(self, node) -> set:
+        name, args = _dotted(node.func, self.aliases), node.args
+        last = name.rsplit(".", 1)[-1] if name else getattr(node.func, "attr", "")
+        if name in ("pathlib.Path.home", "Path.home"):
+            return {"~"}
+        if name in ("pathlib.Path", "pathlib.PurePath", "os.path.join"):
+            return self.join(*args)
+        if name in ("str", "os.fspath", "os.path.expanduser", "os.path.abspath", "os.path.realpath", "os.path.normpath", "sorted", "reversed", "list") and args:
+            return self.of(args[0])
+        if name.startswith("services.interface.wire."):
+            root = f"~/{self.wire.STATE}"
+            return {"state": {root}, "key_file": {f"{root}/{self.wire.KEY}"}}.get(last) or (
+                {f"{root}/{self.wire.DIRECTORIES.get(t, t)}" for t in self.of(args[0])} if last == "directory" and args else {"X"})
+        if isinstance(node.func, ast.Attribute):
+            on = node.func.value
+            if last == "joinpath":
+                return self.join(on, *args)
+            if last in ("with_name", "with_suffix") and args:
+                return {f"{t.rsplit('/', 1)[0]}/{b}" for t in self.of(on) for b in (self.of(args[0]) if last == "with_name" else {"X"})}
+            if last in ("resolve", "absolute", "expanduser", "strip", "rstrip"):
+                return self.of(on)
+            if last == "run_dir" and self.service:
+                return {f"{self.own}/runs/X"}
+        function = self.functions.get(last) if not name or name in self.functions or name == f"self.{last}" else None
+        if function is not None:  # one of this file's: what it answers
+            return set().union({"X"}, *(self.of(r.value) for r in ast.walk(function) if isinstance(r, ast.Return) and r.value is not None))
+        return {"X"}
+
+
+def in_state(texts) -> set[str]:
+    """Of an expression's texts, the places under claude-sandbox: the rest of each path ("" for the directory
+    itself), without what a message goes on with after it."""
+    return {re.sub(r"/+", "/", re.match(r"[^\s:()]*", m[1] or "")[0]).strip("/") for t in texts if (m := STATE_PLACE.search(t))}
+
+
+def matches(place: str, pattern: str) -> bool:
+    """Whether `place` is one `pattern` names: a `*` any name or a part of one, a last `**` whatever is below."""
+    deep = pattern.endswith("/**")
+    regex = NAME.join(map(re.escape, pattern.removesuffix("/**").split("*"))) + ("(?:/.*)?" if deep else "")
+    return re.fullmatch(regex, place) is not None
+
+
+def leads_to(place: str, pattern: str) -> bool:
+    """Whether `place` is a directory on the way to what `pattern` names."""
+    names, wanted = place.split("/") if place else [], pattern.removesuffix("/**").split("/")
+    return len(names) < len(wanted) and all(matches(n, w) for n, w in zip(names, wanted))
+
+
+def past_a_services_state(path: str, text: str) -> list[str]:
+    """STO-14: each line of host code `path` that uses the storage port or its backend and may not, opens a
+    namespace that is not its service's, or reaches or names a place under claude-sandbox it may not:
+    "path:line what it does"."""
+    own = component_of(path)
+    if own == "storage":
+        return []
+    tree, found = ast.parse(text), set()
+    places, serves = Places(path, tree), layer(own) == SERVICE_LAYER
+    for line, module in imports_at(text, path):
+        if component_of_module(module) == "storage" and path != STORAGE_PORT:
+            found.add((line, f"imports {module}, the storage port's backend"))
+        if (module == PORT_MODULE or module.startswith(PORT_MODULE + ".")) and not serves and own != "orchestration":
+            found.add((line, f"imports {module}, the storage port"))
+    uses_port = any(v.startswith(PORT_MODULE) for v in places.aliases.values())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "over" and uses_port and path != STORAGE_PORT:
+            found.add((node.lineno, "names the storage port's backend"))
+        if isinstance(node, ast.Call) and _dotted(node.func, places.aliases) == f"{PORT_MODULE}.Storage":
+            given = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "service"), None)
+            if places.of(given) != {places.service}:
+                found.add((node.lineno, "opens a namespace that is not its service's, or that it does not write out"))
+    if serves:
+        found |= _reached(tree, places)
+    elif path not in NAMES_A_PLACE and own != "orchestration":
+        found |= _named(tree, places, own == SERVICE_CLIENT)
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def _reached(tree, places: Places) -> set:
+    """Of a service's module: each call that reads, lists, writes, renames or removes a file under claude-sandbox
+    that is no working file of its service's (WORKING)."""
+    working = (*WORKING.get(places.service, ()), places.own.split("claude-sandbox/")[1].replace("X", "*") + "/daemon.sock")
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func, places.aliases)
+        method = node.func.attr if isinstance(node.func, ast.Attribute) else name
+        by_method = isinstance(node.func, ast.Attribute) and not name.startswith(("os.", "shutil.", "glob.", "io."))
+        if not (_is_write(node, places.aliases) or name in READ_CALLS or (by_method and method in READ_METHODS)):
+            continue
+        operands = [node.func.value] if by_method and method != "open" else [*node.args[:2], *([node.func.value] if by_method else [])]
+        for place in {p for o in [*operands, *(node.args[:1] if by_method and method in ONE_ARGUMENT_METHODS else [])] for p in in_state(places.of(o))}:
+            on_the_way = method.rsplit(".", 1)[-1] in ON_THE_WAY and any(leads_to(place, w) for w in working)
+            if not on_the_way and not any(matches(place, w) for w in working):
+                found.add((node.lineno, f"reaches claude-sandbox/{place}, no working file of its own"))
+    return found
+
+
+def _named(tree, places: Places, client: bool) -> set:
+    """Of other host code: each expression that names a place under claude-sandbox but a service's socket and the
+    service key; the service client (`client`), which dials the socket through its directory, may name that."""
+    found, inner = set(), set()
+    sockets = {f"{d}/{places.wire.SOCKET}" for d in places.wire.DIRECTORIES.values()} | {places.wire.KEY}
+    may = sockets | ({"", "X", f"X/{places.wire.SOCKET}", *places.wire.DIRECTORIES.values()} if client else set())
+    docstrings = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.body and isinstance(n.body[0], ast.Expr)}
+    for node in ast.walk(tree):  # outermost first: a part of a path that was looked at whole is not looked at again
+        if id(node) in inner or id(node) in docstrings or not isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp, ast.Call, ast.Attribute)):
+            continue
+        named = in_state(places.of(node))
+        if named:
+            inner |= {id(n) for n in ast.walk(node)}
+            if named - may:
+                found.add((node.lineno, f"names claude-sandbox/{sorted(named - may)[0]}"))
+    return found
+
+
+def test_STO_14_a_services_state_is_reached_through_the_storage_port_alone():
+    import sys
+    if str(REPO / "src") not in sys.path:
+        sys.path.insert(0, str(REPO / "src"))
+    wrong = [w for p in FILES if is_host_python(p) for w in past_a_services_state(p, (REPO / p).read_text())]
+    assert not wrong, "Past the storage port (STO-14):\n  " + "\n  ".join(wrong)
+    assert all((REPO / p).is_file() for p in NAMES_A_PLACE)
+
+
+SVC = "src/services/{}/host/x.py"
+HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
+
+
+@pytest.mark.parametrize("path, text, lines", [
+    # the port and its backend
+    ("plugins/a/host/x.py", "import os\nfrom orchestration.host.storage import Storage\n", [2]),
+    ("drivers/web/infra/x.py", "from infra import storage\n", []),
+    (SVC.format("agent"), "from storage import files\nimport storage.files\n", [1, 2]),
+    ("src/orchestration/host/docker.py", "from storage import files\n", [1]),
+    (STORAGE_PORT, "import storage as backends\nfrom storage import files\n", []),
+    (SVC.format("agent"), 'from orchestration.host.storage import Storage as S\nS.over("files", "agent", {})\n', [2]),
+    # a namespace
+    (SVC.format("plugin_data"), 'from orchestration.host.storage import Storage\nStorage("plugin-data", {})\nStorage("agent", {})\n', [3]),
+    (SVC.format("agent"), 'from orchestration.host import storage\nME = "agent"\nstorage.Storage(ME, {})\ndef f(who):\n    storage.Storage(who, {})\n', [5]),
+    # a service's files, however their path is put together
+    (SVC.format("agent"), f"import os\nopen({HOME_STATE.format('agent/runs/a/home.json')})\nopen({HOME_STATE.format('agent/homes/claude/x')})\n", [2]),
+    (SVC.format("credentials"), 'class C:\n    def f(self, run, name):\n        (run.dir / "credentials" / name).unlink()\n        (run.dir / "run.json").unlink()\n', [4]),
+    (SVC.format("credentials"), 'from pathlib import Path\nTOP = Path.home() / ".local" / "state"\ndef f():\n    at = TOP / "claude-sandbox" / "credentials"\n    return list((at / "runs").iterdir())\n', [5]),
+    (SVC.format("sandbox"), 'FILES = ("sock", "exit")\nclass S:\n    def __init__(self, sessions):\n        self.dir = sessions.dir / self.id\n'
+                            '    def f(self):\n        for name in FILES:\n            (self.dir / name).unlink()\n        (self.dir / "log").unlink()\n', [7]),
+    (SVC.format("sandbox"), 'class S:\n    def f(self, run):\n        self.run_dir(run).mkdir()\n        (run.dir / "sockets").iterdir()\n        self.dir.iterdir()\n', [5]),
+    (SVC.format("delegation"), 'class D:\n    def folder(self, run):\n        return self.dir / f"run-{run}"\n    def f(self, run):\n'
+                               '        self.folder(run).rmdir()\n        (self.dir / f"other-{run}").rmdir()\n', [6]),
+    (SVC.format("credproxy"), 'from services.interface import wire\nimport os\nos.listdir(wire.directory("agent"))\n(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").read_text()\n', [3]),
+    ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
+    # everyone else's names of them
+    ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),
+    ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/agent/daemon.sock"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [2]),
+    ("drivers/a/x.py", '"""~/.local/state/claude-sandbox/runs"""\n# ~/.local/state/claude-sandbox/runs\nX = "~/.local/share/claude-sandbox/data"\n', []),
+    ("src/interfaces/service/host/x.py", 'from services.interface import wire\nclass C:\n    def __init__(self, folder):\n        self.dir = folder or wire.directory("sandbox")\n'
+                                         '    def f(self, run):\n        return self.dir / "runs" / run / "run.json"\n', [6]),
+    ("src/interfaces/driver/host/installer.py", 'X = "~/.local/state/claude-sandbox/other"\n', []),
+])
+def test_STO_14_a_reach_past_the_storage_port_is_reported_with_its_line(path, text, lines):
+    found = past_a_services_state(path, text)
+    assert sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found}) == lines, found
 
 
 # --- the core names no plugin (PLG-63) ------------------------------------------------------------

@@ -129,7 +129,7 @@ def main(argv, prog="run.sh"):
         if not in_a_terminal():
             raise sessions.Conflict(f"{prog} needs a terminal: start it in one, or start the run from the web UI")
         return held_run(sessions.connect(), argv, opts, prog)
-    except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError) as e:
+    except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError, Die) as e:
         return refuse(Die(str(e)), Path(prog).name)  # LOG-03: the launcher, by its name
 
 

@@ -43,9 +43,10 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
 from services.delegation.host import contract  # noqa: E402
 from services.interface import wire  # noqa: E402
-from services.interface.server import Error, Refused, Service, hung_up  # noqa: E402
+from services.interface.server import RUNS, Error, Refused, Service, hung_up  # noqa: E402
 
 SERVICE = "delegation"  # its name, and its directory's (SVC-10, ORC-59)
 RUN_DIR = "run-"  # a run's socket's directory in the service's: run-<its id on the services> (SVC-39)
@@ -102,6 +103,9 @@ class Delegation(Service):
                 callers=("driver",))(self.take_answer)
         for tool in contract.OPS:
             self.op(tool, args=contract.declared(tool), callers=("container",))(self._tool(tool))
+
+    def namespace(self, env):
+        return Storage("delegation", RUNS, env)
 
     # --- a run's socket ---------------------------------------------------------------------------
 
@@ -296,7 +300,7 @@ class Delegation(Service):
         """SEC-59: a directory of the service's that is a link or not the user's own stops it,
         naming `sudo rm -r` of it; then the server half's checks, its socket (ORC-161: another one
         answering there stops it) and its runs taken back (ORC-64)."""
-        folder = wire.directory(self.name, environ)
+        folder = wire.directory(SERVICE, environ)
         try:
             st = os.lstat(folder)
         except FileNotFoundError:

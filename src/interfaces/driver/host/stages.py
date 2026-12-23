@@ -30,7 +30,6 @@ the run starts later is not (stage_env_after).
 """
 from __future__ import annotations
 
-import json
 import os
 import signal
 import sys
@@ -56,7 +55,7 @@ COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
 WAIT = 30  # seconds a call of the run's process (stage) or of its job (exit_wait) waits at most
-SWEEP_WAIT = 2  # seconds the sweep waits for the sandbox service: where it does not answer, its folders say (kept_runs)
+SWEEP_WAIT = 2  # seconds the sweep waits for the sandbox service: where it does not answer, nothing is swept
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
 
 
@@ -128,26 +127,8 @@ def running_runs(folder=None, env=None) -> set[str] | None:
     held.service.wait = SWEEP_WAIT
     try:
         return {s["run_id"] for s in held.list() if s.get("exit") is None}
-    except session_client.Failed as e:
-        return kept_runs(held.dir) if "does not answer" in str(e) else None
-    except (OSError, KeyError, TypeError, ValueError):
+    except (session_client.Failed, OSError, KeyError, TypeError, ValueError):
         return None
-
-
-def kept_runs(folder: Path) -> set[str] | None:
-    """While no daemon answers: a session's process is its holder's and runs on, so every session
-    kept in `folder` that has not ended (no exit file, no exit saved) counts as running; None where
-    a session's folder cannot be read."""
-    running = set()
-    try:
-        for meta in folder.glob("*/meta.json"):
-            state = meta.parent / "state.json"
-            saved = json.loads(state.read_text()) if state.exists() else {}
-            if not (meta.parent / "exit").exists() and saved.get("exit") is None:
-                running.add(json.loads(meta.read_text())["run_id"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return running
 
 
 def stage_env_after(env: dict) -> dict:

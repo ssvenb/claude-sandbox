@@ -4,13 +4,12 @@ one per user, its systemd user unit's command (service.json). It keeps what plug
 (the web UI's items they list, their own state) as entries, each a key and its data, each plugin's
 apart, in one of two scopes (DATA-01):
 
-    run      the plugin's entries of one run: runs/<run>/entries/<plugin>/, kept when the run closes
-             (SVC-35) and across its resumes and the daemon's restarts, until the run is deleted for
-             good (forget_run, SVC-36; DATA-08)
-    plugin   the plugin's own, across runs and projects: plugins/<plugin>/, until it removes them
+    run      the plugin's entries of one run, kept when the run closes (SVC-35) and across its resumes and
+             the daemon's restarts, until the run is deleted for good (forget_run, SVC-36; DATA-08)
+    plugin   the plugin's own, across runs and projects, until it removes them
 
-An entry is a file of its own (mode 0600, in directories of mode 0700: DATA-12), named by its key
-with each '/' made a '+' (which no key holds, DATA-06), so that "logs" and "logs/a" are two entries.
+An entry is a log of the service's namespace of the storage port: of a run in the collection `run-entries`
+(plugin, run, key), the plugin's own in `entries` (plugin, key).
 
 Its ops, on the service interface (services/interface), each a plugin's (`plugin:<name>@<run>`) or
 its polling job's (`plugin:<name>`), each on that plugin's entries alone (DATA-05, DATA-11):
@@ -20,8 +19,8 @@ its polling job's (`plugin:<name>`), each on that plugin's entries alone (DATA-0
     list(scope, prefix?)         the scope's keys, sorted (with a prefix: those that start with it)
     remove(scope, key)           the entry gone; none there: nothing changes
     append(scope, key, line)     the line (and a newline) added at the entry's end, made where there is none
-    path(scope, key)             the file the entry is kept in, for a host program that reads one; None
-                                 where there is none
+    path(scope, key)             a working copy of the entry, for a host program that reads a file (DATA-04);
+                                 None where there is none
 
 Each takes an optional `run`, the run's id on the services: a run's plugin may leave it out (its own
 run) and is refused any other (SVC-31); a polling job names it for an entry of a run, except for
@@ -29,14 +28,21 @@ run) and is refused any other (SVC-31); a polling job names it for an entry of a
 A key that breaks DATA-06 is refused (bad_request), as a put or an append that would make an entry
 larger than 16 MiB is (too_large, DATA-07), the entry left as it was.
 
+A working copy is a file (0600, in directories of mode 0700) in the service's directory: runs/<run>/files/<plugin>/
+for an entry of a run, files/<plugin>/ for the plugin's own, a '/' of its key a '+' (which no key holds). Once
+path() answered it, each put, append and removal of its entry is made in it too before it is answered, until
+the run closes or, for the plugin's own, the daemon ends. Of an open run, which entries have one is kept with
+the run, so that a restarted daemon goes on with them.
+
 The standard library alone.
 """
 from __future__ import annotations
 
 import os
-import stat
+import shutil
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
@@ -44,20 +50,12 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 
 from services.interface import wire  # noqa: E402
 from common.host import get_logger  # noqa: E402
-from services.interface.server import Error, Service  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
+from services.interface.server import RUNS, Error, Service  # noqa: E402
 from services.plugin_data.host.entries import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
 
-ENTRIES = "entries"  # in a run's directory: its plugins' entries, kept when it closes (SVC-35)
-PLUGINS = "plugins"  # in the service's directory: each plugin's own entries
+FILES = "files"  # the working copies: in the service's directory the plugins' own entries', in a run's its
 CALLERS = ("plugin", "poll")
-
-
-def file_name(key: str) -> str:
-    return key.replace("/", "+")
-
-
-def key_of(name: str) -> str:
-    return name.replace("+", "/")
 
 
 def check(scope, key=None) -> None:
@@ -76,11 +74,23 @@ def text(value, what: str) -> bytes:
         raise Error("bad_request", f"{what} is text (UTF-8)") from None
 
 
+class Entry:
+    """Where an entry of a plugin's is kept: its collection and key in the storage port (`at`), and its working
+    copy's file (`copy`), which it need not have. `run` is None for one of the plugin's own."""
+
+    def __init__(self, folder: Path, plugin: str, run: str | None, key: str):
+        self.plugin, self.run, self.key = plugin, run, key
+        self.at = {"collection": "entries", "key": [plugin, key]} if run is None else \
+            {"collection": "run-entries", "key": [plugin, run, key]}
+        self.copy = folder / plugin / key.replace("/", "+")
+
+
 class PluginData(Service):
     def __init__(self):
         super().__init__(SERVICE, log=get_logger("plugin data service"))
-        self.locks: dict[str, threading.Lock] = {}
+        self.locks: dict = {}  # (plugin, run or None): held as an entry of it and its working copy change
         self.locks_lock = threading.Lock()
+        self.copied: set = set()  # (plugin, run or None, key): the entries that have a working copy
         keyed = {"scope": "string", "key": "string", "run": ("string", False)}
         self.op("put", args={**keyed, "data": "string"}, callers=CALLERS)(self.put)
         self.op("get", args=keyed, callers=CALLERS)(self.get)
@@ -90,126 +100,164 @@ class PluginData(Service):
         self.op("append", args={**keyed, "line": "string"}, callers=CALLERS)(self.append)
         self.op("path", args=keyed, callers=CALLERS)(self.path)
 
-    def keep(self) -> tuple:
-        return (ENTRIES,)  # a run's entries outlast its close, till forget_run (DATA-08)
+    def namespace(self, env):
+        return Storage("plugin-data", {**RUNS, "run-entries": ("log", 3), "entries": ("log", 2)}, env)
+
+    def working(self, run):
+        return [FILES]
+
+    # --- a run (its working copies, DATA-04) ---------------------------------------------------------
+
+    def restore(self) -> None:
+        """What the daemon before this one had copied of the plugins' own entries, and of runs that had closed,
+        is nobody's any more; an open run's copies are taken up again (opened)."""
+        shutil.rmtree(self.dir / FILES, ignore_errors=True)
+        for run in {run for _, run, _ in self.kept("log.list", collection="run-entries")}:
+            shutil.rmtree(self.run_dir(run) / FILES, ignore_errors=True)
+        super().restore()
+
+    def opened(self, run, restored):
+        for plugin, key in run.state.get("copies") or []:  # one taken back: its programs have their paths
+            entry = Entry(run.dir / FILES, plugin, run.id, key)
+            with self.changing(entry):
+                self.copied.add((plugin, run.id, key))
+                self.refresh(entry)
+        return None
+
+    def closing(self, run) -> None:
+        self.uncopied(run.id)  # before its working files go: no change on its way makes a copy anew
+
+    def uncopied(self, run_id: str) -> None:
+        for plugin, run, key in tuple(self.copied):
+            if run == run_id:
+                with self.changing(Entry(self.run_dir(run_id) / FILES, plugin, run_id, key)):
+                    self.copied.discard((plugin, run, key))
+
+    def forgetting(self, run_id: str) -> None:
+        self.uncopied(run_id)
+        shutil.rmtree(self.run_dir(run_id) / FILES, ignore_errors=True)
+        for key in self.of_run(run_id):
+            self.kept("log.remove", collection="run-entries", key=key)
+
+    def of_run(self, run_id: str) -> list:
+        """The keys of every plugin's entries of the run."""
+        return [key for key in self.kept("log.list", collection="run-entries") if key[1] == run_id]
+
+    @contextmanager
+    def changing(self, entry: Entry):
+        with self.locks_lock:
+            lock = self.locks.setdefault((entry.plugin, entry.run), threading.Lock())
+        with lock:
+            yield
+
+    def refresh(self, entry: Entry) -> None:
+        """The entry's working copy as the entry is now, where it has one. Called as it is changing()."""
+        if (entry.plugin, entry.run, entry.key) not in self.copied:
+            return
+        found = self.kept("log.read", **entry.at)
+        try:
+            if found is None:
+                entry.copy.unlink(missing_ok=True)
+                return
+            for folder in reversed([entry.copy.parent, *[p for p in entry.copy.parent.parents if self.dir in p.parents]]):
+                folder.mkdir(mode=0o700, exist_ok=True)
+            beside = entry.copy.with_name(f".{entry.copy.name}")
+            beside.unlink(missing_ok=True)
+            with os.fdopen(os.open(beside, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as f:
+                f.write(found["data"])
+            beside.replace(entry.copy)
+        except OSError as e:
+            raise Error("failed", f"the working copy of '{entry.key}' could not be brought up to date: {e.strerror}") from None
 
     # --- where a caller's entries are ---------------------------------------------------------------
 
-    def lock_of(self, folder: Path) -> threading.Lock:
-        with self.locks_lock:
-            return self.locks.setdefault(str(folder), threading.Lock())
-
-    def folder(self, call, scope: str, run: str | None) -> Path | None:
-        """The directory the caller's plugin keeps its entries of `scope` in (DATA-05): of its own run
-        for a run's plugin, of the run it names for a polling job. None where there is no such run
-        here (a polling job's run that never opened, or is deleted for good)."""
-        name = call.caller.name
-        if scope == "plugin":
-            return self.dir / PLUGINS / name
+    def run_named(self, call, run: str | None) -> str:
+        """The run whose entries a caller asks of (DATA-05): its own of a run's plugin, the one it names of a
+        polling job; for one that never opened here, or is deleted for good, not_found, where the op is not
+        one that holds of no entries too (list, remove)."""
         if call.run is not None:  # a run's plugin: its own run (another refused already, SVC-31)
-            return call.run.dir / ENTRIES / name
+            return call.run.id
         if run is None:
             raise Error("bad_request", f"{call.op}: a polling job names the run of an entry of the scope run (run)")
         if not wire.RUN_ID.fullmatch(run):
             raise Error("bad_request", f"{call.op}: {run!r} is no run's id")
-        found = self.run_dir(run)
-        return found / ENTRIES / name if found.is_dir() else None
-
-    def made(self, call, scope: str, run: str | None) -> Path:
-        """The caller's directory of `scope`, made where it is not yet (0700 down from the service's
-        own, DATA-12); not_found for a run that is not here."""
-        folder = self.folder(call, scope, run)
-        if folder is None:
+        if call.op not in ("list", "remove") and run not in self.runs and not self.of_run(run):
             raise Error("not_found", f"{call.op}: run {run} has no entries on the plugin data service")
-        for d in reversed([folder, *[p for p in folder.parents if self.dir in p.parents]]):
-            d.mkdir(mode=0o700, exist_ok=True)
-            if stat.S_IMODE(d.lstat().st_mode) != 0o700:
-                d.chmod(0o700)
-        return folder
+        return run
+
+    def entry(self, call, scope, key, run) -> Entry:
+        check(scope, key)
+        if scope == "plugin":
+            return Entry(self.dir / FILES, call.caller.name, None, key)
+        named = self.run_named(call, run)
+        return Entry(self.run_dir(named) / FILES, call.caller.name, named, key)
 
     # --- the ops (DATA-02..DATA-04) -------------------------------------------------------------------
 
     def put(self, call, scope, key, data, run=None):
-        check(scope, key)
-        raw = text(data, "an entry's data")
+        entry, raw = self.entry(call, scope, key, run), text(data, "an entry's data")
         if len(raw) > ENTRY_MAX:
             raise Error("too_large", f"put: an entry holds at most 16 MiB, not {len(raw)} bytes")
-        folder = self.made(call, scope, run)
-        with self.lock_of(folder):
-            tmp = folder / f".put-{threading.get_ident()}"
-            try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(raw)
-                os.chmod(tmp, 0o600)
-                os.replace(tmp, folder / file_name(key))
-            except BaseException:
-                tmp.unlink(missing_ok=True)
-                raise
+        with self.changing(entry):
+            self.kept("log.put", **entry.at, data=raw)
+            self.refresh(entry)
         return None
 
     def get(self, call, scope, key, run=None):
-        check(scope, key)
-        folder = self.folder(call, scope, run)
-        if folder is None:
-            raise Error("not_found", f"get: run {run} has no entries on the plugin data service")
-        try:
-            return (folder / file_name(key)).read_bytes().decode("utf-8", "replace")
-        except FileNotFoundError:
-            return None
+        found = self.kept("log.read", **self.entry(call, scope, key, run).at)
+        return None if found is None else found["data"].decode("utf-8", "replace")
 
     def list(self, call, scope, prefix=None, run=None):
         check(scope)
-        prefix = prefix or ""
-        if scope == "run" and call.run is None and run is None:  # a polling job's: every run's (DATA-05)
-            found = {}
-            runs = self.dir / "runs"
-            for directory in sorted(runs.iterdir()) if runs.is_dir() else []:
-                keys = self.keys(directory / ENTRIES / call.caller.name, prefix)
-                if keys:
-                    found[directory.name] = keys
-            return found
-        folder = self.folder(call, scope, run)
-        return self.keys(folder, prefix) if folder is not None else []
-
-    @staticmethod
-    def keys(folder: Path, prefix: str) -> list:
-        try:
-            names = [e.name for e in os.scandir(folder) if e.is_file(follow_symlinks=False)]
-        except (FileNotFoundError, NotADirectoryError):
-            return []
-        return sorted(k for k in map(key_of, names) if not k.startswith(".") and k.startswith(prefix))
+        plugin, prefix = call.caller.name, prefix or ""
+        if scope == "plugin":
+            return [k for _, k in self.kept("log.list", collection="entries", under=[plugin]) if k.startswith(prefix)]
+        every = call.run is None and run is None  # a polling job's: every run's (DATA-05)
+        under = [plugin] if every else [plugin, self.run_named(call, run)]
+        found: dict = {}
+        for _, of, key in self.kept("log.list", collection="run-entries", under=under):
+            if key.startswith(prefix):
+                found.setdefault(of, []).append(key)
+        return found if every else next(iter(found.values()), [])
 
     def remove(self, call, scope, key, run=None):
-        check(scope, key)
-        folder = self.folder(call, scope, run)
-        if folder is not None:
-            with self.lock_of(folder):
-                (folder / file_name(key)).unlink(missing_ok=True)
+        entry = self.entry(call, scope, key, run)
+        with self.changing(entry):
+            self.kept("log.remove", **entry.at)
+            self.refresh(entry)
         return None
 
     def append(self, call, scope, key, line, run=None):
-        check(scope, key)
-        raw = text(line, "a line")
+        entry, raw = self.entry(call, scope, key, run), text(line, "a line")
         if not raw.endswith(b"\n"):
             raw += b"\n"
-        folder = self.made(call, scope, run)
-        with self.lock_of(folder):
-            fd = os.open(folder / file_name(key), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "ab") as f:
-                size = os.fstat(f.fileno()).st_size
-                if size + len(raw) > ENTRY_MAX:
-                    raise Error("too_large", f"append: '{key}' would hold {size + len(raw)} bytes, more than 16 MiB")
-                f.write(raw)
+        with self.changing(entry):
+            try:
+                self.kept("log.append", **entry.at, data=raw, limit=ENTRY_MAX)
+            except Error as e:
+                if e.kind == "too_large":
+                    raise Error("too_large", f"append: '{key}' would hold more than 16 MiB") from None
+                raise
+            self.refresh(entry)
         return None
 
     def path(self, call, scope, key, run=None):
-        check(scope, key)
-        folder = self.folder(call, scope, run)
-        if folder is None:
-            raise Error("not_found", f"path: run {run} has no entries on the plugin data service")
-        file = folder / file_name(key)
-        return str(file) if file.is_file() else None
+        entry = self.entry(call, scope, key, run)
+        with self.changing(entry):
+            if self.kept("log.read", **entry.at, most=0) is None:
+                return None
+            if call.run is not None and call.run.closed.is_set():
+                raise Error("refused", f"{call.caller.identity} may not call path: its run closed")
+            self.copied.add((entry.plugin, entry.run, entry.key))
+            self.refresh(entry)
+        open_ = self.runs.get(entry.run) if entry.run else None
+        if open_ is not None:
+            with open_.lock:
+                copies = open_.state.setdefault("copies", [])
+                if [entry.plugin, entry.key] not in copies:
+                    copies.append([entry.plugin, entry.key])
+                    self.save(open_)
+        return str(entry.copy)
 
 
 if __name__ == "__main__":

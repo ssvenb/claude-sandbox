@@ -10,8 +10,9 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
                 and the group's projects and roles
     installer.py the drivers' manifests (drivers/*/driver.json) as install.sh and install-host.sh take
                 them, and what they install of each (run on its own, with the system's python3 -I)
-    records.py  the runs' records on this machine (runs/<RUN_ID>.json): a run's project, branch, role,
-                parent; a run's deletion, for good or kept while an open item is on its branch, and
+    kept.py     what it keeps on this machine, each a record of the sandbox service: the runs' records, and
+                what each project's agent last offered
+    records.py  the runs' records: a run's project, branch, role, parent; a run's deletion, for good or kept while an open item is on its branch, and
                 the sweep of the kept runs (sweep_deleted_runs: run.sh --sweep-runs)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one

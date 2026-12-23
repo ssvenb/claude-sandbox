@@ -7,16 +7,16 @@ import os
 import signal
 import subprocess
 import types
-from pathlib import Path
 
 import pytest
+from support.records import keep
 
 from interfaces.driver.host.credentials import service_run
 from common.host import Die, refuse
 from support.harness import REPO, git
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import config, runs, views
+from interfaces.driver.host import config, kept, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
 from services.sandbox.host import sandbox
 from services.sandbox.host.spec import Refused
@@ -728,55 +728,50 @@ def test_SET_82_SET_83_SET_87_a_new_run_keeps_its_project_branch_role_parent_and
     """SET-82, SET-83, SET-87: what a created run's record keeps beside pin's; SVC-66: a resume clears its
     deleted mark and keeps the time again."""
     assert orchestrate("--run-id", "0a1b2c", "--branch", "fix/y", "--parent", "0c0c0c", config=BASE) == 0
-    path = config.pinned_file(sb._env({}), "0a1b2c")
-    rec = json.loads(path.read_text())
+    env = sb._env({})
+    rec = kept.run(env, "0a1b2c")
     assert rec["works_on"] == "fix/y" and rec["parent"] == "0c0c0c" and rec["started"]
     assert rec["project"] and "role" in rec
-    path.write_text(json.dumps({**rec, "deleted": True, "started": "2020-01-01T00:00:00+00:00"}))
+    keep(env, "0a1b2c", {**rec, "deleted": True, "started": "2020-01-01T00:00:00+00:00"})
     assert orchestrate("--resume", "0a1b2c", config=BASE) == 0
-    again = json.loads(path.read_text())
+    again = kept.run(env, "0a1b2c")
     assert "deleted" not in again and again["started"] > "2020-01-01T00:00:00+00:00"
 
 
 def test_SET_88_a_new_run_keeps_its_target_and_a_resume_leaves_it(sb, orchestrate):
     """SET-88: --target kept by name; no target: the default-branch mark; a resume changes neither."""
     assert orchestrate("--run-id", "0a1b2c", "--branch", "fix/y", "--target", "rel/x", config=BASE) == 0
-    path = config.pinned_file(sb._env({}), "0a1b2c")
-    assert json.loads(path.read_text())["target"] == "rel/x"
+    env = sb._env({})
+    assert kept.run(env, "0a1b2c")["target"] == "rel/x"
     assert orchestrate("--resume", "0a1b2c", "--target", "rel/z", config=BASE) == 0
-    assert json.loads(path.read_text())["target"] == "rel/x"
+    assert kept.run(env, "0a1b2c")["target"] == "rel/x"
     assert orchestrate("--run-id", "0a1b2d", "--branch", "fix/y", config=BASE) == 0
-    rec = json.loads(config.pinned_file(sb._env({}), "0a1b2d").read_text())
+    rec = kept.run(env, "0a1b2d")
     assert rec["target_default"] is True and "target" not in rec
 
 
 def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them(sb):
     env = sb._env({})
-    path = config.pinned_file(env, "0a1b2c")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "role": "rev", "parent": "0c0c0c"}))
+    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "role": "rev", "parent": "0c0c0c"})
     assert runs.kept_role(env, "0a1b2c") == {"role": "rev", "parent": "0c0c0c"}
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "role": "", "parent": ""}))
+    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "role": "", "parent": ""})
     assert runs.kept_role(env, "0a1b2c") == {"parent": ""}
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "parent": "nope"}))
+    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "parent": "nope"})
     assert runs.kept_role(env, "0a1b2c") == {}
     assert runs.kept_role(env, "0d0d0d") == {}
 
 
 def test_SVC_66_kept_where_is_the_records_group_else_its_project(sb):
     env = sb._env({})
-    path = config.pinned_file(env, "0a1b2c")
-    path.parent.mkdir(parents=True, exist_ok=True)
     for rec, where in (({"group": "g", "project": "p"}, {"group": "g"}), ({"group": "", "project": "p"}, {"project": "p"}),
                        ({"group": "../x"}, {}), ({}, {})):
-        path.write_text(json.dumps({"agent": "claude", "profile": "", **rec}))
+        keep(env, "0a1b2c", {"agent": "claude", "profile": "", **rec})
         assert runs.kept_where(env, "0a1b2c") == where
 
 
 def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys):
     """SET-81: nothing kept, or a record from before runs kept their branch: refused before any stage."""
-    (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/runs").mkdir(parents=True, exist_ok=True)
-    config.pinned_file(sb._env({}), "0e0e0e").write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261201"}))
+    keep(sb._env({}), "0e0e0e", {"agent": "claude", "profile": "", "created": "20261201"})
     for run_id in ("0d0d0d", "0e0e0e"):
         assert orchestrate("--resume", run_id, config=BASE) == 1
         assert "created before runs kept their branch, so it cannot be resumed" in capsys.readouterr().err
@@ -1297,3 +1292,25 @@ def test_LOG_13_the_container_is_handed_the_runs_CLAUDE_SANDBOX_LOG_where_it_has
     assert orchestrate() == 0
     [create] = docker(orchestrate, "create")
     assert env_of(create).get("CLAUDE_SANDBOX_LOG") == value
+
+
+def test_SVC_70_a_run_being_deleted_for_good_is_not_resumed(sb, orchestrate, capsys):
+    """Refused before any stage, however the resume names it, its record as it was."""
+    rec = {"agent": "claude", "profile": "", "branch": "claude/20261201-0e0e0e", "project": "app", "deleted": True, "deleting": True}
+    keep(sb._env({}), "0e0e0e", rec)
+    assert orchestrate("--resume", "0e0e0e", config=BASE) == 1
+    assert "Run 0e0e0e is being deleted for good and cannot be resumed" in capsys.readouterr().err
+    assert orchestrate.stages == [] and docker(orchestrate, "create") == [] and kept.run(sb._env({}), "0e0e0e") == rec
+
+
+def test_SVC_60_SVC_70_a_sweep_that_marks_the_run_as_it_is_resumed_wins(sb, orchestrate, capsys, monkeypatch):
+    assert orchestrate("--run-id", "0a1b2c", config=BASE) == 0
+    own = runs.kept_branch
+
+    def swept_meanwhile(env, run_id):
+        found = own(env, run_id)
+        keep(env, run_id, {**kept.run(env, run_id), "deleted": True, "deleting": True})
+        return found
+    monkeypatch.setattr(runs, "kept_branch", swept_meanwhile)
+    assert orchestrate("--resume", "0a1b2c", config=BASE) == 1
+    assert "is being deleted for good" in capsys.readouterr().err and orchestrate.stages == []

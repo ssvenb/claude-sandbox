@@ -12,10 +12,11 @@ Its control is on the service interface, its data plane stays HTTP over unix soc
     stop(name)                 that route set no longer served, its sockets gone
 
 A route set lives in a directory of the run's own (runs/<run>/<name>-<8 hex digits>, in this service's
-directory, SVC-39: a directory of each serve's own, which no earlier run of that id had): `routes.json` (the routes as they were served) and, for each kind of container a route is
-for, `sandbox/` and `siblings/` holding its routes' sockets (`<route>.sock`) and the `routes` file the
-container's forwarder reads: only those two are mounted, never the run's directory (its run.json). It
-is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one.
+directory, SVC-39: a directory of each serve's own, which no earlier run of that id had): `routes.json` (the
+routes as they were served, for whoever looks: nothing reads it back) and, for each kind of container a route
+is for, `sandbox/` and `siblings/` holding its routes' sockets (`<route>.sock`) and the `routes` file the
+container's forwarder reads: only those two are mounted, never the run's directory. What a restarted daemon
+serves it from again is kept in the run's record (the storage port's). It is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one.
 
 A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
 auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
@@ -46,7 +47,8 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 from services.credproxy.host import proxy  # noqa: E402
 from services.interface import wire  # noqa: E402
 from common.host import get_logger  # noqa: E402
-from services.interface.server import Error, Run, Service  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
+from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server import jobs  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
@@ -143,6 +145,13 @@ class CredentialProxy(Service):
         self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
                 callers=("plugin", "agent"))(self.serve_set)
         self.op("stop", args={"name": "string"}, callers=("plugin", "agent"))(self.stop_set)
+
+    def namespace(self, env):
+        return Storage("credproxy", RUNS, env)
+
+    def working(self, run):
+        """Its route sets' directories, those of one whose process ended while no daemon served it too."""
+        return [kept["dir"] for kept in (run.state.get("sets") or {}).values() if kept.get("dir")]
 
     # --- a run ------------------------------------------------------------------------------------
 

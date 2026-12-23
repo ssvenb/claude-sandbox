@@ -2,6 +2,7 @@
 daemon (here in this process, its sessions held by no holder), and what the dashboard adds."""
 import base64
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -11,6 +12,7 @@ from support.web import PNG
 
 from interfaces.driver.host import credentials, runs
 from interfaces.driver.host import sessions as held
+from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import sessions as service
 
 
@@ -18,7 +20,7 @@ from services.sandbox.host import sessions as service
 def holds(monkeypatch, session_daemon):
     """Sessions held by no holder: what the daemon would start is noted, what it tells it kept (`ctl`)."""
     holds = type("Holds", (list,), {})()
-    monkeypatch.setattr(service, "hold", lambda folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(service, "hold", lambda home, folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
     monkeypatch.setattr(service.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(state, "described", {})
@@ -59,7 +61,7 @@ def test_a_session_is_a_run_of_its_project_held_by_the_daemon_with_this_servers_
     assert argv == held.command("/p", "run", s.run_id, "") == [*runs.command(), "--project", "/p", "--run-id", s.run_id, "--chat"]
     assert (folder, cwd, env["SANDBOX_WEB_BIND"]) == (real.dir, str(Path.home()), "127.0.0.1")
     assert (real.key, real.meta) == (f"/p/{s.run_id}", {"project": "/p", "kind": "run", "role": "", "branch": ""})
-    assert (s.shown(), s.json()["title"], s.json()["waiting"]) == ("starting", "first, please", 1)  # a task is its first message
+    assert (s.shown(), s.json(s.records())["title"], s.json(s.records())["waiting"]) == ("starting", "first, please", 1)  # a task is its first message
     assert [e["text"] for e in real.events] == ["first, please"]
 
 
@@ -205,7 +207,7 @@ def test_the_mirror_follows_what_the_daemon_says(holds):
             sessions.time.sleep(0.01)
         raise AssertionError(state.sessions)
     until(lambda: s.said == "Done.")
-    assert (s.shown(), s.ready, s.activity, s.json()["agent"], s.json()["model"]) == ("working", True, "Bash: ls -l", "claude", "fable")
+    assert (s.shown(), s.ready, s.activity, s.json(s.records())["agent"], s.json(s.records())["model"]) == ("working", True, "Bash: ls -l", "claude", "fable")
     other, _ = holds.all.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="/q/ffffff", meta={"project": "/q"})  # another driver's
     until(lambda: other.id in state.sessions)
     holds.all.remove(other)  # deleted there
@@ -248,7 +250,7 @@ def test_what_its_agent_offers_is_kept_for_the_projects_next_session(holds):
     sessions.sync()
     assert plugins.agent_offers()["/p"] == {"model": "fable", "effort": "low", "commands": []}
     again = start("resume", "ffffff")  # shown from the start, until its own agent says so
-    assert again.info["effort"] == "low" and again.json()["model"] == "fable" and holds.real(again).ready is False
+    assert again.info["effort"] == "low" and again.json(again.records())["model"] == "fable" and holds.real(again).ready is False
 
 
 def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, monkeypatch, tmp_path):
@@ -258,39 +260,36 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
     monkeypatch.setattr(plugins, "answering", lambda item: {**item, "up": True})
     (tmp_path / "x-0a1b2c").mkdir()
     s = start("resume", "0a1b2c")
-    got = s.json()
+    got = s.json(s.records())
     assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], str(tmp_path / "x-0a1b2c"), [{**good, "up": True}])
     assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "resumable", "started", "exit", "status", "workspace", "plugins",
                         "run_plugins", "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
     ended(holds, s)
-    assert s.json()["items"] == [] and s.json()["exit"] == 0  # an ended one shows none
+    assert s.json(s.records())["items"] == [] and s.json(s.records())["exit"] == 0  # an ended one shows none
 
 
 def run_opened(daemon, run, plugins):
-    """The run `run` (its id on the services) open on the sandbox service, started with `plugins`:
-    its run.json, as the service keeps it (SVC-37)."""
-    (daemon.dir / "runs" / run).mkdir(parents=True)
-    (daemon.dir / "runs" / run / "run.json").write_text(json.dumps(
-        {"run": run, "pid": 1, "start": 0, "args": {"env": {"ENABLED_PLUGINS": " ".join(plugins)}}, "state": {}}))
+    """The run `run` (its id on the services) open on the sandbox service, started with `plugins`."""
+    RunSandbox(None, {"HOME": str(daemon.home)}).open_run(run, os.getpid(), {"ENABLED_PLUGINS": " ".join(plugins)}, agent="claude", plugins=[])
 
 
 def test_a_sessions_plugins_are_those_its_run_started_with_its_roles_included(holds, session_daemon):
     """WEB-305, WEB-306: what its chat's and panels' web parts go by is its run's, not its project's view."""
     state.described["/p"] = {"plugins": ["git-workspace", "mermaid"]}
     s = start("resume", "0a1b2c", role="requirements-engineer")
-    assert s.json()["run_plugins"] == ["git-workspace", "mermaid"]  # not open yet: its project's view
+    assert s.json(s.records())["run_plugins"] == ["git-workspace", "mermaid"]  # not open yet: its project's view
     run_opened(session_daemon, credentials.service_run("0a1b2c", "/p"), ["git-workspace", "orchestrator"])
-    got = s.json()
+    got = s.json(s.records())
     assert (got["plugins"], got["run_plugins"]) == (["git-workspace", "mermaid"], ["git-workspace", "orchestrator"])
     ended(holds, s)  # its run closed: what it started with stays its
-    assert s.json()["run_plugins"] == ["git-workspace", "orchestrator"]
+    assert s.json(s.records())["run_plugins"] == ["git-workspace", "orchestrator"]
 
 
 def test_a_project_groups_session_takes_its_runs_plugins(holds, session_daemon):
     s = sessions.start("", "run", None, group="work")
-    assert s.json()["run_plugins"] == []
+    assert s.json(s.records())["run_plugins"] == []
     run_opened(session_daemon, credentials.service_run(s.run_id, "@work"), ["orchestrator"])
-    assert s.json()["run_plugins"] == ["orchestrator"]
+    assert s.json(s.records())["run_plugins"] == ["orchestrator"]
 
 
 # ---- a project group's: an orchestrator ----------------------------------------------------------------
@@ -300,7 +299,7 @@ def test_a_project_groups_session_is_a_run_of_the_group_with_no_project(holds, r
     real = holds.real(s)
     assert holds[-1][1] == held.command("", "run", s.run_id, "reviewer", group="work")
     assert (real.key, real.meta) == (f"@work/{s.run_id}", {"project": "", "kind": "run", "role": "reviewer", "branch": "", "group": "work"})
-    got = s.json()
+    got = s.json(s.records())
     assert (got["project"], got["group"], got["parent"], got["workspace"], got["plugins"], got["items"]) == ("", "work", "", None, [], [])
     assert sessions.start("", "run", None, group="work") is not s  # a new run
     assert sessions.start("", "resume", s.run_id, group="work") is s  # its live one
@@ -315,7 +314,7 @@ def test_a_project_groups_session_draws_on_no_plugin_of_a_project(holds, monkeyp
     say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable"})
     sessions.sync()
     assert s.ready and "" not in plugins.agent_offers()  # its offers are no project's
-    assert (s.json()["plugins"], s.json()["workspace"], s.json()["items"]) == ([], None, [])
+    assert (s.json(s.records())["plugins"], s.json(s.records())["workspace"], s.json(s.records())["items"]) == ([], None, [])
 
 
 @pytest.mark.parametrize("project, group, branch, base", [("", None, None, None), ("", "work", "fix/x", None),
@@ -339,10 +338,10 @@ def test_a_project_groups_run_started_on_a_project_is_the_groups_run_on_its_repo
 
 def test_a_project_groups_run_on_a_project_shows_its_kept_branch_where_it_was_started_on_none(holds, roles, monkeypatch):
     """WEB-308: started on /p with a branch of its own: the branch the sandbox kept with the run."""
-    monkeypatch.setattr(sessions.config, "kept_branch", lambda env, run_id: f"lead/20261219-{run_id}")
     s = sessions.start("/p", "run", None, role="reviewer", group="work")
-    assert s.json()["branch"] == f"lead/20261219-{s.run_id}"
-    assert sessions.start("", "run", None, group="work").json()["branch"] == ""  # on no project: none
+    assert s.json({s.run_id: {"branch": f"lead/20261219-{s.run_id}"}})["branch"] == f"lead/20261219-{s.run_id}"
+    s = sessions.start("", "run", None, group="work")
+    assert s.json({s.run_id: {"branch": f"lead/20261219-{s.run_id}"}})["branch"] == ""  # on no project: none
 
 
 def test_a_session_an_orchestrator_started_names_it_and_a_group_session_is_mirrored(holds):
@@ -353,7 +352,7 @@ def test_a_session_an_orchestrator_started_names_it_and_a_group_session_is_mirro
                     meta={"project": "", "kind": "run", "group": "work"})
     sessions.sync()
     assert sorted((s.project, s.group, s.parent) for s in state.sessions.values()) == [("", "work", ""), ("/q", "", "ffffff")]
-    assert sorted(s.json()["parent"] for s in state.sessions.values()) == ["", "ffffff"]
+    assert sorted(s.json(s.records())["parent"] for s in state.sessions.values()) == ["", "ffffff"]
 
 
 # ---- what the pages ask of it ----------------------------------------------------------------------
@@ -388,7 +387,7 @@ def test_a_sessions_events_are_its_snapshot_as_this_server_shows_it_then_what_fo
     real = holds.real(s)
     first, following, stream = s.events()
     assert first["type"] == "snapshot" and [e["text"] for e in first["events"]] == ["first"]
-    assert first["session"] == s.json()  # the dashboard's own: its checkout, its items, its role
+    assert first["session"] == s.json(s.records())  # the dashboard's own: its checkout, its items, its role
     say(real, {"type": "notice", "text": "Cloned"})
     assert next(following) == {"event": {"type": "notice", "text": "Cloned"}}
     with holds.all.lock:
@@ -495,7 +494,7 @@ def terminal(holds, **more):
 
 def test_a_run_started_in_a_terminal_is_listed_with_the_projects_sessions(holds):
     real, s = terminal(holds)
-    got = s.json()
+    got = s.json(s.records())
     assert (got["project"], got["run_id"], got["role"], got["status"], got["title"]) == ("/p", "0a1b2c", "coder", "working", "fix the board")
     assert "ui" not in got  # the page draws it as any session: it works until it ends
     assert start("resume", "0a1b2c") is s and len(holds) == 1  # the same run: no second container beside it
@@ -505,7 +504,7 @@ def test_a_terminal_sessions_page_says_where_it_runs_and_hears_of_its_end(holds)
     real, s = terminal(holds)
     real._data(b"printed before the page opened")
     first, following, stream = s.events()
-    assert first["type"] == "snapshot" and first["session"] == s.json() and first["ready"] is False
+    assert first["type"] == "snapshot" and first["session"] == s.json(s.records()) and first["ready"] is False
     [notice] = first["events"]
     assert notice["type"] == "notice" and f"run.sh --attach {s.id}" in notice["text"]
     real._data(b"what it prints is for the terminal attached to it")
@@ -584,9 +583,10 @@ def test_a_pick_is_not_shown_as_the_projects_next_sessions_model(holds, monkeypa
     s.pick("model", "gpt-b")
     say(holds.real(s), {"type": "model", "id": "gpt-b"}, {"type": "ready", **COPILOT, "model": "gpt-b", "commands": ["/x"]})
     sessions.sync()
-    assert s.json()["model"] == "gpt-b"
+    assert s.json(s.records())["model"] == "gpt-b"
     assert plugins.agent_offers()["/p"] == {"model": "gpt-a", "commands": ["/x"]}
-    assert start().json()["model"] == "gpt-a"
+    other = start()
+    assert other.json(other.records())["model"] == "gpt-a"
     ended(holds, s)
     again = start("resume", s.run_id)  # its run's pick carried: its own, not the project's next session's
     say(holds.real(again), {"type": "ready", **COPILOT, "model": "gpt-b"})
@@ -625,8 +625,8 @@ def test_a_session_works_on_the_branch_its_runs_record_keeps_and_is_resumable_wh
     kept = {"0a1b2c": {"project": "/p", "works_on": "feat/kept", "branch": "c/20261201-0a1b2c"}}
     monkeypatch.setattr(recorded, "record", lambda run_id: kept.get(run_id))
     s = start("resume", "0a1b2c")
-    assert (s.json()["branch"], s.json()["resumable"]) == ("feat/kept", True)
+    assert (s.json(s.records())["branch"], s.json(s.records())["resumable"]) == ("feat/kept", True)
     kept["0a1b2c"] = {"project": "/other", "works_on": "feat/kept"}  # another project's: not its; no own branch name
-    assert (s.json()["branch"], s.json()["resumable"]) == ("", False)
+    assert (s.json(s.records())["branch"], s.json(s.records())["resumable"]) == ("", False)
     kept.clear()
-    assert (s.json()["branch"], s.json()["resumable"]) == ("", False)
+    assert (s.json(s.records())["branch"], s.json(s.records())["resumable"]) == ("", False)

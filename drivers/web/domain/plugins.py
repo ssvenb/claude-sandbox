@@ -16,9 +16,8 @@ import time
 from pathlib import Path
 
 from api import models as m
-from domain import projects, state
-from infra import paths
-from interfaces.driver.host import failed_command, get_logger, plugin_data, views
+from domain import projects, recorded, state
+from interfaces.driver.host import Die, failed_command, get_logger, kept, plugin_data, views
 from pydantic import TypeAdapter, ValidationError
 
 log = get_logger("web UI server")
@@ -175,24 +174,16 @@ def status_watcher():
 
 
 def agent_offers(offer=None, project=None):
-    """What each project's agent last offered on `ready` (its model, effort, commands), kept in a file
-    so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
+    """What each project's agent last offered on `ready` (its model, effort, commands), kept through the
+    driver interface so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
     is now the project's. shortcut: per project, so a run whose settings pick another agent shows
     the project's usual agent's offer until its own `ready`."""
-    file = paths.STATE.parent / "offers.json"
     try:
-        known = json.loads(file.read_text())
-        known = known if isinstance(known, dict) else {}
-    except (OSError, ValueError):
-        known = {}
-    if offer is not None and known.get(project) != offer:
-        known[project] = offer
-        try:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text(json.dumps(known))
-        except OSError:
-            pass  # not kept: the next chat waits for its agent's `ready`
-    return known
+        return kept.offers(os.environ) if offer is None else kept.offer(os.environ, project, offer)
+    except Die as e:
+        log.warning(f"what the agents offered cannot be {'read' if offer is None else 'kept'}: {e}; "
+                    "the next chat shows it once its agent is ready")
+        return {}
 
 
 def run_items(said, run_id, branch):
@@ -216,7 +207,7 @@ def offers(s, said=None):
     if any(o is not s and (o.project, o.run_id) == (s.project, s.run_id) for o in state.sessions.values()):
         return []
     said = state.described.get(s.project, {}) if said is None else said
-    return [i for i in run_items(said, s.run_id, s.worked_on()) if isinstance(i.get("on_delete"), dict)]
+    return [i for i in run_items(said, s.run_id, s.worked_on(recorded.record(s.run_id))) if isinstance(i.get("on_delete"), dict)]
 
 
 def tidy(s, urls, offered):

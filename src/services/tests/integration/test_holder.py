@@ -24,11 +24,11 @@ def holder(tmp_path):
     started = []
 
     def hold(*argv, pty=None, start=0, prelude=None):
-        folder = tmp_path / f"s{len(started)}"
-        folder.mkdir()
+        folder = tmp_path / ".local/state/claude-sandbox/sessions" / f"s{len(started)}"
+        folder.mkdir(parents=True)
         then = "import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
         python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
-        proc = subprocess.Popen([*python, HOLDER, folder, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
+        proc = subprocess.Popen([*python, HOLDER, tmp_path, folder.name, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
         started.append(proc)
         conn = socket.socket(socket.AF_UNIX)
         here, end = os.getcwd(), time.monotonic() + 10

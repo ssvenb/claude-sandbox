@@ -76,6 +76,11 @@ class Daemon:
     def plugin(self, name, run=RUN):
         return RunSandbox(sign(f"plugin:{name}@{run}", self.env), self.env)
 
+    def tied(self):
+        """What the service keeps of the containers tied to the run's session, None for nothing."""
+        found = self.svc.store.ask("record.get", {"collection": "tied", "key": [RUN]})
+        return found and found["value"]
+
     def stop(self):
         self.svc.stop()
         self.thread.join(5)
@@ -109,15 +114,15 @@ def refused(call, kind="refused"):
 
 def test_a_container_is_tied_before_it_starts_and_untied_where_it_does_not(daemon, runtime):
     """A daemon that goes while it starts one still finds it (SBX-15)."""
-    p, tied = daemon.open(), daemon.svc.run_dir(RUN) / sandbox_daemon.TIED
+    p = daemon.open()
     held = []
 
     def failing(args):
-        held.append(json.loads(tied.read_text()))
+        held.append(daemon.tied())
         raise Failed("no space")
     runtime.on["workload.run"] = failing
     assert refused(lambda: p.register_container(SPEC), "failed") == "no space"
-    assert held == [{"demo": f"plugin:p@{RUN}"}] and json.loads(tied.read_text()) == {}
+    assert held == [{"demo": f"plugin:p@{RUN}"}] and daemon.tied() == {}
 
 
 def test_a_name_another_plugin_of_the_run_registered_is_refused(daemon, runtime):
@@ -165,7 +170,7 @@ def test_a_removal_that_fails_is_tried_again_and_its_run_is_closed_meanwhile(dae
     began = time.monotonic()
     daemon.driver.close_run(RUN)
     assert time.monotonic() - began < 2 and runtime.there == {"demo"}
-    assert (daemon.svc.run_dir(RUN) / sandbox_daemon.TIED).exists()  # till it is gone: what a daemon started meanwhile goes by
+    assert daemon.tied() == {"demo": f"plugin:p@{RUN}"}  # till it is gone: what a daemon started meanwhile goes by
     assert until(lambda: runtime.there == set() and not daemon.svc.run_dir(RUN).exists())
 
 
@@ -173,7 +178,7 @@ def test_SBX_15_what_a_daemon_left_as_it_went_while_removing_is_removed_by_the_n
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
-    (folder / sandbox_daemon.TIED).write_text(json.dumps({"demo": f"plugin:p@{RUN}"}))
+    (folder / "tied.json").write_text(json.dumps({"demo": f"plugin:p@{RUN}"}))
     runtime.there.add("demo")
     d = Daemon(home)
     try:

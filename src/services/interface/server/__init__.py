@@ -22,9 +22,11 @@ What it does for every service:
     with a valid token as the caller it names (SVC-25, SVC-29), and refuses a token that is not valid
     (SVC-28), a caller its op does not declare (SVC-27) and a run's caller whose run is not open or
     who asks about another run (SVC-31);
-  - keeps the runs the driver opens (open_run, close_run, forget_run: SVC-34..SVC-37), each in a
-    directory of its own (runs/<id>), closing one whose process has ended within 10 s and taking
-    back, when it starts again, those whose process still runs.
+  - keeps the runs the driver opens (open_run, close_run, forget_run: SVC-34..SVC-37), each a record
+    `runs` of the service's namespace of the storage port (`namespace`, which the service opens itself,
+    naming its own collections), closing one whose process has ended within 10 s and taking back, when it
+    starts again, those whose process still runs. The working files it has of a run (`working`) are in a
+    directory of the run's own (runs/<id>), and go as it closes.
 
 Its job runner (jobs.py) runs plugin or agent code for it, a process each (SVC-41..SVC-46).
 """
@@ -53,7 +55,7 @@ ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environ
 ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
 CALLERS = ("driver", "plugin", "agent", "poll", "container")
 WATCH = 2.0  # seconds between two looks at whether each open run's process still runs (SVC-34: within 10 s)
-RUN_FILE = "run.json"  # what the service keeps of an open run, in its directory: taken back on a restart (SVC-37)
+RUNS = {"runs": ("record", 1)}  # the open runs, by id, in the namespace of each service that keeps something (SVC-37)
 
 
 class Refused(Exception):
@@ -313,7 +315,8 @@ class Service:
     `run_args` are what its open_run takes besides the run's id, its process and its environment
     (and the driver interface's job command); a service subclasses it, or sets `opened`, `closing`
     and `forgetting`, to act on a run's opening (or its taking back after a restart: `restored`),
-    its closing (SVC-35) and its deletion for good (SVC-36)."""
+    its closing (SVC-35) and its deletion for good (SVC-36). What it keeps it keeps in its `namespace`,
+    asked through `kept`."""
 
     def __init__(self, name: str, run_args: dict | None = None, log=None):
         self.name = name
@@ -324,6 +327,7 @@ class Service:
         self.key = b""
         self.home = wire.home()
         self.dir: Path | None = None
+        self.store = None  # its namespace of the storage port, once it starts (namespace)
         self.server: socket.socket | None = None
         self.stopping = threading.Event()
         self.why = "asked to"  # why it stops (LOG-20)
@@ -356,6 +360,23 @@ class Service:
     def hello(self) -> dict:
         return {"service": self.name, "v": wire.VERSION, "ops": {n: op.describe() for n, op in self.ops.items()}}
 
+    # --- what it keeps (STO-01) -------------------------------------------------------------------
+
+    def namespace(self, env: dict):
+        """The service's own namespace of the storage port, for the HOME of `env`, its open runs (RUNS) and
+        whatever else it keeps in it; None for a service that keeps nothing (overridden)."""
+        return None
+
+    def kept(self, op: str, /, **fields):
+        """The storage port's answer to `op` in the service's namespace, or its refusal as the wire's Error:
+        its kinds are the wire's too."""
+        try:
+            return self.store.ask(op, fields)
+        except Exception as e:  # noqa: BLE001 - only the port's own refusals are turned
+            if getattr(e, "kind", None) not in wire.KINDS:
+                raise
+            raise Error(e.kind, str(e)) from None
+
     # --- what a service does with its runs (overridden) -----------------------------------------
 
     def opened(self, run: Run, restored: bool) -> dict | None:
@@ -369,9 +390,9 @@ class Service:
     def forgetting(self, run_id: str) -> None:
         """A run is deleted for good (SVC-36)."""
 
-    def keep(self) -> tuple:
-        """The names in a run's directory a close leaves (SVC-35), till forget_run."""
-        return ()
+    def working(self, run: Run) -> list:
+        """The names in an open run's directory of the service's working files, gone as it closes (SVC-35)."""
+        return []
 
     def run_of(self, run_id: str, op: str) -> Run | None:
         """The open run a caller's `op` is about (SVC-31), None where it is not open."""
@@ -380,19 +401,15 @@ class Service:
     # --- the runs -----------------------------------------------------------------------------
 
     def run_dir(self, run_id: str) -> Path:
+        """The directory of the run's working files in the service's."""
         return self.dir / "runs" / run_id
 
     def save(self, run: Run) -> None:
-        """What the service keeps of an open run, written where a restarted daemon finds it (SVC-37)."""
+        """What the service keeps of an open run, put where a restarted daemon finds it (SVC-37)."""
         with run.lock:
-            if run.closed.is_set():
-                return
-            data = json.dumps({"run": run.id, "pid": run.pid, "start": run.start, "args": run.args, "state": run.state})
-            tmp = run.dir / f".{RUN_FILE}.{threading.get_ident()}"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w") as f:
-                f.write(data)
-            os.replace(tmp, run.dir / RUN_FILE)
+            if not run.closed.is_set() and self.store is not None:
+                self.kept("record.put", collection="runs", key=[run.id],
+                          value={"run": run.id, "pid": run.pid, "start": run.start, "args": run.args, "state": run.state})
 
     def _open_run(self, call, run, pid, env, job=None, **args):
         if not wire.RUN_ID.fullmatch(run):
@@ -441,12 +458,20 @@ class Service:
         if found is not None:
             self.close(found)
         self.forgetting(run)
-        shutil.rmtree(self.run_dir(run), ignore_errors=True)
+        self._leave(run)
         return None
 
+    def _leave(self, run_id: str) -> None:
+        """What the service keeps of an open run gone, and the directory of its working files, once empty."""
+        if self.store is not None:
+            self.kept("record.remove", collection="runs", key=[run_id])
+        try:
+            self.run_dir(run_id).rmdir()
+        except OSError:
+            pass  # gone already, or something of the run is kept until it is deleted for good
+
     def close(self, run: Run) -> None:
-        """SVC-35: the run closed: the service's own (closing), its run.json, its directory but what
-        the service keeps (keep)."""
+        """SVC-35: the run closed: the service's own (closing), its working files, its record."""
         with run.lock:
             if run.closed.is_set():
                 return
@@ -456,37 +481,32 @@ class Service:
                 del self.runs[run.id]
         for path in list(run.sockets):
             self.unlisten(run, path)
-        try:
-            self.closing(run)
-        except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
-            self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
-        kept = set(self.keep())
-        if run.dir.is_dir():
-            for entry in run.dir.iterdir():
-                if entry.name in kept:
-                    continue
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry, ignore_errors=True)
-                else:
-                    entry.unlink(missing_ok=True)
+
+        def clear():
+            for name in self.working(run):
+                shutil.rmtree(run.dir / name, ignore_errors=True)
+        for step in (lambda: self.closing(run), clear, lambda: self._leave(run.id)):
             try:
-                run.dir.rmdir()
-            except OSError:
-                pass
+                step()
+            except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
+                self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
         self.log.info(f"run {run.id}: closed")  # LOG-21
 
     def restore(self) -> None:
         """SVC-37: each run open when the daemon went, taken back where its process still runs,
         else closed."""
-        runs = self.dir / "runs"
-        if not runs.is_dir():
+        if self.store is None:
             return
-        for directory in sorted(runs.iterdir()):
-            file = directory / RUN_FILE
+        for found in self.kept("record.list", collection="runs"):
+            [run_id] = found["key"]
             try:
-                saved = json.loads(file.read_text())
-                run = Run(saved["run"], int(saved["pid"]), saved["start"], saved["args"], directory, saved.get("state") or {})
-            except (OSError, ValueError, KeyError, TypeError):
+                if "error" in found:
+                    raise ValueError(found["error"]["message"])
+                saved = found["value"]
+                run = Run(saved["run"], int(saved["pid"]), saved["start"], saved["args"], self.run_dir(run_id), saved.get("state") or {})
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
+                why = str(e) if isinstance(e, ValueError) else "its record is not one of an open run"
+                self.log.warning(f"run {run_id}: it cannot be taken back: {why}; it is left as it is")
                 continue
             self.runs[run.id] = run
             if started(run.pid) != run.start:
@@ -794,6 +814,7 @@ class Service:
         take_environment(self.home, environ)
         self.dir = prepare_directories(self.home, self.name)
         self.key = read_key(self.home)
+        self.store = self.namespace({"HOME": str(self.home)})
         self.bind()
         self.restore()
 
@@ -837,7 +858,7 @@ class Service:
                 sys.stdout.flush()
                 os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], taken)
             self.start()
-        except Refused as e:
+        except (Refused, Error) as e:  # Error: what it keeps cannot be read at all
             self.log.error(f"cannot start: {e}")  # LOG-17
             return 1
 

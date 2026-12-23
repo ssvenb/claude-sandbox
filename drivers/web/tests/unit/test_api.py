@@ -60,10 +60,13 @@ class Chat:
             raise ValueError(f"the agent offers no {kind} 'unlisted'")
         self.told.append(("pick", kind, value))
 
-    def worked_on(self):
+    def worked_on(self, rec):
         return ""  # no record of its run here (SET-82)
 
-    def json(self):
+    def records(self):
+        return {}
+
+    def json(self, recs):
         return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "role": "", "started": 1.0, "exit": self.exit,
                 "status": "idle", "workspace": None, "plugins": [], "run_plugins": [], "items": [], "title": "", "activity": "", "said": "",
                 "agent": None, "model": None, "cost": None, "context": None, "waiting": 0, "todos": []}
@@ -189,7 +192,7 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
         return Chat("c2")
     monkeypatch.setattr(sessions, "start", start)
     assert [s["id"] for s in api.get("/api/sessions").json()["sessions"]] == ["c1"]
-    assert api.get("/api/sessions/c1").json() == Chat().json()
+    assert api.get("/api/sessions/c1").json() == Chat().json({})
     got = api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "go", "images": [{"type": "image/png", "data": "AA=="}]})
     assert (got.status_code, got.json()["id"]) == (201, "c2")
     assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None, "group": None, "base": None})]
@@ -379,7 +382,7 @@ def test_the_dashboards_state_lists_the_runs_records(api, monkeypatch):
     monkeypatch.setattr(roles, "about", lambda: [])
     monkeypatch.setattr(projects, "groups", lambda: ["work"])
     monkeypatch.setattr(projects, "group_of", lambda name: "work")
-    monkeypatch.setattr(recorded, "listed", lambda: [run])
+    monkeypatch.setattr(recorded, "listed", lambda recs: [run])
     assert api.get("/api/state").json()["runs"] == [run]
 
 

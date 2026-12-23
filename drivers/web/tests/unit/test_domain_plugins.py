@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from domain import plugins, state
-from infra import paths
+from interfaces.service.host.client import Error
 
 GOOD = {"url": "https://x/pr/1", "title": "PR 1", "run_id": "0a1b2c"}
 
@@ -133,7 +133,7 @@ def test_a_refresh_has_the_polling_service_call_the_projects_sources_and_is_its_
     said = plugins.refresh("p")
     assert said["run_items"] == [pr]  # fit for the page
     assert polling.asked == [("refresh", "p")] and state.described["p"]["run_items"] == []  # the watch's to keep
-    s = NS(project="p", run_id="0a1b2c", worked_on=lambda: "feat/x")
+    s = NS(project="p", run_id="0a1b2c", worked_on=lambda rec: "feat/x")
     state.sessions["a"] = s
     assert plugins.offers(s) == [] and plugins.offers(s, said) == [pr]
 
@@ -262,21 +262,20 @@ def test_the_status_watcher_tells_the_changes_every_second(monkeypatch):
 
 
 def test_what_an_agent_offered_is_kept_for_the_next_chat_of_its_project():
-    file = paths.STATE.parent / "offers.json"
     assert plugins.agent_offers() == {}
     assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
     plugins.agent_offers({"model": "opus"}, "/p")  # the same: not written again
     assert plugins.agent_offers({"effort": "high"}, "/q") == {"/p": {"model": "opus"}, "/q": {"effort": "high"}}
-    assert json.loads(file.read_text()) == plugins.agent_offers()
-    for junk in ("[]", "{"):
-        file.write_text(junk)
-        assert plugins.agent_offers() == {}
+    assert plugins.agent_offers() == {"/p": {"model": "opus"}, "/q": {"effort": "high"}}
 
 
-def test_an_offer_that_cannot_be_kept_is_still_the_projects_now(monkeypatch, tmp_path):
-    (tmp_path / "file").write_text("")
-    monkeypatch.setattr(paths, "STATE", tmp_path / "file/sessions")
-    assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
+def test_offers_that_cannot_be_kept_or_read_are_said_and_none(monkeypatch, records_here, capsys):
+    def unanswered(self, *a, **k):
+        raise Error("failed", "the sandbox service does not answer")
+    monkeypatch.setattr(records_here, "_ask", unanswered)
+    assert plugins.agent_offers({"model": "opus"}, "/p") == {} == plugins.agent_offers()
+    said = capsys.readouterr().err
+    assert "cannot be kept: the sandbox service does not answer" in said and "cannot be read" in said
 
 
 def test_a_runs_items_are_its_sessions_and_those_on_the_branch_it_works_on_wherever_its_plugins_listed_them():
@@ -302,7 +301,7 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
         {"ref": "#4", "url": "u4", "branch": "feat/y", "on_delete": close("4")},  # another run's branch
         {"ref": "#5", "url": "u5", "branch": "feat/x", "on_delete": "junk"},
     ]}
-    on = lambda: "feat/x"  # noqa: E731  the branch its run's record keeps (SET-82)
+    on = lambda rec: "feat/x"  # noqa: E731  the branch its run's record keeps (SET-82)
     s, other = NS(project="/p", run_id="0a1b2c", worked_on=on), NS(project="/p", run_id="0a1b2c", worked_on=on)
     state.sessions.update(a=s, b=other)
     assert plugins.offers(s) == []  # the run goes on in its other session

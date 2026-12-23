@@ -1,7 +1,7 @@
 """The sessions: started, listed, stopped, deleted (with what of their run to tidy up), and their plugins' commands."""
 from typing import Optional
 
-from domain import plugins, projects, sessions, state
+from domain import plugins, projects, recorded, sessions, state
 from fastapi import APIRouter, Depends
 
 from api import models as m
@@ -12,8 +12,9 @@ router = APIRouter(route_class=Route)
 
 @router.get("/api/sessions", response_model=m.Sessions)
 def list_sessions():
+    recs = recorded.every()
     with state.lock:
-        return {"sessions": [s.json() for s in state.sessions.values()]}
+        return {"sessions": [s.json(recs) for s in state.sessions.values()]}
 
 
 @router.post("/api/sessions", response_model=m.Session, status_code=201)
@@ -28,15 +29,17 @@ def create_session(req: m.NewSession, c: Conf = Depends(conf)):
         raise ValueError("a project group's run is started on one of the group's projects")
     s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch,
                        group=req.group, base=req.base)
+    recs = s.records()
     with state.lock:
-        return s.json()
+        return s.json(recs)
 
 
 @router.get("/api/sessions/{sid}", response_model=m.Session)
 def get_session(sid: str):
     s = session(sid)
+    recs = s.records()
     with state.lock:
-        return s.json()
+        return s.json(recs)
 
 
 @router.delete("/api/sessions/{sid}", response_model=m.Failed)

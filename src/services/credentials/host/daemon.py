@@ -43,10 +43,11 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, get_logger, now_stamp  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface import wire  # noqa: E402
-from services.interface.server import Error, Run, Service  # noqa: E402
+from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server import jobs  # noqa: E402
 
 TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
@@ -54,7 +55,7 @@ PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
 CATALOG_TIMEOUT = 60  # seconds a project's catalog job has
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 OWNER = re.compile(r"(plugin|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-CREDENTIALS = "credentials"
+CREDENTIALS = "credentials"  # in a run's directory: its files, mounted into its container
 
 
 def label(owner: str) -> str:
@@ -117,6 +118,12 @@ class Credentials(Service):
                                "job": ("array", False)}, callers=("plugin", "agent", "poll"))(self.token)
         self.op("has_token", args={"type": "string"}, callers=("plugin", "agent"))(self.has_token)
 
+    def namespace(self, env):
+        return Storage("credentials", RUNS, env)
+
+    def working(self, run):
+        return [CREDENTIALS]
+
     # --- a run ----------------------------------------------------------------------------------
 
     def opened(self, run: Run, restored: bool) -> dict:
@@ -129,7 +136,7 @@ class Credentials(Service):
                 raise Error("bad_request", "open_run: a run with timed credentials or token providers needs the job command (job)")
             run.state = {"owners": {d["name"]: d["owner"] for d in declared}, "minted": False, "due": {}}
         directory = run.dir / CREDENTIALS
-        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.chmod(0o700)
         if restored and run.state.get("minted"):
             self.start_refresher(run)

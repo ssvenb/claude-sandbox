@@ -47,7 +47,7 @@ from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 from common.host import Die
 
-from . import scopes
+from . import kept, scopes
 
 KERNEL = Path(__file__).resolve().parent / "kernel.json"  # the sandbox's own settings
 
@@ -299,26 +299,42 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
             raise Die(f"{where}: .{key} is not a {key} name (got: {tostring(value)}).")
 
 
-def pinned_file(env: dict, run_id: str) -> Path:
-    """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
-    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd), its
-    own branch's name ("branch", SET-78), and the model and effort last picked in its composer
-    ("picked": {"model"?, "effort"?}), for its resumption to take them again: until the run is gone
-    for good (agents.forget_run)."""
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
+# A run's record (kept.run) keeps the agent, the profile, the model and the effort it started with ({"agent",
+# "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd), its own branch's
+# name ("branch", SET-78), and the model and effort last picked in its composer ("picked": {"model"?, "effort"?}),
+# for its resumption to take them again: until the run is gone for good (agents.forget_run). DELETING marks that
+# of a run being deleted for good: no resume takes it (SVC-70).
+DELETING = "deleting"
+
+
+def resumable(env: dict, run_id: str) -> dict:
+    """A run's record as its resume takes it, {} for none; refused where the run is being deleted for good."""
+    found = kept.run(env, run_id) or {}
+    not_deleting(run_id, found)
+    return found
+
+
+def not_deleting(run_id: str, rec: dict) -> None:
+    """SVC-70: a run whose deletion for good has begun is not resumed: some service may have removed its part already."""
+    if rec.get(DELETING):
+        raise Die(f"Run {run_id} is being deleted for good and cannot be resumed: start a new run instead.")
 
 
 def read_pinned(env: dict, run_id: str) -> dict | None:
     """The agent, profile, model and effort a run started with, and what was picked since; None for
     one that kept none."""
-    found = _read(pinned_file(env, run_id))
-    return found if found and isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
+    found = resumable(env, run_id)
+    return found if isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
 
 
 def read_picked(env: dict, run_id: str) -> dict:
     """The model and the effort last picked in a run's composer ({"model"?, "effort"?}): {} for none;
     one that is no name (the file edited by hand) left out."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("picked")
+    return _picked(resumable(env, run_id))
+
+
+def _picked(rec: dict) -> dict:
+    found = rec.get("picked")
     return {k: v for k, v in found.items() if _fair(k, v)} if isinstance(found, dict) else {}
 
 
@@ -345,13 +361,11 @@ def pick(env: dict, run_id: str, key: str, value: str) -> None:
     """Keeps a model or an effort picked in the run's composer, for its resumption (SET-75): beside
     what it started with, never in roles.json (WEB-217)."""
     check_pick(key, value)
-    path = pinned_file(env, run_id)
-    found = _read(path) or {}
-    found["picked"] = {**(found["picked"] if isinstance(found.get("picked"), dict) else {}), key: value}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(found))
-    tmp.replace(path)
+
+    def change(rec):
+        rec = rec or {}
+        return {**rec, "picked": {**(rec["picked"] if isinstance(rec.get("picked"), dict) else {}), key: value}}
+    kept.change_run(env, run_id, change)
 
 
 def own_branch(env: dict, run_id: str, agent) -> str:
@@ -364,51 +378,48 @@ def own_branch(env: dict, run_id: str, agent) -> str:
 
 def kept_branch(env: dict, run_id: str) -> str:
     """The own branch name a run kept when it was created (SET-79): "" for one that kept none."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("branch")
+    found = resumable(env, run_id).get("branch")
     return found if isinstance(found, str) else ""
 
 
 def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | None = None,
         record: dict | None = None) -> None:
-    """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
+    """Keeps the agent, the profile, the model and the effort a new run starts with (its record),
     the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), the project and
     the branch a project group's run was started on (`on`, ORC-235), what its composer picked
     meanwhile, if anything, and `record`: the run's project, the branch it works on, its role, its
     parent run (SET-82, SET-83) and when it was started (SET-87)."""
-    path = pinned_file(env, run_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
-    picked = read_picked(env, run_id)
-    services = service_runs(env, run_id)
-    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
-                                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
-                                **({"branch": branch} if branch else {}), **({"on": on} if on else {}),
-                                **({"picked": picked} if picked else {}),
-                                **({"services": services} if services else {}), **(record or {})}))
+
+    def change(rec):
+        picked, services = _picked(rec or {}), _services(rec or {})
+        return {"agent": project.agent, "profile": project.profile, **taken,
+                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+                **({"branch": branch} if branch else {}), **({"on": on} if on else {}),
+                **({"picked": picked} if picked else {}), **({"services": services} if services else {}), **(record or {})}
+    kept.change_run(env, run_id, change)
 
 
 def service_runs(env: dict, run_id: str) -> list[str]:
     """The ids on the services (its RUN_ID and its key's digest: credentials.service_run) a run of
     this RUN_ID was opened with there (keep_service_run): [] for none."""
-    found = (_read(pinned_file(env, run_id)) or {}).get("services")
+    return _services(kept.run(env, run_id) or {})
+
+
+def _services(rec: dict) -> list[str]:
+    found = rec.get("services")
     return [s for s in found if isinstance(s, str)] if isinstance(found, list) else []
 
 
 def keep_service_run(env: dict, run_id: str, service_run: str) -> None:
-    """Keeps the run's id on the services beside what it started with (pinned_file), once it opened
+    """Keeps the run's id on the services beside what it started with (its record), once it opened
     there, for the drivers' delete path to tell each service the run is deleted for good with that
     very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there."""
-    ids = service_runs(env, run_id)
-    if service_run in ids:
-        return
-    path = pinned_file(env, run_id)
-    found = _read(path) or {}
-    found["services"] = [*ids, service_run]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(found))
-    tmp.replace(path)
+    def change(rec):
+        ids = _services(rec or {})
+        return None if service_run in ids else {**(rec or {}), "services": [*ids, service_run]}
+    kept.change_run(env, run_id, change)
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")

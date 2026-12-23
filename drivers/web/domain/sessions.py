@@ -67,7 +67,11 @@ class Session:
         # picked aside, which are its alone (WEB-217), the project's kept ones staying.
         offered, self.info = self.info, summary.get("info") or {}
         if self.ready and self.project and self.info != offered:
-            picked = self.picked | set(config.read_picked(dict(os.environ), self.run_id) if self.run_id else ())
+            try:
+                picked = self.picked | set(config.read_picked(dict(os.environ), self.run_id) if self.run_id else ())
+            except Die as e:  # which of it is its run's alone is not known: none of it is the project's
+                log.warning(f"session {self.id}: what its agent offers is not kept for the project's next chat: {e}")
+                return self
             kept = plugins.agent_offers().get(self.project, {})
             of = lambda k: kept if k in picked else self.info  # noqa: E731
             plugins.agent_offers({k: of(k)[k] for k in plugins.OFFERS if k in of(k)}, self.project)
@@ -94,26 +98,27 @@ class Session:
             return self.run_plugins
         return state.described.get(self.project, {}).get("plugins", []) if self.project else []
 
-    def worked_on(self):
-        """The branch it works on: the one its run's record keeps (SET-82) where this machine keeps
+    def worked_on(self, rec):
+        """The branch it works on: the one its run's record (`rec`) keeps (SET-82) where this machine keeps
         it, of the session's project; else the one it was started on; else, for a project group's run
         started on a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the
         orchestrators band to show (WEB-308); "" while none is known. A project group's run on no
         project works on no project's branch."""
         if not self.project:
             return self.branch
-        found = recorded.works_on(self.run_id, self.project)
-        if found or self.branch or not (self.group and self.run_id):
-            return found or self.branch
-        if not getattr(self, "kept", ""):
-            self.kept = config.kept_branch(dict(os.environ), self.run_id)
-        return self.kept
+        return recorded.works_on(rec, self.project) or self.branch or (recorded.own_branch(rec) if self.group else "")
 
-    def json(self):
-        """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
+    def records(self):
+        """What json() takes of the records, asked before `lock` is held: a service that is down answers late."""
+        return {self.run_id: recorded.record(self.run_id)}
+
+    def json(self, recs):
+        """As the page shows it, its run's record that of `recs` (recorded.every(), or records()). A project
+        group's has no project: no checkout, no plugins, no items."""
+        rec = recs.get(self.run_id)
         project, live = self.project, self.project and self.exit is None
         return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "started", "exit")},
-                "branch": self.worked_on(), "resumable": recorded.own_branch(self.run_id),
+                "branch": self.worked_on(rec), "resumable": bool(recorded.own_branch(rec)),
                 "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
@@ -175,8 +180,9 @@ class Session:
             first = {"type": "snapshot", "events": [{"type": "notice", "level": "info", "text": TERMINAL.format(self.id)}],
                      "info": {}, "todos": [], "tasks": [], "sides": [], "ready": False, "status": self.shown()}
             messages_ = (message for message in messages_ if "o" not in message)
+        recs = self.records()
         with state.lock:
-            first["session"] = self.json()
+            first["session"] = self.json(recs)
         return first, messages_, stream
 
 

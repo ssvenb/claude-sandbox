@@ -14,6 +14,7 @@ import urllib.request
 import pytest
 from support.browser import DOCKER, RUN, tool
 from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
+from support.records import put_beside
 from support.harness import REPO, host_environment
 from support.poll import Daemon, write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
@@ -25,12 +26,10 @@ OWN = f"claude-code/20261112-{RUN}"  # RUN's own branch (SET-78), the one it wor
 
 
 def record(home, run_id, **kept):
-    """A run's record on the machine of HOME `home` (~/.local/state/claude-sandbox/runs/<RUN_ID>.json),
-    as run.sh keeps one (SET-82, SET-83, SET-87): `kept` over a run of no role and no parent."""
-    path = home / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261112", "role": "", "parent": "",
-                                "started": "2026-12-01T00:00:00+00:00", **kept}))
+    """A run's record on the machine of HOME `home`, as run.sh keeps one (SET-82, SET-83, SET-87): `kept` over a
+    run of no role and no parent."""
+    put_beside(home, run_id, {"agent": "claude", "profile": "", "created": "20261112", "role": "", "parent": "",
+                              "started": "2026-12-01T00:00:00+00:00", **kept})
 
 
 def stand_in(route):
@@ -200,7 +199,7 @@ def board(tmp_path, browser, ui_dist):
     page.resume = resume
     # A run's record on the board's machine, made again as the fixture made it, or taken away.
     page.record = lambda run_id, **kept: record(tmp_path, run_id, **{"branch": OWN, "project": "proj", "works_on": OWN, **kept})
-    page.unrecord = lambda run_id: (tmp_path / ".local/state/claude-sandbox/runs" / f"{run_id}.json").unlink(missing_ok=True)
+    page.unrecord = lambda run_id: put_beside(tmp_path, run_id, None)
     page.base, page.checkout = base, checkout
 
     def publish(items):

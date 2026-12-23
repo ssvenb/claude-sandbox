@@ -17,7 +17,8 @@ import pytest
 
 from services.interface import wire
 from interfaces.service.host.client import Client, unit, unreachable
-from services.interface.server import (Ending, Error, Op, Refused, Service, caller_of, check_args, hung_up, prepare_directories,
+from orchestration.host.storage import Storage
+from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, hung_up, prepare_directories,
                                        read_environment, read_key, started)
 from services.interface.server import jobs
 
@@ -55,6 +56,9 @@ class Probe(Service):
         self.ended_connections = []
         self.op("watch", callers=("driver",))(self.watch_end)
         self.op("refuse_and_end", callers=("driver",))(self.refuse_and_end)
+
+    def namespace(self, env):
+        return Storage("poll", RUNS, env)  # of a service there is
 
     def watch_end(self, call):
         """Its connection's end, told once it has ended (Call.closing)."""
@@ -256,10 +260,11 @@ def test_a_run_is_opened_kept_on_disk_closed_and_forgotten(served):
     [_, opened] = lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {"A": "1"}, "extra": "e"}))
     directory = Path(opened["ok"]["dir"])
     assert directory == served.dir / "runs/0a1b2c" and stat.S_IMODE(directory.stat().st_mode) == 0o700
-    saved = json.loads((directory / "run.json").read_text())
+    saved = served.store.ask("record.get", {"collection": "runs", "key": ["0a1b2c"]})["value"]
     assert saved["args"] == {"env": {"A": "1"}, "job": None, "extra": "e"} and saved["pid"] == os.getpid()
     lines(served, HELLO, req("close_run", {"run": "0a1b2c"}))
     assert served.closed_runs == ["0a1b2c"] and not directory.exists() and "0a1b2c" not in served.runs
+    assert served.store.ask("record.list", {"collection": "runs"}) == []
     lines(served, HELLO, req("forget_run", {"run": "0a1b2c"}))
     assert served.forgotten == ["0a1b2c"]
 
@@ -485,6 +490,36 @@ def test_an_op_is_told_once_its_connection_has_ended(served):
             break
         time.sleep(0.05)
     assert served.ended_connections == ["watch"]
+
+
+def test_a_runs_record_that_cannot_be_read_is_left_as_it_is_and_the_others_taken_back(home, capsys):
+    service = Probe()
+    service.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    service._open_run(None, "0b1b2c", os.getpid(), {})
+    service.stop()
+    ask = service.store.ask
+    ask("record.put", {"collection": "runs", "key": ["junk"], "value": ["no run"]})
+    again = Probe()
+    again.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    again.stop()
+    assert sorted(again.runs) == ["0b1b2c"] and ask("record.get", {"collection": "runs", "key": ["junk"]})["value"] == ["no run"]
+    assert "run junk: it cannot be taken back: its record is not one of an open run" in capsys.readouterr().err
+
+
+def test_what_the_storage_port_refuses_is_the_wires_error_and_a_runs_working_files_go_with_it(served, monkeypatch):
+    with pytest.raises(Error) as e:
+        served.kept("record.get", collection="nothing", key=["x"])
+    assert e.value.kind == "refused" and "nothing" in e.value.message
+    served._open_run(None, "0a1b2c", os.getpid(), {})
+    run = served.runs["0a1b2c"]
+    (run.dir / "sockets").mkdir()
+    (run.dir / "else").mkdir()
+    monkeypatch.setattr(served, "working", lambda run: ["sockets"])
+    served.close(run)
+    assert [p.name for p in run.dir.iterdir()] == ["else"]
+    (run.dir / "else").rmdir()
+    served._forget_run(None, "0a1b2c")
+    assert not run.dir.exists()
 
 
 def test_an_ending_error_is_answered_then_the_connection_ends(served):

@@ -187,7 +187,8 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
         ("GET", "/repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=50", "tok")}  # GH-42
     assert {json.dumps(b["variables"]) for *_, b in github.requests if b} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
     close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github", "option": "Close session and PR"}  # noqa: E731 GH-16
-    shown = [{k: v for k, v in i.items() if k not in ("number", "head_branch", "fork", "draft", "reviews", "merged")}
+    shown = [{k: v for k, v in i.items() if k not in (
+        "number", "head_branch", "fork", "draft", "reviews", "merged", "event_status", "event_status_text")}
              for i in said["run_items"]]
     # GH-35: what its events function compares, beside what the page shows.
     assert [(i["number"], i["fork"], i.get("draft"), i.get("reviews"), i.get("merged")) for i in said["run_items"]] == [

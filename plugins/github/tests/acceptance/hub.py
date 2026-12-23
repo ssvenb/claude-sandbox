@@ -6,9 +6,14 @@ polling service (Stream), and a source's job worker run alone, its clock the tes
 GitHub's GraphQL answers the project's pull requests, issues and branches; its REST the two lists GH-42
 names, as GitHub does: GET /repos/o/app/pulls (`state`, `sort`, `direction`, `per_page`, with GitHub's
 defaults) and GET /repos/o/app/actions/runs (`per_page`), each answer with an `ETag`, and `304 Not
-Modified` where the request's `If-None-Match` names it (conftest's RestGitHub)."""
+Modified` where the request's `If-None-Match` names it (conftest's RestGitHub).
+
+A check run says which event started its GitHub Actions workflow run (`checkSuite { workflowRun { event } }`,
+`workflowRun` null for another app's check), to a query that asks for it alone; a workflow run in REST always
+(`event`)."""
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -88,10 +93,27 @@ def keys(events) -> list:
     return sorted((e["name"], e["branch"], e["fields"].get("number")) for e in events)
 
 
-SUCCESS = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}]
-FAILURE = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
-           {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}]
-RUNNING = [{"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None}]
+def check(event, conclusion="SUCCESS") -> dict:
+    """A check run of a GitHub Actions workflow run that `event` started (None: another app's check), finished
+    with `conclusion`; None: still running."""
+    return {"__typename": "CheckRun", "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion,
+            "checkSuite": {"workflowRun": {"event": event} if event else None}}
+
+
+def commit_status(state) -> dict:
+    """A commit status: SUCCESS, FAILURE, ERROR or PENDING."""
+    return {"__typename": "StatusContext", "state": state}
+
+
+SUCCESS = [check("push")]
+FAILURE = [check("push"), check("push", "FAILURE")]
+RUNNING = [check("push", None)]
+ASKS_EVENT = re.compile(r"\bcheckSuite\b.*\bworkflowRun\b.*\bevent\b", re.S)
+
+
+def rollup_state(checks) -> str:
+    said = [c.get("state") or c.get("conclusion") or "PENDING" for c in checks]
+    return "FAILURE" if {"FAILURE", "ERROR"} & set(said) else "PENDING" if "PENDING" in said else "SUCCESS"
 
 
 @pytest.fixture
@@ -109,12 +131,11 @@ def hub(forge):
     rest, updates, waiting = gh.route, iter(range(1, 10**6)), []
     gh.takes = lambda url: {"params": dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))}
 
-    def node(p):
+    def node(p, query):
+        checks = p["ci"] if ASKS_EVENT.search(query) else [{k: v for k, v in c.items() if k != "checkSuite"} for c in p["ci"]]
         reviews = [{"id": f"PRR_{r['id']}", "databaseId": r["id"], "author": {"login": r["login"]}, "state": r["state"],
                     "submittedAt": "2026-12-20T10:00:00Z", "commit": {"oid": p["head"]}} for r in p["reviews"]]
-        state = "FAILURE" if any(c.get("conclusion") == "FAILURE" for c in p["ci"]) else \
-            "PENDING" if any(c.get("status") != "COMPLETED" for c in p["ci"]) else "SUCCESS"
-        rollup = {"state": state, "contexts": {"nodes": p["ci"]}} if p["ci"] else None
+        rollup = {"state": rollup_state(checks), "contexts": {"nodes": checks}} if checks else None
         return {"number": p["number"], "title": f"PR {p['number']}", "url": f"https://github.com/o/app/pull/{p['number']}",
                 "headRefName": f"fix/{p['number']}", "headRefOid": p["head"], "baseRefName": "main",
                 "isDraft": p["draft"], "isCrossRepository": p["fork"], "state": "MERGED" if p["merged"] else "OPEN",
@@ -157,8 +178,8 @@ def hub(forge):
             if "pullRequests" in query:
                 listed = sorted(h.prs.values(), key=lambda p: -p["number"])
                 return 200, {"data": {"repository": {
-                    "open": {"nodes": [node(p) for p in listed if not p["merged"] and not p["closed"]]},
-                    "merged": {"nodes": [node(p) for p in listed if p["merged"]]}}}}
+                    "open": {"nodes": [node(p, query) for p in listed if not p["merged"] and not p["closed"]]},
+                    "merged": {"nodes": [node(p, query) for p in listed if p["merged"]]}}}}
             if "issues(" in query:
                 return 200, {"data": {"repository": {"issues": {"nodes": list(h.issues)}}}}
             return 200, {"data": {"repository": {"defaultBranchRef": {"name": "main"}, "branches": {
@@ -185,9 +206,9 @@ def hub(forge):
         h.prs[number] = {**h.prs[number], "ci": list(checks)}
     h.ci = ci
 
-    def run(id_, branch, sha, status="completed", conclusion="success"):
+    def run(id_, branch, sha, status="completed", conclusion="success", event="push"):
         return {"id": id_, "name": f"ci {id_}", "head_branch": branch, "head_sha": sha, "status": status,
-                "conclusion": conclusion if status == "completed" else None, "event": "push",
+                "conclusion": conclusion if status == "completed" else None, "event": event,
                 "html_url": f"https://github.com/o/app/actions/runs/{id_}",
                 "created_at": f"2026-12-20T10:{id_ % 60:02d}:00Z", "updated_at": f"2026-12-20T10:{id_ % 60:02d}:30Z",
                 "run_started_at": f"2026-12-20T10:{id_ % 60:02d}:00Z"}

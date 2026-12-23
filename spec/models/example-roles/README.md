@@ -67,6 +67,10 @@ stateDiagram-v2
     state "Coder reports it cannot get CI green, ends its turn" as CiStuck
     Draft --> CiStuck : CI red, the coder cannot fix it itself (ORC-230, a researcher's and a PoC engineer's too: ORC-207, ORC-250)
     CiStuck --> StepIn : no reviewer started, neither moves (ORC-147)
+    state "Other role makes the matching change on the same branch" as Renumber
+    Draft --> Renumber : trace check red only from a renumbering the other folder does not follow yet, lead has the other role follow (ORC-292, ORC-293)
+    Renumber --> Draft : pushed, CI runs anew (ORC-292)
+    Waiting --> Renumber : the same after a review, the reviewer ends its turn without a review or a round (ORC-292, ORC-294)
     Draft --> Report : messaged CI green on the head commit (ORC-162, ORC-277), a researcher's or PoC engineer's head commit no check started on counts as green (ORC-208, ORC-281)
     Report --> CiOk : the coder ends its turn (ORC-162, ORC-218): its status changes (ORC-97)
     CiOk --> Verdict : lead reads the session (read_session, ORC-105), finds the report, starts the reviewer, without checking CI itself (ORC-121, ORC-213, ORC-254, ORC-104)

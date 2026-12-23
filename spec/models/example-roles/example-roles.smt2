@@ -125,6 +125,11 @@
                                    ; every researcher's and PoC engineer's the lead started, ORC-212, ORC-253)
 (declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
 (assert (=> (not pr-int) (not merged)))
+(declare-const renumbered Bool)    ; its author renumbered an ASM ID or a lab/ experiment, and its CI is red only because
+                                   ; the other role's folder still names the old number (ORC-293)
+(assert (=> renumbered (and (= ci red) (not by-coder) (or look coder-ci lead-watch))))   ; no verdict on it (ORC-294)
+(assert (=> renumbered (not stuck)))                    ; not a stuck cycle (ORC-292)
+(assert (=> (and renumbered coder-ci) cannot-fix))      ; only the other role can fix it: ORC-230's report
 (assert (=> (and (or lead-status lead-report lead-watch lead-approved) (not by-coder)) pr-int))
 (assert (=> lead-research (not by-coder)))
 
@@ -158,6 +163,7 @@
 (outcome session-starts (no) (or (and (or plan lead-research) waits) (and lead-research int-refused)))   ; the lead starts it now
 (outcome asks-how (yes) int-refused)                     ; the lead asks the user how to go on without an integration branch
 (outcome updates (qe poc coder poc-then-coder ask-user) lead-conflict)   ; who brings the conflicted branch up to date
+(outcome other-role (makes-matching-change) (and lead-watch renumbered))   ; the lead has the other role follow the renumbering
 (outcome lead-merges (yes no) (and pr-int (or lead-report lead-watch lead-approved)))   ; the lead merges the part's pull request
 (outcome final (coder-then-reviewer) lead-all-merged)
 (outcome uses-results (no) false)                        ; the lead uses a researcher's or a PoC engineer's results
@@ -173,9 +179,10 @@
 
 ; The reviewer.
 (clause ORC-151@883b1025f583 (and look rereview (= ci pending)) (look-does end-turn))
-(clause ORC-151@883b1025f583 (and look rereview (not (= ci pending))) (look-does review))
+(clause ORC-151@883b1025f583 (and look rereview (not (= ci pending)) (not renumbered)) (look-does review))
 (clause ORC-119@14c7ff10bfd5 (and look after-comment (= ci pending)) (look-does end-turn))
-(clause ORC-119@14c7ff10bfd5 (and look after-comment (not (= ci pending))) (look-does review))
+(clause ORC-119@14c7ff10bfd5 (and look after-comment (not (= ci pending)) (not renumbered)) (look-does review))
+(clause ORC-294@29d798627c39 (and look renumbered) (look-does end-turn))
 (clause ORC-116@c10d6f71ffc5 (and verdict request-now) (review request))
 (clause ORC-119@14c7ff10bfd5 (and verdict approve-now) (review approve))
 (clause ORC-119@14c7ff10bfd5 (and verdict draft (not findings) (= ci green)) (review comment))
@@ -223,6 +230,7 @@
 (clause ORC-254@4c5d46228b41 (and by-poc lead-status) (lead-reads read-session) (lead-checks-ci no))
 (clause ORC-254@4c5d46228b41 (and by-poc lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-255@2a7b9cdfa501 (and by-poc (or lead-report lead-watch)) (uses-results no))
+(clause ORC-292@c188ca1de196 (and lead-watch renumbered) (other-role makes-matching-change))
 (clause ORC-104@290bf247809e lead-watch (lead-checks-ci no))
 (clause ORC-104@290bf247809e lead-approved (lead-checks-ci yes))
 (clause ORC-104@290bf247809e (and lead-approved (not (= ci green))) (lead-finishes no))
@@ -325,6 +333,7 @@
 (not-modelled ORC-248@48303634e368 "the layout of lab/: a standalone fact, cannot conflict")
 (not-modelled ORC-249@c8fa3f1aa9ba "what an experiment's directory holds: a standalone fact, cannot conflict")
 (not-modelled ORC-291@1c31ae8a44fb "how the PoC engineer resolves lab/ conflicts on a branch: the poc and poc-then-coder outcomes of ORC-107")
+(not-modelled ORC-293@310077accd24 "what the author does on a trace check red from its renumbering is the report-stuck of ORC-207 and ORC-250 (cannot-fix); the matching change itself: no step of the cycle")
 (not-modelled ORC-251@fa08cb407448 "what the PoC engineer's final message holds: no step of the cycle")
 (not-modelled ORC-252@eb82edbac3aa "the lead's roles list: a fact of the lead's file")
 (not-modelled ORC-256@99d5a77322e3 "where the lead hands a PoC engineer's verdicts: the researcher session that takes them starts as ORC-212's clauses say")

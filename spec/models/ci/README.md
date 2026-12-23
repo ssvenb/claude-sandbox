@@ -88,4 +88,5 @@ the tests across components (CI-21).
 The auto-merge is modelled apart from the event: one pull request as it is when CI looks at it, and whether
 CI merges it (CI-24) or leaves it to a person (CI-27). What counts as an approval (CI-28) and a fork
 (CI-29) are conditions of it here. They are in SECURITY.md's Tests in CI, which the exempt list names, as
-is CI-30 (the auto-merge's code comes from the default branch), which is not drawn.
+are CI-30 (the auto-merge's code comes from the default branch) and CI-31 (the code owners), which are not
+drawn.

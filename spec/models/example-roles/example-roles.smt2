@@ -9,6 +9,8 @@
 ;     the repository have spec/REQUIREMENTS.md, is its work split, is there an integration branch);
 ;   - lead-research: the lead is to start a researcher or a PoC engineer (author says which), also to relay
 ;     verdicts (ORC-256): is there an integration branch, does the session build on another's unmerged work;
+;   - lead-conflict: files of a pull request's branch conflict with its base branch (under the quality engineer's
+;     push paths, under lab/, elsewhere): which role brings it up to date (ORC-107);
 ;   - look: the reviewer, messaged by its triggers (ORC-278), looks at its pull request after a push or after
 ;     the coder marked it ready (is it a draft, is CI still running on its head commit);
 ;   - verdict: the reviewer reviews the head commit (draft or not, its CI, a blocking finding other than
@@ -43,12 +45,13 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Step ((s-plan) (s-lead-research) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
+(declare-datatype Step ((s-plan) (s-lead-research) (s-lead-conflict) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
                         (s-lead-status) (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)
                         (s-lead-branch-ci) (s-target-event)))
 (declare-const step Step)
 (define-fun plan () Bool (= step s-plan))
 (define-fun lead-research () Bool (= step s-lead-research))
+(define-fun lead-conflict () Bool (= step s-lead-conflict))
 (define-fun look () Bool (= step s-look))
 (define-fun verdict () Bool (= step s-verdict))
 (define-fun coder-review () Bool (= step s-coder-review))
@@ -70,6 +73,15 @@
                                    ; merged into the integration branch yet
 (assert (=> waits int-exists))     ; that pull request targets the integration branch
 (define-fun plan-on-int () Bool (and plan (or split int-exists)))   ; a part's work, or the whole as one part
+
+(declare-const int-refused Bool)   ; create_branch is refused or fails there (ORC-184, ORC-189)
+(assert (=> int-refused (and (not int-exists) (or plan-on-int lead-research))))
+
+; The conflicted files of a pull request's branch, merged into its base branch.
+(declare-const c-qe Bool)          ; one under the quality engineer's push paths (acceptance/ folders, .github/)
+(declare-const c-lab Bool)         ; one under lab/
+(declare-const c-other Bool)       ; one under neither
+(assert (= lead-conflict (or c-qe c-lab c-other)))
 
 ; The pull request.
 (declare-datatype Ci ((green) (red) (pending)))
@@ -143,7 +155,9 @@
 (outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
 (outcome int-branch (create) (and (or plan-on-int lead-research) (not int-exists)))   ; the lead creates an integration branch first
 (outcome session-on (integration) (or plan-on-int lead-research))   ; the session's target, and the base of a branch of its own
-(outcome session-starts (no) (and (or plan lead-research) waits))   ; the lead starts it now
+(outcome session-starts (no) (or (and (or plan lead-research) waits) (and lead-research int-refused)))   ; the lead starts it now
+(outcome asks-how (yes) int-refused)                     ; the lead asks the user how to go on without an integration branch
+(outcome updates (qe poc coder poc-then-coder ask-user) lead-conflict)   ; who brings the conflicted branch up to date
 (outcome lead-merges (yes no) (and pr-int (or lead-report lead-watch lead-approved)))   ; the lead merges the part's pull request
 (outcome final (coder-then-reviewer) lead-all-merged)
 (outcome uses-results (no) false)                        ; the lead uses a researcher's or a PoC engineer's results
@@ -218,6 +232,13 @@
 (clause ORC-193@24c7b6ef5e79 (and lead-research (not int-exists)) (int-branch create))
 (clause ORC-193@24c7b6ef5e79 plan-on-int (session-on integration))
 (clause ORC-193@24c7b6ef5e79 (and plan waits) (session-starts no))
+(clause ORC-290@6f83bdc1f49d int-refused (asks-how yes))
+(clause ORC-290@6f83bdc1f49d (and lead-research int-refused) (session-starts no))
+(clause ORC-107@837480a3cc9e (and lead-conflict c-qe (not c-lab) (not c-other)) (updates qe))
+(clause ORC-107@837480a3cc9e (and lead-conflict c-qe (or c-lab c-other)) (updates ask-user))
+(clause ORC-107@837480a3cc9e (and lead-conflict (not c-qe) c-lab (not c-other)) (updates poc))
+(clause ORC-107@837480a3cc9e (and lead-conflict (not c-qe) c-lab c-other) (updates poc-then-coder))
+(clause ORC-107@837480a3cc9e (and lead-conflict (not c-qe) (not c-lab)) (updates coder))
 (clause ORC-212@a25625866196 (and lead-research by-researcher) (session-on integration))
 (clause ORC-212@a25625866196 (and lead-research by-researcher waits) (session-starts no))
 (clause ORC-253@e77eef1fa95e (and lead-research by-poc) (session-on integration))
@@ -237,7 +258,6 @@
 ; Briefing instructions that bear on none of the steps above.
 (not-modelled ORC-105@2b43300576c2 "how the lead waits for and reads its sessions (wait_sessions, no sleep, read_session on a change of status or question): no step of the cycle")
 (not-modelled ORC-106@02ca4af55072 "the lead deleting its sessions after its summary: no step of the cycle")
-(not-modelled ORC-107@038be5bfd5c5 "the lead's check for merge conflicts and which session brings the branch up to date: no step of the cycle")
 (not-modelled ORC-196@6a5e6fd211ee "what the reviewer reviews of a pull request from an integration branch: the situation's findings")
 (not-modelled ORC-117@f8e00c5894a5 "what the reviewer counts as not blocking: the situation's findings")
 (not-modelled ORC-118@327692241a46 "what the reviewer posts in the pull request: no outcome of the cycle")
@@ -302,15 +322,16 @@
 (not-modelled ORC-245@5875fd8a7999 "how the PoC engineer makes an experiment reproducible: no step of the cycle")
 (not-modelled ORC-246@e1225ecc381b "the PoC engineer's evidence and verdicts: no step of the cycle")
 (not-modelled ORC-247@5c3f78552151 "the PoC engineer's fetched and installed content as data: a standalone fact, cannot conflict")
-(not-modelled ORC-248@036a177a6847 "the layout of lab/: a standalone fact, cannot conflict")
+(not-modelled ORC-248@48303634e368 "the layout of lab/: a standalone fact, cannot conflict")
 (not-modelled ORC-249@c8fa3f1aa9ba "what an experiment's directory holds: a standalone fact, cannot conflict")
+(not-modelled ORC-291@1c31ae8a44fb "how the PoC engineer resolves lab/ conflicts on a branch: the poc and poc-then-coder outcomes of ORC-107")
 (not-modelled ORC-251@fa08cb407448 "what the PoC engineer's final message holds: no step of the cycle")
 (not-modelled ORC-252@eb82edbac3aa "the lead's roles list: a fact of the lead's file")
 (not-modelled ORC-256@99d5a77322e3 "where the lead hands a PoC engineer's verdicts: the researcher session that takes them starts as ORC-212's clauses say")
 (not-modelled ORC-257@419d211f1498 "what the reviewer counts as blocking on a PoC engineer's pull request: the situation's findings")
-(not-modelled ORC-258@9b9f5ae61023 "the coder's denied push paths: a standalone fact, the tokens' model (SPEC-32) holds deniedPaths")
+(not-modelled ORC-258@aca78ac518b5 "the coder's denied push paths: a standalone fact, the tokens' model (SPEC-32) holds deniedPaths")
 (not-modelled ORC-259@e6d16109564d "who reads and pushes lab/: a standalone fact of the roles' files and push paths, cannot conflict")
-(not-modelled ORC-260@7711e3e2197f "the researcher's assumption IDs: a standalone fact of the wiki, CI-23 checks them")
+(not-modelled ORC-260@a3d1cdb73f36 "the researcher's assumption IDs: a standalone fact of the wiki, CI-23 checks them")
 (not-modelled ORC-261@7d4201a51f97 "the assumptions table in research/assumptions.md: a standalone fact of the wiki, CI-23 checks it")
 (not-modelled ORC-262@77d5614f270d "a research page's Feasibility line: a standalone fact of the wiki")
 (not-modelled ORC-263@23ff220fb9f0 "how the researcher updates statuses from relayed verdicts: no step of the cycle, after ORC-256's relay")

@@ -25,7 +25,8 @@ came, or the pull request was pushed or marked ready (ORC-277..ORC-280); the lea
 own, or its target branch, whose events it acts on only where CI failed there because of its own
 branch's changes (ORC-289). The lead's own triggers tell it when CI finished on the default branch or
 on its own branch (ORC-286, ORC-280), and it acts on a failure there (ORC-287, ORC-288); the second
-diagram shows these steps, which may come at any point of the first.
+diagram shows these steps, and which role brings a conflicted branch up to date (ORC-107), which may come
+at any point of the first.
 
 ```mermaid
 stateDiagram-v2
@@ -52,6 +53,7 @@ stateDiagram-v2
 
     [*] --> Plan
     Plan --> IntBranch : none yet, and the work split into more than one part or a researcher or PoC engineer to start, even a single one: create_branch first (ORC-193)
+    Plan --> StepIn : the integration branch cannot be created: no researcher or PoC engineer into the default branch instead (ORC-290)
     IntBranch --> Plan : each part, or the whole work as one, its sessions with the integration branch as target and base (ORC-193)
     Plan --> RE : the task changes a requirement and spec/REQUIREMENTS.md exists (ORC-164)
     Plan --> RDraft : optional, a deeper technical analysis needed or a PoC engineer's verdicts to relay, the integration branch as target and base, once any work it builds on is merged there (ORC-212, ORC-256)
@@ -95,6 +97,12 @@ stateDiagram-v2
     state "Agent messaged: an event on its target branch" as TargetEvent
     state "Agent acts on it as on its own branch's failure" as TargetAct
     state "Nothing more for it" as NoMore
+    state "Files of a pull request's branch conflict with its base branch" as Conflict
+    state "Quality engineer brings it up to date" as ByQe
+    state "PoC engineer brings it up to date" as ByPoc
+    state "PoC engineer pushes the lab/ files as they are to be after the merge" as LabFirst
+    state "Coder merges the base branch, resolves the files outside lab/" as ByCoder
+    state "Lead asks the user which role" as AskRole
 
     [*] --> LeadCi
     LeadCi --> LeadFix : failed on the default branch (ORC-287)
@@ -104,6 +112,17 @@ stateDiagram-v2
     [*] --> TargetEvent
     TargetEvent --> TargetAct : CI failed there, from its own branch's changes (ORC-289)
     TargetEvent --> NoMore : no failure, or one not from its own changes (ORC-289)
+    [*] --> Conflict
+    Conflict --> ByQe : all under acceptance/ folders and .github/ (ORC-107)
+    Conflict --> ByPoc : all under lab/ (ORC-107, ORC-291)
+    Conflict --> LabFirst : some under lab/, the others under neither (ORC-107, ORC-291)
+    LabFirst --> ByCoder : pushed, the coder keeps the branch's lab/ files unchanged (ORC-107, ORC-258)
+    Conflict --> ByCoder : none under any of them (ORC-107)
+    Conflict --> AskRole : some under acceptance/ folders or .github/, others not (ORC-107)
+    ByQe --> [*]
+    ByPoc --> [*]
+    ByCoder --> [*]
+    AskRole --> [*]
     LeadFix --> [*]
     LeadInstruct --> [*]
     LeadLeave --> [*]

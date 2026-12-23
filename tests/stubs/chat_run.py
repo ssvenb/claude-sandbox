@@ -12,12 +12,15 @@ that thinks, runs tools and answers. What the prompt says picks the turn:
     "background"  it leaves two tasks running in the background, until each is stopped
     "exit"  the sandbox goes away with status 3
 
+With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the agent speaks.
+
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
 """
 import json
 import os
 import queue
+import socket
 import sys
 import threading
 import time
@@ -55,6 +58,21 @@ while (HERE / "hold").exists():  # a test holds the boot here, to act while the 
 if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
+if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens it: its plugins then reach it
+    with socket.socket(socket.AF_UNIX) as service, service.makefile("rb") as answers:
+        folder = os.open(Path.home() / ".local/state/claude-sandbox/sessions", os.O_PATH)  # a socket's path is at most 108 bytes
+        service.connect(f"/proc/self/fd/{folder}/daemon.sock")
+        os.close(folder)
+        for op, asked in (("hello", {}), ("open_run", {"run": f"{run_id}-stub", "pid": os.getpid(), "env": dict(os.environ),
+                                                       "agent": "claude", "plugins": [{"name": "vs-code", "sibling": False}]})):
+            service.sendall(json.dumps({"v": 1, "op": op, "args": asked}).encode() + b"\n")
+            said = json.loads(answers.readline())
+            assert "ok" in said, said
+    record = Path.home() / f".local/state/claude-sandbox/runs/{run_id}.json"
+    if record.is_file():  # its id on the services, kept with the run's record as run.sh keeps it
+        tmp = record.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**json.loads(record.read_text()), "services": [f"{run_id}-stub"]}))
+        tmp.replace(record)
 emit(type="hello", agent="claude")
 time.sleep(BOOT)
 if resumed:

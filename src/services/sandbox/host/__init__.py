@@ -1,25 +1,14 @@
-"""Layer 3, the sandbox service, on YOUR machine: the one place a run's sandbox is built, started
-and removed, and what a host stage's hooks hand it something with. It has two sides, and
-tests/unit/test_architecture.py holds each file to its own:
+"""Layer 3, the sandbox service, on YOUR machine: every session, and a run's sandbox, from what its hooks
+hand it to its container.
 
-  the stage helpers, for the plugin and agent interfaces (layer 4), the driver interface (layer 5)
-  and the other services:
+    daemon.py    the service's daemon (its unit's command: service.json), the session daemon: its ops, every
+                 run's spec and job (SBX-01..SBX-09), the runtime port for a run's plugins and agent, the
+                 containers tied to a session (SBX-11..SBX-16)
+    sessions.py  the sessions, each under its holder.py
+    spec.py      a run's one spec, and what a hook may pass it
+    sandbox.py   the container program, in the run's process tree: the run's image built, its container
+                 started (SBX-03, SBX-10)
 
-    spec.py     the run's one spec, and the helpers a host stage's hooks (an agent.py's, a plugin.py's)
-                hand it with: pass_*, pass_socket, sibling_pass, on_exit, after_host_stages, die,
-                sandbox_docker; in the run's job each one the service's op too (RemoteSpec)
-    docker.py   the host's Docker for a plugin's own host script (a container beside the sandbox,
-                a command in it)
-    client.py   the service's typed wrappers: the sessions and a run (the driver's), a run's job's own
-
-  the sandbox itself, for the driver interface alone:
-
-    stage.py    a run's host stage, in the run's job (no shell): its spec, what is left for after
-                every host stage, its exit hooks once the run is over, a signal acted on at once
-    sandbox.py  the run's image and container: built, started, removed, asked for
-
-  the service's daemon (daemon.py, its unit's command: service.json), the session daemon: every
-  session (sessions.py, each under its holder.py) and every run's spec and job (SBX-01..SBX-08).
-
-Only the services use layer 2 (src/orchestration: the Docker client and the image).
+What a caller of the service uses is the service client's (src/interfaces/service/host/sandbox.py,
+helpers.py). Only the services use layer 2 (src/orchestration: the runtime port).
 """

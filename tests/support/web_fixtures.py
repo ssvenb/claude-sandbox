@@ -19,6 +19,7 @@ from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
+from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import daemon as session_daemon_
 from acceptance.services import POLL, SANDBOX, prepare, service_daemon
 
@@ -103,6 +104,8 @@ def session_daemon(monkeypatch):
     served.of = lambda s: served.all.get(s.id)
     threading.Thread(target=served.serve, daemon=True).start()
     monkeypatch.setattr(sessions.daemon, "client", held.Sessions(env={**os.environ, "HOME": str(home)}))
+    env = {**os.environ, "HOME": str(home)}
+    monkeypatch.setattr(runs, "RunSandbox", lambda: RunSandbox(None, env))  # what a run's container is asked of, too
     monkeypatch.setattr(state, "sessions", {})
     sessions.following.clear()
     yield served

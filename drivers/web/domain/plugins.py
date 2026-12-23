@@ -18,7 +18,7 @@ from pathlib import Path
 from api import models as m
 from domain import projects, state
 from infra import paths
-from interfaces.driver.host import failed_command, get_logger, views
+from interfaces.driver.host import failed_command, get_logger, plugin_data, views
 from pydantic import TypeAdapter, ValidationError
 
 log = get_logger("web UI server")
@@ -308,10 +308,17 @@ def plugin_command(project, run_id, plugin, name, arg=None):
     if not command or not root or takes != (arg is not None):
         return None
     try:
-        return json.loads(subprocess.run(command[:-1] + [arg] if takes else command, cwd=root, env={**os.environ, "WEB_RUN_ID": run_id},
+        return json.loads(subprocess.run(command[:-1] + [arg] if takes else command, cwd=root,
+                                         env=run_env(plugin, run_id),
                                          capture_output=True, text=True, timeout=20).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
+
+
+def run_env(plugin, run_id):
+    """The environment of a plugin's page command or server for a run: this server's, the run named, and the
+    token it reaches the services with as that plugin of that run (SVC-67)."""
+    return {**os.environ, "WEB_RUN_ID": run_id, **plugin_data.handed(os.environ, plugin, run_id)}
 
 
 servers_lock = threading.Lock()
@@ -356,11 +363,14 @@ def plugin_server(plugin, run_id):
     """The socket of a plugin's own HTTP server for a run (api.server), started on first use: one
     for each run, as the project of the run's session says to start it, with the run in WEB_RUN_ID
     and its paths under /plugins/<plugin>/<run_id>. One running is the run's, whatever the view
-    says meanwhile; one to start waits for the view to declare it (declared_server)."""
+    says meanwhile; one to start waits for the view to declare it (declared_server). ValueError for a
+    run none of whose sessions runs (WEB-252): what a server starts goes with the session (SBX-14)."""
     with state.lock:
-        project = next((s.project for s in state.sessions.values() if s.run_id == run_id), None)
+        of_run = [s for s in state.sessions.values() if s.run_id == run_id]
+        project = next((s.project for s in of_run if s.exit is None), None)
     if not project:
-        raise ValueError(f"no session of run {run_id} here has a server of the plugin {plugin}")
+        raise ValueError(f"the session of run {run_id} has ended" if of_run
+                         else f"no session of run {run_id} here has a server of the plugin {plugin}")
     with servers_lock:
         proc, _ = servers.get((plugin, run_id), (None, None))
         running = proc is not None and proc.poll() is None
@@ -383,8 +393,7 @@ def plugin_server(plugin, run_id):
             path = run_dir + "/socket/socket"
             with open(run_dir + "/log", "wb") as log:
                 proc = subprocess.Popen(
-                    command, env={**os.environ, "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{run_id}",
-                                  "WEB_RUN_ID": run_id},
+                    command, env={**run_env(plugin, run_id), "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{run_id}"},
                     stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     start_new_session=True)  # a group of its own, to stop its children with it
             servers[(plugin, run_id)] = (proc, path)
@@ -403,7 +412,7 @@ def plugin_server(plugin, run_id):
 def end_servers(project, run_id):
     """A run whose last session was deleted: its plugins' servers stopped (their process groups),
     and each server's command run once more with WEB_DELETE=1, to remove what it kept for the run
-    (VS Code's container and data directory), started this time or not. Returns what failed."""
+    (VS Code's data directory), started this time or not. Returns what failed."""
     with servers_lock:
         running = [(key, servers.pop(key)) for key in [k for k in servers if k[1] == run_id]]
     for (plugin, _), (proc, path) in running:

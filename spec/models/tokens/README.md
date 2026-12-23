@@ -65,7 +65,7 @@ stateDiagram-v2
 
 The github plugin also declares in its manifest and provides the forge operations `forge.create-branch`
 and `forge.merge` (GH-26, PLG-68), which the polling service runs in a project's configuration without a
-role for the delegation service (TOK-54, PLG-58). Its events (GH-34..GH-41: from two results of its
+role for the orchestrator driver (TOK-54, PLG-58). Its events (GH-34..GH-41: from two results of its
 `pulls` and `branch-ci` sources, polled every 10 s, GH-18) are facts of two results, not drawn.
 
 ```mermaid

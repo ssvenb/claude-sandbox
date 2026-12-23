@@ -43,7 +43,6 @@ BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth
 # one JSON line each, in $PROBE_LOG (PLG-33). Its kinds and requests: $PROBE_ASK ("kind:which …").
 PROBE = '''
 import json, os, time
-from services.credentials.host.tokens import TokenError
 
 def register(api):
     api.on_start(start)
@@ -55,7 +54,9 @@ def ask(asking, asked):
         kind, which = pair.split(":")
         try:
             answer = {"token": asking(kind, which)}
-        except TokenError as e:
+        except Exception as e:
+            if type(e).__name__ != "TokenError":
+                raise
             answer = {"failed": e.reason, "message": str(e)}
         answers.append({"kind": kind, "which": which, **answer})
     return answers

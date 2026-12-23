@@ -1,11 +1,12 @@
-"""The delegation contract, for a driver that serves it (drivers/orchestrator, the delegation
-service): what an orchestrator's agent may ask of the sessions of its project group, as the
-delegation service defines it (its host side's contract.py: the tools and their arguments), and what
-of the configuration a server needs to check them: the group's projects, the roles there are. The
-sessions themselves a driver asks the driver interface's `sessions` for.
+"""The delegation contract, for the driver that does what it asks (drivers/orchestrator): the delegation
+service, which hands the driver the orchestrator runs' requests (ORC-295); and what of the configuration
+the driver needs to answer them: the group's projects, the roles there are. The sessions themselves a
+driver asks the driver interface's `sessions` for.
 
-    check(op, args)         a tool's arguments, checked for their shape; Refused otherwise
-    server, wire            the service interface's server half and wire, which the service is built on
+    service = connect(env)  the delegation service (interfaces/service/host/delegation.py's Delegation):
+      service.requests()    the requests' stream; service.answer(id, answer)   a request answered
+    Error, Refused          what the service refuses with; what a request is (`.kind`)
+    check(op, args)         a tool's arguments, as the service checked them for their shape
     projects(env, group)    the projects of a project group, by name
     repo(env, project)      the repo a project's file names, "" for none
     roles(env)              every role: {name: {label, description}}
@@ -18,8 +19,8 @@ sessions themselves a driver asks the driver interface's `sessions` for.
                             is unsafe (ORC-87): a run that delegates is refused then by its plugin (ORC-63)
     service.close()         close_run (SVC-35): the run's socket closed with it
 
-What a session the service starts runs with is the environment the run's open handed it: the run's
-starter's, as the driver interface had it before it added anything of the run.
+What a session the driver starts runs with is the environment the run's open handed the service: the
+run's starter's, as the driver interface had it before it added anything of the run.
 """
 from __future__ import annotations
 
@@ -27,14 +28,17 @@ import json
 import os
 from pathlib import Path
 
-from services.delegation.host.client import SOCKET, Delegation, directory, unsafe  # noqa: F401
-from services.delegation.host.contract import (  # noqa: F401  the contract, as a driver speaks it
-    BRANCH, CONTAINER_DIR, OPS, TEXT, VERSION, Refused, check, declared)
-from services.interface import server, wire  # noqa: F401  the server half a driver that serves it is built on
-from services.interface.wire import Error
+from interfaces.service.host.client import Error
+from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
+    BRANCH, CONTAINER_DIR, OPS, SOCKET, Delegation, Refused, check, directory, unsafe)
 
 from . import config, scopes
 from common.host import Die
+
+
+def connect(env: dict | None = None, wait: float = 0.0) -> Delegation:
+    """The delegation service of `env`'s HOME, tried for `wait` seconds."""
+    return Delegation(None, env, wait=wait)
 
 
 def projects(env: dict, group: str) -> list[str]:
@@ -84,7 +88,7 @@ def orchestrators(env: dict, group: str) -> set[str]:
 
 class RunDelegation:
     """The run on the delegation service (ORC-61, ORC-216), where the service answers: an optional
-    service, whose unit is the orchestrator driver's (ORC-76). The driver opens every run on it, so
+    service, which only an orchestrator's run needs. The driver interface opens every run on it, so
     that a run's plugin may ask it for the run's socket (delegation_serve)."""
 
     def __init__(self, env: dict, run: str):

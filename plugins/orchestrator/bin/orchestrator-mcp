@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.environ.get("SANDBOX_LIB") or "/usr/local/lib/sandbox")
 from services.agent.container.mcp_tools import Tool, call_over, serve  # noqa: E402
-from services.delegation.container import delegation  # noqa: E402
+from interfaces.service.container import delegation  # noqa: E402
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the delegation contract's
 WAIT = 600    # seconds a wait may last, the delegation contract's most and its default

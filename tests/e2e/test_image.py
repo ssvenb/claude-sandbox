@@ -206,15 +206,35 @@ def test_without_a_repo_the_run_gets_an_empty_one_of_its_own(image):
     assert "allows pushes" not in b.briefing
 
 
-def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image):
-    """changes.py from the host, as the web server runs it (WEB_RUN_ID): into the run's container, as
-    the agent. The entrypoint renumbers node to the host user's uid, which `docker exec -u node`
+@pytest.fixture
+def on_the_service(short_tmp):
+    """`on_the_service(run_id, plugin)`: the run open on a sandbox service of a HOME of its own, on this user's own
+    Docker: the environment the web server runs a page command of `plugin` with for it (SVC-67)."""
+    from acceptance.services import SANDBOX, prepare, service_daemon
+    from interfaces.service.host.client import TOKEN_VARIABLE, sign
+    from interfaces.service.host.sandbox import RunSandbox
+    env = {**os.environ, "HOME": str(short_tmp), "CLAUDE_SANDBOX_BROKER": ""}
+    prepare(short_tmp, env)
+    daemon = service_daemon(short_tmp, SANDBOX, env)
+
+    def go(run_id, plugin):
+        run = f"{run_id}-00000000"
+        RunSandbox(None, env).open_run(run, os.getpid(), env)
+        return {**env, "WEB_RUN_ID": run_id, TOKEN_VARIABLE: sign(f"plugin:{plugin}@{run}", env)}
+    yield go
+    if daemon is not None:
+        daemon.stop()
+
+
+def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image, on_the_service):
+    """changes.py from the host, as the web server runs it (WEB_RUN_ID, the plugin's token of the run): into
+    the run's container, through the sandbox service, as the agent. The entrypoint renumbers node to the host user's uid, which `docker exec -u node`
     misses: git there would refuse the checkout as someone else's and find no repository."""
     if not TERMINAL:
         pytest.skip(f"{AGENT} runs only as a web chat")
     run_id = os.urandom(3).hex()
     name = f"sandbox-{run_id}"
-    subprocess.run(["docker", "run", "-d", "--rm", "--name", name,
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "--label", f"claude-sandbox.owner={os.getuid()}",
                     *run_args("git-workspace", "touch /workspace/new.txt; exec sleep 300", {"HOST_UID": "4242"}), image],
                    check=True, capture_output=True)
     try:
@@ -222,7 +242,7 @@ def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image):
             if subprocess.run(["docker", "exec", name, "test", "-e", "/workspace/new.txt"], check=False).returncode == 0:
                 break
             time.sleep(1)
-        done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], env={**os.environ, "WEB_RUN_ID": run_id},
+        done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], env=on_the_service(run_id, "git-workspace"),
                               capture_output=True, text=True, timeout=60, check=False)
         assert done.returncode == 0, done.stderr
         assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "removed": 0, "added": 0}]

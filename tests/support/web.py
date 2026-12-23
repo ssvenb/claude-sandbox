@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 
-from support.harness import REPO, fake_engine, host_environment
+from support.harness import load, REPO, fake_engine, host_environment
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 import main
@@ -22,11 +22,12 @@ UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the serve
 
 def build_ui():
     """Makes sure web/dist is there and no older than what it is built from: `npm run build`
-    (after `npm ci`, without node_modules) when it is not. Without npm, a build that is there is
+    (after `npm ci`, without node_modules) when it is not: the pages' own sources and the plugins' and agents'. Without npm, a build that is there is
     used as it is, and with none the test is skipped. Returns dist."""
     dist = UI / "dist"
     sources = [f for f in (*(UI / "src").rglob("*"), *(UI / name for name in (
-        "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json"))) if f.is_file()]
+        "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")),
+        *REPO.glob("plugins/*/web/**/*"), *REPO.glob("agents/*/web/**/*")) if f.is_file() and "node_modules" not in f.parts]
     built = (dist / "index.html").stat().st_mtime if (dist / "index.html").exists() else 0
     if built >= max(f.stat().st_mtime for f in sources):
         return dist
@@ -55,42 +56,14 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     return listing
 
 
-# Stands in for `docker` as LocalDocker calls it (src/orchestration/host/sandbox_docker.py), with
-# vscode_engine() as Docker's API: the create of VS Code's container is kept beside it (.create),
-# whose `start --attach` serves on the WEB_SOCKET it was given, echoing each request's head back as the response body. `info` answers; `rm` is
-# logged beside it (.rm), the rest (build) does nothing.
-FAKE_DOCKER = r"""#!/usr/bin/env python3
-import json, os, socket, sys
-args = sys.argv[1:]
-kept = os.path.realpath(__file__) + ".create"
-if args[0] == "info":
-    print(json.dumps({"Runtimes": {"runc": {}}, "ServerVersion": "27.0"}))
-elif args[0] == "rm":
-    open(os.path.realpath(__file__) + ".rm", "a").write(args[-1] + "\n")
-elif args[:3] == ["inspect", "--type", "container"]:
-    print(json.dumps([{"Id": "c" * 64, "Config": {"Tty": False}}]))
-elif args[0] == "start" and "--attach" in args:
-    env = dict(e.split("=", 1) for e in json.load(open(kept))["Env"])
-    s = socket.socket(socket.AF_UNIX)
-    s.bind(env["WEB_SOCKET"])
-    s.listen()
-    while True:
-        c, _ = s.accept()
-        head = b""
-        while b"\r\n\r\n" not in head:
-            head += c.recv(65536)
-        c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
-        # Ended as a server ends it: the rest of the request read first, or closing on it unread
-        # resets the connection, and the relay reads that as a failed answer (#388).
-        c.shutdown(socket.SHUT_WR)
-        while c.recv(65536):
-            pass
-        c.close()
-"""
+# Stands in for `docker` as the runtime port's Docker adapter calls it (src/orchestration/host/docker.py),
+# with vscode_engine() as Docker's API: a run's VS Code container serves on the WEB_SOCKET it was made
+# with, echoing each request's head back as the response's body.
+FAKE_DOCKER = load("drivers/web/tests/acceptance/vscode_run.py").DOCKER
 
 
 def vscode_engine(fake_docker):
-    """Docker's API for FAKE_DOCKER at `fake_docker`: a create kept beside it, as its start reads it.
+    """Docker's API for FAKE_DOCKER at `fake_docker`: a create kept beside it, as its start and inspect read it.
     Its DOCKER_HOST."""
     def create(name, body):
         assert body["Cmd"][-1] == "--serve" and any(e.startswith("WEB_SOCKET=") for e in body["Env"])

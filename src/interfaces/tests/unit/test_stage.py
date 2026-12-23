@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from services.sandbox.host import stage
-from services.sandbox.host.spec import Helpers, Refused
+from interfaces.driver.host import stage
+from interfaces.service.host.helpers import Helpers, Refused
 
 
 def test_the_stages_python_is_this_one():
@@ -107,8 +107,8 @@ RUN = """
 import os, select, signal, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import runs
-from services.sandbox.host.stage import Stage
-from services.sandbox.host.spec import Helpers
+from interfaces.driver.host.stage import Stage
+from interfaces.service.host.helpers import Helpers
 out, how = sys.argv[2], sys.argv[3]
 runs.take_signals()
 def mark(name):
@@ -222,7 +222,7 @@ def test_the_process_ends_once_its_run_is_done_whatever_its_hooks_left_behind(tm
     script.write_text(textwrap.dedent(f"""
         import subprocess, sys, threading, time
         sys.path.insert(0, {str(REPO / "src")!r})
-        from services.sandbox.host.stage import Stage
+        from interfaces.driver.host.stage import Stage
         stage = Stage({{}})
         threading.Thread(target=time.sleep, args=(600,), daemon=True).start()
         subprocess.Popen(["sleep", "600"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

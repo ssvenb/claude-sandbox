@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from services.poll.host import client as poll_client
+from interfaces.service.host import poll as poll_client
 from services.poll.host import daemon
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".

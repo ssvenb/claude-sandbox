@@ -1,4 +1,4 @@
-"""The polling service's client: how the driver interface (layer 5) reaches the projects' views,
+"""Layer 4, the polling service's client: how the driver interface (layer 5) reaches the projects' views,
 whichever driver asks, over the service interface's wire (src/services/interface/wire.py), the
 standard library alone. Every connection says hello first, with the client's settings and projects
 directories, which must be the service's (POLL-22); daemon.py says what goes over it. It never starts
@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from services.interface import wire
+from services.poll.host.daemon import STILL_COMPOSING, signature  # noqa: F401  what a driver reads a view with
 
 WAIT = 10.0  # seconds the service has to answer at its socket from the first try (SVC-08)
 UNIT = "claude-sandbox-poll.service"  # its systemd user unit (service.json)

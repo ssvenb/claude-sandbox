@@ -1,6 +1,6 @@
 """The services' systemd user units and the service key, as install.sh installs them (REQUIREMENTS.md ›
 Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07, the polling service's POLL-01,
-the credential proxy's CPX-01 and the delegation service's ORC-58, ORC-76; SECURITY.md: SVC-29), over a host of stand-ins
+the credential proxy's CPX-01, the delegation service's ORC-58 and the orchestrator driver's ORC-76; SECURITY.md: SVC-29), over a host of stand-ins
 (installers.py): the unit files install.sh writes and the systemctl and loginctl calls it makes."""
 import os
 import shutil
@@ -12,6 +12,7 @@ from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
 from acceptance.services import AGENT, CREDPROXY, POLL, SANDBOX, data_folder, manifest, manifest_file
+from acceptance.delegation_service import DELEGATION, SERVICE_UNIT
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
@@ -143,29 +144,54 @@ def with_the_orchestrator_driver(host):
     return host.checkout(orchestrator=((REPO / "drivers/orchestrator/driver.json").read_text(), {"serve.sh": ""}))
 
 
-def test_ORC_58_SVC_03_install_sh_registers_the_delegation_service_as_a_user_unit_enabled_and_started(host):
-    """ORC-58, SVC-03, ORC-76: the delegation service is the user unit claude-sandbox-orchestrator.service,
-    running the orchestrator driver's serve.sh in this checkout, enabled and started."""
+def test_ORC_58_SVC_03_install_sh_registers_the_delegation_services_user_unit_enabled_and_started(host):
+    """ORC-58, SVC-03, SVC-02: the delegation service's unit, claude-sandbox-delegation.service, as its
+    service.json names it, running its command in this checkout with install.sh's PATH, enabled and
+    started after the drivers' units."""
+    found = manifest(DELEGATION[0])
+    assert found is not None, f"ORC-58, SVC-02: {manifest_file(DELEGATION[0])} is missing"
+    assert found["name"] == SERVICE_UNIT, f"ORC-58: {found}"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / SERVICE_UNIT
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{DELEGATION[0]}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {SERVICE_UNIT}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {SERVICE_UNIT}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+def test_ORC_76_install_sh_registers_the_orchestrator_driver_as_a_user_unit_enabled_and_started(host):
+    """ORC-76: the orchestrator driver is the user unit claude-sandbox-orchestrator.service, running its
+    serve.sh in this checkout, enabled and started."""
     host.session()
     root = with_the_orchestrator_driver(host)
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     unit = host.user_units() / ORC
-    assert unit.is_file(), f"ORC-58: no {unit}"
+    assert unit.is_file(), f"ORC-76: no {unit}"
     [start] = [it for it in unit.read_text().splitlines() if it.startswith("ExecStart=")]
     assert f"{root}/drivers/orchestrator/serve.sh" in start, start
     assert f"systemctl --user enable --now {ORC}" in calls(done, "systemctl --user enable"), done.log
 
 
 def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
-    """ORC-76, INST-74: where install.sh cannot register the delegation service's user unit, it says
+    """ORC-76, INST-74: where install.sh cannot register the orchestrator driver's user unit, it says
     so and goes on (exit 0), naming no `sudo ./install-host.sh`."""
     host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # no user session
     root = with_the_orchestrator_driver(host)
     done = host.install(root=root)
     said = done.stdout + done.stderr
-    assert "install-host.sh" not in said, f"ORC-76: the delegation service's unit is offered as a system unit:\n{said}"
-    assert done.returncode == 0, f"ORC-76: install.sh stopped over the delegation service's unit:\n{said}"
+    assert "install-host.sh" not in said, f"ORC-76: the orchestrator driver's unit is offered as a system unit:\n{said}"
+    assert done.returncode == 0, f"ORC-76: install.sh stopped over the orchestrator driver's unit:\n{said}"
     assert ORC in said and "not registered" in said, said
 
 
@@ -204,6 +230,21 @@ def own_src(root):
     shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
 
 
+def update_alone(root, folder):
+    """An update that changes the code under `folder` alone (its *.py files), now: every other file of
+    the checkout's src/, whatever a daemon loads of it, is from two hours ago, however fresh this
+    repository's checkout is (CI's is minutes old). `root`'s src/ is its own (own_src)."""
+    assert not (root / "src").is_symlink(), "own_src(root) first: these are this repository's files"
+    changed = set(folder.rglob("*.py"))
+    assert changed, f"no code in {folder}"
+    old = time.time() - 7200
+    for f in (root / "src").rglob("*"):
+        if f in changed:
+            f.write_text(f.read_text() + "\n# changed\n")
+        elif f.is_file():
+            os.utime(f, (old, old))
+
+
 def running_since(host, started: float):
     """systemctl --user: the units install.sh registered there, each active, started at `started`
     (as `show` says it, every way it may be asked)."""
@@ -227,8 +268,7 @@ def test_SVC_06_a_running_daemon_whose_files_changed_since_it_started_is_restart
     assert host.install(root=root).returncode == 0
     running_since(host, time.time() - 3600)
     time.sleep(1.1)
-    for f in (root / "src/services/credentials").rglob("*.py"):
-        f.write_text(f.read_text() + "\n# changed\n")
+    update_alone(root, root / "src/services/credentials")
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"systemctl --user restart {UNIT}" in done.log, done.log
@@ -244,14 +284,7 @@ def test_SVC_06_the_plugin_data_daemon_whose_files_changed_is_restarted_and_the_
     assert host.install(root=root).returncode == 0
     running_since(host, time.time() - 3600)
     time.sleep(1.1)
-    changed = list((root / "src/services" / data_folder()).rglob("*.py"))
-    assert changed, f"no code in src/services/{data_folder()}"
-    for f in changed:
-        f.write_text(f.read_text() + "\n# changed\n")
-    data_dir = root / "src/services" / data_folder()
-    for f in (root / "src/services").rglob("*"):  # the other services' and the interface's: from before it started
-        if f.is_file() and data_dir not in f.parents:
-            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    update_alone(root, root / "src/services" / data_folder())
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"systemctl --user restart {DATA_UNIT}" in done.log, done.log
@@ -269,13 +302,7 @@ def test_SVC_06_the_sandbox_daemon_whose_files_changed_is_restarted_and_the_othe
     assert host.install(root=root).returncode == 0
     running_since(host, time.time() - 3600)
     time.sleep(1.1)
-    folder = root / "src/services" / SANDBOX[0]
-    changed = list(folder.rglob("*.py"))
-    for f in changed:
-        f.write_text(f.read_text() + "\n# changed\n")
-    for f in (root / "src/services").rglob("*"):
-        if f.is_file() and folder not in f.parents:
-            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    update_alone(root, root / "src/services" / SANDBOX[0])
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"systemctl --user restart {found['name']}" in done.log, done.log

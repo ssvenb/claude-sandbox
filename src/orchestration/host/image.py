@@ -32,6 +32,7 @@ def tag(agent: str, kind: str, name: str) -> str:
 
 
 LABEL = "claude-sandbox.inputs"
+OWNER = "claude-sandbox.owner"  # whose it is, by uid: the backend's own, set as it builds one
 # Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name.
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
@@ -53,7 +54,7 @@ def inputs(sandbox: Path, build_args: list[str]) -> str:
     the build args (the CLI's version too), less what .dockerignore leaves out of the build context
     (INST-134). The same digest means the same image, so its build can be skipped (base images
     aside: they are only looked up again by the next build that runs)."""
-    from sandbox_docker import ignore_rules, ignored  # beside this file: how the context is packed
+    from .docker import ignore_rules, ignored  # how the context is packed
     dockerignore = sandbox / ".dockerignore"
     rules = ignore_rules(dockerignore.read_text()) if dockerignore.is_file() else []
     h = hashlib.sha256()

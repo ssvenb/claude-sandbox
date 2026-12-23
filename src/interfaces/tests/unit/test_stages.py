@@ -12,7 +12,7 @@ from common.host import Die
 from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins as plugin_interface
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
 from support import stages as support_stages
 
 
@@ -262,14 +262,14 @@ def test_the_sweep_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb
     for d in (kept, gone):
         d.mkdir(parents=True)
     monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
-    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), "agent:a@abc123")
     assert kept.exists() and not gone.exists()
 
 
 def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):
     """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
     import socket
-    from services.sandbox.host import client
+    from interfaces.service.host import sandbox as client
     server = socket.socket(socket.AF_UNIX)
     server.bind(str(tmp_path / "daemon.sock"))
     server.listen()
@@ -295,7 +295,7 @@ def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb
     left, own = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-abc123"
     for d in (left, own):
         d.mkdir(parents=True)
-    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), "agent:a@abc123")
     assert not left.exists() and own.exists()
 
 
@@ -331,7 +331,7 @@ def test_the_jobs_output_whose_reader_went_goes_nowhere_rather_than_failing_a_ho
 def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypatch):
     """SBX-04: exit_wait answering true, the run no longer open (refused), or the service away and the
     run's process gone: a SIGTERM to the job, which runs its exit hooks."""
-    from services.interface.client import Error
+    from interfaces.service.host.client import Error
     sent = []
     monkeypatch.setattr(stages.os, "kill", lambda pid, sig: sent.append(sig))
     monkeypatch.setattr(stages.time, "sleep", lambda s: None)
@@ -372,33 +372,33 @@ def sandbox_home():
 
 
 def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_no_run(sandbox_home, monkeypatch):
-    """SVC-38: the run's process waits for its spec (stage, held open by the daemon) as the unit is
+    """SVC-38: the run's process waits for its spec (container, held open by the daemon) as the unit is
     restarted: the call hung up on is asked again of the next daemon, which took the run back (SVC-37)."""
     import threading
-    from services.interface.client import sign
+    from interfaces.service.host.client import sign
     monkeypatch.setattr(stages, "WAIT", 2)
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
     job = stages.RunJob(env, run, [], type("Agent", (), {"name": "a"})(), [])
     job.service.open_run(run, os.getpid(), env)
     job.opened = {}
     got = {}
-    waiting = threading.Thread(target=lambda: got.update(spec=job.spec()), daemon=True)
+    waiting = threading.Thread(target=lambda: got.update(spec=job.container()), daemon=True)
     waiting.start()
     time.sleep(0.5)  # the run's process in its stage call
     sandbox_home.stop()  # the unit restarted
     sandbox_home.start()
-    from services.sandbox.host.client import RunSandbox
+    from interfaces.service.host.sandbox import RunSandbox
     RunSandbox(sign(f"agent:a@{run}", env), env).staged(None)  # its job, which ran on, says its host stages are done
     waiting.join(30)
-    assert got == {"spec": {"entries": [], "build": []}}
+    assert got["spec"].pop("command")[-1].endswith("/sandbox.py") and got == {"spec": {"entries": [], "build": []}}
 
 
 def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
     """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
     daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
     import threading
-    from services.interface.client import sign
-    from services.sandbox.host.client import RunSandbox
+    from interfaces.service.host.client import sign
+    from interfaces.service.host.sandbox import RunSandbox
     monkeypatch.setattr(stages, "WAIT", 2)
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
     driver = RunSandbox(None, env)
@@ -420,7 +420,7 @@ def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(
 def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_path, monkeypatch):
     """The relays of what a run's job prints, and the service's calls: none left open once the run's
     process closed the run, nor where its open failed (the service away), whether it closes it or not."""
-    from services.interface.client import Client
+    from interfaces.service.host.client import Client
     monkeypatch.setattr(Client, "__init__", lambda self, service, token=None, env=None, wait=0.2, timeout=600.0, _real=Client.__init__:
                         _real(self, service, token, env, wait, timeout))
     agent = type("Agent", (), {"name": "a"})()
@@ -450,8 +450,8 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
     with the services' daemons answering (started once): no descriptor left open per run."""
     from acceptance.services import AGENT, DATA, Daemon, data_folder
     from interfaces.plugin.host import api as plugin_api
-    from services.agent.host import service as agent_service
-    from services.sandbox.host import spec as spec_module
+    from interfaces.service.host import agent as agent_service
+    from interfaces.service.host import helpers as spec_module
     env = sandbox_home.env_of_runs
     started = [Daemon(env["HOME"], {**os.environ, **env}, name=n, folder=f).start()
                for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]

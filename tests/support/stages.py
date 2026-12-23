@@ -1,5 +1,5 @@
-"""A run's host stage, as runs.py runs it, in this process: the sandbox service's Stage, the driver
-interface's stages (the agent's home hooks, the plugins' host stages, the agent's host hooks, what
+"""A run's host stage, as runs.py runs it, in this process: the driver
+interface's Stage and stages (the agent's home hooks, the plugins' host stages, the agent's host hooks, what
 they left for after), its exit hooks once it is done. What Sandbox.stage (and so Sandbox.staged,
 Sandbox.plugin and Sandbox.agent) runs: the harness's Run of it, its stdout and stderr (this
 process's and what its hooks start, fd and all), the spec and build args."""
@@ -16,13 +16,11 @@ from interfaces.driver.host.credentials import RunCredentials, service_run
 from interfaces.driver.host.plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
-from services.agent.host import service as agent_service
-from services.credproxy.host import serve as credproxy
-from services.interface.client import Error, sign
-from services.plugin_data.host.client import SERVICE as DATA
-from services.sandbox.host import spec as spec_module
-from services.sandbox.host.client import RunSandbox
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
+from interfaces.service.host import agent as agent_service, credproxy, helpers
+from interfaces.service.host.client import Error, sign
+from interfaces.service.host.plugin_data import SERVICE as DATA
+from interfaces.service.host.sandbox import RunSandbox
 
 
 def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
@@ -101,13 +99,13 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     def sandbox_client(identity):
         open_sandbox()
         return RunSandbox(sign(identity, stage.env), stage.env)
-    stage.spec.state[spec_module.SANDBOX] = sandbox_client
+    stage.spec.state[helpers.SANDBOX] = sandbox_client
     return credentials
 
 
 class Opened:
     """A run opened on the sandbox service as runs.py opens it, but without its job (this process is
-    the run's job): what pass_socket asks the service for."""
+    the run's job): what pass_socket, runtime and register_container ask the service for."""
 
     def __init__(self, service, run: str, env: dict):
         self.service, self.run, self.env, self.opened = service, run, env, None
@@ -137,7 +135,7 @@ SERVICES = {"credentials": ("credentials", "credentials", "credentials"), DATA: 
 def ensure_daemon(env: dict, name: str = "credentials"):
     """A daemon of the service `name` answering in `env`'s HOME: None where one does, else the one started."""
     from acceptance.services import Daemon, data_folder, prepare
-    from services.interface.client import Client, Error as ClientError
+    from interfaces.service.host.client import Client, Error as ClientError
     service, directory, folder = SERVICES[name]
     try:
         Client(service, None, env, wait=0).hello()

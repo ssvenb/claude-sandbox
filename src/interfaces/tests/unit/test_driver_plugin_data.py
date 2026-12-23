@@ -125,7 +125,7 @@ def test_agents_forget_run_forgets_the_run_on_the_services_before_its_record_goe
 def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_service_asked_first(tmp_path, monkeypatch):
     """SVC-08, SVC-09, SVC-49: each service's hello asked in turn, its open_run checked against it; the
     first that does not answer or take it stops the run, naming it."""
-    from services.interface.client import Client
+    from interfaces.service.host.client import Client
     asked = []
 
     def hello(self):
@@ -145,3 +145,17 @@ def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_
     monkeypatch.setattr(Client, "hello", lambda self: {"ops": {}})
     with pytest.raises(Die, match="no op open_run"):
         plugin_data.ready({"HOME": str(tmp_path)}, "0a1b2c-00000000", ["job"])
+
+
+def test_SVC_67_a_plugins_page_command_is_handed_its_token_of_the_run_as_last_opened(tmp_path):
+    """The variable a job finds its token in (SVC-32), for the run's id on the services its record keeps last;
+    nothing for a run that never was open there, or without the service key."""
+    from interfaces.service.host.client import sign
+    env = {"HOME": str(tmp_path)}
+    state = tmp_path / ".local/state/claude-sandbox"
+    (state / "runs").mkdir(parents=True)
+    (state / "runs/abc123.json").write_text(json.dumps({"services": ["abc123-00000000", "abc123-11111111"]}))
+    assert plugin_data.handed(env, "p", "abc123") == {}
+    (state / "service.key").write_bytes(b"k" * 32)
+    assert plugin_data.handed(env, "p", "abc123") == {"SANDBOX_SERVICE_TOKEN": sign("plugin:p@abc123-11111111", env)}
+    assert plugin_data.handed(env, "p", "def456") == {}

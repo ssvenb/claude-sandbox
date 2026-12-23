@@ -87,10 +87,10 @@ def test_ORC_180_ORC_186_merge_pull_request_asks_the_provider_and_answers_its_me
 
 # --- ORC-183: through the driver interface, no plugin code of its own ---------------------------------
 
-def test_ORC_183_the_provider_runs_in_a_job_of_the_polling_service_not_the_delegation_service(orchestrator):
+def test_ORC_183_the_provider_runs_in_a_job_of_the_polling_service_not_the_orchestrator_driver(orchestrator):
     """ORC-183: create_branch and merge_pull_request: the provider's function runs in a job of the
-    polling service (its daemon among the process's ancestors), never in the delegation service's
-    own process (here the test's)."""
+    polling service (its daemon among the process's ancestors), never in a process of the orchestrator
+    driver's or the delegation service's, nor in one they started."""
     o = orchestrator
     o.provider("forger")
     o.agent.tool("create_branch", project="app")
@@ -99,7 +99,7 @@ def test_ORC_183_the_provider_runs_in_a_job_of_the_polling_service_not_the_deleg
     assert [c["op"] for c in calls] == [CREATE, MERGE], calls
     for c in calls:
         pids = [pid for pid, _ in c["lineage"]]
-        assert os.getpid() not in pids[:1], f"{c['op']}: run in the delegation service's own process"
+        assert not o.service.pids & set(pids), f"{c['op']}: run by the orchestrator driver or the delegation service: {c['lineage']}"
         assert any("services/poll/host/daemon.py" in cmd for _, cmd in c["lineage"]), \
             f"{c['op']}: not run by a job of the polling service: {c['lineage']}"
 
@@ -239,7 +239,6 @@ def test_ORC_190_the_integration_branch_is_the_runs_own_record_not_what_the_sock
     """ORC-190: a request straight on the run's socket naming a base of its own (anything in the
     container may send one) merges nothing into it: whatever it is answered, nothing is merged."""
     import socket
-    import os
     o = orchestrator
     o.github.pull(PR, base="main")
     refusal, failed = o.agent.tool("merge_pull_request", project="app", number=PR)

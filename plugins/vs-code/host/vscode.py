@@ -12,9 +12,10 @@ shell in there. It runs without a connection token: the web server's tunnel is t
 behind its guard (and a token would not survive anyway: the server refuses its token cookie on any
 navigation another origin started).
 
-`vscode.py <mirrors>` starts the run's container (WEB_RUN_ID), building its image first; inside,
-`vscode.py --serve` applies MACHINE and becomes `code serve-web`. With WEB_DELETE=1 (the run's
-session deleted) it removes the run's container and data directory instead.
+`vscode.py <mirrors>` starts the run's container (WEB_RUN_ID), building its image first, as one tied to
+the run's session, which the sandbox service removes it with (SBX-13), and lasts as long as it does;
+inside, `vscode.py --serve` applies MACHINE and becomes `code serve-web`. With WEB_DELETE=1 (the run's
+last session deleted) it removes the run's data directory instead, kept until then for a resumed run.
 """
 import glob
 import json
@@ -22,6 +23,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 # Settings every VS Code tab gets. Copilot's chat pane has no place here: the agent works in the
@@ -37,6 +39,7 @@ USER = {
 USER_FILE = "data/User/settings.json"  # under the server's data directory, /data
 USER_DIRS = ("data", "data/User")  # the directories on the way to it
 IMAGE = "claude-sandbox-vscode"
+LOOK = 2  # seconds between two looks at whether the container still runs
 HERE = Path(__file__).resolve().parent
 
 
@@ -81,23 +84,33 @@ def name(run_id):
     return f"{IMAGE}-{os.getuid()}-{run_id}"
 
 
+def bind(source, target, readonly=False):
+    return {"source": {"host_path": str(source)}, "target": str(target), "readonly": readonly}
+
+
 def run(mirror, store, run_id):
-    """The run's VS Code container, as the broker's sandbox.create takes it. The mirror and the
-    socket keep their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
+    """The run's VS Code container, a workload of the runtime port. The mirror and the socket keep
+    their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
     sockets = os.path.dirname(os.environ["WEB_SOCKET"])
-    return {"name": name(run_id), "image": IMAGE, "remove": True, "init": True, "network": "none",
-            "user": f"{os.getuid()}:{os.getgid()}", "drop_capabilities": True,
+    return {"name": name(run_id), "image": IMAGE, "cleanup": True, "reaper": True, "network": "none",
+            "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True,
             "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"],
                     "WEB_FOLDER": str(mirror)},
             # The settings file read-only, and each directory on the way to it a mount point of its
             # own: one can't be renamed, else the container would move the file aside and write another.
-            "mounts": [{"source": f"{store}/data", "target": "/data"},
-                       *({"source": f"{store}/data/{d}", "target": f"/data/{d}"} for d in USER_DIRS),
-                       {"source": f"{store}/settings.json", "target": f"/data/{USER_FILE}", "readonly": True},
-                       {"source": str(mirror), "target": str(mirror)},
-                       {"source": sockets, "target": sockets},
-                       {"source": str(HERE), "target": "/opt/vscode", "readonly": True}],
-            "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
+            "mounts": [bind(f"{store}/data", "/data"), *(bind(f"{store}/data/{d}", f"/data/{d}") for d in USER_DIRS),
+                       bind(f"{store}/settings.json", f"/data/{USER_FILE}", readonly=True),
+                       bind(mirror, mirror), bind(sockets, sockets), bind(HERE, "/opt/vscode", readonly=True)],
+            "args": ["python3", "/opt/vscode/vscode.py", "--serve"]}
+
+
+def ended(sandbox, container):
+    """Whether the container has ended, or is gone; not while the sandbox service cannot say (it restarts)."""
+    from interfaces.service.host.client import Error
+    try:
+        return sandbox.runtime("workload.inspect", {"name": container})["state"] == "ended"
+    except Error as e:
+        return e.kind in ("not_found", "refused")  # refused: the run's session has ended, and its container with it
 
 
 def main(argv):
@@ -107,15 +120,11 @@ def main(argv):
                            "--server-data-dir", str(data(Path("/data"))), "--cli-data-dir", "/opt/vscode-cli",
                            "--commit-id", os.environ["VSCODE_COMMIT"], "--default-folder", os.environ["WEB_FOLDER"],
                            "--accept-server-license-terms"])
-    sys.path.insert(0, str(HERE.parents[2] / "src"))
-    from services.sandbox.host import docker as sandbox_docker  # the host's Docker, through the broker where there is one
     run_id = os.environ.get("WEB_RUN_ID", "")
     if not re.fullmatch(r"[0-9a-f]{6}", run_id):
         sys.exit(f"vscode.py: no run id in WEB_RUN_ID ({run_id!r})")
     store = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "claude-sandbox/vscode" / run_id
-    docker = sandbox_docker.connect()
-    if os.environ.get("WEB_DELETE") == "1":  # the run is over
-        docker.remove(name(run_id), force=True)
+    if os.environ.get("WEB_DELETE") == "1":  # the run is over, its container gone with its session
         shutil.rmtree(store, ignore_errors=True)
         sys.exit(f"vscode.py: could not remove {store}" if store.exists() else 0)
     [mirrors] = argv
@@ -125,10 +134,22 @@ def main(argv):
     os.makedirs(store / "data", exist_ok=True)  # or docker creates it, as root
     mount_point(store / "data", USER_FILE)
     (store / "settings.json").write_text(json.dumps(USER, indent=2) + "\n")  # out of the container's reach
-    if docker.build(IMAGE, dockerfile=(HERE.parent / "vscode.Dockerfile").read_text(), quiet=True):
-        sys.exit(f"vscode.py: docker did not build {IMAGE}")
-    docker.remove(name(run_id), force=True)  # a server of this run's before this one
-    sys.exit(docker.start(docker.create(**run(mirror, store, run_id)), attach=True))
+    sys.path.insert(0, str(HERE.parents[2] / "src"))
+    from common.host import say
+    from interfaces.service.host.client import Error
+    from interfaces.service.host.sandbox import RunSandbox
+    try:
+        sandbox = RunSandbox.own()
+        built = sandbox.runtime("image.build", {"name": IMAGE, "recipe": (HERE.parent / "vscode.Dockerfile").read_text()})
+        if built["exit"]:
+            say(built["output"], file=sys.stderr)
+            sys.exit(f"vscode.py: the image {IMAGE} did not build")
+        container = sandbox.register_container(run(mirror, store, run_id))
+    except Error as e:
+        sys.exit(f"vscode.py: {e.message}")
+    while not ended(sandbox, container):
+        time.sleep(LOOK)
+    sys.exit(f"vscode.py: the container {container} has ended")
 
 
 if __name__ == "__main__":

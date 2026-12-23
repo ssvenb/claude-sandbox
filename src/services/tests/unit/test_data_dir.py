@@ -10,8 +10,8 @@ import pytest
 
 from services.interface.server import Error
 from services.sandbox.host import daemon
-from services.sandbox.host.spec import Helpers, Refused, RemoteSpec, Spec, bad_project_name, data_home, \
-    project_name
+from interfaces.service.host.helpers import Helpers, Refused, RemoteSpec, HookSpec as Spec
+from services.sandbox.host.spec import bad_project_name, data_home, project_name
 
 
 @pytest.mark.parametrize("env, name", [
@@ -105,7 +105,7 @@ class Hook(Helpers):
 
 
 def test_pass_data_dir_asks_the_sandbox_service_and_hands_no_host_path():
-    from services.interface.client import Error as ClientError
+    from interfaces.service.host.client import Error as ClientError
     service = Service({"dir": "/d/proj"})
     spec = RemoteSpec(lambda identity: service)
     assert Hook(spec, "Plugin 'p'", {}).pass_data_dir("/data", True) == "/d/proj"

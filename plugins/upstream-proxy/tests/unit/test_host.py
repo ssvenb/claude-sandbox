@@ -1,5 +1,5 @@
 """plugins/upstream-proxy/plugin.py: the project's routes, served by the core credential proxy
-(src/services/credproxy/host/serve.py) as a route set of the run's own (CPX-01, UPX-24), and what it
+(src/interfaces/service/host/credproxy.py) as a route set of the run's own (CPX-01, UPX-24), and what it
 hands the sandbox."""
 import glob
 import importlib.util

@@ -30,8 +30,8 @@ import os
 import re
 from pathlib import Path
 
-from services.sandbox.host import client as _client
-from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
+from interfaces.service.host import sandbox as _client
+from interfaces.service.host.sandbox import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
 from . import BRANCH, config, runs
 from .credentials import service_run

@@ -29,7 +29,7 @@ trig = T.trig
 
 
 def D(value):
-    """`value` as the delegation service inserts it into a message (ORC-283): wrapped as event data."""
+    """`value` as the orchestrator driver inserts it into a message (ORC-283): wrapped as event data."""
     return f"<event-data>{value}</event-data>"
 
 

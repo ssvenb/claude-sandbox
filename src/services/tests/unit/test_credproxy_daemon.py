@@ -18,7 +18,7 @@ import pytest
 from interfaces.driver.host import installer
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
-from services.credproxy.host.client import CredentialProxy, Error
+from interfaces.service.host.credproxy import CredentialProxy, Error
 from services.interface import wire
 from services.interface.server import jobs
 

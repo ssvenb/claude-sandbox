@@ -157,7 +157,7 @@
 
 ; --- the situation: a forge operation the github plugin provides (GH-26) -----------------------------------
 
-; The polling service runs it for the delegation service in the project's configuration without a
+; The polling service runs it for the orchestrator driver in the project's configuration without a
 ; role (TOK-54, PLG-58), where the github plugin is enabled for the project's group.
 (declare-datatype Op ((op-none) (op-create) (op-merge)))
 (declare-const op Op)
@@ -291,8 +291,8 @@
 (clause TOK-40@f5413e4565a3 (and in-run gh-kind contents-write (not perms-wrong) (not allowed)) (push-paths none))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) denied) (denied-paths patterns))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) (not denied)) (denied-paths none))
-(clause TOK-54@43a663dc010b (and in-view grouped) (takes-poll yes))
-(clause TOK-54@43a663dc010b (and in-view (not grouped)) (takes-poll no))
+(clause TOK-54@6ad13bd5e126 (and in-view grouped) (takes-poll yes))
+(clause TOK-54@6ad13bd5e126 (and in-view (not grouped)) (takes-poll no))
 (clause TOK-56@6c1fa3a6b6f8 (and in-view gh-ok has-repo) (gh-answer token) (gh-scope repo))
 (not-modelled TOK-73@a021ceff5504 "the reuse time token-auth answers with: that a view's github-token is reused 40 minutes is TOK-58's outcome (view-mint); a run's token's reuse is no outcome of the model")
 (clause TOK-57@ddb4d7d3f745 saves-poll-wrong (save refused))

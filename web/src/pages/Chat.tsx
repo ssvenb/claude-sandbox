@@ -24,7 +24,7 @@ import { usePane } from '../hooks/usePane';
 import { useTabIdentity } from '../hooks/useTabIdentity';
 import { here } from '../lib/items';
 import { openPanel } from '../lib/tabs';
-import { placeName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
+import { asEnded, placeName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
 import { PLUGINS } from '../plugins';
 
 export default function Chat() {
@@ -69,9 +69,10 @@ export default function Chat() {
   // What the project's plugins add to the page. Every plugin's hook is called on every draw, in
   // the same order: with the session only where its run started with that plugin (WEB-305), and its tool calls.
   const tools = useMemo(() => t.toolCalls(), [t, version]);  // (it changes in place: its version says when)
+  const current = useMemo(() => asEnded(session, over), [session, over]);
   const parts = PLUGINS.map(p => {
     const enabled = session && !gone && session.run_plugins?.includes(p.name);
-    return { name: p.name, ...p.useChat?.(enabled ? session : null, tools) };
+    return { name: p.name, ...p.useChat?.(enabled ? current : null, tools) };
   });
   const slot = (part: 'bar' | 'actions' | 'aside') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);
 

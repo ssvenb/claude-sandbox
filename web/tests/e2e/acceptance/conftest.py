@@ -244,8 +244,8 @@ def settings(tmp_path, browser, ui_dist, github):
     proc.terminate()
     proc.wait(10)
     sys.path.insert(0, str(REPO / "src"))
-    from services.sandbox.host import client as session_client
-    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    from interfaces.driver.host import sessions
+    sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions").shutdown()
     leave(env)
 
 

@@ -129,7 +129,6 @@ import os, sys, time
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import config, runs
 from interfaces.plugin.host import api, plugins
-from services.sandbox.host.stage import Stage
 env = dict(os.environ)
 project = config.load_project(env)
 config.apply_settings(env, project)
@@ -137,13 +136,13 @@ root = plugins.plugin_root()
 enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
-stage = Stage(stage_env)
 # The run opened on the services gcp-vm's start needs, as the tests' in-process stage opens it
 # (support/stages.py): the credentials service (its agent key), the plugin data service (its keys,
 # broker.json, broker.log: SEC-73, DATA-10) and the sandbox service (its socket: SEC-82, SBX-06),
 # this process being the run's, whose end the broker notices (VM-81).
 sys.path.insert(0, sys.argv[3])
-from support.stages import on_the_service
+from support.stages import Stage, on_the_service
+stage = Stage(stage_env)
 on_the_service(stage, None, loaded)
 api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()

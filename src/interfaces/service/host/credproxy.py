@@ -1,7 +1,8 @@
-"""Layer 3, the credential proxy, host side: what any agent's or plugin's host hook declares routes
-with. It hands the sandbox the sockets through the sandbox service's stage helpers (spec.py).
+"""Layer 4, the credential proxy's typed wrappers on the service interface's client half (SVC-48:
+CredentialProxy, a function per op of its daemon), and what any agent's or plugin's host hook declares routes
+with. It hands the sandbox the sockets through the stage helpers (helpers.py).
 
-    credential_proxy_serve(helpers, instance, routes)      # helpers: the hook's (spec.py's Helpers)
+    credential_proxy_serve(helpers, instance, routes)      # helpers: the hook's (helpers.py's Helpers)
 
 asks the credential proxy's daemon (daemon.py, one per user, on the service interface) to serve those
 routes as a route set of the run's own (`serve`, as the hook's plugin or agent of the run: CPX-01,
@@ -18,7 +19,7 @@ Its auth names an authentication (auth.credential, which the proxy reads from au
 SANDBOX_SETTINGS_DIR itself) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
 auth.options): code that says what authenticates a request, e.g. a login it refreshes on this
 machine, which the proxy runs as a job of the run's (CPX-03). Before they are served the routes are
-taken as the proxy would take them, in a process of the run's own with its environment (proxy.py
+taken as the proxy would take them, in a process of the run's own with its environment (provider.py
 --check: each credential read, each provider loaded, a GCP token minted), so that one that cannot be
 served stops the run while you watch (UPX-08, UPX-23).
 
@@ -36,14 +37,42 @@ import sys
 from pathlib import Path
 
 from common.host import say
-from services.credproxy.host.client import CredentialProxy, Error, sign
 from services.credproxy.host.proxy import auth_file_in
 
-PROXY_PY = Path(__file__).resolve().parent / "proxy.py"
+from .client import Client, Error, sign
+
+SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
+CHECK = Path(__file__).resolve().parent / "provider.py"
 MOUNT = "/run/credential-proxy"
 PLACEHOLDER = "proxied-on-the-host"
 INSTANCE = re.compile(r"[a-z0-9][a-z0-9-]*")
 OPEN = "credproxy.open"  # in a run's spec's state: what opens the run on the credential proxy, where it is not yet
+
+
+class CredentialProxy:
+    """The credential proxy, as caller `token` (None: the driver), in `env`'s HOME."""
+
+    def __init__(self, token: str | None = None, env=None):
+        self.client = Client(SERVICE, token, env)
+
+    # --- the driver's --------------------------------------------------------------------------
+
+    def open_run(self, run: str, pid: int, env: dict, job: list | None = None) -> dict:
+        return self.client.call("open_run", run=run, pid=pid, env=env, job=None if job is None else list(job))
+
+    def close_run(self, run: str) -> None:
+        self.client.call("close_run", run=run)
+
+    def forget_run(self, run: str) -> None:
+        self.client.call("forget_run", run=run)
+
+    # --- a run's plugin's or agent's -----------------------------------------------------------
+
+    def serve(self, name: str, routes: list, env: dict) -> dict:
+        return self.client.call("serve", name=name, routes=list(routes), env=dict(env))
+
+    def stop(self, name: str) -> None:
+        self.client.call("stop", name=name)
 
 
 def service(helpers) -> CredentialProxy:
@@ -83,7 +112,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     # (UPX-08, UPX-23): in a process of their own, as the run's environment is not this one's.
     auth_file = auth_file_in(env) or ""
     args = ["--auth-file", auth_file] if auth_file else []
-    check = subprocess.run([sys.executable, str(PROXY_PY), *args, "--check", "/dev/stdin"], input=text,
+    check = subprocess.run([sys.executable, str(CHECK), *args, "--check", "/dev/stdin"], input=text,
                            env=env, capture_output=True, text=True, check=False)
     if check.returncode:
         helpers.die(f"{_which(helpers, instance)}the routes cannot be served.\n{check.stdout}{check.stderr}")

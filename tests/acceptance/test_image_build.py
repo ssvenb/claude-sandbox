@@ -356,8 +356,10 @@ def test_inst130_a_failed_build_starts_nothing_keeps_the_tag_and_is_the_runs_sta
 # --- INST-134: the build inputs ---------------------------------------------------------------------
 
 @pytest.fixture
-def checkout(session, tmp_path):
-    """A copy of the sandbox's checkout the run runs from, to change its files."""
+def checkout(session, tmp_path, credentials_service):
+    """A copy of the sandbox's checkout, to change its files, which the run and the services run from, as
+    install.sh sets them up (SVC-03): the sandbox service's container program builds the image (SBX-03),
+    from the checkout the service runs from."""
     root = tmp_path / "checkout"
     files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=REPO, capture_output=True,
                            text=True, check=True).stdout.splitlines()
@@ -369,6 +371,7 @@ def checkout(session, tmp_path):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst, follow_symlinks=False)
     session.checkout = root
+    credentials_service.root = root  # the services', started once the fixtures are done (services.py)
     return root
 
 

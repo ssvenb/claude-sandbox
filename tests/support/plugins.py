@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from services.poll.host import compose
 from common.host import Die
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
 from support.harness import REPO, host_config
 
 from interfaces.agent.host import agents

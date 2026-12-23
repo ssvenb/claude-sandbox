@@ -1,9 +1,9 @@
 """Fixtures of the delegation service's acceptance tests of an orchestrator's integration branch
 (ORC-180..ORC-192): the whole way an orchestrator's `create_branch` and `merge_pull_request` go. The
 orchestrator's agent (its MCP server, plugins/orchestrator/bin/orchestrator-mcp) on its run's socket,
-which the delegation service (drivers/orchestrator) opened as the run's host stage asks it; the forge
-operations it asks for through the driver interface (`views.provided`, PLG-58), which the polling
-service of this user runs from a checkout of the test's own as the one enabled provider's action:
+which the delegation service opened as the run's host stage asks it; the forge operations the
+orchestrator driver (drivers/orchestrator) asks for through the driver interface (`views.provided`,
+PLG-58), which the polling service of this user runs from a checkout of the test's own as the one enabled provider's action:
 either the github plugin's (GH-26), with token-auth's github-app minter answering with HOST_TOKEN (the
 project group's `hostTokens` entry, TOK-56) and GitHub a stand-in (FakeGitHub) at GITHUB_API_URL; or
 a stand-in provider plugin of the test's own (FORGER, `orchestrator.provider(…)`), which names no
@@ -39,7 +39,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -52,13 +51,12 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, host_environment, load
 
-from acceptance.services import SANDBOX, STATE, Wire, prepare, service_daemon
+from acceptance.services import SANDBOX, Daemon, prepare, service_daemon
 from acceptance.services import until as waiting
-from acceptance.delegation_service import InProcess, run_env
+from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, run_env, split
 
 from interfaces.driver.host import sessions
 
-main = load("drivers/orchestrator/main.py")
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
 HOST_TOKEN = "ghs_hostTokensSecret0123456789"  # what the minter answers for the group's hostTokens entry
@@ -76,7 +74,7 @@ def orchestrating(*groups):
 
 # A provider plugin of the test's own (PLG-56): it provides both forge operations (PLG-55), records each
 # call (the operation, its argument, the processes it ran in) in CALLS, and answers what ANSWERS holds
-# for the operation: {"raise": message} raises, anything else is its answer.
+# for the operation: {"raise": message} raises, anything else is its answer ("seconds": given so late).
 FORGER = """
 import json, os
 CALLS, ANSWERS, NAME = {calls!r}, {answers!r}, {name!r}
@@ -107,6 +105,9 @@ def op(name):
             said = DEFAULT[name]
         if isinstance(said, dict) and "raise" in said:
             raise RuntimeError(said["raise"])
+        if isinstance(said, dict) and "seconds" in said:  # answers late: its caller may be gone by then
+            import time
+            time.sleep(said.pop("seconds"))
         return said
     return fn
 
@@ -355,7 +356,8 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
     # service's, which the autouse fixture starts in this HOME where the checkout declares it.
     held = sessions.connect()
-    service = InProcess(main, held, home)
+    service = Delegating(home)
+    w.service = service
     # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
     # ... the run's own branch name, as the sandbox kept it with the run and hands every stage (SET-78, SET-80).
     env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude", RUN_BRANCH=INTEGRATION)
@@ -374,7 +376,6 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
                       PROJECT_CONFIG_FILE=str(settings / f"projects/{on}.json"), SANDBOX_PROJECT=on,
                       REPO_URL=json.loads((settings / f"projects/{on}.json").read_text())["repo"])
     opened = {"dir": service.driver.open(RUN_ID, env)}
-    import subprocess
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                             env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": opened["dir"]})
     calls = iter(range(1, 10**6))
@@ -436,46 +437,34 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     gh.close()
 
 
-# --- the delegation service as its user unit starts it (part 4: ORC-58, ORC-59, ORC-76) -------------------
-
-DRIVER = REPO / "drivers/orchestrator"
-UNIT = "claude-sandbox-orchestrator.service"
-DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
-
-
-def unit_command() -> list[str]:
-    """The unit's command, as driver.json declares it (ORC-76): a path in the driver's folder."""
-    [unit] = [u for u in json.loads((DRIVER / "driver.json").read_text())["units"] if u["name"] == UNIT]
-    return [str(DRIVER / unit["command"])]
-
+# --- the delegation service as its user unit starts it (ORC-58, ORC-59) -----------------------------------
 
 class Delegation:
-    """The delegation service started as its unit starts it, in HOME `home` with `env`; its output in
-    a file (no descriptor kept), its process group ended by stop()."""
+    """The delegation service started as its unit starts it, in HOME `home` with `env`: its service.json's
+    command (ORC-58, SVC-02), or, in a checkout whose orchestrator driver is the service still, the
+    driver's. Its output in a file, its process group ended by stop()."""
 
     def __init__(self, home: Path, env: dict):
-        self.home, self.env, self.proc = home, env, None
-        self.out = home / f"delegation-{id(self)}.out"
+        self.driver = Driver(home)
+        self.it = Daemon(home, env, name=DELEGATION[1], folder=DELEGATION[0]) if split() else OrchestratorDriver(home, env)
 
     @property
     def socket(self) -> Path:
-        return self.home / DIRECTORY / "daemon.sock"
+        return self.driver.socket
+
+    @property
+    def proc(self):
+        return self.it.proc
 
     def start(self, **extra) -> "Delegation":
-        with open(self.out, "w") as out:
-            self.proc = subprocess.Popen(unit_command(), cwd="/", env={**self.env, **extra}, stdin=subprocess.DEVNULL,
-                                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        self.it.start(**({"wait": False} if split() else {}), **extra)
         return self
 
     def said(self) -> str:
-        return self.out.read_text(errors="replace") if self.out.exists() else ""
+        return self.it.said()
 
     def answers(self) -> bool:
-        try:
-            with Wire(self.socket, timeout=5) as w:
-                return "ok" in (w.call("hello") or {})
-        except (OSError, ValueError):
-            return False
+        return self.driver.answers()
 
     def ended(self, within: float = 30):
         """Its exit status once it ended within `within` s, else None."""
@@ -483,22 +472,12 @@ class Delegation:
         return self.proc.poll()
 
     def running(self, within: float = 20) -> bool:
-        """Whether it answers at HOME's socket within `within` s (False at once once it ended, or once
-        it says it serves elsewhere: the code before part 4, in /tmp)."""
-        waiting(lambda: self.proc.poll() is not None or self.answers() or "serving" in self.said(), within, 0.2)
+        """Whether it answers at HOME's socket within `within` s (False at once once it ended)."""
+        waiting(lambda: self.proc.poll() is not None or self.answers(), within, 0.2)
         return self.answers()
 
     def stop(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
-                self.proc.wait(10)
-            except (ProcessLookupError, subprocess.TimeoutExpired):
-                try:
-                    os.killpg(self.proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                self.proc.wait(10)
+        self.it.stop()
 
 
 @pytest.fixture

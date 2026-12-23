@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The core credential proxy: credential-injecting reverse proxies, one per route, each on its own
-unix socket. Any agent or plugin declares routes for it (src/services/credproxy/host/serve.py's
-credential_proxy_serve): upstream-proxy the project's, the claude agent Anthropic's.
+unix socket. Any agent or plugin declares routes for it (the service client's
+credential_proxy_serve, src/interfaces/service/host/credproxy.py): upstream-proxy the project's, the claude agent Anthropic's.
 
 Runs on the HOST, where the long-lived secrets live. The container gets only the sockets, so the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
@@ -155,24 +155,6 @@ class Said(Exception):
     """A route's provider failing with a message for the user: the 502's error (CPX-06)."""
 
 
-def provide(path: str, options: dict) -> dict:
-    """A route's provider (an agent's or a plugin's code) run in this process, a job of the credential
-    proxy's (CPX-03: the driver interface's, views.py job credential-provider), with the run's
-    environment and the caller's token: {headers, reuse?, files?},
-    `reuse` and `files` where the provider says how long its headers hold (its `reuse()`: {seconds,
-    files}) until a file it names changes (a new login, AGT-13)."""
-    global AUTH_FILE
-    AUTH_FILE = auth_file_in(os.environ)
-    given = load_provider(path, options)
-    answer = {"headers": {str(k): str(v) for k, v in dict(given.headers()).items()}}
-    reuse = getattr(given, "reuse", None)
-    said = reuse() if callable(reuse) else None
-    if isinstance(said, dict):
-        answer["reuse"] = said.get("seconds")
-        answer["files"] = [str(f) for f in said.get("files") or [] if f]
-    return answer
-
-
 _VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([^}]*)\})")
 
 
@@ -245,11 +227,12 @@ def opener_for(upstream: str, env=None):
     return urllib.request.build_opener(*handlers).open
 
 
-def load_provider(path: str, options: dict):
+def load_provider(path: str, options: dict, core=None):
     """A provider: the Python file at `path`, an agent's or a plugin's, whose
     `provider(options, core)` returns what has a `headers()` (the headers that authenticate a
     request; it is asked again for every request, and caches, refreshes and locks as it needs).
-    `core` is this module: its credential(), log() and TIMEOUT. Raises ValueError for a bad
+    `core` is what it is given: the service client's (src/interfaces/service/host/provider.py) in a run's
+    process and in a job, this module where it serves by itself. Raises ValueError for a bad
     configuration, at startup."""
     real = os.path.realpath(path) if isinstance(path, str) else ""
     if not (real.endswith(".py") and real.startswith(PROVIDER_ROOTS) and os.path.isfile(real)):
@@ -263,7 +246,7 @@ def load_provider(path: str, options: dict):
         raise ValueError(f"auth.provider {path!r} has no provider(options, core)")
     if not isinstance(options, dict):
         raise ValueError("auth.options must be an object")
-    return module.provider(options, sys.modules[__name__])
+    return module.provider(options, core or sys.modules[__name__])
 
 
 class _Injector:
@@ -752,21 +735,22 @@ def bind(directory: str, name: str, handler) -> _UnixServer:
     return server
 
 
-def _routes(routes_file: str) -> list[_Route] | None:
-    """The routes in `routes_file`; None, once what is wrong with one is logged."""
+def _routes(routes_file: str, provider=None) -> list[_Route] | None:
+    """The routes in `routes_file` (a provider's as _Route takes it); None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
         raw = json.load(fh)
     routes = []
     for cfg in raw:
         try:
-            routes.append(_Route(cfg))
+            routes.append(_Route(cfg, provider=provider))
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
             LOG.error(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
             return None
     return routes
 
 
-def main() -> int:
+def main(provider=None) -> int:
+    """`provider(path, options)`: what loads a route's auth.provider (load_provider by default)."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--auth-file", metavar="FILE",
                         help="your authentications, where a route's auth.credential is looked up")
@@ -783,14 +767,14 @@ def main() -> int:
     AUTH_FILE = args.auth_file
 
     if args.check:
-        return 0 if _routes(routes_file) is not None else 1
+        return 0 if _routes(routes_file, provider) is not None else 1
 
     # Every sandbox of the project uses this one process, so it must not die with the terminal of
     # the run that happened to start it (a SIGHUP to that run's process group).
     with contextlib.suppress(OSError):
         os.setsid()
 
-    routes = _routes(routes_file)
+    routes = _routes(routes_file, provider)
     if routes is None:
         return 1
 

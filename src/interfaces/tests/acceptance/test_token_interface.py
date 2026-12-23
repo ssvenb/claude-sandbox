@@ -6,7 +6,6 @@ import json
 # Asks for a token of each type in $ASK, in its run (into $LOG) and in the project's view (a note each).
 CONSUMER = '''
 import json, os
-from services.credentials.host.tokens import TokenError
 
 def register(api):
     api.on_start(start)
@@ -15,7 +14,9 @@ def register(api):
 def answer(ask, kind):
     try:
         return {"kind": kind, "token": ask(kind)}
-    except TokenError as e:
+    except Exception as e:
+        if type(e).__name__ != "TokenError":
+            raise
         return {"kind": kind, "failed": e.reason, "message": str(e)}
 
 def start(run):

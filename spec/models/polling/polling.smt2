@@ -268,7 +268,7 @@
 
 ; --- Polling service ---------------------------------------------------------------------------------------
 
-(not-modelled POLL-01@3e6393ec0e20 "that the service is the user's one systemd unit, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
+(not-modelled POLL-01@59aba5400c3c "that the service is the user's one systemd unit, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
 (clause POLL-03@c0f6eeaabae3 (and about first-ask) (polled from-now))
 (clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
 (clause POLL-27@cd786d90b9fe (= ev e-gone) (view dropped) (subscribers told-gone))
@@ -330,12 +330,12 @@
 (not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
 (not-modelled PLG-41@a7e50b836313 "timing of a signal's exit hooks: no outcome of the model")
 (not-modelled PLG-42@dacbeb21479c "timing of the job's and the process's end after a signal: no outcome of the model")
-(not-modelled PLG-21@140d307a2b47 "which helpers a host hook is given: a standalone fact")
+(not-modelled PLG-21@1049c15e3d17 "which helpers a host hook is given: a standalone fact")
 (not-modelled PLG-52@995ab1faab58 "that a timed credential may be declared in register(api): a standalone fact; its mints are the credentials service's (CRED-06)")
 (not-modelled PLG-53@081784e2c502 "which plugin data helpers hooks, sources and actions are given: a standalone fact")
 (not-modelled PLG-54@953009d42361 "a helper a host hook is given: a standalone fact; the socket is the sandbox service's (SBX-06)")
 (clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
-(clause PLG-23@b19d886a7f2d call-ok (result new))
+(clause PLG-23@7981a23a5e83 call-ok (result new))
 (clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))
 (clause PLG-25@791ae81b49ce (and in-call declares-timeout) (timeout declared))
 (clause PLG-25@791ae81b49ce (and in-call (not declares-timeout)) (timeout thirty))

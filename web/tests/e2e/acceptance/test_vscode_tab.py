@@ -1,4 +1,4 @@
-"""Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254), in a real browser: the
+"""Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254, WEB-328), in a real browser: the
 VS Code button among a session's buttons, on the dashboard of web/tests/e2e/conftest.py (`board`, as it
 is: the vs-code plugin enabled, the run's mirror there, and a stand-in VS Code server that answers
 each request with its head)."""
@@ -17,7 +17,7 @@ def session_page(board):
 
 
 def test_WEB_108_the_vs_code_button_opens_the_runs_own_tab_showing_vs_code_on_its_mirror(board):
-    """WEB-108: a click on the VS Code button opens a browser tab of the run's own, which, once the
+    """WEB-108: while the session runs, a click on the VS Code button opens a browser tab of the run's own, which, once the
     run's VS Code server has answered, shows VS Code on the run's mirror; a second click brings that
     same tab back rather than opening another."""
     page = session_page(board)
@@ -36,11 +36,10 @@ def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_p
     """WEB-251: the run's VS Code server exits before it listens, so the web UI server answers the
     first request with an error (WEB-252: 502 and the reason): the web UI closes the tab it opened
     for it and shows the error."""
-    fake = tmp_path / "bin/fake-docker"
-    started = fake.read_text().replace('elif args[0] == "start" and "--attach" in args:',
-                                       'elif args[0] == "start" and "--attach" in args:\n    sys.exit(3)')
-    assert started != fake.read_text()
-    fake.write_text(started)
+    docker = tmp_path / "bin/docker"
+    docker.write_text(docker.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n"  # its image does not build
+                                                 "[ \"$1\" != build ] || { echo cannot build >&2; exit 1; }\n", 1))
+    assert "cannot build" in docker.read_text()
     page = session_page(board)
     with page.context.expect_page() as opened:
         page.click(BUTTON)
@@ -56,6 +55,24 @@ def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_p
     assert not page.said, f"the error was shown in a browser popup, not in the page: {page.said}"
     assert said and said[0].strip(), "no error shown in the page"
     assert "exited" in said[0], said  # the reason the server gave (WEB-252)
+
+
+def test_WEB_328_an_ended_session_shows_no_vs_code_button(board):
+    """WEB-328: the session's page shows the VS Code button while the session runs (WEB-108); once the
+    session is stopped it shows none, though the run's mirror is still there; nor does it on the
+    ended session's page opened anew."""
+    page = session_page(board)
+    assert page.is_visible(BUTTON)
+    board.click(".window button[aria-label='Stop session']")
+    page.wait_for_selector(".over:has-text('Session ended')")
+    assert board.checkout.is_dir()
+    page.wait_for_timeout(500)
+    assert page.locator(BUTTON).count() == 0, "WEB-328: the ended session's page still shows the VS Code button"
+    again = board.context.new_page()
+    again.goto(page.url)
+    again.wait_for_selector(".over:has-text('Session ended')")
+    again.wait_for_timeout(500)
+    assert again.locator(BUTTON).count() == 0, "WEB-328: the ended session's page opened anew shows the VS Code button"
 
 
 def test_WEB_254_the_vs_code_tab_closes_when_the_sessions_page_goes_away_with_its_session(board):

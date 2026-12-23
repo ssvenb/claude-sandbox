@@ -943,8 +943,8 @@ def services_of(fd: int):
     with os.fdopen(fd, "rb") as f:
         token = f.read().decode().strip()
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
-    from services.credentials.host.client import Credentials
-    from services.plugin_data.host.client import PluginData
+    from interfaces.service.host.credentials import Credentials
+    from interfaces.service.host.plugin_data import PluginData
     return Credentials(token), PluginData(token)
 
 

@@ -283,15 +283,13 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
 
 def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
     """run.sh --group, the role orchestrating the group (ORC-222) with the orchestrator plugin switched on: the user's
-    delegation service (drivers/orchestrator, started on its own, as its systemd unit starts it, in
-    HOME's directory: ORC-59) opens the run's socket, which the container gets read-only, and closes it
-    with the run."""
+    delegation service and orchestrator driver (each started as its systemd unit starts it, in HOME's
+    directory: ORC-59) open the run's socket, which the container gets read-only, and close it with the run."""
+    from acceptance.delegation_service import Delegating
     host_environment(sb.home, os.environ)  # install.sh's, which the service reads at its start (INST-90)
     root = sb.home / ".local/state/claude-sandbox/delegation"
-    service = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh"], stdout=subprocess.PIPE, text=True,
-                               env={**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
+    both = Delegating(sb.home, {**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
     try:
-        assert "serving the delegation contract" in service.stdout.readline()
         done = run_sh("--group", "test", config={**BASE, "orchestrates": True,
                                                  "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
                       SOMETHING_OF_YOURS="kept")
@@ -305,16 +303,14 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
         assert not os.path.exists(source) and list((root / "runs").iterdir()) == []  # closed with the run
         assert list(short_tmp.glob("claude-sandbox-starter-*")) == []  # and its starter's environment gone
     finally:
-        service.terminate()
-        service.wait(10)
-        service.stdout.close()
+        both.stop()
 
 
-def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
+def test_without_the_delegation_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
     """ORC-63: its unit and ./install.sh named."""
     done = run_sh("--group", "test", config={**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}})
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
-    assert "claude-sandbox-orchestrator.service" in done.stderr and "./install.sh" in done.stderr
+    assert "claude-sandbox-delegation.service" in done.stderr and "./install.sh" in done.stderr
     assert calls(done, "run") == []
 
 

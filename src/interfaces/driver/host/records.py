@@ -150,7 +150,7 @@ def open_on(view: dict, branch: str) -> list[dict]:
 
 def untrusted(view) -> str:
     """Why a view cannot be trusted to list nothing (SVC-55, SVC-58): "" where it can."""
-    from services.poll.host.daemon import STILL_COMPOSING
+    from interfaces.service.host.poll import STILL_COMPOSING
     if not isinstance(view, dict):
         return "the polling service answered no view"
     failed = [s for s in view.get("sources") or [] if isinstance(s, dict) and s.get("last_call") == "failed"]

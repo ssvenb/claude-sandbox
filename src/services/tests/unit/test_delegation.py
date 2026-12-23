@@ -1,6 +1,6 @@
 """src/services/delegation: the contract between an orchestrator's container and what serves it on the
-host (host/contract.py), the stage helper that asks its server for a run's socket (host/serve.py) and
-the container's client of it (container/delegation.py)."""
+host (host/contract.py), and the service client's side of it (src/interfaces/service): the stage helper
+that asks for a run's socket (host/delegation.py) and the container's client (container/delegation.py)."""
 import json
 import socket
 import threading
@@ -8,9 +8,10 @@ import threading
 import pytest
 from support.harness import REPO, load
 
-from services.delegation.host import client, contract, serve
-from services.sandbox.host.spec import Helpers, Refused
-from services.sandbox.host.stage import Stage
+from interfaces.service.host import delegation as client
+from services.delegation.host import contract
+from interfaces.service.host.helpers import Helpers, Refused
+from interfaces.driver.host.stage import Stage
 
 
 def line(op, **args):
@@ -149,7 +150,7 @@ def served(short_tmp, monkeypatch):
                     conn.sendall(json.dumps(answer).encode() + b"\n")
     threading.Thread(target=loop, daemon=True).start()
     monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
-    served.client = load("src/services/delegation/container/delegation.py")
+    served.client = load("src/interfaces/service/container/delegation.py")
     yield served
     server.close()
 
@@ -204,7 +205,7 @@ def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(sho
     holding = threading.Thread(target=hold, daemon=True)
     holding.start()
     monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
-    client = load("src/services/delegation/container/delegation.py")
+    client = load("src/interfaces/service/container/delegation.py")
     over, failed = threading.Event(), []
     asking = threading.Thread(target=lambda: failed.append(pytest.raises(client.Refused, client.ask, "wait_sessions", over=over, timeout=600)))
     asking.start()
@@ -218,7 +219,7 @@ def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(sho
 
 def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatch):
     monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
-    client = load("src/services/delegation/container/delegation.py")
+    client = load("src/interfaces/service/container/delegation.py")
     assert not client.available()
     with pytest.raises(client.Refused, match="does not answer") as e:
         client.ask("group")
@@ -298,7 +299,7 @@ def serving(env, **kwargs):
     stage = Stage({"RUN_ID": "abc123", "SANDBOX_GROUP": "work", **env})
     try:
         with stage.spec.own("demo", "Plugin 'demo'"):
-            serve.delegation_serve(Hooks(stage.spec, "Plugin 'demo'", stage.env), **kwargs)
+            client.delegation_serve(Hooks(stage.spec, "Plugin 'demo'", stage.env), **kwargs)
     finally:
         stage.finish()
     return stage.spec
@@ -351,9 +352,9 @@ def test_a_run_opens_its_socket_once(service, tmp_path):
     stage = Stage({"RUN_ID": "abc123", "SANDBOX_GROUP": "work", "HOME": str(tmp_path)})
     h = Hooks(stage.spec, "Plugin 'demo'", stage.env)
     try:
-        serve.delegation_serve(h)
+        client.delegation_serve(h)
         with pytest.raises(Refused, match="the run's delegation socket is open already"):
-            serve.delegation_serve(h)
+            client.delegation_serve(h)
     finally:
         stage.finish()
     assert [a for _, a in service.asked] == [{"max_sessions": 3, "roles": []}, {"close": True}]
@@ -389,4 +390,4 @@ def test_a_close_the_service_refuses_is_no_failure_of_the_run(service, tmp_path)
 def test_the_plugin_interface_brings_it_to_every_host_stage():
     from interfaces.plugin.host.api import Run
     assert callable(Run.delegation_serve) and callable(Run.identity)
-    assert (REPO / "src/services/delegation/container/delegation.py").is_file()
+    assert (REPO / "src/interfaces/service/container/delegation.py").is_file()

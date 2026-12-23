@@ -8,7 +8,8 @@ import pytest
 from support.harness import host_environment
 
 from interfaces.driver.host import runs, sessions
-from services.sandbox.host import client, sessions as service
+from interfaces.service.host import sandbox as client
+from services.sandbox.host import sessions as service
 
 
 def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id():

@@ -119,7 +119,7 @@ def items(running) -> list:
 
 def shown(running) -> list:
     """The chips gcp-vm's source `vms` shows, as its polling job (plugin:gcp-vm) runs it."""
-    from services.plugin_data.host.client import PluginData
+    from interfaces.service.host.plugin_data import PluginData
     plugin = load("plugins/gcp-vm/plugin.py")
     view = types.SimpleNamespace(data=PluginData(services.token(running.home, "plugin:gcp-vm"), {"HOME": str(running.home)}))
     return plugin.vms(view)["live"]

@@ -78,8 +78,8 @@ class Run:
     def pass_feature(self, name):
         self.spec.append(f"feature:{name}")
 
-    def sandbox_docker(self, op):
-        assert op == "host.info"
+    def runtime(self, op):
+        assert op == "runtime.info"
         if isinstance(self._info, Exception):
             raise self._info
         return self._info
@@ -104,8 +104,7 @@ def test_kvm_refuses_what_is_not_a_character_device(monkeypatch, tmp_path, devic
         virtualization.start(Run(VIRTUALIZATION_KVM="1"))
 
 
-@pytest.mark.parametrize("info, ok", [('{"runtimes": ["runc", "sysbox-runc"]}', True), ('{"runtimes": ["runc"]}', False),
-                                      ('{"runtimes": null}', False), ("[]", False), ("not json", False),
+@pytest.mark.parametrize("info, ok", [({"nested_containers": True}, True), ({"nested_containers": False}, False),
                                       (RuntimeError("no Docker"), False)])
 def test_docker_needs_the_host_to_list_sysbox(info, ok):
     run = Run(info, VIRTUALIZATION_DOCKER="1")

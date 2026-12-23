@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for `docker`, as LocalDocker (src/orchestration/host/sandbox_docker.py) calls it: what the
+"""A stand-in for `docker`, as LocalDocker (src/orchestration/host/docker.py) calls it: what the
 tests' host stages, run.sh and the web server reach through the sandbox API (#156). Its state is
 in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it up):
 
@@ -11,7 +11,7 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
                   `image inspect` and `rmi` know (and what `build` built, its tag's earlier image untagged)
   runtimes        `info`'s runtimes, space-separated (runc); info-fails: `info` fails
   on-start, on-exec, on-build   sh run for an attached start, an exec, a build (their argv as
-                  "$@"), its status theirs
+                  "$@"), its status theirs; on-detached: for a detached start, whose container has then ended
 """
 import json
 import os
@@ -87,6 +87,10 @@ elif verb == "start":
     save()
     if "--attach" in args:
         sys.exit(hook("on-start"))
+    if os.path.exists(path("on-detached")):  # a container that does its work at once, and has ended
+        hook("on-detached")
+        c["State"] = {"Status": "exited", "Running": False}
+        save()
 elif verb == "exec":
     sys.exit(hook("on-exec"))
 elif verb == "rm":

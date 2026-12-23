@@ -2,7 +2,7 @@
 process for the run that the sandbox service starts (SBX-01, SEC-29), on the command this module's
 `job` is (views.py job stage RUN PID). It is what puts the layers together on YOUR machine: the agent
 interface's and the plugin interface's stages (layer 4), whose hooks hand the sandbox what the run
-gets through the sandbox service's stage helpers (layer 3), each an op of the service.
+gets through the service client's helpers, each an op of the sandbox service.
 
     host_stages(stage, agent, agent_api, enabled, loaded, root)
         the agent's home hooks (agent.py's on_home), the plugins' host stages in priority order (each
@@ -12,8 +12,9 @@ gets through the sandbox service's stage helpers (layer 3), each an op of the se
     staged = RunJob(env, run, enabled, agent, job)    the run's process's side (runs.py)
     staged.open()       the run opened on the sandbox service, its job started there, with this
                         process's standard output and error as its own
-    staged.spec()       once its host stages are done: what they handed the sandbox ({entries,
-                        build}); Die with why where one stopped the run
+    staged.container()  once its host stages are done: the command that builds the run's image and starts
+                        its container (SBX-03), and what they handed it ({command, entries, build});
+                        Die with why where one stopped the run
     staged.close()      the run over: its job runs its exit hooks and ends (SBX-04), then this returns
 
     job(argv)           the run's job itself (`stage RUN PID`): its hooks, each with a `run` whose helpers
@@ -43,13 +44,12 @@ from interfaces.plugin.host import api as plugin_api, mirror
 from interfaces.plugin.host.plugins import discover, plugin_root
 
 from . import credentials
-from services.agent.host import service as agent_service
-from services.interface import wire
-from services.interface.client import Error, Unreachable, sign
-from services.sandbox.host import client as session_client
-from services.sandbox.host.client import RunSandbox
-from services.sandbox.host.spec import Helpers, RemoteSpec, Spec
-from services.sandbox.host.stage import Stage, signals_deferred
+from .stage import Stage, signals_deferred
+from interfaces.service.host import agent as agent_service
+from interfaces.service.host import sandbox as session_client
+from interfaces.service.host.client import RUN_ID, TOKEN_VARIABLE, Error, Unreachable, sign
+from interfaces.service.host.helpers import SANDBOX, Helpers, HookSpec, RemoteSpec
+from interfaces.service.host.sandbox import RunSandbox
 
 COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 
@@ -110,12 +110,15 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     stage.after_host_stages()
 
 
-def sweep(env: dict) -> None:
+def sweep(env: dict, identity: str) -> None:
     """MIR-11: before the run's host stages, the mirrors of runs that are over removed, as a run's
-    own is removed (the sessions the sandbox service holds say which still run)."""
+    own is removed (the sessions the sandbox service holds say which still run), the runtime asked as
+    `identity`, the run's agent."""
     running = running_runs(env=env)
     if running is not None:
-        mirror.sweep(Helpers(Spec(), "The sandbox", dict(env)), running)
+        spec = HookSpec()
+        spec.state[SANDBOX] = lambda _: RunSandbox(sign(identity, env), env)
+        mirror.sweep(Helpers(spec, "The sandbox", dict(env)), running)
 
 
 def running_runs(folder=None, env=None) -> set[str] | None:
@@ -194,10 +197,10 @@ class RunJob:
         except Error as e:
             raise Die(e.message) from None
 
-    def spec(self) -> dict:
-        """What the run's hooks handed the sandbox once its host stages are done (SBX-03): {entries,
-        build}. Die with what stopped them."""
-        return self._waiting(self.service.stage)
+    def container(self) -> dict:
+        """Asks for the run's container once its host stages are done (SBX-03): {command, entries, build},
+        the container program's command and what the run's hooks handed the sandbox. Die with what stopped them."""
+        return self._waiting(self.service.container)
 
     def _waiting(self, ask) -> dict:
         """`ask(run, wait)`'s answer once it has one; Die with what the service failed with."""
@@ -285,11 +288,11 @@ def job(argv: list[str]) -> int:
     """The run's job (SBX-01): `RUN PID`, the run's id on the services and its process; the run's
     environment as its own, the agent's token in it (the job's own calls), each plugin's signed under
     the service key. Its hooks run here, one after the other; its exit hooks once the run is over."""
-    if len(argv) != 2 or not wire.RUN_ID.fullmatch(argv[0]) or not argv[1].isdigit():
+    if len(argv) != 2 or not RUN_ID.fullmatch(argv[0]) or not argv[1].isdigit():
         say("usage: views.py job stage RUN PID", file=sys.stderr)
         return 2
     run_id, pid = argv[0], int(argv[1])
-    token = os.environ.pop(wire.TOKEN_VARIABLE, None)  # the job's own: none of its hooks inherits it
+    token = os.environ.pop(TOKEN_VARIABLE, None)  # the job's own: none of its hooks inherits it
     for stream in (sys.stdout, sys.stderr):  # the run's output, which may go before the job does (its process killed)
         stream.reconfigure(write_through=True)
     sys.stdout, sys.stderr = Tolerant(sys.stdout, 1), Tolerant(sys.stderr, 2)

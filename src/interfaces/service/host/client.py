@@ -1,4 +1,4 @@
-"""The service interface's client half (REQUIREMENTS.md › Services › The client half): the one way
+"""Layer 4, the service interface's client half (REQUIREMENTS.md › Services › The client half): the one way
 the sandbox's code reaches a service (SVC-47), the standard library alone.
 
     client = Client("credentials", token)     token: the caller's (SVC-25); None for the driver
@@ -8,7 +8,7 @@ Each call is a connection of its own: hello first, whose ops are checked against
 anything else is sent (SVC-49), then the request and its answer. A service that does not answer at
 its socket within 10 s of the first try fails the call, naming the service and its systemd user unit;
 the client never starts a daemon itself (SVC-08). Each service offers typed wrappers on it, a
-function per op (SVC-48: services/<name>/host/client.py).
+function per op (SVC-48: the modules beside this one).
 
     token = sign(identity)                    a caller's token, under the user's service key: what the
                                               driver interface hands each plugin's and agent's code
@@ -22,12 +22,12 @@ import socket
 import time
 from pathlib import Path
 
-from .. import wire
-from ..wire import Error
+from services.interface import wire
+from services.interface.wire import RUN_ID, TOKEN_VARIABLE, Error  # noqa: F401  what a caller checks a run's id with, and finds its token in
 
 WAIT = 10.0  # seconds a service has to answer at its socket from the first try (SVC-08)
 TIMEOUT = 600.0  # seconds a call's answer may take, at most
-SERVICES = Path(__file__).resolve().parents[2]  # src/services: each service's service.json
+SERVICES = Path(wire.__file__).resolve().parents[1]  # each service's folder, with its service.json
 
 
 def unit(service: str) -> str:

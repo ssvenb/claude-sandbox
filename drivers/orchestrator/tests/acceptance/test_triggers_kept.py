@@ -15,7 +15,7 @@ trig = T.trig
 
 def test_ORC_270_triggers_are_kept_as_at_start_in_the_runs_record_across_an_edit_and_a_restart(hub):
     """ORC-270: a session's triggers are its role's when it started, kept in its run's record: an
-    edit of the role afterwards, and a restart of the delegation service, do not change them."""
+    edit of the role afterwards, and a restart of the orchestrator driver, do not change them."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Quail before {head}")]}})
     s = hub.start("a4a4a4")
     assert hub.until(lambda: "Quail before" in hub.record_file("a4a4a4").read_text(), 15), \
@@ -55,7 +55,7 @@ def test_ORC_272_the_same_event_emitted_again_reaches_the_session_again(hub):
 
 def test_ORC_272_the_same_event_is_delivered_again_after_either_service_restarts(hub):
     """ORC-272: an event delivered before reaches the session again when it comes again after a
-    restart of the delegation service and after one of the polling service."""
+    restart of the orchestrator driver and the delegation service and after one of the polling service."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Dunlin {head}")]}})
     s = hub.start("d4d4d4")
     old = event(head="bbbb01")
@@ -64,7 +64,7 @@ def test_ORC_272_the_same_event_is_delivered_again_after_either_service_restarts
     n = count()
     hub.restart()
     assert hub.fire([old], lambda: count() > n, within=20), \
-        f"ORC-272: the event was not delivered again after the delegation service restarted: {hub.sent(s['id'])}"
+        f"ORC-272: the event was not delivered again after the orchestrator driver restarted: {hub.sent(s['id'])}"
     n = count()
     hub.served.stop()
     hub.served.start()

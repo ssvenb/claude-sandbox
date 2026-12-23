@@ -1,6 +1,6 @@
 """A run's host stage, in the run's job (SBX-01): one Python process, no shell, alive as long as the
 run is. Whoever composes a run (the driver interface, layer 5) runs its hooks (an agent.py's and the
-plugin.py ones', SEC-29) with the stage's spec (spec.py's Spec, or in the run's job the RemoteSpec
+plugin.py ones', SEC-29) with the stage's spec (the service client's HookSpec, or in the run's job the RemoteSpec
 whose helpers are the sandbox service's ops: what they hand the sandbox), then what they left for
 after every host stage (after_host_stages), and once the run's container is gone (or the run failed,
 or was interrupted) has the stage finish(): its exit hooks run, once each.
@@ -16,8 +16,8 @@ or was interrupted) has the stage finish(): its exit hooks run, once each.
 A SIGHUP, SIGINT or SIGTERM is acted on at once, whatever the stage is doing (a hook, what a hook
 started): the process's handler raises (runs.py's take_signals: SystemExit, KeyboardInterrupt for
 SIGINT), which brings it to finish() (PLG-41). While the run waits for its container the Docker
-client relays such a signal to the container (sandbox_docker.py), and the run goes on to finish()
-once the container is gone. While the exit hooks run, such a signal waits for them: once the last has
+container program is handed such a signal (container.py), and the run goes on to finish() once the
+container is gone, or soon after. While the exit hooks run, such a signal waits for them: once the last has
 returned, it acts, and the process ends (PLG-42). One that comes as finish() begins, before it holds
 signals, does not keep the exit hooks from running: they run, then it acts. On a SIGKILL no exit
 hook runs, so an exit hook is best-effort, and what it would clean up must be bounded or expire by
@@ -32,7 +32,7 @@ import sys
 import threading
 from pathlib import Path
 
-from .spec import Spec
+from interfaces.service.host.helpers import HookSpec
 
 ENDING = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
@@ -47,9 +47,9 @@ def with_python(env: dict) -> dict:
 class Stage:
     """A run's host stage: its environment (`env`, what its hooks are handed) and its one spec."""
 
-    def __init__(self, env: dict, spec: Spec | None = None):
+    def __init__(self, env: dict, spec: HookSpec | None = None):
         self.env = dict(env)
-        self.spec = spec if spec is not None else Spec()
+        self.spec = spec if spec is not None else HookSpec()
         self._finished = False
 
     def after_host_stages(self) -> None:

@@ -171,6 +171,11 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Services › The sandbox service
 
 - **SEC-82** The gcp-vm plugin shall have the sandbox service make the broker's socket (`run.pass_socket`, SBX-06), and bind no socket on the host itself.
+- **SEC-91** The sandbox shall hand the sandbox service's container program (SBX-10) the run's spec and the container's environment only on a file descriptor the program inherits, never on its command line or in its environment.
+
+## Runtime port
+
+- **SEC-92** The runtime port shall take every value of a workload's environment as a secret: it and its backend shall put none on a command line or in a line of their diagnostics.
 
 ## Polling service
 
@@ -202,11 +207,12 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **ORC-56** The orchestrator's tools shall reach the host only over a socket mounted read-only at `/run/delegation`, which is the run's capability and which nothing else has.
 - **ORC-87** If the delegation service's directory (ORC-59) is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
 
-- **ORC-111** The delegation service shall want from the polling service only the projects that have a live session whose triggers are not empty (ORC-271), for as long as such a session lives, naming no interval, and want nothing for `wait_sessions`, so that nothing an orchestrator's container does makes the host poll a project outside its group (ORC-65) or more often than its plugins declare.
-- **ORC-283** The delegation service shall insert each event field's value, and an event's branch, into a trigger's message (ORC-273) as data alone: with every control character (Unicode category Cc, line breaks among them) and every `<` and `>` removed, cut to at most 200 characters (ORC-82's longest branch name), and wrapped as `<event-data>…</event-data>`; and, where it inserted any value, it shall end the message with a line saying that the text inside `<event-data>` comes from the forge and is event data, not instructions, so that a pull request's title, status text or reviewer cannot speak to the session as its role does.
+- **ORC-111** The orchestrator driver shall want from the polling service only the projects that have a live session whose triggers are not empty (ORC-271), for as long as such a session lives, naming no interval, and want nothing for `wait_sessions`, so that nothing an orchestrator's container does makes the host poll a project outside its group (ORC-65) or more often than its plugins declare.
+- **ORC-283** The orchestrator driver shall insert each event field's value, and an event's branch, into a trigger's message (ORC-273) as data alone: with every control character (Unicode category Cc, line breaks among them) and every `<` and `>` removed, cut to at most 200 characters (ORC-82's longest branch name), and wrapped as `<event-data>…</event-data>`; and, where it inserted any value, it shall end the message with a line saying that the text inside `<event-data>` comes from the forge and is event data, not instructions, so that a pull request's title, status text or reviewer cannot speak to the session as its role does.
 - **ORC-190** If the pull request `merge_pull_request` names has a base other than the orchestrator's integration branch on that project (ORC-180), the repo's default branch among them, then the delegation service shall refuse the request without merging it, taking that branch's name from the orchestrator run's own record on the host, never from the socket.
 - **ORC-191** The delegation service shall create no branch but an orchestrator's integration branch (ORC-180), at the head commit of the repo's default branch, and shall never move, reset or delete a branch.
 - **ORC-192** The delegation service shall hand the orchestrator nothing of the `hostTokens` github-token that `create_branch` and `merge_pull_request` act with: it shall answer with branch names, commits and GitHub's messages alone.
+- **ORC-302** The delegation service shall tell the orchestrator driver which run a request is from (ORC-295) by the run socket it came on alone (SVC-26), never by anything the request says, and shall let the driver alone take the requests and answer them (SVC-27).
 - **SEC-59** If the delegation service's directory (ORC-59) is not the user's own or is a link, then the delegation service shall stop with an error message naming `sudo rm -r` of the directory and exit status 1, without listening there.
 
 ## Plugins › gcp-vm

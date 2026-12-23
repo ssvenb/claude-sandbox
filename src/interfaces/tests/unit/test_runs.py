@@ -1,5 +1,6 @@
 """src/interfaces/driver/host/runs.py: the command line, and the run around its stage and `docker`."""
 import datetime
+import io
 import json
 import shutil
 import os
@@ -11,14 +12,16 @@ from pathlib import Path
 import pytest
 
 from interfaces.driver.host.credentials import service_run
+from common.host import Die, refuse
 from support.harness import REPO, git
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import config, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
-from services.sandbox.host import sandbox, stage
+from services.sandbox.host import sandbox
 from services.sandbox.host.spec import Refused
-import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
+from interfaces.driver.host import stage
+from orchestration.host import docker as docker_adapter
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
 NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
@@ -60,7 +63,7 @@ def orchestrate(sb, monkeypatch):
         st.spec.entries.append("env:FROM_STAGE=1")
         st.spec.build += ["--build-arg", "B=1"]
 
-    class Docker(sandbox_docker.LocalDocker):
+    class Docker(docker_adapter.LocalDocker):
         """This user's own Docker (what it sends is the broker's too), docker itself stood in for:
         what it builds and starts in .calls (a create: ["create", name, its API body]), what it
         looks up in .inspected."""
@@ -78,7 +81,8 @@ def orchestrate(sb, monkeypatch):
                 return json.dumps([{"Id": "1" * 64, "RepoTags": [run.inspected[-1][-1]],
                                     "Config": {"Labels": {"claude-sandbox.inputs": run.label}}}])
             if argv[:3] == ["inspect", "--type", "container"]:
-                return json.dumps([{"Id": "c" * 64, "Config": {"Tty": run.calls[-1][0][2]["Tty"]}}])
+                return json.dumps([{"Id": "c" * 64, "Config": {"Tty": run.calls[-1][0][2]["Tty"],
+                                                                 "Labels": {"claude-sandbox.owner": str(os.getuid())}}}])
             run.calls.append((argv, self.env))
             return "c" * 64 + "\n"
 
@@ -152,15 +156,41 @@ def orchestrate(sb, monkeypatch):
         def go(self):
             self.stage.record.job.went = True
 
-        def spec(self):
+        def container(self):
             runs.stages.host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
-            return {"entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
+            return {"command": sandbox.command(), "entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
 
         def close(self, why=None):
             self.stage.record.job.closed = True
             self.stage.record.job.why = why
             self.stage.finish()
 
+    class Container:
+        """The container program run by the run's process, stood in for by the same in this one: what it was
+        handed (as the JSON it is) in .handed."""
+
+        def __init__(self, command, asked):
+            assert command == sandbox.command()
+            self.asked = json.loads(json.dumps(asked))
+            run.handed.append(self.asked)
+
+        def wait(self):
+            asked = dict(self.asked)
+            [*job, kind, name] = asked.pop("current")
+            assert job == [*views.JOB, "still-there"]
+
+            def current(owners):
+                monkeypatch.setattr(runs.sys, "stdin", io.StringIO(json.dumps(owners)))
+                return runs.still_there_job(kind, name)
+            try:
+                return sandbox.Container().run(asked.pop("run_id"), current=current, **asked)
+            except Die as e:  # the program's to say, and its status
+                return refuse(e, sandbox.COMPONENT)
+
+        def end(self, remove):
+            run.over.append(self)
+
+    monkeypatch.setattr(runs, "Container", Container)
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
     monkeypatch.setattr(runs, "RunPluginData", PluginData)
@@ -182,15 +212,15 @@ def orchestrate(sb, monkeypatch):
 
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.stages, "RunJob", Job)
-    monkeypatch.setattr(runs.stages, "sweep", lambda env: None)
+    monkeypatch.setattr(runs.stages, "sweep", lambda env, identity: None)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_, job: run.ready.append(run_))
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
-    monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
+    monkeypatch.setattr(docker_adapter, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
         run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], [], [], []
-        run.proxies = []
+        run.proxies, run.handed, run.over = [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -412,9 +442,8 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert body["HostConfig"]["ExtraHosts"] == ["host.docker.internal:host-gateway"]
     assert body["Image"] == image and "Cmd" not in body
     assert start == ["start", "--attach", "--interactive", "c" * 64]
-    # The stage's environment, but what the stages alone are handed (stages.STAGE_ONLY).
-    assert build_env is run_env and run_env["SANDBOX_GROUP"] == "test"
-    assert not {"PROJECT_CONFIG_JSON", "AGENT_DIR", "RESUME", "WORKSPACE_MIRRORS"} & set(run_env)
+    # The container program runs in the run's process's own environment, with nothing the run resolved (SEC-91).
+    assert build_env == run_env and "SANDBOX_GROUP" not in run_env
     [host] = orchestrate.stages
     assert host.finished and host.host.agent.name == "claude" and [p.name for p in host.host.enabled] == ["demo"]
     assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
@@ -455,15 +484,31 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     assert image("--group", "test") == sandbox.image_tag("claude", "group", "test")
 
 
+def test_INST_136_the_command_a_run_names_says_which_projects_there_still_are(sb, projects):
+    """The very command a run hands the container program (`current`), run as the program runs it: a process
+    of its own that answers one JSON list. Regression: views.py knew no such job, and no old image ever went."""
+    projects(None)  # app.json in the projects' directory
+    asking = sandbox.asking([*views.JOB, "still-there", "project", "gone"])
+    env, os.environ["SANDBOX_SETTINGS_DIR"] = os.environ.get("SANDBOX_SETTINGS_DIR"), str(sb.tmp)
+    try:
+        assert asking([("project", "app", ""), ("project", "gone", ""), ("project", "other", ""), ("group", "team", "")]) == \
+            [True, True, False, False]  # the second: the run's own
+    finally:
+        os.environ.pop("SANDBOX_SETTINGS_DIR") if env is None else os.environ.update(SANDBOX_SETTINGS_DIR=env)
+
+
 def test_old_images_are_those_of_a_project_or_group_no_longer_there_but_never_the_runs_own(sb, orchestrate, monkeypatch, projects):
     """INST-138: a project whose file is gone, a group taken out of the project groups; the run's own
     project (here PROJECT_CONFIG_FILE's, in no projects' directory) is there for as long as it runs."""
-    handed = []
-    monkeypatch.setattr(sandbox.Host, "run", lambda self, run_id, **kw: handed.append(kw) or 0)
     assert orchestrate() == 0
-    [kw] = handed
+    [kw] = orchestrate.handed
     assert (kw["agent"], kw["kind"], kw["name"]) == ("claude", "project", "project")
-    current = kw["current"]
+    assert kw["current"] == [*views.JOB, "still-there", "project", "project"]
+
+    def current(kind, name):
+        monkeypatch.setattr(runs.sys, "stdin", io.StringIO(json.dumps([[kind, name, ""]])))
+        [there] = runs.still_there_job("project", "project")
+        return there
     assert current("project", "project")  # its own
     projects(None)  # app.json in the projects' directory
     assert current("project", "app") and not current("project", "gone") and not current("project", "../app")
@@ -774,7 +819,7 @@ def test_the_exit_status_is_the_builds_or_the_containers_and_the_stage_is_let_go
 def test_the_stage_is_let_go_however_the_run_ends(orchestrate, monkeypatch):
     def interrupted(*args, **kw):
         raise KeyboardInterrupt
-    monkeypatch.setattr(sandbox_docker.LocalDocker, "op", interrupted)
+    monkeypatch.setattr(docker_adapter.LocalDocker, "op", interrupted)
     assert orchestrate() == 130 and orchestrate.stages[0].finished
 
 
@@ -1024,12 +1069,12 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
         def describe(self):
             return "the broker at /run/claude-sandbox/broker.sock"
 
-        def images(self, reference=None, built=False):
-            raise sandbox_docker.Refused("nothing more")
-    monkeypatch.setattr(sandbox, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
+        def op(self, op, args, **io):
+            raise docker_adapter.api.Refused("nothing more")
+    monkeypatch.setattr(docker_adapter, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
     assert orchestrate(CLAUDE_SANDBOX_BROKER="/x.sock") == 1
     out = capsys.readouterr()
-    assert asked == ["/x.sock"] and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
+    assert set(asked) == {"/x.sock"} and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
     assert "❌ sandbox: Docker: nothing more" in out.err  # a refusal ends the run, saying why
 
 

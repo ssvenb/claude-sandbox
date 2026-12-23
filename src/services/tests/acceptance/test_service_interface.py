@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Services (Service daemons, The service interface's wire,
-Callers, The client half) and SECURITY.md › Services, through the credentials service's daemon: started
+Callers, The client half: SVC-08, SVC-49; SVC-47 and SVC-48 in src/interfaces' test_service_client.py) and SECURITY.md › Services, through the credentials service's daemon: started
 as its unit starts it (service.json's command), and spoken to on its socket as any client would
 (acceptance/services.py)."""
 import json
@@ -9,11 +9,9 @@ import signal
 import socket
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
 
 from acceptance.services import KEY, STATE, Daemon, command, manifest, manifest_file, prepare, token, until
 
@@ -473,28 +471,6 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     assert heard, "the run never reached the credentials service"
     assert [r.get("op") for r in heard] == ["hello"] * len(heard), f"SVC-49: sent besides hello: {heard}"
     assert "credentials" in said and any(op in said for op in ("open_run", "put", "token")), said
-
-
-# --- SVC-47 ----------------------------------------------------------------------------------------
-
-def test_SVC_47_the_client_half_uses_pythons_standard_library_alone():
-    """SVC-47: src/services/interface/client imported with no site-packages (python -I -S) loads
-    nothing but the standard library and the service interface's own modules."""
-    client = REPO / "src/services/interface/client"
-    assert client.exists() or client.with_suffix(".py").exists(), f"SVC-47: no client half at {client}"
-    probe = (
-        "import sys, sysconfig, json\n"
-        f"sys.path.insert(0, {str(REPO / 'src')!r})\n"
-        "import services.interface.client\n"
-        "std = sysconfig.get_paths()['stdlib']\n"
-        "own = sys.path[0]\n"
-        "out = [m.__file__ for m in list(sys.modules.values()) if getattr(m, '__file__', None)\n"
-        "       and not m.__file__.startswith(std) and not m.__file__.startswith(own + '/services/interface/')\n"
-        "       and m.__file__ not in (own + '/services/__init__.py',)]\n"
-        "print(json.dumps(out))\n")
-    done = subprocess.run([sys.executable, "-I", "-S", "-c", probe], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == [], f"SVC-47: the client half loads more than the standard library: {done.stdout}"
 
 
 # --- SVC-37 (the daemon taken down and started again, no run open) ---------------------------------

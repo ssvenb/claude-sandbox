@@ -23,7 +23,8 @@ export default {
       return () => removeEventListener(LEAVE, close);
     }, []);
     const folder = session?.workspace;
-    if (!folder || !session.run_id) return {};
+    // Its container goes with the session (WEB-328): an ended one has none.
+    if (!folder || !session.run_id || session.exit !== null) return {};
     const url = `/plugins/vs-code/${session.run_id}/?folder=` + encodeURIComponent(folder);
     // The tab opens at once, or a popup blocker would stop it; VS Code goes in once it answers.
     const open = async () => {

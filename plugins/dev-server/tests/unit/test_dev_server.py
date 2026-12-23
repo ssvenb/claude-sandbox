@@ -178,8 +178,7 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, cap
 
 
 def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb, hosted):
-    """Regression (DEV-92): another run's sweep, between the run's container being created and started,
-    would take a demo started in between for a leftover. Until it runs, the demo waits."""
+    """The demo serves from the run's own image, asked of its container: until that runs, the demo waits."""
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     containers = docker.dir / "containers.json"
@@ -197,26 +196,6 @@ def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_
     containers.write_text(json.dumps(created))
     until(lambda: published(sb), "the demo")
     assert [c["name"] for c in docker.created()] == ["sandbox-demo-abc123"]
-
-
-def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session_left(sb, hosted):
-    """DEV-92: a crash or a reboot left them; a demo whose run's container runs stays."""
-    docker = sb.docker(ports=PORTS)
-    for name in ("sandbox-abc123", "sandbox-demo-0a1b2c", "sandbox-ffffff", "sandbox-demo-ffffff", "sandbox-012345",
-                 "sandbox-demo-012345", "other-demo"):
-        docker.running(name)
-    containers = json.loads((docker.dir / "containers.json").read_text())
-    for c in containers:  # run 012345's container is there, but stopped: it ran no session any more
-        if c["Name"] == "/sandbox-012345":
-            c["State"] = {"Status": "exited", "Running": False}
-    (docker.dir / "containers.json").write_text(json.dumps(containers))
-    sb.config(DEMO)
-    s = hosted("dev-server")
-    until(lambda: published(sb), "the demo")
-    s.finish()
-    removed = [c[-1] for c in docker.calls("rm")]
-    assert sorted(removed[:2]) == ["sandbox-demo-012345", "sandbox-demo-0a1b2c"]  # before its own started
-    assert removed[2:] == ["sandbox-demo-abc123"]  # its own, gone with the run; run ffffff's demo, and what is no demo, stay
 
 
 def env_of(create):
@@ -283,7 +262,7 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
 
 def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, short_tmp):
     """#84: a value the plugins pass the demo container (upstream-proxy's containerEnv, a token) was
-    in the argv of jq and of `sandbox_docker spec`/`run`, which every user on the host may read."""
+    in the argv of jq and of the docker client, which every user on the host may read."""
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {"port": 18080, "upstream": "http://127.0.0.1:9", "name": "demo", "containers": "siblings",
          "containerEnv": {"API_KEY": "s3cret-value"}}]}}})
@@ -295,7 +274,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     seen = []
     real_popen = subprocess.Popen.__init__
 
-    def popen(self, args, *a, **kw):  # and every process this one starts (the plugin's sandbox_docker)
+    def popen(self, args, *a, **kw):  # and every process this one starts
         seen.append(" ".join(map(str, args)) if isinstance(args, (list, tuple)) else str(args))
         real_popen(self, args, *a, **kw)
     subprocess.Popen.__init__ = popen
@@ -307,7 +286,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
         subprocess.Popen.__init__ = real_popen
     [create] = docker.created()
     assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
-    assert any("sandbox_docker.py run" in a for a in seen)  # the log saw the calls
+    assert not any(docker_call and "s3cret-value" in " ".join(docker_call) for docker_call in docker.calls() if docker_call[0] != "create")
     logged = argv_log.read_text() if argv_log.exists() else ""  # the stage itself starts neither any more
     assert "s3cret-value" not in logged + "\n".join(seen)
 

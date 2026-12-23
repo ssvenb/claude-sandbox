@@ -78,8 +78,8 @@ confirm() {
 host_hint="sudo $here/install-host.sh --user $(id -un)"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
 # Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
-host_info() { python3 "$here/src/orchestration/host/sandbox_docker.py" host.info 2>/dev/null; }
-sysbox_registered() { host_info | grep -q '"sysbox-runc"'; }
+host_info() { PYTHONPATH="$here/src" python3 -m orchestration.host.runtime 2>/dev/null; }  # the runtime port's runtime.info
+sysbox_registered() { host_info | grep -q '"nested_containers": true'; }
 
 # check_host: MISSING, what this cannot do without (INST-21); LACKING, what it can, worse, only said (INST-43).
 check_host() {

@@ -4,7 +4,7 @@ the sandbox starts (INST-142, SBX-07, SVC-08).
 
 Through the processes that reach it: run.sh itself (`run.sh --list`), and a process of its own that
 asks the driver interface for this user's session daemon (`sessions.connect()`, what the web UI
-server and the delegation service ask), each with its own environment. Each test has a HOME of its
+server and the orchestrator driver ask), each with its own environment. Each test has a HOME of its
 own (never yours) and sets XDG_STATE_HOME to folders of its own: the session daemon must follow HOME
 alone. The session daemon is started as its unit starts it (src/services/sandbox/service.json's
 command, acceptance/services.py's Daemon), where the checkout declares it; a checkout without it
@@ -125,7 +125,7 @@ def test_INST_141_run_sh_reaches_the_session_daemon_under_HOME_whatever_XDG_STAT
 
 def test_INST_141_a_held_sessions_folder_is_under_HOME_whatever_XDG_STATE_HOME_says(user):
     """INST-141: a session started by a process of the driver interface (as the web UI server or the
-    delegation service starts one) with XDG_STATE_HOME set elsewhere is kept in a folder of its own
+    orchestrator driver starts one) with XDG_STATE_HOME set elsewhere is kept in a folder of its own
     under $HOME/.local/state/claude-sandbox/sessions."""
     xdg = elsewhere(user, "xdg")
     user.serve(xdg=xdg)

@@ -246,3 +246,10 @@ def test_image_remove_removes_only_images_the_sandboxs_run_built_the_callers_or_
     assert r.execute("image.remove", {"ids": ["a" * 12, "b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12]}) == {
         "removed": ["sha256:" + "a" * 64, "sha256:" + "b" * 64]}
     assert [c for c in r.calls if c[0] == "rmi"] == [["rmi", "sha256:" + n * 64] for n in "abe"]
+
+
+def test_SEC_92_a_refused_environment_value_is_not_repeated():
+    """SEC-92: a container's environment is secret: the refusal names the variable, never its value."""
+    with pytest.raises(api.Refused) as refused:
+        api.check("sandbox.create", {"name": "x", "image": "claude-agent", "env": {"TOKEN": "hunter2\0"}})
+    assert "TOKEN" in str(refused.value) and "hunter2" not in str(refused.value)

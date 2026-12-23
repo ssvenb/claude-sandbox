@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { byOrchestrator, isGroupRun, label, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
+import { asEnded, byOrchestrator, isGroupRun, label, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -8,6 +8,14 @@ describe('session', () => {
   it('names a project after the last part of its path', () => {
     expect(projectName('/home/me/projects/demo')).toBe('demo');
     expect(projectName('/home/me/projects/demo//')).toBe('demo');
+  });
+
+  it('gives an open chat\'s session the exit the conversation told of since', () => {
+    const s = session({ exit: null });
+    expect(asEnded(null, 0)).toBeNull();
+    expect(asEnded(s, null)).toBe(s);
+    expect(asEnded(s, 0)).toEqual({ ...s, exit: 0 });
+    expect(asEnded(session({ exit: 3 }), 0)?.exit).toBe(3);  // as the server had it
   });
 
   it('labels a session by its run, and says when it was resumed', () => {

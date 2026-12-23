@@ -1,5 +1,5 @@
 """orchestrator's host side: this run's socket, which the delegation service's delegation_serve asks
-the user's delegation service for (it runs on its own: claude-sandbox-orchestrator.service),
+the user's delegation service for (it runs on its own: claude-sandbox-delegation.service),
 read-only at /run/delegation in the container (ORC-56). The limits are the role's for the run's
 project group. Only a run whose role orchestrates its group (the core's ORCHESTRATES=1, ORC-222)
 gets one (ORC-223)."""
@@ -8,10 +8,9 @@ import re
 
 from common.host import say
 
-# What serves it is the orchestrator driver's unit (drivers/orchestrator/driver.json): how to start
-# it, where it does not answer (ORC-63).
-HOW_TO_START = ("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers "
-                "(systemctl --user start claude-sandbox-orchestrator.service)")
+# How to start the delegation service, where it does not answer (ORC-63).
+HOW_TO_START = ("start its systemd user unit claude-sandbox-delegation.service, which ./install.sh registers "
+                "(systemctl --user start claude-sandbox-delegation.service)")
 
 
 def register(api):

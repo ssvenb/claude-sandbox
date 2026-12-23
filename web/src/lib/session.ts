@@ -15,6 +15,11 @@ export const resumeOf = (s: Session): NewSession =>
   isGroupRun(s) ? { group: s.group!, ...(s.project ? { project: s.project } : {}), kind: 'resume', run_id: s.run_id }
     : { project: s.project, kind: 'resume', run_id: s.run_id };
 
+/** The session of an open chat as it is now: the page has it as the conversation's first snapshot said,
+ *  and `over`, its exit code, as the conversation says since. */
+export const asEnded = (s: Session | null, over: number | null): Session | null =>
+  s && over !== null && s.exit === null ? { ...s, exit: over } : s;
+
 /** The session of the orchestrator that started `s` (its parent run), the live one first, if it is listed. */
 export function parentOf(s: Pick<Session, 'parent'>, sessions: Session[]): Session | undefined {
   const of = sessions.filter(o => !!s.parent && o.run_id === s.parent);

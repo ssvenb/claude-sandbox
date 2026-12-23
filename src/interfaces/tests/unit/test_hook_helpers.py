@@ -1,6 +1,6 @@
-"""src/services/sandbox/host/spec.py: what a host stage's hooks hand the sandbox with (the pass_
-helpers, sibling_pass, the spec's owners), the host's Docker (sandbox_docker), and what runs later
-(after_host_stages, on_exit)."""
+"""src/interfaces/service/host/helpers.py and the spec beneath it (src/services/sandbox/host/spec.py): what
+a host stage's hooks hand the sandbox with (the pass_ helpers, sibling_pass, the spec's owners), the
+runtime and the containers tied to the session, and what runs later (after_host_stages, on_exit)."""
 import json
 import os
 import re
@@ -8,7 +8,9 @@ import re
 import pytest
 
 from common.host import Die
-from services.sandbox.host.spec import Helpers, Refused, Spec
+from interfaces.service.host import helpers as helpers_module
+from interfaces.service.host.client import Error
+from interfaces.service.host.helpers import Helpers, HookSpec as Spec, Refused, workload
 
 
 def helpers(env=None, who="Plugin 'demo'", spec=None):
@@ -30,24 +32,21 @@ def test_pass_helpers_fill_the_sandboxs_spec_with_typed_entries(tmp_path):
     assert h.spec.build == ["--build-arg", "EXTRA=x y"]
 
 
-def test_the_spec_is_sandbox_creates_fields(tmp_path):
-    """sandbox_docker spec: the entries as the broker's sandbox.create takes them, a value with
-    colons, equals signs or newlines included, handed on stdin rather than the command line every
-    user may read (#84)."""
+def test_the_spec_is_a_workloads_fields(tmp_path):
+    """The entries as the runtime port takes them (ARCHITECTURE.md), a value with colons, equals signs or
+    newlines included."""
     h = helpers()
     h.pass_value("TOKEN", "a:b=c\nd")
-    h.pass_feature("kvm")
+    h.pass_feature("sysbox")
     h.pass_mount(tmp_path, "/data", "ro")
     h.pass_port(5173)
-    assert json.loads(h.sandbox_docker("spec", h.spec.entries)) == {
-        "env": {"TOKEN": "a:b=c\nd"}, "features": ["kvm"],
-        "mounts": [{"source": str(tmp_path), "target": "/data", "readonly": True}],
-        "ports": [{"container": 5173, "host_port": None, "host_ip": "127.0.0.1"}]}
-
-
-def test_a_request_goes_on_stdin_and_a_refusal_is_said(tmp_path):
-    with pytest.raises(Die, match="image 'alpine'"):  # read, checked, refused
-        helpers().sandbox_docker("sandbox.create", {"name": "x", "image": "alpine"})
+    h.pass_port(80, 8080, "0.0.0.0")
+    assert workload(h.spec.entries) == {
+        "env": {"TOKEN": "a:b=c\nd"}, "features": ["nested_containers"],
+        "mounts": [{"source": {"host_path": str(tmp_path)}, "target": "/data", "readonly": True}],
+        "ports": [{"port": 5173, "host_ip": "127.0.0.1"}, {"port": 80, "host_ip": "0.0.0.0", "host_port": 8080}]}
+    with pytest.raises(Refused, match="not an entry"):
+        workload(["volume:x"])
 
 
 @pytest.mark.parametrize("call, message", [
@@ -177,12 +176,13 @@ class FakeService:
     def __init__(self, calls, identity, refuse=None):
         self.calls, self.identity, self.refuse = calls, identity, refuse or {}
 
-    def call(self, op, /, **args):
-        self.calls.append([self.identity, op, args])
-        if op in self.refuse:
-            from services.interface.client import Error
-            raise Error("bad_request", self.refuse[op])
-        return "printed" if op == "sandbox_docker" else None
+    def __getattr__(self, op):
+        def call(*given, **args):
+            self.calls.append([self.identity, op, *given, *([args] if args or not given else [])])
+            if op in self.refuse:
+                raise Error("bad_request", self.refuse[op])
+            return "answered" if op in ("runtime", "register_container") else None
+        return call
 
 
 class Hook(Helpers):
@@ -191,7 +191,7 @@ class Hook(Helpers):
 
 
 def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_it_is(tmp_path):
-    from services.sandbox.host.spec import RemoteSpec
+    from interfaces.service.host.helpers import RemoteSpec
     calls = []
     spec = RemoteSpec(lambda identity: FakeService(calls, identity or "agent:a@r"))
     h = Hook(spec, "Plugin 'demo'", {"PATH": os.environ["PATH"], "SET": "v"})
@@ -200,7 +200,7 @@ def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_i
         h.pass_mount(tmp_path, "/data", "ro")
         h.sibling_pass("pass_value", "S", 1)
         h.pass_build_arg("B", 2)
-    assert h.sandbox_docker("spec", ["env:A=1"]) == "printed"
+    assert h.runtime("workload.inspect", {"name": "x"}) == h.register_container({"name": "y"}) == "answered"  # SBX-11, SBX-13
     assert spec.entries == ["env:SET=v", f"mount:ro:/data:{tmp_path}"] and spec.siblings == ["env:S=1"]  # its own copy
     assert calls == [
         ["agent:a@r", "turn", {"owner": "demo", "label": "Plugin 'demo'", "siblings": True}],
@@ -209,11 +209,25 @@ def test_a_jobs_helpers_hand_the_sandbox_service_what_they_hand_and_whose_turn_i
         ["plugin:demo@r", "sibling_pass", {"helper": "pass_value", "args": ["S", "1"]}],
         ["plugin:demo@r", "pass_build_arg", {"name": "B", "value": "2"}],
         ["agent:a@r", "turn", {}],
-        ["plugin:demo@r", "sandbox_docker", {"op": "spec", "entries": ["env:A=1"]}]]
+        ["plugin:demo@r", "runtime", "workload.inspect", {"name": "x"}],
+        ["plugin:demo@r", "register_container", {"name": "y"}]]
+
+
+def test_a_refusal_of_the_runtime_keeps_its_kind():
+    """RTM-04: runtime() and register_container() raise the service's own error, not a stopped run."""
+    spec = Spec()
+    h = Hook(spec, "Plugin 'demo'", {})
+    with pytest.raises(Refused, match="Plugin 'demo': runtime needs the sandbox service"):
+        h.runtime("runtime.info")
+    spec.state[helpers_module.SANDBOX] = lambda identity: FakeService([], identity, {"runtime": "no", "register_container": "no"})
+    for call in (lambda: h.runtime("runtime.info"), lambda: h.register_container({})):
+        with pytest.raises(Error) as raised:
+            call()
+        assert (raised.value.kind, raised.value.message) == ("bad_request", "no")
 
 
 def test_what_the_sandbox_service_refuses_stops_the_run_with_its_message():
-    from services.sandbox.host.spec import RemoteSpec
+    from interfaces.service.host.helpers import RemoteSpec
     spec = RemoteSpec(lambda identity: FakeService([], identity, {"pass_value": "Plugin 'demo': no"}))
     with pytest.raises(Refused, match="Plugin 'demo': no"):
         Hook(spec, "Plugin 'demo'", {}).pass_value("X", "1")

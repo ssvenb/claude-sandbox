@@ -36,9 +36,11 @@ UNITS = declared_units()
 
 
 def test_SVC_52_the_manifests_declare_units():
-    """SVC-52: the check has something to check: the services' units and the drivers' (ORC-76)."""
+    """SVC-52: the check has something to check: the services' units, the delegation service's among them
+    (ORC-58), and the drivers' (ORC-76)."""
     names = {n for n, _ in UNITS}
-    assert "claude-sandbox-agent.service" in names and "claude-sandbox-orchestrator.service" in names, names
+    assert {"claude-sandbox-agent.service", "claude-sandbox-orchestrator.service"} <= names, names
+    assert "claude-sandbox-delegation.service" in names, f"ORC-58, SVC-02: no manifest declares the delegation service's unit: {names}"
 
 
 @pytest.mark.parametrize(("unit", "file"), UNITS, ids=[n for n, _ in UNITS])

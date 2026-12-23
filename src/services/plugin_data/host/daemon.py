@@ -45,7 +45,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 from services.interface import wire  # noqa: E402
 from common.host import get_logger  # noqa: E402
 from services.interface.server import Error, Service  # noqa: E402
-from services.plugin_data.host.client import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
+from services.plugin_data.host.entries import ENTRY_MAX, SCOPES, SERVICE, key_ok  # noqa: E402
 
 ENTRIES = "entries"  # in a run's directory: its plugins' entries, kept when it closes (SVC-35)
 PLUGINS = "plugins"  # in the service's directory: each plugin's own entries

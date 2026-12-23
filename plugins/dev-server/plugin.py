@@ -23,21 +23,21 @@ is false (one an agent must only read the code of, never run) starts neither (DE
 it to anything else is refused (DEV-94).
 
     on_start      DEV_SERVER_COMMAND for the sandbox; the demo container, started in the background
-                  once the run's container runs; the exit hook removes it
+                  once the run's container runs, tied to the run's session: the sandbox service removes
+                  it with that (DEV-61); the exit hook takes its link away
     demos         each run's demo, as `live` items (every 2 s): a button in its session's chat, and a
                   demo tag on its branch's heading in the dashboard's running now (WEB-229), as the
                   runs' host stages keep them: each run's entry `items` in the plugin data service (DATA-09)
 """
 import json
 import os
-import re
 import threading
 
 from common.host import debug_on, say, stamped, warn
+from interfaces.service.host.helpers import workload
 
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
-DEMO = re.compile(r"sandbox-demo-([0-9a-f]{6})")
 ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
 
 
@@ -129,13 +129,12 @@ def start(run):
     run_id = run.env["RUN_ID"]
     name = f"sandbox-demo-{run_id}"
 
-    # The demo container, as the broker's sandbox.create takes it (layer 2's sandbox_docker.py).
-    # Its env holds what the plugins pass it (tokens): on stdin, never an argument (#84).
-    base = json.loads(run.sandbox_docker("spec", spec))
-    request = {**base, "name": name, "remove": True, "entrypoint": "/opt/plugins/dev-server/bin/demo-server",
-               "mounts": (base.get("mounts") or []) + [{"source": mirror, "target": "/workspace"}],
-               "ports": (base.get("ports") or []) + [{"container": port, "host_ip": bind}],
-               "env": {**(base.get("env") or {}), "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
+    # The demo container, a workload of the runtime port. Its env holds what the plugins pass it (tokens).
+    base = workload(spec)
+    request = {**base, "name": name, "cleanup": True, "command": "/opt/plugins/dev-server/bin/demo-server",
+               "mounts": base["mounts"] + [{"source": {"host_path": mirror}, "target": "/workspace", "readonly": False}],
+               "ports": base["ports"] + [{"port": port, "host_ip": bind}],
+               "env": {**base["env"], "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
 
@@ -153,24 +152,24 @@ def start(run):
             except Exception:  # noqa: BLE001 - the service gone (the run's process killed): nowhere to say it
                 pass
         try:
-            leftovers(run, note)
             while True:
                 image = running_image(run, f"sandbox-{run_id}")
                 if image or stop.wait(2):
                     break
             if stop.is_set():
                 return
-            run.sandbox_docker("run", {**request, "image": image, "detach": True})
-            if stop.is_set():  # the run ended meanwhile: its exit hook may have looked already
-                remove(run, name)
+            run.register_container({**request, "image": image})
+            ports = run.runtime("workload.inspect", {"name": name})["ports"]
+            if stop.is_set():  # the run ended meanwhile, and the container with it: no link
                 return
-            ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
-            published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
+            published = next((p["host_port"] for p in ports if p["port"] == port and p["host_port"]), None)
             url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
             publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
                           "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
             note("info", f"run {run_id}: the demo {name} serves at {url}")
         except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
+            if stop.is_set():  # the run ended as it started: nothing failed
+                return
             said = str(e) or "no reason given"
             why = said.strip().splitlines()[0]  # what follows (a command's trace) at debug alone (LOG-06)
             note("error", f"run {run_id}: the demo {name} did not start: {why}; the run goes on without it")
@@ -187,7 +186,6 @@ def start(run):
     def tidy():
         stop.set()
         thread.join(30)
-        remove(run, name)
         try:
             run.data.remove("run", LOG)
         except Exception:  # noqa: BLE001 - the service may be gone; the entry goes with the run (forget_run)
@@ -200,40 +198,12 @@ def start(run):
 
 
 def running_image(run, container: str):
-    """The image of the run's own container once it runs (not once it is created: a sweep between
-    the two would take a fresh demo for a leftover), else None."""
+    """The image of the run's own container once it runs, else None."""
     try:
-        found = json.loads(run.sandbox_docker("sandbox.inspect", {"id": container}))
+        found = run.runtime("workload.inspect", {"name": container})
     except Exception:  # noqa: BLE001 - not there yet
         return None
-    return found.get("image") or None if isinstance(found, dict) and found.get("running") else None
-
-
-def remove(run, name: str) -> bool:
-    try:
-        run.sandbox_docker("sandbox.remove", {"id": name, "force": True})
-        return True
-    except Exception:  # noqa: BLE001 - gone already
-        return False
-
-
-def leftovers(run, note) -> None:
-    """Removes every demo container whose run has no running session left (DEV-92): whose run's own
-    container (sandbox-<RUN_ID>) is not running. A demo container starts only once its run's runs,
-    and goes with it (the exit hook); one left behind lost its run to a crash, a reboot or a SIGKILL of its run's process, where the
-    Python exit hook does not run (DEV-61's note), and this
-    run's own, one a resumed run left, would keep its new one from starting. "Its run's container is
-    not running" stands for "its run has no running session", which only the session daemon knows
-    and no plugin asks."""
-    try:
-        listed = json.loads(run.sandbox_docker("sandbox.list", {}))
-    except Exception:  # noqa: BLE001 - nothing to sweep with
-        return
-    running = {c.get("name") for c in listed if c.get("running")}
-    for c in listed:
-        m = DEMO.fullmatch(c.get("name") or "")
-        if m and f"sandbox-{m[1]}" not in running and remove(run, m[0]):
-            note("info", f"removed {m[0]}, which its run left behind")
+    return found["image"] or None if found["state"] == "running" else None
 
 
 # --- the project's view ----------------------------------------------------------------------------

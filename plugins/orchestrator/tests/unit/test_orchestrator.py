@@ -13,7 +13,7 @@ from support.harness import REPO
 def served(sb, short_tmp, monkeypatch):
     """A stand-in for the delegation service (its client's Delegation): it keeps each delegation_serve's
     arguments and the caller's identity (served.opened) and answers with a directory of the run's."""
-    from services.delegation.host import client
+    from interfaces.service.host import delegation as client
     sb.opened = []
 
     class Delegation:
@@ -69,15 +69,15 @@ def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothin
 
 
 def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monkeypatch):
-    """ORC-63: the orchestrator driver's user unit, which ./install.sh registers."""
-    from services.delegation.host import client
+    """ORC-63: the delegation service's user unit, which ./install.sh registers."""
+    from interfaces.service.host import delegation as client
     from support.harness import host_environment
     host_environment(sb.home, {"PATH": "/bin"})  # the service key, which install.sh writes
     monkeypatch.setattr(client.Client, "_dial", lambda self: (_ for _ in ()).throw(client.Unreachable("failed", "no")))
     sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
     run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")
-    run.dies("start its systemd user unit claude-sandbox-orchestrator.service, which ./install.sh registers")
+    run.dies("start its systemd user unit claude-sandbox-delegation.service, which ./install.sh registers")
 
 
 def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):

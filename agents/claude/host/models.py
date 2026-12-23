@@ -50,7 +50,7 @@ def fetch(url: str, bearer: str) -> dict:
                                                "anthropic-beta": OAUTH_BETA, "Accept": "application/json",
                                                "User-Agent": routes.load_credentials().USER_AGENT})
     # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
-    with routes.load_core()._open(req, timeout=routes.TIMEOUT) as resp:
+    with routes.load_core().open(req, timeout=routes.TIMEOUT) as resp:
         body = json.load(resp)
     if not isinstance(body, dict):
         raise ValueError(f"{url} answered no object")

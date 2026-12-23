@@ -47,6 +47,8 @@
 (declare-const prior-project Bool)   ; a project was picked when the orchestrating role was picked (such as by a panel's +, WEB-34)
 (declare-const repo-picked Bool)     ; the Repo pick names one of the group's projects, not All (WEB-207)
 (declare-const branches-ok Bool)     ; the project's branches can be listed
+(declare-const branches-failed Bool) ; the view lists no branches and says that the last call of a source named branches failed (POLL-39)
+(assert (=> branches-failed (not branches-ok)))
 (assert (=> (= roles c-none) (not picked-orch)))
 (assert (=> (not picked-orch) (and (not repo-picked) (not prior-project))))
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
@@ -166,6 +168,7 @@
 (outcome new-branch (offered) false)                              ; New branch among the branch pick's
 (outcome default-branch (left-out) false)                         ; the repo's default branch among the branch pick's
 (outcome branches-error (said) false)                             ; why the branches cannot be listed
+(outcome branches-reason (source-reason) false)                   ; which reason it gives: the failed source's
 (outcome starts (group-run project-session nothing) (or box resolves (and resolve (= resolve-role rr-missing))))
 (outcome plus (opens-start-box) false)                            ; a panel's + button
 (outcome group-error (on-panel) false)                            ; WEB-173's error on the panel
@@ -233,6 +236,7 @@
 (not-modelled WEB-150@28a8615cfc52 "a branch's label: a standalone fact, cannot conflict")
 (not-modelled WEB-151@d47d05cadacd "a branch's label: a standalone fact, cannot conflict")
 (clause WEB-152@1a6ad7cf1b7d (and box-branches (not branches-ok)) (branches-error said) (new-branch offered))
+(clause WEB-329@b9104a211bc7 (and box-branches branches-failed) (branches-reason source-reason))
 
 ; --- › Dashboard: running sessions and projects ------------------------------------------------------------
 

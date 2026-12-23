@@ -38,6 +38,7 @@ stateDiagram-v2
     Demo --> Restarted : a file changes outside .git, node_modules, .venv, __pycache__, dist, not matched by ignore, not ignored by git (DEV-57)
     Demo --> Demo : a change under one of them, kept (DEV-57)
     Demo --> Demo : a change matched by ignore, or of a file git ignores, kept (DEV-106, DEV-107)
+    Demo --> Restarted : a file changes that git ignores, but git cannot say so (DEV-108)
     Demo --> Restarted : server not running, tried again every 10 s (DEV-58)
     Restarted --> Demo
     Demo --> Ended : run's container gone, demo and its link removed (DEV-61, DEV-90)

@@ -59,11 +59,12 @@
                          (e-change)          ; a file under the demo container's /workspace changes, none of the three below
                          (e-change-ignored)  ; … under a directory named .git, node_modules, .venv, __pycache__ or dist
                          (e-change-named)    ; … whose name, or a directory's it is under, matches an entry of `ignore` (DEV-106)
-                         (e-change-git)      ; … that git ignores (DEV-107)
+                         (e-change-git)      ; … that git's ignore rules match (DEV-107)
                          (e-dead)            ; the demo server is not running
                          (e-setup-fails)     ; a demoSetup command fails
                          (e-end)))           ; the run's container is gone
 (declare-const ev Event)
+(declare-const git-fails Bool)     ; git cannot say which files it ignores in the demo container's checkout (DEV-108)
 
 ; --- what follows from it ------------------------------------------------------------------------------------
 
@@ -143,7 +144,8 @@
 (clause DEV-57@7b47b92ce638 (= ev e-change) (on-change restart))
 (clause DEV-57@7b47b92ce638 (= ev e-change-ignored) (on-change keep))
 (clause DEV-106@b002ee3d80a8 (= ev e-change-named) (on-change keep))
-(clause DEV-107@6c2375f903a4 (= ev e-change-git) (on-change keep))
+(clause DEV-107@edbb5e12ed79 (and (= ev e-change-git) (not git-fails)) (on-change keep))
+(clause DEV-108@2c4dcc402497 (and git-fails (or (= ev e-change) (= ev e-change-git))) (on-change restart))
 (clause DEV-58@3281b9ede041 (= ev e-dead) (when-dead retry-10s))
 (clause DEV-59@ab1dbb915e00 (and demo (= launch l-web)) (bind web-bind))
 (clause DEV-59@ab1dbb915e00 (and demo (not (= launch l-web))) (bind loopback))

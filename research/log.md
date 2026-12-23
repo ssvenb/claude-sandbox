@@ -118,3 +118,10 @@ The reviewer found that four lines (results.md, index.md, findings/03 twice) sai
 `inconclusive` assumption matched its hypothesis in the stand-ins. That holds for ASM-25, -37 and
 -38, not for ASM-29: lab/029 had no `br_netfilter`, so ICC off with the module never ran; only root's
 nftables alternative ran, in stand-ins. Corrected there and in options.md's confidence line.
+
+## [2026-12-23] lint | compose-stack: review of the merge with main
+
+Main's lab verdicts of ASM-01..ASM-24 made two claims stale. sources.md now gives those rows'
+statuses in assumptions.md instead of `untested`. A′'s effort is 22–33 days, not 20–31
+(docker-stack/migration.md), in index.md, options.md and migration.md, so this design costs about
+2.2× A′, not 2.3–2.5×; "less than half the work" still holds.

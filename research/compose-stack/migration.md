@@ -21,7 +21,7 @@ check, ASM-21..24).
 | | **Total** | | **54–78** | |
 
 Rounded against the gains already shared with A′ (the image, same paths, the marker): **48–71
-days**, about 2.3–2.5× A′'s 20–31. Before the lab results it was 45–68: the read-back (phase 1), the
+days**, about 2.2× A′'s 22–33. Before the lab results it was 45–68: the read-back (phase 1), the
 host checks and egress tables (phase 2) and the sweep (phase 5) add about 3.
 
 **Ordering note**: phase 4 with T (tokens kept) can ship before the real-host runs are in. Switching

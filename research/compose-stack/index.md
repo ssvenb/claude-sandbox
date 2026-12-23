@@ -105,7 +105,7 @@ only) once **ASM-25, ASM-29, ASM-37 and ASM-38** are `doable` on a real host (th
 Build C4 by ingress device alone and the executors' sweep from the start: T needs them too.
 Confidence: medium-high for the container-to-container part (shown), medium for the host side.
 
-**Trade-offs**: about **48–71 working days**, against A′'s 20–31 (the executors' sweep, the broker's read-back
+**Trade-offs**: about **48–71 working days**, against A′'s 22–33 (the executors' sweep, the broker's read-back
 and the host checks and egress tables the lab results call for add about 3; [migration.md](migration.md)). The broker gains
 network ops (root code). The host needs Engine ≥ 28 (older ones fail closed), `br_netfilter` (or
 root's bridge tables) and an address range. Run starts take about 1–1.5 s longer (lab/031), and a

@@ -39,8 +39,8 @@ plugins/{vs-code,gcp-vm,dev-server,git-workspace,token-auth,upstream-proxy,vpn,c
 
 [../docker-stack/](../docker-stack/index.md) (A′) and the lab experiments lab/001..024, each
 README's front matter verdict: confirmed for ASM-01..07, 09..22 and 24; inconclusive for ASM-08;
-refuted for ASM-23. Their rows in [../assumptions.md](../assumptions.md) still read `untested`
-because no researcher task has relayed those verdicts yet (ORC-263). This research cites the
+refuted for ASM-23. Their rows in [../assumptions.md](../assumptions.md) hold these
+verdicts: 22 `doable`, ASM-08 `inconclusive`, ASM-23 `not doable`. This research cites the
 experiments directly and changes none of those rows.
 
 ## Experiments of this research

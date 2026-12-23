@@ -73,7 +73,7 @@ backends, Engines 28 and 29), medium for the host side (ASM-25, -37 and -38 show
 
 ### Trade-offs
 
-- **Cost**: roughly 2.3–2.5× A′'s effort, 48–71 days ([migration.md](migration.md)), about 3 more than
+- **Cost**: roughly 2.2× A′'s effort, 48–71 days ([migration.md](migration.md)), about 3 more than
   before the lab results. The broker gains its first
   ops that change Docker's networking, and that code is root's.
 - **Host prerequisites**: Docker Engine ≥ 28.0 (the isolated mode; Engine 28 release notes; Engine 27
@@ -110,7 +110,7 @@ backends, Engines 28 and 29), medium for the host side (ASM-25, -37 and -38 show
 | L1 change | none (S1) | new ops: networks, `stack.*` |
 | Layer change | none | rule 7's exception gone, client half to L4 |
 | Host prerequisites | Docker, `--userns host` where remapped | + Engine ≥ 28, `br_netfilter` (or root's bridge tables), root's egress table, an address range |
-| Effort | 20–31 days (+3–5 for S2) | **48–71 days** |
+| Effort | 22–33 days ([migration](../docker-stack/migration.md); +3–5 for S2) | **48–71 days** |
 | IDs changed | ~55 substance + ~95 wording | ~70 substance + ~95 wording |
 
 **When A′ is the better choice**: if the goal is operational (no user systemd, no lingering, no

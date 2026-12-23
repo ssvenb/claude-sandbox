@@ -2,9 +2,13 @@
 
 The PoC engineer's experiments, one directory each (`<NNN>-<slug>/`: README.md, run.sh, results/).
 Here each experiment's number is the ID of the assumption it tests, ASM-nn of
-[research/assumptions.md](../research/assumptions.md), from the docker-stack research
-([research/docker-stack/](../research/docker-stack/index.md)). All ran on 2026-12-20 in a nested sandbox
-(Docker 29.10.2 in a user namespace, kernel 6.8.0), not on a real host; each README says what that limits.
+[research/assumptions.md](../research/assumptions.md): 001–024 from the docker-stack research
+([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
+([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
+"networks only" verdict rests on). All ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
+containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends). Each
+README says what that limits, and where a verdict needs a real host, the commands to decide it there.
 
 | Experiment | Tests | Assumption (short) | Verdict | Date |
 |---|---|---|---|---|
@@ -32,3 +36,17 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 | [022-container-venv](022-container-venv/README.md) | ASM-22 | a container-only `UV_PROJECT_ENVIRONMENT` keeps the shared checkout usable; a shared `.venv` does not | confirmed | 2026-12-20 |
 | [023-systemd-pid1](023-systemd-pid1/README.md) | ASM-23 | systemd as PID 1 fails unprivileged and needs root, CAP_SYS_ADMIN and a writable cgroup | refuted | 2026-12-20 |
 | [024-same-path-marker](024-same-path-marker/README.md) | ASM-24 | a marker's device and inode tell a same-path mount from a missing or different one | confirmed | 2026-12-20 |
+| [025-isolated-host-out](025-isolated-host-out/README.md) | ASM-25 [NET] | an isolated internal network keeps host processes of another uid out; a plain `--internal` one does not (stand-ins; real host to run) | inconclusive | 2026-12-20 |
+| [026-cross-network-netadmin](026-cross-network-netadmin/README.md) | ASM-26 [NET] | a container only on X, even with `NET_ADMIN` routes or a claimed address, reaches no container only on Y (both backends) | confirmed | 2026-12-20 |
+| [027-ingress-names-network](027-ingress-names-network/README.md) | ASM-27 [NET] | per-interface `SO_BINDTODEVICE` listeners (unprivileged) name the caller's network; the local address does not | confirmed | 2026-12-20 |
+| [028-spoofed-source](028-spoofed-source/README.md) | ASM-28 [NET] | a `NET_ADMIN` client with a spoofed source in Y's subnet completes no connection to a service on X and Y | refuted | 2026-12-20 |
+| [029-icc-off-egress](029-icc-off-egress/README.md) | ASM-29 [NET] | `enable_icc=false` keeps an egress network's members apart, with internet (needs `br_netfilter`) | inconclusive | 2026-12-20 |
+| [030-api-version-isolated](030-api-version-isolated/README.md) | ASM-30 [NET] | the broker's `/v1.41` creates isolated networks as `/v1.48` does | confirmed | 2026-12-20 |
+| [031-network-scale](031-network-scale/README.md) | ASM-31 | 300 `/28` isolated networks, one container on 150, every op under 0.5 s | confirmed | 2026-12-20 |
+| [032-run-outlives-recreate](032-run-outlives-recreate/README.md) | ASM-32 | a run container outlives compose re-creating the sandbox service, which reconnects and takes it back | confirmed | 2026-12-20 |
+| [033-liveness-by-container-id](033-liveness-by-container-id/README.md) | ASM-33 | a service notices a run container's end by its id within 10 s, and takes back only live runs | confirmed | 2026-12-20 |
+| [034-job-executor-container](034-job-executor-container/README.md) | ASM-34 | a job executor in a job container keeps timeouts (every process), 64 MiB and latency | refuted | 2026-12-20 |
+| [035-root-unit-compose](035-root-unit-compose/README.md) | ASM-35 | root's unit runs compose at boot with no login; re-creating one service leaves run containers and networks | confirmed | 2026-12-20 |
+| [036-web-relay-run-network](036-web-relay-run-network/README.md) | ASM-36 | the web server relays HTTP and WebSocket over a run network; the agent reaches none of its listeners | confirmed | 2026-12-20 |
+| [037-ipv6-default-on](037-ipv6-default-on/README.md) | ASM-37 [NET] | with IPv6 on by daemon default, `EnableIPv6=false` or both modes isolated leave no way in (stand-ins; real host to run) | inconclusive | 2026-12-20 |
+| [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |

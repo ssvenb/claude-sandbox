@@ -1,0 +1,12 @@
+# Root's unit (findings/05): brings up user %i's compose project from root-owned files at boot.
+[Unit]
+Description=claude-sandbox compose stack of %i
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/docker compose -p claude-sandbox-%i -f /etc/claude-sandbox/%i/compose.yml up -d
+ExecStop=/usr/local/bin/docker compose -p claude-sandbox-%i -f /etc/claude-sandbox/%i/compose.yml stop
+[Install]
+WantedBy=multi-user.target

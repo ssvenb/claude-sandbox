@@ -1,0 +1,44 @@
+# /etc/claude-sandbox/name/compose.yml (root:root 0644), as design.md sketches it, cut to three
+# services, with this stand-in's values (uid/gid 1000, user `name`). The services' program is a
+# heartbeat: every 2 s it writes $HOME/hb-<service> (time, uid).
+x-service: &service
+  image: claude-sandbox-host:name
+  user: "1000:1000"
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  read_only: true
+  restart: unless-stopped
+  labels: {claude-sandbox.owner: "1000", claude-sandbox.kind: service}
+  environment: {HOME: /home/name}
+  volumes: [/home/name:/home/name]
+services:
+  sandbox:
+    <<: *service
+    command: [python3, -c, "import os,time\nwhile 1: open('/home/name/hb-sandbox','w').write(f'{time.time()} uid={os.getuid()}'); time.sleep(2)"]
+    networks: [drv-sandbox, runless]
+  agent:
+    <<: *service
+    command: [python3, -c, "import os,time\nwhile 1: open('/home/name/hb-agent','w').write(f'{time.time()} uid={os.getuid()}'); time.sleep(2)"]
+    networks: [drv-agent, runless]
+  web:
+    <<: *service
+    command: [python3, -c, "import os,time\nwhile 1: open('/home/name/hb-web','w').write(f'{time.time()} uid={os.getuid()}'); time.sleep(2)"]
+    networks: [front, drv-sandbox, drv-agent, runless]
+    ports: ["127.0.0.1:8787:8787"]
+networks:
+  drv-sandbox: &isolated
+    internal: true
+    enable_ipv6: false
+    driver_opts: {com.docker.network.bridge.gateway_mode_ipv4: isolated,
+                  com.docker.network.bridge.gateway_mode_ipv6: isolated}
+    ipam: {config: [{subnet: 10.35.1.0/28}]}
+  drv-agent:
+    <<: *isolated
+    ipam: {config: [{subnet: 10.35.1.16/28}]}
+  runless:
+    <<: *isolated
+    ipam: {config: [{subnet: 10.35.1.32/28}]}
+  front:
+    enable_ipv6: false
+    ipam: {config: [{subnet: 10.35.1.48/28}]}

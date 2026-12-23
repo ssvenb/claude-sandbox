@@ -1,0 +1,77 @@
+# stand-in st033-29: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+== phase 1: POLL_S = 2 s
+r-kill: 'docker kill r-kill' at 1797789296.235, command returned after 0.10 s
+r-stop: 'docker stop -t 2 r-stop' at 1797789296.532, command returned after 2.16 s
+r-rmf: 'docker rm -f r-rmf' at 1797789298.897, command returned after 0.15 s
+  service's raw log:
+   1797789293.744 READY uid 1000 runs 0
+   1797789294.345 OPENED r-kill d7d1da3a2cc8
+   1797789294.385 HELD r-kill d7d1da3a2cc8
+   1797789294.748 OPENED r-stop daf338dec839
+   1797789294.812 HELD r-stop daf338dec839
+   1797789295.149 OPENED r-rmf 02d7bc4f9f67
+   1797789295.224 HELD r-rmf 02d7bc4f9f67
+   1797789296.267 ENDED CONN r-kill d7d1da3a2cc8 eof
+   1797789297.750 ENDED POLL r-kill d7d1da3a2cc8 exited
+   1797789298.583 ENDED CONN r-stop daf338dec839 eof
+   1797789298.930 ENDED CONN r-rmf 02d7bc4f9f67 eof
+   1797789299.753 ENDED POLL r-stop daf338dec839 exited
+   1797789299.755 ENDED POLL r-rmf 02d7bc4f9f67 gone
+  HELD lines per run (1 = no reconnect): {'r-kill': 1, 'r-stop': 1, 'r-rmf': 1}
+  r-kill  CONN detected   0.03 s after the command (eof)
+  r-kill  POLL detected   1.52 s after the command (exited)
+  r-stop  CONN detected   2.05 s after the command (eof)
+  r-rmf   CONN detected   0.03 s after the command (eof)
+  r-stop  POLL detected   3.22 s after the command (exited)
+  r-rmf   POLL detected   0.86 s after the command (gone)
+== phase 2: the service is re-created while r-gone ends; r-a and r-b keep running
+  new service's log:
+   1797789304.378 FORGOTTEN r-kill d7d1da3a2cc8 exited
+   1797789304.379 FORGOTTEN r-stop daf338dec839 exited
+   1797789304.379 FORGOTTEN r-rmf 02d7bc4f9f67 gone
+   1797789304.379 TAKEN_BACK r-a 142f02e9f87a
+   1797789304.380 TAKEN_BACK r-b 4b35758c30b9
+   1797789304.380 FORGOTTEN r-gone 8775c70d9618 exited
+   1797789304.381 READY uid 1000 runs 2
+   1797789305.427 HELD r-b 4b35758c30b9
+   1797789305.427 HELD r-a 142f02e9f87a
+  state after take-back: {'r-a': '142f02e9f87a', 'r-b': '4b35758c30b9'}
+  containers: svc=running r-gone=exited r-b=running r-a=running r-stop=exited r-kill=exited
+== phase 1: POLL_S = 5 s
+r-kill: 'docker kill r-kill' at 1797789313.776, command returned after 0.11 s
+r-stop: 'docker stop -t 2 r-stop' at 1797789314.085, command returned after 2.12 s
+r-rmf: 'docker rm -f r-rmf' at 1797789316.406, command returned after 0.11 s
+  service's raw log:
+   1797789311.357 READY uid 1000 runs 0
+   1797789311.858 OPENED r-kill 74b723650d2a
+   1797789311.961 HELD r-kill 74b723650d2a
+   1797789312.259 OPENED r-stop a4c14217a486
+   1797789312.380 HELD r-stop a4c14217a486
+   1797789312.661 OPENED r-rmf 804f21263cde
+   1797789312.766 HELD r-rmf 804f21263cde
+   1797789313.806 ENDED CONN r-kill 74b723650d2a eof
+   1797789316.122 ENDED CONN r-stop a4c14217a486 eof
+   1797789316.358 ENDED POLL r-kill 74b723650d2a exited
+   1797789316.359 ENDED POLL r-stop a4c14217a486 exited
+   1797789316.432 ENDED CONN r-rmf 804f21263cde eof
+   1797789321.360 ENDED POLL r-rmf 804f21263cde gone
+  HELD lines per run (1 = no reconnect): {'r-kill': 1, 'r-stop': 1, 'r-rmf': 1}
+  r-kill  CONN detected   0.03 s after the command (eof)
+  r-stop  CONN detected   2.04 s after the command (eof)
+  r-kill  POLL detected   2.58 s after the command (exited)
+  r-stop  POLL detected   2.27 s after the command (exited)
+  r-rmf   CONN detected   0.03 s after the command (eof)
+  r-rmf   POLL detected   4.95 s after the command (gone)
+== phase 2: the service is re-created while r-gone ends; r-a and r-b keep running
+  new service's log:
+   1797789325.908 FORGOTTEN r-kill 74b723650d2a exited
+   1797789325.909 FORGOTTEN r-stop a4c14217a486 exited
+   1797789325.910 FORGOTTEN r-rmf 804f21263cde gone
+   1797789325.910 TAKEN_BACK r-a 2e5354bd9304
+   1797789325.910 TAKEN_BACK r-b c78462672b1c
+   1797789325.911 FORGOTTEN r-gone 27adcac78c7b exited
+   1797789325.912 READY uid 1000 runs 2
+   1797789326.955 HELD r-a 2e5354bd9304
+   1797789326.956 HELD r-b c78462672b1c
+  state after take-back: {'r-a': '2e5354bd9304', 'r-b': 'c78462672b1c'}
+  containers: svc=running r-gone=exited r-b=running r-a=running r-stop=exited r-kill=exited

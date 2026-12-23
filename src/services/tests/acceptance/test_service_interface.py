@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import KEY, STATE, Daemon, command, manifest, manifest_file, prepare, token, until
+from acceptance.services import (KEY, SANDBOX, STATE, Daemon, command, manifest, manifest_file, prepare, service_daemon,
+                                 token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -393,12 +394,25 @@ def test_SVC_31_a_run_callers_request_while_its_run_is_not_open_is_refused_namin
 
 @pytest.fixture
 def credentials_service():
-    """No credentials daemon of the autouse fixture's in these tests' HOME: they say what a run does
-    without it, or bring their own."""
+    """No daemon of the autouse fixture's in these tests' HOME: they say what a run does without the
+    credentials service, or bring their own."""
     return None
 
 
-def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_its_unit_before_its_container(sb, short_tmp):
+@pytest.fixture
+def records_kept(sb):
+    """The sandbox service in the test's HOME, called once the test has made its environment: it keeps the
+    run's record (SBX-17), without which a run is not created (SVC-69)."""
+    started = []
+
+    def go():
+        started.append(service_daemon(sb.home, SANDBOX, sb._env({})))
+    yield go
+    for d in filter(None, started):
+        d.stop()
+
+
+def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_its_unit_before_its_container(sb, short_tmp, records_kept):
     """SVC-08: the client half fails within 10 s of its first try (here: a socket nobody answers at
     gets none), naming the service and `systemctl --user status <unit>`, starting no daemon itself;
     SVC-09: the run stops with that, exit status 1, before its container starts."""
@@ -411,6 +425,7 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_i
     (sb.tmp / "auth.json").chmod(0o600)
     sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
     prepare(sb.home, sb._env({}))
+    records_kept()
     import time
     began = time.monotonic()
     done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
@@ -424,7 +439,7 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_i
     assert not (sb.home / STATE / "credentials/daemon.sock").exists(), "SVC-08: a daemon was started"
 
 
-def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(sb, short_tmp):
+def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(sb, short_tmp, records_kept):
     """SVC-49: a stand-in credentials service whose hello lists no op: the run's client half fails,
     naming the service and the op, and sends it nothing after hello."""
     import threading
@@ -436,6 +451,7 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     (sb.tmp / "auth.json").chmod(0o600)
     sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
     prepare(sb.home, sb._env({}))
+    records_kept()
     folder = sb.home / STATE / "credentials"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     link = short_tmp / "svc"

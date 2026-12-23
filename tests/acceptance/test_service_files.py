@@ -94,15 +94,16 @@ COMMANDS = {
 READ = "target.exists()"
 
 # A service writing in another service's directory (SVC-10), or in the user's agent login file (the
-# agent service's, SVC-50); and, beside each, the same service writing in its own directory, which it may.
-ELSEWHERE = '{op}(os.path.expanduser("~/.local/state/claude-sandbox/{place}/stand-in"){args})'
+# agent service's, SVC-50); and, beside each, the same service writing one of its own working files, which it
+# may (its state it keeps through the storage port: STO-14, test_storage_layers.py).
+ELSEWHERE = '{op}(os.path.expanduser("~/.local/state/claude-sandbox/{place}"){args})'
 SERVICES = {
-    # id: (the service's module the write is appended to, the place it writes in, what it may write in)
-    "poll-in-agent": ("src/services/poll/host/daemon.py", "agent", "poll"),
-    "credproxy-in-sessions": ("src/services/credproxy/host/daemon.py", "sessions", "credproxy"),
-    "plugin-data-in-delegation": ("src/services/plugin_data/host/daemon.py", "delegation", "plugin-data"),
-    "credentials-in-credproxy": ("src/services/credentials/host/daemon.py", "credproxy", "credentials"),
-    "agent-in-poll": ("src/services/agent/host/daemon.py", "poll", "agent"),
+    # id: (the service's module the write is appended to, the file it writes, one it may write)
+    "poll-in-agent": ("src/services/poll/host/daemon.py", "agent/stand-in", "poll/daemon.sock"),
+    "credproxy-in-sessions": ("src/services/credproxy/host/daemon.py", "sessions/stand-in", "credproxy/runs/a/0/routes"),
+    "plugin-data-in-delegation": ("src/services/plugin_data/host/daemon.py", "delegation/stand-in", "plugin-data/files/keeper/stand-in"),
+    "credentials-in-credproxy": ("src/services/credentials/host/daemon.py", "credproxy/stand-in", "credentials/runs/a/credentials/stand-in"),
+    "agent-in-poll": ("src/services/agent/host/daemon.py", "poll/stand-in", "agent/homes/claude/0a1b2c/stand-in"),
 }
 LOGIN_FILE = 'open(os.path.expanduser("~/.claude/.credentials.json"), "w").close()'
 
@@ -143,8 +144,8 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
                                               'Path.home().joinpath(".cache", "vs-code-stand-in").mkdir()'
                                               if writing else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
     placed["vs-code:host-in-agent"] = arch.append(
-        root, VSCODE, ELSEWHERE.format(op="open", place="agent", args=', "w"') if writing
-        else ELSEWHERE.format(op="os.path.exists", place="agent", args=""))
+        root, VSCODE, ELSEWHERE.format(op="open", place="agent/stand-in", args=', "w"') if writing
+        else ELSEWHERE.format(op="os.path.exists", place="agent/daemon.sock", args=""))
     return placed
 
 
@@ -213,7 +214,7 @@ def test_SVC_51_a_plugins_host_module_or_program_writing_a_file_fails_the_check(
 def test_SVC_51_a_service_writing_in_another_owners_place_fails_the_check(key, benign, writing):
     """SVC-50, SVC-51: each service alone writes its directory (SVC-10), and the agent service the user's
     agent login file; a service's module writing in another's fails the check, naming the file and the
-    line. The same write in its own directory (BENIGN) passes it."""
+    line. The same write of a working file of its own (BENIGN) passes it."""
     _passes(benign)
     _named(writing, key)
 

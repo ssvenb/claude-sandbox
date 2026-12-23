@@ -1,5 +1,5 @@
 """A copy of this checkout, with stand-in host code added or appended, and `tests/unit/test_architecture.py`
-run on it as CI runs it: what SVC-51's, SVC-68's and RTM-06's acceptance tests read the check's verdict from.
+run on it as CI runs it: what SVC-51's, SVC-68's, RTM-06's and STO-14's acceptance tests read the check's verdict from.
 
 The copy holds every file `git ls-files` names here (the tracked ones and the untracked ones not
 ignored: the architecture check reads the checkout the same way), in a git repository of its own with

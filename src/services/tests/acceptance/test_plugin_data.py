@@ -192,24 +192,63 @@ def test_DATA_03_append_makes_the_entry_and_adds_each_line_at_its_end(data, scop
 # --- DATA-04, DATA-12 ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("scope", ["run", "plugin"])
-def test_DATA_04_DATA_12_path_answers_the_entrys_file_for_the_user_alone(data, scope):
-    """DATA-04: path answers the file the entry is kept in, holding its data (and a later put's, once
-    put answers); DATA-12: the file 0600, each directory from plugin-data down to it 0700, the user's."""
+def test_DATA_04_DATA_12_path_answers_a_working_copy_kept_in_step_for_the_user_alone(data, scope):
+    """DATA-04: path answers the path of a file that holds the entry's data, one of the service's working files
+    (`files`, ARCHITECTURE.md › What stays out of the port), 0600 in directories of mode 0700, the user's; a later
+    put, append and removal of the entry, and a put after that, are in it once they are answered; an entry
+    there is not: none."""
     opened(data, RUN)
+    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) is None, "DATA-04: a path of no entry"
     ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-1\n"))
     path = Path(ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")))
     root = data.home / STATE / "plugin-data"
-    assert root in path.parents, f"DATA-04: {path} is not in {root}"
+    own = root / "runs" / RUN / "files/keeper" if scope == "run" else root / "files/keeper"
+    assert own in path.parents, f"DATA-04: {path} is no working copy in {own}"
     assert path.read_text() == "host-key-1\n"
-    ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-2\n"))
-    assert path.read_text() == "host-key-2\n", "DATA-04: the path does not hold the entry's data once put answered"
     st = path.lstat()
     assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid(), \
-        f"DATA-12: {path} is {oct(stat.S_IMODE(st.st_mode))}"
+        f"DATA-04: {path} is {oct(stat.S_IMODE(st.st_mode))}"
     for folder in [path.parent, *[p for p in path.parent.parents if root in p.parents or p == root]]:
         st = folder.lstat()
         assert stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700 and st.st_uid == os.getuid(), \
-            f"DATA-12: {folder} is {oct(stat.S_IMODE(st.st_mode))}"
+            f"DATA-04, DATA-12: {folder} is {oct(stat.S_IMODE(st.st_mode))}"
+    ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-2\n"))
+    assert path.read_text() == "host-key-2\n", "DATA-04: a put that was answered is not in the copy"
+    ok(call(data, KEEPER, "append", scope=scope, key="ssh/known_hosts", line="host-key-3"))
+    assert path.read_text() == "host-key-2\nhost-key-3\n", "DATA-04: an append that was answered is not in the copy"
+    ok(call(data, KEEPER, "remove", scope=scope, key="ssh/known_hosts"))
+    assert not path.exists(), "DATA-04: the entry is removed, and its copy is there"
+    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) is None
+    ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-4\n"))
+    assert path.exists() and path.read_text() == "host-key-4\n", "DATA-04: put again after its removal, it is not in the copy"
+    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) == str(path)
+
+
+@pytest.mark.parametrize("scope", ["run", "plugin"])
+def test_DATA_04_the_entry_is_kept_apart_from_its_working_copy(data, scope):
+    """DATA-04, STO-01: the file path answers is a copy, which the plugin only reads: written over all the same, the
+    entry is as it was put."""
+    opened(data, RUN)
+    ok(call(data, KEEPER, "put", scope=scope, key="key", data="kept"))
+    Path(ok(call(data, KEEPER, "path", scope=scope, key="key"))).write_text("written over")
+    assert ok(call(data, KEEPER, "get", scope=scope, key="key")) == "kept", "DATA-04: the path is the entry's own file"
+
+
+def test_DATA_04_a_runs_working_copies_go_as_it_closes_and_its_entries_stay(data):
+    """DATA-04, SVC-35, DATA-08: the run closed: the working copy of its entry is gone, that of the plugin's own is
+    there and still in step; the run's entry is kept, and has a copy again for the run opened anew."""
+    opened(data, RUN)
+    paths = {}
+    for scope in ("run", "plugin"):
+        ok(call(data, KEEPER, "put", scope=scope, key="key", data="kept"))
+        paths[scope] = Path(ok(call(data, KEEPER, "path", scope=scope, key="key")))
+    ok(ask(data.home, "close_run", {"run": RUN}))
+    assert not paths["run"].exists(), "DATA-04, SVC-35: the closed run's working copy is still there"
+    ok(call(data, "plugin:keeper", "put", scope="plugin", key="key", data="later"))
+    assert paths["plugin"].read_text() == "later", "DATA-04: the copy of the plugin's own entry is not in step any more"
+    opened(data, RUN)
+    again = Path(ok(call(data, KEEPER, "path", scope="run", key="key")) or "/none")
+    assert again.is_file() and again.read_text() == "kept", "DATA-04: no working copy for the run opened again"
 
 
 # --- DATA-05, DATA-11 ------------------------------------------------------------------------------

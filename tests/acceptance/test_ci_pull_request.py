@@ -336,6 +336,19 @@ def test_ci_20_a_pr_into_an_integration_branch_changing_a_plugin_agent_or_servic
     assert pull_request([path], INTEG)["cross"], f"a pull request into {INTEG} changing {path} runs no tests across components"
 
 
+# --- CI-05: a layer every component's tests run on -----------------------------------------------------------
+
+@pytest.mark.parametrize("base", [DEFAULT, INTEG], ids=["into the default branch", "into another branch"])
+@pytest.mark.parametrize("path", ["src/broker/broker.py", "src/storage/files.py", "src/orchestration/host/storage.py"])
+def test_ci_05_a_pr_changing_a_backend_or_a_port_runs_the_tests_of_everything_above_it(path, base):
+    """CI-05: every service runs on layers 1 and 2 (ARCHITECTURE.md › Layers), and with them the drivers, the plugins
+    and the agents: a backend's or a port's change runs the core's, the plugins' and agents', the web server's
+    tests and those across components."""
+    runs = pull_request([path], base)
+    missing = [job for job in ("core", "plugins-agents", "cross", "web") if not runs[job]]
+    assert not missing, f"a pull request into {base} changing {path} does not run {missing}"
+
+
 # --- CI-21: into the default branch, a plugin's, agent's or service's change runs both ----------------------
 
 @pytest.mark.parametrize("path", [

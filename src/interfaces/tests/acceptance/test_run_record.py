@@ -1,6 +1,7 @@
 """Acceptance tests of a run's record on the host: REQUIREMENTS.md › Settings › Run branch, SET-82..SET-87
 (what a run's record keeps: its project, the branch it works on, its role, its parent run and the time it
-was last started; a resumed run's role and parent taken from it).
+was last started; a resumed run's role and parent taken from it), and › Services, SBX-17, SVC-10 and SVC-69 (the
+sandbox service keeps it; a record that cannot be read is an error).
 
 Through a run as a session starts it (the driver interface's run), on this machine's settings directory,
 against the stand-in docker: the record it leaves at ~/.local/state/claude-sandbox/runs/<RUN_ID>.json,
@@ -9,7 +10,14 @@ run started of that run). The requirements name no key of the record: the tests 
 (a project, a branch, a role, a run id of names no other field holds), wherever the record keeps them."""
 import datetime
 import json
+import os
+import stat
 import time
+
+import pytest
+
+from acceptance.services import SANDBOX, STATE, ask, manifest
+from interfaces.driver.host import records
 
 PROJECT = "projx7"  # names no other field of a record holds
 BRANCH = "feature/zz9"
@@ -190,3 +198,86 @@ def test_SET_87_the_record_keeps_the_time_the_run_was_last_started_or_resumed(co
     again = near_now(record_of(configured, "0a1b5a"))
     assert any(p in again and again[p] > at for p, at in first.items()), \
         f"SET-87: the time kept is not the resume's: {first} then {again}"
+
+
+# --- SBX-17, SVC-10: who keeps it, and where ---------------------------------------------------------------
+
+def test_SBX_17_SVC_10_SEC_93_a_runs_record_is_the_sandbox_services_for_the_user_alone(configured):
+    """SBX-17, SVC-10, SEC-93: a run created, then resumed, under a umask that leaves files readable to others: the
+    sandbox service answers the driver its record (`records`, the storage port's record.get), which lies in
+    runs/<RUN_ID>.json, that file 0600 and its directory 0700: it may hold the run's secrets. Only records lie there."""
+    before = os.umask(0o022)
+    try:
+        setup(configured)
+        configured.run("--project", PROJECT, "--run-id", "0a1b5a", "--branch", BRANCH).ok()
+        configured.run("--project", PROJECT, "--resume", "0a1b5a").ok()
+    finally:
+        os.umask(before)
+    record = record_of(configured, "0a1b5a")
+    folder = configured.sb.home / STATE / "runs"
+    assert oct(stat.S_IMODE((folder / "0a1b5a.json").stat().st_mode)) == "0o600", "SEC-93"
+    assert oct(stat.S_IMODE(folder.stat().st_mode)) == "0o700", "SEC-93"
+    said = ask(configured.sb.home, "records", {"op": "record.get", "args": {"collection": "run-records", "key": ["0a1b5a"]}}, name=SANDBOX[1])
+    assert said.get("ok", {}).get("value") == record, f"SBX-17: the sandbox service answers {said}, its file holds {record}"
+
+
+# --- SVC-69: the sandbox service does not answer --------------------------------------------------------------
+
+class Unanswered:
+    """Run 0a1b5b of projx7 with a record, then the sandbox service stopped: the environment a driver asks the driver
+    interface with (`env`), the run's `record`, and `names(text)`: whether a text says so (SVC-08). Made in the test's
+    body: the services answer from there on (acceptance/services.py)."""
+
+    def __init__(self, configured, services):
+        setup(configured)
+        configured.run("--project", PROJECT, "--run-id", "0a1b5b", "--branch", BRANCH).ok()
+        self.env, self.record = configured.sb._env({}), record_of(configured, "0a1b5b")
+        self.unit = manifest(SANDBOX[0])["name"]
+        services.sandbox.stop()
+
+    def names(self, text) -> bool:
+        return "sandbox service" in text and f"systemctl --user status {self.unit}" in text
+
+
+def test_SVC_69_a_record_that_cannot_be_read_is_an_error_naming_the_service_never_no_record(configured, credentials_service):
+    """SVC-69: the driver interface asked for a run's record, for all of them, and to change one while the sandbox
+    service does not answer: each fails with SVC-08's message, none says there is no such run."""
+    unanswered = Unanswered(configured, credentials_service)
+    asked = {"record": lambda: records.record(unanswered.env, "0a1b5b"), "records": lambda: records.records(unanswered.env),
+             "amend": lambda: records.amend(unanswered.env, "0a1b5b", lambda rec: rec.update(x=1))}
+    for what, ask_ in asked.items():
+        try:
+            said = ask_()
+        except Exception as e:  # noqa: BLE001 - which it is, its message says
+            assert unanswered.names(str(e)), f"SVC-69: {what}: {type(e).__name__}: {e}"
+        else:
+            raise AssertionError(f"SVC-69: {what} was answered {said!r} while the sandbox service does not answer")
+
+
+def test_SVC_69_SVC_53_no_run_is_deleted_for_good_on_a_record_that_could_not_be_read(configured, credentials_service):
+    """SVC-69, SVC-53: a run's last session deleted while the sandbox service does not answer: the driver interface
+    says why it failed, tells no other service that the run is gone (its open run's state on the plugin data
+    service is there), and the run's record is as it was."""
+    unanswered = Unanswered(configured, credentials_service)
+    [service_run] = unanswered.record["services"]
+    who = f"plugin:p@{service_run}"
+    home = configured.sb.home
+    assert "ok" in ask(home, "open_run", {"run": service_run, "pid": os.getpid(), "env": {}})
+    assert "ok" in ask(home, "put", {"scope": "run", "key": "k", "data": "kept"}, who)
+    try:
+        said = " ".join(records.delete_run(unanswered.env, "0a1b5b", PROJECT))
+    except Exception as e:  # noqa: BLE001
+        said = str(e)
+    assert unanswered.names(said), f"SVC-69: the deletion said {said!r}"
+    assert ask(home, "get", {"scope": "run", "key": "k"}, who) == {"ok": "kept"}, "SVC-69: the run is forgotten on the plugin data service"
+    assert record_of(configured, "0a1b5b") == unanswered.record
+
+
+@pytest.mark.parametrize("run_id", ["0a1b5b", "0f0f0f"], ids=["one with a record", "one without"])
+def test_SVC_69_a_resume_while_the_records_cannot_be_read_stops_with_the_services_error(configured, credentials_service, run_id):
+    """SVC-69, SVC-09: `--resume` of a run while the sandbox service does not answer stops with SVC-08's message, exit
+    status 1, whether or not the run has a record: never as a run that kept none (SET-81)."""
+    unanswered = Unanswered(configured, credentials_service)
+    done = configured.run("--project", PROJECT, "--resume", run_id).refused()
+    assert unanswered.names(done.said), f"SVC-69: {done.said}"
+    assert "cannot be resumed" not in done.said, f"SVC-69: taken for a run of no record: {done.said}"

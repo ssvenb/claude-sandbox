@@ -1,4 +1,4 @@
-"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-62, SVC-65),
+"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-62, SVC-65, SVC-69),
 through its one interface, `run.sh --sweep-runs` (SVC-61): its output, its exit status, and which
 runs' records on this machine (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, SET-82) are there
 after it.
@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
+from acceptance.services import SANDBOX, manifest
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
 
@@ -240,6 +241,25 @@ def test_SVC_61_SVC_58_the_polling_service_not_answering_deletes_nothing_and_exi
         f"SVC-61: run.sh does not take --sweep-runs:\n{said(done)}"
     assert "poll" in said(done).lower(), f"SVC-61: the sweep does not say the polling service did not answer:\n{said(done)}"
     assert machine.there(run) == {run: True}, f"SVC-58: {said(done)}"
+
+
+# --- SVC-69: the runs' records cannot be read ----------------------------------------------------------------
+
+def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_does_not_answer(machine, credentials_service):
+    """SVC-69 (SVC-08, SBX-17): the sandbox service, which keeps the runs' records, does not answer: run.sh
+    --sweep-runs fails, exit status 1, naming the service and its unit; the kept run with nothing on its branch
+    has its record, still marked deleted, and is not said deleted."""
+    unit = manifest(SANDBOX[0])["name"]
+    machine.say({"p": {}})
+    run = machine.kept("e2e2e2", "--project", "p", "--role", "c", "--branch", "feature/e")
+    credentials_service.sandbox.stop()
+    done = machine.sweep()
+    assert machine.there(run) == {run: True}, f"SVC-69: deleted for good on a record that could not be read:\n{said(done)}"
+    assert machine.record(run).get(KEPT_MARK) is True, machine.record(run)
+    assert done.returncode == 1, f"SVC-69: exit {done.returncode}, not 1\n{said(done)}"
+    assert "sandbox service" in said(done) and f"systemctl --user status {unit}" in said(done), \
+        f"SVC-69: the message does not name the service and its unit:\n{said(done)}"
+    assert run not in said(done), f"SVC-69: the run is said deleted:\n{said(done)}"
 
 
 # --- SVC-59: an orchestrator run kept while a run it started is ------------------------------------------

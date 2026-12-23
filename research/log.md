@@ -43,6 +43,15 @@ ASM-01..ASM-24, kept them in assumptions.md (all `untested`), listed them on the
 E-experiment that already settles each where one does, and put a Feasibility line on every page.
 SCHEMA.md now describes both conventions.
 
+## [2026-12-20] ingest | docker-stack: lab verdicts of ASM-01..ASM-24
+
+Ingested the PoC engineer's experiments `lab/001`..`lab/024` (pull request #495), without redoing
+the research. assumptions.md: 22 rows `doable`, ASM-08 `inconclusive`, ASM-23 `not doable`, each
+linking its experiment. Feasibility flags: findings 01, 03–07 and migration.md `doable`, findings 02
+`open`, options.md `not doable` (ASM-23, option A's wording only). New page lab-verdicts.md; options,
+findings 01, 06 and 07, migration (effort 22–33 days), decisions (D9–D11) and index updated.
+Recommendation unchanged: A′ with S1.
+
 ## [2026-12-20] ingest | compose-stack: the code, the spec and the prior research at e6cb91fc
 
 Fetched the LLM Wiki gist again. Read README.md, spec/ARCHITECTURE.md, SECURITY.md (SVC-12, SVC-13,

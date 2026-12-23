@@ -679,6 +679,55 @@ def test_SET_79_SET_80_a_resumed_run_takes_its_kept_branch_and_branch_wins_over_
     assert orchestrate.stages[0].env["RUN_BRANCH"] == "fix/y"
 
 
+def test_SET_82_SET_83_SET_87_a_new_run_keeps_its_project_branch_role_parent_and_start(sb, orchestrate):
+    """SET-82, SET-83, SET-87: what a created run's record keeps beside pin's; SVC-66: a resume clears its
+    deleted mark and keeps the time again."""
+    assert orchestrate("--run-id", "0a1b2c", "--branch", "fix/y", "--parent", "0c0c0c", config=BASE) == 0
+    path = config.pinned_file(sb._env({}), "0a1b2c")
+    rec = json.loads(path.read_text())
+    assert rec["works_on"] == "fix/y" and rec["parent"] == "0c0c0c" and rec["started"]
+    assert rec["project"] and "role" in rec
+    path.write_text(json.dumps({**rec, "deleted": True, "started": "2020-01-01T00:00:00+00:00"}))
+    assert orchestrate("--resume", "0a1b2c", config=BASE) == 0
+    again = json.loads(path.read_text())
+    assert "deleted" not in again and again["started"] > "2020-01-01T00:00:00+00:00"
+
+
+def test_SET_88_a_new_run_keeps_its_target_and_a_resume_leaves_it(sb, orchestrate):
+    """SET-88: --target kept by name; no target: the default-branch mark; a resume changes neither."""
+    assert orchestrate("--run-id", "0a1b2c", "--branch", "fix/y", "--target", "rel/x", config=BASE) == 0
+    path = config.pinned_file(sb._env({}), "0a1b2c")
+    assert json.loads(path.read_text())["target"] == "rel/x"
+    assert orchestrate("--resume", "0a1b2c", "--target", "rel/z", config=BASE) == 0
+    assert json.loads(path.read_text())["target"] == "rel/x"
+    assert orchestrate("--run-id", "0a1b2d", "--branch", "fix/y", config=BASE) == 0
+    rec = json.loads(config.pinned_file(sb._env({}), "0a1b2d").read_text())
+    assert rec["target_default"] is True and "target" not in rec
+
+
+def test_SET_84_SET_85_kept_role_is_the_records_role_and_parent_where_it_keeps_them(sb):
+    env = sb._env({})
+    path = config.pinned_file(env, "0a1b2c")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"agent": "claude", "profile": "", "role": "rev", "parent": "0c0c0c"}))
+    assert runs.kept_role(env, "0a1b2c") == {"role": "rev", "parent": "0c0c0c"}
+    path.write_text(json.dumps({"agent": "claude", "profile": "", "role": "", "parent": ""}))
+    assert runs.kept_role(env, "0a1b2c") == {"parent": ""}
+    path.write_text(json.dumps({"agent": "claude", "profile": "", "parent": "nope"}))
+    assert runs.kept_role(env, "0a1b2c") == {}
+    assert runs.kept_role(env, "0d0d0d") == {}
+
+
+def test_SVC_66_kept_where_is_the_records_group_else_its_project(sb):
+    env = sb._env({})
+    path = config.pinned_file(env, "0a1b2c")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for rec, where in (({"group": "g", "project": "p"}, {"group": "g"}), ({"group": "", "project": "p"}, {"project": "p"}),
+                       ({"group": "../x"}, {}), ({}, {})):
+        path.write_text(json.dumps({"agent": "claude", "profile": "", **rec}))
+        assert runs.kept_where(env, "0a1b2c") == where
+
+
 def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys):
     """SET-81: nothing kept, or a record from before runs kept their branch: refused before any stage."""
     (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/runs").mkdir(parents=True, exist_ok=True)

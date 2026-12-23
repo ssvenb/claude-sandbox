@@ -220,3 +220,19 @@ def test_the_driver_is_never_told_an_older_view_after_a_newer_one(served):
     w.want(["p"])
     assert told and told[-1] == {"lists": [], "newer": True} == w.view("p")
     w.close()
+
+
+def test_a_projects_events_are_told_to_events_and_no_view_of_them(served):
+    """POLL-40, ORC-272: the events the service sends of a project wanted are told `events(project,
+    events)`; its view stays what it was."""
+    served.world.project("p", sources=(("lister", "pulls", 3600),))
+    one = {"name": "x.y", "branch": "b", "fields": {"head": "c0ffee"}}
+    served.world.emits("p", "lister", "pulls", events=[one], declared=["x.y"])
+    told, views_told = [], []
+    w = views.Watch(served.client(), lambda project, view: views_told.append(project),
+                    events=lambda project, events: told.append((project, events)))
+    w.want(["p"])
+    until(lambda: w.view("p") is not None, timeout=15)  # its first result: a baseline, no events (POLL-41)
+    until(lambda: served.client().refresh("p") and told, timeout=15)
+    assert told[0] == ("p", [one]) and w.view("p") is not None
+    w.close()

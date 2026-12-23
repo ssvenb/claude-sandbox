@@ -11,8 +11,12 @@
 ;     listed group's run was started on a project (ORC-231);
 ;   - a running session's window: whether its branch is known, whether it has a demo;
 ;   - a pull request in a project's view: open or merged, on a per-run branch or not, which listed run
-;     works on its head branch;
-;   - an ended session's row: its RUN_ID, whether a session of its run runs;
+;     works on its head branch (as its record keeps it, SET-82), whether a run whose record this machine
+;     keeps works on it and whether that record keeps the run's own branch name (SET-81);
+;   - a pull request's Resume clicked: whether its run has a parent run (SET-83), whether that parent's
+;     record is on this machine, whether the run it would resume has a running session;
+;   - an ended session's row: its RUN_ID, whether a session of its run runs, whether its record keeps
+;     the run's own branch name;
 ;   - an issue's Resolve: resolveRole, how many roles there are, the user's answer to the role prompt;
 ;   - the changed-files list and a file's diff (in a tab of its own): the run's container, the file, the window's width;
 ;   - a model or effort picked in the composer;
@@ -32,7 +36,7 @@
 
 (declare-datatype Event ((e-start-box) (e-panel) (e-board) (e-window) (e-pull) (e-ended-row) (e-resolve)
                          (e-changes) (e-diff) (e-pick) (e-open) (e-stop) (e-delete) (e-close-tab)
-                         (e-resume) (e-server-start) (e-early) (e-layout) (e-run-sh-chat)))
+                         (e-resume) (e-server-start) (e-early) (e-layout) (e-run-sh-chat) (e-pull-resume)))
 (declare-const event Event)
 
 ; The start box.
@@ -48,6 +52,12 @@
 (assert (=> (not (= event e-start-box)) (and (= groups c-many) (not picked-orch) branches-ok)))
 (assert (=> (= event e-start-box) (not (= groups c-none))))   ; a start box has a group to pick
 (define-fun box () Bool (= event e-start-box))
+(declare-const plus-box Bool)        ; the start box was opened by a project's + (WEB-34)
+(declare-datatype DR ((dr-unset) (dr-held) (dr-missing)))   ; defaultRole: unset, names a role of roles.json, names none
+(declare-const default-role DR)
+(assert (=> (not box) (not plus-box)))
+(assert (=> (= default-role dr-held) (not (= roles c-none))))
+(define-fun plus-set () Bool (and plus-box (not (= default-role dr-unset))))   ; + with defaultRole set (WEB-310, WEB-311)
 (define-fun box-project () Bool (and box (not picked-orch)))  ; a project's session is to start
 (define-fun box-orch () Bool (and box picked-orch))           ; the group's run is to start
 (define-fun box-branches () Bool (or box-project (and box-orch repo-picked)))  ; a project's branches are offered
@@ -69,15 +79,26 @@
 (declare-const merged Bool)          ; merged, else open
 (declare-const per-run Bool)         ; on a per-run branch (<prefix>/<date>-<RUN_ID>)
 (declare-const gw Bool)              ; git-workspace is enabled
-(declare-const running-on Bool)      ; a running session works on its head branch
-(declare-const ended-on Bool)        ; a listed ended run, with no running session, works on its head branch
+(declare-const running-on Bool)      ; a running session works on its head branch (its run's record's, SET-82)
+(declare-const ended-on Bool)        ; a listed ended run, with no running session, works on its head branch (its record's)
+(declare-const known-run Bool)       ; a run whose record this machine keeps works on its head branch in its project
+(declare-const pr-own-kept Bool)     ; that run's record keeps its own branch name (SET-81)
+(assert (=> (not known-run) (not pr-own-kept)))
 (define-fun pull () Bool (= event e-pull))
 (define-fun no-run-on () Bool (and (not running-on) (not ended-on)))
 (define-fun in-list () Bool (and pull (not merged) no-run-on))   ; under its project's pull requests (WEB-162)
 
+; A pull request's Resume clicked (WEB-312).
+(declare-const has-parent Bool)      ; the pull request's run has a parent run (SET-83)
+(declare-const parent-known Bool)    ; that parent run's record is on this machine
+(declare-const target-running Bool)  ; the run Resume would resume has a running session
+(assert (=> (not has-parent) (not parent-known)))
+(define-fun pull-resume () Bool (= event e-pull-resume))
+
 ; An ended session's row.
 (declare-const has-run-id Bool)
 (declare-const run-running Bool)     ; a session of its run runs
+(declare-const own-kept Bool)        ; its run's record keeps the run's own branch name (SET-78, SET-81)
 
 ; An issue's Resolve.
 (declare-datatype RR ((rr-unset) (rr-held) (rr-missing)))   ; resolveRole: unset, names a role of roles.json, names none
@@ -135,6 +156,7 @@
 
 (outcome group-pick (offered name-shown) box)                     ; the start box's project group pick
 (outcome role-pick (offered label-shown) (and box (not (= roles c-none))))
+(outcome preselect (first-role default-role) (and box (= roles c-many)))   ; the role the role pick preselects
 (outcome project-pick (offered none) box)
 (outcome repo-pick (offered) box-orch)                            ; the Repo pick: All and the group's projects
 (outcome repo-default (prior-project all) false)                  ; what the Repo pick takes when the role is picked
@@ -155,8 +177,10 @@
 (outcome on-heading (yes) false)                                  ; a pull request on a branch's heading
 (outcome on-row (yes) false)                                      ; on an ended run's row
 (outcome in-pulls (yes) false)                                    ; under its project's pull requests
-(outcome marked (merged-chip ci-status) (and pull (or running-on (and gw ended-on))))
-(outcome pull-button (resume start-from-branch) in-list)
+(outcome marked (merged-chip ci-status) (and pull (or running-on ended-on)))
+(outcome pull-button (resume continue-on-branch) in-list)   ; a listed pull request's Resume or Continue on this branch
+(outcome start-from (offered) false)                              ; a listed pull request's Start from this branch (WEB-274)
+(outcome pull-resumes (top-orchestrator itself last-known open-chat) pull-resume)   ; what its Resume does
 (outcome resume-button (yes) false)                               ; on an ended session's row
 (outcome asks-role (yes no) (and resolve (not (= resolve-role rr-missing))))
 (outcome resolve-error (names-role) false)
@@ -197,13 +221,16 @@
 (clause WEB-207@6703ca5ed952 (and box-orch (not repo-picked)) (branch-pick none) (group-run-on no-project))
 (clause WEB-307@c74404e65ce1 (and box-orch prior-project) (repo-default prior-project))
 (clause WEB-307@c74404e65ce1 (and box-orch (not prior-project)) (repo-default all))
-(clause WEB-29@d02c84a6534f (and box (= roles c-many)) (role-pick offered))
-(clause WEB-29@d02c84a6534f (and box (= roles c-one)) (role-pick label-shown))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-many)) (role-pick offered))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-many) (not plus-set)) (preselect first-role))
+(clause WEB-310@b84bdfbd5a1d (and box plus-box (= default-role dr-held) (= roles c-many)) (preselect default-role) (role-pick offered))
+(clause WEB-311@bf7c60a4dfaf (and box plus-box (= default-role dr-missing) (= roles c-many)) (preselect first-role))
+(clause WEB-29@811a34f6ced3 (and box (= roles c-one)) (role-pick label-shown))
 (clause WEB-123@92796a06f07a box-project (project-pick offered) (starts project-session))
 (clause WEB-30@e0ea31326e63 box-project (branch-pick offered) (new-branch offered) (default-branch left-out))
 (not-modelled WEB-148@c1fd4b4c1f3a "how the branch pick is searched: a standalone fact, cannot conflict")
 (not-modelled WEB-149@1d40c78e04c4 "the branch pick's order: a standalone fact, cannot conflict")
-(not-modelled WEB-150@9439c756ed9c "a branch's label: a standalone fact, cannot conflict")
+(not-modelled WEB-150@28a8615cfc52 "a branch's label: a standalone fact, cannot conflict")
 (not-modelled WEB-151@d47d05cadacd "a branch's label: a standalone fact, cannot conflict")
 (clause WEB-152@1a6ad7cf1b7d (and box-branches (not branches-ok)) (branches-error said) (new-branch offered))
 
@@ -212,9 +239,9 @@
 (clause WEB-31@a0398d555f27 (and (= event e-board) sessions-running) (running-now shown))
 (clause WEB-31@a0398d555f27 (and (= event e-window) branch-known) (branch-heading shown))
 (not-modelled WEB-32@73a9d6bcfd1d "what a running session's window shows: a standalone fact, cannot conflict")
-(clause WEB-163@4343263ca595 (and pull running-on) (on-heading yes))
-(clause WEB-163@4343263ca595 (and pull running-on merged) (marked merged-chip))
-(clause WEB-163@4343263ca595 (and pull running-on (not merged)) (marked ci-status))
+(clause WEB-163@6091f506b868 (and pull running-on) (on-heading yes))
+(clause WEB-163@6091f506b868 (and pull running-on merged) (marked merged-chip))
+(clause WEB-163@6091f506b868 (and pull running-on (not merged)) (marked ci-status))
 (clause WEB-229@264b7abfa2f2 (and (= event e-window) has-demo branch-known) (demo-tag on-heading))
 (not-modelled WEB-230@ae1b62d33abf "the address a demo tag opens: a standalone fact, cannot conflict")
 (clause WEB-231@a08207d6b728 (and (= event e-window) has-demo (not branch-known)) (demo-tag none))
@@ -225,9 +252,18 @@
 (clause WEB-34@c481720a80ce (and (= event e-panel) group-defined) (plus opens-start-box))
 (clause WEB-167@ae482f2e927e (and (= event e-board) runs-listed) (band shown))
 (clause WEB-308@b4188fd45139 (and (= event e-board) run-on-project) (band-repo shown))
-(not-modelled WEB-168@f6ddd6309439 "how an ended run's window looks: a standalone fact, cannot conflict")
+(not-modelled WEB-168@df4a58e97c26 "how an ended run's window looks, its Resume by its record: a standalone fact, cannot conflict")
 (not-modelled WEB-169@bd28be440f73 "an order: a standalone fact, cannot conflict")
 (not-modelled WEB-170@a40d2b15e86a "the band's layout: a standalone fact, cannot conflict")
+(not-modelled WEB-317@76cf5c0aa1d2 "a session window's height: a standalone fact, cannot conflict")
+(not-modelled WEB-318@813744f29a05 "how a window's text that does not fit is cut and where it is shown whole: a standalone fact, cannot conflict")
+(not-modelled WEB-319@da2e4f927f99 "what a click on a window opens: no outcome of the model, its buttons keep theirs (WEB-102, WEB-294, WEB-168)")
+(not-modelled WEB-320@46c69632c1a8 "what a window shows at rest: layout, no outcome of the model")
+(not-modelled WEB-321@6b685535a521 "how a window's items are drawn: layout, no outcome of the model")
+(not-modelled WEB-322@1b6456c8adc6 "what the extended view shows and when it opens: presentation, no outcome of the model")
+(not-modelled WEB-323@87cd056bacb6 "when the extended view closes: presentation, no outcome of the model")
+(not-modelled WEB-324@2146d9e76654 "how the role badge is drawn: a standalone fact, cannot conflict")
+(not-modelled WEB-325@3fcc313e036d "how the extended view lays out its text: a standalone fact, cannot conflict")
 (clause WEB-171@c6231e6b8b5b (and (= event e-board) (not runs-listed)) (band omitted))
 (not-modelled WEB-172@83c146153e8a "an order: a standalone fact, cannot conflict")
 (clause WEB-173@e13b0a4e5a70 (and (= event e-panel) (not group-defined)) (group-error on-panel))
@@ -247,7 +283,6 @@
 (not-modelled WEB-39@0d699b357188 "a plugin's part drawn from its view: the polling model decides the view")
 (not-modelled WEB-41@2525139a5f46 "how an item opens: a standalone fact, cannot conflict")
 (not-modelled WEB-125@b64b8473d3ad "how an item's tab is reused: a standalone fact, cannot conflict")
-(not-modelled WEB-42@dd07bc9f0e3f "how per-run branches are recognised: the polling model's ties")
 (clause WEB-126@8d9492247422 (and (= event e-changes) gw container) (changes-list shown))
 (not-modelled WEB-192@c71c72e6dc22 "what the list shows of a file: a standalone fact, cannot conflict")
 (not-modelled WEB-193@c91b02fc1726 "what the list shows of a binary file: a standalone fact, cannot conflict")
@@ -263,13 +298,19 @@
 (clause WEB-204@c6aabc4397c0 (and diff binary) (diff-body binary-note))
 (clause WEB-205@a494dc119416 (and diff too-large) (diff-body too-large-note))
 (clause WEB-175@844ff9b64ae4 (and asked fetch-fails) (diff-body failed-note))
-(clause WEB-161@437ff6e1936e (and pull gw ended-on) (on-row yes))
-(clause WEB-161@437ff6e1936e (and pull gw ended-on merged) (marked merged-chip))
-(clause WEB-161@437ff6e1936e (and pull gw ended-on (not merged)) (marked ci-status))
-(clause WEB-162@21fc2081d80f in-list (in-pulls yes))
-(clause WEB-274@01e721a8f636 (and in-list (not per-run)) (pull-button start-from-branch))
-(clause WEB-44@3a9d18bae150 (and in-list per-run) (pull-button resume))
-(clause WEB-127@15162e639d0e (and (= event e-ended-row) has-run-id (not run-running)) (resume-button yes))
+(clause WEB-161@22b46e5c209a (and pull ended-on) (on-row yes))
+(clause WEB-161@22b46e5c209a (and pull ended-on merged) (marked merged-chip))
+(clause WEB-161@22b46e5c209a (and pull ended-on (not merged)) (marked ci-status))
+(clause WEB-162@e5c85f7aba76 in-list (in-pulls yes))
+(clause WEB-274@01e721a8f636 (and in-list (not per-run)) (start-from offered))
+(clause WEB-44@bb1117dc331a (and in-list known-run pr-own-kept) (pull-button resume))
+(clause WEB-316@b9909e759137 (and in-list (or (not known-run) (not pr-own-kept))) (pull-button continue-on-branch))
+(clause WEB-312@b58c76c09b08 (and pull-resume (not target-running) has-parent parent-known) (pull-resumes top-orchestrator))
+(clause WEB-312@b58c76c09b08 (and pull-resume (not target-running) (not has-parent)) (pull-resumes itself))
+(clause WEB-313@323d614fb603 (and pull-resume (not target-running) has-parent (not parent-known)) (pull-resumes last-known))
+(not-modelled WEB-314@f10e0525931a "which of several matching runs gets the Resume: a standalone fact, cannot conflict")
+(clause WEB-315@06f5d9d7b031 (and pull-resume target-running) (pull-resumes open-chat))
+(clause WEB-127@0396a299b3ef (and (= event e-ended-row) has-run-id (not run-running) own-kept) (resume-button yes))
 (clause WEB-45@c038d2f67aca (and resolves (not role-orch)) (first-message issue-task))
 (clause WEB-176@26dd849c4f2a (and resolve (= resolve-role rr-held)) (asks-role no))
 (clause WEB-177@ec91d75af7b2 prompts (asks-role yes))

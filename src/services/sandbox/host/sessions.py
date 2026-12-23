@@ -455,7 +455,7 @@ class Session:
             if kind == "tool" and not e.get("parent"):
                 self.tool = {"name": str(e.get("name")), "input": brief(e.get("input"))}
             elif kind in ("delta", "text") and into.get("kind") != "thinking" and not into.get("parent"):
-                self.said = into["text"].strip()[-400:]
+                self.said = into["text"].strip()  # whole: the dashboard's extended view shows it all (WEB-322)
             return self._tell(e)
         if kind == "status":
             if e.get("state") in STATES:
@@ -615,7 +615,7 @@ class Session:
             self.sent += 1
             event = {"type": "user", "id": f"u{self.sent}", "text": text, **({"images": images} if images else {}),
                      **({"files": [f["name"] for f in files]} if files else {}), **({"nonce": nonce} if nonce else {})}
-            self.title = self.title or " ".join(text.split())[:140] or ("File" if files and not images else "Image")
+            self.title = self.title or " ".join(text.split()) or ("File" if files and not images else "Image")
             command = {"type": "prompt", "text": text, **({"images": images} if images else {}), **({"files": files} if files else {})}
             if self.ready:
                 self._send(command)
@@ -835,7 +835,7 @@ class Sessions:
                 ended = ended or s
                 self.drop(s)
             s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
-                        title=" ".join(title.split())[:140], size=tuple(size) if size else None, locks=locks)
+                        title=" ".join(title.split()), size=tuple(size) if size else None, locks=locks)
             if ended:
                 s.carry(ended)
             if model is not None:  # over one carried from the ended session: the last pick wins
@@ -860,7 +860,7 @@ class Sessions:
                     role = (s.meta or {}).get("role") or "none"
                     what = what or s.locks[name] or f"The lock {name!r}"
                     raise Conflict(f"{what} is held by another session: run {s.run_id or s.id}, role {role},"
-                                   f" “{s.title or 'untitled'}”. Stop that session first, or start this one on another branch.")
+                                   f" “{s.title[:140] or 'untitled'}”. Stop that session first, or start this one on another branch.")
 
     def drop(self, s):
         """Forget a session. Caller holds `lock`. A live one is stopped first, and what it holds let

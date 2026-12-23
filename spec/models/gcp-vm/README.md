@@ -71,5 +71,5 @@ What the other commands and the tools answer, in any state of the broker:
 - `status` says the VM is starting, up, not there, or why the last start failed (VM-54). After a start
   that failed on the quota it runs `vm quota` and says to start again or to keep polling (VM-66). After
   one that failed on capacity it says to start again in a few minutes (VM-110).
-- While the broker has the VM, the web UI shows its chip, and a click on it opens the VM in the Cloud
+- While the broker has the VM, the web UI shows its icon badge on the session window and its chip in the chat header, and a click on either opens the VM in the Cloud
   console (VM-72, VM-102).

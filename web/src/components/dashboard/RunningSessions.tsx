@@ -4,7 +4,7 @@ import { projectName, roleOf } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { Icon } from '../common/Icon';
 import { useDashboardActions } from './DashboardContext';
-import { SessionWindow } from './SessionWindow';
+import { isPull, SessionWindow } from './SessionWindow';
 
 /** A project's running sessions, by branch. */
 export interface RunningProject {
@@ -35,9 +35,10 @@ interface Props {
  *  nowhere here (WEB-166, WEB-231). */
 export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Props) {
   const { openItem } = useDashboardActions();
+  // Its windows show no pull-request badge: a session's pull request is on its branch's heading (WEB-321).
   const windows = (sessions: Session[]) => (
     <div className="windows">
-      {sessions.map(s => <SessionWindow key={s.id} session={s} items={itemsOf(s)} role={roleOf(s, roles)} startedBy={startedBy?.(s)} />)}
+      {sessions.map(s => <SessionWindow key={s.id} session={s} items={itemsOf(s).filter(i => !isPull(i))} role={roleOf(s, roles)} startedBy={startedBy?.(s)} />)}
     </div>
   );
   return (

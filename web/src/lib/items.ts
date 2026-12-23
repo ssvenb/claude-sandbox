@@ -22,10 +22,15 @@ export const liveItems = (s: Session): Item[] => (s.items ?? []).map(here);
 export const demoItems = (s: Session): Item[] => liveItems(s).filter(i => i.demo);
 export const otherLiveItems = (s: Session): Item[] => liveItems(s).filter(i => !i.demo);
 
-/** The items plugins tied to a run (a pull request on the run's branch), from their sections or
- *  listed for runs only (which show nowhere else), and those they put on a run's session. */
-export const runItems = (said: ProjectInfo): Item[] =>
-  [...said.lists.flatMap(list => list.items), ...(said.run_items ?? [])].filter(i => i.run_id).concat(said.session_items ?? []);
+/** What plugins list of a run: the pull requests on the branch it works on, as its run's record
+ *  keeps it (SET-82: no plugin ties an item to a run, PLG-67), then the items they put on its session
+ *  (naming the run). Each once. */
+export function runItems(said: ProjectInfo, runId: string | null | undefined, branch: string | null | undefined): Item[] {
+  const own = (said.session_items ?? []).filter(i => !!runId && i.run_id === runId);
+  const on = [...said.lists.flatMap(list => list.items), ...(said.run_items ?? [])].filter(i => !!branch && i.branch === branch);
+  const all = [...on, ...own];
+  return all.filter((i, at) => all.findIndex(o => o.url === i.url) === at);
+}
 
 /** Lists a plugin made, and a section for each run item that names one (an open pull request, of
  *  a run or opened by hand: WEB-162). */

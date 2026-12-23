@@ -58,6 +58,17 @@ const ROLE_FIELDS: SettingSpec[] = [
     description: "Its sessions get a demo: the project's dev server (dev-server's command, with its port set) in a container of its own beside the sandbox, shown on the session's branch. At most one session per branch has one: a second one on that branch is refused while the first runs." },
 ];
 
+/** A role's triggers (ORC-269, WEB-326): a list of {event, message}, the event names offered `events`
+ *  and any other typed in. */
+const triggers = (events: string[]): SettingSpec => ({
+  key: 'triggers', type: 'list', label: 'Triggers',
+  description: 'The messages its sessions are sent when an event comes: each one an event\'s name (a plugin\'s, such as github.pr.ci-passed) and the text sent, in which {name} is the event\'s field of that name ({branch} its branch).',
+  items: { type: 'object', title: 'event', fields: [
+    { key: 'event', label: 'Event', monospace: true, choices: events, placeholder: 'e.g. github.pr.ci-passed' },
+    { key: 'message', type: 'text', label: 'Message' },
+  ] },
+});
+
 /** A section of the form being filled: a card once it has anything to set. */
 interface Section extends CardSpec { owner?: string }
 
@@ -100,7 +111,9 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         slot: slot(top, 'group'), name: 'group', required: true },
     );
   else if (scope === 'role') {
-    general.fields.push(...ROLE_FIELDS.map(s => field(top, '', s)));
+    // Its triggers' event names offered: those every plugin's manifest declares, enabled or not (WEB-326).
+    const events = [...new Set(declared.plugins.flatMap(p => Object.values(p.events ?? {}).flat()))].sort();
+    general.fields.push(...[...ROLE_FIELDS, triggers(events)].map(s => field(top, '', s)));
     // A card per project group: what the role sets there, each agent's and plugin's under its name.
     const owners = [...declared.agents.map(a => ['agents', a] as const), ...declared.plugins.map(p => ['plugins', p] as const)];
     const fallback = String(declared.kernel.settings.find(k => k.key === 'agent')?.default ?? '');
@@ -208,11 +221,14 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     };
     const shownSections = sections.filter(used).flatMap(split);
     const extra = (e: Extra): NavEntry => ({ ...e.entry, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
-    const entries = [...extras.filter(e => !e.last).map(extra), ...shownSections.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
+    // The sandbox's own General card leads, before the extras (this machine's defaultRole, WEB-309).
+    const lead = shownSections.filter(c => c.key === 'general'), rest = shownSections.filter(c => c.key !== 'general');
+    const entries = [...lead.map(c => navEntry(c, query)), ...extras.filter(e => !e.last).map(extra), ...rest.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
     return (
       <Sections entries={entries} query={query}>
+        {lead.map(card => <Card key={card.key} card={card} query={query} />)}
         {extras.filter(e => !e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
-        {shownSections.map(card => <Card key={card.key} card={card} query={query} />)}
+        {rest.map(card => <Card key={card.key} card={card} query={query} />)}
         {extras.filter(e => e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
       </Sections>
     );

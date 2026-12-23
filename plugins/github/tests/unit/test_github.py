@@ -50,7 +50,8 @@ def test_gh_and_git_are_logged_in_with_the_runs_token_and_the_agent_briefed(sb, 
     assert "gh pr create" not in run.prompt
     assert "except that it may create issues" in run.prompt and "gh issue create --repo ssvenb/claude-sandbox" in run.prompt
     # GH-10: a pull request's CI seen through to green, every session's.
-    assert "not done until its CI is green" in run.prompt and "gh pr checks --watch" in run.prompt
+    assert "not done until its CI is green" in run.prompt and "--watch" not in run.prompt
+    assert "messages your role's triggers send you" in run.prompt
 
 
 @pytest.mark.parametrize("granted, may, issues", [
@@ -169,9 +170,9 @@ def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **
     sb.config({"repo": repo, "plugins": plugins_})
 
 
-def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties_them_to_runs(sb, github, viewed):
+def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, github, viewed):
     """GH-12, GH-13 (newest first, each with its last commit's time), GH-15, GH-16, GH-18: with the
-    group's token without a role, as the App."""
+    group's token without a role, as the App. No item or branch is handed to a run (no tie, PLG-67)."""
     project(sb)
     assert '"enabled": true' in (sb.tmp / "groups/test.json").read_text()  # the group's switch
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
@@ -179,21 +180,28 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
                        {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
     said = viewed()
     assert "github" in said["plugins"] and said["notes"] == []
-    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z", "run_id": "09fc4c"},
+    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z"},
                                 {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
-    assert {(m, p, t) for m, p, t, _ in github.requests} == {("POST", "/graphql", "tok")}
-    assert {json.dumps(b["variables"]) for *_, b in github.requests} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
+    assert {(m, p, t) for m, p, t, _ in github.requests} == {("POST", "/graphql", "tok"), ("GET", "/repos/o/r/actions/runs?per_page=100", "tok")}
+    assert {json.dumps(b["variables"]) for *_, b in github.requests if b} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
     close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github", "option": "Close session and PR"}  # noqa: E731 GH-16
-    assert said["run_items"] == [
+    shown = [{k: v for k, v in i.items() if k not in ("number", "head_branch", "fork", "draft", "reviews", "merged")}
+             for i in said["run_items"]]
+    # GH-35: what its events function compares, beside what the page shows.
+    assert [(i["number"], i["fork"], i.get("draft"), i.get("reviews"), i.get("merged")) for i in said["run_items"]] == [
+        (3, False, True, [], None), (4, False, False, [], None), (5, True, False, [], None), (2, False, None, None, True)]
+    assert [i["head_branch"] for i in said["run_items"]][:2] == ["claude-code/20261112-09fc4c", "feature/login"]
+    assert shown == [
         {"ref": "#3", "title": "t", "url": "u3", "branch": "claude-code/20261112-09fc4c", "sha": "c3", "section": "Pull requests",
-         "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running", "run_id": "09fc4c"},
+         "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running"},
         {"ref": "#4", "title": "by hand", "url": "u4", "branch": "feature/login", "sha": "c4", "section": "Pull requests",
          "on_delete": close("4", "by hand")},
         {"ref": "#5", "title": "fork", "url": "u5", "sha": "c5", "section": "Pull requests",  # a fork's: no branch (#407)
          "on_delete": close("5", "fork")},
         {"ref": "#2", "title": "m", "url": "u2", "branch": "claude-code/20261111-0a0a0a",
-         "note": "Merged", "status": "done", "status_text": "Merged", "run_id": "0a0a0a"}]
-    assert {s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {60}  # GH-18
+         "note": "Merged", "status": "done", "status_text": "Merged"}]
+    assert {s["name"]: s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {
+        "pulls": 10, "branch-ci": 10, "issues": 60, "branches": 60}  # GH-18
     [issues] = said["lists"]
     [issue] = issues["items"]
     assert issues["title"] == "Issues" and {k: issue[k] for k in ("ref", "title", "url")} == {"ref": "#7", "title": "i", "url": "u7"}
@@ -253,8 +261,8 @@ def test_a_failing_github_api_is_a_note_and_the_start_box_says_why(sb, github, v
     said = viewed()
     assert said["lists"] == said["run_items"] == []
     assert said["branches_error"].startswith("GitHub did not list them")
-    assert sorted(n.split(":")[0] for n in said["notes"]) == ["github branches", "github issues", "github pulls"]
-    assert all(n.endswith("/graphql: HTTP 401 Bad credentials") for n in said["notes"])
+    assert sorted(n.split(":")[0] for n in said["notes"]) == ["github branches", "github issues", "github pulls", "github runs"]
+    assert all(n.endswith(": HTTP 401 Bad credentials") for n in said["notes"])
 
 
 @pytest.mark.parametrize("token_auth", [None, {"tokens": []}])

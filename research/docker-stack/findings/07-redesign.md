@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # 7. What needs redesigning
 
@@ -97,21 +97,23 @@ ExecStart=/usr/bin/docker run --rm --name claude-sandbox-host-NAME \
   --user UID:GID --userns host --network host --init \
   --cap-drop ALL --security-opt no-new-privileges \
   -e HOME=/home/NAME -v /home/NAME:/home/NAME -v /tmp:/tmp \
-  -v /run/claude-sandbox:/run/claude-sandbox \
+  -v /run/claude-sandbox:/run/claude-sandbox:ro \
   -v /usr/local/share/ca-certificates:/usr/local/share/ca-certificates:ro \
-  claude-sandbox-host:NAME
+  IMAGE_ID_RECORDED_AT_BUILD
 ExecStop=/usr/bin/docker stop -t 30 claude-sandbox-host-NAME
 Restart=on-failure
 ```
+
+After the lab ([lab-verdicts](../lab-verdicts.md)): the four flags `--user --userns host --cap-drop ALL --security-opt no-new-privileges` are unconditional (016, 014); `/run/claude-sandbox` is `:ro` (016); the unit runs a recorded image id, or checks the `claude-sandbox.owner` label against UID first, because tags are global to the daemon (015); a checkout outside `$HOME` needs its own same-path `-v` or is unsupported (008, D10).
 
 A system unit of this kind is root's to write (INST-81 area). Its shape must be fixed in
 install-host.sh, not read from the checkout (see [problem 4](04-who-starts.md)).
 
 ## Assumptions to prove
 
-Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so every row stays `untested` in [assumptions.md](../../assumptions.md) until a PoC engineer's verdict decides it (ORC-263).
+Each is a row of [assumptions.md](../../assumptions.md), with the full wording there. E1–E6 ran in this research's nested sandbox (Docker inside a user namespace), not on a real host and not as `lab/` experiments, so they did not decide the rows. The `lab/` experiments of 2026-12-20 did (ORC-263); their verdicts are in [assumptions.md](../../assumptions.md) and folded in on [lab-verdicts](../lab-verdicts.md).
 
-- **ASM-17**: the container runs after a reboot without the user logged in and without lingering (7.2). Not tested.
-- **ASM-18**: the web UI's update restarts the services and itself through the supervisor, and sessions survive (7.1). Not tested. It builds on ASM-13.
-- **ASM-19**: `git pull` and install.sh's in-container part work in the container as the user's uid (7.1). Not tested.
-- **ASM-20**: run.sh's thin client works with the system `python3` alone against a daemon in the container (7.4). Not tested.
+- **ASM-17**: the container runs after a reboot without the user logged in and without lingering (7.2). Not tested. **Lab verdict:** confirmed → doable, [lab/017-reboot-no-login](../../../lab/017-reboot-no-login/README.md) (2026-12-20).
+- **ASM-18**: the web UI's update restarts the services and itself through the supervisor, and sessions survive (7.1). Not tested. It builds on ASM-13. **Lab verdict:** confirmed → doable, [lab/018-update-via-supervisor](../../../lab/018-update-via-supervisor/README.md) (2026-12-20).
+- **ASM-19**: `git pull` and install.sh's in-container part work in the container as the user's uid (7.1). Not tested. **Lab verdict:** confirmed → doable, [lab/019-update-in-container](../../../lab/019-update-in-container/README.md) (2026-12-20).
+- **ASM-20**: run.sh's thin client works with the system `python3` alone against a daemon in the container (7.4). Not tested. **Lab verdict:** confirmed → doable, [lab/020-thin-cli](../../../lab/020-thin-cli/README.md) (2026-12-20).

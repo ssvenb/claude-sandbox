@@ -341,3 +341,15 @@ def test_an_open_runs_plugins_are_what_its_open_run_was_told_till_it_closes(serv
     assert served.client.run_plugins("../0a1b2c-12345678") is None  # no path, only a run's id
     run.client.call("close_run", run="0a1b2c-12345678")
     assert served.client.run_plugins("0a1b2c-12345678") is None
+
+
+def test_a_summary_keeps_the_whole_title_and_the_whole_last_message(served):
+    """WEB-322: the first message (its title, whitespace squeezed) and the last one are listed whole,
+    not cut, for the dashboard's extended view to show them all."""
+    told, s = started(served, title="  " + "word " * 60)
+    assert told["session"]["title"] == " ".join(["word"] * 60)
+    plain, p = started(served, run_id="ffffff", key="/p/ffffff")
+    served.client.prompt(p.id, "ask " * 80)
+    say(p, {"type": "ready", "agent": "claude"}, {"type": "text", "id": "a", "text": "said " * 200})
+    got = served.client.get(p.id)
+    assert got["title"] == " ".join(["ask"] * 80) and got["said"] == " ".join(["said"] * 200)

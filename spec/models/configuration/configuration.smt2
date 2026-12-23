@@ -111,6 +111,8 @@
 (declare-const resumed Bool)     ; the run is resumed, not created
 (declare-const kept-branch Bool) ; the resumed run has its own branch name kept with it (SET-78)
 (assert (=> (not resumed) (not kept-branch)))
+(declare-const role-kept Bool)   ; the resumed run's record keeps its role (SET-83)
+(assert (=> (not resumed) (not role-kept)))
 (declare-const branch-given Bool) ; run.sh --branch names a branch
 (declare-const run-base Bool)    ; the run is given a base branch of its own (run.sh --base, GW-40)
 (declare-const pr Bool)          ; a forge plugin opens a pull request on the run's repo naming no base
@@ -163,6 +165,11 @@
 (outcome prefix (set manifest dir) true)
 (outcome own-name (worked-out kept) (or (not resumed) kept-branch))
 (outcome run-branch (given own) true)
+(outcome record-run (kept) (not resumed))                ; the record keeps the project and RUN_BRANCH (SET-82)
+(outcome record-role (kept) (not resumed))               ; the record keeps the role and the parent run (SET-83)
+(outcome record-target (kept unchanged) true)            ; the record's target branch: kept as resolved at creation (SET-88), left as it is on a resume
+(outcome record-time (kept) true)                        ; the record keeps when the run was last started or resumed (SET-87)
+(outcome resumed-as (record given-or-first) resumed)     ; the role and parent a resumed run runs with (SET-84, SET-85)
 (outcome guard (on) false)
 
 (outcome sudo-grant (all tools none) (and perm (not (= tools t-invalid))))
@@ -244,6 +251,14 @@
 (clause SET-80@fa3f2850c403 branch-given (run-branch given))
 (clause SET-80@fa3f2850c403 (not branch-given) (run-branch own))
 (clause SET-81@bee281d4c653 (and resumed (not kept-branch)) (run refused))
+(clause SET-82@d1b683cefcd8 (not resumed) (record-run kept))
+(not-modelled SET-86@7c1542475a59 "which branch an older record that keeps no RUN_BRANCH counts as: how a record is read, a standalone fact, cannot conflict")
+(clause SET-88@b8607065fe6d (not resumed) (record-target kept))
+(clause SET-88@b8607065fe6d resumed (record-target unchanged))
+(clause SET-83@df734700ccc3 (not resumed) (record-role kept))
+(clause SET-87@9ce1d76a655e true (record-time kept))
+(clause SET-84@cc9e5f062785 (and resumed role-kept) (resumed-as record))
+(clause SET-85@f96aa5219505 (and resumed (not role-kept)) (resumed-as given-or-first))
 
 ; --- Settings › Environment -------------------------------------------------------------------------------
 

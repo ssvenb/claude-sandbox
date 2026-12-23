@@ -2,7 +2,7 @@
 
 # E2: same-path bind mounts through the real broker
 
-It bears on ASM-02, ASM-04 and ASM-05 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so the rows stay `untested` until a PoC engineer's verdict decides them.
+It bears on ASM-02, ASM-04 and ASM-05 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so it did not decide the rows; the `lab/` experiments of 2026-12-20 did ([../lab-verdicts.md](../lab-verdicts.md)).
 
 Run on 2026-12-20 in this research session's sandbox: Docker Engine 29.10.2 (cgroup v2, runc),
 kernel 6.8.0. The sandbox itself is a container in a user namespace (uid 0 maps to 100000, 65536 ids),

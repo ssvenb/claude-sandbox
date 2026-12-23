@@ -7,6 +7,8 @@ leaves it running, and the web UI lists it as it lists its own.
     run.sh --list                the sessions held on this machine, whoever started them
     run.sh --attach <id>         attaches this terminal to one of them (by session or run id)
     run.sh --stop <id>           stops one and forgets it
+    run.sh --sweep-runs          deletes for good the runs kept after their last session was deleted
+                                 that nothing keeps any more (SVC-61), with or without a terminal
 
 Without a terminal (a pipe, a script) a run is refused: every run is a session of the daemon. A
 session's own process (--chat) is this process, as the driver interface runs it. All this adds to
@@ -21,12 +23,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import Die, refuse, runs, say, sessions, terminal  # noqa: E402
+from interfaces.driver.host import Die, records, refuse, runs, say, sessions, terminal  # noqa: E402
 
 COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "PARENT", "STATUS", "STARTED", "TITLE")
 OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
         "       {0} --attach <id>    attach this terminal to one (Ctrl-P Ctrl-Q detaches; it runs on)\n"
-        "       {0} --stop <id>      stop one and forget it")
+        "       {0} --stop <id>      stop one and forget it\n"
+        "       {0} --sweep-runs     delete for good the kept runs nothing keeps any more")
 STOPPING = 30  # seconds a stopped session is given to end
 
 
@@ -100,6 +103,8 @@ def stop(held, s):
 
 def main(argv, prog="run.sh"):
     try:
+        if argv == ["--sweep-runs"]:  # SVC-61: the timer's, or by hand
+            return records.sweep_deleted_runs(dict(os.environ), say)
         if argv == ["--list"]:
             say("\n".join(listing(sessions.connect().list())))
             return 0

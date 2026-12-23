@@ -187,7 +187,7 @@ describe('SettingsCards', () => {
       const draft: JsonObject = {};
       at('role', draft);
       expect(titles()).toEqual(['General', 'Group work', 'Group home']);
-      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing', 'Demo']);
+      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing', 'Demo', 'Triggers']);
       expect(labels('group-work')).toEqual(['Target', 'Tokens', 'Prefix']);  // the sandbox's own first
       expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name; the sandbox's under none
       expect(card('group-home').textContent).toContain('Minted.');
@@ -225,6 +225,24 @@ describe('SettingsCards', () => {
       expect(demo().getAttribute('aria-checked')).toBe('true');
       fireEvent.click(demo());
       expect(draft).toEqual({});
+    });
+
+    it("a role's form lists its triggers, adds, changes and removes one, offering every plugin's event names (WEB-74, WEB-326)", () => {
+      const eventful = { ...scoped, plugins: [...scoped.plugins,
+        plugin({ name: 'forge', events: { pulls: ['forge.pr.merged', 'forge.pr.opened'] } }),
+        plugin({ name: 'ci', scope: 'system', events: { runs: ['ci.passed', 'forge.pr.merged'] } })] };
+      const draft: JsonObject = { triggers: [{ event: 'ci.passed', message: 'Green.' }] };
+      inForm(() => <SettingsCards declared={eventful} scope="role" groups={['work']} draft={draft} query="" />);
+      const field = (n: string) => card('general').querySelector<HTMLInputElement>(`[name='triggers.${n}']`)!;
+      expect([field('0.event').value, field('0.message').value]).toEqual(['ci.passed', 'Green.']);
+      // Every plugin's, enabled or not, once each.
+      expect([...field('0.event').list!.options].map(o => o.value)).toEqual(['ci.passed', 'forge.pr.merged', 'forge.pr.opened']);
+      fireEvent.click(card('general').querySelector<HTMLButtonElement>('.entries > button.add')!);
+      fireEvent.change(field('1.event'), { target: { value: 'my.own' } });  // a name no plugin declares
+      fireEvent.change(field('1.message'), { target: { value: 'Mine.' } });
+      expect(draft.triggers).toEqual([{ event: 'ci.passed', message: 'Green.' }, { event: 'my.own', message: 'Mine.' }]);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove ci.passed' }));
+      expect(draft.triggers).toEqual([{ event: 'my.own', message: 'Mine.' }]);
     });
 
     it("a role's group card offers the model and the effort only where the group's agent takes them (WEB-186, WEB-187, SET-64)", () => {
@@ -298,6 +316,17 @@ describe('SettingsCards', () => {
       inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c !== 'agents'} extras={[extra('auth'), extra('server', true)]} />);
       expect(nav().map(b => b.dataset.nav)).toEqual(['auth', 'plugin-certs', 'server']);
       expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['auth']);
+    });
+
+    it("leads with the sandbox's General card, before the sheet's own sections, where it has a setting there (WEB-309)", () => {
+      const extra = (key: string, last?: boolean) => ({ entry: { key, title: key }, last,
+        node: <Card query="" card={{ key, title: key, fields: [] }} /> });
+      const withRole = { ...scoped, kernel: { ...scoped.kernel, settings: [...scoped.kernel.settings,
+        { key: 'defaultRole', label: 'Start sessions as', scope: 'system' as const, section: 'general', type: 'role' as const }] } };
+      inForm(() => <SettingsCards declared={withRole} scope="system" draft={{}} query="" shows={c => c !== 'agents'} extras={[extra('auth'), extra('server', true)]} />);
+      expect(nav().map(b => b.dataset.nav)).toEqual(['general', 'auth', 'plugin-certs', 'server']);
+      expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['general']);
+      expect(document.querySelector('select[name=defaultRole]')).not.toBeNull();
     });
 
     it("this machine's form has only its own, every agent's in one Agents block under its name", () => {

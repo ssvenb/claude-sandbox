@@ -44,7 +44,7 @@ stateDiagram-v2
     state "Reported failed; signed in / run deleted all the same" as Failed
 
     [*] --> Load : a run starts
-    [*] --> Outside : a sign-in succeeded, or a run deleted for good
+    [*] --> Outside : a sign-in succeeded, or a run deleted for good (its last session deleted and nothing keeping it, or the sweep, SVC-53, SVC-57)
     Outside --> HooksRun : hooks registered (AGT-78, AGT-79)
     HooksRun --> Failed : a hook raises (AGT-81)
     HooksRun --> [*]

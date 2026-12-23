@@ -75,6 +75,11 @@ def test_roles_are_written_read_and_deleted(home):
     ("coder", {"demo": "yes"}, r"role 'coder': \.demo must be true or false \(got: \"yes\"\)"),  # DEV-76
     ("coder", {"demo": 1}, r"role 'coder': \.demo must be true or false"),
     ("coder", {"groupSettings": {"work": {"demo": True}}}, r"holds settings only, not demo"),  # the role's, every group alike
+    ("coder", {"triggers": {"event": "e", "message": "m"}}, r"\.triggers must be a list"),  # WEB-327
+    ("coder", {"triggers": None}, r"\.triggers must be a list"),
+    ("coder", {"triggers": [{"event": "e", "message": "m"}, {"event": ""}, "e", {"event": "e", "message": "m", "x": 1}, {"event": 1, "message": "m"}]},
+     r"\.triggers: .* not so at index 1, 2, 3, 4$"),
+    ("coder", {"groupSettings": {"work": {"triggers": []}}}, r"holds settings only, not triggers"),  # the role's, every group alike
     ("coder", {"groupSettings": []}, ".groupSettings must be an object keyed by project group"),
     ("coder", {"groupSettings": {"play": {}}}, r"no project group 'play' \(there: work, home\)"),
     ("coder", {"groupSettings": {"work": []}}, r'\.groupSettings\["work"\] must be an object'),
@@ -92,6 +97,25 @@ def test_a_role_is_checked_before_it_is_written(home, name, role, error):
     with pytest.raises(ValueError, match=error):
         roles.write_role(name, role)
     assert not (home / "roles.json").exists()
+
+
+def test_a_roles_triggers_are_written_as_they_are(home):
+    """WEB-327, ORC-269: a list of {event, message}, any event name, both non-empty strings; or none."""
+    triggers = [{"event": "github.pr.ci-passed", "message": "CI passed on #{number}."}, {"event": "my.own", "message": "Mine."}]
+    roles.write_role("coder", {"triggers": triggers})
+    roles.write_role("plain", {"triggers": []})
+    assert roles.read_roles()["config"] == {"coder": {"triggers": triggers}, "plain": {"triggers": []}}
+
+
+def test_default_role_is_defaultRole_only_where_it_names_a_role(home, tmp_path):
+    """WEB-309, WEB-311: unset, or naming no role of roles.json: none (the first role)."""
+    roles.write_role("coder", {})
+    roles.write_role("reviewer", {})
+    assert roles.default_role() is None
+    (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work"], "defaultRole": "reviewer"}))
+    assert roles.default_role() == "reviewer"
+    roles.delete_role("reviewer")
+    assert roles.default_role() is None
 
 
 def test_a_roles_demo_switch_is_written_and_read_as_it_is(home):

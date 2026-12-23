@@ -2,7 +2,7 @@ import { BusyButton } from '../common/BusyButton';
 import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
 import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
-import { isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
+import { cut, isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { HomeLink } from '../common/HomeLink';
 import { Icon } from '../common/Icon';
@@ -20,7 +20,7 @@ interface Props {
   startedBy?: string;
   /** How it is doing, or null once it ended. */
   state: SessionStatus | null;
-  /** What its project's plugins tie to its run, and what it publishes: its pull request, its ports. */
+  /** What its project's plugins list of its run (its pull request, on the branch it works on), and what it publishes: its ports. */
   items: Item[];
   /** What its project's plugins put beside its state, and with its buttons (see plugins.ts). */
   bar: ReactNode;
@@ -52,7 +52,7 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
       {start}
       <HomeLink />
       <div className="who">
-        <b title={session.title || ''}>{titled(session)}</b>
+        <b title={cut(session.title || '')}>{titled(session)}</b>
         <span title={role?.description ?? ''}>{[placeName(session) + (isGroupRun(session) ? ' (project group)' : ''), session.run_id, role && roleName(role), agent].filter(Boolean).join(' / ')}</span>
         {startedBy && <span className="parent" title={startedBy}>{startedBy}</span>}
       </div>

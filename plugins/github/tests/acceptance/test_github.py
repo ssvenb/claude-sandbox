@@ -125,9 +125,16 @@ def test_GH_08_a_pull_request_on_the_runs_repo_without_a_base_targets_the_runs_t
 
 
 def test_GH_09_GH_10_the_agent_is_briefed_on_what_its_tokens_may_do_and_on_seeing_ci_to_green(container):
+    """GH-09; GH-10: seeing its pull request's CI through to green is in the briefing, which tells the
+    session it learns of its CI's results from the messages its role's triggers send it (ORC-272), and
+    not to wait for, watch or poll its checks (no `gh pr checks --watch`)."""
     run = container(REPO_URL=REPO_URL).ok()
     assert "which it may use with these permissions and no others: contents: write, metadata: read, pull_requests: write" in run.prompt
-    assert "gh pr checks --watch" in run.prompt and "CI is green" in run.prompt
+    assert "CI is green" in run.prompt
+    assert "--watch" not in run.prompt and "gh run watch" not in run.prompt, \
+        f"GH-10: the briefing still tells the session to watch its checks: {run.prompt}"
+    assert "trigger" in run.prompt.lower() and "message" in run.prompt.lower(), \
+        f"GH-10: the briefing does not say the CI's results come as messages of its role's triggers: {run.prompt}"
 
 
 @pytest.mark.parametrize("granted, briefed", [
@@ -208,7 +215,7 @@ def test_GH_25_github_answering_with_an_error_is_a_note_in_one_line_and_the_bran
     said = viewed()
     assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls"]
+    assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls", "github runs"]  # GH-41: branch-ci's too
     assert all(f"HTTP {fail}" in n and "Bad credentials" in n and "\n" not in n for n in notes)
 
 
@@ -221,7 +228,7 @@ def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, vie
     said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
     assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
     notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert len(notes) == 3 and all("\n" not in n for n in notes)
+    assert len(notes) == 4 and all("\n" not in n for n in notes)  # pulls, issues, branches, branch-ci (GH-41)
 
 
 

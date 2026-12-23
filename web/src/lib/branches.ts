@@ -15,10 +15,9 @@ export interface BranchChoice {
   by?: string;
 }
 
-/** The branch a session works on: the one it was started on, else its run's own, as a plugin tied
- *  it to the run; "" while neither is known. */
-export const branchOf = (s: Session, info: ProjectInfo | undefined): string =>
-  s.branch || (s.run_id && info?.branches?.find(b => b.run_id === s.run_id)?.branch) || '';
+/** The branch a session works on: its run's record's (SET-82), else the one it was started on, as
+ *  the server says it; "" while neither is known. */
+export const branchOf = (s: Pick<Session, 'branch'>): string => s.branch || '';
 
 /** A project's branches to pick from: those its plugins listed (newest first, as the server sorts
  *  them), and the open pull requests' branches it did not list; never the repo's default branch. */
@@ -30,7 +29,7 @@ export function branchChoices(project: string, info: ProjectInfo | undefined, se
   // Never the repo's default branch, which no session works on (WEB-30, GH-33, GW-42).
   return listed.filter(b => !(info?.branches ?? []).some(d => d.default && d.branch === b.branch)).map(b => {
     const pull = pulls.find(p => p.branch === b.branch)?.ref ?? undefined;
-    const s = mine.find(s => branchOf(s, info) === b.branch);
+    const s = mine.find(s => branchOf(s) === b.branch);
     const role = s && roleOf(s, roles);
     return { branch: b.branch, date: b.date, ...(pull ? { pull } : {}), ...(s ? { by: (role ? roleName(role) + ': ' : '') + titled(s) } : {}) };
   });

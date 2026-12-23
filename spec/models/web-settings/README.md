@@ -24,6 +24,7 @@ stateDiagram-v2
     Save --> Refused : a value not of its type (WEB-55)
     Save --> Refused : a role setting or a list of roles names no role of roles.json, named (WEB-185)
     Save --> Refused : a role's model for a group the agent's readable list lacks and roles.json does not already hold, named (WEB-281)
+    Save --> Refused : a role's triggers not a list of exactly a non-empty event and message each, the setting and entries named (WEB-327)
     Save --> Written : otherwise (WEB-56, WEB-57)
     [*] --> Delete
     Delete --> ProjectGone : a project with no sessions (WEB-66)

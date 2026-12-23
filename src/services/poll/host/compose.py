@@ -3,23 +3,24 @@ gave. It knows no plugin and runs nothing of one: it is handed data, each part a
 it applies in (plugin priority, ties by name), and says what the page draws.
 
     view = compose([{"owner": "github", "view": {...}, "filters": []},
-                    {"owner": "git-workspace", "view": {}, "filters": [["tie", '.branch[-6:]']]}],
+                    {"owner": "mapper", "view": {}, "filters": [["map", '.title |= ascii_upcase']]}],
                    base={"checkout": "..."})
 
 A part's `view` has any of `lists` (sections: `{title, items}`), `run_items`, `session_items`,
 `live`, `branches`, `branches_error`, `notes`, and the declarations `commands`, `servers`,
-`on_status`. Its `filters` are jq filters in the order its owner gave them, each `["tie", F]`
-or `["map", F]`: once every part is in, each part's filters are applied, in the parts' order, to the
-items of the parts before it alone, never its own (PLG-29..PLG-31):
+`on_status`. Its `filters` are jq filters in the order its owner gave them, each `["map", F]`:
+once every part is in, each part's filters are applied, in the parts' order, to the items of the
+parts before it alone, never its own (PLG-30, PLG-31):
 
-    tie   hands each item (a section's, a run item) and each branch to the run F names for it (a run's
-          id: the item gets it as `run_id`; null or "" leaves it be)
     map   rewrites each item (a section's, a run item) to what F makes of it
+
+There is no tie filter (PLG-67): which run works on a branch is the run's record's to say (SET-82).
 
 A filter that fails, or runs longer than FILTER_TIMEOUT seconds (jq is killed then), leaves the
 items as they were, and the view says so, naming its owner.
 
-check(part, owner) is what a part may be: a source's answer is held to it before it is composed.
+check(part, owner) is what a part may be: a source's answer is held to it before it is composed. A part
+may have other keys beside those, which the view keeps as they are (PLG-23).
 """
 from __future__ import annotations
 
@@ -27,15 +28,13 @@ import json
 import subprocess
 import threading
 
-FILTER_TIMEOUT = 5  # seconds a tie or map filter may take (a plugin's jq, which may never end)
+FILTER_TIMEOUT = 5  # seconds a map filter may take (a plugin's jq, which may never end)
 LISTS = ("lists", "run_items", "session_items", "live", "notes")   # each part's laid one after the other
 DECLARED = ("commands", "servers", "on_status")                    # by owner: {owner: ...}
 
-# The items a filter applies to: a section's and the run items; a tie, the branches as well.
+# The items a filter applies to: a section's and the run items.
 _ITEMS = "(.lists[]?.items[]?, .run_items[]?)"
-_TIE = "(.lists[]?.items[]?, .run_items[]?, .branches[]?)"
 PROGRAMS = {
-    "tie": _TIE + ' |= (. as $i | ($i | ({})) as $r | if ($r // "") == "" then $i else $i + {{run_id: $r}} end)',
     "map": _ITEMS + " |= ({})",
 }
 
@@ -49,7 +48,7 @@ def compose(parts: list[dict], base: dict | None = None, runner: Runner | None =
     for k, part in enumerate(parts):
         filters = part.get("filters") or []
         for f in filters if isinstance(filters, list) else [filters]:
-            kind = f[0] if isinstance(f, list) and f and isinstance(f[0], str) else "tie or map"
+            kind = f[0] if isinstance(f, list) and f and isinstance(f[0], str) else "map"
             if k == 0:
                 continue  # nothing before it to apply to
             try:
@@ -109,7 +108,7 @@ RUNNER = Runner()  # this process's, unless a caller has one of its own
 
 
 def apply(kind: str, text: str, views: list[dict], runner: Runner | None = None) -> list[dict]:
-    """`views` with a tie or map filter (`text`, jq) applied to each one's items. ValueError where
+    """`views` with a map filter (`text`, jq) applied to each one's items. ValueError where
     jq refuses it."""
     if kind not in PROGRAMS or not isinstance(text, str) or not text.strip():
         raise ValueError(f"not a filter: {kind} {text!r}")
@@ -134,6 +133,11 @@ def merge(views: list[dict], base: dict | None = None) -> dict:
         for key in DECLARED:
             if isinstance(view.get(key), dict):
                 out[key].update(view[key])
+        # Any other key a source returned, kept as it gave it (PLG-23): a later part's over an earlier's.
+        for key, value in view.items():
+            if key not in LISTS and key not in DECLARED and key not in ("branches", "branches_error") \
+                    and key not in (base or {}):
+                out[key] = value
     return out
 
 
@@ -143,8 +147,8 @@ DICTS = lambda v: isinstance(v, list) and all(isinstance(x, dict) for x in v)  #
 
 def check(part, owner: str) -> dict:
     """`part`, a source of plugin `owner`'s answer, as the composer takes it; ValueError naming
-    what is wrong with it: a key that is none of a part's, a value not of its key's shape, a
-    declaration of another plugin's."""
+    what is wrong with it: a value not of its key's shape, a declaration of another plugin's. Other
+    keys are kept (PLG-23)."""
     if not isinstance(part, dict):
         raise ValueError(f"its part is {type(part).__name__}, not an object")
     shapes = {
@@ -156,10 +160,10 @@ def check(part, owner: str) -> dict:
         "branches_error": lambda v: isinstance(v, str),
         "on_status": lambda v: isinstance(v, dict) and all(STRINGS(a) and a for a in v.values()),
     }
-    wrong = sorted(k for k in part if k not in shapes)
+    wrong = sorted(k for k in part if k in DECLARED and k not in shapes)  # declared at register alone
     if wrong:
         raise ValueError(f"its part has what no part has: {', '.join(map(str, wrong))}")
-    bad = sorted(k for k, v in part.items() if v is not None and not shapes[k](v))
+    bad = sorted(k for k, v in part.items() if k in shapes and v is not None and not shapes[k](v))
     if bad:
         raise ValueError(f"its part's {', '.join(bad)} not of their shape")
     theirs = sorted(k for k in (part.get("on_status") or {}) if k != owner)

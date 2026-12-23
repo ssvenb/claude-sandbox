@@ -74,6 +74,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
  ║     runs: start · resume · remove · the same as a process of its own                                    ║
+ ║     a run's record (runs/<RUN_ID>.json): branch, target, project, role, parent; kept, marked deleted,   ║
+ ║     while an open item is listed on its branch or a child is kept · sweep_deleted_runs (--sweep-runs)   ║
  ║     runs: open_run · close_run · forget_run on every service; the services' client wrappers             ║
  ║     the job commands the services run: run job · mint · provider · catalog · source · action            ║
  ╚══════════════╤══════════════════════════════════════╤══════════════════════════════════╤════════════════╝
@@ -82,7 +84,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ╔═══════════════════════════════════════════╗  ╔═══════════════════════════════════╗     │ directly
  ║ L4  PLUGIN INTERFACE  interfaces/plugin/  ║  ║ L4  AGENT INTERFACE               ║     │
  ║  plugin.json · plugin.py: register(api)   ║  ║     src/interfaces/agent/         ║     │
- ║  (host hooks · sources · actions · tie/map║  ║     agent.json · host/ container/ ║     │
+ ║  (host hooks · sources · actions · map    ║  ║     agent.json · host/ container/ ║     │
  ║   · declarations) · container/: shell     ║  ║  ┌─────────────────────────────┐  ║     │
  ║                                           ║  ║  │ agents/claude agents/copilot│  ║     │
  ║  ┌─────────────────────────────────────┐  ║  ║  │  agents/deepseek            │  ║     │
@@ -171,7 +173,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 ```
  web UI server (drivers/web)     delegation service (drivers/orchestrator)    run.sh (drivers/cli)
-   │ every service: the driver     │ sessions · views (wait_sessions)            │ sessions
+   │ every service: the driver     │ sessions · views (events → triggers)        │ sessions
    │                               │      ▲ a run's socket, mounted into its     │ (in a terminal:
    │                               │      │ container at /run/delegation         │  its shell's env)
    ▼                               ▼      │                                      ▼
@@ -186,6 +188,11 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
    delegation   delegation/   ── the orchestrator runs' sockets (its unit is the orchestrator driver's)
    poll         poll/         ── jobs: a project's catalog; one action; a worker per source, its calls one at a time
  every job and every holder in a systemd scope of its own: a daemon's restart ends none of them
+
+ claude-sandbox-sweep-runs.timer (a systemd user timer install.sh registers beside the units, hourly)
+   └─ run.sh --sweep-runs → the driver interface's sweep_deleted_runs: for each project a kept run names,
+      poll's refresh; each kept run with no open item on its branch, and no kept child, forgotten
+      (forget_run on every service); a project whose refresh failed is skipped
 ```
 
 Every service daemon is a systemd user unit, enabled and started by install.sh (SVC-03; lingering on, SVC-04); a client
@@ -323,7 +330,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `web/index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back (WEB-282, WEB-283) |
 | `web/package.json`, `web/package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the core's `web/package.json`, and the pages load nothing of them from elsewhere (WEB-289..WEB-291, SEC-85) |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`.
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`, `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
 
 ### `plugin.py` — `register(api)`
 
@@ -332,10 +339,11 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `on_start`, `after_host_stages`, `on_exit` | in the run's job (the sandbox service's run job, one process per run); handed `run` |
 | `credential(name, interval, mint, timeout)` | a timed credential: `mint(run)` as a job of the credentials service, first after the host stages, then every `interval` seconds (CRED-06) |
 | `source(name, interval, fn, timeout)`, `action(name, fn)` | in the polling service, a source's calls one at a time in its source's job worker, each action a job; handed `view` |
-| `tie(jq)`, `map(jq)` | by the view's composer, over lower-priority plugins' items |
+| `events(source, fn)` | in the polling service, in that source's job worker, after each of its calls that answers where a previous result exists: `fn(previous, current)`, the source's last two results as it returned them, previous kept across a new catalog; with no previous (a restart, a first poll, a new source) no call, that answer a baseline with no events (POLL-40, POLL-41, PLG-69), returns `[{name, branch, fields}]`; the names its manifest declares for the source alone are sent (POLL-42) |
+| `map(jq)` | by the view's composer, over lower-priority plugins' items |
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
-| `provide(name, fn)` | an operation the core declares (`forge.create-branch`, `forge.merge`; PLG-55), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
+| `provide(name, fn)` | an operation its manifest declares (the github plugin's `forge.create-branch`, `forge.merge`; PLG-55, PLG-68), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
 
 `run` offers, each a call of the service that owns it on the service interface as `plugin:<name>@<run>`:
 
@@ -362,7 +370,7 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 | `on_start` | in the run's host stage, after every plugin's host stage; handed `run` |
 | `after_host_stages`, `on_exit` | as a `plugin.py`'s |
 | `after_sign_in` | by the driver interface (`agents.py`), after a sign-in on the dashboard |
-| `forget_run` | by the driver interface, once a run is deleted; handed its RUN_ID |
+| `forget_run` | by the driver interface, once a run is deleted for good (at its last session's delete, or by the sweep for a kept run); handed its RUN_ID |
 
 `run` is a `plugin.py`'s, as `agent:<name>@<run>`, plus `agent_auth_provided` and the agent service's home copy helpers `agent_home()`, `agent_home_copy(source, target, exclude)`, `agent_home_put(path, data)`, `agent_home_remove(path)` and `agent_home_prune(keep)` (AGS-02..AGS-04); an agent writes no file of the run's itself. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
 
@@ -384,8 +392,10 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 
 ### The provider interface
 
-The core declares operations, and plugins provide them, so that a driver uses a plugin's work without
-naming the plugin (rule 1). The forge operations (PLG-55) are the first:
+A plugin declares the operations it provides in its manifest (`operations`, PLG-68) and provides them,
+so that a driver asks for one by its name alone and uses a plugin's work without naming the plugin
+(rule 1); the core declares none (PLG-55). The forge operations, which the github plugin declares
+(GH-26), are the first:
 
 | Operation | Takes | Answers |
 |---|---|---|
@@ -400,10 +410,11 @@ naming the plugin (rule 1). The forge operations (PLG-55) are the first:
    polling service: the one enabled provider's action, a job (POLL-18), as plugin:<name>
           │   none → "nothing provides it" · two or more → a configuration error naming them
           ▼
-   its answer, checked against the declared shape, the declared fields alone handed on
+   its answer, checked against the shape its manifest declares, the declared fields alone handed on
 ```
 
-An operation the core does not declare is refused at `register` (PLG-57). `tests/unit/test_architecture.py`
+An operation, or a source given an events function, that the plugin's manifest does not declare is
+refused at `register` (PLG-57). `tests/unit/test_architecture.py`
 holds the core to rule 1 here too: no plugin name, and no path to a plugin's section of the settings
 (`plugins.<name>`), as a string literal in the code under `src/`, `drivers/` or `web/src`; comments,
 docstrings and test code may name them (PLG-63).
@@ -439,11 +450,13 @@ A plugin's setting may take the keys it allows from a file of the plugin's: `key
 |---|---|
 | `lists` | sections of items on the project's panel |
 | `run_items`, `session_items`, `live` | items on a run's session row |
-| `branches`, `branches_error` | the start box's branches |
+| `branches`, `branches_error` | the start box's branches; the one marked `default` is the repo's default branch, which the delegation service takes as a session's target where its run's record marks the target as the default branch (ORC-284) |
 | `notes` | why there is nothing to list |
 | `on_status` | a status command |
 
-An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`.
+An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`. A source may
+return other keys, and items other fields, beside these: the view keeps all of it, and each client takes what it
+needs (PLG-23).
 An item's `on_delete` is `{action, arg, option?, ask?}`: `option` is the label of a button of its own in the delete dialog (WEB-294, PLG-66); without one, `ask` is the question of a Yes/No notice of its own (WEB-297).
 
 ## The driver interface
@@ -479,15 +492,19 @@ Route keys: `allowMethods`, `allowPaths`, `auth.credential` \| `auth.provider` +
  web UI server ──────┐   driver interface `views` (the driver alone):
  delegation service ─┘   hello · get · subscribe · want · refresh · action   (the service interface's wire)
                          provided(project, name, arg): the one enabled provider's action (PLG-58)
+                         subscribe streams the view and, beside it, the project's events {name, branch, fields}
           ▼
  polling service (L3, a systemd user unit)   $HOME/.local/state/claude-sandbox/poll/daemon.sock (0700)
-   cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → tie → map
+   cache per project (memory) · schedule: min(interval, open wants) · compose.py: priority → map
           │ the service interface's job runner, own session, own scope:
           │   catalog P, action P PLUGIN NAME ARG: a short-lived job each
           │   worker P PLUGIN NAME: one long-lived job worker per source of a project with open wants,
           │     its calls one at a time · a timeout kills that worker alone
           │   after a new catalog, old workers finish their running call and end
           │   leftover processes swept only when a job or worker ends or is killed
+          │   a source with an events function: after a call that answers, fn(previous, current) in the same
+          │     worker; previous kept in memory across a new catalog (none after a restart or a first poll: no call);
+          │     its events, those its manifest declares alone, sent once to the project's subscribers
           ▼
  views.py job: paths · catalog P · worker P PLUGIN NAME · action P PLUGIN NAME ARG
           ▼
@@ -538,8 +555,11 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |
 | Demo lock per branch (DEV-80..92) | the sandbox service's sessions, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation`; served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
+| Event triggers (ORC-269..ORC-276) | `drivers/orchestrator`: the delegation service watches every session of the sandbox service, wants and subscribes to each project with a live session whose role's `triggers` (taken at its start) are not empty, and sends each event's filled message (field values as tagged, cut, control-free data, ORC-283) to the live sessions one of whose branches is the event's (ORC-284: the branch its run's record works on, and the run's target branch the record keeps, SET-88, the default branch named by the project's view as last sent; never the branches of an orchestrator's sessions) through `held.prompt`, once per trigger, each time the polling service sends one, keeping no record of events sent; a message to an orchestrator's own session ends its open `wait_sessions` with an empty list (ORC-285); a session's triggers from its start are kept in its run's record, so that they hold across restarts (ORC-270); an ended session's is dropped and logged |
 | Orchestrator's branches and merges | `drivers/orchestrator` → `views.provided` → the forge provider's action (the github plugin's `api.provide`, GH-26); the orchestrator's branch on the project it was started on is created at run start through the same route (`views.provided` → `forge.create-branch`, ORC-236) |
 | The run's branch | worked out once by the driver interface (`runs.py`) and kept with the run (SET-78); git-workspace reads `RUN_BRANCH`, the delegation service the kept name (ORC-180) |
+| A pull request's run | the run's record keeps the branch it works on, its project, role and parent (SET-82, SET-83), and its target branch as resolved at creation, `{branch}` expanded, or that it is the default branch (SET-88); the web UI looks a pull request's head branch up among the records (WEB-44): **Resume** the top orchestrator run (WEB-312), else **Continue on this branch** (WEB-316) |
+| Deferred forget | deleting a run's last session forgets it, or keeps it marked deleted while an open item is listed on its branch or a child of it is kept (SVC-53..SVC-56); the sweep timer alone forgets a kept run later (SVC-57..SVC-65), since no service daemon calls another (rule 8) |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run, a child of the run's job: its socket from `run.pass_socket` (inherited), its token on an inherited descriptor, its keys, known hosts and log in plugin data, the agent's key via `put_credential` / `remove_credential` |
 | VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |
 | dev-server's and gcp-vm's web UI items | entries of the run in the plugin data service, read back by their sources (DATA-09) |

@@ -30,13 +30,14 @@ describe('items', () => {
     expect(liveItems({ ...session(), items: undefined } as never)).toEqual([]);
   });
 
-  it("gives what plugins tied to runs: from their sections, listed for runs only, and put on a run's session", () => {
+  it("gives what plugins list of a run: what is on its branch, then its session's items (naming it), each once (PLG-67)", () => {
     const said = project({
-      lists: [{ title: 'PRs', items: [item({ url: 'tied', run_id: 'r' }), item({ url: 'loose' })] }],
-      run_items: [item({ url: 'run only', run_id: 'r' }), item({ url: 'no run' })],
-      session_items: [item({ url: 'on session' })],
+      lists: [{ title: 'PRs', items: [item({ url: 'on it', branch: 'b' }), item({ url: 'named', run_id: 'r' }), item({ url: 'loose' })] }],
+      run_items: [item({ url: 'run only', branch: 'b' }), item({ url: 'on it', branch: 'b' }), item({ url: 'elsewhere', branch: 'c' })],
+      session_items: [item({ url: 'on session', run_id: 'r' }), item({ url: 'another run', run_id: 'x' })],
     });
-    expect(runItems(said).map(i => i.url)).toEqual(['tied', 'run only', 'on session']);
+    expect(runItems(said, 'r', 'b').map(i => i.url)).toEqual(['on it', 'run only', 'on session']);
+    expect(runItems(said, null, '').map(i => i.url)).toEqual([]);
   });
 
   it('adds a section for each run item that names one, to an existing one of that title if there is', () => {

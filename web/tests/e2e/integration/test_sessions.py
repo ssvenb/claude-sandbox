@@ -46,8 +46,8 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
 
 def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     board.resume()
-    # How it is doing is the colour along its top, and nothing else: no lamp, no word for it.
-    assert board.query_selector(".window .lamp, .window .spin, .window .state") is None and "Idle" not in board.inner_text(".window")
+    # How it is doing is the colour along its top, and nothing else: no dot, no word for it (WEB-320).
+    assert board.query_selector(".window > .dot, .window > .lamp, .window .spin, .window .state") is None and "Idle" not in board.inner_text(".window")
     # A strip cut to the card's own rounded shape: a layer as large as the card, painted 4px deep.
     strip = board.eval_on_selector(".window.idle", "e => { const c = getComputedStyle(e, '::before'), r = e.getBoundingClientRect();"
                                    " return [c.backgroundImage, c.borderTopLeftRadius, Math.abs(parseFloat(c.width) - r.width) < 0.5]; }")
@@ -59,9 +59,9 @@ def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     stop, delete, card = (board.locator(q).bounding_box() for q in
                           (".window button[aria-label='Stop session']", ".window button[aria-label='Delete session']", ".window"))
     assert stop["y"] - card["y"] < 20 and stop["x"] < delete["x"] and card["x"] + card["width"] - delete["x"] - delete["width"] < 20
-    # Its pills (its preview, its pull request) on top, beside those buttons, and its name under them.
-    pill, name = (board.locator(q).bounding_box() for q in (".window .chips a.chip >> nth=0", ".window .open"))
-    assert pill["y"] - card["y"] < 20 and pill["x"] - card["x"] < 30 and pill["y"] + pill["height"] <= name["y"]
+    # Its badges (its preview; its pull request is on its branch's heading) in a row at its foot, under its name (WEB-320, WEB-321).
+    badge, name = (board.locator(q).bounding_box() for q in (".window .badges a.badge >> nth=0", ".window .open"))
+    assert card["y"] + card["height"] - badge["y"] - badge["height"] < 20 and badge["x"] - card["x"] < 30 and name["y"] + name["height"] <= badge["y"]
     board.click(".window button[aria-label='Stop session']")
     board.wait_for_selector(".window", state="detached")  # stopped, not opened
 
@@ -73,10 +73,11 @@ def test_the_dashboard_shows_the_sessions_waiting_on_you_first(board):
     board.resume()  # a second one, idle after its boot
     board.wait_for_selector(".window.idle")
     board.wait_for_selector(".window.question")
-    first, second = board.query_selector_all(".window")
+    # By branch: RUN's (its record's) first, the new one's not known yet last (WEB-164, WEB-166).
+    first, second = board.query_selector(".window.question"), board.query_selector(".window.idle")
     assert "question" in first.get_attribute("class") and first.query_selector(".open").inner_text() == "please ask me"
     assert "An earlier answer." in second.query_selector(".doing").inner_text()  # idle: what it last said
-    assert [c.text_content() for c in second.query_selector_all("a.chip")] == ["✕#3", "⇥#2", "preview"]
+    assert [c.get_attribute("aria-label")[:17] for c in second.query_selector_all("a.badge")] == ["preview The run's"]  # its pull requests: on its branch's heading (WEB-163)
     again_opens_nothing(board, lambda: board.click(".window.question .open"))  # its tab is open already
     assert board.input_value(".starter textarea") == ""
 

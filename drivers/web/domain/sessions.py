@@ -10,9 +10,9 @@ import secrets
 import threading
 import time
 
-from domain import errors, messages, plugins, projects, state
+from domain import errors, messages, plugins, projects, recorded, state
 
-from interfaces.driver.host import BRANCH, Die, Repeated, agents, config, get_logger, runs
+from interfaces.driver.host import BRANCH, Die, Repeated, config, get_logger, records, runs
 from interfaces.driver.host import sessions as held
 
 RUN_ID = held.RUN_ID
@@ -95,11 +95,16 @@ class Session:
         return state.described.get(self.project, {}).get("plugins", []) if self.project else []
 
     def worked_on(self):
-        """The branch it works on: the one it was started on, else, for a project group's run started on
-        a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the orchestrators band
-        to show (WEB-308); "" while neither is known."""
-        if self.branch or not (self.group and self.project and self.run_id):
+        """The branch it works on: the one its run's record keeps (SET-82) where this machine keeps
+        it, of the session's project; else the one it was started on; else, for a project group's run
+        started on a project (ORC-231), the run's own as the sandbox kept it (SET-78), for the
+        orchestrators band to show (WEB-308); "" while none is known. A project group's run on no
+        project works on no project's branch."""
+        if not self.project:
             return self.branch
+        found = recorded.works_on(self.run_id, self.project)
+        if found or self.branch or not (self.group and self.run_id):
+            return found or self.branch
         if not getattr(self, "kept", ""):
             self.kept = config.kept_branch(dict(os.environ), self.run_id)
         return self.kept
@@ -108,7 +113,7 @@ class Session:
         """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
         project, live = self.project, self.project and self.exit is None
         return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "started", "exit")},
-                "branch": self.worked_on(),
+                "branch": self.worked_on(), "resumable": recorded.own_branch(self.run_id),
                 "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
                 "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
                 "run_plugins": self.enabled(),
@@ -282,11 +287,14 @@ def restore():
     threading.Thread(target=follow, daemon=True).start()
 
 
-def forget_run(run_id):
-    """A run whose last session was deleted: what its agent kept of it on this machine (its home
-    copy, the run's conversations) goes, through the driver interface. Says what failed."""
+def forget_run(run_id, project=""):
+    """A run whose last session was deleted (SVC-53): deleted for good through the driver interface
+    (what its agent kept of it on this machine, its home copy with the run's conversations, goes), or
+    kept, its record marked deleted, while an open item is listed on its branch, the project's view
+    cannot be trusted, or a run it started has a record (SVC-54..SVC-56). `project`: the session's,
+    for a record that keeps none. Says what failed."""
     try:
-        return agents.forget_run(run_id)
+        return records.delete_run(dict(os.environ), run_id, project)
     except Die as e:
         return [str(e)]
 

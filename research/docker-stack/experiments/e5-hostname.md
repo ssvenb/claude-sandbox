@@ -2,7 +2,7 @@
 
 # E5: the hostname under host networking
 
-It bears on ASM-11 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so the rows stay `untested` until a PoC engineer's verdict decides them.
+It bears on ASM-11 ([../../assumptions.md](../../assumptions.md)). It is no `lab/` experiment, so it did not decide the rows; the `lab/` experiments of 2026-12-20 did ([../lab-verdicts.md](../lab-verdicts.md)).
 
 Run on 2026-12-20 in this session's sandbox (see [E1](e1-peercred.md) for the setup).
 

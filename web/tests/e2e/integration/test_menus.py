@@ -2,7 +2,7 @@
 web/tests/e2e/conftest.py (`board`)."""
 import json
 
-from support.browser import choices, choose
+from support.browser import RUN, choices, choose
 
 
 def test_the_gear_configures_the_projects_plugins_in_its_file(board):
@@ -232,12 +232,12 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     # …which its chat's header names, and so does its window on the board.
     tab.value.wait_for_selector("#bar .who span:has-text('/ reviewer')")
     tab.value.close()
-    board.wait_for_selector(".window .chips .role:text-is('reviewer')")
+    board.wait_for_selector(".window .badge.role[aria-label='Role: reviewer']")
     started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 
     # …and on the branch of the open pull request picked, which the run is given again (--branch).
-    assert choices(board, "Branch") == ["New branch", "fix/by-hand"]  # #3 says no branch; #2 is merged
+    assert choices(board, "Branch") == ["New branch", f"claude-code/20261112-{RUN}", "fix/by-hand"]  # #3's and #4's; #2 is merged
     choose(board, "Branch", "fix/by-hand")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
@@ -257,7 +257,7 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "Authentications", "CA certificates", "GitHub", "Server"]
+        "General", "Authentications", "CA certificates", "GitHub", "Server"]
     # GH-19: the role an issue's Resolve runs as, this machine's (github's): unset, asked each time.
     board.click("[data-nav='plugin-github']")
     assert board.eval_on_selector("[data-card='plugin-github'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
@@ -359,6 +359,7 @@ def test_the_menus_settings_edit_your_authentications(board):
     auth.chmod(0o600)  # AUTH-05: a file its group or others may read is refused
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
+    board.click("[data-nav='auth']")  # the sandbox's General card leads (WEB-309)
 
     # Authentications: an entry each, its fields those of its type; what the form has none for is kept.
     assert board.input_value("input[name='auth.0.appId']") == "1"

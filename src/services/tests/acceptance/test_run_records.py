@@ -1,6 +1,6 @@
 """REQUIREMENTS.md › Services › The sandbox service: the runs' records and the agents' last offers (SBX-17, SBX-18),
-one sweep at a time (SBX-19), what forget_run leaves of a run (SVC-36), and where the records lie (SVC-10, STO-12,
-SEC-93). Asked on the service's socket as the driver interface asks (acceptance/services.py). The wire, whose terms
+one sweep at a time (SBX-19), what forget_run leaves of a run (SVC-36), where the records lie (SVC-10, STO-12,
+SEC-93), and the plugins an open run started with (WEB-305). Asked on the service's socket as the driver interface asks (acceptance/services.py). The wire, whose terms
 are the storage port's (ARCHITECTURE.md › The storage port), as `runtime` has the runtime port's:
 
     records {"op": "record.get" | "record.put" | "record.remove" | "record.list", "args": {<field>: …}}
@@ -8,7 +8,8 @@ are the storage port's (ARCHITECTURE.md › The storage port), as `runtime` has 
         `expect` (a version; null: that there is none yet), `under`; its answers the port's:
         {"value", "version"} | null · a version · true | false · [{"key", "value", "version"}, …]
     sweep {}    a stream: {"ok": …} once the caller holds the sweep, until its connection ends; an error of the
-                kind `conflict` while another's holds it"""
+                kind `conflict` while another's holds it
+    run_plugins {"run": <the run's id on the services>}    [<plugin's name>, …] | null"""
 import json
 import os
 import signal
@@ -239,3 +240,73 @@ def test_SVC_36_forget_run_removes_what_the_service_keeps_of_the_run_but_its_rec
         assert "ok" in ask(records.home, op, {"run": RUN}, name=SANDBOX[1])
     assert not (records.d.directory / "runs" / RUN).exists(), "SVC-36: the run's state is still there"
     assert records.ok("record.get") == {"value": RECORD, "version": version}, "SVC-36: forget_run touched the run's record"
+
+
+# --- WEB-305: the plugins an open run started with ------------------------------------------------------------
+
+STARTED_WITH = {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": RUN_ID, "GH_TOKEN": "hunter2-very-secret"}
+
+
+def opened(records, env, run=RUN) -> None:
+    said = ask(records.home, "open_run", {"run": run, "pid": os.getpid(), "env": env, "agent": "mine",
+                                          "plugins": [{"name": "p", "sibling": False}]}, name=SANDBOX[1])
+    assert "ok" in said, said
+
+
+def run_plugins(records, run=RUN, who=None) -> dict:
+    return ask(records.home, "run_plugins", {"run": run}, who, name=SANDBOX[1])
+
+
+def test_WEB_305_hello_lists_run_plugins_as_the_drivers_alone(records):
+    """WEB-305, SVC-15: `run_plugins` takes the run's id on the services (`run`), is no stream, and is the driver's alone."""
+    with records.d.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
+    assert ops.get("run_plugins") == {"args": {"run": {"type": "string", "required": True}}, "stream": False, "callers": ["driver"]}, \
+        f"WEB-305: the sandbox service lists run_plugins as {ops.get('run_plugins')}"
+
+
+def test_WEB_305_run_plugins_answers_the_open_runs_plugins_and_nothing_else_of_its_environment(records):
+    """WEB-305: two runs open, each answered its own ENABLED_PLUGINS as a list of names, and nothing else (the
+    environment holds a secret); one that started with no plugin, an empty list; the same after a restart of the daemon."""
+    other, bare = "f00000-1a2b3c4d", "f00001-1a2b3c4d"
+    opened(records, STARTED_WITH)
+    opened(records, {**STARTED_WITH, "ENABLED_PLUGINS": "orchestrator"}, other)
+    opened(records, {**STARTED_WITH, "ENABLED_PLUGINS": ""}, bare)
+    for when in ("opened", "the daemon killed and started again"):
+        if when != "opened":
+            records.d.kill()
+            records.d.start()
+        said = [run_plugins(records, run) for run in (RUN, other, bare)]
+        assert said == [{"ok": ["git-workspace", "mermaid"]}, {"ok": ["orchestrator"]}, {"ok": []}], f"WEB-305: {when}: {said}"
+
+
+def test_WEB_305_run_plugins_answers_null_where_no_such_run_is_open(records):
+    """WEB-305: null for a run never opened, though another run of its RUN_ID is open, and for one that was closed."""
+    opened(records, STARTED_WITH)
+    never = run_plugins(records, f"{RUN_ID}-99999999")
+    assert never == {"ok": None}, f"WEB-305: a run never opened: {never}"
+    assert "ok" in ask(records.home, "close_run", {"run": RUN}, name=SANDBOX[1])
+    closed = run_plugins(records)
+    assert closed == {"ok": None}, f"WEB-305: a run that was closed: {closed}"
+
+
+@pytest.mark.parametrize("who", [f"plugin:p@{RUN}", f"agent:mine@{RUN}", "plugin:p"])
+def test_WEB_305_SVC_27_run_plugins_is_refused_to_a_caller_that_is_not_the_driver(records, who):
+    """WEB-305, SVC-27: the open run's own plugin, its agent and a polling job are refused, naming the caller and the op."""
+    opened(records, STARTED_WITH)
+    err = run_plugins(records, who=who).get("error", {})
+    assert err.get("kind") == "refused" and who in err["message"] and "run_plugins" in err["message"], f"WEB-305: {err}"
+
+
+def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records, tmp_path):
+    """WEB-305: the service client's run_plugins(run), given a folder that has the service's socket and none of its
+    files: the open run's plugins, and None once it is closed: it asks the service and reads no run.json."""
+    from interfaces.service.host import sandbox as client
+    (tmp_path / "daemon.sock").symlink_to(records.d.socket)
+    asked = client.Client(folder=tmp_path, env=records.d.env)
+    assert asked.list() == [], "the client does not reach the service through the folder"
+    opened(records, STARTED_WITH)
+    said = asked.run_plugins(RUN)
+    assert said == ["git-workspace", "mermaid"], f"WEB-305: the client answered {said} of an open run"
+    assert "ok" in ask(records.home, "close_run", {"run": RUN}, name=SANDBOX[1])
+    assert asked.run_plugins(RUN) is None

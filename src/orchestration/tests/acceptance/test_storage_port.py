@@ -320,20 +320,25 @@ ASKED = (("record.get", {}), ("record.put", {"value": "new"}), ("record.remove",
 
 
 def refuses(home, store, there, elsewhere) -> None:
-    """Every operation on the record answers `failed`, naming what is in the way; what is `elsewhere` is neither
-    told nor touched."""
+    """Every operation on the record answers `failed`, naming what is in the way: a directory by its name or its path,
+    the file by its path or by the item's collection and key; what is `elsewhere` is neither told nor touched."""
     before = tree(elsewhere)
-    name = there.name if there.suffix != ".json" else there.stem
-    for op, more in ASKED:
-        err = store.error(op, collection="run-records", key=[RUN_ID], **more)
+    is_file = there.suffix == ".json"
+
+    def check(op, err) -> None:
+        said = err["message"]
+        named = str(there) in said or ("run-records" in said and RUN_ID in said) if is_file else there.name in said
         assert err["kind"] == "failed", f"SEC-94: {op}: {err}"
-        assert name in err["message"], f"SEC-94: {op}: the message does not name {there}: {err}"
-        assert "theirs-7" not in err["message"], f"SEC-94, SEC-95: {op}: {err}"
-    if there.suffix == ".json":
+        assert named, f"SEC-94: {op}: the message does not name {there}: {err}"
+        assert "theirs-7" not in said, f"SEC-94, SEC-95: {op}: {err}"
+    for op, more in ASKED:
+        check(op, store.error(op, collection="run-records", key=[RUN_ID], **more))
+    if is_file:
         [listed] = store.ok("record.list", collection="run-records")
-        assert listed["key"] == [RUN_ID] and listed.get("error", {}).get("kind") == "failed", f"SEC-94: record.list: {listed}"
+        assert listed["key"] == [RUN_ID] and "error" in listed, f"SEC-94: record.list: {listed}"
+        check("record.list", listed["error"])
     else:
-        assert store.error("record.list", collection="run-records")["kind"] == "failed"
+        check("record.list", store.error("record.list", collection="run-records"))
     assert tree(elsewhere) == before, "SEC-94: something was written through it"
 
 

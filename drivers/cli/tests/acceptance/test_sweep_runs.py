@@ -1,4 +1,4 @@
-"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-62, SVC-65, SVC-69),
+"""Acceptance tests of the sweep of kept runs (REQUIREMENTS.md › Services: SVC-57..SVC-62, SVC-65, SVC-69, SVC-70),
 through its one interface, `run.sh --sweep-runs` (SVC-61): its output, its exit status, and which
 runs' records on this machine (~/.local/state/claude-sandbox/runs/<RUN_ID>.json, SET-82) are there
 after it.
@@ -14,15 +14,21 @@ A run is made a kept run (its last session deleted while an open item was listed
 SVC-54) by marking its record deleted (`mark_kept`): no command line deletes a session, and the web
 UI's and the orchestrator's deletes need their whole drivers. The mark is the record's
 `"deleted": true`, as the user fixed it (KEPT_MARK)."""
+import contextlib
 import json
+import os
+import signal
+import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import SANDBOX, manifest
+from acceptance.services import SANDBOX, Wire, manifest
+from support.harness import FakeDocker
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
 
@@ -301,7 +307,7 @@ def test_SVC_59_a_kept_run_of_no_project_with_no_child_is_deleted_for_good(machi
     assert lead in said(done), f"SVC-61: the run deleted for good not printed:\n{said(done)}"
 
 
-# --- SVC-60, SVC-62: a resume during a sweep, two sweeps at once ------------------------------------------
+# --- SVC-60, SVC-70, SVC-62: a resume during a sweep, of a run it is deleting, two sweeps at once -----------
 
 def test_SVC_60_a_kept_run_resumed_while_the_sweep_runs_is_not_deleted(machine):
     """SVC-60 (SVC-66): a kept run of p, nothing on its branch; the sweep is refreshing p (lister's
@@ -323,6 +329,77 @@ def test_SVC_60_a_kept_run_resumed_while_the_sweep_runs_is_not_deleted(machine):
             sweep.kill()
     assert sweep.returncode == 0, f"SVC-61: exit {sweep.returncode}\n{out}"
     assert machine.there(run) == {run: True}, f"SVC-60: the run resumed during the sweep was deleted:\n{out}"
+
+
+@contextlib.contextmanager
+def held_at_forget_run(service):
+    """While it lasts, `service` (a Daemon) is reached through a socket of the test's own, which passes every request
+    on but forget_run: that one it never answers. Yields the event set once a forget_run has come."""
+    path, real = service.socket, service.socket.with_name("real.sock")
+    told, over = threading.Event(), threading.Event()
+
+    def serve(conn):
+        with conn, conn.makefile("rb") as lines, Wire(real) as onward:
+            for line in lines:
+                if json.loads(line)["op"] == "forget_run":
+                    told.set()
+                    over.wait()
+                    return
+                onward.send(line)
+                conn.sendall(onward.recv_raw())
+
+    def accept():
+        with contextlib.suppress(OSError):  # the listener closed
+            while True:
+                threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    listener = socket.socket(socket.AF_UNIX)
+    path.rename(real)
+    folder = os.open(path.parent, os.O_PATH | os.O_DIRECTORY)  # a path in an AF_UNIX address is at most 108 bytes
+    try:
+        listener.bind(f"/proc/self/fd/{folder}/{path.name}")
+        listener.listen()
+        threading.Thread(target=accept, daemon=True).start()
+        yield told
+    finally:
+        over.set()
+        listener.close()
+        os.close(folder)
+        real.replace(path)
+
+
+def test_SVC_70_a_run_the_sweep_is_deleting_for_good_is_not_resumed(machine, credentials_service):
+    """SVC-70 (SVC-57): the sweep, deleting a kept run of p for good, is killed as it tells the plugin data service so,
+    which leaves the run's record marked by it, whatever the mark is; `--resume` of the run then says that the run is
+    being deleted for good and cannot be resumed, exit status 1, creates and starts no container, and leaves the
+    record as it was."""
+    machine.say({"p": {}})
+    run = machine.kept("a7a7a7", "--project", "p", "--role", "c", "--branch", "feature/z")
+    with held_at_forget_run(credentials_service.data) as told:
+        sweep = subprocess.Popen(machine.sweep_argv, cwd=machine.sb.cwd, env=machine.sb._env({}), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        try:
+            end = time.monotonic() + 120
+            while not told.wait(0.2) and sweep.poll() is None and time.monotonic() < end:
+                pass
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(sweep.pid, signal.SIGKILL)
+            out, _ = sweep.communicate(timeout=30)
+        assert told.is_set(), f"SVC-57: the sweep told the plugin data service of no run deleted for good:\n{out}"
+    assert machine.there(run) == {run: True}, f"SVC-70: the record is gone before every service was told:\n{out}"
+    before = machine.record_file(run).read_bytes()
+    docker = FakeDocker(machine.sb.tmp / "fake-docker")
+
+    def containers() -> list:
+        return [c for c in docker.calls() if c[0] in ("create", "start", "run")]
+    had = containers()
+    done = subprocess.run([*machine.copy.command, "--resume", run], cwd=machine.sb.cwd, env=machine.sb._env({}),
+                          capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 1, f"SVC-70: resumed, exit {done.returncode}, though the sweep is deleting it:\n{said(done)}"
+    assert "being deleted for good" in said(done) and "cannot be resumed" in said(done), f"SVC-70: {said(done)}"
+    assert containers() == had, f"SVC-70: a container was made or started: {containers()[len(had):]}"
+    assert machine.record_file(run).read_bytes() == before, f"SVC-70: the record was changed: {before!r}, now {machine.record(run)}"
 
 
 def test_SVC_62_a_second_sweep_while_one_runs_says_so_deletes_nothing_and_exits_0(machine):

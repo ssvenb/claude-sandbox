@@ -254,7 +254,7 @@
 (clause ORC-194@732f5aef3a0d (and pr-int (or lead-report lead-watch)) (lead-merges no))
 (clause ORC-194@732f5aef3a0d (and pr-int lead-approved (= ci green) (not merged)) (lead-merges yes))
 (clause ORC-194@732f5aef3a0d (and pr-int lead-approved (or (not (= ci green)) merged)) (lead-merges no))
-(clause ORC-195@a4c2e228a26f lead-all-merged (final coder-then-reviewer))
+(clause ORC-195@1a7605a8776c lead-all-merged (final coder-then-reviewer))
 (clause ORC-287@49b044554b24 (and lead-branch-ci on-default (= ci red)) (lead-ci-does read-then-fix-or-ask))
 (clause ORC-287@49b044554b24 (and lead-branch-ci on-default (= ci green)) (lead-ci-does nothing))
 (clause ORC-288@b64b56bf9760 (and lead-branch-ci (not on-default) (= ci red) (not acting)) (lead-ci-does instruct))

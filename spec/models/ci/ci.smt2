@@ -8,6 +8,9 @@
 ; component c (any but the tests across components) with one of its `acceptance/` folders a, and what
 ; lies elsewhere: other components, the tests across components, the shared test harness, the files of
 ; no component. One Markdown file m with a Mermaid block stands for every such file.
+;
+; The auto-merge is apart from the event: one pull request p as it is when CI looks at it, and whether CI
+; merges it (CI-24 to CI-27, and CI-28 and CI-29 of SECURITY.md as p-approved and p-fork).
 
 (sections
   "REQUIREMENTS.md: Tests in CI")
@@ -39,6 +42,19 @@
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
 (declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
 
+; The pull request p the auto-merge looks at.
+(declare-const p-into-trunk Bool)         ; its base is the default branch
+(declare-const p-ready Bool)              ; it is open and not a draft
+(declare-const p-only-plugins Bool)       ; it changes only files under plugins/ (CI-25)
+(declare-const p-approved Bool)           ; its head commit has an approval that counts (CI-28)
+(declare-const p-changes-requested Bool)  ; a reviewer's latest review requests changes
+(declare-const p-green Bool)              ; its CI is green (CI-26)
+(declare-const p-fork Bool)               ; its head branch is in another repository (CI-29)
+(declare-const p-moved Bool)              ; its head is no longer the commit CI checked
+(declare-const p-refused Bool)            ; GitHub refuses the merge (a conflict, the branch protection)
+
+(define-fun p-qualifies () Bool
+  (and p-into-trunk p-ready p-only-plugins p-approved (not p-changes-requested) p-green (not p-fork) (not p-moved)))
 (define-fun push () Bool (= event e-push))
 (define-fun pr () Bool (= event e-pr))
 (define-fun ready () Bool (and pr (not draft)))
@@ -68,6 +84,7 @@
 (outcome trace-check (failed passed) true)
 (outcome m-parse (runs none) (or m-checked draft))                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
+(outcome auto-merge (merged left) true)            ; what CI does with p
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
 
@@ -109,3 +126,9 @@
 (clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme) (m-parse runs))
 (clause CI-16@98bb4df7c301 (and (not draft) mermaid-wf m-readme m-bad) (mermaid-check failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")
+
+; The auto-merge.
+(clause CI-24@4c3ceff2213d (and p-qualifies (not p-refused)) (auto-merge merged))
+(not-modelled CI-25@9fab070936f6 "when a pull request changes only files under plugins/: the situation's p-only-plugins, no outcome")
+(not-modelled CI-26@fd46fa3bc8d9 "when a pull request's CI is green: the situation's p-green, no outcome")
+(clause CI-27@697e5e814f30 (or (not p-qualifies) p-refused) (auto-merge left))

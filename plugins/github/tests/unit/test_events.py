@@ -18,7 +18,8 @@ def pr(number, head=H1, *, status=None, draft=False, reviews=(), fork=False, mer
     item = {"ref": f"#{number}", "url": f"u{number}", "sha": head, "number": number, "head_branch": f"fix/{number}",
             "fork": fork, "draft": draft, "reviews": [{"id": i, "login": who, "state": st} for i, who, st in reviews]}
     if status:
-        item.update(status=status, status_text={"ok": "CI: 1 checks passed", "fail": "CI: 1 of 1 checks failed"}.get(status, "CI: running"))
+        text = {"ok": "CI: 1 checks passed", "fail": "CI: 1 of 1 checks failed"}.get(status, "CI: running")
+        item.update(status=status, status_text=text, event_status=status, event_status_text=text)
     if merged:
         item = {k: item[k] for k in ("ref", "url", "sha", "number", "head_branch", "fork")} | {"merged": True, "status": "done"}
     return item
@@ -72,14 +73,41 @@ def test_a_later_result_gives_the_events_of_what_changed_alone(plugin):
     assert plugin.pull_events(merged, merged) == []  # merged already: once
 
 
+def check(conclusion, **suite):
+    return {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": conclusion, **suite}
+
+
+@pytest.mark.parametrize("rollup, status", [
+    ([], None),
+    ([check("FAILURE", checkSuite={"workflowRun": {"event": "workflow_run"}})], None),
+    ([check("SUCCESS", checkSuite={"workflowRun": {"event": "push"}}), check("SUCCESS", checkSuite={"workflowRun": {"event": "pull_request"}}),
+      check("FAILURE", checkSuite={"workflowRun": {"event": "pull_request_target"}})], ("ok", "CI: 2 checks passed")),
+    ([check("FAILURE", checkSuite={"workflowRun": None}), check("SUCCESS", checkSuite=None),
+      {"__typename": "StatusContext", "state": "SUCCESS"}], ("fail", "CI: 1 of 3 checks failed")),
+])
+def test_the_event_ci_status_leaves_out_the_runs_other_events_started(plugin, rollup, status):
+    """GH-35: another app's check and a commit status count."""
+    assert plugin.event_ci(rollup) == (dict(zip(("event_status", "event_status_text"), status)) if status else {})
+
+
+def test_the_ci_events_follow_the_event_ci_status_alone(plugin):
+    """GH-36: the normal CI status changed, no event; the event CI status did, its event with its own text."""
+    before, after = pr(3, status="pending"), pr(3, status="pending")
+    after["status"] = "fail"
+    assert plugin.pull_events(pulls(before), pulls(after)) == []
+    after.update(event_status="ok", event_status_text="CI: 2 checks passed")
+    [event] = plugin.pull_events(pulls(before), pulls(after))
+    assert (event["name"], event["fields"]["status"]) == ("github.pr.ci-passed", "CI: 2 checks passed")
+
+
 def test_a_pending_or_dismissed_review_gives_no_event_and_what_is_no_pull_request_is_left_out(plugin):
     now = pulls(pr(3, reviews=[(1, "x", "PENDING"), (2, "y", "DISMISSED")]), {"title": "no number"}, pr(7, head=None))
     assert keys(plugin.pull_events(pulls(), now)) == [("github.pr.pushed", "fix/3", 3), ("github.pr.ready", "fix/3", 3)]
 
 
-def run(id_, branch, sha, status="completed", conclusion="success"):
+def run(id_, branch, sha, status="completed", conclusion="success", event="push"):
     return {"id": id_, "head_branch": branch, "head_sha": sha, "status": status,
-            "conclusion": conclusion if status == "completed" else None, "html_url": f"r{id_}"}
+            "conclusion": conclusion if status == "completed" else None, "html_url": f"r{id_}", "event": event}
 
 
 def test_each_branchs_latest_commit_whose_runs_all_finished_gives_its_ci_event(plugin):
@@ -105,8 +133,17 @@ def test_each_branchs_latest_commit_whose_runs_all_finished_gives_its_ci_event(p
         ("github.branch.ci-failed", "a2", "r21")]
 
 
-def test_a_result_without_a_token_between_two_good_ones_replays_nothing(plugin):
-    """POLL-41: a source's result without a token ({}) is no previous result, so the good result after it
+def test_a_branchs_runs_that_other_events_started_do_not_count(plugin):
+    """GH-41: a newer commit with only such runs is not the latest, and one beside a counted run changes nothing."""
+    before = {"workflow_runs": [run(1, "a", "a1", status="in_progress")]}
+    now = {"workflow_runs": [run(3, "a", "a2", event="schedule"), run(2, "a", "a1", conclusion="failure", event="workflow_run"), run(1, "a", "a1")]}
+    [event] = plugin.branch_events(before, now)
+    assert (event["name"], event["fields"]) == ("github.branch.ci-passed", {"branch": "a", "head": "a1", "url": "r1"})
+    assert plugin.branch_events({"workflow_runs": [run(1, "a", "a1")]}, now) == []
+
+
+def test_a_result_without_a_repo_between_two_good_ones_replays_nothing(plugin):
+    """POLL-41: a source's result without a repo ({}) is no previous result, so the good result after it
     gives no events; nor does that one itself."""
     good = pulls(pr(3, status="ok", reviews=[(9, "rita", "CHANGES_REQUESTED")]), pr(9, merged=True))
     assert plugin.pull_events(good, {}) == [] and plugin.pull_events({}, good) == []

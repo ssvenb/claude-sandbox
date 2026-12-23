@@ -44,7 +44,8 @@ PULLS = """query($owner: String!, $name: String!) { repository(owner: $owner, na
     number title url headRefName headRefOid isDraft isCrossRepository
     reviews(last: 100) { nodes { databaseId author { login } state } }
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-      __typename ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } } }
+      __typename ... on CheckRun { status conclusion checkSuite { workflowRun { event } } }
+      ... on StatusContext { state } } } } } } } } }
   merged: pullRequests(states: MERGED, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
     number title url headRefName headRefOid isCrossRepository } }
 } }"""

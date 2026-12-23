@@ -429,6 +429,15 @@ def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
     assert api.get("/api/projects/etc").status_code == api.get("/api/projects/%2Fetc").status_code == 404
 
 
+def test_a_projects_view_says_how_each_sources_last_call_went(api, monkeypatch):
+    """WEB-329, POLL-39: for the start box, why a source named `branches` failed."""
+    sources = [{"plugin": "github", "source": "branches", "last_call": "failed", "error": "HTTP 502"},
+               {"plugin": "github", "source": "pulls", "last_call": "succeeded"},
+               {"plugin": "github", "source": "issues", "last_call": "not yet"}]
+    monkeypatch.setattr(plugins, "view", lambda name: plugins.drawable({"lists": [], "notes": [], "sources": sources}))
+    assert api.get("/api/projects/proj").json()["sources"] == sources
+
+
 def test_the_groups_are_read_added_and_deleted(api, monkeypatch):
     done = []
     listed = [{"name": "work", "projects": ["proj"]}]

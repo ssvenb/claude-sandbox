@@ -76,7 +76,8 @@ and exactly one final pull request goes from it into the default branch. The rol
    with an integration branch: the lead merges the pull request into it; once nothing more is to
    come, a coder opens the one final pull request from it into the default branch, reviewed too
    lead: summary to the user, deletes its sessions
-   a person merges the pull request into the default branch
+   a person, or the repository's own workflow on approval, merges the pull request into the
+   default branch
 
 
  OPTIONAL, OUTSIDE THE STEPS ABOVE  (the lead starts them only where the task needs them,

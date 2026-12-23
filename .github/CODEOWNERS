@@ -1,0 +1,5 @@
+# One person approves what the auto-merge leaves to a person: every file outside plugins/, this one included
+# (SECURITY.md, "Tests in CI": CI-31). The last pattern that matches a file wins, and one without an owner
+# leaves its files without one.
+* @sven-levatio
+/plugins/

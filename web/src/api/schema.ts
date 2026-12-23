@@ -286,6 +286,7 @@ export interface ProjectInfo {
   branches?: Branch[] | null;
   /** Why its branches could not be listed */
   branches_error?: string | null;
+  sources?: SourceCall[] | null;
   /** Its repo (the core's REPO_URL): a git URL, or none */
   repo?: string | null;
 }
@@ -447,6 +448,15 @@ export interface SignInStatus {
 /** Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277). */
 export interface SignedIn {
   warning: string;
+}
+
+/** How the last call of one of a project's sources went, as its view says it (POLL-39). */
+export interface SourceCall {
+  plugin: string;
+  source: string;
+  last_call: "succeeded" | "failed" | "not yet";
+  /** Why it failed */
+  error?: string | null;
 }
 
 export interface Start {

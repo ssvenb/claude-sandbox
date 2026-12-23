@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, branchChoices, branchOf } from '@ui/lib/branches';
+import { ago, branchChoices, branchesError, branchOf } from '@ui/lib/branches';
 import { item, session } from './fixtures';
 
 const info = {
@@ -25,6 +25,22 @@ describe('branches', () => {
     ]);
     expect(branchChoices('demo', { ...info, branches: undefined }, [session({ run_id: 'x', role: 'coder', title: 'T', branch: 'fix/login' })], [])
       .map(b => [b.branch, b.by])).toEqual([['fix/login', 'coder: T']]);
+  });
+
+  it("says why none are listed: the failed `branches` source's reason first, else what a plugin said, else that no plugin lists them (WEB-152, WEB-329)", () => {
+    const none = { lists: [], notes: [] };
+    const call = (source: string, last_call: 'failed' | 'succeeded' | 'not yet', error?: string) => ({ plugin: 'github', source, last_call, error });
+    const NO_PLUGIN = 'no plugin of the project lists its branches';
+    const failed = [call('issues', 'failed', 'other'), call('branches', 'failed', 'HTTP 502')];
+    expect(branchesError({ ...none, sources: failed })).toBe('HTTP 502');
+    expect(branchesError({ ...none, sources: failed, branches: [], branches_error: 'no remote' })).toBe('HTTP 502');
+    expect(branchesError({ ...none, sources: [...failed, { ...call('branches', 'failed', 'no remote'), plugin: 'git-workspace' }] })).toBe('HTTP 502; no remote');
+    expect(branchesError({ ...info, sources: failed })).toBeNull();  // the last result, kept
+    expect(branchesError({ ...none, sources: [failed[0]!, call('branches', 'not yet')] })).toBe(NO_PLUGIN);
+    expect(branchesError({ ...none, branches_error: 'no remote' })).toBe('no remote');
+    expect(branchesError(none)).toBe(NO_PLUGIN);
+    expect(branchesError({ ...none, branches: [] })).toBeNull();
+    expect(branchesError(undefined)).toBeNull();
   });
 
   it('says how long ago', () => {

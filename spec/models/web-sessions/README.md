@@ -29,8 +29,8 @@ stateDiagram-v2
     Repo --> GroupRun : All picked (WEB-207)
     Repo --> GroupRunRepo : a project picked (WEB-207, WEB-30)
     Box --> ProjectSession : any other role (WEB-123, WEB-30)
-    ProjectSession --> NoBranches : branches cannot be listed (WEB-152)
-    GroupRunRepo --> NoBranches : branches cannot be listed (WEB-152)
+    ProjectSession --> NoBranches : branches cannot be listed (WEB-152), the failed branches source's reason where its last call failed (WEB-329)
+    GroupRunRepo --> NoBranches : branches cannot be listed (WEB-152), the failed branches source's reason where its last call failed (WEB-329)
     [*] --> Resolve : an issue's Resolve
     Resolve --> Nothing : resolveRole names no role, error names it (WEB-180)
     Resolve --> Prompt : resolveRole unset, several roles (WEB-177)

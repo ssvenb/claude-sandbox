@@ -14,7 +14,7 @@ def hub(monkeypatch):
     """The plugin (`.plugin`) with a GitHub whose functions answer `.says[name]` (raised, where an
     exception), `.asked` what was asked, (name, its own arguments); `.now` the clock."""
     plugin = load("plugins/github/plugin.py")
-    h = types.SimpleNamespace(plugin=plugin, asked=[], now=START, view=types.SimpleNamespace(config=lambda *a: ""), says={
+    h = types.SimpleNamespace(plugin=plugin, asked=[], now=START, view=types.SimpleNamespace(config=lambda *a: "", repo="https://github.com/o/r"), says={
         "changed": (True, A), "pulls": {"open": [], "merged": []}, "runs": ([], "r1"), "issues": [],
         "branches": {"branches": [], "more": False, "default": None}})
     h.Error = plugin._github().GitHubError
@@ -32,7 +32,7 @@ def hub(monkeypatch):
     class Project:
         ask = plugin.Project.ask
 
-        def __init__(self, view, note):
+        def __init__(self, view):
             self.token, self.slug, self.github, self.api, self.view = "t", ("o", "r"), github, "api", view
     monkeypatch.setattr(plugin, "Project", Project)
     monkeypatch.setattr(plugin.time, "time", lambda: h.now)
@@ -78,9 +78,10 @@ def test_pulls_forgets_no_change_where_the_full_request_fails(hub):
 
 
 def test_branch_ci_returns_the_runs_it_read_in_one_request_without_a_forks(hub):
-    """GH-41, GH-44: the runs' fields its events function takes; a fork's run is no branch of the
+    """GH-41, GH-44: the runs' fields its events function takes, whatever event started them; a fork's run is no branch of the
     repo's; not changed since, the same result again."""
-    run = {"id": 2, "head_branch": "a", "head_sha": "a1", "status": "completed", "conclusion": "success", "html_url": "r2"}
+    run = {"id": 2, "head_branch": "a", "head_sha": "a1", "status": "completed", "conclusion": "success", "html_url": "r2",
+           "event": "schedule"}
     hub.says["runs"] = ([{**run, "head_repository": {"full_name": "o/r"}, "extra": 1},
                          {**run, "id": 1, "head_repository": {"full_name": "fork/r"}}], "r1")
     assert hub.call("branch_ci") == {"workflow_runs": [run]} and hub.asked == [("runs", None)]

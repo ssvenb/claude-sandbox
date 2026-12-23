@@ -178,25 +178,24 @@ def test_GH_12_the_projects_view_lists_its_open_pull_requests_with_their_ci_and_
 
 @pytest.mark.parametrize("plugins", [{}, {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}],
                          ids=["no-provider", "role-tokens-only"])
-def test_GH_21_without_a_token_for_the_view_it_says_so_and_why_and_lists_nothing(sb, github, viewed, plugins):
+def test_GH_21_PLG_35_without_a_token_for_the_view_each_sources_call_fails_saying_so_and_why(sb, github, viewed, plugins):
+    """GH-21, PLG-35, POLL-12: no github-app token is configured for the project: each source's first
+    call fails with one line saying so and why, and asks GitHub nothing: nothing is listed, and the start
+    box says that the branches could not be. With a last result: test_polling_service.py."""
     sb.config(config(**plugins))
     github.open, github.issues = OPEN, [{"number": 7, "title": "i", "url": "u7"}]
-    said = viewed()
-    assert said["run_items"] == [] and said["lists"] == []
-    assert [n for n in said["notes"] if "github-app" in n], f"no note on the missing github-app token: {said['notes']}"
-    [note] = [n for n in said["notes"] if "github-app" in n]
-    assert "no github-app token" in note and "no plugin enabled for the project without a role provides github-app tokens" in note
-    assert said.get("branches_error")  # the start box: the branches could not be listed
+    tokenless(viewed(), "no plugin enabled for the project without a role provides github-app tokens")
     assert github.requests == []
 
 
-def test_GH_21_PLG_36_a_view_token_that_fails_is_a_note_with_the_minters_first_line(sb, github, viewed):
+def test_GH_21_PLG_36_a_view_token_that_fails_fails_each_sources_call_with_the_minters_first_line(sb, github, viewed):
+    """GH-21, PLG-36, POLL-12: as above, the token's mint failing: why is the minter's first line alone."""
     sb.config(config(**POLL))
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401 Bad credentials" >&2\necho "more" >&2\nexit 1\n')
     said = viewed()
-    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
-    assert [n for n in said["notes"] if n.endswith("mint-gh-token: HTTP 401 Bad credentials")]
+    tokenless(said, "mint-gh-token: HTTP 401 Bad credentials")
     assert not any("more" in n for n in said["notes"])
+    assert github.requests == []
 
 
 def test_GH_24_a_project_without_a_repo_lists_nothing_and_adds_no_note(sb, github, viewed):
@@ -220,6 +219,12 @@ def source_notes(said):
              for s in ("branches", "issues", "pulls", "branch-ci")}
     assert all(len(n) == 1 and "\n" not in n[0] for n in notes.values()), f"not one note in one line a source: {said['notes']}"
     return [n for [n] in notes.values()]
+
+
+def tokenless(said, why):
+    """Each source's call failed, saying that the project has no github-app token and why (GH-21)."""
+    unlisted(said)
+    assert all("no github-app token" in n and why in n for n in source_notes(said)), said["notes"]
 
 
 @pytest.mark.parametrize("fail", [401, 502])

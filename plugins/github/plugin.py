@@ -23,8 +23,9 @@ token-auth's role `tokens` in a run, its group `hostTokens` in the view).
     forge.merge   the forge operation: a pull request merged into `base` with a merge commit, at the
                   head commit it checked, where it may be (GH-26, GH-28..GH-30, PLG-64)
 
-pulls and branch-ci run every 10 s, issues and branches every minute (GH-18), with the project's token without a role; none, the view says
-why (GH-21). pulls asks in full only where a list that tells of a change did change, or after 5 minutes
+pulls and branch-ci run every 10 s, issues and branches every minute (GH-18), with the
+project's token without a role; none, each source's call fails saying why, so its last result stays
+(GH-21). pulls asks in full only where a list that tells of a change did change, or after 5 minutes
 (GH-42, GH-43). GitHub answering with an error fails the source's call, so its last result stays (GH-25); a
 rate limit pauses the source (GH-45). Only the run's tokens enter its container, never the view's (GH-22).
 """
@@ -46,6 +47,7 @@ FULL = 300  # seconds after which pulls asks in full though no list changed (GH-
 MEMORY = {}
 REVIEWED = {"APPROVED": "github.pr.approved", "CHANGES_REQUESTED": "github.pr.changes-requested",
             "COMMENTED": "github.pr.commented"}  # a review's state, and its event (GH-39)
+COUNTED = ("push", "pull_request")  # the events whose GitHub Actions runs the CI events count (GH-35, GH-41)
 RUN_FAILED = ("failure", "cancelled", "timed_out", "action_required", "startup_failure")  # a run's failing conclusions (GH-41)
 REFRESH = 2400  # seconds: installation tokens live an hour; 40 minutes leaves room for failed attempts
 CREDENTIALS = (("github-token", "repo"), ("github-token-all", "all"), ("github-permissions", "granted"))
@@ -103,13 +105,14 @@ def _token(which, run):
 # --- the project's view ----------------------------------------------------------------------------
 
 class Project:
-    """The view's repo on GitHub, and the token to ask with: None where there is none to ask."""
+    """The view's repo on GitHub, and the token to ask with: None where there is none, a note of the
+    view's saying why."""
 
-    def __init__(self, view, note: bool):
+    def __init__(self, view):
         self.view = view
         self.github = _github()
         self.slug = self.github.slug(view.repo) if view.repo else None
-        self.token = view.token(TOKEN, note=note) if self.slug else None
+        self.token = view.token(TOKEN) if view.repo else None
         self.api = self.github.api_url(self.github.host_of(view.repo), view.env.get("GITHUB_API_URL") or "")
 
     def ask(self, what: str, *args):
@@ -130,11 +133,15 @@ def _paused() -> RuntimeError:
     return RuntimeError(f"GitHub's rate limit is reached, until {until}")
 
 
-def _project(view, note: bool) -> Project:
-    """The project, for a source to ask GitHub about; its call fails while it is paused (GH-45, GH-46)."""
+def _project(view) -> Project | None:
+    """The project, for a source to ask GitHub about, None where it has no repo there (GH-24); its call
+    fails while it is paused (GH-45, GH-46), and where the project has a repo but no token (GH-21)."""
     if time.time() < MEMORY.get("until", 0):
         raise _paused()
-    return Project(view, note)
+    project = Project(view)
+    if project.token is None and view.repo:  # why is the note view.token left; the failure names the plugin itself
+        raise RuntimeError(view.notes[-1].removeprefix(f"Plugin '{view.name}': "))
+    return project if project.slug else None
 
 
 def ci(rollup: list) -> dict:
@@ -153,13 +160,22 @@ def ci(rollup: list) -> dict:
     return {"status": "ok", "status_text": f"CI: {len(states)} checks passed"}
 
 
+def event_ci(rollup: list) -> dict:
+    """The CI its events tell of (GH-35): `ci` without the checks of GitHub Actions runs that another event
+    than COUNTED started. A check without a workflow run is another app's, which counts."""
+    def counts(check):
+        run = (check.get("checkSuite") or {}).get("workflowRun")
+        return not run or run.get("event") in COUNTED
+    return {f"event_{k}": v for k, v in ci([c for c in rollup or [] if counts(c)]).items()}
+
+
 def pulls(view):
     """Open pull requests, with their CI, each offering to be closed with its run's session; merged
     ones, so a session shows its work went in. Shown for the run a later plugin ties them to (by
     `branch`), an open one with no run listed under "Pull requests" to resume. The last result again
     where nothing changed since (GH-42)."""
-    project = _project(view, note=True)
-    if project.token is None:
+    project = _project(view)
+    if project is None:
         return {}
     # Asked before the full query, and remembered only once that answered: no change is missed.
     changed, etags = project.ask("changed", MEMORY.get("etags", (None, None)))
@@ -180,7 +196,7 @@ def pulls(view):
                 "draft": bool(pr.get("isDraft")), "reviews": list(pr.get("reviews") or [])}
         if pr.get("isDraft"):
             item["note"] = "Draft"
-        items.append({**item, **ci(pr.get("statusCheckRollup"))})
+        items.append({**item, **ci(pr.get("statusCheckRollup")), **event_ci(pr.get("statusCheckRollup"))})
     for pr in found["merged"]:
         items.append({"ref": f"#{pr['number']}", "title": pr["title"], "url": pr["url"], "branch": pr["headRefName"],
                       "note": "Merged", "status": "done", "status_text": "Merged",
@@ -206,7 +222,7 @@ def _prs(result) -> tuple[dict, dict]:
 def pull_events(previous, current):
     """The github.pr.* events of what changed from `pulls`' previous result to its new one (GH-36..GH-40),
     each on the pull request's head branch, a fork's left out. A result without `run_items` (no
-    token) is no previous result: no events (POLL-41)."""
+    repo) is no previous result: no events (POLL-41)."""
     if "run_items" not in (previous or {}) or "run_items" not in (current or {}):
         return []
     was, was_merged = _prs(previous)
@@ -218,10 +234,10 @@ def pull_events(previous, current):
                        "fields": {"number": pr["number"], "url": pr.get("url"), "head": pr.get("sha") or "", **more}})
     for number, pr in sorted(now.items()):
         before = was.get(number)
-        if pr.get("status") in ("ok", "fail") and (before is None or before.get("sha") != pr.get("sha")
-                                                   or before.get("status") != pr.get("status")):
-            emit("github.pr.ci-passed" if pr["status"] == "ok" else "github.pr.ci-failed", pr,
-                 status=pr.get("status_text") or "")
+        if pr.get("event_status") in ("ok", "fail") and (before is None or before.get("sha") != pr.get("sha")
+                                                         or before.get("event_status") != pr.get("event_status")):
+            emit("github.pr.ci-passed" if pr["event_status"] == "ok" else "github.pr.ci-failed", pr,
+                 status=pr.get("event_status_text") or "")
         if before is None or before.get("sha") != pr.get("sha"):
             emit("github.pr.pushed", pr)
         if not pr.get("draft") and (before is None or before.get("draft")):
@@ -241,13 +257,13 @@ def pull_events(previous, current):
 def branch_ci(view):
     """The repo's latest workflow runs, newest first, in one request (GH-41), the last result again where
     they did not change (GH-44): what its events function compares; nothing to show."""
-    project = _project(view, note=False)  # pulls says why there is no token
-    if project.token is None:
+    project = _project(view)
+    if project is None:
         return {}
     found, etag = project.ask("runs", MEMORY.get("etag"))
     if found is None:
         return MEMORY["result"]
-    keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url")
+    keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url", "event")
     MEMORY.update(etag=etag, result={"workflow_runs": [
         {k: r.get(k) for k in keep} for r in found if isinstance(r, dict)
         and (r.get("head_repository") is None or (r["head_repository"] or {}).get("full_name") == "/".join(project.slug))]})
@@ -255,11 +271,12 @@ def branch_ci(view):
 
 
 def _latest(result) -> dict:
-    """Each branch's latest head commit's runs in a `branch-ci` result: {branch: (sha, [run, …])},
-    newest first."""
+    """Each branch's latest head commit with counted runs (COUNTED) in a `branch-ci` result, and those
+    runs: {branch: (sha, [run, …])}, newest first."""
     out = {}
     for run in (result or {}).get("workflow_runs") or []:
-        if not isinstance(run, dict) or not isinstance(run.get("head_branch"), str) or not run["head_branch"] \
+        if not isinstance(run, dict) or run.get("event") not in COUNTED \
+                or not isinstance(run.get("head_branch"), str) or not run["head_branch"] \
                 or not isinstance(run.get("head_sha"), str) or not run["head_sha"]:
             continue
         sha, runs = out.setdefault(run["head_branch"], (run["head_sha"], []))
@@ -269,9 +286,9 @@ def _latest(result) -> dict:
 
 
 def branch_events(previous, current):
-    """github.branch.ci-passed or -failed for each branch whose latest head commit's runs have all
+    """github.branch.ci-passed or -failed for each branch whose latest head commit's counted runs have all
     finished in `branch-ci`'s new result, where its previous one had one of them unfinished or not
-    that commit (GH-41). A result without `workflow_runs` (no token) is no previous result: no
+    that commit (GH-41). A result without `workflow_runs` (no repo) is no previous result: no
     events (POLL-41)."""
     if "workflow_runs" not in (previous or {}) or "workflow_runs" not in (current or {}):
         return []
@@ -303,8 +320,8 @@ def resolve_task(issue: dict) -> str:
 def issues(view):
     """The open issues, each with a Resolve: as this machine's resolveRole where it names one
     (GH-19, WEB-176), else as the role the page asks for."""
-    project = _project(view, note=False)  # pulls says why there is no token
-    if project.token is None:
+    project = _project(view)
+    if project is None:
         return {}
     found = project.ask("issues")
     role = view.config(".resolveRole", "")
@@ -318,13 +335,10 @@ def issues(view):
 
 
 def branches(view):
-    """Every branch of the repo, newest commit first, for the start box to put a session on; why
-    not, where there is no token to list them with (GH-13, GH-21)."""
-    project = _project(view, note=False)
-    if project.slug is None:
+    """Every branch of the repo, newest commit first, for the start box to put a session on (GH-13)."""
+    project = _project(view)
+    if project is None:
         return {}
-    if project.token is None:
-        return {"branches_error": f"there is no {TOKEN} token for the project to list them with"}
     found = project.ask("branches")
     if found["more"]:  # bounded, so a source keeps to its time: said, never silently short
         view.note(f"github branches: the repo has more than {len(found['branches'])} branches; "
@@ -342,7 +356,7 @@ def close_pr(view, arg):
     """Pull request `arg` (a number, data) commented on and closed, as the App's bot (GH-17)."""
     if not isinstance(arg, str) or not NUMBER.fullmatch(arg):
         raise ValueError(f"not a pull request number: {arg}")
-    project = Project(view, note=True)
+    project = Project(view)
     if project.slug is None:
         raise ValueError(f"not a GitHub repository: {view.repo!r}")
     if project.token is None:  # why is the note view.token left
@@ -357,7 +371,7 @@ def close_pr(view, arg):
 
 def _acting(view):
     """The project, to act on its repo as the App's bot: ValueError saying why it cannot (GH-31)."""
-    project = Project(view, note=True)
+    project = Project(view)
     if project.slug is None:
         raise ValueError(f"the project has no repo on GitHub (its repo: {view.repo or 'none'})")
     if project.token is None:

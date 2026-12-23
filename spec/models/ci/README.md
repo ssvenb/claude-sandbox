@@ -4,7 +4,7 @@
 event's, and which tests and checks it runs. What the run changes is taken as CI-06 and CI-07 say for the
 tests and as CI-15 says for the Mermaid check. The tests' layout (CI-01, CI-02) is not drawn.
 
-The diagram shows one run. Each transition is labelled with its condition and the requirements whose
+The diagram shows one run, and beside it the auto-merge of one pull request. Each transition is labelled with its condition and the requirements whose
 clauses give it. The model check itself (SPEC-10, SPEC-11) belongs to "The requirements' formal model"
 and is not drawn.
 
@@ -48,6 +48,15 @@ stateDiagram-v2
     Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses (CI-13, CI-23, CI-14, CI-16)
     Failed --> [*]
     Passed --> [*]
+
+    state "A pull request the auto-merge looks at" as Look
+    state "Merged with a merge commit" as Merged
+    state "Left unmerged for a person" as Left
+    [*] --> Look : a condition of the auto-merge may have come to hold, the approval or the green CI last (CI-24)
+    Look --> Merged : into the default branch, open, no draft, only plugins/ changed (CI-25), approved (CI-28), no changes requested, CI green (CI-26), no fork (CI-29), head unchanged (CI-24)
+    Look --> Left : a condition not met, or GitHub refuses the merge (CI-27)
+    Merged --> [*]
+    Left --> [*]
 ```
 
 The lint check runs on every push and pull request event, drafts included, over the Python code outside
@@ -75,3 +84,9 @@ On a pull request into another branch than the default one, the image's tests do
 across components not on a plugin's or an agent's tests (CI-20). On a pull request into the default branch
 a change to a plugin's, an agent's or a service's files, their tests included, runs the image's tests and
 the tests across components (CI-21).
+
+The auto-merge is modelled apart from the event: one pull request as it is when CI looks at it, and whether
+CI merges it (CI-24) or leaves it to a person (CI-27). What counts as an approval (CI-28) and a fork
+(CI-29) are conditions of it here. They are in SECURITY.md's Tests in CI, which the exempt list names, as
+are CI-30 (the auto-merge's code comes from the default branch) and CI-31 (the code owners), which are not
+drawn.

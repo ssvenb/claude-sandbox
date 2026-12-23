@@ -1,6 +1,7 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DEV-101: the web UI server refuses to
-save a project whose `.plugins["dev-server"].port` is not a whole number from 1 to 65535 (`null`
-included) or whose `.demoSetup` is not a list of strings, naming the setting. Through the server's
+"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DEV-101 and DEV-105: the web UI server
+refuses to save a project whose `.plugins["dev-server"].port` is not a whole number from 1 to 65535 (`null`
+included), whose `.demoSetup` is not a list of strings or whose `.ignore` is not a list of strings, none
+empty or with a `/`, naming the setting. Through the server's
 HTTP API (PUT /api/projects/<name>/config), as the project settings form saves it."""
 import json
 
@@ -61,6 +62,29 @@ def test_DEV_101_a_demo_setup_that_is_not_a_list_of_strings_is_not_saved(saving,
 ], ids=["port-1", "port-65535-no-setup", "setup", "no-port"])
 def test_DEV_101_a_port_and_demo_setup_of_the_right_kind_are_saved(saving, settings):
     """DEV-101's other side: a port from 1 to 65535 (or none) and a list of strings are saved as given."""
+    status, said = saving(settings)
+    assert status == 200, said[:300]
+    assert json.loads(saving.file.read_text())["plugins"]["dev-server"] == settings
+
+
+@pytest.mark.parametrize("ignore", [".next", None, True, {"0": ".next"}, [".next", 1], [".next", None], [[".next"]],
+                                    [".next", ""], ["web/.next"], [".next/"]],
+                         ids=["string", "null", "true", "object", "list-with-number", "list-with-null", "list-in-list",
+                              "empty-entry", "slash", "slash-at-the-end"])
+def test_DEV_105_a_malformed_ignore_is_not_saved(saving, ignore):
+    """DEV-105: ignore anything but a list of strings (null included), or with an entry that is empty or
+    holds a /: refused, naming .plugins["dev-server"].ignore, the project's file as it was."""
+    before = saving.file.read_text()
+    status, said = saving({"command": COMMAND, "port": 5173, "ignore": ignore})
+    assert status == 400, (status, said[:300])
+    assert f"{SETTING}.ignore" in said, said[:300]
+    assert saving.file.read_text() == before  # nothing saved
+
+
+@pytest.mark.parametrize("ignore", [[], [".next", "next-env.d.ts", "*.tsbuildinfo", "out[0-9]?"]], ids=["empty", "patterns"])
+def test_DEV_105_an_ignore_of_the_right_kind_is_saved(saving, ignore):
+    """DEV-105's other side: an empty list and a list of name patterns are saved as given."""
+    settings = {"command": COMMAND, "port": 5173, "ignore": ignore}
     status, said = saving(settings)
     assert status == 200, said[:300]
     assert json.loads(saving.file.read_text())["plugins"]["dev-server"] == settings

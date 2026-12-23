@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 REPO = "o/r"
-READ, MERGE = "the-read-token", "the-merge-token"  # GITHUB_TOKEN's stand-in, and the merging app's
+READ, MERGE = "the-read-token", "the-merge-token"  # GITHUB_TOKEN's stand-in, and the reviewer app's for the merge
 REVIEWER = "agent-sandbox-reviewer-app[bot]"
 FILES_CAP = 3000
 

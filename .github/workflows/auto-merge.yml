@@ -46,7 +46,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/auto_merge.py
 
-  # Only where there is one to merge: the environment, which main alone may use, holds the merging App's key.
+  # Only where there is one to merge: the environment, which main alone may use, holds a
+  # private key of the reviewer App (agent-sandbox-reviewer-app), made for the merge.
   merge:
     name: Merge
     needs: decide
@@ -65,7 +66,7 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: The merging App's secrets are there
+      - name: The secrets of the merge are there
         id: secrets
         env:
           AUTO_MERGE_APP_ID: ${{ secrets.AUTO_MERGE_APP_ID }}
@@ -79,7 +80,8 @@ jobs:
             fi
           done
           echo "present=$present" >>"$GITHUB_OUTPUT"
-      # An App's token, not the built-in one, whose merge would start no CI on main.
+      # The reviewer App's token, not the built-in one, whose merge would start no CI on main. The App may do
+      # more (it reviews), this token only what the merge needs.
       - uses: actions/create-github-app-token@v3
         id: app
         if: steps.secrets.outputs.present == 'true'

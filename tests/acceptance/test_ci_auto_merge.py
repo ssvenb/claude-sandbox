@@ -2,8 +2,8 @@
 CI": CI-28 to CI-30), through .github/workflows/auto-merge.yml as GitHub runs it: its triggers, then each
 job's `if:` and steps, the scripts run for real against a stand-in for GitHub's API (github_stub.py), what
 the auto-merge does being the merges that API is asked for and the log of the run. The live events, the
-environment and the merging app's token are GitHub's: here the secrets are the test's, given only to a job in
-the environment `auto-merge`, and actions/create-github-app-token answers a token the stand-in takes."""
+environment and the reviewer app's token for the merge are GitHub's: here the secrets are the test's, given
+only to a job in the environment `auto-merge`, and actions/create-github-app-token answers a token the stand-in takes."""
 import os
 import re
 import subprocess
@@ -81,7 +81,7 @@ def run_auto_merge(github, tmp_path, sha=HEAD, event="workflow_run", secrets=SEC
                          for k, n in mapping(section(step, "with")).items()}
                 if uses.startswith("actions/create-github-app-token@"):
                     assert (given.get("client-id") or given.get("app-id")) and given.get("private-key"), \
-                        "the merging app's token is asked for without its ID or key: the step fails"
+                        "the reviewer app's token is asked for without its ID or key: the step fails"
                     outputs = {"token": MERGE}
                 else:
                     assert uses.startswith("actions/checkout@"), f"an action the auto-merge does not need: {uses}"
@@ -558,7 +558,7 @@ def test_ci_27_a_refused_pull_request_does_not_hold_up_another(github, tmp_path)
 
 @pytest.mark.parametrize("missing", [["AUTO_MERGE_APP_ID"], ["AUTO_MERGE_APP_PRIVATE_KEY"], list(SECRETS)],
                          ids=["no ID", "no key", "neither"])
-def test_ci_27_without_the_merging_apps_secrets_merges_nothing_and_names_them(github, tmp_path, missing):
+def test_ci_27_without_the_secrets_of_the_merge_merges_nothing_and_names_them(github, tmp_path, missing):
     ready(github)
     done = left(github, tmp_path, *missing, secrets={k: v for k, v in SECRETS.items() if k not in missing})
     assert not done.failed, done.log

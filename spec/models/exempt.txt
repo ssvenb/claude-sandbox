@@ -61,6 +61,12 @@
 (exempt "SECURITY.md: Runtime port"
   "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
 
+; The storage port, layer 2 (REQUIREMENTS.md and SECURITY.md: Storage port), not modelled yet.
+(exempt "REQUIREMENTS.md: Storage port"
+  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
+(exempt "SECURITY.md: Storage port"
+  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
+
 ; The mermaid plugin (REQUIREMENTS.md and SECURITY.md: Plugins › mermaid), not modelled yet.
 (exempt "REQUIREMENTS.md: Plugins › mermaid"
   "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")

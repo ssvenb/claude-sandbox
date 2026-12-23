@@ -25,7 +25,7 @@ that run alone (SVC-31):
 A path in the copy is relative, holds no `..` and leads through no link in it (bad_request, nothing
 written); what it names is replaced, never written through (AGS-10). A run's home copy is kept when the
 run closes and across the daemon's restarts (AGS-06), until the driver's forget_run (AGS-05): which
-copy is the run's is in runs/<run>/home.json, kept with it. No agent writes a file on the host itself (SVC-50).
+copy is the run's is the record `homes` of its namespace, kept with it. No agent writes a file on the host itself (SVC-50).
 
 The standard library alone.
 """
@@ -46,11 +46,11 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402
-from services.interface.server import Error, Service  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
+from services.interface.server import RUNS, Error, Service  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
 HOMES = "homes"  # in its directory: homes/<agent>/<RUN_ID>, each run's home copy (AGS-02)
-RECORD = "home.json"  # in a run's directory: whose home copy is the run's, kept until forget_run
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LOCK_WAIT = 60  # seconds the login file's directory may stay locked by another before a write gives up
@@ -131,8 +131,9 @@ class Agent(Service):
         self.op("agent_login_put", args={"path": "string", "key": "string", "value": "object", "entry": ("string", False)},
                 callers=agent)(self.login_put)
 
-    def keep(self) -> tuple:
-        return (RECORD,)
+    def namespace(self, env):
+        """Its open runs, and `homes`, by run: whose home copy is the run's ({agent, run_id}), kept until forget_run."""
+        return Storage("agent", {**RUNS, "homes": ("record", 1)}, env)
 
     def _run(self, call):
         if call.run is None:
@@ -179,11 +180,8 @@ class Agent(Service):
                         os.close(fd)
                 copy.mkdir(mode=0o700)
             os.chmod(copy, 0o700)
-            record = run.dir / RECORD
-            if not record.exists():
-                tmp = run.dir / f".{RECORD}.{secrets.token_hex(4)}"
-                tmp.write_text(json.dumps({"agent": agent, "run_id": run_id}))
-                os.replace(tmp, record)
+            if self.kept("record.get", collection="homes", key=[run.id]) is None:
+                self.kept("record.put", collection="homes", key=[run.id], value={"agent": agent, "run_id": run_id})
         return copy
 
     def _in_home(self, call, path, make: bool):
@@ -310,12 +308,11 @@ class Agent(Service):
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 
     def forgetting(self, run_id: str) -> None:
-        record = self.run_dir(run_id) / RECORD
-        try:
-            said = json.loads(record.read_text())
-            agent, rid = said["agent"], said["run_id"]
-        except (OSError, ValueError, KeyError, TypeError):
+        found = self.kept("record.get", collection="homes", key=[run_id])
+        if found is None:
             return
+        said = found["value"] if isinstance(found["value"], dict) else {}
+        agent, rid = said.get("agent"), said.get("run_id")
         if NAME.fullmatch(str(agent)) and RUN_ID.fullmatch(str(rid)):
             homes = self.dir / HOMES / agent
             if homes.is_dir() and not homes.is_symlink():
@@ -324,6 +321,7 @@ class Agent(Service):
                     drop(fd, rid)
                 finally:
                     os.close(fd)
+        self.kept("record.remove", collection="homes", key=[run_id])  # last: it says where the copy is
 
 
 def _read_login(folder: int, name: str) -> dict:

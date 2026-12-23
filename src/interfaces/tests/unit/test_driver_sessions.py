@@ -1,10 +1,10 @@
 """src/interfaces/driver/host/sessions.py: sessions, for a driver: a run as a chat session of the
 sandbox's session daemon, and the daemon as a driver asks it."""
-import json
 import os
 from pathlib import Path
 
 import pytest
+from support.records import keep
 from support.harness import host_environment
 
 from interfaces.driver.host import runs, sessions
@@ -271,14 +271,11 @@ def test_a_resumed_run_is_started_on_the_model_and_effort_last_picked_in_its_com
 
 def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(asked, tmp_path):
     """SET-75, WEB-219: so its agent warns of one it no longer offers; started on its default: none."""
-    from interfaces.driver.host import config
     env = {"HOME": str(tmp_path)}
     held = sessions.connect(tmp_path)
-    path = config.pinned_file(env, "0a1b2c")
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": ""}))
+    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": ""})
     held.run("app", "resume", "0a1b2c", env=env)
-    path.write_text(json.dumps({"agent": "claude", "profile": "", "model": "", "effort": ""}))
+    keep(env, "0a1b2c", {"agent": "claude", "profile": "", "model": "", "effort": ""})
     held.run("app", "resume", "0a1b2c", env=env)
     assert [a.get("model") for _, a in asked] == ["claude-fable-5-2", None]
 

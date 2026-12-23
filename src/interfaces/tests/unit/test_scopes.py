@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from support.records import keep
 from support.harness import driver
 
 from interfaces.driver.host import config, scopes
@@ -379,7 +380,6 @@ def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team", "model": "", "effort": "",
                                                 "created": env["RUN_DATE"]}  # the day it was created (ORC-180)
     assert config.read_pinned(env, "def456") is None
-    assert config.pinned_file(env, "abc123") == sb.home / ".local/state/claude-sandbox/runs/abc123.json"
 
 
 # --- the role's model and reasoning effort (SET-75, SET-57..SET-64) ---------------------------------
@@ -503,7 +503,7 @@ def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(
     assert config.read_picked(env, "abc123") == {"effort": "low", "model": "haiku"}
     assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
     assert config.read_picked(env, "def456") == {}
-    config.pinned_file(env, "def456").write_text(json.dumps({"picked": {"model": "a\nb", "effort": "max", "agent": "x"}}))
+    keep(env, "def456", {"picked": {"model": "a\nb", "effort": "max", "agent": "x"}})
     assert config.read_picked(env, "def456") == {"effort": "max"}  # edited by hand: what is no name left out
     for key, value in (("agent", "copilot"), ("model", ""), ("model", "a\nb"), ("model", "x" * 201), ("effort", "High")):
         with pytest.raises(ValueError):

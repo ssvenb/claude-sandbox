@@ -15,7 +15,7 @@ from support.harness import Sandbox
 # one that builds an environment from nothing says so itself (support.harness, the web fixtures).
 os.environ["CLAUDE_SANDBOX_BROKER"] = ""
 
-pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures"]
+pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures", "support.records"]
 
 
 @pytest.fixture

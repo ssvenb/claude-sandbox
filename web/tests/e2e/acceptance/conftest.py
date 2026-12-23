@@ -25,6 +25,8 @@ from cryptography.x509.oid import NameOID
 from support.harness import REPO, host_environment
 from support.poll import leave
 
+from acceptance.services import SANDBOX, service_daemon
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 ACCEPTED = {  # what the App's installation on each repo of the group has accepted
@@ -194,6 +196,8 @@ def settings(tmp_path, browser, ui_dist, github):
     env = {"PATH": f"{tmp_path}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(tmp_path), "SHELL": "/bin/sh",
            "CLAUDE_SANDBOX_BROKER": "", "SSL_CERT_FILE": str(github.ca)}
     host_environment(tmp_path, env)
+    # The sandbox service, as systemd has it answer: the server reads the runs' records from it (SBX-17).
+    sandbox = service_daemon(tmp_path, SANDBOX, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", projects],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -243,9 +247,8 @@ def settings(tmp_path, browser, ui_dist, github):
     context.close()
     proc.terminate()
     proc.wait(10)
-    sys.path.insert(0, str(REPO / "src"))
-    from interfaces.driver.host import sessions
-    sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions").shutdown()
+    if sandbox is not None:
+        sandbox.stop()
     leave(env)
 
 

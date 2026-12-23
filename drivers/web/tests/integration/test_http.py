@@ -28,6 +28,7 @@ from interfaces.service.host import sandbox as session_client
 from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
 from support.harness import load
+from support.records import put_beside
 from support.web import FAKE_DOCKER, UI, api_server, configured, vscode_engine
 
 from acceptance.services import until
@@ -100,7 +101,7 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     # The run's session deleted: its container and data directory go with it (its agent's home copy is
     # the agent service's to drop: src/services/tests/unit/test_agent_service.py). Its record goes first:
     # none of the other services answers here to be told of the run (SVC-36).
-    (ui.tmp / ".local/state/claude-sandbox/runs/0a1b2c.json").unlink()
+    put_beside(ui.tmp, "0a1b2c", None)
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
     assert until(lambda: Path(f"{docker}.gone").exists(), 15)  # once the service saw the session's end (SVC-34)
     assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
@@ -350,7 +351,9 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     monkeypatch.setattr(held, "command", lambda *_: ["sleep", "30"])  # what a session's process is
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
-    server = main.serve(0, configured(tmp_path, monkeypatch))
+    listing = configured(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(session_daemon.home))  # whose sandbox service keeps the runs' records
+    server = main.serve(0, listing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(  # noqa: E731
@@ -383,8 +386,9 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
 
 
 def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))  # where a run keeps what its composer picked
-    server = main.serve(0, configured(tmp_path, monkeypatch))
+    listing = configured(tmp_path, monkeypatch)
+    monkeypatch.setenv("HOME", str(chat.daemon.home))  # whose sandbox service keeps the runs' records
+    server = main.serve(0, listing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -425,7 +429,7 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "a long one"}) == 200
         read(lambda e: e["type"] == "tool" and e["name"] == "Bash")
         sessions.sync()  # as a running server follows the daemon (restore())
-        assert live.json()["activity"] == "Bash: Wait a long time"
+        assert live.json({})["activity"] == "Bash: Wait a long time"
         assert post(f"/api/sessions/{s['id']}/interrupt") == 200
         assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True
         # A pick in the composer (WEB-216): the agent takes it, the run keeps it for its resumption
@@ -601,6 +605,7 @@ def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tm
     env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path / "inherited"),
            "SANDBOX_PROJECTS_DIR": str(tmp_path / "projects-dir/projects")}
     host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path / "theirs")})
+    sandbox = service_daemon(tmp_path, SANDBOX, {"HOME": str(tmp_path), "PATH": os.environ["PATH"]})  # it keeps the runs' records, which the state lists
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         base = proc.stdout.readline().split()[1]
@@ -609,7 +614,7 @@ def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tm
     finally:
         proc.terminate()
         proc.wait(10)
-        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+        sandbox.stop()
 
 
 SYSTEMCTL = r"""#!/bin/sh

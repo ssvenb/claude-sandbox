@@ -344,10 +344,11 @@ def service_command(root: Path, name: str, data: dict) -> list[str]:
 def started_from(name: str, data: dict) -> list[str]:
     """The checkout's folders the daemon of service `name` (its folder in src/services/, its service.json
     `data`) loads its code from (SVC-06): its own, the service interface's and the common one, and where
-    it loads the runtime port in its own process (`runtime`) the port's and the broker's, whose request
-    checks the port shares. Compared by their files' times alone (updated()): nothing here loads any of it."""
+    it loads a port of layer 2 in its own process the ports' and their backend's: the broker's, whose request
+    checks the runtime port shares (`runtime`), the storage port's (`storage`). Compared by their files' times alone (updated()): nothing here loads any of it."""
     return [f"src/services/{name}", "src/services/interface", "src/common",
-            *(["src/orchestration", "src/broker"] if data.get("runtime") else [])]
+            *(["src/orchestration"] if data.get("runtime") or data.get("storage") else []),
+            *(["src/broker"] if data.get("runtime") else []), *(["src/storage"] if data.get("storage") else [])]
 
 
 def unit_command(root: Path, name: str) -> list[str]:
@@ -548,9 +549,10 @@ class Install:
             path = str(file.relative_to(self.root))
             # `jobs`: whether the service runs jobs without a run to hand it their command (the polling
             # service's, POLL-31): its unit's command is then given the driver interface's (service_command).
-            # `runtime`: whether its daemon loads the runtime port, whose update restarts it too (started_from).
-            _keys(path, "the manifest", data, {"name", "description", "command", "jobs", "runtime"}, ("name", "description", "command"))
-            for key in ("jobs", "runtime"):
+            # `runtime`, `storage`: whether its daemon loads that port, whose update restarts it too (started_from).
+            _keys(path, "the manifest", data, {"name", "description", "command", "jobs", "runtime", "storage"},
+                  ("name", "description", "command"))
+            for key in ("jobs", "runtime", "storage"):
                 if key in data and not isinstance(data[key], bool):
                     raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
             _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")

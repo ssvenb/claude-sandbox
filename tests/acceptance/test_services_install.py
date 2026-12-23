@@ -309,6 +309,25 @@ def test_SVC_06_the_sandbox_daemon_whose_files_changed_is_restarted_and_the_othe
     assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
 
 
+@pytest.mark.parametrize("folder", ["src/storage", "src/orchestration"])
+def test_SVC_06_an_update_to_the_storage_port_or_its_backend_restarts_the_services_that_keep_their_state_through_it(host, folder):
+    """SVC-06 (STO-01, STO-03): the backend, or the port, runs in each service's own process: an update that changes
+    its code alone restarts every service that keeps state (each but the polling service, which keeps none)."""
+    keeping = ["agent", "credentials", "credproxy", "delegation", data_folder(), SANDBOX[0]]
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert (root / folder).is_dir(), f"STO-03: there is no {folder}"
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    update_alone(root, root / folder)
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    left = [name for name in keeping if f"systemctl --user restart {manifest(name)['name']}" not in done.log]
+    assert not left, f"SVC-06: {folder} changed, and these services run on with the old code: {left}\n{done.log}"
+
+
 def test_SVC_06_a_running_daemon_whose_files_are_unchanged_is_not_restarted(host):
     """SVC-06: nothing changed since it started: left running."""
     host.session()

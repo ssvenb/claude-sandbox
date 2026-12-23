@@ -365,17 +365,16 @@ def test_SEC_84_SEC_85_the_diagram_tab_loads_nothing_from_another_address(mm):
 # --- WEB-305, WEB-306, WEB-282, MMD-16: a session's plugins are its run's ---------------------------
 
 def run_started_with(mm, plugins, role=""):
-    """The session's run started with `plugins`: its run.json, where the sandbox service keeps it
-    (runs/<run>/run.json, args.env.ENABLED_PLUGINS), and its boot line (🔌 Plugins: …) say so."""
+    """The session's run started with `plugins`: its environment on the sandbox service, where it is open
+    (open_run, SVC-34: ENABLED_PLUGINS), and its boot line (🔌 Plugins: …) say so."""
+    from acceptance.services import SANDBOX, ask as ask_service
     from support.browser import RUN
     home = mm.web_json.parent.parent
-    run_dir = home / ".local/state/claude-sandbox/sessions/runs" / RUN
-    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     env = {"ENABLED_PLUGINS": " ".join(plugins), "PROJECT": "proj", "PROJECT_GROUP": "work"}
     if role:
         env["ROLE"] = role
-    (run_dir / "run.json").write_text(json.dumps({"run": RUN, "pid": os.getpid(), "start": time.time(),
-                                                  "args": {"env": env, "project": "proj", "role": role}, "state": {}}))
+    said = ask_service(home, "open_run", {"run": RUN, "pid": os.getpid(), "env": env, "agent": "claude", "plugins": []}, name=SANDBOX[1])
+    assert "ok" in said, f"open_run: {said}"
     stub = mm.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()
     found = re.search(r"['\"]🔌 Plugins: [^'\"]*['\"]", code)
@@ -395,8 +394,8 @@ def project_view(mm, plugins):
 
 def test_MMD_16_WEB_305_WEB_282_a_role_only_mermaid_run_gets_the_diagram_button(mm):
     """MMD-16, WEB-305, WEB-282: the project's view (no role) does not list mermaid; the session's run
-    started with it, its role alone switching it on for the project group (roles.json), as its run.json's
-    args.env.ENABLED_PLUGINS and its boot line say. Once the agent shows a diagram, the chat's header
+    started with it, its role alone switching it on for the project group (roles.json), as its
+    environment's ENABLED_PLUGINS and its boot line say. Once the agent shows a diagram, the chat's header
     shows the Diagram button: the plugin's page part got the session and its tool calls."""
     run_started_with(mm, ["token-auth", "git-workspace", "github", "vs-code", "mermaid"], role="requirements-engineer")
     project_view(mm, ["vs-code", "github", "git-workspace", "token-auth"])
@@ -416,7 +415,7 @@ def test_MMD_16_WEB_305_WEB_282_a_role_only_mermaid_run_gets_the_diagram_button(
 
 def test_WEB_306_a_plugin_the_run_did_not_start_with_gets_no_session(mm):
     """WEB-306: the project's view lists mermaid, but the session's run did not start with it (its
-    run.json's ENABLED_PLUGINS and boot line leave it out): the agent's tool calls holding a diagram,
+    environment's ENABLED_PLUGINS and boot line leave it out): the agent's tool calls holding a diagram,
     the mermaid part gets no session, and the chat's header shows no Diagram button."""
     run_started_with(mm, ["token-auth", "git-workspace", "github", "vs-code"])
     project_view(mm, ["vs-code", "github", "git-workspace", "token-auth", "mermaid"])

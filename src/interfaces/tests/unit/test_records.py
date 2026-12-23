@@ -1,11 +1,9 @@
 """src/interfaces/driver/host/records.py: runs' records, a run's deletion for good or kept (SVC-53..SVC-56),
 the sweep of the kept runs (SVC-57..SVC-62), and what a record says (SET-82, SET-86, SET-87)."""
-import fcntl
-import json
-
 import pytest
 
-from interfaces.driver.host import records
+from interfaces.driver.host import Die, kept, records
+from interfaces.service.host.client import Error
 
 OPEN = {"lists": [{"title": "Pull requests", "items": [{"ref": "#1", "branch": "feature/x", "status": "ok"}]}]}
 GOOD = {"described": True, "notes": [], "sources": [{"plugin": "lister", "source": "s", "last_call": "succeeded"}]}
@@ -17,9 +15,7 @@ def env(tmp_path):
 
 
 def write(env, run_id, **rec):
-    path = records.runs_dir(env) / f"{run_id}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rec))
+    kept.change_run(env, run_id, lambda _: rec)
 
 
 @pytest.fixture
@@ -30,8 +26,9 @@ def world(monkeypatch, env):
         views: dict = {}
         forgot: list = []
         asked: list = []
+        marks: list = []  # whether each run forgotten was marked as being deleted by then
     w = World()
-    w.views, w.forgot, w.asked = {}, [], []
+    w.views, w.forgot, w.asked, w.marks = {}, [], [], []
 
     def refreshed(env_, project):
         w.asked.append(project)
@@ -42,7 +39,8 @@ def world(monkeypatch, env):
 
     def forget(env_, run_id):
         w.forgot.append(run_id)
-        (records.runs_dir(env_) / f"{run_id}.json").unlink(missing_ok=True)
+        w.marks.append((records.record(env_, run_id) or {}).get(records.DELETING))
+        kept.remove_run(env_, run_id)
         return []
     monkeypatch.setattr(records, "refreshed", refreshed)
     monkeypatch.setattr(records, "forget", forget)
@@ -109,12 +107,58 @@ def test_resumed_clears_the_mark_and_keeps_the_time(env):
     assert records.record(env, "0b0b0b") is None
 
 
-def test_records_are_the_run_ids_files_alone(env):
+def test_SVC_70_a_run_being_deleted_is_not_resumed_and_its_record_stays_as_it_is(env):
+    write(env, "0a0a0a", deleted=True, deleting=True, branch="b")
+    with pytest.raises(Die, match="Run 0a0a0a is being deleted for good and cannot be resumed"):
+        records.resumed(env, "0a0a0a")
+    assert records.record(env, "0a0a0a") == {"deleted": True, "deleting": True, "branch": "b"}
+
+
+def test_records_are_the_runs_alone_and_one_that_cannot_be_read_is_said(env, records_here, capsys):
     write(env, "0a0a0a", project="p")
-    (records.runs_dir(env) / "notarun.json").write_text("{}")
-    (records.runs_dir(env) / "0b0b0b.json").write_text("[1]")
+    write(env, "notarun")
+    records_here(env).put(kept.RECORDS, "0b0b0b", [1])
     assert records.records(env) == {"0a0a0a": {"project": "p"}}
+    assert "run 0b0b0b: its record cannot be read: it holds no JSON object" in capsys.readouterr().err
     assert records.record(env, "../x") is None
+    with pytest.raises(Die, match="run-records 0b0b0b"):  # not a run of no record
+        records.record(env, "0b0b0b")
+
+
+def test_SVC_69_records_that_cannot_be_asked_for_are_a_refusal_and_nothing_is_forgotten(env, world, records_here, monkeypatch):
+    write(env, "0a0a0a", project="", deleted=True)
+
+    def unanswered(self, *a, **k):
+        raise Error("failed", "the sandbox service does not answer: see systemctl --user status x")
+    monkeypatch.setattr(records_here, "_ask", unanswered)
+    for ask in (lambda: records.record(env, "0a0a0a"), lambda: records.records(env), lambda: records.amend(env, "0a0a0a", lambda rec: None),
+                lambda: records.resumed(env, "0a0a0a"), lambda: records.delete_run(env, "0a0a0a"), lambda: records.sweep_deleted_runs(env, print)):
+        with pytest.raises(Die, match="does not answer: see systemctl"):
+            ask()
+    assert world.forgot == []
+
+
+def test_SBX_18_a_change_made_on_a_record_another_changed_meanwhile_is_made_again_on_that_one(env):
+    write(env, "0a0a0a", n=1)
+    seen = []
+
+    def change(rec):
+        seen.append(rec["n"])
+        if len(seen) == 1:
+            write(env, "0a0a0a", n=5, theirs=True)
+        rec["n"] += 1
+    assert records.amend(env, "0a0a0a", change)
+    assert seen == [1, 5] and records.record(env, "0a0a0a") == {"n": 6, "theirs": True}
+
+
+def test_what_the_agents_offered_is_kept_by_project_and_begun_anew_where_it_cannot_be_read(env, records_here):
+    assert kept.offers(env) == {}
+    assert kept.offer(env, "p", {"model": "a"}) == {"p": {"model": "a"}}
+    assert kept.offer(env, "q", {"model": "b"}) == kept.offer(env, "q", {"model": "b"}) == kept.offers(env) == {"p": {"model": "a"}, "q": {"model": "b"}}
+    records_here(env).put(kept.OFFERS, kept.OFFERS, "junk")
+    with pytest.raises(Die):
+        kept.offers(env)
+    assert kept.offer(env, "p", {"model": "c"}) == kept.offers(env) == {"p": {"model": "c"}}
 
 
 # --- a run's last session deleted (SVC-53..SVC-56) --------------------------------------------------------
@@ -124,6 +168,15 @@ def test_nothing_keeping_it_the_run_is_deleted_for_good(env, world):
     write(env, "0a0a0a", project="p", works_on="feature/x")
     assert records.delete_run(env, "0a0a0a") == []
     assert world.forgot == ["0a0a0a"] and world.asked == ["p"]
+    assert world.marks == [True]  # before any service is told: a deletion cut short is taken up by the next sweep
+
+
+def test_a_deletion_cut_short_is_taken_up_whatever_is_listed_by_now(env, world):
+    world.views["p"] = {**GOOD, **OPEN}
+    write(env, "0a0a0a", project="p", works_on="feature/x", deleted=True, deleting=True)
+    write(env, "0b0b0b", project="p", works_on="feature/x", deleted=True, deleting=True)
+    assert records.delete_run(env, "0a0a0a") == [] and world.forgot == ["0a0a0a"]
+    assert records.sweep_deleted_runs(env, lambda _: None) == 0 and world.forgot == ["0a0a0a", "0b0b0b"] and world.asked == []
 
 
 def test_an_open_item_on_its_branch_keeps_it_marked_deleted(env, world):
@@ -160,6 +213,14 @@ def test_a_child_with_a_record_keeps_its_parent_without_asking_the_view(env, wor
     assert world.forgot == [] and world.asked == [] and records.record(env, "0a0a0a")["deleted"] is True
 
 
+def test_a_record_that_cannot_be_read_may_be_a_childs_and_keeps_the_run_deleted(env, world, records_here):
+    """SVC-56, SVC-69."""
+    write(env, "0a0a0a", project="", works_on="")
+    records_here(env).put(kept.RECORDS, "0b0b0b", ["damaged"])
+    records.delete_run(env, "0a0a0a")
+    assert world.forgot == [] and records.record(env, "0a0a0a")["deleted"] is True
+
+
 def test_a_run_of_no_record_is_forgotten(env, world):
     assert records.delete_run(env, "0c0c0c") == [] and world.forgot == ["0c0c0c"]
 
@@ -183,6 +244,19 @@ def test_a_live_child_keeps_its_kept_parent(env, world):
     write(env, "0d0d0d", project="", deleted=True)
     write(env, "0b0b0b", project="p", works_on="feature/y", parent="0d0d0d")
     assert records.sweep_deleted_runs(env, lambda _: None) == 0 and world.forgot == []
+
+
+def test_the_sweep_deletes_none_while_a_record_that_may_be_a_childs_cannot_be_read(env, world, records_here):
+    """SVC-59, SVC-69: whose child that run is only its record says; a deletion begun before is ended all the same."""
+    write(env, "0a0a0a", project="", deleted=True)
+    write(env, "0c0c0c", project="", deleted=True, deleting=True)
+    records_here(env).put(kept.RECORDS, "0b0b0b", ["damaged"])
+    said = []
+    assert records.sweep_deleted_runs(env, said.append) == 0
+    assert world.forgot == ["0c0c0c"] and records.record(env, "0a0a0a")["deleted"] is True
+    assert [s for s in said if "0b0b0b" in s and "cannot be read" in s] and len(said) == 2
+    kept.remove_run(env, "0b0b0b")
+    assert records.sweep_deleted_runs(env, said.append) == 0 and world.forgot == ["0c0c0c", "0a0a0a"]
 
 
 def test_a_project_it_cannot_trust_is_skipped_saying_why_and_the_next_swept(env, world):
@@ -222,14 +296,12 @@ def test_a_failed_deletion_is_said_and_exits_1(env, world, monkeypatch):
     assert records.sweep_deleted_runs(env, said.append) == 1 and "claude: it broke" in said[-1]
 
 
-def test_a_second_sweep_while_one_runs_deletes_nothing(env, world):
+def test_a_second_sweep_while_one_runs_deletes_nothing(env, world, records_here, monkeypatch):
     """SVC-62."""
     write(env, "0a0a0a", project="", deleted=True)
-    records.runs_dir(env).mkdir(parents=True, exist_ok=True)
-    with open(records.runs_dir(env) / ".sweep.lock", "a") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        said = []
-        assert records.sweep_deleted_runs(env, said.append) == 0
+    monkeypatch.setattr(records_here, "swept", True)
+    said = []
+    assert records.sweep_deleted_runs(env, said.append) == 0
     assert world.forgot == [] and "Another sweep" in said[0]
 
 

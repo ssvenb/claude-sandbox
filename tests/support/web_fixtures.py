@@ -14,7 +14,6 @@ from support.harness import REPO, host_environment
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
-from infra import paths
 from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
@@ -89,8 +88,8 @@ def ui(tmp_path, ui_dist):
 @pytest.fixture
 def session_daemon(monkeypatch):
     """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
-    path), and the server asking that one (never yours): `.all` are its sessions, `.of(s)` the one a
-    server's session mirrors."""
+    path), which is the server's too: it asks that one (never yours) for its sessions and the runs' records.
+    `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
     import os
     import tempfile
     from pathlib import Path
@@ -99,7 +98,7 @@ def session_daemon(monkeypatch):
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
     served = session_daemon_.Sandbox()
     served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
-    monkeypatch.setattr(paths, "STATE", served.dir)
+    monkeypatch.setenv("HOME", str(home))
     served.all = served.sessions
     served.of = lambda s: served.all.get(s.id)
     threading.Thread(target=served.serve, daemon=True).start()

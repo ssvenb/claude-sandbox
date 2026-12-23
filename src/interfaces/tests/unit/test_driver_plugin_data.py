@@ -6,9 +6,10 @@ import os
 import types
 
 import pytest
+from support.records import keep
 
 from common.host import Die
-from interfaces.driver.host import agents, config, plugin_data
+from interfaces.driver.host import agents, config, kept, plugin_data
 from services.interface.wire import Error
 
 
@@ -89,11 +90,9 @@ def test_a_runs_ids_on_the_services_are_kept_with_its_record_each_once(tmp_path)
     config.keep_service_run(env, "0a1b2c", "0a1b2c-22222222")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
     assert config.service_runs(env, "0a1b2c") == ["0a1b2c-11111111", "0a1b2c-22222222"]
-    file = config.pinned_file(env, "0a1b2c")
-    file.write_text(json.dumps({**json.loads(file.read_text()), "agent": "claude", "profile": ""}))
     config.pin({**env, "RUN_DATE": "20261217"}, "0a1b2c", config.Project("", config={}, agent="claude", profile=""))
     assert config.service_runs(env, "0a1b2c") == ["0a1b2c-11111111", "0a1b2c-22222222"]  # a new pin keeps them
-    file.write_text(json.dumps({"services": ["ok-1", 3]}))
+    keep(env, "0a1b2c", {"services": ["ok-1", 3]})
     assert config.service_runs(env, "0a1b2c") == ["ok-1"]
 
 
@@ -119,7 +118,7 @@ def test_agents_forget_run_forgets_the_run_on_the_services_before_its_record_goe
     services.fails["PluginData"] = "gone"
     assert agents.forget_run("0a1b2c", env) == ["plugin data service: gone"]
     assert [a[:2] for a in services.asked] == [["Credentials", "forget_run"], ["PluginData", "forget_run"]]
-    assert not config.pinned_file(env, "0a1b2c").exists()
+    assert kept.run(env, "0a1b2c") is None
 
 
 def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_service_asked_first(tmp_path, monkeypatch):

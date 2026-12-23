@@ -2,5 +2,6 @@
   "name": "claude-sandbox-sandbox.service",
   "description": "claude-sandbox sandbox service (the session daemon: every session, and every run's host stage in its run's job)",
   "command": "host/daemon.py",
-  "runtime": true
+  "runtime": true,
+  "storage": true
 }

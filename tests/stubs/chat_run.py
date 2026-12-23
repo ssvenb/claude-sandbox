@@ -63,16 +63,18 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
         folder = os.open(Path.home() / ".local/state/claude-sandbox/sessions", os.O_PATH)  # a socket's path is at most 108 bytes
         service.connect(f"/proc/self/fd/{folder}/daemon.sock")
         os.close(folder)
-        for op, asked in (("hello", {}), ("open_run", {"run": f"{run_id}-stub", "pid": os.getpid(), "env": dict(os.environ),
-                                                       "agent": "claude", "plugins": [{"name": "vs-code", "sibling": False}]})):
+
+        def ask(op, /, **asked):
             service.sendall(json.dumps({"v": 1, "op": op, "args": asked}).encode() + b"\n")
             said = json.loads(answers.readline())
             assert "ok" in said, said
-    record = Path.home() / f".local/state/claude-sandbox/runs/{run_id}.json"
-    if record.is_file():  # its id on the services, kept with the run's record as run.sh keeps it
-        tmp = record.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**json.loads(record.read_text()), "services": [f"{run_id}-stub"]}))
-        tmp.replace(record)
+            return said["ok"]
+        ask("hello")
+        ask("open_run", run=f"{run_id}-stub", pid=os.getpid(), env=dict(os.environ), agent="claude", plugins=[{"name": "vs-code", "sibling": False}])
+        at = {"collection": "run-records", "key": [run_id]}
+        record = ask("records", op="record.get", args=at)
+        if record:  # its id on the services, kept with the run's record as run.sh keeps it
+            ask("records", op="record.put", args={**at, "value": {**record["value"], "services": [f"{run_id}-stub"]}, "expect": record["version"]})
 emit(type="hello", agent="claude")
 time.sleep(BOOT)
 if resumed:

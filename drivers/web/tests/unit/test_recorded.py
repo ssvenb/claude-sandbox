@@ -22,22 +22,23 @@ def runs(tmp_path, monkeypatch):
 
 def test_a_run_works_on_the_branch_its_record_keeps_in_its_project(runs):
     runs("0a1b2c", {"branch": "claude-code/20261201-0a1b2c", "project": "proj", "works_on": "feat/x"})
-    assert recorded.works_on("0a1b2c") == "feat/x" and recorded.works_on("0a1b2c", "proj") == "feat/x"
-    assert recorded.works_on("0a1b2c", "other") == ""  # of another project's run (WEB-44)
-    assert recorded.works_on("ffffff") == "" and recorded.works_on(None) == ""  # no record
+    rec = recorded.record("0a1b2c")
+    assert recorded.works_on(rec) == "feat/x" and recorded.works_on(rec, "proj") == "feat/x"
+    assert recorded.works_on(rec, "other") == ""  # of another project's run (WEB-44)
+    assert recorded.works_on(recorded.record("ffffff")) == "" and recorded.works_on(recorded.record(None)) == ""  # no record
 
 
 def test_a_record_of_no_branch_it_works_on_takes_its_own_branch_name(runs):
     """SET-86: a record kept before runs kept the branch they work on."""
     runs("0a1b2c", {"branch": "claude-code/20261201-0a1b2c"})
-    assert recorded.works_on("0a1b2c", "proj") == "claude-code/20261201-0a1b2c"
+    assert recorded.works_on(recorded.record("0a1b2c"), "proj") == "claude-code/20261201-0a1b2c"
 
 
 def test_a_run_is_resumable_where_its_record_keeps_its_own_branch_name(runs):
     """SET-81, WEB-127, WEB-168."""
     runs("0a1b2c", {"branch": "claude-code/20261201-0a1b2c"})
     runs("0a1b2d", {"on": {"project": "proj", "branch": "feat/legacy"}})
-    assert recorded.own_branch("0a1b2c") and not recorded.own_branch("0a1b2d") and not recorded.own_branch("ffffff")
+    assert [bool(recorded.own_branch(recorded.record(r))) for r in ("0a1b2c", "0a1b2d", "ffffff")] == [True, False, False]
 
 
 def test_the_runs_are_listed_with_their_project_group_parent_and_start(runs):
@@ -50,7 +51,7 @@ def test_the_runs_are_listed_with_their_project_group_parent_and_start(runs):
     runs("000003", {"branch": "c/20261201-000003", "project": "proj", "on": {"project": "proj", "branch": ""},
                     "works_on": "c/20261201-000003", "role": "lead"})
     runs("000004", {"on": {"project": "proj", "branch": "feat/legacy"}})
-    got = {r["run_id"]: r for r in recorded.listed()}
+    got = {r["run_id"]: r for r in recorded.listed(recorded.every())}
     assert got["000001"] == {"run_id": "000001", "project": "proj", "group": "", "branch": "feat/a", "own": True, "role": "coder",
                              "parent": "000002", "started": 1797760800.0, "deleted": True}
     assert (got["000002"]["group"], got["000002"]["project"], got["000002"]["started"]) == ("work", "", 1797757200.0)

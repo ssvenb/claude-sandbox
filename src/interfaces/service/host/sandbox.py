@@ -7,8 +7,8 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
     c.start(argv=…, cwd=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
-    c.run_plugins(run)           the plugins an open run (its id on the services) started with: its
-                                 run.json's args.env.ENABLED_PLUGINS (WEB-305), None where none is open
+    c.run_plugins(run)           the plugins an open run (its id on the services) started with (WEB-305),
+                                 None where none is open
     for message in c.attach(id): …     the snapshot first ({"ok": …}), then {"event": …}; of a
                                        terminal session {"o": base64}, and the stream takes send()
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
@@ -17,17 +17,20 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container)
 
-A refusal is the sessions' own exception: NotFound, Conflict, ValueError; anything else Failed.
+    k = Records(env)             what the driver interface keeps (SBX-17..SBX-19): k.get(collection, key),
+                                 k.list(collection), k.put(collection, key, value, *expect),
+                                 k.remove(collection, key, *expect), k.sweep(). Error where refused
+
+A refusal of a Client's is the sessions' own exception: NotFound, Conflict, ValueError; anything else Failed.
 """
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 from services.interface import wire
-from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound, pictures,  # noqa: F401  what a driver
-                                            state_dir)  # hears a refusal as, and checks a first message with
+from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
+                                            pictures)  # hears a refusal as, and checks a first message with
 
 from . import client as interface
 from .client import Error, own_token
@@ -82,7 +85,7 @@ class Client:
 
     def __init__(self, folder=None, spawn=False, env=None):
         self.env = dict(os.environ if env is None else env)
-        self.dir = Path(folder) if folder else state_dir(self.env)
+        self.dir = Path(folder) if folder else wire.directory(SERVICE, self.env)
         self.spawn = spawn
         self.service = interface.Client(SERVICE, None, self.env)
         self.service.folder = self.dir
@@ -146,18 +149,46 @@ class Client:
 
     def run_plugins(self, run: str) -> list[str] | None:
         """The plugins the open run `run` (its id on the services) started with, its role's
-        included: what its open_run's environment said (ENABLED_PLUGINS), as the service keeps it in
-        runs/<run>/run.json (SVC-37) while the run is open (WEB-305). None where no such run is open."""
-        if not wire.RUN_ID.fullmatch(run or ""):
-            return None
-        try:
-            enabled = json.loads((self.dir / "runs" / run / "run.json").read_text())["args"]["env"]["ENABLED_PLUGINS"]
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return enabled.split() if isinstance(enabled, str) else None
+        included: what its open_run's environment said (ENABLED_PLUGINS), as the service answers it
+        while the run is open (WEB-305). None where no such run is open."""
+        return self.call("run_plugins", run=run) if run else None
 
     def shutdown(self):
         """The daemon is its unit's (INST-142): nothing here stops it."""
+
+
+class Records:
+    """The records the sandbox service keeps for the driver interface (SBX-17), of the HOME of `env`: a record is
+    {"value", "version"}; `expect` a version it must still have, or None: that there is none yet (SBX-18)."""
+
+    def __init__(self, env=None):
+        self.client = interface.Client(SERVICE, None, env)
+
+    def records(self, op: str, collection: str, **fields):
+        return self.client.call("records", op=op, args={"collection": collection, **fields})
+
+    @staticmethod
+    def _expecting(expect) -> dict:
+        return {"expect": expect[0]} if expect else {}
+
+    def get(self, collection: str, key: str) -> dict | None:
+        return self.records("record.get", collection, key=[key])
+
+    def list(self, collection: str) -> list:
+        """Each {"key": [key], "value", "version"}, or {"key", "error"} for one that cannot be read."""
+        return self.records("record.list", collection)
+
+    def put(self, collection: str, key: str, value, *expect) -> str:
+        """Its new version."""
+        return self.records("record.put", collection, key=[key], value=value, **self._expecting(expect))
+
+    def remove(self, collection: str, key: str, *expect) -> bool:
+        return self.records("record.remove", collection, key=[key], **self._expecting(expect))
+
+    def sweep(self) -> interface.Stream:
+        """The sweep of the kept runs held until the stream is closed (SBX-19); Error of the kind conflict
+        while another holds it."""
+        return self.client.stream("sweep")
 
 
 class RunSandbox:

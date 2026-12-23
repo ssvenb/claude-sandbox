@@ -26,7 +26,7 @@ from pathlib import Path
 from interfaces.agent.host import hooks
 from interfaces.agent.host.agents import agent_root
 
-from . import Die, config, get_logger, plugin_data, scopes
+from . import Die, config, get_logger, kept, plugin_data, scopes
 
 log = get_logger("agents")
 
@@ -221,14 +221,13 @@ def forget_run(run_id: str, env=None) -> list[str]:
     """A run that is gone for good (its last session deleted): each agent's forget_run hooks, if its
     agent.py registered any, run with RUN_ID to delete what it keeps of the run on this machine (its
     copy of the agent's home, with the run's conversations). Every agent's, whichever ran it: one that
-    did not keeps nothing. And the agent and profile the run kept for its resumption, and what the
-    services keep of it (its plugins' entries: forget_run, SVC-36). What failed, as "<agent>: why"
+    did not keeps nothing. And what the services keep of it (its plugins' entries: forget_run, SVC-36)
+    and, last, its record, so that a deletion cut short is taken up by the next sweep. What failed, as "<agent>: why"
     (AGT-81) or "<service>: why"."""
     if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{6}", run_id):
         raise HookFailed(f"not a run id: {run_id!r}")
     env = dict(os.environ if env is None else env)
     failed = plugin_data.forget(env, run_id)  # what the services keep of it (SVC-36, DATA-08)
-    config.pinned_file(env, run_id).unlink(missing_ok=True)
     for manifest in sorted(agent_root().glob("*/agent.json")):
         name = manifest.parent.name
         if _manifest(name, env) is None:
@@ -236,4 +235,8 @@ def forget_run(run_id: str, env=None) -> list[str]:
         code, why = _hook(manifest.parent, env, "forget_run", run_id)
         if code not in (0, hooks.NONE):
             failed.append(f"{name}: " + ((why.splitlines() or ["could not drop the run's files"])[-1]))
+    try:
+        kept.remove_run(env, run_id)
+    except Die as e:
+        failed.append(f"sandbox service: {e}")
     return failed

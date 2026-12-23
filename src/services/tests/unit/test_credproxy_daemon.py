@@ -187,6 +187,16 @@ def test_the_runs_close_stops_its_route_sets(svc, upstream):
         get(said["sandbox"] + "/api.sock")
 
 
+def test_a_route_set_its_runs_record_does_not_name_goes_with_the_run(svc):
+    """SVC-35, SVC-36: one a daemon killed as it served it had made, whether or not the run is open."""
+    svc.open()
+    for forget in (lambda: svc.driver.close_run(RUN), lambda: svc.driver.forget_run(RUN)):
+        folder = svc.service.run_dir(RUN) / "mine-0a1b2c3d/sandbox"
+        folder.mkdir(parents=True)
+        forget()
+        assert not folder.exists() and not svc.service.run_dir(RUN).exists()
+
+
 def test_a_restarted_daemon_serves_an_open_runs_route_sets_again_where_they_were(svc, upstream):
     """SVC-37: the run's process still runs: its route set, in the directory its container has mounted."""
     svc.open()

@@ -326,21 +326,23 @@ def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypa
             i.lingering()
 
 
-@pytest.mark.parametrize("changed, runtime, restarts", [
-    ("src/services/credentials/host/daemon.py", False, True), ("src/services/interface/wire.py", False, True),
-    ("src/common/host/__init__.py", False, True),
-    ("src/orchestration/host/docker.py", True, True), ("src/broker/sandbox_api.py", True, True),
-    ("src/orchestration/host/docker.py", False, False), ("src/broker/sandbox_api.py", False, False),
-    ("src/services/poll/host/daemon.py", True, False),  # another service's
-    ("src/services/credentials/tests/unit/test_x.py", True, False),
+@pytest.mark.parametrize("changed, ports, restarts", [
+    ("src/services/credentials/host/daemon.py", (), True), ("src/services/interface/wire.py", (), True),
+    ("src/common/host/__init__.py", (), True),
+    ("src/orchestration/host/docker.py", ("runtime",), True), ("src/broker/sandbox_api.py", ("runtime",), True),
+    ("src/orchestration/host/docker.py", (), False), ("src/broker/sandbox_api.py", (), False),
+    ("src/orchestration/host/storage.py", ("storage",), True), ("src/storage/files.py", ("storage",), True),
+    ("src/storage/files.py", ("runtime",), False), ("src/broker/sandbox_api.py", ("storage",), False),
+    ("src/services/poll/host/daemon.py", ("runtime", "storage"), False),  # another service's
+    ("src/services/credentials/tests/unit/test_x.py", ("runtime", "storage"), False),
 ])
 def test_SVC_06_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(
-        tmp_path, monkeypatch, changed, runtime, restarts):
+        tmp_path, monkeypatch, changed, ports, restarts):
     """SVC-06: its own files, the service interface's, the common ones, and of a service whose manifest
-    says `runtime` the runtime port's and the broker's request checks, which its daemon loads too."""
+    says `runtime` or `storage` that port's and its backend's, which its daemon loads too."""
     import os
     i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "x",
-                                                           **({"runtime": True} if runtime else {})}})
+                                                           **dict.fromkeys(ports, True)}})
     [(name, data)] = i.service_manifests()
     code = tmp_path / changed
     code.parent.mkdir(parents=True, exist_ok=True)
@@ -377,7 +379,8 @@ def test_SVC_06_what_a_services_daemon_loads_is_what_an_update_restarts_it_for(s
     folders = installer.started_from(service, data)
     left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2) and not any(f.startswith(folder + "/") for folder in folders)]
     assert not left, f"{service}'s daemon loads files no update restarts it for: {left}"
-    assert data.get("runtime", False) is any(f.startswith("src/orchestration/") for f in json.loads(done.stdout))
+    for key, port in (("runtime", "src/orchestration/host/runtime.py"), ("storage", "src/orchestration/host/storage.py")):
+        assert data.get(key, False) is (port in json.loads(done.stdout)), key
 
 
 def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):

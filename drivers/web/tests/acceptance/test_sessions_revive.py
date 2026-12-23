@@ -43,10 +43,11 @@ def resumed(run_id):
         return next((b for b in state.sessions.values() if b.run_id == run_id and b.exit is None), None)
 
 
-def test_WEB_37_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(chat):
+def test_WEB_37_the_server_resumes_a_chat_lost_with_the_machine_as_soon_as_docker_answers(chat, monkeypatch):
     """WEB-37: a chat killed with the machine mid-turn; the server starts while Docker does not answer
     yet: nothing is resumed then; once Docker answers, the chat is resumed within a few seconds
     (not after the 300 s wait), in the ended one's place, and carries on its turn."""
+    monkeypatch.setenv("HOME", str(chat.daemon.home))  # the server's HOME: the sandbox service there keeps the runs' records (SBX-17)
     ready = chat.tmp / "docker-ready"
     (chat.tmp / "bin/docker").write_text(DOCKER_LATE.format(ready=ready))
     s = chat(task="long")

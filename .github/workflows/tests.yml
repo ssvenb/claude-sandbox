@@ -103,13 +103,14 @@ jobs:
               - pyproject.toml
               - uv.lock
               - .github/workflows/tests.yml
-            # The layers (the broker, Docker orchestration, the services, the interfaces), and the
+            # The layers (the backends, the runtime and storage ports, the services, the interfaces), and the
             # command line driver, which is the driver interface's launcher.
             core_code: &core_code
               - run.sh
               - drivers/cli/**
               - drivers/orchestrator/**
               - src/broker/**
+              - src/storage/**
               - src/orchestration/**
               - src/services/**
               - src/interfaces/**
@@ -144,6 +145,7 @@ jobs:
               - install.sh
               - install-host.sh
               - src/broker/**
+              - src/storage/**
               - src/orchestration/host/**
               - src/services/*/host/**
               - src/interfaces/*/host/**

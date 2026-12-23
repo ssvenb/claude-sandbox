@@ -336,10 +336,10 @@ def run(opts: dict) -> int:
     # Every stage gets the run's branch: --branch's, else that one (SET-80).
     if opts["resume"]:
         own = kept_branch(env, env["RUN_ID"])
-        if not own:
+        # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
+        if not own or not records.resumed(env, env["RUN_ID"]):
             raise Die(f"Run {env['RUN_ID']} was created before runs kept their branch, so it cannot be resumed:"
                       " start a new run instead.")
-        records.resumed(env, env["RUN_ID"])  # SET-87; a kept run's deleted mark cleared (SVC-66)
     else:
         own = own_branch(env, env["RUN_ID"], agent)
     env["RUN_BRANCH"] = opts["branch"] or own

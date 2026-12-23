@@ -42,7 +42,7 @@ def serve(home):
 @pytest.fixture
 def served(monkeypatch, home):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`."""
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(sessions, "hold", lambda home, folder, argv, cwd, env=None, size=None: None)
     monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)

@@ -43,15 +43,21 @@ has ended.
                                         `wait` s), failed with why where a hook stopped it
     runtime_ready(env?), remove_container(container, env?)   the driver's, without a run: whether the
                                         runtime answers; a run's container removed
+    records(op, args?)                  the driver's: an operation of the storage port on what the driver
+                                        interface keeps (DRIVERS): the runs' records and what the agents
+                                        last offered (SBX-17, SBX-18), whose content is nothing to this service
+    sweep                               the driver's, a stream: the sweep of the kept runs is its caller's, one
+                                        at a time (conflict for another), until its connection ends (SBX-19)
+    run_plugins(run)                    the driver's: the names of the plugins an open run started with (WEB-305),
+                                        None where it is not open; nothing else of its environment
 
-What it keeps of a run (its spec, where its job is) is in runs/<run>/run.json, taken back with the
+What it keeps of a run (its spec, where its job is) is in the run's record `runs`, taken back with the
 run on a restart (SVC-37); a stop or restart of its unit ends no session, no job and no run (SVC-38).
 """
 from __future__ import annotations
 
 import base64
 import builtins
-import json
 import os
 import queue
 import re
@@ -67,7 +73,8 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 from services.interface import wire  # noqa: E402
 from common.host import Die, get_logger  # noqa: E402
 from orchestration.host.runtime import Overflow, PortError, Runtime, check  # noqa: E402
-from services.interface.server import RUN_FILE, Error, Service, hung_up, jobs, started  # noqa: E402
+from orchestration.host.storage import Storage  # noqa: E402
+from services.interface.server import RUNS, Error, Service, hung_up, jobs, started  # noqa: E402
 from services.sandbox.host import sandbox  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.spec import DATA, Passing, Spec, bad_project_name, data_home, project_name  # noqa: E402
@@ -82,7 +89,7 @@ SOCKETS = "sockets"  # in a run's directory: the directories of its sockets (SBX
 SOCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DRAIN = 2.0  # seconds a daemon that stops waits, at most, for what its streams' clients sent before
 OUTPUT = 64 << 20  # bytes a command's two outputs may hold together (SBX-12)
-TIED = "tied.json"  # in a run's directory: the containers tied to its session, {name: who registered it}
+DRIVERS = {"run-records": ("record", 1), "offers": ("record", 1)}  # what it keeps for the driver interface (SBX-17)
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
 UNTIES = 10  # tries to remove a tied container, UNTIE seconds apart
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
@@ -97,6 +104,8 @@ def _session(fn):
             raise Error("not_found", str(e) or "no such session") from None
         except held.Conflict as e:
             raise Error("conflict", str(e)) from None
+        except PortError as e:  # the storage port's: what is kept of a session
+            raise Error(e.kind, e.message) from None
         except (ValueError, TypeError, KeyError) as e:
             raise Error("bad_request", str(e) if not isinstance(e, KeyError) else f"missing {e}") from None
     return op
@@ -123,6 +132,7 @@ class Sandbox(Service):
         self.ending: dict = {}  # a run that closed, until its job has ended: its exit hooks still ask the runtime
         self.untied: dict[str, threading.Event] = {}  # a run's: set once it closed and its tied containers are gone
         self.streams: dict = {}  # the calls of the streams being served: drained as the daemon stops
+        self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         session = dict(callers=("driver",))
         self.op("start", args={"argv": "array", "cwd": "string", "env": ("object", False), "ui": ("string", False),
                                "run_id": ("string", False), "key": ("string", False), "meta": ("object", False),
@@ -177,21 +187,32 @@ class Sandbox(Service):
         self.op("container", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.container)
         self.op("runtime_ready", args={"env": ("object", False)}, callers=("driver",))(self.runtime_ready)
         self.op("remove_container", args={"container": "string", "env": ("object", False)}, callers=("driver",))(self.remove_container)
+        self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
+        self.op("sweep", callers=("driver",), stream=True)(self.sweep)
+        self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
 
     # --- the daemon ---------------------------------------------------------------------------------
 
+    def namespace(self, env):
+        """Its open runs, its sessions (sessions.py), the driver interface's records, and `tied`, by run: the
+        containers tied to its session, {name: who registered it}."""
+        return Storage("sandbox", {**RUNS, **held.KEEPS, **DRIVERS, "tied": ("record", 1)}, env)
+
+    def working(self, run_id):
+        return [SOCKETS]
+
     def start(self, environ=None) -> None:
         super().start(environ)
-        self.sessions = held.Sessions(self.dir)
+        self.sessions = held.Sessions(self.dir, self.store, self.home)
         self.sessions.restore()
 
     def restore(self) -> None:
         """The runs taken back, or closed (SVC-37); and the tied containers of one that closed as the
         daemon before this one went, before it had removed them (SBX-15)."""
-        left = [f for f in sorted((self.dir / "runs").glob(f"*/{TIED}")) if not (f.parent / RUN_FILE).exists()]
+        tied, open_ = ({found["key"][0] for found in self.kept("record.list", collection=c)} for c in ("tied", "runs"))
         super().restore()
-        for file in left:
-            self._untie(file.parent.name, file, dict(os.environ))
+        for run_id in sorted(tied - open_):
+            self._untie(run_id, dict(os.environ))
 
     def serve(self) -> None:
         """Until stop(); then what is known of the sessions saved, before the process ends (main())."""
@@ -365,7 +386,7 @@ class Sandbox(Service):
         """SBX-04: the run's job told (exit_wait answers, run.closed set), and killed with what it
         started 60 s on (SBX-05) where it has not ended by then; its sockets go with the run's directory."""
         self.ending[run.id] = run
-        self._untie(run.id, run.dir / TIED, run.args.get("env"))  # SBX-14
+        self._untie(run.id, run.args.get("env"))  # SBX-14
         self.specs.pop(run.id, None)
         self.staged.pop(run.id, None)
         self.loaded.pop(run.id, None)
@@ -401,9 +422,6 @@ class Sandbox(Service):
         (the mirror's removal, MIR-04), and whether they may run."""
         found = super().run_of(run_id, op)
         return found if found is not None or op not in ("runtime", "register_container", "exit_wait") else self.ending.get(run_id)
-
-    def keep(self) -> tuple:
-        return (TIED,)  # till its containers are gone (_untie)
 
     def _close_run(self, call, run, why=None):
         """close_run: answered once the containers tied to the session are gone, or have had their time, and
@@ -569,10 +587,10 @@ class Sandbox(Service):
         with run.lock:
             if run.closed.is_set():
                 raise over
-            tied = self._tied(run.dir / TIED)
+            tied = self._tied(run.id)
             if tied.get(name, who_) != who_:
                 raise Error("refused", f"register_container: the container {name} is {tied[name]}'s")
-            self._tie(run.dir / TIED, {**tied, name: who_})
+            self._tie(run.id, {**tied, name: who_})
         if name in tied:
             self._ask(env, "workload.remove", {"name": name})
         try:
@@ -580,37 +598,33 @@ class Sandbox(Service):
         except Error:
             with run.lock:
                 if not run.closed.is_set():
-                    self._tie(run.dir / TIED, {n: w for n, w in self._tied(run.dir / TIED).items() if n != name})
+                    self._tie(run.id, {n: w for n, w in self._tied(run.id).items() if n != name})
             raise
         if run.closed.is_set():  # it ended meanwhile, and may have found no container yet
             self._ask(env, "workload.remove", {"name": name})
             raise over
         return name
 
-    @staticmethod
-    def _tied(file: Path) -> dict:
-        try:
-            found = json.loads(file.read_text())
-        except (OSError, ValueError):
-            return {}
-        return found if isinstance(found, dict) else {}
+    def _tied(self, run_id: str) -> dict:
+        found = self.kept("record.get", collection="tied", key=[run_id])
+        return found["value"] if found and isinstance(found["value"], dict) else {}
 
-    @staticmethod
-    def _tie(file: Path, tied: dict) -> None:
-        tmp = file.with_name(f".{file.name}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(tied, f)
-        os.replace(tmp, file)
+    def _tie(self, run_id: str, tied: dict) -> None:
+        self.kept("record.put", collection="tied", key=[run_id], value=tied)
 
-    def _untie(self, run_id: str, file: Path, env) -> None:
-        """SBX-14, SBX-15: every container in `file` removed, at once and side by side, tried again where
-        the runtime does not answer; the file and its directory gone once they are. `untied` is set then,
-        or after UNTIE seconds."""
-        tied = self._tied(file)
+    def _untie(self, run_id: str, env) -> None:
+        """SBX-14, SBX-15: every container tied to the run's session removed, at once and side by side, tried
+        again where the runtime does not answer; the record of them gone once they are. `untied` is set
+        then, or after UNTIE seconds."""
         done = self.untied.setdefault(run_id, threading.Event())
+        try:
+            tied = self._tied(run_id)
+            if not tied:
+                self.kept("record.remove", collection="tied", key=[run_id])
+        except Error as e:
+            self.log.warning(f"run {run_id}: which containers are tied to its session cannot be read: {e}; none is removed")
+            tied = {}
         if not tied:
-            file.unlink(missing_ok=True)
             done.set()
             return
 
@@ -623,7 +637,7 @@ class Sandbox(Service):
                     self.log.debug(f"run {run_id}: removing its container {name} failed: {e.message}")
                     why = e.message
                 time.sleep(UNTIE)
-                if run_id in self.runs:  # open again: the containers in its file are its own to remove now
+                if run_id in self.runs:  # open again: the containers of its record are its own to remove now
                     left.append(name)
                     return
             self.log.warning(f"run {run_id}: its container {name} could not be removed in {UNTIES} attempts: {why}; "
@@ -642,13 +656,39 @@ class Sandbox(Service):
             done.set()
             for t in removing:
                 t.join()
-            if not left and run_id not in self.runs:
-                file.unlink(missing_ok=True)
+            if not left and run_id not in self.runs:  # not opened again meanwhile
                 try:
-                    file.parent.rmdir()
-                except OSError:
-                    pass  # opened again meanwhile
+                    self.kept("record.remove", collection="tied", key=[run_id])
+                except Error as e:
+                    self.log.warning(f"run {run_id}: its containers are gone, but not the record of them: {e}; "
+                                     "they are looked for again when the service starts")
         threading.Thread(target=untie, daemon=True, name=f"untie {run_id}").start()
+
+    # --- what it keeps for the driver interface (SBX-17..SBX-19) --------------------------------------
+
+    def records(self, call, op, args=None):
+        """An operation of the storage port on a collection of DRIVERS, as it is asked and answered there."""
+        args = dict(args or {})
+        if args.get("collection") not in tuple(DRIVERS):
+            raise Error("refused", f"records: {op}: the driver's collections are {' and '.join(DRIVERS)}, not {args.get('collection')!r}")
+        return self.kept(op, **args)
+
+    def run_plugins(self, call, run):
+        found = self.runs.get(run)
+        enabled = found and found.args["env"].get("ENABLED_PLUGINS")
+        return None if enabled is None else enabled.split()
+
+    def sweep(self, call):
+        with self.lock:
+            if self.sweeping:
+                raise Error("conflict", "another sweep of the kept runs is running")
+            self.sweeping = True
+        try:
+            yield {}
+            while not self.stopping.is_set() and not call.closed.wait(LIVE):
+                pass
+        finally:
+            self.sweeping = False
 
     def _keep(self, run, spec) -> None:
         run.state["spec"] = spec.dump()

@@ -118,6 +118,35 @@ def test_anothers_credential_is_a_conflict_naming_its_owner(svc):
     other.put("mine", "now the agent's")  # removed: no one's any more
 
 
+@pytest.mark.parametrize("left", ["an unreadable record", "no record"])
+def test_forget_run_leaves_no_credential_of_a_run_the_daemon_could_not_take_back(svc, left):
+    """SVC-36: its files go though the run is not open here: nothing else would ever look for them."""
+    opened(svc)
+    svc.as_(f"agent:mine@{RUN}").put("key", "hunter2")
+    svc.service.stop()
+    at = {"collection": "runs", "key": [RUN]}
+    svc.service.store.ask("record.put", {**at, "value": ["damaged"]}) if left == "an unreadable record" else svc.service.store.ask("record.remove", at)
+    folder = svc.service.run_dir(RUN)
+    (folder / ".put-key-1").write_text("hunter2")  # as a daemon killed on the way leaves it
+    again = credentials_daemon.Credentials()
+    again.start(svc.env)
+    again.stop()
+    assert again.runs == {} and (folder / "credentials/key").read_text() == "hunter2"
+    again._forget_run(None, RUN)
+    assert not folder.exists()
+
+
+def test_what_forget_run_cannot_remove_is_said(svc, monkeypatch):
+    opened(svc)
+    svc.driver.close_run(RUN)
+    folder = svc.service.run_dir(RUN) / "credentials"
+    folder.mkdir(parents=True)
+    with monkeypatch.context() as m, pytest.raises(Error, match="not everything of run .* could be removed: Permission denied") as e:
+        m.setattr(shutil, "rmtree", lambda path, **kw: (_ for _ in ()).throw(OSError(13, "Permission denied")))
+        svc.driver.forget_run(RUN)
+    assert e.value.kind == "failed"
+
+
 def test_two_owners_declaring_one_name_are_a_conflict(svc):
     with pytest.raises(Error, match=r"Plugin 'a' and Agent 'b' both declare the timed credential 'x'") as e:
         opened(svc, credentials=[{"owner": "plugin:a", "name": "x", "interval": 60, "timeout": 5},

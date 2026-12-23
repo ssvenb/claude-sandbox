@@ -263,7 +263,7 @@ def test_VM_101_VM_107_the_container_gets_the_brokers_socket_alone_and_no_google
 # --- SEC-73, VM-106, SEC-82, DATA-10: what the run keeps on the host -------------------------------
 
 def entry_path(sb, run: str, key: str) -> str:
-    """The file the plugin data service keeps gcp-vm's entry of the run in (DATA-04), as gcp-vm's
+    """The working copy the plugin data service answers of gcp-vm's entry of the run (DATA-04), as gcp-vm's
     polling job asks for it (DATA-05)."""
     said = ask(sb.home, "path", {"scope": "run", "key": key, "run": run}, "plugin:gcp-vm")
     assert isinstance(said, dict) and "ok" in said, f"DATA-04: the path of {run}'s {key}: {said}"
@@ -292,7 +292,7 @@ def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_o
     run = gcp.service_run()
     for k in entries:
         mode = stat.S_IMODE(os.stat(entry_path(sb, run, k)).st_mode)
-        assert mode == 0o600, f"DATA-12: the run's entry {k} is kept in a file of mode {oct(mode)}"
+        assert mode == 0o600, f"DATA-04, DATA-12: the working copy of the run's entry {k} is of mode {oct(mode)}"
     stage.finish()
     assert gcp.entries() == {}, f"SEC-73: the run's exit hook left its entries {sorted(gcp.entries())}"
     left = sorted(str(p) for p in short_tmp.glob(f"gcp-vm-{os.getuid()}*"))

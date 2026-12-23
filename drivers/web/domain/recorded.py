@@ -16,23 +16,26 @@ def _env():
 
 
 def record(run_id):
-    """A run's record, None for none (or no run id)."""
+    """A run's record, None for none (or no run id). Die where it cannot be read (SVC-69), as every() too."""
     return records.record(_env(), run_id) if run_id else None
 
 
-def works_on(run_id, project=""):
+def every() -> dict:
+    """{RUN_ID: record} of every run whose record this machine keeps: asked once by who needs several."""
+    return records.records(_env())
+
+
+def works_on(rec, project=""):
     """The branch a run works on as its record keeps it (SET-82, SET-86), in `project` where one is
     named (a record of another project's run: ""); "" for a run of no record."""
-    rec = record(run_id)
     if rec is None or (project and records.project_of(rec) not in ("", project)):
         return ""
     return records.works_on(rec)
 
 
-def own_branch(run_id) -> bool:
-    """Whether a run's record keeps its own branch name, which a resume needs (SET-81)."""
-    rec = record(run_id)
-    return bool(rec and isinstance(rec.get("branch"), str) and rec["branch"])
+def own_branch(rec) -> str:
+    """The run's own branch name as its record keeps it, which a resume needs (SET-81); "" where it keeps none."""
+    return rec["branch"] if rec and isinstance(rec.get("branch"), str) else ""
 
 
 def started_at(rec) -> float:
@@ -71,10 +74,10 @@ def summary(run_id, rec, roles=None) -> dict:
             "parent": text("parent"), "started": started_at(rec), "deleted": rec.get(records.DELETED) is True}
 
 
-def listed() -> list:
-    """Every run whose record this machine keeps, as summary() says it."""
+def listed(recs) -> list:
+    """The runs of `recs` (every()), each as summary() says it."""
     try:
         roles = projects._roles()
     except ValueError:
         roles = {}
-    return [summary(r, rec, roles if isinstance(roles, dict) else {}) for r, rec in records.records(_env()).items()]
+    return [summary(r, rec, roles if isinstance(roles, dict) else {}) for r, rec in recs.items()]

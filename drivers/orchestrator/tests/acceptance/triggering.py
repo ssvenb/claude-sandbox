@@ -22,8 +22,8 @@ import pytest
 from support.harness import REPO, host_environment
 
 from acceptance.delegation_service import Delegating, run_env
-from acceptance.services import SANDBOX, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
-from interfaces.driver.host import config, sessions
+from acceptance.services import SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
+from interfaces.driver.host import sessions
 
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -116,7 +116,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     h.roles = roles
 
     def record_file(run_id):
-        return config.pinned_file(env, run_id)
+        return home / STATE / "runs" / f"{run_id}.json"  # where the sandbox service keeps it (SVC-10, SBX-17)
     h.record_file = record_file
 
     def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None):

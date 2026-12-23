@@ -100,6 +100,86 @@ def test_path_answers_the_entrys_file_0600_in_0700_directories_and_none_without_
         assert stat.S_IMODE(folder.stat().st_mode) == 0o700, folder
 
 
+@pytest.mark.parametrize("scope", ["run", "plugin"])
+def test_a_working_copy_follows_its_entry_by_whoever_it_is_changed(svc, scope):
+    """DATA-04: a polling job's changes too; an entry no path was asked of has no copy."""
+    svc.open()
+    me, poll = svc.as_(f"plugin:keeper@{RUN}"), svc.as_("plugin:keeper")
+    of = {"run": RUN} if scope == "run" else {}
+    me.put(scope, "a", "1")
+    me.put(scope, "b", "2")
+    path = Path(me.path(scope, "a"))
+    assert [p.name for p in path.parent.iterdir()] == ["a"]
+    poll.append(scope, "a", "more", **of)
+    assert path.read_text() == "1more\n" and poll.path(scope, "a", **of) == str(path)
+    poll.remove(scope, "a", **of)
+    assert not path.exists()
+    me.put(scope, "a", "3")
+    assert path.read_text() == "3" and [p.name for p in path.parent.iterdir()] == ["a"]
+
+
+def test_a_restarted_daemon_goes_on_with_an_open_runs_copies_and_leaves_no_other(svc):
+    """DATA-04, SVC-37: the run's programs have their paths; the plugin's own copies end with the daemon, and
+    so does what a polling job was given of a run that had closed."""
+    svc.open()
+    svc.open(OTHER)
+    svc.as_(f"plugin:keeper@{OTHER}").put("run", "k", "closed")
+    svc.driver.close_run(OTHER)
+    me = svc.as_(f"plugin:keeper@{RUN}")
+    for scope in ("run", "plugin"):
+        me.put(scope, "k", "1")
+    paths = [Path(me.path("run", "k")), Path(me.path("plugin", "k")), Path(svc.as_("plugin:keeper").path("run", "k", run=OTHER))]
+    assert [p.read_text() for p in paths] == ["1", "1", "closed"]
+    svc.service.stop()
+    paths[0].write_text("behind")
+    again = data_daemon.PluginData()
+    again.start(svc.env)
+    threading.Thread(target=again.serve, daemon=True).start()
+    try:
+        assert [p.exists() for p in paths] == [True, False, False] and paths[0].read_text() == "1"
+        me.put("run", "k", "2")
+        assert paths[0].read_text() == "2"
+    finally:
+        again.stop()
+
+
+def test_a_change_on_its_way_as_the_run_closes_makes_no_copy_anew(svc, monkeypatch):
+    """DATA-04, SVC-35: the copy may be a key: once the run closed, none is left behind."""
+    svc.open()
+    me, poll = svc.as_(f"plugin:keeper@{RUN}"), svc.as_("plugin:keeper")
+    me.put("run", "k", "1")
+    path = Path(me.path("run", "k"))
+    changing, go, refresh = threading.Event(), threading.Event(), svc.service.refresh
+
+    def slow(entry):
+        changing.set()
+        go.wait(5)
+        refresh(entry)
+    monkeypatch.setattr(svc.service, "refresh", slow)
+    putting = threading.Thread(target=poll.put, args=("run", "k", "2"), kwargs={"run": RUN})
+    putting.start()
+    assert changing.wait(5)
+    closing = threading.Thread(target=svc.driver.close_run, args=(RUN,))
+    closing.start()
+    closing.join(0.2)
+    go.set()
+    putting.join(5)
+    closing.join(5)
+    assert not path.exists() and poll.get("run", "k", run=RUN) == "2"
+
+
+def test_a_working_copy_that_cannot_be_written_is_said_in_words(svc, monkeypatch):
+    svc.open()
+    me = svc.as_(f"plugin:keeper@{RUN}")
+    me.put("run", "k", "1")
+    path = Path(me.path("run", "k"))
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(Error, match="the working copy of 'k' could not be brought up to date: Is a directory") as e:
+        me.put("run", "k", "2")
+    assert e.value.kind == "failed" and me.get("run", "k") == "2"
+
+
 def test_a_bad_scope_or_key_is_a_bad_request_naming_it(svc):
     svc.open()
     me = svc.as_(f"plugin:keeper@{RUN}")

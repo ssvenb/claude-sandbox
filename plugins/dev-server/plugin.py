@@ -1,14 +1,16 @@
 """The dev-server plugin's host side: the project's server command, from its config —
 
     { "plugins": { "dev-server": { "command": "pnpm dev --host 0.0.0.0 --port 3000", "port": 3000,
-                                   "demoSetup": ["./scripts/seed-demo-data"] } } }
+                                   "demoSetup": ["./scripts/seed-demo-data"],
+                                   "ignore": [".next", "next-env.d.ts"] } } }
 
 The command runs in the sandbox at every boot, for the agent's own checks (agent-init.sh); nothing
 there is published. With a port, and where the run's role has `demo` on (SANDBOX_DEMO, the core's:
 DEV-74), it runs a second time for you: once the run's container is up, a sibling one from the same
-image serves the agent's checkout (the run's mirror), runs demoSetup first, restarts the command on
-every change (bin/demo-server), and its port is published for the run's session: a button in its
-chat, a demo tag on its branch's heading in the dashboard's running now (WEB-229). At most one
+image serves the agent's checkout (the run's mirror), runs demoSetup first, restarts the command when
+a file changes that neither git nor .ignore's name patterns ignore (bin/demo-server), and its port
+is published for the run's session: a button in its chat, a demo tag on its branch's heading in the
+dashboard's running now (WEB-229). At most one
 running session of a branch has one: the core refuses another before it starts (the branch's demo
 lock, DEV-80). The manifest's `demo` names the settings the core needs on to give a run one. The
 agent's code runs in there, never on this machine. It gets what the sibling plugins hand the
@@ -69,7 +71,7 @@ def start(run):
     on = run.config(".run", True)
     if not isinstance(on, bool):
         run.die(f"{SETTING}.run must be true or false.")
-    # Checked on every run, whether or not it gets a demo (DEV-95, DEV-97, DEV-98). As JSON, so that
+    # Checked on every run, whether or not it gets a demo (DEV-95, DEV-97, DEV-98, DEV-105). As JSON, so that
     # a string "5173" or "true" is refused, not taken for the number or the switch.
     # Set to null is set, and refused too (DEV-97): only a port left out means none.
     port = run.config('if has("port") then .port else "unset" end')
@@ -80,6 +82,10 @@ def start(run):
     setup = run.config(".demoSetup", [])
     if not (isinstance(setup, list) and all(isinstance(s, str) for s in setup)):
         run.die(f"{SETTING}.demoSetup must be an array of strings.")
+    ignore = run.config('if has("ignore") then .ignore else [] end')  # null is set, and refused, as port's
+    if not (isinstance(ignore, list) and all(isinstance(p, str) and p and "/" not in p for p in ignore)):
+        run.die(f"{SETTING}.ignore must be an array of file or folder names or name patterns, none empty or with a /"
+                f" (got: {json.dumps(ignore)}).")
     home = run.config(".agentHome", False)
     if not isinstance(home, bool):
         run.die(f"{SETTING}.agentHome must be true or false.")
@@ -130,7 +136,7 @@ def start(run):
                "mounts": (base.get("mounts") or []) + [{"source": mirror, "target": "/workspace"}],
                "ports": (base.get("ports") or []) + [{"container": port, "host_ip": bind}],
                "env": {**(base.get("env") or {}), "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
-                       "DEMO_SERVER_COMMAND": command,
+                       "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
 
     # In the background: the image is built and the container started only after the host stages.

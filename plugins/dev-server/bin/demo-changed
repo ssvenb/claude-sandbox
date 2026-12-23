@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Whether a file under the current directory, the demo's checkout, changed since the file $1 was
+touched, so that bin/demo-server restarts the server: exit 0 if so, 1 if not (DEV-57). Not for what
+tools write: under a directory of SKIPPED, what matches a name pattern of $DEMO_SERVER_IGNORE, a JSON
+array (DEV-106), and what git ignores (DEV-107). Run every 2 seconds: git is asked only about the
+files that did change, and not at all while there are none."""
+import json
+import os
+import subprocess
+import sys
+
+SKIPPED = ["node_modules", ".venv", "__pycache__", "dist"]  # and .git
+
+
+def look(stamp: str, ignore: list[str]) -> tuple[list[bytes], list[bytes]]:
+    """The files newer than `stamp` that no name keeps out, and the folders with a .git: the checkout
+    and the repositories nested in it."""
+    # As bytes no file name holds where a pattern is no text; one with a NUL, which no argument holds, matches nothing.
+    patterns = [p.encode(errors="surrogatepass") for p in ignore if "\0" not in p]
+    named = [a for p in patterns for a in ("-o", "-name", p)]
+    skipped = [a for d in SKIPPED for a in ("-o", "-type", "d", "-name", d)]
+    # -mindepth 1: `.` itself is no name to match. UTF-8: a `?` is a character, not a byte.
+    found = subprocess.run(["find", ".", "-mindepth", "1", "(", "-name", ".git", "-print0", *skipped, *named, ")", "-prune",
+                            "-o", "-type", "f", "-newer", stamp, "-print0"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout
+    paths = found.split(b"\0")[:-1]
+    return ([p for p in paths if not p.endswith(b"/.git")],
+            [p[:-len(b"/.git")] for p in paths if p.endswith(b"/.git")])
+
+
+def git(*args: str, given: bytes = b"") -> list[bytes] | None:
+    """What a git command that ends its lines with a NUL lists; None where it fails."""
+    said = subprocess.run(["git", *args], input=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # 1: check-ignore's "none of them"
+    return said.stdout.split(b"\0")[:-1] if said.returncode in (0, 1) else None
+
+
+def ignored(paths: list[bytes]) -> set[bytes]:
+    """Those of `paths` git ignores (untracked, and matched by its standard rules); none where it
+    cannot say (DEV-108)."""
+    # --no-index, and the tracked files listed once: check-ignore itself reads the whole index again for each path.
+    matched = git("check-ignore", "--no-index", "-z", "--stdin", given=b"".join(p + b"\0" for p in paths))
+    tracked = git("ls-files", "-z") if matched else None
+    return set() if tracked is None else set(matched) - {b"./" + p for p in tracked}
+
+
+def changed(stamp: str, ignore: list[str]) -> bool:
+    files, repos = look(stamp, ignore)
+    if not files:
+        return False
+    # A nested repository's own rules are not the checkout's: its files are ignored only where the
+    # checkout's rules ignore its folder.
+    folders = {os.path.dirname(f) + b"/" for f in files}
+    nested = [r for r in repos if r != b"." and any(d.startswith(r + b"/") for d in folders)]
+    out = ignored(files + nested)
+    kept = tuple(r + b"/" for r in nested if r not in out)
+    return any(f not in out or f.startswith(kept) for f in files)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if changed(sys.argv[1], json.loads(os.environ.get("DEMO_SERVER_IGNORE") or "[]")) else 1)

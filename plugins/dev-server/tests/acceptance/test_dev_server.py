@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
-DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
+DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
 agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
@@ -244,7 +244,7 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
     assert not demo_started(docker)
 
 
-# --- DEV-61, DEV-92: the demo goes with its run ---------------------------------------------------
+# --- DEV-61: the demo goes with its run's session ---------------------------------------------------
 
 def test_DEV_61_when_the_runs_container_is_gone_the_demo_and_its_link_go(sb, run, docker):
     """DEV-61: once the run's container is gone (its exit hooks run, PLG-20), the demo container is
@@ -256,22 +256,23 @@ def test_DEV_61_when_the_runs_container_is_gone_the_demo_and_its_link_go(sb, run
     assert items(sb) == []
 
 
-def test_DEV_92_a_starting_demo_removes_the_demos_whose_runs_container_is_not_running(sb, run, docker):
-    """DEV-92: when a session with a demo starts, the demo containers of runs whose own container
-    is gone or stopped are removed; one whose run's container runs stays."""
-    for name in ("sandbox-demo-0a1b2c", "sandbox-111111", "sandbox-demo-111111", "sandbox-222222", "sandbox-demo-222222"):
-        docker.running(name)
-    path = docker.dir / "containers.json"
-    containers = json.loads(path.read_text())
-    for c in containers:
-        if c["Name"] == "/sandbox-222222":
-            c["State"] = {"Status": "exited", "Running": False}
-    path.write_text(json.dumps(containers))
+def test_DEV_61_SBX_14_the_demo_is_tied_to_the_session_the_sandbox_service_removes_it_with(sb, run, docker):
+    """DEV-61 (SBX-13, SBX-14): the session ends without the plugin's own exit hook (the run closed on the
+    sandbox service, as where the run's job is killed with it): the demo container is gone within 3 s
+    all the same: it is one the plugin registered as tied to the run's session."""
+    from acceptance.services import SANDBOX, ask, run_entries, until as waiting
     stage = run({"command": COMMAND, "port": 5173})
     until(lambda: items(sb), "the demo's link")
-    removed = [c[-1] for c in docker.calls("rm")]
-    stage.finish()
-    assert sorted(removed) == ["sandbox-demo-0a1b2c", "sandbox-demo-222222"]
+    before = len(docker.calls("rm"))
+    [service_run] = {r for r, _ in run_entries(sb.home, "dev-server") if r.startswith("abc123-")}
+    said = ask(sb.home, "close_run", {"run": service_run}, name=SANDBOX[1])
+    there = lambda: "/sandbox-demo-abc123" in [c["Name"] for c in json.loads((docker.dir / "containers.json").read_text())]  # noqa: E731
+    try:
+        assert waiting(lambda: not there(), 3), \
+            f"DEV-61: the demo container is still there once the session ended (close_run: {said})"
+        assert len(docker.calls("rm")) > before
+    finally:
+        stage.finish()
 
 
 # --- DATA-09: the demo's item in the plugin data service ---------------------------------------------

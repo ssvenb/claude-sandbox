@@ -36,11 +36,10 @@ def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_p
     """WEB-251: the run's VS Code server exits before it listens, so the web UI server answers the
     first request with an error (WEB-252: 502 and the reason): the web UI closes the tab it opened
     for it and shows the error."""
-    fake = tmp_path / "bin/fake-docker"
-    started = fake.read_text().replace("args = sys.argv[1:]\n", "args = sys.argv[1:]\n"  # its image does not build
-                                       "if args[0] == 'build':\n    sys.exit('cannot build')\n", 1)
-    assert started != fake.read_text()
-    fake.write_text(started)
+    docker = tmp_path / "bin/docker"
+    docker.write_text(docker.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n"  # its image does not build
+                                                 "[ \"$1\" != build ] || { echo cannot build >&2; exit 1; }\n", 1))
+    assert "cannot build" in docker.read_text()
     page = session_page(board)
     with page.context.expect_page() as opened:
         page.click(BUTTON)

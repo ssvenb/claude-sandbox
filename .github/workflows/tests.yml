@@ -265,8 +265,8 @@ jobs:
         run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
 
   # Parts side by side (.github/ci.py's PARTS["core"]), the tests of the one job they were split from,
-  # none twice and none left out: the orchestrator driver's (the delegation service, whose
-  # integration-branch tests run its tools through a polling service of their own) and the layers'
+  # none twice and none left out: the orchestrator driver's (with the delegation service, whose
+  # tools it does: the integration-branch tests run them through a polling service of their own) and the layers'
   # (src/*); only the parts with tests to run (the changes job's core_parts).
   core:
     name: Core (${{ matrix.part }})
@@ -423,29 +423,23 @@ jobs:
           systemctl --user stop claude-sandbox-web.service
           for _ in $(seq 20); do (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null || exit 0; sleep 0.5; done
           echo "port 8787 is still taken:"; sudo ss -ltnp 'sport = :8787'; exit 1
-      # The Docker broker install-host.sh set up (#154, #156), for real: as this user, through its
-      # typed API, a build and containers with and without a mount; what it refuses (straight on its
-      # socket, past the client's own checks); and its staged mounts, which need root.
+      # The Docker broker install-host.sh set up (#154, #156), for real: through the runtime port, as a
+      # plugin of a run asks the sandbox service install.sh started (.github/runtime_check.py: a build and
+      # containers with and without a mount; what it refuses); what the broker refuses straight on its
+      # socket, past the port's own checks; and its staged mounts, which need root.
       - name: Docker through the broker
         if: github.event_name == 'pull_request'
         run: |
           [ -n "${{ matrix.server }}" ] || exit 0  # the server's part alone
           set -x
-          d() { .venv/bin/python src/orchestration/host/sandbox_docker.py "$@"; }
           test -S /run/claude-sandbox/broker.sock
           ctx=$(mktemp -d "$RUNNER_TEMP/ctx-XXXX") && printf 'FROM alpine\nCOPY seen /seen\n' >"$ctx/Dockerfile" && echo hello >"$ctx/seen"
-          .venv/bin/python -c "import sys; sys.path.insert(0, 'src/orchestration/host'); import sandbox_docker as s
-          docker = s.connect(); assert docker.kind == 'broker', docker.describe()
-          sys.exit(docker.build('claude-sandbox-ci', context='$ctx', quiet=True))"
-          [ "$(d run '{"name": "ci-1", "image": "claude-sandbox-ci", "remove": true, "command": ["cat", "/seen"]}')" = hello ]
-          [ "$(d run "{\"name\": \"ci-2\", \"image\": \"claude-sandbox-ci\", \"remove\": true, \"command\": [\"cat\", \"/w/seen\"], \"mounts\": [{\"source\": \"$ctx\", \"target\": \"/w\", \"readonly\": true}]}")" = hello ]
-          if d sandbox.create '{"name": "x", "image": "claude-sandbox-ci", "mounts": [{"source": "/etc", "target": "/h"}]}' 2>err; then exit 1; fi
-          grep "outside the directories" err
+          python3 -I .github/runtime_check.py "$ctx"
           ask() { .venv/bin/python -c "import socket, sys; c = socket.socket(socket.AF_UNIX); c.connect('/run/claude-sandbox/broker.sock')
           c.sendall(sys.argv[1].encode() + b'\n'); print(c.makefile().readline())" "$1"; }
           ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "privileged": true}}' | grep '"refused":true'
           ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}}' | grep '"refused":true'
-          [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
+          ask '{"v": 1, "op": "sandbox.list", "args": {}}' | grep '"result":\[\]' && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The server
         if: matrix.server

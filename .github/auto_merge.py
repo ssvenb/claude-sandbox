@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 REPO = os.environ["GITHUB_REPOSITORY"]
 API = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{REPO}"
@@ -23,6 +24,8 @@ REVIEWER = "agent-sandbox-reviewer-app[bot]"  # as GitHub names the App's review
 TESTS = ".github/workflows/tests.yml"
 OWN = ".github/workflows/auto-merge"  # this workflow, and the one a review starts
 FILES_CAP = 3000  # GitHub lists no more of a pull request's files
+UNIT = "Unit tests"  # tests.yml's job that runs for every pull request that is no draft, and for no draft
+BASE_CHANGED = ("base_ref_changed", "automatic_base_change_succeeded")  # by a person; by GitHub, its base deleted
 PASSED = ("success", "skipped", "neutral")
 
 
@@ -77,9 +80,10 @@ def files_unmet(pull) -> list:
     return unmet
 
 
-def reviews_unmet(pull) -> list:
+def reviews_unmet(pull, changed) -> list:
     """CI-28, and CI-24's requested changes: each author's latest review that approves or requests changes,
-    a dismissed one (GitHub no longer says which it was) neither."""
+    a dismissed one (GitHub no longer says which it was) neither. An approval from before the base was last
+    `changed` was of other changes."""
     latest = {}
     for review in sorted((r for r in listed(f"/pulls/{pull['number']}/reviews")
                           if r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")),
@@ -87,7 +91,8 @@ def reviews_unmet(pull) -> list:
         latest[(review["user"] or {}).get("login")] = review
 
     def counts(login, review):
-        if review["state"] != "APPROVED" or review["commit_id"] != pull["head"]["sha"] or not review["user"]:
+        if review["state"] != "APPROVED" or review["commit_id"] != pull["head"]["sha"] or not review["user"] \
+                or review["submitted_at"] <= changed:
             return False
         if review["user"]["type"] == "Bot":
             return login == REVIEWER
@@ -95,32 +100,60 @@ def reviews_unmet(pull) -> list:
             get(f"/collaborators/{login}/permission")["permission"] in ("admin", "write")
     unmet = [f"{login} requests changes" for login, r in latest.items() if r["state"] == "CHANGES_REQUESTED"]
     if not any(counts(login, r) for login, r in latest.items()):
-        unmet.append(f"its head commit has no approval by {REVIEWER} or a person with write access")
+        unmet.append(f"its head commit has no approval by {REVIEWER} or a person with write access"
+                     + (f" since its base was changed ({changed})" if changed else ""))
     return unmet
 
 
-def ci_unmet(pull) -> list:
+def runs_unmet(pull, changed) -> list:
+    """Why the runs of its branch on its head commit may not all be this pull request's, into its base.
+    GitHub does not say which pull request or base a run was for, only its commit and its branch (a run's
+    title is its author's, its jobs the base branch's), and starts it seconds or more after its event. So the
+    commit itself is the evidence: it came onto the branch after the base was last `changed`, and no other
+    pull request of the branch was open since."""
+    sha, branch = pull["head"]["sha"], pull["head"]["ref"]
+    pushed = min((a["timestamp"] for a in listed(f"/activity?ref={quote(f'refs/heads/{branch}', safe='')}")
+                  if a["after"] == sha), default="")  # "": not on record, before everything
+    unmet = []
+    if changed and pushed <= changed:
+        unmet.append(f"its base was changed ({changed}) after its head commit was pushed ({pushed or 'at an unknown time'}): "
+                     "its runs may be those into another base; a new commit gets its own")
+    owner = REPO.split("/")[0]
+    others = [p["number"] for p in listed(f"/pulls?state=all&head={quote(f'{owner}:{branch}', safe='')}")
+              if p["number"] != pull["number"] and p["head"]["ref"] == branch
+              and (p["head"]["repo"] or {}).get("full_name") == REPO and (p["closed_at"] or "9") >= pushed]
+    if others:
+        unmet.append(f"its runs may be those of another pull request from its branch: {', '.join(f'#{n}' for n in others)}")
+    return unmet
+
+
+def ci_unmet(pull, changed) -> list:
     """CI-26: the pull request's own tests have run, and every run, check and commit status on its head
     commit has finished, the latest of each passed, the auto-merge's own left out."""
-    sha = pull["head"]["sha"]
+    sha, head = pull["head"]["sha"], ((pull["head"]["repo"] or {}).get("full_name"), pull["head"]["ref"])
+
+    def source(run):
+        return (run["head_repository"] or {}).get("full_name"), run["head_branch"]
     try:
         runs = sorted(listed(f"/actions/runs?head_sha={sha}", "workflow_runs"), key=lambda r: r["id"])
         checks = sorted(listed(f"/commits/{sha}/check-runs", "check_runs"), key=lambda c: c["id"])
         statuses = listed(f"/commits/{sha}/status", "statuses")
+        own = {r["check_suite_id"] for r in runs if r["path"].startswith(OWN)}
+        runs = [r for r in runs if r["check_suite_id"] not in own]
+        unmet = runs_unmet(pull, changed) if head[0] == REPO else []
+        tests = [r for r in runs if (r["path"], r["event"], *source(r)) == (TESTS, "pull_request", *head)]
+        # The run's jobs, not its checks: any workflow may write a check of that name.
+        jobs = listed(f"/actions/runs/{tests[-1]['id']}/jobs", "jobs") if tests else []
     except Incomplete as e:
         return [str(e)]
-    own = {r["check_suite_id"] for r in runs if r["path"].startswith(OWN)}
-    runs = [r for r in runs if r["check_suite_id"] not in own]
-    unmet = []
-    # tests.yml's run-name: this pull request, into this base, no draft (that ran none, or other, tests).
-    title = f"#{pull['number']} into {pull['base']['ref']}: "
-    tests = [r for r in runs if r["path"] == TESTS and r["event"] == "pull_request" and r["display_title"].startswith(title)]
-    if not tests or tests[-1]["conclusion"] != "success":
-        unmet.append(f"the tests of a pull request into {pull['base']['ref']} that is no draft have not passed on {sha}")
+    if not tests or tests[-1]["conclusion"] != "success" \
+            or not any(j["name"] == UNIT and j["conclusion"] == "success" for j in jobs):
+        unmet.append(f"the tests of a pull request that is no draft have not passed in its latest run on {sha}")
     # A run counts beside its checks: between two of its jobs every check there is may have finished, and
-    # one that fails to start has none.
-    workflow = {r["check_suite_id"]: (r["path"], r["event"]) for r in runs}
-    latest = {(r["path"], r["event"]): (r["path"], r) for r in runs}
+    # one that fails to start has none. Another branch's or repository's run is another check, so it hides
+    # none of this one's.
+    workflow = {r["check_suite_id"]: (r["path"], r["event"], *source(r)) for r in runs}
+    latest = {workflow[r["check_suite_id"]]: (r["path"], r) for r in runs}
     latest |= {(*workflow.get(c["check_suite"]["id"], (c["app"]["slug"],)), "check", c["name"]): (c["name"], c)
                for c in checks if c["check_suite"]["id"] not in own}
     states = [(r["path"], "unfinished") for r in runs if r["status"] != "completed"]
@@ -141,7 +174,9 @@ def unmet_by(pull) -> list:
         unmet.append(f"its base is {base['ref']}, not the default branch")
     if (pull["head"]["repo"] or {}).get("full_name") != REPO:
         unmet.append("its head branch is in another repository (a fork)")
-    return unmet + files_unmet(pull) + reviews_unmet(pull) + ci_unmet(pull)
+    changed = max((e["created_at"] for e in listed(f"/issues/{pull['number']}/events") if e["event"] in BASE_CHANGED),
+                  default="")
+    return unmet + files_unmet(pull) + reviews_unmet(pull, changed) + ci_unmet(pull, changed)
 
 
 def merge(number, sha, token):

@@ -1,8 +1,4 @@
 name: tests
-# A pull request's run is named after its number, its base and whether it is a draft: by it the auto-merge
-# tells which tests ran (.github/auto_merge.py, CI-26). A push's keeps GitHub's name, the commit's message.
-run-name: >-
-  ${{ github.event.pull_request && format('#{0} into {1}{2}: {3}', github.event.pull_request.number, github.base_ref, github.event.pull_request.draft && ' (draft)' || '', github.event.pull_request.title) || '' }}
 
 # Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
 # component it changes (CI-03) and the acceptance folders it changes (CI-04), what it changes taken

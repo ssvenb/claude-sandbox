@@ -61,7 +61,6 @@ def kept(early, world, short_tmp, monkeypatch):
     """`world` (test_delegation_service.py's) with real runs keeping their records, and a polling
     service of the test's own listing an open pull request on fix/x in project app's view."""
     from support.poll import Served
-    from interfaces.driver.host import sessions
     tmp = world.tmp
     (tmp / "settings.json").write_text(json.dumps(SYSTEM))
     for g in ("work", "home"):
@@ -70,7 +69,7 @@ def kept(early, world, short_tmp, monkeypatch):
     (tmp / "auth.json").chmod(0o600)
     wrapper = tmp / "session-run.py"
     wrapper.write_text(WRAPPER % {"real": str(REAL), "stub": str(STUB)})
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(wrapper)])
+    world.service.orchestrator.command([sys.executable, str(wrapper)])
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
     served = Served(short_tmp, monkeypatch, env=world.env)

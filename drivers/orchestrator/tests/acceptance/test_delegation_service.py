@@ -1,9 +1,9 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Tools, › Delegation service and › Sessions it starts,
 and SECURITY.md › Plugins › orchestrator: the delegation service as an orchestrator's agent reaches
-it (its MCP server's tools, and raw requests on the run's socket), and as its own process (serve.sh).
+it (its MCP server's tools, and raw requests on the run's socket), and as its own process.
 
-Fixtures of the delegation service's acceptance tests: the service (drivers/orchestrator) on its
-socket, asked for a run's own as a run's host stage asks it, a session daemon of the test's own
+Fixtures of the delegation service's acceptance tests: the service on its socket and the orchestrator
+driver that does the work (drivers/orchestrator, ORC-295), each a process of its own, asked for a run's own as a run's host stage asks it, a session daemon of the test's own
 holding real processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the
 container has it: the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) on the run's
 socket.
@@ -20,13 +20,12 @@ import sys
 import time
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, host_environment
 
-from acceptance.delegation_service import Driver, InProcess, run_env, starter_of
+from acceptance.delegation_service import Delegating, run_env, starter_of
 from acceptance.services import POLL, SANDBOX, prepare, service_daemon
 from interfaces.driver.host import delegation, sessions
 
-main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
@@ -117,7 +116,6 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     host_environment(home, os.environ)
     prepare(home, dict(os.environ))  # the service key (SVC-29)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
-    monkeypatch.setattr(main, "LOOK", 0.05)
     # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
     # process of the sandbox starts one) where the checkout declares it.
     daemon = service_daemon(home, SANDBOX, dict(os.environ))
@@ -156,7 +154,7 @@ def world(tmp_path, short_tmp, monkeypatch, request):
             except Exception:  # noqa: BLE001 - HOME's sandbox service, stopped by its finalizer
                 pass
     request.addfinalizer(cleanup)
-    w.service = InProcess(main, held, home)
+    w.service = Delegating(home, command=[sys.executable, str(STUB)], set={"LOOK": 0.05})
     w.driver = w.service.driver
 
     def open_(run_id="abc123", role="lead", roles=(), max_sessions=3, agent_args=()):
@@ -195,9 +193,8 @@ def raw(directory, line: bytes) -> dict:
 
 @pytest.fixture
 def served(short_tmp):
-    """`served.start()`: HOME's delegation service as its systemd user unit starts it
-    (drivers/orchestrator/serve.sh, no args), a process of its own, its output piped; `served.driver`
-    the driver's side of it (ORC-216); `served.stop(proc)`."""
+    """HOME's delegation service and orchestrator driver as their systemd user units start them, each a
+    process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
     home = short_tmp / "svc-home"  # short: a run's socket under it (ORC-59)
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",
@@ -205,35 +202,13 @@ def served(short_tmp):
     env.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="")
     host_environment(home, env)
     prepare(home, env)  # the service key (SVC-29)
-    started = []
-    # HOME's session daemon, which the delegation service uses (INST-142: it starts none): the sandbox
+    # HOME's session daemon, which the orchestrator driver uses (INST-142: it starts none): the sandbox
     # service's, started as its unit would where the checkout declares it.
     daemon = service_daemon(home, SANDBOX, env)
-
-    def start():
-        proc = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh"], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
-        started.append(proc)
-        return proc
-
-    def stop(proc):
-        proc.terminate()
-        proc.wait(10)
-        proc.stdout.close()
-        proc.stderr.close()
-
-    class Served:
-        pass
-    s = Served()
-    s.start, s.stop, s.env, s.home, s.driver = start, stop, env, home, Driver(home)
-    yield s
-    for proc in started:
-        if proc.poll() is None:
-            proc.terminate()
-            proc.wait(10)
-        for f in (proc.stdout, proc.stderr):
-            if not f.closed:
-                f.close()
+    both = Delegating(home, env)
+    both.home = home
+    yield both
+    both.stop()
     if daemon is not None:
         daemon.stop()
 
@@ -656,7 +631,6 @@ def ci(world, short_tmp, monkeypatch):
     """`ci(status)`: the CI of pull request 7 (branch fix/x) of project app, as HOME's polling service
     (a stand-in job's: the plugins are tested on their own) has it in app's view, called again."""
     from support.poll import Served
-    monkeypatch.setattr(main, "AGAIN", -1)  # every wait here read the one before (ORC-112: its own test)
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
     served = Served(short_tmp, monkeypatch, env=world.env)  # the run's environment: the one its views are read with
@@ -749,16 +723,6 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
 
 # --- the service as a process: ORC-161, SEC-59, ORC-77, ORC-64 ---------------------------------------
 
-def serving(proc):
-    """Its output up to the line saying it serves."""
-    said = ""
-    while "serving the delegation contract" not in said:
-        out = proc.stdout.readline()
-        assert out, said + proc.stderr.read()
-        said += out
-    return said
-
-
 def test_ORC_161_a_second_service_in_the_same_directory_stops_with_status_1_leaving_the_first(delegation_home):
     """ORC-161: both started as the user unit starts the service, in one HOME (their directory HOME's,
     ORC-59): the second stops with an error message and exit status 1, the first answers on."""
@@ -802,7 +766,6 @@ def opening(tmp_path) -> dict:
 
 def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_host_stage_is_gone(served, tmp_path):
     """ORC-77: the run opened by the driver with its host stage's process (open_run's pid), its socket served."""
-    serving(served.start())
     stage = owner()
     served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path),
                                     "starter": starter_of(opening(tmp_path))})
@@ -821,7 +784,6 @@ def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socke
     """ORC-67: a run the driver opened without its starter's environment (open_run's `starter`) would
     have sessions run with the run's own (its role, its group): delegation_serve refuses it with the
     kind `refused`, naming the starter's environment, and makes no socket for it."""
-    serving(served.start())
     stage = owner()
     try:
         served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path)})
@@ -842,8 +804,6 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
     """ORC-64: two runs opened; the service goes, one run's host stage ends meanwhile; started again,
     the service answers again on the socket of the run still going, in the directory its container
     has mounted, and closes the other's."""
-    first = served.start()
-    serving(first)
     living, dying = owner(), owner()
     try:
         dirs = {}
@@ -852,10 +812,10 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
                                                 "starter": starter_of(opening(tmp_path))})
             dirs[run] = served.driver.call("delegation_serve", {"run": run, "max_sessions": 1, "roles": []})["dir"]
         kept, lost = dirs["aaa111"], dirs["bbb222"]
-        served.stop(first)
+        served.halt()
         dying.kill()
         dying.wait()
-        serving(served.start())
+        served.start()
         answer = raw(kept, line("group"))
         assert answer.get("ok", {}).get("group") == "work", answer
         assert not os.path.exists(os.path.join(lost, delegation.SOCKET))
@@ -875,16 +835,14 @@ os.execv(sys.executable, [sys.executable, os.environ["ARGV_STUB"], *sys.argv[1:]
 
 
 @pytest.fixture
-def argv(world, monkeypatch):
+def argv(world):
     """The command line each session's run is started with (what run.sh is given), in order: a run
     is the stand-in still, which records its arguments first."""
     recorder = world.tmp / "recorder.py"
     recorder.write_text(RECORDER)
     log = world.tmp / "argv.jsonl"
     world.env.update(ARGV_LOG=str(log), ARGV_STUB=str(STUB))
-    monkeypatch.setenv("ARGV_LOG", str(log))
-    monkeypatch.setenv("ARGV_STUB", str(STUB))
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(recorder)])
+    world.service.orchestrator.command([sys.executable, str(recorder)])
 
     def lines():
         for _ in range(200):

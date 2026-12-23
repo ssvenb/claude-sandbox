@@ -18,14 +18,15 @@ import urllib.parse
 import urllib.request
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO, host_environment, load
 
 from acceptance.checkout import checkout
-from acceptance.services import POLL, SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
 
-from services.sandbox.host import client as session_client
+
+vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 
 PLUGIN_PY = '''
 def register(api):
@@ -34,6 +35,37 @@ def register(api):
     api.command("slow", ["./slow.sh"])
     api.command("nojson", ["./nojson.sh"])
     api.command("missing", ["./missing.sh"])
+    api.command("who", ["./who.py"])
+    api.server(["./who.py", "serve"])
+'''
+
+# SVC-67, SVC-32: the token it was handed, as a process a plugin starts is: in SANDBOX_SERVICE_TOKEN, or on
+# a descriptor it inherits; and its own command line. As a page command, printed; as the plugin's server
+# (`serve`), answered to each request.
+WHO = '''#!{python}
+import json, os, socket, stat, sys
+tokens = [os.environ["SANDBOX_SERVICE_TOKEN"]] if os.environ.get("SANDBOX_SERVICE_TOKEN") else []
+for fd in range(3, 64):
+    try:
+        if stat.S_ISFIFO(os.fstat(fd).st_mode) or stat.S_ISREG(os.fstat(fd).st_mode):
+            os.set_blocking(fd, False)
+            said = os.read(fd, 4096).decode(errors="replace").strip()
+            tokens += [said] if "@" in said else []
+    except OSError:
+        pass
+said = json.dumps({{"tokens": tokens, "argv": open("/proc/self/cmdline").read().split(chr(0))}})
+if sys.argv[1:] != ["serve"]:
+    print(said)
+    sys.exit()
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.environ["WEB_SOCKET"])
+s.listen()
+while True:
+    c, _ = s.accept()
+    while b"\\r\\n\\r\\n" not in c.recv(65536):
+        pass
+    c.sendall(b"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n" + said.encode())
+    c.close()
 '''
 
 SCRIPTS = {
@@ -62,6 +94,8 @@ def pages(tmp_path, ui_dist):
     for name, body in SCRIPTS.items():
         (root / "pages" / name).write_text("#!/bin/sh\n" + body.format(log=log))
         (root / "pages" / name).chmod(0o755)
+    (root / "pages/who.py").write_text(WHO.format(python=sys.executable))
+    (root / "pages/who.py").chmod(0o755)
     listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31)
     listing.mkdir(parents=True)
     (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git",
@@ -118,6 +152,7 @@ def pages(tmp_path, ui_dist):
             break
         time.sleep(0.1)
     Pages.ask, Pages.log, Pages.mirror, Pages.tmp = staticmethod(ask), staticmethod(ran), mirror, tmp_path
+    Pages.call, Pages.env = staticmethod(call), env
     yield Pages
     for s in json.load(call("/api/state"))["sessions"]:
         call(f"/api/sessions/{s['id']}", method="DELETE")
@@ -128,8 +163,6 @@ def pages(tmp_path, ui_dist):
         polling.stop()
     if sandbox is not None:
         sandbox.stop()
-    else:  # a checkout whose clients start the session daemon (before part 3)
-        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
     leave(env)
 
 
@@ -188,3 +221,28 @@ def test_MIR_12_a_command_running_longer_than_20_s_answers_no_result(pages):
     assert status == 200 and said["result"] is None, said
     assert 19 <= took < 24.5, f"answered after {took:.1f} s"
     assert os.path.exists(pages.tmp / "commands.log")
+
+
+# --- SVC-67: the token of the plugin of the run ------------------------------------------------------------
+
+@pytest.mark.parametrize("how", ["command", "server"])
+def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their_plugin_of_the_run(pages, how):
+    """SVC-67: run for a run whose session runs, a plugin's page command (api.command) and its server
+    (api.server) have the token of plugin:pages@<run> (SVC-25, SVC-29: the run's id on the services); SVC-32:
+    in SANDBOX_SERVICE_TOKEN or on a descriptor it inherits, never on its command line."""
+    run = vscode_run.Running(pages.tmp, pages.env,
+                             wait=lambda sid: vscode_run.listed(lambda path: json.load(pages.call(path)), sid))
+    if how == "command":
+        status, said = pages.ask("who")
+        said = said.get("result")
+    else:
+        got = pages.call("/plugins/pages/0a1b2c/")
+        status, body = got.status, got.read()
+        said = json.loads(body)
+    # Asked: its record goes, so that its session's delete with the test tells no other service of the run
+    # (SVC-36), where none answers here.
+    (pages.tmp / ".local/state/claude-sandbox/runs/0a1b2c.json").unlink()
+    assert status == 200 and said, (status, said)
+    mine = token(pages.tmp, f"plugin:pages@{run.service_run}")
+    assert said["tokens"] == [mine], f"SVC-67: the tokens the {how} was handed: {[t.rsplit('.', 1)[0] for t in said['tokens']]}"
+    assert mine not in " ".join(said["argv"]), "SVC-32: the token is on the command line"

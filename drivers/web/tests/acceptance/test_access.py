@@ -3,7 +3,7 @@ and › VS Code, and SECURITY.md's Web UI › Network exposure, › Demo servers
 web UI server listens, which Host and Origin it answers (SEC-75), the pages unbuilt, a demo's
 subdomain, and a run's VS Code under /plugins/vs-code/. Each through the server's own interface: the
 server started as a process (drivers/web/main.py), asked over HTTP with the Host and Origin a browser
-would send; VS Code's container through the stand-in docker the shared fixtures give."""
+would send; a run's VS Code through a session that runs and a stand-in docker (vscode_run.py)."""
 import http.client
 import json
 import os
@@ -19,12 +19,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, checkout, host_environment
-from support.web import FAKE_DOCKER
+from support.harness import REPO, checkout, host_environment, load
+from support.web import vscode_engine
 
-from acceptance.services import POLL, SANDBOX, service_daemon
-from interfaces.driver.host import views
-from services.sandbox.host import client as session_client
+from acceptance.delegation_service import DELEGATION
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, manifest, service_daemon,
+                                 until)
+from interfaces.driver.host import sessions as held_sessions, views
+
+vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
+DOCKER, Running, listed = vscode_run.DOCKER, vscode_run.Running, vscode_run.listed
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -67,7 +71,7 @@ def home():
             d.stop()
     state = path / ".local/state/claude-sandbox"
     for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
-                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
+                 lambda: held_sessions.connect(state / "sessions").shutdown()):
         try:
             stop()
         except Exception:  # noqa: BLE001 - none started, or gone already
@@ -533,23 +537,46 @@ def test_WEB_23_behind_sign_in_a_demo_is_published_on_loopback_alone(sb, hosted)
 
 # --- VS Code ---------------------------------------------------------------------------------------
 
-LOGGING_DOCKER = FAKE_DOCKER.replace(
-    "args = sys.argv[1:]\n",
-    "args = sys.argv[1:]\nopen(os.path.realpath(__file__) + '.log', 'a').write(json.dumps(args) + '\\n')\n", 1)
+@pytest.fixture
+def ui(ui):  # noqa: F811  the shared one, with the other services beside it
+    """The shared `ui` with the services a run is open on answering too, as their units have them: deleting a
+    run's last session tells each that the run is gone (SVC-36), and one that does not answer is waited
+    for 10 s (SVC-08). The sessions a test leaves are deleted while they still answer."""
+    env = {"PATH": f"{ui.tmp}/bin:{os.environ['PATH']}", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
+    others = [("credentials", "credentials"), (data_folder(), DATA), AGENT, CREDPROXY, DELEGATION]
+    started = [Daemon(ui.tmp, env, name=name, folder=folder).start(wait=False)
+               for folder, name in others if manifest(folder) is not None]
+    for d in started:
+        assert until(d.answers, 20, 0.1), f"the {d.name} service did not answer:\n{d.said()}"
+    yield ui
+    for s in json.load(ui("/api/state"))["sessions"]:
+        ui(f"/api/sessions/{s['id']}", method="DELETE").read()
+    for d in started:
+        d.stop()
 
 
-def a_run(ui, run_id="0a1b2c", project="proj"):
-    """A session of run `run_id` of `project`, its mirror there (run.sh itself fails here, but the
-    session keeps its run id, as an ended run does): (session, mirror)."""
-    mirror = ui.tmp / f".agent-workspaces/{project}-20261112-{run_id}"
-    mirror.mkdir(parents=True)
-    s = json.load(ui("/api/sessions", json.dumps({"project": project, "kind": "resume", "run_id": run_id}).encode()))
-    assert s["run_id"] == run_id, s
-    return s, mirror
+def ui_env(ui, docker) -> dict:
+    """The environment of a run on the machine `ui` runs on: its stand-in docker, never a host's broker."""
+    return {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "",
+            "DOCKER_HOST": vscode_engine(docker)}
 
 
-def stand_in_docker(ui, script=LOGGING_DOCKER):
-    assert LOGGING_DOCKER != FAKE_DOCKER, "the shared stand-in docker changed: its calls are no longer logged"
+def a_run(ui, run_id="0a1b2c", project="proj", docker=None):
+    """A session of run `run_id` of `project` that runs, its mirror there, its run open on the sandbox
+    service (vscode_run.py's Running), listed by the server."""
+    return Running(ui.tmp, ui_env(ui, docker or ui.tmp / "bin/docker"), project, run_id,
+                   wait=lambda sid: listed(lambda path: json.load(ui(path)), sid))
+
+
+def an_ended_run(ui, run_id="0a1b2c", project="proj", docker=None):
+    """The same, its session ended since, and listed so."""
+    run = a_run(ui, run_id, project, docker)
+    run.stop()
+    assert until(lambda: listed(lambda path: json.load(ui(path)), run.id, ended=True), 20), "never listed as ended"
+    return run
+
+
+def stand_in_docker(ui, script=DOCKER):
     docker = ui.tmp / "bin/docker"
     docker.parent.mkdir(exist_ok=True)
     docker.write_text(script)
@@ -557,25 +584,35 @@ def stand_in_docker(ui, script=LOGGING_DOCKER):
     return docker
 
 
+def lines(file) -> list[str]:
+    return Path(file).read_text().splitlines() if Path(file).exists() else []
+
+
+CONTAINER = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
+
+
 @pytest.mark.parametrize("deleted_by", ["the web UI", "the session daemon"])
 def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
-    """WEB-110: the run's VS Code server, started on the first request for it: its image
-    claude-sandbox-vscode built, and the container started. WEB-142: the container sees only the
+    """WEB-110: the run's VS Code server, started on the first request for it while its session runs: its
+    image claude-sandbox-vscode built, and the container started. WEB-142: the container sees only the
     run's mirror, its data directory, its socket's directory and, read-only, /opt/vscode. WEB-116: its
-    socket in a directory only the user may enter (0700). WEB-112: the run's last session deleted, by
-    the web UI or another way (the session daemon's remove, as another driver or an orchestrator's
-    delete_session does it), the server stops and its container and data directory go."""
+    socket in a directory only the user may enter (0700). WEB-112: the container is tied to the run's
+    session (SBX-13): the session ended (stopped, not deleted), it is gone (SBX-14), its data directory
+    kept for a resumed run; the run's last session deleted, by the web UI or another way (the session
+    daemon's remove, as another driver or an orchestrator's delete_session does it), the data directory
+    goes too, and no server is left."""
     ui.viewed()
     docker = stand_in_docker(ui)
-    s, mirror = a_run(ui)
-    assert s["workspace"] == str(mirror), s
+    run = a_run(ui)
+    mirror = run.mirror
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
     got = ui("/plugins/vs-code/0a1b2c/")
-    assert got.status == 200 and got.read().startswith(b"GET /plugins/vs-code/0a1b2c/ ")
-    calls = [json.loads(line) for line in Path(f"{docker}.log").read_text().splitlines()]
+    said = got.read()
+    assert got.status == 200 and said.startswith(b"GET /plugins/vs-code/0a1b2c/ "), (got.status, said)
+    calls = [json.loads(line) for line in lines(f"{docker}.log")]
     assert any(c[0] == "build" or "build" in c[:3] for c in calls) and any("claude-sandbox-vscode" in " ".join(c) for c in calls), calls
     created = json.loads(Path(f"{docker}.create").read_text())
-    assert created["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
+    assert created["name"] == CONTAINER
     assert created["Image"] == "claude-sandbox-vscode"
     store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
     sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
@@ -595,19 +632,40 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert guarded and all(p != Path("/tmp") for p in guarded), [(str(p), oct(p.stat().st_mode)) for p in Path(sock).parents]
     assert stat.S_ISSOCK(os.stat(sock).st_mode)
 
+    before = lines(f"{docker}.rm")  # one of that name from before, removed as it started
+    run.stop()
+    assert until(lambda: CONTAINER in lines(f"{docker}.rm")[len(before):], 14), \
+        "WEB-112, SBX-14: the session ended, and the run's VS Code container is still there"
+    assert store.exists(), "WEB-112: the data directory went with the session, though the run may be resumed"
     if deleted_by == "the web UI":
-        assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
+        assert json.load(ui(f"/api/sessions/{run.id}", method="DELETE")) == {"failed": []}
     else:
-        session_client.Client(ui.tmp / ".local/state/claude-sandbox/sessions", spawn=False).remove(s["id"])
-    for _ in range(300):
-        rm = Path(f"{docker}.rm")
-        if not store.exists() and rm.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in rm.read_text():
-            break
-        time.sleep(0.1)
-    assert not store.exists(), "its data directory is left"
-    assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
-    assert not os.path.exists(sock), "its server's socket is left: the server was not stopped"
+        run.remove()
+    assert until(lambda: not store.exists(), 30), "WEB-112: its data directory is left"
+    assert until(lambda: not os.path.exists(sock), 10), "its server's socket is left: the server was not stopped"
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
+
+
+def test_WEB_110_WEB_252_WEB_112_a_run_whose_session_has_ended_gets_no_vs_code(ui):
+    """WEB-252, WEB-110: a request for the VS Code of a run whose sessions have all ended, its mirror still
+    there and the plugin enabled, is answered 502 with the reason; no image is built and no container
+    made for it (SBX-16); a WebSocket is not opened."""
+    from websockets.exceptions import InvalidStatus
+    from websockets.sync.client import connect as ws
+    ui.viewed()
+    docker = stand_in_docker(ui)
+    an_ended_run(ui)
+    got = ui("/plugins/vs-code/0a1b2c/")
+    said = got.read()
+    assert got.status == 502, f"WEB-252: {got.status} {said}"
+    assert json.loads(said).get("error"), f"WEB-252: no reason given: {said}"
+    base = ui("/api/state").geturl().rsplit("/api/", 1)[0]
+    port = base.rsplit(":", 1)[1]
+    with pytest.raises(InvalidStatus):
+        ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/", origin=f"http://127.0.0.1:{port}", open_timeout=20).close()
+    asked = [json.loads(line)[0] for line in lines(f"{docker}.log")]
+    assert "build" not in asked and "start" not in asked and not Path(f"{docker}.create").exists(), \
+        f"WEB-110: a VS Code server was started for an ended session: {asked}"
 
 
 def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
@@ -658,7 +716,8 @@ def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_
 
 
 def test_WEB_252_vs_code_for_a_project_without_the_plugin_is_answered_502_naming_it(ui):
-    """WEB-252: a run of a project the vs-code plugin is not enabled for: 502, the reason naming it."""
+    """WEB-252: a run (its session running) of a project the vs-code plugin is not enabled for: 502, the
+    reason naming it."""
     (ui.tmp / ".config/claude-sandbox/projects/plain.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/plain.git"}))
     stand_in_docker(ui)
@@ -693,19 +752,29 @@ def register(api):
 def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_503(server, home, tmp_path):
     """WEB-253: while the vs-code plugin's part of the run's project's view has not come (the
     project's view still being made: another plugin of it slow to load), a request for the run's VS
-    Code is held up to 20 s, then answered 503 with Retry-After: 5; a WebSocket is not opened."""
+    Code is held up to 20 s, then answered 503 with Retry-After: 5, while a session of the run runs; one
+    for a run whose session has ended is answered 502 at once (WEB-252)."""
     made = checkout(tmp_path / "checkout")
     shutil.copytree(REPO / "drivers/web", made.root / "drivers/web", symlinks=True,
                     ignore=shutil.ignore_patterns("__pycache__", "tests"))
     made.plugin("slow-view", {"description": "slow", "scope": "project", "priority": 50, "requiredEnv": []}, SLOW)
     (home / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps(
         {"group": "work", "plugins": {"vs-code": {"enabled": True}, "slow-view": {"enabled": True}}}))
-    (home / ".agent-workspaces/proj-20261112-0a1b2c").mkdir(parents=True)
     polling_from(home, made.root)  # the view's plugins, slow-view among them, the test's checkout's
     started = server("--port", 0, main=made.root / "drivers/web/main.py")
     assert started.port, started.said
-    status, said, _ = ask(started.port, "/api/sessions", method="POST", body={"project": "proj", "kind": "resume", "run_id": "0a1b2c"})
-    assert status == 201, said
+
+    def state(path):
+        return json.loads(ask(started.port, path)[1])
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "CLAUDE_SANDBOX_BROKER": ""}
+    over = Running(home, env, run_id="0e0e0e", wait=lambda sid: listed(state, sid))
+    over.stop()
+    assert until(lambda: listed(state, over.id, ended=True), 20)
+    began = time.monotonic()
+    status, said, _ = ask(started.port, "/plugins/vs-code/0e0e0e/")
+    assert status == 502, f"WEB-252: an ended session's: {status} {said}"
+    assert time.monotonic() - began < 8, "WEB-253: a request for a run whose session has ended was held"
+    Running(home, env, wait=lambda sid: listed(state, sid))
     began = time.monotonic()
     status, said, headers = ask(started.port, "/plugins/vs-code/0a1b2c/")
     took = time.monotonic() - began

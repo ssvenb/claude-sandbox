@@ -11,6 +11,7 @@ from acceptance.installers import calls, drivers, systemd_value
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 ORC = "claude-sandbox-orchestrator.service"
+DELEGATION = "claude-sandbox-delegation.service"
 # Characters systemd would read otherwise, written as they are: a $ (a variable elsewhere), a %
 # (a specifier), a quote, a backslash, a space.
 ODD = '/opt/odd $HOME/%h/"q"/back\\slash/sp ace'
@@ -139,21 +140,22 @@ def test_inst_75_where_systemd_does_not_run_a_unit_not_repointed_is_left_as_it_i
     assert f"b.service not registered; start {root}/drivers/b/b.sh" in done.stderr
 
 
-# --- ORC-76: the delegation service's unit, a user unit alone ----------------------------
+# --- ORC-76, ORC-58: the orchestrator driver's and the delegation service's units, user units alone ---
 
 def test_ORC_76_the_orchestrator_driver_declares_its_user_unit_running_serve_sh():
     """ORC-76: drivers/orchestrator/driver.json declares claude-sandbox-orchestrator.service, running
-    serve.sh (SVC-01: one daemon per user, under systemd's user manager)."""
+    serve.sh (one process per user, under systemd's user manager), and no other unit: the delegation
+    service's is its own manifest's (ORC-58, SVC-02)."""
     units = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"]
-    [unit] = [u for u in units if u.get("name") == ORC]
-    assert unit["command"] == "serve.sh", unit
+    assert [(u.get("name"), u.get("command")) for u in units] == [(ORC, "serve.sh")], units
 
 
-def test_ORC_76_install_host_registers_no_system_unit_of_the_delegation_service(host):
+def test_ORC_76_ORC_58_install_host_registers_no_system_unit_of_the_two(host):
     """ORC-76, ORC-58: `sudo ./install-host.sh --user NAME` from the repository registers no
-    claude-sandbox-orchestrator.service system unit."""
+    system unit of the orchestrator driver's or the delegation service's."""
     host.root()
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert not (host.units / ORC).exists(), "ORC-76: the delegation service registered as a system unit"
-    assert [c for c in done.log if c.startswith("systemctl") and ORC in c and "disable" not in c] == [], done.log
+    for unit in (ORC, DELEGATION):
+        assert not (host.units / unit).exists(), f"{unit} registered as a system unit"
+        assert [c for c in done.log if c.startswith("systemctl") and unit in c and "disable" not in c] == [], done.log

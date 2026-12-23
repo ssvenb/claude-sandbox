@@ -17,7 +17,7 @@ trig = T.trig
 
 def test_ORC_274_an_ended_sessions_event_is_dropped_and_logged_without_its_message(hub):
     """ORC-274: an ended session on the event's branch with a trigger for it is sent nothing, not
-    resumed, its run's record not changed by it; the delegation service's log names the session's
+    resumed, its run's record not changed by it; the orchestrator driver's log names the session's
     id, the event's name and its branch, not the message's text. A live session on that branch gets
     the event meanwhile."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Zebrafinch {number}")]},
@@ -98,7 +98,7 @@ def test_ORC_97_a_triggered_message_to_a_session_mid_turn_is_no_change_for_wait_
 
 
 def test_ORC_111_a_wait_sessions_call_wants_nothing_from_the_polling_service(hub, lead):
-    """ORC-111: the delegation service wants nothing for `wait_sessions`: a wait on a session of web
+    """ORC-111: the orchestrator driver wants nothing for `wait_sessions`: a wait on a session of web
     (its role without triggers) leaves web unasked at the polling service."""
     hub.roles({"lead": ORCHESTRATING, "plain": {}})
     hub.start("e3e3e3", role="plain", project="web", parent=LEAD)

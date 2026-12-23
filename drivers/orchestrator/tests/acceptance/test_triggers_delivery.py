@@ -1,5 +1,5 @@
 """ORC-269, ORC-271, ORC-272, ORC-111: an event delivered to the live sessions on its branch, and the
-projects the delegation service wants for it (REQUIREMENTS.md › Plugins › orchestrator › Event triggers;
+projects the orchestrator driver wants for it (REQUIREMENTS.md › Plugins › orchestrator › Event triggers;
 SECURITY.md). The whole way, as triggering.py's fixtures (`hub`, `lead`) set it up."""
 import time
 
@@ -17,7 +17,7 @@ alive = T.alive
 
 
 def test_ORC_271_ORC_272_an_event_reaches_a_session_on_its_branch_with_no_orchestrator_run_open(hub):
-    """ORC-271: the delegation service watches every session of the sandbox service, here one the
+    """ORC-271: the orchestrator driver watches every session of the sandbox service, here one the
     web UI started, with no orchestrator run open, and subscribes to its project; ORC-272: the
     event's trigger's message is sent to it through the sandbox service's prompt."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Pelican: CI went green")]}})

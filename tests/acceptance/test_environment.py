@@ -1,7 +1,7 @@
 """The host services' environment (REQUIREMENTS.md and SECURITY.md › Installation and running ›
-The host services' environment): the file install.sh writes, and how the four host services (the
-web UI server, the delegation service, the session daemon, the polling service) start from it;
-each started as its unit or its driver starts it."""
+The host services' environment): the file install.sh writes, and how the host services (the web UI
+server, the delegation service, the session daemon, the polling service) and the orchestrator driver
+(ORC-301) start from it; each started as its unit or its driver starts it."""
 import json
 import os
 import secrets
@@ -15,19 +15,19 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, host_environment
 
+from acceptance.delegation_service import DELEGATION, OrchestratorDriver, needs_split
 from acceptance.installers import drivers
-from acceptance.services import KEY, POLL, SANDBOX, Daemon, Wire, manifest, until
+from acceptance.services import KEY, POLL, SANDBOX, Daemon, manifest, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
 FILE = ".config/claude-sandbox/environment"
-SERVICES = ["web UI server", "delegation service", "session daemon", "polling service"]
+SERVICES = ["web UI server", "delegation service", "session daemon", "polling service", "orchestrator driver"]  # the last: ORC-301
 # What a service took from the file shows where it can be seen: the web UI server says what it serves,
-# the session daemon's and the polling service's environment is in /proc. The delegation service loads
-# the file in its own process and, since part 4, has no directory variable of it to show (ORC-59):
-# INST-90 is seen of the other three.
-TAKES = ["web UI server", "session daemon", "polling service"]
-ORCHESTRATOR = REPO / "drivers/orchestrator"
+# a service daemon's environment (the session daemon's, the polling service's, the delegation service's)
+# is in /proc; what the orchestrator driver took (ORC-301) shows in the triggers it keeps
+# (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py).
+TAKES = ["web UI server", "session daemon", "polling service", "delegation service"]
 
 
 def env_file(home: Path) -> Path:
@@ -164,12 +164,11 @@ except Exception as e:
 def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
     """`service` started in HOME `home` with `inherited` over this process's environment, as its
     driver starts it (the web UI server) or as its user unit does (the delegation service, ORC-58;
-    the session daemon and the polling service where the checkout declares their units, INST-142,
+    the orchestrator driver, ORC-76; the session daemon and the polling service where the checkout declares their units, INST-142,
     POLL-01; before that, by the driver interface's client): {"env": its environment} once it runs,
     or {"status", "said"} where it does not start. The web UI server's "env" is what it says it
     serves too, and its environment as it was exec'd (what it took from the file is not in /proc's
-    copy); the delegation service's is empty (it loads the file in its own process); `greet` is the
-    polling service's client's settings."""
+    copy); `greet` is the polling service's client's settings."""
     # Started as from a terminal (no INVOCATION_ID: not in a systemd unit, as CI's runner is), with
     # HOME's own config directory (no XDG_CONFIG_HOME, which CI's runner sets to its own).
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME")}
@@ -190,7 +189,11 @@ def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
             proc.stdout.close()
             proc.stderr.close()
     if service == "delegation service":
-        return delegation_started(home, env)
+        needs_split()
+        return unit_started(home, env, DELEGATION)
+    if service == "orchestrator driver":
+        needs_split()
+        return driver_started(home, env)
     if service == "session daemon" and manifest(SANDBOX[0]) is not None:
         return unit_started(home, env)
     if service == "polling service" and manifest(POLL[0]) is not None:
@@ -214,33 +217,20 @@ def service_key(home: Path) -> None:
         key.chmod(0o600)
 
 
-def delegation_started(home: Path, env: dict) -> dict:
-    """The delegation service started as its user unit starts it (ORC-58, ORC-76: the command
-    drivers/orchestrator/driver.json gives, run from /): {"env": {}} once it runs (it answers at
-    HOME's delegation socket, ORC-59, or says it serves), {"status", "said"} where it does not start."""
+def driver_started(home: Path, env: dict) -> dict:
+    """The orchestrator driver started as its user unit starts it (ORC-76: the command
+    drivers/orchestrator/driver.json gives, run from /): {"env": {}} once it runs on (it
+    refused nothing within 5 s, whether or not a delegation service answers it, ORC-300), {"status",
+    "said"} where it does not start."""
     service_key(home)
-    [unit] = json.loads((ORCHESTRATOR / "driver.json").read_text())["units"]
-    out = home / "delegation.out"
-    with open(out, "w") as o:
-        proc = subprocess.Popen([str(ORCHESTRATOR / unit["command"])], cwd="/", env=env, stdin=subprocess.DEVNULL,
-                                stdout=o, stderr=subprocess.STDOUT, start_new_session=True)
-    sock = home / ".local/state/claude-sandbox/delegation/daemon.sock"
-
-    def answers():
-        try:
-            with Wire(sock, timeout=5) as w:
-                return "ok" in (w.call("hello") or {})
-        except (OSError, ValueError):
-            return False
+    driver = OrchestratorDriver(home, env).start()
     try:
-        until(lambda: proc.poll() is not None or "serving" in out.read_text() or answers(), 20, 0.2)
-        if proc.poll() is not None:
-            return {"status": proc.returncode, "said": out.read_text()}
+        status = driver.ended(5)
+        if status is not None:
+            return {"status": status, "said": driver.said()}
         return {"env": {}}
     finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, 15)
-            proc.wait(10)
+        driver.stop()
 
 
 def unit_started(home: Path, env: dict, which=SANDBOX) -> dict:
@@ -358,7 +348,7 @@ def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
     assert system.returncode == 0, system.stdout + system.stderr
     units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
     assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
-                                       "claude-sandbox-broker.service"}
+                                       "claude-sandbox-broker.service", "claude-sandbox-delegation.service"}
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
 
 
@@ -399,9 +389,8 @@ def test_inst_88_install_sh_writes_no_CLAUDE_SANDBOX_LOG_of_another_value(host, 
     assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
 
 
-# What a service took of CLAUDE_SANDBOX_LOG is seen in its environment (/proc): the session daemon's and
-# the polling service's.
-LOGS = ["session daemon", "polling service"]
+# What a service took of CLAUDE_SANDBOX_LOG is seen in its environment (/proc).
+LOGS = [s for s in TAKES if s != "web UI server"]
 
 
 @pytest.mark.parametrize("service", LOGS)

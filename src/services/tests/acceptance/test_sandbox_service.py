@@ -1,4 +1,5 @@
-"""Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08), PLG-41, PLG-42
+"""Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08; SBX-10..SBX-16 in
+test_container_program.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
 and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
 service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
@@ -32,7 +33,7 @@ RUN = "0a1b2c-1a2b3c4d"
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 # SBX-08: the helpers of a run's hooks, each an op of the sandbox service.
 HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "pass_socket",
-           "sibling_pass", "plugin_siblings", "plugin_spec", "workspace_mirror", "sandbox_docker")
+           "sibling_pass", "plugin_siblings", "plugin_spec", "workspace_mirror", "runtime", "register_container")
 # SBX-07: the sessions' ops (start, attach, prompt, stop and the rest), the driver's alone.
 SESSIONS = ("start", "attach", "prompt", "stop")
 MORE_SESSIONS = ("list", "get", "snapshot", "tell", "side", "remove", "watch")
@@ -114,10 +115,12 @@ def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_driv
 
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
     """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, pass_socket,
-    sibling_pass, plugin_siblings, plugin_spec, workspace_mirror and sandbox_docker are ops, callable by
-    a plugin and the agent of the run, never by a polling job or a run's container."""
+    sibling_pass, plugin_siblings, plugin_spec, workspace_mirror, runtime and register_container are ops,
+    callable by a plugin and the agent of the run, never by a polling job or a run's container; and no op
+    hands a plugin Docker itself (`sandbox_docker`, before the runtime port)."""
     ops = hello(sandbox)["ops"]
     assert set(HELPERS) <= set(ops), f"SBX-08: missing {sorted(set(HELPERS) - set(ops))}"
+    assert "sandbox_docker" not in ops, "SBX-08: sandbox_docker is still an op"
     for name in HELPERS:
         callers = set(ops[name]["callers"])
         assert {"plugin", "agent"} <= callers and not {"poll", "container"} & callers, (name, ops[name])
@@ -370,8 +373,9 @@ def test_SBX_02_each_hook_reaches_the_services_as_its_plugin_or_the_agent_of_the
 
 
 def test_SBX_03_what_the_jobs_hooks_pass_reaches_the_container_built_after_the_after_host_stages(cred, mine):
-    """SBX-03: what the hooks pass in the run's job (pass_value) is in the container the run's process
-    creates; the image is built once the after_host_stages functions have returned."""
+    """SBX-03: what the hooks pass in the run's job (pass_value) is in the run's container; the image is
+    built once the after_host_stages functions have returned (who builds and starts it:
+    test_container_program.py)."""
     from support.harness import FakeDocker
     mine(AGENT)
     cred.plugin("first", LOGGER, priority=10)

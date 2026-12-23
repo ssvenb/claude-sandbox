@@ -195,7 +195,7 @@ def test_CRED_05_a_credential_another_plugin_put_or_declared_is_refused_as_a_con
 # --- PLG-21 ----------------------------------------------------------------------------------------
 
 HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port", "pass_build_arg", "sibling_pass",
-           "plugin_siblings", "plugin_spec", "workspace_mirror", "sandbox_docker", "put_credential",
+           "plugin_siblings", "plugin_spec", "workspace_mirror", "runtime", "register_container", "put_credential",
            "remove_credential", "credential_proxy_serve", "delegation_serve", "agent_auth_provide",
            "plugin_config", "die")
 
@@ -206,13 +206,14 @@ def register(api):
 
 
 def test_PLG_21_a_hook_has_put_and_remove_credential_and_no_register_credential_or_credentials_dir(cred):
-    """PLG-21: the host stage's helpers, put_credential and remove_credential among them; no
-    register_credential and no credentials_dir."""
+    """PLG-21: the host stage's helpers, put_credential, remove_credential, runtime and register_container
+    among them; no register_credential and no credentials_dir, and no sandbox_docker (what runtime
+    replaces)."""
     cred.plugin("looker", LOOKER)
     done = cred.ok(cred("looker"))
     [seen] = entries(done, "helpers")
     assert set(HELPERS) <= set(seen["has"]), f"PLG-21: missing {sorted(set(HELPERS) - set(seen['has']))}"
-    assert not {"register_credential", "credentials_dir"} & set(seen["has"]), seen["has"]
+    assert not {"register_credential", "credentials_dir", "sandbox_docker"} & set(seen["has"]), seen["has"]
 
 
 # --- PLG-52, CRED-06, SVC-41, SVC-44, SVC-45, SVC-32, TOK-09 -------------------------------------------

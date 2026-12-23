@@ -1,16 +1,16 @@
 """Fixtures and helpers of the acceptance tests of REQUIREMENTS.md › Plugins › orchestrator › Event
 triggers (ORC-269..ORC-276) and SECURITY.md (ORC-283, ORC-111), test_triggers_*.py (conftest.py
-hands them their fixtures `hub` and `lead`): the delegation service delivering the events the polling service sends it to the
+hands them their fixtures `hub` and `lead`): the orchestrator driver delivering the events the polling service sends it to the
 live sessions on the event's branch, as each session's role's `triggers` in `roles.json` say.
 
 The whole way, with no orchestrator run open at all (ORC-271): HOME's sandbox service (the session
 daemon, tests/stubs/chat_run.py standing in for each run), HOME's polling service (a stand-in job's,
 support.poll: the plugins are tested on their own) whose source `github/pulls` of project app has an
-events function answering what the test has it emit, and HOME's delegation service
-(drivers/orchestrator) in this test's process. Sessions are started as the web UI starts them
+events function answering what the test has it emit, and HOME's delegation service and orchestrator
+driver (drivers/orchestrator), each a process of its own. Sessions are started as the web UI starts them
 (`held.run`), each run's record (SET-82) written as run.sh writes it when the run is created. What a
 session is sent is what its conversation on the sandbox service shows: the `user` messages after its
-task; the delegation service's log, its standard error.
+task; the orchestrator driver's log, its standard error.
 """
 import json
 import os
@@ -19,13 +19,12 @@ import sys
 import time
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, host_environment
 
-from acceptance.delegation_service import InProcess, run_env
+from acceptance.delegation_service import Delegating, run_env
 from acceptance.services import SANDBOX, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import config, sessions
 
-main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 LEAD = "abc123"  # an orchestrator's run, where a test opens one
@@ -48,12 +47,13 @@ def trig(name, message):
 
 
 @pytest.fixture
-def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
+def hub(tmp_path, short_tmp, monkeypatch, request):
     """`hub.roles(roles)`: roles.json; `hub.start(run_id, role, branch=…, project=…, task=…)`: a session
     of a new run (its record written first, as run.sh writes it); `hub.fire(events, until)`: app's
     source emitting `events` on each call, called again every second until `until()` holds;
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
-    service started anew; `hub.err()`: its log so far; `hub.served`: the polling service."""
+    service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
+    driver's log so far; `hub.served`: the polling service."""
     from support.poll import Served
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
@@ -96,11 +96,10 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
         pass
     h = Hub()
     h.held, h.served, h.world, h.env, h.settings, h.home = held, served, world, env, settings, home
-    h.service = InProcess(main, held, home)
+    h.service = Delegating(home, command=[sys.executable, str(STUB)])
 
     def cleanup():
-        if h.service is not None:
-            h.service.stop()
+        h.service.stop()
         try:
             for s in held.list():
                 held.remove(s["id"])
@@ -183,18 +182,11 @@ def hub(tmp_path, short_tmp, monkeypatch, capfd, request):
     h.fire = fire
 
     def restart():
-        """The delegation service stopped and started again, in the same HOME."""
-        h.service.stop()
-        h.service = None
-        h.service = InProcess(main, held, home)
+        """The delegation service and the orchestrator driver stopped and started again, in the same HOME."""
+        h.service.restart()
     h.restart = restart
 
-    said = []
-
-    def err():
-        said.append(capfd.readouterr().err)
-        return "".join(said)
-    h.err = err
+    h.err = h.service.orchestrator.said
     yield h
 
 

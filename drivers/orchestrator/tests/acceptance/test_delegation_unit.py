@@ -1,15 +1,18 @@
-"""REQUIREMENTS.md › Plugins › orchestrator › Delegation service (part 4 of the services' redesign:
-ORC-58, ORC-59, ORC-216) and › Services (SVC-10, SVC-15, SVC-27): the delegation service as its systemd
-user unit starts it (the command drivers/orchestrator/driver.json gives, run from /, in a HOME as
+"""REQUIREMENTS.md › Plugins › orchestrator › Delegation service (ORC-58, ORC-59, ORC-216) and ›
+Services (SVC-02, SVC-10, SVC-15, SVC-27): the delegation service as its systemd user unit starts it
+(the command src/services/delegation/service.json gives, run from /, in a HOME as
 install.sh leaves it: the environment file and the service key), spoken to on its socket as any
 client of the service interface would (acceptance/services.py's Wire)."""
+import json
 import os
 import stat
 from pathlib import Path
 
 import pytest
+from support.harness import REPO
 
-from acceptance.services import Wire
+from acceptance.delegation_service import DELEGATION, DRIVER_UNIT, SERVICE_UNIT, needs_split
+from acceptance.services import Wire, command, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -27,6 +30,21 @@ def hello(d) -> dict:
 
 
 # --- ORC-58, ORC-59 -------------------------------------------------------------------------------
+
+def test_ORC_58_SVC_02_the_delegation_service_declares_its_own_user_unit_and_the_driver_only_its_own():
+    """ORC-58, SVC-02: src/services/delegation/service.json gives the unit's name,
+    claude-sandbox-delegation.service, a description and a command in the service's folder; ORC-76: the
+    orchestrator driver's manifest declares claude-sandbox-orchestrator.service alone."""
+    needs_split()
+    found = manifest(DELEGATION[0])
+    assert found.get("name") == SERVICE_UNIT, f"ORC-58: {found}"
+    assert isinstance(found.get("description"), str) and found["description"].strip(), f"SVC-02: {found}"
+    assert isinstance(found.get("command"), str) and found["command"].strip(), f"SVC-02: {found}"
+    assert any(str(REPO / "src/services/delegation") in word for word in command(DELEGATION[0])), \
+        f"SVC-02: the command is no program of the service's: {command(DELEGATION[0])}"
+    units = json.loads((REPO / "drivers/orchestrator/driver.json").read_text())["units"]
+    assert [u["name"] for u in units] == [DRIVER_UNIT], f"ORC-76: {units}"
+
 
 def test_ORC_58_ORC_59_the_unit_serves_on_daemon_sock_in_HOMEs_delegation_directory(delegation_home):
     """ORC-58, ORC-59, SVC-10, SVC-12: started as its user unit, the delegation service listens on

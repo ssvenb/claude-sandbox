@@ -268,8 +268,8 @@ def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_sto
     import sys
     from support.harness import REPO
     sys.path.insert(0, str(REPO / "src"))
-    from services.sandbox.host import client as session_client
-    held = session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False)
+    from interfaces.driver.host import sessions
+    held = sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions")
     started = held.start(argv=["sleep", "600"], cwd=tmp_path, ui="terminal", run_id="fe0030", key=f"{board.project}:fe0030",
                          meta={"project": "proj", "kind": "run", "role": "", "branch": "", "cwd": str(tmp_path)}, size=[24, 80])
     sid = (started.get("session") or started)["id"]

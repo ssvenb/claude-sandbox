@@ -14,8 +14,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from interfaces.driver.host import views
-from services.sandbox.host import client as session_client
+from interfaces.driver.host import sessions as held_sessions, views
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -33,9 +32,9 @@ def home():
         env.update(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
     state = path / "state/claude-sandbox"  # XDG_STATE_HOME, as serve() sets it
     for stop in (lambda: views.connect(state / "poll", env=env).shutdown(),
-                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown(),
+                 lambda: held_sessions.connect(state / "sessions").shutdown(),
                  # the session daemon is HOME's, whatever XDG_STATE_HOME says (INST-141)
-                 lambda: session_client.Client(path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()):
+                 lambda: held_sessions.connect(path / ".local/state/claude-sandbox/sessions").shutdown()):
         try:
             stop()
         except Exception:  # noqa: BLE001 - none started, or gone already

@@ -180,8 +180,8 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Storage port
 
 - **SEC-93** The storage port's file backend shall keep each item in a file readable and writable by the user alone (mode 0600), in directories only the user can reach (mode 0700), tightening the mode of a file or a directory from before it when it next writes there: a run's record of its environment holds the run's secrets.
-- **SEC-94** If a directory or a file on the way to an item, from `$HOME/.local/state/claude-sandbox` down, is a symbolic link or not the user's own, then the storage port's file backend shall read and write nothing through it and answer with the kind `failed`, naming it.
-- **SEC-95** The storage port and its backend shall take every item's content as a secret: they shall put none in an error message or a line of their diagnostics, which name an item by its collection and its key alone.
+- **SEC-94** If a directory or a file on the way to an item, from `$HOME/.local/state/claude-sandbox` down, is a symbolic link or not the user's own, then the storage port's file backend shall read and write nothing through it and answer with the kind `failed`, naming the directory by its name or its path, or the file by its path or by the item's collection and key.
+- **SEC-95** The storage port and its backend shall take every item's content as a secret: they shall put none of it in an error message or a line of their diagnostics, which name an item only by its collection, its key and the name or path of its file, and a directory on the way to it by its name or path (SEC-94), none of which is content.
 
 ## Polling service
 

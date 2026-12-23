@@ -265,6 +265,14 @@ in the daemon, so a restart of the daemon ends no session (SVC-38). Which projec
 which decides what images are old (INST-136), it asks with a command the driver interface names, each time it needs it.
 Whether the runtime answers (after a boot, say) and a run's container's removal are ops of the driver alone.
 
+**What the service keeps, as the driver asks for it**: three more ops of the driver alone, each with its wrapper in the service client.
+
+| Op | Takes → answers |
+|---|---|
+| `records` | `op`, `args`: a `record.*` operation of the [storage port](#the-storage-port) with its fields, passed through as `runtime` passes the runtime port's, for the collections `run-records` and `offers` alone → the port's answer, or its error's kind and message; any other collection or operation is `refused` (SBX-17, SBX-18) |
+| `sweep` | nothing → a stream: its first answer says that the caller holds the sweep, until its connection ends; a second caller meanwhile gets `conflict` (SBX-19) |
+| `run_plugins` | `run` (a run's id on the services) → the names of the plugins the run started with, from the `ENABLED_PLUGINS` its `open_run` was given, or `null` where no such run is open; nothing else of the run's environment, which holds its secrets (WEB-305) |
+
 **Containers tied to a session** (SBX-13..SBX-16): VS Code's and dev-server's demo. A plugin registers one with
 `register_container(spec)`, from a hook or from a page command or server the web UI server runs for the run (SVC-67);
 the service starts it, keeps its name with the run, and removes it when the session ends, or as it starts again where
@@ -674,6 +682,14 @@ no backend. The port checks a request, hands it to its one backend, plain files 
  L1 files.py (in the caller's own process) → $HOME/.local/state/claude-sandbox
 ```
 
+**How a service uses it**: `Storage(service, collections, env=None)` opens the namespace of `service`, one of `sandbox`, `agent`,
+`credentials`, `plugin-data`, `credproxy`, `delegation` and `poll`. `collections` is `{name: (shape, parts)}`: the shape
+`"record"`, `"log"` or `"blob"`, and how many parts a key has. `env` is the environment whose `HOME` counts, by default the
+process's own. `.ask(op, args)` carries out one operation of the table below, `args` a dict of its fields, and returns its
+answer (`None` for none) or raises an exception with a `kind` and a `message`, as the runtime port does.
+`Storage.over(backend, service, collections, env=None)` is the same over the backend `src/storage/<backend>.py`: for the
+contract test alone (STO-13), never for a service (STO-03, STO-14).
+
 | Term | Means | In a database, later | In an object store, later |
 |---|---|---|---|
 | **namespace** | everything one service keeps; no operation reaches another's | a schema, with credentials of its own | a bucket or a prefix, with credentials of its own |
@@ -696,6 +712,13 @@ no backend. The port checks a request, hands it to its one backend, plain files 
 | `log.list`, `log.remove` | collection, `under` → the keys, in their order; collection, key → `true` or `false` |
 | `blob.put`, `blob.get`, `blob.remove` | collection, key, `data` → nothing; → the bytes, or none; → `true` or `false` |
 
+- **`key`, `under`**: lists of texts. `under` holds the first parts of a key, or is left out for the whole collection. Lists
+  are in the order of their keys, compared part by part.
+- **`data`**: bytes, in a request and in an answer.
+- **`expect`**: a version; or `None`, which says that there is no such record yet. Left out, it sets no condition: `None` and
+  left out are not the same. A version named for a record that is gone is a `conflict`, for a removal too.
+- **An unreadable record in a list**: `{key, error: {kind: "failed", message}}`, in its place among the others (STO-11).
+
 A part of a key is 1 to 200 letters, digits, `_`, `.`, `-` and `/`, starts with none of `.`, `-` and `/`, and holds no `..`
 and no `//`. A `/` in a part means nothing to the port.
 
@@ -710,7 +733,7 @@ and no `//`. A `/` in a part means nothing to the port.
 | A log read while it grows (STO-08) | an unbroken run of bytes from `start`, everything answered before the read among them; its end may be an append not answered yet, or the beginning of one |
 | A process killed (STO-09) | what was answered stays; the operation it was in took effect or did not, and a cut append may have left its beginning |
 | Limits (STO-10) | a record's JSON text and one append or `log.put`: 16 MiB; a blob: 1 GiB; a log: its `limit`, else none |
-| Errors | `refused` (not in the vocabulary, STO-04), `conflict`, `too_large`, `failed` (the backend could not, or what is kept cannot be read, STO-11): kinds of the service interface's too. An operation that fails leaves the item as it was |
+| Errors | `refused` (not in the vocabulary, STO-04), `conflict`, `too_large`, `failed` (the backend could not, or what is kept cannot be read, STO-11): kinds of the service interface's too. An operation that fails leaves the item as it was. A message names the item by its collection and key, and may name a file or a directory by its name or path (a directory that is a link or not the user's own, always: SEC-94), never a content (SEC-95) |
 
 **What it does not**: no operation spans two items, so a service that keeps several of one thing removes first the one it
 finds the others by. It tells nobody of a change. And it does not promise that the last writes before the machine itself
@@ -748,7 +771,7 @@ key's part is a `+` in a file's name.
   change it by its version (SBX-18), which takes the place of the lock on the records' directory. Of a resume and a
   sweep that meet at a kept run the first to change the record wins (SVC-60): the sweep marks it as being deleted before it
   tells any service, and removes it last, so that a sweep cut short is taken up by the next; a resume that finds it so
-  marked stops as for a run with no record. That one sweep runs at a time (SVC-62) is no
+  marked stops with an error (SVC-70), since some service may have removed its part of the run already. That one sweep runs at a time (SVC-62) is no
   state: the sandbox service holds it for the sweep's connection (SBX-19).
 
 ### What stays out of the port

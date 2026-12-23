@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from acceptance.github_stub import MERGE, READ, REPO, REVIEWER, GitHub
-from acceptance.test_ci_pull_request import (block, condition, env_of, evaluate, interpolate, jobs, mapping,
-                                             run_script, scalar, steps, text_of)
+from acceptance.test_ci_pull_request import (block, condition, env_of, interpolate, jobs, mapping, run_script,
+                                             scalar, steps)
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -44,22 +44,6 @@ def triggers(text) -> dict:
     lines = section(code(text).splitlines(), "on")
     return {event: " ".join(line.strip() for line in section(lines, event) if line.strip()) or scalar(lines, i)
             for event, i in mapping(lines).items()}
-
-
-def run_name(event, pull=None) -> str:
-    """tests.yml's `run-name:` for this event, as GitHub shows it (`display_title`)."""
-    lines = code((WORKFLOWS / "tests.yml").read_text()).splitlines()
-    default = pull["title"] if pull else "a commit"
-    if "run-name" not in mapping(lines):
-        return default
-    context = {"github": {"event_name": event, "base_ref": pull["base"]["ref"] if pull else "",
-                          "event": {"pull_request": pull} if pull else {}}}
-
-    def formatted(m):  # format('…{0}…', a, b): the evaluator knows no functions
-        args = [text_of(evaluate(a, context)) for a in m[2].split(",")]
-        return "'" + re.sub(r"\{(\d)\}", lambda n: args[int(n[1])], m[1]).replace("'", "''") + "'"
-    value = re.sub(r"format\('([^']*)',((?:'[^']*'|[^()'])*)\)", formatted, scalar(lines, mapping(lines)["run-name"]))
-    return interpolate(value, context).strip() or default
 
 
 def run_auto_merge(github, tmp_path, sha=HEAD, event="workflow_run", secrets=SECRETS, between=None):
@@ -133,17 +117,21 @@ def github():
 
 
 def ci(github, number=1, **more):
-    """The tests' run on the pull request's head, titled as tests.yml titles it."""
+    """The tests' run on the pull request's head (a draft's: its unit tests skipped, CI-11), whose title is
+    the pull request's, as its author writes it."""
     pull = github.pulls[number]
-    github.run(pull["head"]["sha"], run_name("pull_request", pull), **more)
+    more.setdefault("jobs", {"What changed": "success", "Unit tests": "skipped"} if pull["draft"] else ("Unit tests",))
+    github.run(pull["head"]["sha"], pull["title"], branch=pull["head"]["ref"],
+               repo=(pull["head"]["repo"] or {"full_name": None})["full_name"], **more)
 
 
 def ready(github, number=1, sha=HEAD, **more):
     """A pull request that meets every condition: approved by the reviewer app, its CI green."""
     github.pull(number, sha, **more)
-    github.run(sha, "a commit", event="push")
+    branch = github.pulls[number]["head"]["ref"]
+    github.run(sha, "a commit", event="push", branch=branch)
     ci(github, number)
-    github.run(sha, "a change", path="mermaid.yml", jobs=["Mermaid diagrams render"])
+    github.run(sha, "a change", path="mermaid.yml", jobs=["Mermaid diagrams render"], branch=branch)
     github.review(number)
 
 
@@ -178,8 +166,7 @@ def test_ci_24_merges_on_each_event_that_may_bring_the_last_condition(github, tm
 
 
 def test_ci_24_runs_when_the_tests_the_mermaid_check_or_a_reviews_run_finish():
-    """CI-24, whichever condition comes last: the green CI, the approval (or a dismissed request for changes),
-    the default branch as the base."""
+    """CI-24, whichever condition comes last: the green CI, the approval (or a dismissed request for changes)."""
     started = triggers(workflow())["workflow_run"]
     names = {}
     for path in WORKFLOWS.glob("*.yml"):
@@ -193,7 +180,6 @@ def test_ci_24_runs_when_the_tests_the_mermaid_check_or_a_reviews_run_finish():
         for event, how in triggers((WORKFLOWS / name).read_text()).items():
             on[event] = on.get(event, "") + " " + how
     assert "submitted" in on.get("pull_request_review", "") and "dismissed" in on["pull_request_review"]
-    assert "edited" in on["pull_request"], "a change of the pull request's base starts nothing"
 
 
 def test_ci_24_merges_each_pull_request_whose_head_is_the_commit(github, tmp_path):
@@ -320,23 +306,134 @@ def test_ci_26_leaves_a_pull_request_whose_tests_have_not_run(github, tmp_path):
     left(github, tmp_path, "tests")
 
 
-@pytest.mark.parametrize("then", [{"draft": True}, {"base": "integration"}], ids=["a draft", "another base"])
-def test_ci_26_a_run_as_a_draft_or_into_another_branch_is_not_the_tests(github, tmp_path, then):
-    """CI-26: the tests ran while it was a draft (CI-11: none), or into another branch (CI-20: fewer); marked
-    ready or given the default branch as its base since, its own tests have not run yet."""
-    github.pull(1, HEAD, **then)
+def test_ci_26_a_run_as_a_draft_is_not_the_tests(github, tmp_path):
+    """CI-26: a draft's run (CI-11) is green and ran none; marked ready since, its own has not started yet."""
+    github.pull(1, HEAD, draft=True)
     ci(github)
     github.pull(1, HEAD)
     github.review(1)
     left(github, tmp_path, "tests")
 
 
-def test_ci_26_another_pull_requests_run_on_the_same_commit_is_not_its_tests(github, tmp_path):
-    github.pull(12, HEAD, title="#1 into main: x")
-    ci(github, 12)
+def test_ci_26_a_check_another_workflow_makes_up_is_not_the_tests(github, tmp_path):
+    """CI-26: any workflow of the repository may write a check on the commit, into any run's suite."""
+    github.pull(1, HEAD, draft=True)
+    ci(github)
+    github.check(HEAD, "Unit tests", "success", suite=github.runs[-1]["check_suite_id"])
     github.pull(1, HEAD)
     github.review(1)
     left(github, tmp_path, "tests")
+
+
+FORGED = "#1 into main: x"  # a title that claims to be another run's
+
+
+@pytest.mark.parametrize("event", ["base_ref_changed", "automatic_base_change_succeeded"])
+@pytest.mark.parametrize("started", ["before", "after"])
+def test_ci_26_a_run_into_another_base_is_not_the_tests_once_the_base_is_changed(github, tmp_path, event, started):
+    """CI-26: the tests ran into another branch (CI-20: fewer, by whatever tests.yml it holds), then the base
+    was changed to main, whatever the pull request's title says; a run GitHub starts only after the change may
+    still be an earlier event's."""
+    github.pull(1, HEAD, base="integration", title=FORGED)
+    if started == "before":
+        ci(github)
+    github.retarget(1, event=event)
+    if started == "after":
+        ci(github)
+    github.review(1)
+    left(github, tmp_path, "base")
+
+
+def test_ci_26_a_base_changed_away_and_back_does_not_make_the_runs_between_its_tests(github, tmp_path):
+    github.pull(1, OTHER)
+    github.retarget(1, "integration")
+    github.pull(1, HEAD, base="integration", title=FORGED)
+    ci(github)
+    github.retarget(1)
+    github.review(1)
+    left(github, tmp_path, "base")
+
+
+def test_ci_26_a_commit_forced_back_onto_the_branch_brings_no_earlier_run_with_it(github, tmp_path):
+    github.pull(1, HEAD, base="integration")
+    ci(github)
+    github.retarget(1)
+    for sha in (OTHER, HEAD):
+        at, time = github.now()
+        github.activity.append({"id": at, "ref": "refs/heads/feature-1", "after": sha, "timestamp": time})
+    github.review(1)
+    left(github, tmp_path, "base")
+
+
+def test_ci_26_a_commit_pushed_after_the_base_was_changed_has_its_own_tests(github, tmp_path):
+    github.pull(1, OTHER, base="integration")
+    ci(github)
+    github.retarget(1)
+    ready(github)
+    done = run_auto_merge(github, tmp_path)
+    assert [n for n, _ in github.merged] == [1], done.log
+
+
+def test_ci_26_leaves_it_where_the_push_of_its_commit_is_not_on_record(github, tmp_path):
+    github.pull(1, OTHER, base="integration")
+    github.retarget(1)
+    ready(github)
+    github.activity.clear()
+    left(github, tmp_path, "base")
+
+
+FORK = {"full_name": "x/r", "default_branch": "main", "fork": True, "id": 2}
+
+
+def beside(github, where, **more):
+    """#13, a second pull request on #1's head commit: from another branch, from a fork (whose branch is named
+    as #1's), or from #1's own branch into another base."""
+    github.pull(13, HEAD, title=FORGED, base="integration",
+                branch="feature-13" if where == "another branch" else "feature-1", **more)
+    if where == "a fork":
+        github.pulls[13]["head"]["repo"] = FORK
+
+
+@pytest.mark.parametrize("where", ["another branch", "a fork", "the same branch"])
+def test_ci_26_another_pull_requests_run_on_the_same_commit_does_not_hide_its_failed_tests(github, tmp_path, where):
+    """CI-26: #1's tests failed; #13's on the same commit are newer, passed, and titled as #1's."""
+    github.pull(1, HEAD)
+    ci(github, conclusion="failure")
+    github.review(1)
+    beside(github, where)
+    ci(github, 13)
+    left(github, tmp_path, r"#1: left unmerged:\n.*(the tests|#13)")
+
+
+@pytest.mark.parametrize("where", ["another branch", "a fork", "the same branch"])
+def test_ci_26_another_pull_requests_run_on_the_same_commit_is_not_its_tests(github, tmp_path, where):
+    github.pull(1, HEAD)
+    github.review(1)
+    beside(github, where)
+    ci(github, 13)
+    left(github, tmp_path, r"#1: left unmerged:\n.*(the tests|#13)")
+
+
+@pytest.mark.parametrize("where", ["another branch", "a fork", "the same branch"])
+def test_ci_26_another_pull_requests_skipped_check_does_not_hide_its_failed_one(github, tmp_path, where):
+    """CI-26: #1's Mermaid check failed, then a draft #13 on the same commit has it skipped."""
+    ready(github)
+    github.run(HEAD, "a change", path="mermaid.yml", jobs=["Mermaid diagrams render"], conclusion="failure")
+    beside(github, where, draft=True)
+    pull = github.pulls[13]["head"]
+    github.run(HEAD, FORGED, path="mermaid.yml", jobs=["Mermaid diagrams render"], conclusion="skipped",
+               branch=pull["ref"], repo=pull["repo"]["full_name"])
+    left(github, tmp_path, "#1: left")
+
+
+@pytest.mark.parametrize("sha, merged", [(OTHER, True), (HEAD, False)], ids=["an older commit", "the same commit"])
+def test_ci_26_a_closed_pull_request_of_the_same_branch_holds_it_off_only_on_the_same_commit(github, tmp_path, sha, merged):
+    github.pull(13, sha, branch="feature-1", base="integration")
+    github.close_pull(13)
+    ready(github)
+    done = run_auto_merge(github, tmp_path)
+    assert bool(github.merged) == merged, done.log
+    assert merged or "#13" in done.log, done.log
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "action_required", "startup_failure"])
@@ -468,7 +565,8 @@ def test_ci_27_without_the_merging_apps_secrets_merges_nothing_and_names_them(gi
     assert github.writes == []
 
 
-@pytest.mark.parametrize("path", ["/files", "/reviews", "/check-runs", "/status", "/actions/runs"])
+@pytest.mark.parametrize("path", ["/files", "/reviews", "/check-runs", "/status", "/actions/runs", "/jobs", "/events",
+                                  "/activity"])
 def test_ci_27_merges_nothing_where_github_does_not_answer(github, tmp_path, path):
     ready(github)
     github.fail = path + "$"
@@ -506,6 +604,32 @@ def test_ci_28_an_approval_of_an_older_commit_does_not_count(github, tmp_path):
     left(github, tmp_path, "approv")
 
 
+@pytest.mark.parametrize("event", ["base_ref_changed", "automatic_base_change_succeeded"])
+def test_ci_28_an_approval_given_before_the_base_was_changed_lapses(github, tmp_path, event):
+    """CI-28: its reviewer never saw what the pull request changes against the new base, whether a person
+    changed it or GitHub did (the old base merged and deleted)."""
+    ready(github, base="integration")
+    github.retarget(1, event=event)
+    left(github, tmp_path, "no approval")
+
+
+def test_ci_24_a_request_for_changes_made_before_the_base_was_changed_still_holds_it_off(github, tmp_path):
+    github.pull(1, OTHER, base="integration")
+    github.review(1, "someone", "CHANGES_REQUESTED")
+    github.retarget(1)
+    ready(github)
+    left(github, tmp_path, "someone")
+
+
+def test_ci_28_an_approval_given_after_the_base_was_changed_counts(github, tmp_path):
+    github.pull(1, OTHER, base="integration")
+    github.review(1)
+    github.retarget(1)
+    ready(github)
+    done = run_auto_merge(github, tmp_path)
+    assert [n for n, _ in github.merged] == [1], done.log
+
+
 @pytest.mark.parametrize("later", ["DISMISSED", "CHANGES_REQUESTED"])
 def test_ci_28_only_an_authors_latest_review_counts(github, tmp_path, later):
     ready(github)
@@ -530,7 +654,7 @@ def test_ci_28_reads_every_page_of_the_reviews(github, tmp_path):
 
 # --- CI-29: no fork -----------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("repo", [{"full_name": "x/r", "default_branch": "main", "fork": True, "id": 2}, None],
+@pytest.mark.parametrize("repo", [FORK, None],
                          ids=["a fork", "a deleted fork"])
 def test_ci_29_leaves_a_pull_request_from_a_fork(github, tmp_path, repo):
     ready(github)

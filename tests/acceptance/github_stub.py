@@ -1,6 +1,6 @@
 """A stand-in for GitHub's REST API over HTTP, as far as the auto-merge asks it (test_ci_auto_merge.py):
-pull requests with their files and reviews, a commit's workflow runs, check runs and statuses, a user's
-permission, and the merge. Lists come in pages (30 entries unless `per_page` says, 100 at most) with
+pull requests with their files, reviews and changes of base, the pushes to a branch, a commit's workflow
+runs (with their jobs), check runs and statuses, a user's permission, and the merge. Lists come in pages (30 entries unless `per_page` says, 100 at most) with
 GitHub's `Link` header, and a pull request's files end at 3000, as GitHub's do."""
 import json
 import re
@@ -17,7 +17,8 @@ FILES_CAP = 3000
 class GitHub:
     def __init__(self):
         self.pulls, self.files, self.reviews = {}, {}, {}
-        self.runs, self.checks, self.statuses = [], [], []
+        self.runs, self.checks, self.statuses, self.jobs = [], [], [], {}
+        self.events, self.activity = {}, []  # each pull request's issue events; the pushes, each branch's
         self.permissions = {}  # login: admin, write, read
         self.merged, self.writes = [], []  # merges done, and every request that is no GET: (token, path, body)
         self.refuse = {}  # number: (status, message), or a function called at the merge
@@ -59,41 +60,63 @@ class GitHub:
 
     # --- what is there ---------------------------------------------------------------------------------
 
+    def now(self) -> tuple[int, str]:
+        """A new id and its time, each later than the one before."""
+        at = next(self.ids)
+        return at, f"2026-12-23T{at // 3600 % 24:02}:{at // 60 % 60:02}:{at % 60:02}Z"
+
     def pull(self, number, sha, files=("plugins/github/plugin.py",), base="main", title="a change", **more):
         """An open pull request of a branch of the repository; its files' names, or whole entries."""
         self.files[number] = [{"filename": f, "status": "modified"} if isinstance(f, str) else f for f in files]
         self.reviews.setdefault(number, [])
+        self.events.setdefault(number, [])
+        branch = more.pop("branch", f"feature-{number}")
+        if not any((a["ref"], a["after"]) == (f"refs/heads/{branch}", sha) for a in self.activity):
+            at, time = self.now()
+            self.activity.append({"id": at, "ref": f"refs/heads/{branch}", "after": sha, "timestamp": time,
+                                  "activity_type": "push"})
         repo = {"full_name": REPO, "default_branch": "main", "fork": False, "id": 1}
         self.pulls[number] = {"number": number, "state": "open", "draft": False, "title": title, "merged": False,
+                              "closed_at": None,
                               "user": {"login": "agent-sandbox-app[bot]", "type": "Bot"},
                               "changed_files": len(self.files[number]),
-                              "head": {"sha": sha, "ref": f"feature-{number}", "repo": repo},
+                              "head": {"sha": sha, "ref": branch, "repo": repo},
                               "base": {"sha": "b" * 40, "ref": base, "repo": repo}, **more}
 
+    def retarget(self, number, base="main", event="base_ref_changed"):
+        at, time = self.now()
+        self.events[number].append({"id": at, "event": event, "created_at": time})
+        self.pulls[number]["base"]["ref"] = base
+
+    def close_pull(self, number):
+        self.pulls[number].update(state="closed", closed_at=self.now()[1])
+
     def review(self, number, login=REVIEWER, state="APPROVED", sha=None, kind=None):
-        at = next(self.ids)
+        at, time = self.now()
         self.reviews[number].append({
             "id": at, "state": state, "commit_id": sha or self.pulls[number]["head"]["sha"],
             "user": {"login": login, "type": kind or ("Bot" if login.endswith("[bot]") else "User")},
-            "submitted_at": f"2026-12-23T{at // 3600 % 24:02}:{at // 60 % 60:02}:{at % 60:02}Z"})
+            "submitted_at": time})
 
     def run(self, sha, title, path="tests.yml", event="pull_request", conclusion="success", jobs=("Unit tests",),
-            status="completed"):
+            status="completed", branch="feature-1", repo=REPO):
         """A workflow run on `sha`, its jobs each with a check run of its conclusion (or a dict of theirs)."""
         suite, number = next(self.ids), next(self.ids)
         done = status == "completed"
         self.runs.append({"id": number, "name": path.removesuffix(".yml"), "path": f".github/workflows/{path}",
-                          "event": event, "display_title": title, "head_sha": sha, "head_branch": "feature",
+                          "event": event, "display_title": title, "head_sha": sha, "head_branch": branch,
+                          "head_repository": {"full_name": repo}, "created_at": self.now()[1],
                           "status": status, "conclusion": conclusion if done else None, "check_suite_id": suite,
                           "run_attempt": 1, "pull_requests": []})
-        for job, result in (jobs if isinstance(jobs, dict) else dict.fromkeys(jobs, conclusion if done else None)).items():
+        self.jobs[number] = jobs = (jobs if isinstance(jobs, dict) else dict.fromkeys(jobs, conclusion if done else None))
+        for job, result in jobs.items():
             self.check(sha, job, result, suite=suite)
 
     def check(self, sha, name, conclusion="success", suite=None, app="github-actions"):
-        at = next(self.ids)
+        at, time = self.now()
         self.checks.append({"id": at, "name": name, "head_sha": sha, "conclusion": conclusion,
                             "status": "completed" if conclusion else "in_progress",
-                            "started_at": f"2026-12-23T{at // 3600 % 24:02}:{at // 60 % 60:02}:{at % 60:02}Z",
+                            "started_at": time,
                             "app": {"slug": app, "id": 15368 if app == "github-actions" else 7},
                             "check_suite": {"id": suite or next(self.ids)}})
 
@@ -114,7 +137,16 @@ class GitHub:
             return handler.answer(200, {"full_name": REPO, "default_branch": "main"})
         if path == "/pulls":
             found = [{k: v for k, v in p.items() if k not in ("changed_files", "merged")} for p in self.pulls.values()
-                     if p["state"] == "open" and query.get("base", p["base"]["ref"]) == p["base"]["ref"]]
+                     if query.get("state", "open") in (p["state"], "all")
+                     and query.get("base", p["base"]["ref"]) == p["base"]["ref"]
+                     and query.get("head", f"o:{p['head']['ref']}") == f"o:{p['head']['ref']}"]
+        elif m := re.fullmatch(r"/issues/(\d+)/events", path):
+            found = self.events[int(m[1])]
+        elif path == "/activity":
+            found = [a for a in reversed(self.activity) if query.get("ref", a["ref"]) == a["ref"]]
+        elif m := re.fullmatch(r"/actions/runs/(\d+)/jobs", path):
+            key, found = "jobs", [{"name": n, "conclusion": c, "status": "completed" if c else "in_progress"}
+                                  for n, c in self.jobs[int(m[1])].items()]
         elif m := re.fullmatch(r"/pulls/(\d+)/files", path):
             found = self.files[int(m[1])][:FILES_CAP]
         elif m := re.fullmatch(r"/pulls/(\d+)/reviews", path):

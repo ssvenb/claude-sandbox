@@ -40,6 +40,7 @@ hooks for it too: it reads no manifest (plugin.json, agent.json, kernel.json) an
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 import re
 import shlex
@@ -1368,7 +1369,8 @@ WORKING = {
     "poll": (),
     "interface": ("service.key", "*/daemon.sock", "*/runs/*/*/**"),  # what every service's server half does for it
 }
-NAME = r"(?!(?:run|home|tied|meta|state)\.json(?:/|$))[^/]*"  # what a `*` stands for: any name but a kept item's
+ITEMS = ("run.json", "home.json", "tied.json", "meta.json", "state.json")  # files of kept items, beside working files
+NAME = rf"(?!(?:{'|'.join(map(re.escape, ITEMS))})(?:/|$))[^/]*"  # what a `*` stands for: any name but those
 # Files that name a place there and may, each with why.
 NAMES_A_PLACE = {
     "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key",
@@ -1564,6 +1566,12 @@ def _reached(tree, places: Places) -> set:
         by_method = isinstance(node.func, ast.Attribute) and not name.startswith(("os.", "shutil.", "glob.", "io."))
         if not (_is_write(node, places.aliases) or name in READ_CALLS or (by_method and method in READ_METHODS)):
             continue
+        if by_method and method == "glob" and node.args:  # in a working directory, or of names no kept item has
+            for on, pattern in ((o, p) for o in in_state(places.of(node.func.value)) for p in places.of(node.args[0])):
+                kept = any(fnmatch.fnmatch(item, pattern) for item in ITEMS)
+                if not any(matches(on, w) for w in working) and (kept or not any(matches(f"{on}/{pattern}", w) for w in working)):
+                    found.add((node.lineno, f"lists claude-sandbox/{on}/{pattern}, not working files of its own alone"))
+            continue
         operands = [node.func.value] if by_method and method != "open" else [*node.args[:2], *([node.func.value] if by_method else [])]
         for place in {p for o in [*operands, *(node.args[:1] if by_method and method in ONE_ARGUMENT_METHODS else [])] for p in in_state(places.of(o))}:
             on_the_way = method.rsplit(".", 1)[-1] in ON_THE_WAY and any(leads_to(place, w) for w in working)
@@ -1625,6 +1633,8 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     (SVC.format("delegation"), 'class D:\n    def folder(self, run):\n        return self.dir / f"run-{run}"\n    def f(self, run):\n'
                                '        self.folder(run).rmdir()\n        (self.dir / f"other-{run}").rmdir()\n', [6]),
     (SVC.format("credproxy"), 'from services.interface import wire\nimport os\nos.listdir(wire.directory("agent"))\n(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").read_text()\n', [3]),
+    (SVC.format("credproxy"), 'class C:\n    def f(self, run):\n        list(run.dir.glob("*-????????"))\n        list(run.dir.glob("*"))\n        list(run.dir.glob("*.json"))\n'
+                              '        list((run.dir / "a-0a1b2c3d").glob("*"))\n', [4, 5]),
     ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
     # everyone else's names of them
     ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),

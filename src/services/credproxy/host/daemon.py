@@ -149,9 +149,9 @@ class CredentialProxy(Service):
     def namespace(self, env):
         return Storage("credproxy", RUNS, env)
 
-    def working(self, run):
-        """Its route sets' directories, those of one whose process ended while no daemon served it too."""
-        return [kept["dir"] for kept in (run.state.get("sets") or {}).values() if kept.get("dir")]
+    def working(self, run_id):
+        """The route sets' directories there are of the run, one a daemon killed as it served it had made too."""
+        return [found.name for found in self.run_dir(run_id).glob("*-????????")]
 
     # --- a run ------------------------------------------------------------------------------------
 

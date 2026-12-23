@@ -103,7 +103,7 @@ class PluginData(Service):
     def namespace(self, env):
         return Storage("plugin-data", {**RUNS, "run-entries": ("log", 3), "entries": ("log", 2)}, env)
 
-    def working(self, run):
+    def working(self, run_id):
         return [FILES]
 
     # --- a run (its working copies, DATA-04) ---------------------------------------------------------
@@ -135,7 +135,6 @@ class PluginData(Service):
 
     def forgetting(self, run_id: str) -> None:
         self.uncopied(run_id)
-        shutil.rmtree(self.run_dir(run_id) / FILES, ignore_errors=True)
         for key in self.of_run(run_id):
             self.kept("log.remove", collection="run-entries", key=key)
 

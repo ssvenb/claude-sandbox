@@ -239,7 +239,7 @@ class Session:
             hold(sessions.home, self.dir, argv, cwd, env, **({"size": size or SIZE} if ui == "terminal" else {}))
             self._attach(0)
         except (OSError, PortError):
-            self.forget()
+            self.close()  # a holder that comes up yet finds its session given up, and ends (holder.py)
             raise
 
     def _ask(self, op, collection, **fields):

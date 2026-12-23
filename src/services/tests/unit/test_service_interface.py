@@ -514,7 +514,7 @@ def test_what_the_storage_port_refuses_is_the_wires_error_and_a_runs_working_fil
     run = served.runs["0a1b2c"]
     (run.dir / "sockets").mkdir()
     (run.dir / "else").mkdir()
-    monkeypatch.setattr(served, "working", lambda run: ["sockets"])
+    monkeypatch.setattr(served, "working", lambda run_id: ["sockets"])
     served.close(run)
     assert [p.name for p in run.dir.iterdir()] == ["else"]
     (run.dir / "else").rmdir()

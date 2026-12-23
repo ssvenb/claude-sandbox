@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import platform
+import signal
 import socket
 import subprocess
 import sys
@@ -12,6 +13,8 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO
+
+from orchestration.host.storage import Storage
 
 HOLDER = REPO / "src/services/sandbox/host/holder.py"
 
@@ -23,13 +26,17 @@ def holder(tmp_path):
     `prelude`, that Python code runs in the holder's process before the holder does."""
     started = []
 
-    def hold(*argv, pty=None, start=0, prelude=None):
+    def hold(*argv, pty=None, start=0, prelude=None, kept=True, attach=True):
         folder = tmp_path / ".local/state/claude-sandbox/sessions" / f"s{len(started)}"
         folder.mkdir(parents=True)
+        if kept:  # as the daemon has put it by then
+            hold.store.ask("record.put", {"collection": "sessions", "key": [folder.name], "value": {"id": folder.name}})
         then = "import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
         python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
         proc = subprocess.Popen([*python, HOLDER, tmp_path, folder.name, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
         started.append(proc)
+        if not attach:
+            return proc, folder
         conn = socket.socket(socket.AF_UNIX)
         here, end = os.getcwd(), time.monotonic() + 10
         os.chdir(folder)  # a socket's path is at most 108 bytes
@@ -68,6 +75,7 @@ def holder(tmp_path):
         hold.send = lambda message: conn.sendall(json.dumps(message).encode() + b"\n")
         hold.until, hold.exit, hold.folder, hold.got = until, exit_, folder, got
         return hold
+    hold.store = Storage("sandbox", {"sessions": ("record", 1)}, {"HOME": str(tmp_path)})
     yield hold
     for proc in started:
         if proc.poll() is None:
@@ -130,6 +138,46 @@ def test_a_holder_is_attached_to_once_it_listens_not_once_its_socket_is_there(ho
     sessions.py knows, which tries again)."""
     h = holder("sh", "-c", "echo up", prelude=SLOW_TO_LISTEN)
     assert "up" in h.until("up") and h.exit() == 0
+
+
+IMPATIENT = """
+import subprocess
+wait = subprocess.Popen.wait
+subprocess.Popen.wait = lambda self, timeout=None: wait(self, timeout and 1)
+"""
+
+
+def test_a_holder_of_a_session_that_is_not_kept_any_more_starts_nothing(holder, tmp_path):
+    """The daemon had given it up before it came up: no run nobody sees, and nothing of the session made anew."""
+    proc, folder = holder("touch", str(tmp_path / "ran"), kept=False, attach=False)
+    folder.rmdir()
+    proc.wait(10)
+    assert not (tmp_path / "ran").exists() and not folder.exists()
+
+
+@pytest.mark.parametrize("what", ["exec sleep 60", "trap '' HUP; while :; do sleep 0.1; echo busy; done"])
+def test_a_holder_nobody_attached_to_ends_with_its_process_once_its_session_is_given_up(holder, tmp_path, what):
+    """The daemon gave it up as it came up (sessions.py waits 5 s for its socket): what it runs is hung up, and
+    killed where that does not end it; nothing of the session is left."""
+    proc, folder = holder("sh", "-c", f"echo $$ >'{tmp_path}/pid'; {what}", attach=False,
+                          prelude=IMPATIENT)
+    end = time.monotonic() + 10
+    while not (folder / "sock").exists() or not (tmp_path / "pid").exists():
+        assert time.monotonic() < end, "the holder never listened"
+        time.sleep(0.02)
+    holder.store.ask("record.remove", {"collection": "sessions", "key": [folder.name]})
+    assert proc.wait(15) == 1 and not folder.exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_a_holder_nobody_is_attached_to_goes_on_while_its_session_is_kept(holder):
+    """A daemon that restarts is away for a while."""
+    proc, folder = holder("sleep", "60", attach=False)
+    with pytest.raises(subprocess.TimeoutExpired):
+        proc.wait(3)
+    assert (folder / "sock").exists()
+    os.kill(int((folder / "pid").read_text()), signal.SIGKILL)
 
 
 def interruptible(first=""):

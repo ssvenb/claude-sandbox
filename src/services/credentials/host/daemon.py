@@ -121,7 +121,7 @@ class Credentials(Service):
     def namespace(self, env):
         return Storage("credentials", RUNS, env)
 
-    def working(self, run):
+    def working(self, run_id):
         return [CREDENTIALS]
 
     # --- a run ----------------------------------------------------------------------------------

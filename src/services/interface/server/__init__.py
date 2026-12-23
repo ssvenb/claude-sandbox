@@ -390,8 +390,9 @@ class Service:
     def forgetting(self, run_id: str) -> None:
         """A run is deleted for good (SVC-36)."""
 
-    def working(self, run: Run) -> list:
-        """The names in an open run's directory of the service's working files, gone as it closes (SVC-35)."""
+    def working(self, run_id: str) -> list:
+        """The names in a run's directory of the service's working files, gone as the run closes (SVC-35) or is
+        forgotten (SVC-36): asked of a run that is not open too, whose record may not be readable or there."""
         return []
 
     def run_of(self, run_id: str, op: str) -> Run | None:
@@ -457,9 +458,26 @@ class Service:
         found = self.runs.get(run)
         if found is not None:
             self.close(found)
+        left = None
+        try:
+            self._clear(run)  # of a run that is not open here too: one that could not be taken back
+        except Error as e:
+            left = e  # said once the rest is gone
         self.forgetting(run)
         self._leave(run)
+        if left is not None:
+            raise left
         return None
+
+    def _clear(self, run_id: str) -> None:
+        """The run's working files gone; Error where one is left."""
+        for name in self.working(run_id):
+            try:
+                shutil.rmtree(self.run_dir(run_id) / name)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                raise Error("failed", f"not everything of run {run_id} could be removed: {e.strerror}") from None
 
     def _leave(self, run_id: str) -> None:
         """What the service keeps of an open run gone, and the directory of its working files, once empty."""
@@ -481,11 +499,7 @@ class Service:
                 del self.runs[run.id]
         for path in list(run.sockets):
             self.unlisten(run, path)
-
-        def clear():
-            for name in self.working(run):
-                shutil.rmtree(run.dir / name, ignore_errors=True)
-        for step in (lambda: self.closing(run), clear, lambda: self._leave(run.id)):
+        for step in (lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
             try:
                 step()
             except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same

@@ -198,7 +198,7 @@ class Sandbox(Service):
         containers tied to its session, {name: who registered it}."""
         return Storage("sandbox", {**RUNS, **held.KEEPS, **DRIVERS, "tied": ("record", 1)}, env)
 
-    def working(self, run):
+    def working(self, run_id):
         return [SOCKETS]
 
     def start(self, environ=None) -> None:

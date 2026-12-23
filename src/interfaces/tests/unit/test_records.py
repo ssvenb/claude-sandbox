@@ -213,6 +213,14 @@ def test_a_child_with_a_record_keeps_its_parent_without_asking_the_view(env, wor
     assert world.forgot == [] and world.asked == [] and records.record(env, "0a0a0a")["deleted"] is True
 
 
+def test_a_record_that_cannot_be_read_may_be_a_childs_and_keeps_the_run_deleted(env, world, records_here):
+    """SVC-56, SVC-69."""
+    write(env, "0a0a0a", project="", works_on="")
+    records_here(env).put(kept.RECORDS, "0b0b0b", ["damaged"])
+    records.delete_run(env, "0a0a0a")
+    assert world.forgot == [] and records.record(env, "0a0a0a")["deleted"] is True
+
+
 def test_a_run_of_no_record_is_forgotten(env, world):
     assert records.delete_run(env, "0c0c0c") == [] and world.forgot == ["0c0c0c"]
 
@@ -236,6 +244,19 @@ def test_a_live_child_keeps_its_kept_parent(env, world):
     write(env, "0d0d0d", project="", deleted=True)
     write(env, "0b0b0b", project="p", works_on="feature/y", parent="0d0d0d")
     assert records.sweep_deleted_runs(env, lambda _: None) == 0 and world.forgot == []
+
+
+def test_the_sweep_deletes_none_while_a_record_that_may_be_a_childs_cannot_be_read(env, world, records_here):
+    """SVC-59, SVC-69: whose child that run is only its record says; a deletion begun before is ended all the same."""
+    write(env, "0a0a0a", project="", deleted=True)
+    write(env, "0c0c0c", project="", deleted=True, deleting=True)
+    records_here(env).put(kept.RECORDS, "0b0b0b", ["damaged"])
+    said = []
+    assert records.sweep_deleted_runs(env, said.append) == 0
+    assert world.forgot == ["0c0c0c"] and records.record(env, "0a0a0a")["deleted"] is True
+    assert [s for s in said if "0b0b0b" in s and "cannot be read" in s] and len(said) == 2
+    kept.remove_run(env, "0b0b0b")
+    assert records.sweep_deleted_runs(env, said.append) == 0 and world.forgot == ["0c0c0c", "0a0a0a"]
 
 
 def test_a_project_it_cannot_trust_is_skipped_saying_why_and_the_next_swept(env, world):

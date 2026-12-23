@@ -31,7 +31,9 @@ from __future__ import annotations
 import datetime
 import re
 
-from . import config, kept as store
+from . import config, get_logger, kept as store
+
+LOG = get_logger("driver interface")
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 DELETED = "deleted"  # a kept run's mark (SVC-54)
@@ -45,7 +47,17 @@ def record(env: dict, run_id: str) -> dict | None:
 
 
 def records(env: dict) -> dict:
-    return {run_id: rec for run_id, rec in store.runs(env).items() if RUN_ID.fullmatch(run_id)}
+    found, unread = listed(env)
+    for run_id, why in unread.items():
+        LOG.warning(f"run {run_id}: its record cannot be read: {why}; the run is left out")
+    return found
+
+
+def listed(env: dict) -> tuple[dict, dict]:
+    """({RUN_ID: record}, {RUN_ID: why} of the runs whose record cannot be read): for what decides on a deletion,
+    as any run may be the parent such a record names (SVC-56, SVC-69)."""
+    found, unread = store.runs(env)
+    return tuple({run_id: said for run_id, said in part.items() if RUN_ID.fullmatch(run_id)} for part in (found, unread))
 
 
 def amend(env: dict, run_id: str, change) -> bool:
@@ -145,11 +157,14 @@ def refreshed(env: dict, project: str) -> dict:
         raise NoAnswer(f"the polling service did not answer: {e}") from None
 
 
-def keeper(env: dict, run_id: str, rec: dict, recs: dict, project: str = "") -> str:
+def keeper(env: dict, run_id: str, rec: dict, project: str = "") -> str:
     """Why the run is kept rather than deleted for good (SVC-54..SVC-56), "" where nothing keeps it."""
+    recs, unread = listed(env)
     started = children(run_id, recs)
     if started:
         return f"run {started[0]}, which it started, has a record"
+    if unread:
+        return f"it may have started run {next(iter(unread))}, whose record cannot be read"
     project, branch = project_of(rec) or project, works_on(rec)
     if not (project and branch):
         return ""
@@ -190,7 +205,7 @@ def delete_run(env: dict, run_id: str, project: str = "") -> list[str]:
     if rec is None:
         return forget(env, run_id)
     # One whose deletion was cut short is deleted, whatever is listed by now.
-    why = "" if rec.get(DELETING) else keeper(env, run_id, rec, records(env), project)
+    why = "" if rec.get(DELETING) else keeper(env, run_id, rec, project)
     if not why:
         deleting(env, run_id)
         return forget(env, run_id)
@@ -206,7 +221,8 @@ def kept(env: dict) -> dict:
 def sweep_deleted_runs(env: dict, say) -> int:
     """The sweep (SVC-57..SVC-62): each project a kept run keeps refreshed, and each kept run with no
     open item on its branch and no child with a record deleted for good, children before their
-    parents; a project whose view cannot be trusted skipped. 0, or 1 where the polling service did
+    parents; a project whose view cannot be trusted skipped, and none deleted while a run's record cannot be
+    read, which may name it as its parent (SVC-69), but one whose deletion had begun. 0, or 1 where the polling service did
     not answer or a deletion for good failed. Another sweep running: nothing done, 0."""
     env = dict(env)
     try:
@@ -238,8 +254,14 @@ def _sweep(env: dict, say) -> int:
             continue
         held.update(r for r in mine if open_on(view, works_on(found[r])))
     todo = [r for r in found if r not in held]
+    said = set()  # the records that cannot be read, each said once
     while True:  # children first: a parent whose last child went goes in the same sweep (SVC-59)
-        recs = records(env)
+        recs, unread = listed(env)
+        if unread:
+            todo = [r for r in todo if r not in kept_yet]
+        for run_id in unread.keys() - said:
+            say(f"Deleted no kept run anew: the record of run {run_id} cannot be read, and may name one as its parent: {unread[run_id]}")
+            said.add(run_id)
         ready = [r for r in todo if not children(r, recs)]
         if not ready:
             break

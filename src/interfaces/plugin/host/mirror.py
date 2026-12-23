@@ -6,15 +6,17 @@ another for it. It only supplies the storage: what fills /workspace is up to the
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 from common.host import Die, say, warn
+from interfaces.service.host.client import Error
 
 STATE = "workspace-mirror"  # the run's mirror, in its spec's state
+CLEANUP = 50  # seconds the throwaway container may take: a run's exit hooks have 60 (SBX-05)
 OF_A_RUN = re.compile(r".+-([0-9a-f]{6})")  # <repo>-<date>-<RUN_ID>: a run's mirror, by its run's id
 
 
@@ -91,14 +93,18 @@ def remove(helpers, directory: str) -> bool:
         return True
     # Any of the sandbox's images (each variant has its tag): a run's mirror means one was built.
     try:
-        images = json.loads(helpers.sandbox_docker("image.list", {"reference": "claude-agent"}) or "[]")
-        image = images[0]["id"] if images else ""
-        if image:
-            helpers.sandbox_docker("run", {"name": f"sandbox-cleanup-{helpers.env.get('RUN_ID', '')}", "image": image,
-                                           "mounts": [{"source": directory, "target": "/mirror"}], "network": "none",
-                                           "user": "0", "entrypoint": "find",
-                                           "command": ["/mirror", "-mindepth", "1", "-delete"], "remove": True})
-    except (Die, ValueError, LookupError, TypeError):
+        images = helpers.runtime("image.list", {"name": "claude-agent"})
+        if images:
+            name = f"sandbox-cleanup-{helpers.env.get('RUN_ID', '')}"
+            helpers.runtime("workload.run", {
+                "name": name, "image": images[0]["id"], "network": "none", "user": "0", "command": "find",
+                "args": ["/mirror", "-mindepth", "1", "-delete"],
+                "mounts": [{"source": {"host_path": directory}, "target": "/mirror", "readonly": False}]})
+            until = time.monotonic() + CLEANUP
+            while helpers.runtime("workload.inspect", {"name": name})["state"] != "ended" and time.monotonic() < until:
+                time.sleep(0.2)
+            helpers.runtime("workload.remove", {"name": name})
+    except (Die, Error):
         pass
     if _rm(directory):
         return True

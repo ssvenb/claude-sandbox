@@ -44,7 +44,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 
 from common.host import Repeated, get_logger, now_stamp  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
-from services.credentials.host.client import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
+from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import Error, Run, Service  # noqa: E402
 from services.interface.server import jobs  # noqa: E402

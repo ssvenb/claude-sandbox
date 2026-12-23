@@ -39,9 +39,9 @@ from functools import partial
 from pathlib import Path
 
 from common.host import SANDBOX, Die, get_logger, say, warn
-from services.agent.host import service as agent_service
-from services.credentials.host.client import DEFAULT_TIMEOUT, wrong_declaration
-from services.sandbox.host.spec import Refused
+from interfaces.service.host import agent as agent_service
+from interfaces.service.host.credentials import DEFAULT_TIMEOUT, wrong_declaration
+from interfaces.service.host.helpers import Refused
 
 log = get_logger("agents")
 AGENT_PY = "agent.py"  # its host side

@@ -10,7 +10,7 @@ sandbox's own directory.
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
 (stages.py, in the run's job of the sandbox service: SBX-01), and the image and container (the
-sandbox service's too: layer 3, the only one to use layer 2).
+container program of the sandbox service's, which this process runs: container.py).
 
 A driver uses it in one of two ways:
 
@@ -41,16 +41,18 @@ from interfaces.agent.host.agents import resolve_agent, resolve_version
 from interfaces.plugin.host.api import load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, refuse, say
-from services.sandbox.host import sandbox
-from services.sandbox.host.stage import ENDING, Stage, with_python
+from interfaces.service.host.client import Error
+from interfaces.service.host.sandbox import RunSandbox
 
 from . import BRANCH, RUN_ID, stages
+from .container import Container
 from .credentials import RunCredentials, service_run
 from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
 from . import scopes
+from .stage import ENDING, Stage, with_python
 from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, project_group,
                      project_names, projects_dir, read_pinned, without_settings)
 from .scopes import ROLE_NAME
@@ -188,18 +190,24 @@ def command() -> list[str]:
 
 def container_name(run_id: str) -> str:
     """The name of a run's container."""
-    return sandbox.container_name(run_id)
+    return f"sandbox-{run_id}"
 
 
 def remove(run_id: str) -> bool:
-    """Removes a run's container, running or not: what stops a run whose process cannot (the
-    docker client forwards a signal rather than dying of it). Whether there was one."""
-    return sandbox.remove(run_id)
+    """Removes a run's container, running or not: what stops a run whose process cannot (its container
+    program hands a signal on rather than dying of it). Whether there was one."""
+    try:
+        return RunSandbox().remove_container(container_name(run_id), dict(os.environ))
+    except Error as e:
+        raise Die(e.message) from None
 
 
 def docker_ready() -> bool:
     """Whether the host's Docker answers (after a boot it may take a while)."""
-    return sandbox.ready()
+    try:
+        return RunSandbox().runtime_ready(dict(os.environ))
+    except Error:
+        return False
 
 
 def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", resume: bool = False,
@@ -381,7 +389,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
     stage = Stage(stage_env)
-    credentials = data = agent_service = proxy_service = staged = delegating = why = None
+    credentials = data = agent_service = proxy_service = staged = delegating = container = why = None
     try:
         from . import views  # the jobs' command (views.JOB): views.py uses this module
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
@@ -415,14 +423,11 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         delegating = RunDelegation(stage.env, run)
         delegating.open()
         # The mirrors of runs that are over, before any hook (MIR-11); then the run's hooks, in its job.
-        stages.sweep(stage.env)
+        stages.sweep(stage.env, f"agent:{agent.name}@{run}")
         staged.go()
-        spec = staged.spec()
+        spec = staged.container()
         credentials.mint()
         env = stages.stage_env_after(stage.env)
-        # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
-        host = sandbox.Host(env)
-        say(f"🐳 Docker: {host.describe()}")
         say(f"🤖 Agent: {agent.name}")
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
 
@@ -460,8 +465,9 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         briefing = "\n\n".join(filter(None, [started_by(opts["parent"]), project.briefing]))
         if briefing:
             core["ROLE_BRIEFING"] = briefing
-        # The image and the container are the sandbox service's: built unless it is up to date,
-        # then run with what the plugins handed it (the stage's spec) over the core's own.
+        # The image and the container are the sandbox service's container program's, run here (SBX-10):
+        # built unless it is up to date, then run with what the plugins handed it (the stage's spec)
+        # over the core's own.
         # One image per agent and project (a group's run its own): a rebuild replaces that project's
         # image, never another's. Those of a project or group no longer there are old images (INST-138).
         # A group's run on a project (ORC-231) is no run on no project: its image is the project's (INST-33).
@@ -470,10 +476,12 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         name = project.group if of_group else opts["project"] or Path(project.config_file).stem
         # A project's file may be anywhere (PROJECT_CONFIG_FILE): its image names it, to ask whether it is still there.
         file = "" if of_group else str(Path(project.config_file).resolve())
-        return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
-                        current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
-                        build_args=build_args, spec=[*spec["entries"], credentials.mount()], env=core,
-                        tty=not opts["chat"], keep=("AGENT_VERSION",), began=began)  # no version named: the image's own (SET-72)
+        container = Container(spec["command"], {
+            "run_id": env["RUN_ID"], "agent": agent.name, "kind": kind, "name": name, "file": file,
+            "current": [*views.JOB, "still-there", kind, name], "build_args": build_args,
+            "spec": [*spec["entries"], credentials.mount()], "env": core, "tty": not opts["chat"],
+            "keep": ["AGENT_VERSION"], "began": began})  # no version named: the image's own (SET-72)
+        return container.wait()
     except Die as e:  # its start abandoned: the sandbox service logs why (LOG-18)
         why = str(e)
         raise
@@ -481,6 +489,8 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         try:
             if staged is not None:
                 staged.close(why=why)  # the job's exit hooks, run (SBX-04)
+            if container is not None:
+                container.end(lambda: remove(stage_env["RUN_ID"]))
         finally:
             if credentials is not None:
                 credentials.close()
@@ -554,6 +564,13 @@ def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:
         return name in scopes.groups(scopes.load_system(env))
     except Die:
         return True
+
+
+def still_there_job(kind: str, name: str) -> list[bool]:
+    """The container program's question (INST-136), a job: of each [kind, name, file] of the JSON list
+    on standard input, whether it is still there, as the run's own (`kind`, `name`) is."""
+    env = dict(os.environ)
+    return [(k, n) == (kind, name) or still_there(env, k, n, f) for k, n, f in json.load(sys.stdin)]
 
 
 def starter_file(starter: dict, made: list) -> str:

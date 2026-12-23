@@ -336,7 +336,7 @@ PICKS = ("model", "effort")  # what a composer picks for its session alone (WEB-
 def check_pick(key: str, value) -> None:
     """Refuses (ValueError) what is no model's id or effort's name as the session daemon takes them
     when the run is resumed."""
-    from services.sandbox.host.sessions import EFFORT, MODEL
+    from interfaces.service.host.sandbox import EFFORT, MODEL
     if key not in PICKS or not isinstance(value, str) or not (MODEL if key == "model" else EFFORT).fullmatch(value):
         raise ValueError(f"a pick is a model's id or an effort's name (got: {key} {value!r})")
 

@@ -3,7 +3,6 @@
 /dev/kvm. Build args, so install.sh builds in Docker Engine and QEMU only when asked for (the
 Dockerfile's default is both), and values, so root-init.sh starts the daemon and opens the device
 to the agent. VIRT-04: with Docker on, nothing inside the container limits the agent."""
-import json
 import os
 import stat
 
@@ -47,9 +46,8 @@ def start(run):
 
 
 def has_sysbox(run) -> bool:
-    """Whether the host's Docker (through the broker where there is one) lists the Sysbox runtime."""
+    """Whether the host's runtime offers nested containers: its Docker lists the Sysbox runtime (RTM-05)."""
     try:
-        runtimes = json.loads(run.sandbox_docker("host.info")).get("runtimes")
+        return run.runtime("runtime.info")["nested_containers"] is True
     except Exception:  # noqa: BLE001 - no answer is no Sysbox
         return False
-    return isinstance(runtimes, (list, str)) and "sysbox-runc" in runtimes

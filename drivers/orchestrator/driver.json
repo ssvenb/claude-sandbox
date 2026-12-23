@@ -1,7 +1,7 @@
 {
   "name": "orchestrator",
-  "description": "The delegation service: one per user, serving every orchestrator run the delegation contract.",
+  "description": "The orchestrator driver: what the orchestrators' tools do, and the events' delivery to sessions.",
   "units": [{"name": "claude-sandbox-orchestrator.service",
-             "description": "claude-sandbox orchestrator service (the delegation contract for orchestrator runs)",
+             "description": "claude-sandbox orchestrator driver (what the orchestrators' tools do, and the events' delivery)",
              "command": "serve.sh"}]
 }

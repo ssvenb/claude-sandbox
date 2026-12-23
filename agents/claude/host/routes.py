@@ -237,7 +237,7 @@ def load_module(path: Path, name: str):
 
 
 def load_core():
-    core = load_module(HERE.parents[2] / "src/services/credproxy/host/proxy.py", "credential_proxy_core")
+    from interfaces.service.host import provider as core  # noqa: PLC0415 - what a credential proxy's provider is given
     core.AUTH_FILE = core.auth_file_in(os.environ)
     return core
 

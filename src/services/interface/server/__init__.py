@@ -173,6 +173,17 @@ def started(pid: int) -> str | None:
     return fields[19]
 
 
+def hung_up(conn) -> bool:
+    """Whether the other end of a request's connection closed it: it sends nothing more before
+    its answer (what a long op looks at, to end what it does for it)."""
+    try:
+        return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+
+
 def version() -> str:
     """LOG-20: the commit of the checkout the daemon runs from (`unknown` where git cannot say)."""
     import subprocess
@@ -362,6 +373,10 @@ class Service:
         """The names in a run's directory a close leaves (SVC-35), till forget_run."""
         return ()
 
+    def run_of(self, run_id: str, op: str) -> Run | None:
+        """The open run a caller's `op` is about (SVC-31), None where it is not open."""
+        return self.runs.get(run_id)
+
     # --- the runs -----------------------------------------------------------------------------
 
     def run_dir(self, run_id: str) -> Path:
@@ -542,7 +557,7 @@ class Service:
         if caller.run is not None and op_name not in ("hello", "ping"):
             if isinstance(args.get("run"), str) and args["run"] != caller.run:
                 raise Error("refused", f"{caller.identity} may not call {op_name} about run {args['run']}")
-            run = self.runs.get(caller.run)
+            run = self.run_of(caller.run, op_name)
             if run is None:
                 raise Error("refused", f"{caller.identity} may not call {op_name}: its run is not open on the {self.name} service")
         return op, Call(self, caller, op_name, run), args

@@ -74,13 +74,12 @@ from functools import cache, partial
 from pathlib import Path
 
 from common.host import Die, get_logger
-from services.agent.host import service as agent_service
-from services.credentials.host.client import DEFAULT_TIMEOUT, Credentials, Error as ServiceError, own_token, sign, wrong_declaration
-from services.credentials.host.tokens import WHICH, TokenError
-from services.credproxy.host import serve as credproxy
-from services.delegation.host import serve as delegation
-from services.plugin_data.host.client import PluginData
-from services.sandbox.host.spec import Helpers, Refused, tell
+from interfaces.service.host import agent as agent_service
+from interfaces.service.host import credproxy, delegation
+from interfaces.service.host.client import Error as ServiceError, own_token, sign
+from interfaces.service.host.credentials import DEFAULT_TIMEOUT, WHICH, Credentials, TokenError, wrong_declaration
+from interfaces.service.host.helpers import Helpers, Refused, tell
+from interfaces.service.host.plugin_data import PluginData
 
 from . import mirror
 from .plugins import PLUGIN_PY, Plugin
@@ -189,7 +188,7 @@ class Api:
     def action(self, name: str, fn):
         """`fn(view, arg)` when the page's user agrees to an item's `on_delete` naming it (PLG-27):
         `arg` is the item's, data to check. It succeeds by returning (what it returns, JSON, is the
-        action's result: the delegation service's actions answer with it, GH-26); what it raises is
+        action's result: the orchestrator driver's operations answer with it, GH-26); what it raises is
         the message the page shows with the item (PLG-28)."""
         self._name("action", name, self.actions)
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
@@ -261,7 +260,7 @@ class Api:
         configuration with it that long (CRED-12), or None where it gives none of that type in the
         request's configuration; what it raises is a failed mint (PLG-36). Each mint is a job of the
         credentials service's (CRED-11). `gives(request)`, optional, says without minting whether it would answer. The
-        request (services.credentials.host.tokens.Request): `type`, `which` ("repo", "all",
+        request (interfaces.service.host.credentials.Request): `type`, `which` ("repo", "all",
         "granted", "host"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
         `without_role` (the project's view, not a run). `answers`: which of those it answers, "repo"
         alone unless it says more; it is asked nothing else, and its "host" must be a host name."""
@@ -412,8 +411,8 @@ class Run(Helpers):
     """The run's context, handed to a plugin.py's on_start, after_host_stages and on_exit hooks:
     the host stage's helpers (PLG-21). `env` is the stage's environment
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
-    the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
-    on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
+    the plugin's. The pass_ helpers, sibling_pass, runtime, register_container, after_host_stages (`fn()`),
+    on_exit (`fn()`) and die are the service client's (helpers.py); a later hook sees `env` as it is
     then. `put_credential`, `remove_credential`, `token` and `has_token` ask the credentials service,
     as the plugin of the run (`kind`: or the agent); `data` is its entries in the plugin data service."""
 

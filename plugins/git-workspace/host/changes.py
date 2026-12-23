@@ -76,28 +76,31 @@ def diff(base_branch, path):
 
 
 def in_container(run_id, args):
-    """This script, fed on stdin to python3 in the run's container, as its agent user, in /workspace.
-    That user by number, asked of the container: its entrypoint gives `node` the uid of whoever
-    started the run, in /etc/passwd, but `docker exec -u node` still finds the image's (1000), to
-    whom git refuses the checkout (dubious ownership) and finds no repository there."""
-    import tempfile
+    """This script, fed on stdin to python3 in the run's container, as its agent user, in /workspace,
+    through the sandbox service's runtime as the plugin of the run (SVC-67). That user by number, asked
+    of the container: its entrypoint gives `node` the uid of whoever started the run, in /etc/passwd,
+    but a command started there as `node` still gets the image's (1000), to whom git refuses the
+    checkout (dubious ownership) and finds no repository there."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
-    from services.sandbox.host import docker as sandbox_docker  # the host's Docker, through the broker where there is one
+    from interfaces.service.host.client import Error
+    from interfaces.service.host.sandbox import RunSandbox
     container = f"sandbox-{run_id}"
-    docker = sandbox_docker.connect()
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            code = docker.exec(container, ["sh", "-c", 'echo "$(id -u node):$(id -g node)"'], user="0",
-                               stdout=out.fileno(), stderr=err.fileno())
-        except (sandbox_docker.Refused, sandbox_docker.DockerFailed) as e:
-            sys.exit(f"changes.py: no agent user in {container}: {e}")
-        out.seek(0), err.seek(0)
-        user = out.read().decode().strip()
-        if code or not user:
-            sys.exit(f"changes.py: no agent user in {container}: {(err.read().decode().strip().splitlines() or ['failed'])[0]}")
-    with open(__file__, "rb") as me:
-        return docker.exec(container, ["python3", "-", *args], user=user, workdir="/workspace", interactive=True,
-                           stdin=me.fileno())
+    try:
+        sandbox = RunSandbox.own()
+        said = sandbox.runtime("workload.exec", {"name": container, "command": ["sh", "-c", 'echo "$(id -u node):$(id -g node)"'],
+                                                 "user": "0"})
+        user = said["stdout"].strip()
+        if said["exit"] or not user:
+            sys.exit(f"changes.py: no agent user in {container}: {(said['stderr'].strip().splitlines() or ['failed'])[0]}")
+        said = sandbox.runtime("workload.exec", {"name": container, "command": ["python3", "-", *args], "user": user,
+                                                 "workdir": "/workspace", "input": Path(__file__).read_text()})
+    except Error as e:
+        sys.exit(f"changes.py: {container}: {e.message}")
+    sys.stdout.write(said["stdout"])
+    sys.stderr.write(said["stderr"])
+    return said["exit"]
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if run_id := os.environ.get("WEB_RUN_ID"):

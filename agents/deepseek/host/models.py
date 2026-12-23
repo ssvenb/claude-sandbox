@@ -10,10 +10,10 @@ https://api.deepseek.com), the one place it is sent; nothing of it is printed.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -23,10 +23,10 @@ TIMEOUT = 30
 
 
 def load_core(auth_file: str | None):
-    """The credential proxy's core, which reads an authentication's secret from your file."""
-    spec = importlib.util.spec_from_file_location("credential_proxy_core", HERE.parents[2] / "src/services/credproxy/host/proxy.py")
-    core = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(core)
+    """What a credential proxy's provider is given (the service client's), which reads an
+    authentication's secret from your file."""
+    sys.path.insert(0, str(HERE.parents[2] / "src"))
+    from interfaces.service.host import provider as core  # noqa: PLC0415
     core.AUTH_FILE = auth_file or None
     return core
 
@@ -45,7 +45,7 @@ def fetch(url: str, secret: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {secret}", "x-api-key": secret,
                                                "Accept": "application/json"})
     # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
-    with load_core(None)._open(req, timeout=TIMEOUT) as resp:
+    with load_core(None).open(req, timeout=TIMEOUT) as resp:
         body = json.load(resp)
     if not isinstance(body, dict):
         raise ValueError(f"{url} answered no object")

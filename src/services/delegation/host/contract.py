@@ -1,19 +1,19 @@
 """Layer 3, the delegation service, host side: the contract between an orchestrator's container and
-what serves it on this machine (the delegation service, drivers/orchestrator/main.py: one daemon per
-user, ORC-58), so neither knows the other. An orchestrator is a run whose agent starts sessions on
+what serves it on this machine, so neither knows the other: the delegation service (daemon.py beside this
+file, one per user, ORC-58) and the orchestrator driver, which does what is asked (ORC-295). An orchestrator is a run whose agent starts sessions on
 the projects of its project group and talks to them.
 
 The service is on the service interface (ORC-216). The driver opens the run on it (open_run, with
 the environment the run's sessions run with: its starter's, ORC-67); the run's host stage asks it,
-as the plugin of the run, for a socket of the run's own (`delegation_serve`: serve.py beside this
-file), and mounts the directory it answers with read-only at /run/delegation in the container; it
+as the plugin of the run, for a socket of the run's own (`delegation_serve`: the service client's
+delegation.py), and mounts the directory it answers with read-only at /run/delegation in the container; it
 asks it to close that socket once the run is over (`delegation_serve` with `close`).
 
 A run's socket, in the container, speaks the service interface's wire (hello first; then
 {"v": 1, "op": <tool>, "args": {…}}, answered {"ok": …} or {"error": {"kind", "message"}}), every
 request on it the run's container's (container@<run>, SVC-26). Nothing it sends is trusted: every
 name and text is data, checked here for its shape (a request of another shape: the kind
-bad_request; one naming no tool: unknown_op, ORC-159) and by the service for what it may reach
+bad_request; one naming no tool: unknown_op, ORC-159) and by the driver for what it may reach
 (refused, not_found, conflict, failed). The tools (ORC-55):
 
     group                                   {group, projects, roles, max, running}: what it may start
@@ -62,6 +62,7 @@ from __future__ import annotations
 import re
 
 VERSION = 1
+DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # whose unit ORC-296 and ORC-297 have a refusal name
 SOCKET = "sessions.sock"           # its name in the directory mounted into the container
 CONTAINER_DIR = "/run/delegation"  # where that directory is in the container
 TEXT = 100_000                     # characters of a task or a message

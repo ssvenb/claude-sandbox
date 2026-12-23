@@ -11,6 +11,8 @@ plugin data service): a run opened on it, and a run deleted for good on every se
     service = RunCredentialProxy(stage, run, job)   the same on the credential proxy: the run's route
                             sets (CPX-01), its providers run with the job command `job` (CPX-03)
 
+    handed(env, plugin, run_id)   what a page command or a server of `plugin`, run for the run, finds the
+                            services with: its token (SVC-67)
     forget(env, run_id)     the run deleted for good (its last session gone): forget_run (SVC-36) on
                             the credentials service, the plugin data service, the agent service, the
                             sandbox service and the credential proxy, for each id on the services a run of that RUN_ID was
@@ -21,11 +23,12 @@ from __future__ import annotations
 import os
 
 from common.host import Die, warn
-from services.agent.host.client import AgentService
-from services.credentials.host.client import Credentials
-from services.credproxy.host.client import CredentialProxy
-from services.plugin_data.host.client import Error, PluginData
-from services.sandbox.host.client import RunSandbox
+from interfaces.service.host.agent import AgentService
+from interfaces.service.host.client import TOKEN_VARIABLE, Error, sign
+from interfaces.service.host.credentials import Credentials
+from interfaces.service.host.credproxy import CredentialProxy
+from interfaces.service.host.plugin_data import PluginData
+from interfaces.service.host.sandbox import RunSandbox
 
 from . import config
 
@@ -115,3 +118,15 @@ def forget(env: dict, run_id: str) -> list[str]:
             except Error as e:
                 failed.append(f"{name}: {e.message}")
     return failed
+
+
+def handed(env: dict, plugin: str, run_id: str) -> dict:
+    """SVC-67: the variable that hands a page command or a server of `plugin`, which the web UI server runs
+    for the run `run_id`, the token of `plugin:<plugin>@<run>` (SVC-32), the run's id on the services as it
+    was last opened with there; {} for a run that never was, or without a service key: it then
+    reaches no service."""
+    ids = config.service_runs(env, run_id)
+    try:
+        return {TOKEN_VARIABLE: sign(f"plugin:{plugin}@{ids[-1]}", env)} if ids else {}
+    except Error:
+        return {}

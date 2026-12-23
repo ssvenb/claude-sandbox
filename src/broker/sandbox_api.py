@@ -1,7 +1,7 @@
 """The sandbox Docker API (#156): the operations claude-sandbox runs on the host's Docker, typed.
 
 Shared by the broker (broker.py, as root, which checks a request and runs it) and by its client
-(src/orchestration/host/sandbox_docker.py: BrokerDocker over the broker's socket, LocalDocker running
+(src/orchestration/host/docker.py: BrokerDocker over the broker's socket, LocalDocker running
 `docker` itself where there is no broker). Both build the very same Docker request from a checked
 request, here, so the two cannot drift apart: sandbox.create's JSON body for Docker's API on its
 socket (create_body: a container's env, the run's secrets, on no command line), every other op's
@@ -105,10 +105,11 @@ def _text(v):
 
 def _env(v):
     if not isinstance(v, dict):
-        raise Refused(f"env is not a map: {v!r}")
+        raise Refused("env is not a map")
     for k, val in v.items():
         _str(ENV_NAME, "environment variable")(k)
-        _str(what=f"the value of {k}")(val)
+        if not isinstance(val, str) or "\0" in val:  # a secret, maybe: never repeated (SEC-92)
+            raise Refused(f"the value of {k} is no text without a NUL")
     return dict(v)
 
 

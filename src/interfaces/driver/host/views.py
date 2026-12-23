@@ -10,7 +10,7 @@ it meets a plugin (SEC-30).
     v.provided(P, name, arg)            an operation an enabled plugin's manifest declares (the github
                                         plugin's forge.create-branch, forge.merge: PLG-55, PLG-68), run as
                                         the one enabled provider's action (PLG-58)
-    h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
+    h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (interfaces/service/host/poll.py)
     w = Watch(v, changed, events=…); w.want(projects); w.view(P); w.close()
                                         projects' views as the service pushes them, wanted
                                         and subscribed to on one connection, made again when lost;
@@ -64,8 +64,8 @@ from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
-from services.poll.host import client as _client  # noqa: E402
-from services.poll.host.daemon import signature  # noqa: E402
+from interfaces.service.host import poll as _client  # noqa: E402
+from interfaces.service.host.poll import signature  # noqa: E402
 
 Failed, Refused = _client.Failed, _client.Refused
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]

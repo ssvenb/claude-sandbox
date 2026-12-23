@@ -369,7 +369,7 @@
 (clause GH-31@d138f132ce10 (and forge (not forge-can)) (forge-result failed) (forge-asks nothing))
 (clause GH-32@c3ac79431c0b (and forge forge-can gh-refuses) (forge-result failed))
 (not-modelled GH-34@bf6ddf4010ec "which events the manifest declares per source, and that both sources have an events function: a standalone fact of the plugin; an undeclared one is the polling model's POLL-42")
-(not-modelled GH-35@f0acb3dce08c "what the pulls source's result holds of each pull request: a fact of one result, no outcome of the model")
+(not-modelled GH-35@2d539daec2ff "what the pulls source's result holds of each pull request: a fact of one result, no outcome of the model")
 (not-modelled GH-36@18c1776aec1f "which CI events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-37@4a4a7c45b3ce "which pushed events two results of pulls make: a fact of two results, no outcome of the model")
 (not-modelled GH-38@95b7f1dccba3 "which ready and draft events two results of pulls make: a fact of two results, no outcome of the model")

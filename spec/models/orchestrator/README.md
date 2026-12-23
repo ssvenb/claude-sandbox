@@ -140,7 +140,7 @@ stateDiagram-v2
     FReq --> FRefused : wrong shape (ORC-159), or project not the group's (ORC-65)
     FReq --> FRefused : no repo, no plugin providing the operation, or more than one (ORC-184, PLG-59, PLG-60)
     FReq --> FRefused : merge, number not from 1 to 2147483647 (ORC-185)
-    FReq --> Asking : otherwise, by the orchestrator driver (ORC-295; without one: above)
+    FReq --> Asking : otherwise, by the orchestrator driver (ORC-295, without one see above)
     Asking --> GhError : the provider fails or answers out of shape (ORC-189, PLG-61, PLG-62)
     Asking --> GhError : merge, base not the integration branch, the default branch among them: the provider fails it (ORC-190, GH-30)
     Asking --> Created : create_branch, created true (ORC-181)

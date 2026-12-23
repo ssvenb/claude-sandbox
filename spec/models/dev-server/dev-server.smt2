@@ -48,7 +48,6 @@
 (declare-datatype Launch ((l-terminal) (l-web) (l-oauth)))  ; started from a terminal, the web UI, the web UI behind serve-oauth.py
 (declare-const launch Launch)
 (declare-const dm-on Bool)         ; the data-mounts plugin is enabled for the run (DEV-103)
-(declare-const leftovers Bool)     ; demo containers exist whose run's own container is not running (DEV-92)
 
 ; A branch of its own is not known before the session runs: nobody else can be on it (DEV-82).
 (assert (=> (not existing) (= holder ho-none)))
@@ -115,7 +114,6 @@
 (outcome agent-code (demo-only) false)               ; where the agent's code runs
 (outcome at-end (removed) false)                     ; the demo container and its link once the run's container is gone
 (outcome lock-at-end (freed-after-removal) false)    ; the branch's lock once the session ends
-(outcome sweep (removed) false)                      ; leftover demo containers as a session with a demo starts
 
 ; --- REQUIREMENTS.md: Plugins › dev-server -------------------------------------------------------------------
 
@@ -150,7 +148,7 @@
 (clause DEV-59@ab1dbb915e00 (and demo (= launch l-web)) (bind web-bind))
 (clause DEV-59@ab1dbb915e00 (and demo (not (= launch l-web))) (bind loopback))
 (clause DEV-60@f15e529ce4a8 demo (link shown))
-(clause DEV-61@95616144d7d7 (= ev e-end) (at-end removed))
+(clause DEV-61@25c68ce10330 (= ev e-end) (at-end removed))
 (not-modelled DEV-62@0ca228d8d4ee "where the demo's output goes, a standalone fact")
 (not-modelled DEV-63@069e4628e5fe "what the project's command must do to be reachable: a demand on the project, not the sandbox's behaviour")
 (clause DEV-64@cef0ac610c81 demo (agent-code demo-only))
@@ -187,7 +185,6 @@
 (clause DEV-89@feff34df1b6d (not wants-demo) (session started) (lock none))
 (clause DEV-90@2e2fc4ffe452 (and holds (= ev e-end)) (lock-at-end freed-after-removal))
 (not-modelled DEV-91@0c6060e09b87 "what DEV-83's 'another running session holds' means: the situation's holder, ho-gone being free")
-(clause DEV-92@71efc4dfd02d (and demo leftovers) (sweep removed))
 
 ; --- Host access ----------------------------------------------------------------------------------------------
 

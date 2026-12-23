@@ -140,7 +140,7 @@ stateDiagram-v2
 ```
 
 The third diagram shows the driver asking for a provided operation on a project (`views.provided`,
-such as the delegation service's `forge.create-branch` or `forge.merge`).
+such as the orchestrator driver's `forge.create-branch` or `forge.merge`).
 
 ```mermaid
 stateDiagram-v2

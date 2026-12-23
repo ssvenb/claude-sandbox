@@ -165,14 +165,14 @@ stateDiagram-v2
     state "Tab of the run's own shows VS Code" as Shown
     state "Tab closed, error shown" as Closed
     state "Server started" as Started
-    state "Container and data directory removed" as Removed
+    state "Server stopped, data directory removed" as Removed
 
     [*] --> Clicked : vs-code enabled, run mirrored
     Clicked --> Shown : its server answers without an error (WEB-108)
     Clicked --> Closed : its server answers with an error (WEB-251)
     Shown --> Closed : the session's page goes with its session (WEB-254)
     [*] --> Started : first request for the run's VS Code, image built where stale (WEB-110)
-    Started --> Removed : run's last session deleted while the server runs (WEB-112)
+    Started --> Removed : run's last session deleted while the server runs, its container gone with the session before (WEB-112)
     Shown --> [*]
     Closed --> [*]
     Removed --> [*]

@@ -32,7 +32,7 @@ stateDiagram-v2
     Checks --> Stopped : role's demo not true or false (DEV-76)
     Checks --> Plain : no command, or run false (DEV-02, DEV-93)
     Checks --> Serving : command set, run not false (DEV-51, DEV-52)
-    Serving --> Demo : role demo on, port set, run's container running (DEV-74, DEV-54), leftovers swept (DEV-92)
+    Serving --> Demo : role demo on, port set, run's container running (DEV-74, DEV-54), tied to the session (DEV-61)
     Serving --> [*] : role demo off or no port, no demo (DEV-75, DEV-100)
     Demo --> Demo : demoSetup first, a failed command warned (DEV-55, DEV-99)
     Demo --> Restarted : a file changes outside .git, node_modules, .venv, __pycache__, dist, not matched by ignore, not ignored by git (DEV-57)
@@ -41,7 +41,7 @@ stateDiagram-v2
     Demo --> Restarted : a file changes that git ignores, but git cannot say so (DEV-108)
     Demo --> Restarted : server not running, tried again every 10 s (DEV-58)
     Restarted --> Demo
-    Demo --> Ended : run's container gone, demo and its link removed (DEV-61, DEV-90)
+    Demo --> Ended : session ended, the demo container removed by the sandbox service, its link by the plugin (DEV-61, DEV-90)
     Ended --> [*]
     Plain --> [*]
     Stopped --> [*]

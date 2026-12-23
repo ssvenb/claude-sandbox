@@ -55,6 +55,12 @@
 (exempt "SECURITY.md: Services › The service interface's wire"
   "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
 
+; The runtime port, layer 2 (REQUIREMENTS.md and SECURITY.md: Runtime port), not modelled yet.
+(exempt "REQUIREMENTS.md: Runtime port"
+  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
+(exempt "SECURITY.md: Runtime port"
+  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
+
 ; The mermaid plugin (REQUIREMENTS.md and SECURITY.md: Plugins › mermaid), not modelled yet.
 (exempt "REQUIREMENTS.md: Plugins › mermaid"
   "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")

@@ -3,11 +3,12 @@
 `orchestrator.smt2` models REQUIREMENTS.md's Plugins › orchestrator, › Orchestrator runs, › Tools,
 › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator (SPEC-36):
 how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, on no project or on one of the group's projects (ORC-231), with the orchestrator plugin on or off, how the delegation service checks and answers
-the requests on the run's socket, how a `wait_sessions` call is answered, and what becomes of the run's
-socket and its sessions as it ends, and of the sockets as the service starts again.
+the requests on the run's socket and hands them to the orchestrator driver, which does the work (ORC-295),
+how a `wait_sessions` call is answered, what becomes of the run's socket and its sessions as it ends, and
+of the sockets as the service starts again, and how the orchestrator driver connects.
 
-The diagrams show one orchestrator run, one request on its socket, one `wait_sessions` call and one
-start of the delegation service. Each transition is labelled with its condition and the requirements
+The diagrams show one orchestrator run, one request on its socket, one `wait_sessions` call, one
+start of the delegation service and one of the orchestrator driver. Each transition is labelled with its condition and the requirements
 whose clauses give it. What the sessions run with (ORC-67, ORC-70), how the lists and the web UI show
 them (ORC-69, ORC-78) and the tokens of the run (ORC-53, ORC-54) hold throughout, and are not
 drawn. A group's run started on a project stays the group's run of its role, shown in the orchestrators
@@ -51,7 +52,8 @@ stateDiagram-v2
     Starting --> Stopped : the service's directory (under HOME) not the user's alone, not connected (ORC-87)
     Starting --> Asking : otherwise (ORC-61)
     Asking --> Stopped : the service does not answer, how to start it named (ORC-63)
-    Asking --> Running : it answers: the run's socket mounted (ORC-61, ORC-56)
+    Asking --> Stopped : it answers, no orchestrator driver connected within 10 s, its unit named (ORC-296)
+    Asking --> Running : it answers, the driver connected: the run's socket mounted (ORC-61, ORC-56)
     Running --> Running : a request (below)
     Running --> Ended : stopped, its agent exits or it fails: the plugin closes it (ORC-62, ORC-71)
     Running --> Ended : host stage gone: the service closes it within 10 s (ORC-77, ORC-71)
@@ -69,7 +71,9 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    state "Request" as Request
+    state "Request on the socket" as Arrived
+    state "Handed to the orchestrator driver" as Request
+    state "Answered failed, the driver's unit or the doubt named" as Failed
     state "Refused" as Refused
     state "Session started" as Started
     state "Session started again" as Restarted
@@ -79,8 +83,11 @@ stateDiagram-v2
     state "wait_sessions (below)" as Wait
     state "create_branch or merge_pull_request (below)" as Forge
 
-    [*] --> Request
-    Request --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
+    [*] --> Arrived
+    Arrived --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
+    Arrived --> Failed : no orchestrator driver connected within 10 s, nothing done (ORC-297)
+    Arrived --> Request : otherwise (ORC-295)
+    Request --> Failed : the driver's connection ends before its answer, never handed out again, may have been carried out (ORC-298)
     Request --> Refused : bad branch, base or target (ORC-82), effort (ORC-85) or timeout (ORC-101)
     Request --> Refused : start_session with both a branch and a base (ORC-178)
     Request --> Refused : a session it did not start, or a kept run whose record does not name it as parent (ORC-65)
@@ -96,6 +103,7 @@ stateDiagram-v2
     Request --> Wait : wait_sessions
     Request --> Forge : create_branch or merge_pull_request
     Forge --> [*]
+    Failed --> [*]
     Refused --> [*]
     Started --> [*]
     Restarted --> [*]
@@ -109,10 +117,10 @@ stateDiagram-v2
 
 The orchestrator's integration branch on the project its run was started on is the run's branch
 (`RUN_BRANCH`), and on every other project the orchestrator run's own branch name as the sandbox kept it
-with the run (ORC-180, SET-78). The delegation service asks for the forge operations
+with the run (ORC-180, SET-78). The orchestrator driver asks for the forge operations
 `forge.create-branch` and `forge.merge` through the driver interface (`views.provided`), which has the
 polling service run the one enabled plugin that provides them (ORC-183, PLG-58): the github plugin,
-with the project's `hostTokens` token (GH-26), which the service never hands to the orchestrator
+with the project's `hostTokens` token (GH-26), which is never handed to the orchestrator
 (ORC-192); it creates no other branch and moves, resets or deletes none (ORC-191). What the github
 plugin checks before it merges is the tokens' model's (GH-27..GH-32). The model takes the github
 plugin as the provider: one that fails a merge whose pull request has another base than the
@@ -132,7 +140,7 @@ stateDiagram-v2
     FReq --> FRefused : wrong shape (ORC-159), or project not the group's (ORC-65)
     FReq --> FRefused : no repo, no plugin providing the operation, or more than one (ORC-184, PLG-59, PLG-60)
     FReq --> FRefused : merge, number not from 1 to 2147483647 (ORC-185)
-    FReq --> Asking : otherwise
+    FReq --> Asking : otherwise, by the orchestrator driver (ORC-295; without one: above)
     Asking --> GhError : the provider fails or answers out of shape (ORC-189, PLG-61, PLG-62)
     Asking --> GhError : merge, base not the integration branch, the default branch among them: the provider fails it (ORC-190, GH-30)
     Asking --> Created : create_branch, created true (ORC-181)
@@ -186,14 +194,33 @@ stateDiagram-v2
     SvcStopped --> [*]
 ```
 
+## The orchestrator driver's connection
+
+```mermaid
+stateDiagram-v2
+    state "Starting, or its connection ended" as DrvStart
+    state "Trying again every 2 s, no event delivered" as Retrying
+    state "Connected: takes requests, delivers events" as Connected
+    state "Stopped, exit status 1" as DrvStopped
+
+    [*] --> DrvStart
+    DrvStart --> DrvStopped : the environment file missing or not sound (ORC-301)
+    DrvStart --> Retrying : the delegation service does not answer (ORC-300)
+    Retrying --> DrvStart
+    DrvStart --> DrvStopped : another orchestrator driver connected (ORC-299)
+    DrvStart --> Connected : otherwise (ORC-300)
+    Connected --> DrvStart : its connection ends, each open request answered failed (ORC-298)
+    DrvStopped --> [*]
+```
+
 ## An event delivered
 
-One event the polling service sends the delegation service (POLL-40), for one session of the event's
+One event the polling service sends the orchestrator driver (POLL-40), for one session of the event's
 project and one entry of that session's triggers, as its role's `triggers` were at its start (ORC-269,
-ORC-270), kept in its run's record. The delegation service wants and subscribes to every project with a live session that has
+ORC-270), kept in its run's record. The orchestrator driver wants and subscribes to every project with a live session that has
 triggers (ORC-271, ORC-111). A session's branches (ORC-284) are the branch its run's record works on and
 the run's target branch as the record keeps it (SET-88): a name, or the default-branch mark, for which
-the delegation service takes the branch the project's view, as last sent, marks as the default; the
+the orchestrator driver takes the branch the project's view, as last sent, marks as the default; the
 first alone where the record keeps no target or the view marks no single default branch. An
 orchestrator's session is matched on its own branches alone, never on those of the sessions it started.
 

@@ -1,5 +1,5 @@
-; The orchestrator's model (SPEC-36): the orchestrator plugin, its runs, its tools, the delegation service
-; and the sessions it starts, as clauses "condition over situation variables → outcome values".
+; The orchestrator's model (SPEC-36): the orchestrator plugin, its runs, its tools, the delegation service,
+; the orchestrator driver behind it and the sessions it starts, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event of one orchestrator, with what it finds:
@@ -7,12 +7,15 @@
 ;     or on one of the group's projects, ORC-231), as a role
 ;     that orchestrates the group (the core's `orchestrates`, ORC-222) or not, with the orchestrator
 ;     plugin switched on for the role and group or not, the plugin's settings, the delegation
-;     service's directory and whether the service answers;
+;     service's directory, whether the service answers and whether the orchestrator driver is connected to it;
 ;   - a request on the run's socket: its tool, whether it is of the contract's shape, what it names
-;     (the project, the role, the sessions) and, for `wait_sessions`, how the wait goes;
+;     (the project, the role, the sessions), whether the orchestrator driver is there to do it and stays until it
+;     has answered (ORC-295) and, for `wait_sessions`, how the wait goes;
 ;   - the run's end: whether the user deleted it, whether its host stage went without its exit hook;
 ;   - the delegation service's start: its directory, another service answering, the runs it had opened;
-;   - an event the polling service sends the delegation service (POLL-40), for one session of the event's
+;   - the orchestrator driver's start, or its connection's end: its environment file, whether the delegation
+;     service answers, another driver connected to it;
+;   - an event the polling service sends the orchestrator driver (POLL-40), for one session of the event's
 ;     project and one entry of that session's triggers (ORC-269, ORC-270): whether the event's branch is the
 ;     one the session's run's record works on or its target branch as the record keeps it (a name, the default
 ;     branch the project's view marks, or none: ORC-284, SET-88), whether it is live, whether the entry is well
@@ -29,12 +32,13 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Event ((e-run-start) (e-request) (e-run-end) (e-service-start) (e-deliver)))
+(declare-datatype Event ((e-run-start) (e-request) (e-run-end) (e-service-start) (e-driver-start) (e-deliver)))
 (declare-const event Event)
 (define-fun starting () Bool (= event e-run-start))
 (define-fun req () Bool (= event e-request))
 (define-fun ending () Bool (= event e-run-end))
 (define-fun svc-start () Bool (= event e-service-start))
+(define-fun drv-start () Bool (= event e-driver-start))
 (define-fun deliver () Bool (= event e-deliver))
 
 ; A run's start.
@@ -46,6 +50,11 @@
 (declare-const settings-bad Bool)  ; maxSessions not a whole number from 1 on, or roles not a list (ORC-160)
 (declare-const dir-bad Bool)       ; the service's directory (ORC-59, under HOME) is not the user's own, a link or open to others (ORC-87)
 (declare-const answers Bool)       ; the delegation service answers
+(declare-const driver-up Bool)     ; an orchestrator driver is connected to the delegation service within 10 s (ORC-296, ORC-297)
+(declare-const driver-lost Bool)   ; its connection ends before it has answered the request handed to it (ORC-298)
+(assert (=> (not (or starting req)) (not driver-up)))
+(assert (=> driver-lost (and req driver-up)))
+(define-fun served () Bool (and driver-up (not driver-lost)))   ; the request is handed to the driver and answered with its answer (ORC-295)
 (assert (=> (not enabled-set) (not enabled-true)))
 (define-fun plugin-on () Bool (and enabled-set enabled-true))   ; the orchestrator plugin is switched on (ORC-03)
 ; The start box offers a project pick for no role that orchestrates the group, and starts a group's
@@ -131,7 +140,7 @@
 (define-fun role-ok () Bool (and (not role-own) (not role-orch) (or (not roles-set) listed)))
 (declare-const full Bool)          ; maxSessions of its sessions run now
 (define-fun adds-one () Bool (or start (and resume ended)))    ; what makes one more of them run
-(define-fun args-ok () Bool (and shape-ok names-ok effort-ok timeout-ok own))
+(define-fun args-ok () Bool (and shape-ok served names-ok effort-ok timeout-ok own))
 (define-fun start-ok () Bool (and start args-ok (not (and branch-given base-given)) in-group role-ok (not full)))
 (define-fun resume-ok () Bool (and resume args-ok ended in-group role-ok (not full)))
 (declare-const with-effort Bool)   ; the resumed session was started with an effort (ORC-86)
@@ -150,10 +159,10 @@
 (assert (=> (not (= tool t-create)) (not br-exists)))
 (assert (=> (not (or (= tool t-create) (= tool t-merge))) (and (not forge-ok) (not prov-fails))))
 ; Every forge.merge provider fails a merge of a pull request whose base is not the `base` it is handed
-; (PLG-64; the github plugin's GH-30); the delegation service hands it the integration branch (ORC-186).
+; (PLG-64; the github plugin's GH-30); the orchestrator driver hands it the integration branch (ORC-186).
 ; ORC-190's refusal rests on that.
 (assert (=> (and (= tool t-merge) (not base-int)) prov-fails))
-(define-fun gh-asked () Bool (and (or create merge) shape-ok in-group forge-ok))   ; none of ORC-159, ORC-65, ORC-184 refuses
+(define-fun gh-asked () Bool (and (or create merge) shape-ok served in-group forge-ok))   ; none of ORC-159, ORC-65, ORC-184, ORC-297, ORC-298 refuses
 (define-fun m-ok () Bool (and merge gh-asked number-ok (not prov-fails)))
 
 ; How a wait_sessions call goes.
@@ -177,6 +186,13 @@
 (declare-const another Bool)       ; another delegation service answers there already (ORC-161)
 (declare-const had-run Bool)       ; it had opened a run's socket before it went
 (declare-const run-alive Bool)     ; that run's host stage still runs
+
+; The orchestrator driver's start, or its connection's end (ORC-299..ORC-301).
+(declare-const drv-env-bad Bool)   ; the environment file is missing or not sound (INST-91, INST-94)
+(declare-const drv-svc Bool)       ; the delegation service answers it
+(declare-const drv-other Bool)     ; another orchestrator driver is connected to it already
+(assert (=> (not drv-start) (not (or drv-env-bad drv-svc drv-other))))
+(assert (=> drv-other drv-svc))    ; it learns of another only from the service
 
 ; An event delivered (ORC-272..ORC-276).
 (declare-const on-own Bool)        ; the session's run's record works on the event's branch in the event's project (SET-82)
@@ -211,17 +227,20 @@
 (outcome orch-var (handed none) starting)                ; ORCHESTRATES=1 handed to the run's stages
 (outcome mcp (yes no) (and starting (or plugin-on orches) (not (and orches (not as-group)))))   ; the orchestrator MCP server
 (outcome asks (yes no) (and starting plugin-on (or (not orches) (and as-group (not settings-bad)))))   ; the plugin asks the service for the run's socket
+(outcome handed (yes) false)                             ; the request is handed to the orchestrator driver
+(outcome handed-again (no) false)                        ; whether another driver gets it once more
+(outcome driver (connected retries stops) drv-start)      ; the orchestrator driver as it starts, or as its connection ends
 (outcome mounted (yes) false)                            ; the run's socket directory mounted into the container
 (outcome mount-mode (read-only) false)                   ; how it is mounted
 (outcome request (refused done) (and req (or start delete (and resume ended) create merge))) ; what the service does with a request
 (outcome delivered (none) false)                         ; what send_message hands the session (ORC-225)
-(outcome effect (started restarted deleted none) (and req (or start resume delete))) ; what it does to the sessions
+(outcome effect (started restarted deleted none) (and req (or start resume delete) (not driver-lost))) ; what it does to the sessions
 (outcome works-on (given-branch) false)                  ; the started session's branch
 (outcome cut-from (given-base) false)                    ; what the started session cuts its branch from
 (outcome pr-target (given-target) false)                 ; the started session's run's target branch
 (outcome resumed-bt (started-with) false)                ; the resumed session's base and target
-(outcome branch-op (created existed none) create)        ; what create_branch does to the integration branch
-(outcome merge-op (answered none) merge)                 ; merge_pull_request: the provider's merge commit answered, or no merge
+(outcome branch-op (created existed none) (and create (not driver-lost)))        ; what create_branch does to the integration branch
+(outcome merge-op (answered none) (and merge (not driver-lost)))                 ; merge_pull_request: the provider's merge commit answered, or no merge
 (outcome effort (given) false)                           ; the started session's reasoning effort
 (outcome resumed-effort (started-with composer) (and resume-ok with-effort))
 (outcome lists-earlier (yes) false)                      ; list_sessions holds the sessions started before a resume
@@ -291,8 +310,8 @@
 (clause ORC-86@8c7ae1e05c15 (and resume-ok with-effort picked) (resumed-effort composer))
 (clause ORC-85@5f57f91f81b1 (and start shape-ok effort-given (not effort-ok)) (request refused) (effect none))
 (not-modelled ORC-57@47d85e1e369f "what read_session returns: no outcome of a request's checks")
-(clause ORC-94@3951fd4ad2ae (and delete shape-ok own) (request done) (effect deleted))
-(clause ORC-95@13a7fbe70add (and delete shape-ok own) (kept branch-and-pr))
+(clause ORC-94@3951fd4ad2ae (and delete shape-ok served own) (request done) (effect deleted))
+(clause ORC-95@13a7fbe70add (and delete shape-ok served own) (kept branch-and-pr))
 (clause ORC-96@31db27428b09 (and blocks (= first f-change)) (wait-when on-change))
 (clause ORC-96@31db27428b09 (and blocks (= first f-timeout)) (wait-when on-timeout))
 (not-modelled ORC-97@3efa24d5fffd "what counts as a change (status or question, not new events or a pull request's CI): the situation's changed-at-call and first")
@@ -303,7 +322,7 @@
 (clause ORC-98@6e3a92649886 (and blocks (= first f-timeout)) (wait-content empty))
 (clause ORC-99@f248444bdbaf (and wait-ok changed-at-call) (wait-when at-once))
 (clause ORC-158@4a467d1c976e (and blocks (= first f-newer)) (wait-when on-newer) (wait-content empty) (counted no))
-(clause ORC-285@523ee6da1809 (and blocks (= first f-trigger)) (wait-when on-trigger) (wait-content empty) (counted no))
+(clause ORC-285@0f5910409c98 (and blocks (= first f-trigger)) (wait-when on-trigger) (wait-content empty) (counted no))
 (clause ORC-112@78f69f852e4a (and at112 prev-entries) (wait-when at-once) (wait-content previous))
 (clause ORC-112@78f69f852e4a (and at112 (not prev-entries)) (wait-when at-once) (wait-content empty))
 (not-modelled ORC-113@fd0bb085321e "what ORC-112's 0.5 s count from: the situation's within-half-s")
@@ -326,16 +345,16 @@
 
 ; --- › Delegation service -----------------------------------------------------------------------------
 
-(clause ORC-58@0df271f298b7 (and svc-start (not svc-dir-bad) (not another)) (service serves))
+(clause ORC-58@e8d708a70ec6 (and svc-start (not svc-dir-bad) (not another)) (service serves))
 (clause ORC-161@1f0db129098a (and svc-start another) (service stops))
-(not-modelled ORC-76@07c686e0f436 "the driver's user unit declaration: the installer's model (SPEC-09) registers it")
+(not-modelled ORC-76@c4d2177b8eb6 "the orchestrator driver's user unit declaration, which the installer's model (SPEC-09) registers, and that it uses the driver interface alone: a standalone fact")
 (not-modelled ORC-59@c839a07ad84b "where the service listens (fixed under HOME), a standalone fact")
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@06a3ec52965c goes-on (asks yes))
-(clause ORC-61@06a3ec52965c (and goes-on answers) (mounted yes))
+(clause ORC-61@06a3ec52965c (and goes-on answers driver-up) (mounted yes))
 (clause ORC-62@666b0f03e86f (and ending (not host-gone)) (closed-by plugin))
 (clause ORC-77@1b535d2b638f (and ending host-gone) (closed-by service))
-(clause ORC-63@3b71a40c7590 (and plugin-start (not answers)) (startup stops) (plugin-stop yes))
+(clause ORC-63@a3f7fa12e0ba (and plugin-start (not answers)) (startup stops) (plugin-stop yes))
 (clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
@@ -348,21 +367,34 @@
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
 (clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
 (clause ORC-159@cc924524b5ed (and merge (not shape-ok)) (merge-op none))
-(not-modelled ORC-183@91ba575b9e5e "where the code for the two tools runs (views.provided, the polling service's actions): a standalone fact, no outcome of a request")
+(not-modelled ORC-183@1d2e13ba7b79 "where the code for the two tools runs (views.provided, the polling service's actions): a standalone fact, no outcome of a request")
 (clause ORC-184@af4768de1111 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
 (clause ORC-184@af4768de1111 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
 (not-modelled ORC-269@992c6ac4d51d "the shape of a role's triggers setting: a standalone fact; a malformed entry is the situation's bad-entry")
-(not-modelled ORC-270@0c2ae4b916a1 "which roles.json the triggers are taken from (the session's start or last resume, kept in its run's record): the situation's matching")
-(not-modelled ORC-271@5c01671b2f01 "which sessions the service watches and which projects it subscribes to and wants: no outcome of one event; the wants are ORC-111's")
-(clause ORC-272@d29762a75546 (and deliver on-branch live matching) (delivery sent) (sent-when at-once) (copies once))
-(clause ORC-284@3c9e6ed2c8d0 (and deliver target-counts) (branches own-and-target))
-(clause ORC-284@3c9e6ed2c8d0 (and deliver (not target-counts)) (branches own-alone))
-(not-modelled ORC-273@d668733d4b5a "how a message's placeholders are filled: its text, no outcome of the model")
-(clause ORC-274@ecbf84a8a44b (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written))
-(clause ORC-275@19d3dee8a1cd (and deliver bad-entry) (bad-log warned))
-(not-modelled ORC-276@4e3f71a120fd "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
+(not-modelled ORC-270@bfcf856e69d4 "which roles.json the triggers are taken from (the session's start or last resume, kept in its run's record): the situation's matching")
+(not-modelled ORC-271@eae527ea7937 "which sessions the driver watches and which projects it subscribes to and wants: no outcome of one event; the wants are ORC-111's")
+(clause ORC-272@1dcbc044ba1a (and deliver on-branch live matching) (delivery sent) (sent-when at-once) (copies once))
+(clause ORC-284@c6d0a991369e (and deliver target-counts) (branches own-and-target))
+(clause ORC-284@c6d0a991369e (and deliver (not target-counts)) (branches own-alone))
+(not-modelled ORC-273@dedd050c7766 "how a message's placeholders are filled: its text, no outcome of the model")
+(clause ORC-274@a39144fcaf63 (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written))
+(clause ORC-275@4331845f39ee (and deliver bad-entry) (bad-log warned))
+(not-modelled ORC-276@dd10e654d62e "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
 (not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
+
+(clause ORC-295@442f1db1306f (and req shape-ok driver-up) (handed yes))
+(clause ORC-296@97f7a9f933a6 (and goes-on answers (not driver-up)) (startup stops) (plugin-stop yes))
+(clause ORC-297@6fa11302995b (and req shape-ok (not driver-up)) (request refused))
+(clause ORC-297@6fa11302995b (and (or start resume delete) shape-ok (not driver-up)) (effect none))
+(clause ORC-297@6fa11302995b (and create shape-ok (not driver-up)) (branch-op none))
+(clause ORC-297@6fa11302995b (and merge shape-ok (not driver-up)) (merge-op none))
+; What a lost driver had done of the request already is open: ORC-298's answer says so, and no outcome of it is decided.
+(clause ORC-298@4fbb094f9180 (and req shape-ok driver-lost) (request refused) (handed-again no))
+(clause ORC-299@6e1acb749d0e (and drv-start (not drv-env-bad) drv-other) (driver stops))
+(clause ORC-300@da87c3ad257f (and drv-start (not drv-env-bad) drv-svc (not drv-other)) (driver connected))
+(clause ORC-300@da87c3ad257f (and drv-start (not drv-env-bad) (not drv-svc)) (driver retries))
+(clause ORC-301@5ac71a6c4e82 (and drv-start drv-env-bad) (driver stops))
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
 
@@ -374,8 +406,8 @@
 (not-modelled ORC-70@6612c85d52b6 "the briefing's first words, a standalone fact")
 (clause ORC-71@00a699a85494 (and ending (not deleted)) (children keep-running))
 (clause ORC-103@5eeefd1daa47 (and ending deleted) (children deleted))
-(clause ORC-72@7d8a31b13e0e (and req (= tool t-list) resumed-orch) (lists-earlier yes))
-(clause ORC-267@092ceb89f9cf (and req (= tool t-list) shape-ok) (lists-kept yes))
+(clause ORC-72@7d8a31b13e0e (and req (= tool t-list) shape-ok served resumed-orch) (lists-earlier yes))
+(clause ORC-267@092ceb89f9cf (and req (= tool t-list) shape-ok served) (lists-kept yes))
 (clause ORC-80@be2117aed536 (and resume-ok (not kept-run)) (request done) (effect restarted))
 (clause ORC-268@a1225a70e719 (and resume-ok kept-run) (request done) (effect restarted) (listed-again yes))
 (clause ORC-80@be2117aed536 (and resume shape-ok own (not ended) in-group role-ok) (effect none))
@@ -384,12 +416,13 @@
 
 ; --- SECURITY.md: Plugins › orchestrator ----------------------------------------------------------------
 
-(clause ORC-56@f7c04f0e21f9 (and goes-on answers) (mount-mode read-only))
+(clause ORC-56@f7c04f0e21f9 (and goes-on answers driver-up) (mount-mode read-only))
 (clause ORC-87@94ba3a810395 (and plugin-start (not settings-bad) dir-bad) (startup stops) (asks no) (plugin-stop yes))
-(not-modelled ORC-111@506690717a35 "which projects the delegation service wants of the polling service (those with a live session that has triggers, none for a wait): the polling model (SPEC-31) holds its wants")
+(not-modelled ORC-111@e3466f4b8478 "which projects the orchestrator driver wants of the polling service (those with a live session that has triggers, none for a wait): the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))
 (waive redundancy ORC-190@d8543443472c "every provider fails a merge whose pull request has another base (PLG-64), so ORC-189 refuses it too; SECURITY.md's rule kept so the two cannot part")
 (not-modelled ORC-191@dce4012f6f5a "that no other branch is created, moved, reset or deleted: a standalone fact; ORC-181 and ORC-182 are the only branch the model's requests touch")
-(not-modelled ORC-283@297ada8a177b "how a field's value is inserted into a message (stripped, cut, tagged, noted): its text, no outcome of the model")
+(not-modelled ORC-283@d6e6ad765ad1 "how a field's value is inserted into a message (stripped, cut, tagged, noted): its text, no outcome of the model")
 (not-modelled ORC-192@f7268eed81ca "what the answers hold (no token), not whether there is one: a standalone fact")
+(not-modelled ORC-302@4cd17e885789 "how the driver learns which run a request is from, and that it alone takes them: a standalone fact, every request of the model being one run's")

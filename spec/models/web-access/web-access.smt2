@@ -187,7 +187,7 @@
 (outcome hook-warning (shown) (and (= ev e-signed-in) hook-fails))   ; the dashboard's warning of the failed hook
 (outcome tab (shows-vscode closed) (or (= ev e-click) (and (= ev e-leave) tab-open))) ; the run's VS Code tab
 (outcome tab-per-run (one) false)
-(outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's VS Code container and data
+(outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's VS Code server and data directory (its container went with the session, SBX-14)
 (outcome image (built) false)                                        ; claude-sandbox-vscode
 (outcome vsc-server (started) vsc-start)                             ; code serve-web, licence accepted
 (outcome vsc-runs-in (container) false)
@@ -278,7 +278,7 @@
 (clause WEB-110@b6b342573edc (and vsc-start stale) (image built))
 (clause WEB-111@7d5377d434de vsc-start (vsc-user user) (vsc-caps none) (vsc-net none))
 (clause WEB-142@42fbf76b12b5 vsc-start (vsc-mounts run-only))
-(clause WEB-112@6d001f902ae8 (and (= ev e-delete) server-up) (cleanup removed))
+(clause WEB-112@512ff70f487b (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))
 (clause WEB-116@f77d788269fe vsc-start (vsc-socket user-only))

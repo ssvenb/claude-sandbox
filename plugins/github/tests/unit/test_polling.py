@@ -78,9 +78,10 @@ def test_pulls_forgets_no_change_where_the_full_request_fails(hub):
 
 
 def test_branch_ci_returns_the_runs_it_read_in_one_request_without_a_forks(hub):
-    """GH-41, GH-44: the runs' fields its events function takes; a fork's run is no branch of the
+    """GH-41, GH-44: the runs' fields its events function takes, whatever event started them; a fork's run is no branch of the
     repo's; not changed since, the same result again."""
-    run = {"id": 2, "head_branch": "a", "head_sha": "a1", "status": "completed", "conclusion": "success", "html_url": "r2"}
+    run = {"id": 2, "head_branch": "a", "head_sha": "a1", "status": "completed", "conclusion": "success", "html_url": "r2",
+           "event": "schedule"}
     hub.says["runs"] = ([{**run, "head_repository": {"full_name": "o/r"}, "extra": 1},
                          {**run, "id": 1, "head_repository": {"full_name": "fork/r"}}], "r1")
     assert hub.call("branch_ci") == {"workflow_runs": [run]} and hub.asked == [("runs", None)]

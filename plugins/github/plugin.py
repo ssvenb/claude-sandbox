@@ -47,6 +47,7 @@ FULL = 300  # seconds after which pulls asks in full though no list changed (GH-
 MEMORY = {}
 REVIEWED = {"APPROVED": "github.pr.approved", "CHANGES_REQUESTED": "github.pr.changes-requested",
             "COMMENTED": "github.pr.commented"}  # a review's state, and its event (GH-39)
+COUNTED = ("push", "pull_request")  # the events whose GitHub Actions runs the CI events count (GH-35, GH-41)
 RUN_FAILED = ("failure", "cancelled", "timed_out", "action_required", "startup_failure")  # a run's failing conclusions (GH-41)
 REFRESH = 2400  # seconds: installation tokens live an hour; 40 minutes leaves room for failed attempts
 CREDENTIALS = (("github-token", "repo"), ("github-token-all", "all"), ("github-permissions", "granted"))
@@ -159,6 +160,15 @@ def ci(rollup: list) -> dict:
     return {"status": "ok", "status_text": f"CI: {len(states)} checks passed"}
 
 
+def event_ci(rollup: list) -> dict:
+    """The CI its events tell of (GH-35): `ci` without the checks of GitHub Actions runs that another event
+    than COUNTED started. A check without a workflow run is another app's, which counts."""
+    def counts(check):
+        run = (check.get("checkSuite") or {}).get("workflowRun")
+        return not run or run.get("event") in COUNTED
+    return {f"event_{k}": v for k, v in ci([c for c in rollup or [] if counts(c)]).items()}
+
+
 def pulls(view):
     """Open pull requests, with their CI, each offering to be closed with its run's session; merged
     ones, so a session shows its work went in. Shown for the run a later plugin ties them to (by
@@ -186,7 +196,7 @@ def pulls(view):
                 "draft": bool(pr.get("isDraft")), "reviews": list(pr.get("reviews") or [])}
         if pr.get("isDraft"):
             item["note"] = "Draft"
-        items.append({**item, **ci(pr.get("statusCheckRollup"))})
+        items.append({**item, **ci(pr.get("statusCheckRollup")), **event_ci(pr.get("statusCheckRollup"))})
     for pr in found["merged"]:
         items.append({"ref": f"#{pr['number']}", "title": pr["title"], "url": pr["url"], "branch": pr["headRefName"],
                       "note": "Merged", "status": "done", "status_text": "Merged",
@@ -224,10 +234,10 @@ def pull_events(previous, current):
                        "fields": {"number": pr["number"], "url": pr.get("url"), "head": pr.get("sha") or "", **more}})
     for number, pr in sorted(now.items()):
         before = was.get(number)
-        if pr.get("status") in ("ok", "fail") and (before is None or before.get("sha") != pr.get("sha")
-                                                   or before.get("status") != pr.get("status")):
-            emit("github.pr.ci-passed" if pr["status"] == "ok" else "github.pr.ci-failed", pr,
-                 status=pr.get("status_text") or "")
+        if pr.get("event_status") in ("ok", "fail") and (before is None or before.get("sha") != pr.get("sha")
+                                                         or before.get("event_status") != pr.get("event_status")):
+            emit("github.pr.ci-passed" if pr["event_status"] == "ok" else "github.pr.ci-failed", pr,
+                 status=pr.get("event_status_text") or "")
         if before is None or before.get("sha") != pr.get("sha"):
             emit("github.pr.pushed", pr)
         if not pr.get("draft") and (before is None or before.get("draft")):
@@ -253,7 +263,7 @@ def branch_ci(view):
     found, etag = project.ask("runs", MEMORY.get("etag"))
     if found is None:
         return MEMORY["result"]
-    keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url")
+    keep = ("id", "head_branch", "head_sha", "status", "conclusion", "html_url", "event")
     MEMORY.update(etag=etag, result={"workflow_runs": [
         {k: r.get(k) for k in keep} for r in found if isinstance(r, dict)
         and (r.get("head_repository") is None or (r["head_repository"] or {}).get("full_name") == "/".join(project.slug))]})
@@ -261,11 +271,12 @@ def branch_ci(view):
 
 
 def _latest(result) -> dict:
-    """Each branch's latest head commit's runs in a `branch-ci` result: {branch: (sha, [run, …])},
-    newest first."""
+    """Each branch's latest head commit with counted runs (COUNTED) in a `branch-ci` result, and those
+    runs: {branch: (sha, [run, …])}, newest first."""
     out = {}
     for run in (result or {}).get("workflow_runs") or []:
-        if not isinstance(run, dict) or not isinstance(run.get("head_branch"), str) or not run["head_branch"] \
+        if not isinstance(run, dict) or run.get("event") not in COUNTED \
+                or not isinstance(run.get("head_branch"), str) or not run["head_branch"] \
                 or not isinstance(run.get("head_sha"), str) or not run["head_sha"]:
             continue
         sha, runs = out.setdefault(run["head_branch"], (run["head_sha"], []))
@@ -275,7 +286,7 @@ def _latest(result) -> dict:
 
 
 def branch_events(previous, current):
-    """github.branch.ci-passed or -failed for each branch whose latest head commit's runs have all
+    """github.branch.ci-passed or -failed for each branch whose latest head commit's counted runs have all
     finished in `branch-ci`'s new result, where its previous one had one of them unfinished or not
     that commit (GH-41). A result without `workflow_runs` (no repo) is no previous result: no
     events (POLL-41)."""

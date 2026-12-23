@@ -87,6 +87,13 @@ def test_pulls_gives_each_open_pull_request_its_reviews(api, github):
     assert "reviews(" in api.calls[0][2]["query"]
 
 
+def test_pulls_asks_which_event_started_each_checks_run(api, github):
+    """GH-35."""
+    api.replies = [(200, {"data": {"repository": {"open": {}, "merged": {}}}})]
+    github.pulls(API, "t", "o", "r")
+    assert "checkSuite { workflowRun { event } }" in api.calls[0][2]["query"]
+
+
 def test_runs_are_the_repos_latest_workflow_runs_in_one_request(api, github):
     """GH-41, GH-44: with the ETag of the answer before, None where GitHub says they did not change."""
     api.replies = [(200, {"total_count": 1, "workflow_runs": [{"id": 1}]}, {"ETag": 'W/"a"'}), (304, None)]

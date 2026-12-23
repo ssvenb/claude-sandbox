@@ -177,6 +177,12 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **SEC-92** The runtime port shall take every value of a workload's environment as a secret: it and its backend shall put none on a command line or in a line of their diagnostics.
 
+## Storage port
+
+- **SEC-93** The storage port's file backend shall keep each item in a file readable and writable by the user alone (mode 0600), in directories only the user can reach (mode 0700), tightening the mode of a file or a directory from before it when it next writes there: a run's record of its environment holds the run's secrets.
+- **SEC-94** If a directory or a file on the way to an item, from `$HOME/.local/state/claude-sandbox` down, is a symbolic link or not the user's own, then the storage port's file backend shall read and write nothing through it and answer with the kind `failed`, naming it.
+- **SEC-95** The storage port and its backend shall take every item's content as a secret: they shall put none in an error message or a line of their diagnostics, which name an item by its collection and its key alone.
+
 ## Polling service
 
 - **POLL-23** The polling service shall listen on a unix socket (mode 0600) in a directory only the user can reach (`$HOME/.local/state/claude-sandbox/poll`, mode 0700, whatever `XDG_STATE_HOME` says, SVC-10), and, where that directory is a link, not a directory, not the user's own or open to other users, refuse to start, naming the directory and what is wrong, with exit status 1.

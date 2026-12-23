@@ -1,4 +1,4 @@
-**Feasibility:** not doable (ASM-25 refuted as worded: the no-JS `interestfor` way works only in Chromium; the `showPopover()` JS hook, [lab/025](../../lab/025-popover-hint/) works in Chromium, Firefox and WebKit, so option B stays feasible with that hook)
+**Feasibility:** not doable (ASM-39 refuted as worded: the no-JS `interestfor` way works only in Chromium; the `showPopover()` JS hook, [lab/039-popover-hint](../../lab/039-popover-hint/) works in Chromium, Firefox and WebKit, so option B stays feasible with that hook)
 
 # Session cards: compact design
 

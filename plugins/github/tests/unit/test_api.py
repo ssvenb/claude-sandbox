@@ -10,20 +10,23 @@ API = "https://api.github.com"
 
 
 class FakeRequests:
-    """requests.request, faked: records (method, url, json, token); answers each with the next of .replies,
-    a (status, body: JSON, or bytes as they are) or an exception to raise."""
+    """requests.request, faked: records (method, url, json, token), and in .etags each If-None-Match; answers
+    each with the next of .replies, a (status, body: JSON, or bytes as they are[, headers]) or an exception
+    to raise."""
     def __init__(self, monkeypatch):
-        self.calls, self.replies = [], []
+        self.calls, self.replies, self.etags = [], [], []
         monkeypatch.setattr(requests, "request", self)
 
     def __call__(self, method, url, headers, **kw):
         self.calls.append((method, url, kw.get("json"), headers["Authorization"]))
+        self.etags.append(headers.get("If-None-Match"))
         reply = self.replies.pop(0) if self.replies else (200, {})
         if isinstance(reply, Exception):
             raise reply
-        status, body = reply
+        status, body, *more = reply
         resp = requests.Response()
         resp.status_code = status
+        resp.headers.update(more[0] if more else {})
         resp._content = body if isinstance(body, bytes) else b"" if body is None else json.dumps(body).encode()
         return resp
 
@@ -85,11 +88,62 @@ def test_pulls_gives_each_open_pull_request_its_reviews(api, github):
 
 
 def test_runs_are_the_repos_latest_workflow_runs_in_one_request(api, github):
-    """GH-41."""
-    api.replies = [(200, {"total_count": 1, "workflow_runs": [{"id": 1}]})]
-    assert github.runs(API, "t", "o", "r") == [{"id": 1}]
+    """GH-41, GH-44: with the ETag of the answer before, None where GitHub says they did not change."""
+    api.replies = [(200, {"total_count": 1, "workflow_runs": [{"id": 1}]}, {"ETag": 'W/"a"'}), (304, None)]
+    assert github.runs(API, "t", "o", "r") == ([{"id": 1}], 'W/"a"')
     [(method, at, _, _)] = api.calls
     assert (method, at) == ("GET", f"{API}/repos/o/r/actions/runs?per_page=100")
+    assert github.runs(API, "t", "o", "r", 'W/"a"') == (None, 'W/"a"')
+    assert api.etags == [None, 'W/"a"']
+
+
+def test_changed_asks_for_both_lists_and_says_whether_either_did(api, github):
+    """GH-42: the pull requests updated last, in any state, and the latest runs, each by its ETag."""
+    api.replies = [(200, [], {"ETag": "p1"}), (200, {}, {"ETag": "r1"}), (304, None), (304, None),
+                   (304, None), (200, {}, {"ETag": "r2"}), (200, []), (304, None)]
+    assert github.changed(API, "t", "o", "r") == (True, ("p1", "r1"))
+    assert github.changed(API, "t", "o", "r", ("p1", "r1")) == (False, ("p1", "r1"))
+    assert github.changed(API, "t", "o", "r", ("p1", "r1")) == (True, ("p1", "r2"))
+    assert github.changed(API, "t", "o", "r", ("p1", "r2")) == (True, (None, "r2"))  # no ETag: asked unconditionally next
+    assert api.etags == [None, None, "p1", "r1", "p1", "r1", "p1", "r2"]
+    assert [c[1] for c in api.calls[:2]] == [
+        f"{API}/repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=50", f"{API}/repos/o/r/actions/runs?per_page=100"]
+
+
+NOW, RESET = 1_000_000, 1_001_800
+SPENT = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(RESET)}
+SOME = {"x-ratelimit-remaining": "9", "x-ratelimit-reset": str(RESET)}
+
+
+@pytest.mark.parametrize("reply, until", [
+    ((429, {"message": "Slow down"}, {"retry-after": "120", **SPENT}), NOW + 120),
+    ((429, {"message": "Slow down"}, {"x-ratelimit-reset": str(RESET)}), RESET),
+    ((429, {"message": "Slow down"}, SOME), NOW + 60),
+    ((429, b"<html>Slow down</html>"), NOW + 60),
+    ((403, {"message": "No"}, SPENT), RESET),
+    ((403, {"message": "No"}, {"retry-after": "90"}), NOW + 90),
+    ((403, {"message": "You have exceeded a secondary rate limit."}, SOME), NOW + 60),
+    ((403, b"<p>API Rate Limit exceeded</p>"), NOW + 60),
+    ((200, {"errors": [{"type": "RATE_LIMITED", "message": "No"}]}, SPENT), RESET),
+    ((400, {"errors": [{"type": "RATE_LIMIT", "message": "No"}]}), NOW + 60),
+    ((200, {"errors": [{"message": "API rate limit exceeded"}]}, SOME), NOW + 60),
+    ((200, {"errors": [{"message": "No"}]}, SPENT), RESET),
+    # Not a rate limit's:
+    ((403, {"message": "Resource not accessible by integration"}, SOME), None),
+    ((502, {"message": "Server Error"}, SPENT), None),
+    ((200, {"errors": [{"type": "NOT_FOUND", "message": "No"}]}, SOME), None),
+    ((200, {"errors": ["odd"]}), None),
+    ((200, {"data": {"repository": None}}, SPENT), None),
+    (requests.ConnectionError("refused"), None),
+])
+def test_a_rate_limits_error_says_until_when(api, github, monkeypatch, reply, until):
+    """GH-45: each form of it, `retry-after` first, then the reset unless some remain, else 60 s."""
+    monkeypatch.setattr(github.time, "time", lambda: NOW)
+    api.replies = [reply]
+    with pytest.raises(github.GitHubError) as exc:
+        github.issues(API, "t", "o", "r")
+    assert exc.value.until == until
+    assert (exc.value.status is None) == isinstance(reply, Exception)  # None: GitHub did not answer
 
 
 def test_issues_are_the_open_ones(api, github):

@@ -18,14 +18,14 @@ each node with GitHub's fields, its reviews among them as `reviews` and `latestR
 (GET /repos/o/app/actions/runs: `workflow_runs`, newest first)."""
 import importlib.util
 import json
-import threading
 import time
-import types
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, load
 
-PROJECT = "app"
+_hub = load("plugins/github/tests/acceptance/hub.py")
+PROJECT, FAILURE, RUNNING, baseline, until = _hub.PROJECT, _hub.FAILURE, _hub.RUNNING, _hub.baseline, _hub.until
+keys = _hub.keys
 REPO_URL = "https://github.com/o/app"
 PR_EVENTS = {"github.pr.ci-passed", "github.pr.ci-failed", "github.pr.pushed", "github.pr.ready", "github.pr.draft",
              "github.pr.approved", "github.pr.changes-requested", "github.pr.commented", "github.pr.merged"}
@@ -101,159 +101,6 @@ def test_GH_18_pulls_and_branch_ci_are_polled_every_10_s_issues_and_branches_eve
 
 
 # --- the events, the whole way -------------------------------------------------------------------------------
-
-def shaped(x) -> bool:
-    return isinstance(x, dict) and {"name", "branch", "fields"} <= set(x)
-
-
-def events_of(push) -> list:
-    """The events a push carries for the project: {name, branch, fields} each."""
-    if not isinstance(push, dict) or push.get("project") != PROJECT:
-        return []
-    if shaped(push):
-        return [push]
-    found = []
-    for key, value in push.items():
-        if key not in ("project", "view"):
-            found += [x for x in (value if isinstance(value, list) else [value]) if shaped(x)]
-    return found
-
-
-def until(check, timeout=30.0, every=0.2):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if last := check():
-            return last
-        time.sleep(every)
-    return None
-
-
-class Stream:
-    """A subscriber of the project (a held connection of the driver interface's client): its events."""
-
-    def __init__(self, client):
-        self.client = client
-        self.held = client.hold()
-        self.pushes = []
-        self.held.subscribe(PROJECT)
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self):
-        for push in self.held:
-            self.pushes.append(push)
-
-    def events(self) -> list:
-        return [e for p in list(self.pushes) for e in events_of(p)]
-
-    def take(self, count, timeout=40.0, quiet=4.0) -> list:
-        """The events since the last take, once `count` came and `quiet` s passed without more; fails
-        saying what came and what the view's notes said where fewer came within `timeout`."""
-        start = getattr(self, "_taken", 0)
-        if until(lambda: len(self.events()) - start >= count, timeout) is None:
-            notes = self.client.get(PROJECT).get("notes")
-            raise AssertionError(f"{len(self.events()) - start} events of {count} came within {timeout:g} s: "
-                                 f"{self.events()[start:]}; the view's notes: {notes}")
-        time.sleep(quiet)
-        got = self.events()[start:]
-        self._taken = start + len(got)
-        return got
-
-    def close(self):
-        self.held.close()
-
-
-def keys(events) -> list:
-    """Each event as (name, branch, number), sorted."""
-    return sorted((e["name"], e["branch"], e["fields"].get("number")) for e in events)
-
-
-SUCCESS = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}]
-FAILURE = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
-           {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}]
-RUNNING = [{"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None}]
-
-
-@pytest.fixture
-def hub(forge):
-    """The `forge` fixture's stand-in GitHub, answering GitHub's GraphQL for the project's pull requests,
-    issues and branches and its REST list of workflow runs as well (see above). `.pr(number, …)` sets
-    an open or merged pull request (head branch fix/<number>); `.runs` the workflow runs, newest first;
-    `.stream()` a subscriber of the project."""
-    gh = forge.github
-    h = types.SimpleNamespace(prs={}, runs=[], github=gh, forge=forge, streams=[])
-    rest = gh.route
-
-    def node(p):
-        reviews = [{"id": f"PRR_{r['id']}", "databaseId": r["id"], "author": {"login": r["login"]}, "state": r["state"],
-                    "submittedAt": "2026-12-20T10:00:00Z", "commit": {"oid": p["head"]}} for r in p["reviews"]]
-        state = "FAILURE" if any(c.get("conclusion") == "FAILURE" for c in p["ci"]) else \
-            "PENDING" if any(c.get("status") != "COMPLETED" for c in p["ci"]) else "SUCCESS"
-        rollup = {"state": state, "contexts": {"nodes": p["ci"]}} if p["ci"] else None
-        return {"number": p["number"], "title": f"PR {p['number']}", "url": f"https://github.com/o/app/pull/{p['number']}",
-                "headRefName": f"fix/{p['number']}", "headRefOid": p["head"], "baseRefName": "main",
-                "isDraft": p["draft"], "isCrossRepository": p["fork"], "state": "MERGED" if p["merged"] else "OPEN",
-                "merged": p["merged"], "mergedAt": "2026-12-20T11:00:00Z" if p["merged"] else None,
-                "commits": {"nodes": [{"commit": {"oid": p["head"], "statusCheckRollup": rollup}}]},
-                "reviews": {"nodes": reviews}, "latestReviews": {"nodes": reviews}}
-
-    def route(method, path, body):
-        query = (body or {}).get("query") or "" if isinstance(body, dict) else ""
-        if method == "POST" and path == "/graphql":
-            if "pullRequests" in query:
-                listed = sorted(h.prs.values(), key=lambda p: -p["number"])
-                return 200, {"data": {"repository": {
-                    "open": {"nodes": [node(p) for p in listed if not p["merged"]]},
-                    "merged": {"nodes": [node(p) for p in listed if p["merged"]]}}}}
-            if "issues(" in query:
-                return 200, {"data": {"repository": {"issues": {"nodes": []}}}}
-            return 200, {"data": {"repository": {"defaultBranchRef": {"name": "main"}, "branches": {
-                "nodes": [{"name": "main", "target": {"committedDate": "2026-12-20T09:00:00Z"}}],
-                "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
-        if method == "GET" and path == "/repos/o/app/actions/runs":
-            return 200, {"total_count": len(h.runs), "workflow_runs": list(h.runs)}
-        return rest(method, path, body)
-    gh.route = route
-
-    def pr(number, head, *, draft=False, ci=SUCCESS, reviews=(), merged=False, fork=False):
-        """Pull request `number` (head branch fix/<number>) as GitHub now has it; `reviews`: (id, login, state)."""
-        h.prs[number] = {"number": number, "head": head, "draft": draft, "ci": list(ci), "merged": merged, "fork": fork,
-                         "reviews": [{"id": i, "login": who, "state": st} for i, who, st in reviews]}
-        gh.pull(number, base="main", draft=draft, merged=merged, head=head, reviews=())
-        gh.reviews[number] = [{"id": i, "user": {"login": who}, "state": st, "commit_id": head,
-                               "submitted_at": "2026-12-20T10:00:00Z"} for i, who, st in reviews]
-    h.pr = pr
-
-    def run(id_, branch, sha, status="completed", conclusion="success"):
-        return {"id": id_, "name": f"ci {id_}", "head_branch": branch, "head_sha": sha, "status": status,
-                "conclusion": conclusion if status == "completed" else None, "event": "push",
-                "html_url": f"https://github.com/o/app/actions/runs/{id_}",
-                "created_at": f"2026-12-20T10:{id_ % 60:02d}:00Z", "updated_at": f"2026-12-20T10:{id_ % 60:02d}:30Z",
-                "run_started_at": f"2026-12-20T10:{id_ % 60:02d}:00Z"}
-    h.run = run
-
-    def stream():
-        from interfaces.driver.host import views
-        s = Stream(views.connect())
-        h.streams.append(s)
-        return s
-    h.stream = stream
-
-    def refresh():
-        from interfaces.driver.host import views
-        views.connect().refresh(PROJECT)
-    h.refresh = refresh
-    yield h
-    for s in h.streams:
-        s.close()
-
-
-def baseline(hub):
-    """POLL-41: the project's first poll, `pulls` and `branch-ci` answering with no previous result (a
-    baseline, no events function called): waits until GitHub was asked for both, then a little more."""
-    hub.refresh()
-    until(lambda: {"/graphql", "/repos/o/app/actions/runs"} <= {r[1] for r in hub.github.requests}, timeout=30)
-    time.sleep(3)
-
 
 H1, H2, H4, H5, H6, H9 = ("1" * 40, "2" * 40, "4" * 40, "5" * 40, "6" * 40, "9" * 40)
 
@@ -397,7 +244,7 @@ def test_GH_41_branch_ci_gives_an_event_once_a_commits_runs_have_all_finished(hu
     """GH-41: r/run's run still runs: nothing; it finishes with success: ci-passed on r/run (once: a
     later result that changed nothing gives none); a new commit on r/run, queued: nothing; it is
     cancelled: ci-failed on r/run, its head that commit and its url that run's. Each call of branch-ci
-    reads the runs in one request, the list of the repo's workflow runs."""
+    reads the runs in at most one request, the list of the repo's workflow runs (GH-44: test_polling.py)."""
     r1, r2 = "cd" * 20, "ef" * 20
     hub.runs = [hub.run(11, "r/run", r1, status="in_progress")]
     stream = hub.stream()

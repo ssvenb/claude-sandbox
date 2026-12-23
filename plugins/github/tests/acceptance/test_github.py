@@ -207,29 +207,43 @@ def test_GH_24_a_project_without_a_repo_lists_nothing_and_adds_no_note(sb, githu
     assert github.requests == []
 
 
+def unlisted(said):
+    """Nothing is listed, and the start box says that the branches could not be: it does where the view
+    says why (`branches_error`) and where it has no `branches` (web/src/pages/Dashboard.tsx)."""
+    assert said["run_items"] == [] and said["lists"] == [], said
+    assert said.get("branches_error") or "branches" not in said, said
+
+
+def source_notes(said):
+    """The note of each of the plugin's sources whose call failed (POLL-12): {source: note}."""
+    notes = {s: [n for n in said["notes"] if n.startswith(f"Plugin 'github': source '{s}': ")]
+             for s in ("branches", "issues", "pulls", "branch-ci")}
+    assert all(len(n) == 1 and "\n" not in n[0] for n in notes.values()), f"not one note in one line a source: {said['notes']}"
+    return [n for [n] in notes.values()]
+
+
 @pytest.mark.parametrize("fail", [401, 502])
 def test_GH_25_github_answering_with_an_error_is_a_note_in_one_line_and_the_branches_could_not_be_listed(
         sb, github, viewed, fail):
+    """GH-25, POLL-12: each source's first call fails with GitHub's answer: no last result, so nothing
+    is listed, and the start box says that the branches could not be. With one: test_polling_service.py."""
     sb.config(config(**POLL))
     github.fail = fail
     said = viewed()
-    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
-    notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert sorted(n.split(":")[0] for n in notes) == ["github branches", "github issues", "github pulls", "github runs"]  # GH-41: branch-ci's too
-    assert all(f"HTTP {fail}" in n and "Bad credentials" in n and "\n" not in n for n in notes)
+    unlisted(said)
+    assert all(f"HTTP {fail}" in n and "Bad credentials" in n for n in source_notes(said)), said["notes"]
 
 
 def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, viewed):
+    """GH-25, POLL-12: nothing listens at GitHub's address: a note a source, saying so."""
     sb.config(config(**POLL))
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))
     port = closed.getsockname()[1]
     closed.close()  # nothing listens there
     said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
-    assert said["run_items"] == [] and said["lists"] == [] and said.get("branches_error"), said
-    notes = [n for n in said["notes"] if n.startswith("github ")]
-    assert len(notes) == 4 and all("\n" not in n for n in notes)  # pulls, issues, branches, branch-ci (GH-41)
-
+    unlisted(said)
+    source_notes(said)
 
 
 def test_GH_16_PLG_66_a_runs_open_pull_request_offers_close_session_and_pr_as_the_delete_dialogs_option(sb, github, viewed):

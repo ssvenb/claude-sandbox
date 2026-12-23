@@ -27,7 +27,8 @@ stateDiagram-v2
     state "Asking for the view's github-token" as ViewAsk
     state "Pull requests, issues and branches listed" as Listed
     state "Note why there is no token, branches not listed" as NoToken
-    state "Note with GitHub's answer, branches not listed" as ApiError
+    state "Call failed: last result kept with GitHub's answer as a note, without one the branches not listed" as ApiError
+    state "Paused: nothing asked, last result kept with a note until when" as RatePaused
     state "Nothing listed, no note" as NoRepo
     state "Entry named in the view, no token from it, polling goes on" as PollWrong
 
@@ -54,7 +55,10 @@ stateDiagram-v2
     ViewEntries --> ViewAsk : github on, the project has a repo
     ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15, GH-33: the default branch named)
     ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36)
-    ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25)
+    ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25, POLL-12)
+    ViewAsk --> RatePaused : GitHub says a rate limit is exceeded (GH-45, GH-46)
+    RatePaused --> RatePaused : called before the time GitHub gave, else 60 s (GH-45, GH-46)
+    RatePaused --> ViewAsk : called after it, or in a new job worker (GH-45)
     Stopped --> [*]
     Off --> [*]
 ```
@@ -138,3 +142,28 @@ shown (TOK-51, TOK-62). While contents, pull requests, checks or statuses are be
 is shown (TOK-50). On a group's sheet, the allowed and denied files carry a note that they have no
 effect without a role (TOK-64). Saving a group's settings with a wrongly shaped `hostTokens` entry is
 refused (TOK-57), and so is saving a role's settings with a wrongly shaped `tokens` entry (TOK-65).
+
+The last diagram shows what one call of the `pulls` source asks GitHub for.
+
+```mermaid
+stateDiagram-v2
+    state "pulls called, every 10 s" as Call
+    state "Two lists asked for conditionally" as Check
+    state "Pull requests asked for in full, right after the two lists" as Full
+    state "Earlier result returned" as Same
+    state "New result returned" as New
+    state "Nothing asked, call failed" as Paused
+
+    [*] --> Call
+    Call --> Paused : a rate limit this job worker met has not passed its time (GH-45, GH-46)
+    Call --> Full : no earlier result, or 5 minutes or more since the last full request (GH-43)
+    Call --> Check : an earlier result, less than 5 minutes old (GH-42)
+    Check --> Same : neither changed (GH-42)
+    Check --> Full : one of them changed (GH-43)
+    Full --> New : GitHub answers (GH-43)
+    Same --> [*]
+    New --> [*]
+    Paused --> [*]
+```
+
+`branch-ci` asks for its one list conditionally and returns its earlier result where it did not change (GH-44).

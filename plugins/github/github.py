@@ -5,8 +5,10 @@ machine needs no gh CLI):
     pulls(api, token, owner, name)        {"open": [...], "merged": [...]}: each pull request in the shape
                                           `gh pr list --json` gives (statusCheckRollup a list, reviews
                                           [{id, login, state}], oldest first)
-    runs(api, token, owner, name)         the repo's latest GitHub Actions workflow runs, newest first,
-                                          in one request
+    changed(api, token, owner, name, etags)  whether the lists that tell of a change of the pull requests
+                                          changed since they had `etags`, and their ETags now
+    runs(api, token, owner, name, etag)   the repo's latest GitHub Actions workflow runs, newest first,
+                                          in one request, None where they still have `etag`; and their ETag
     issues(api, token, owner, name)       the open issues: [{number, title, url}]
     branches(api, token, owner, name)     every branch, newest commit first, page by page:
                                           {"branches": [{name, date}], "more": whether there were more
@@ -25,11 +27,13 @@ and the REST calls of an orchestrator's integration branch (GH-26):
     merge(api, token, owner, name, n, sha)       pull request n merged with a merge commit, only while its
                                                  head is `sha`: the merge commit
 
-One GraphQL query a list (branches: a hundred a page). A failure raises GitHubError, one line.
+One GraphQL query a list (branches: a hundred a page); `changed` and `runs` are conditional REST
+requests, whose 304 costs nothing of the rate limit. A failure raises GitHubError, one line.
 """
 from __future__ import annotations
 
 import re
+import time
 
 import requests
 
@@ -57,11 +61,13 @@ MAX_PAGES = 50  # 5000 branches: enough for any start box, and a bound on a sour
 
 
 class GitHubError(Exception):
-    """What GitHub's API answered instead, in one line; `status` its HTTP status (None: no answer)."""
+    """What GitHub's API answered instead, in one line; `status` its HTTP status (None: no answer);
+    `until`, where it says that a rate limit is exceeded, when to ask again (seconds since the epoch)."""
 
-    def __init__(self, message, status=None):
+    def __init__(self, message, status=None, until=None):
         super().__init__(message)
         self.status = status
+        self.until = until
 
 
 def slug(url: str) -> tuple[str, str] | None:
@@ -88,27 +94,61 @@ def graphql_url(api: str) -> str:
     return api.removesuffix("/v3") + "/graphql"
 
 
-def call(method: str, url: str, token: str, body=None) -> dict:
+def _limited_until(r, answer) -> float | None:
+    """When to ask again, where `r`, an answer that is an error, says that a rate limit is exceeded (GH-45);
+    None where it says something else."""
+    def number(header):
+        try:
+            return int(r.headers.get(header, ""))
+        except ValueError:
+            return None
+    said = answer if isinstance(answer, dict) else {}
+    errors = said.get("errors") if isinstance(said.get("errors"), list) else []
+    errors = [e for e in errors if isinstance(e, dict)]
+    message = " ".join(str(e.get("message") or "") for e in (said, *errors)) if said else r.text
+    after, left, reset = number("retry-after"), number("x-ratelimit-remaining"), number("x-ratelimit-reset")
+    if not (r.status_code == 429 or any(e.get("type") in ("RATE_LIMIT", "RATE_LIMITED") for e in errors)
+            or ((r.status_code == 403 or errors)
+                and (after is not None or left == 0 or "rate limit" in message.lower()))):
+        return None
+    if after is not None:
+        return time.time() + after
+    if reset is not None and not (left and left > 0):
+        return reset
+    return time.time() + 60
+
+
+def _send(method: str, url: str, token: str, body=None, etag: str | None = None) -> tuple:
+    """(GitHub's answer, its ETag); with `etag`, a conditional request: (None, etag) where it is unchanged."""
     try:
         r = requests.request(method, url, timeout=TIMEOUT, json=body, headers={
-            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            **({"If-None-Match": etag} if etag else {})})
     except requests.RequestException as e:
         raise GitHubError(" ".join(f"{method} {url}: {e}".split())) from None
+    if r.status_code == 304:
+        return None, etag
     try:
         answer = r.json() if r.content else {}
     except ValueError:  # not the API answering: a proxy's error page
-        raise GitHubError(f"{method} {url}: HTTP {r.status_code} {' '.join(r.text.split())[:200]}", r.status_code) from None
+        raise GitHubError(f"{method} {url}: HTTP {r.status_code} {' '.join(r.text.split())[:200]}", r.status_code,
+                          _limited_until(r, None)) from None
     if not r.ok or (isinstance(answer, dict) and answer.get("errors")):
         why = (answer.get("message") or answer.get("errors")) if isinstance(answer, dict) else answer
-        raise GitHubError(" ".join(f"{method} {url}: HTTP {r.status_code} {why}".split()), r.status_code)
-    return answer
+        raise GitHubError(" ".join(f"{method} {url}: HTTP {r.status_code} {why}".split()), r.status_code,
+                          _limited_until(r, answer))
+    return answer, r.headers.get("ETag")
+
+
+def call(method: str, url: str, token: str, body=None) -> dict:
+    return _send(method, url, token, body)[0]
 
 
 def query(api: str, token: str, text: str, **variables) -> dict:
     answer = call("POST", graphql_url(api), token, {"query": text, "variables": variables})
     repository = (answer.get("data") or {}).get("repository")
     if repository is None:
-        raise GitHubError(f"POST {graphql_url(api)}: no repository {variables.get('owner')}/{variables.get('name')}")
+        raise GitHubError(f"POST {graphql_url(api)}: no repository {variables.get('owner')}/{variables.get('name')}", 200)
     return repository
 
 
@@ -124,9 +164,23 @@ def pulls(api: str, token: str, owner: str, name: str) -> dict:
     return {"open": open_, "merged": (data.get("merged") or {}).get("nodes") or []}
 
 
-def runs(api: str, token: str, owner: str, name: str) -> list:
-    """The repo's latest workflow runs, newest first: one request (GH-41)."""
-    return call("GET", f"{api}/repos/{owner}/{name}/actions/runs?per_page=100", token).get("workflow_runs") or []
+def _runs_url(api: str, owner: str, name: str) -> str:
+    return f"{api}/repos/{owner}/{name}/actions/runs?per_page=100"
+
+
+def changed(api: str, token: str, owner: str, name: str, etags=(None, None)) -> tuple[bool, tuple]:
+    """Whether the repo's 50 pull requests updated last or its 100 latest workflow runs changed since they
+    had `etags`, and the ETags they have now (GH-42)."""
+    urls = (f"{api}/repos/{owner}/{name}/pulls?state=all&sort=updated&direction=desc&per_page=50", _runs_url(api, owner, name))
+    now = [_send("GET", url, token, etag=etag) for url, etag in zip(urls, etags)]
+    return any(answer is not None for answer, _ in now), tuple(etag for _, etag in now)
+
+
+def runs(api: str, token: str, owner: str, name: str, etag: str | None = None) -> tuple[list | None, str | None]:
+    """The repo's latest workflow runs, newest first, None where they still have `etag`, and their ETag:
+    one request (GH-41, GH-44)."""
+    answer, etag = _send("GET", _runs_url(api, owner, name), token, etag=etag)
+    return None if answer is None else answer.get("workflow_runs") or [], etag
 
 
 def issues(api: str, token: str, owner: str, name: str) -> list:

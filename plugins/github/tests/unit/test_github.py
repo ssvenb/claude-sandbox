@@ -182,7 +182,9 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
     assert "github" in said["plugins"] and said["notes"] == []
     assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z"},
                                 {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
-    assert {(m, p, t) for m, p, t, _ in github.requests} == {("POST", "/graphql", "tok"), ("GET", "/repos/o/r/actions/runs?per_page=100", "tok")}
+    assert {(m, p, t) for m, p, t, _ in github.requests} == {
+        ("POST", "/graphql", "tok"), ("GET", "/repos/o/r/actions/runs?per_page=100", "tok"),
+        ("GET", "/repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=50", "tok")}  # GH-42
     assert {json.dumps(b["variables"]) for *_, b in github.requests if b} <= {'{"owner": "o", "name": "r"}', '{"owner": "o", "name": "r", "after": null}'}
     close = lambda n, t: {"action": "close-pr", "arg": n, "plugin": "github", "option": "Close session and PR"}  # noqa: E731 GH-16
     shown = [{k: v for k, v in i.items() if k not in ("number", "head_branch", "fork", "draft", "reviews", "merged")}
@@ -255,14 +257,16 @@ def test_more_branches_than_it_lists_is_a_note(sb, github, viewed):
     assert said["notes"] == ["github branches: the repo has more than 50 branches; the start box lists those with the newest commits"]
 
 
-def test_a_failing_github_api_is_a_note_and_the_start_box_says_why(sb, github, viewed):
+def test_a_failing_github_api_fails_each_sources_call_with_its_answer(sb, github, viewed):
+    """GH-25, POLL-12: with no last result, nothing is listed; no `branches`, which the start box says."""
     project(sb)
     github.fail = 401
     said = viewed()
     assert said["lists"] == said["run_items"] == []
-    assert said["branches_error"].startswith("GitHub did not list them")
-    assert sorted(n.split(":")[0] for n in said["notes"]) == ["github branches", "github issues", "github pulls", "github runs"]
-    assert all(n.endswith(": HTTP 401 Bad credentials") for n in said["notes"])
+    assert "branches" not in said
+    notes = [n for n in said["notes"] if n.startswith("Plugin 'github': ")]
+    assert sorted(n.split(": ")[1] for n in notes) == [f"source '{s}'" for s in ("branch-ci", "branches", "issues", "pulls")]
+    assert all(n.endswith(": HTTP 401 Bad credentials") for n in notes)
 
 
 @pytest.mark.parametrize("token_auth", [None, {"tokens": []}])

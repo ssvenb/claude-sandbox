@@ -107,6 +107,16 @@ def test_a_not_described_view_replaces_no_described_one_but_one_not_described_ye
     assert views.kept({"lists": [1]}, blank) == {"lists": [1]}  # no word of it: described
 
 
+def test_a_view_whose_sources_were_all_called_and_failed_replaces_a_described_one():
+    """GH-21, WEB-329, POLL-39: no source has a result (not described, POLL-15), but each says why: the
+    driver gets it; while one was not called yet, the last view stays."""
+    def view(*calls):
+        return {"lists": [], "described": False, "sources": [{"plugin": "p", "source": str(n), "last_call": c} for n, c in enumerate(calls)]}
+    good, failed = {"lists": [1], "described": True, "sources": []}, view("failed", "failed")
+    assert views.kept(good, failed) is failed
+    assert views.kept(good, view("failed", "not yet")) is good
+
+
 def test_a_watch_starts_from_the_views_it_is_given_and_a_blank_answer_keeps_them(served):
     """A driver's views kept from an earlier Watch (the delegation service's: one a wait) stand
     while a new service has none."""

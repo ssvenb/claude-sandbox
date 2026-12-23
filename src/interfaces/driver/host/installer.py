@@ -341,6 +341,15 @@ def service_command(root: Path, name: str, data: dict) -> list[str]:
     return [command, *(job_command(root) if data.get("jobs") else [])]
 
 
+def started_from(name: str, data: dict) -> list[str]:
+    """The checkout's folders the daemon of service `name` (its folder in src/services/, its service.json
+    `data`) loads its code from (SVC-06): its own, the service interface's and the common one, and where
+    it loads the runtime port in its own process (`runtime`) the port's and the broker's, whose request
+    checks the port shares. Compared by their files' times alone (updated()): nothing here loads any of it."""
+    return [f"src/services/{name}", "src/services/interface", "src/common",
+            *(["src/orchestration", "src/broker"] if data.get("runtime") else [])]
+
+
 def unit_command(root: Path, name: str) -> list[str]:
     """The command the unit of service `name` (its folder in src/services/) runs in the checkout `root`,
     as install.sh registers it (SVC-03): what starts the service as its unit does."""
@@ -539,9 +548,11 @@ class Install:
             path = str(file.relative_to(self.root))
             # `jobs`: whether the service runs jobs without a run to hand it their command (the polling
             # service's, POLL-31): its unit's command is then given the driver interface's (service_command).
-            _keys(path, "the manifest", data, {"name", "description", "command", "jobs"}, ("name", "description", "command"))
-            if "jobs" in data and not isinstance(data["jobs"], bool):
-                raise Refused(f"{path}: jobs is true or false, not {json.dumps(data['jobs'])}")
+            # `runtime`: whether its daemon loads the runtime port, whose update restarts it too (started_from).
+            _keys(path, "the manifest", data, {"name", "description", "command", "jobs", "runtime"}, ("name", "description", "command"))
+            for key in ("jobs", "runtime"):
+                if key in data and not isinstance(data[key], bool):
+                    raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
             _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])
@@ -572,7 +583,7 @@ class Install:
                     raise Refused(f"{unit['name']} did not start: see journalctl --user -u {unit['name']}")
             if changed and was:  # another command than the one it runs (another checkout's, INST-70)
                 restart(unit["name"])
-            elif not changed and self.updated(name, unit["name"]):
+            elif not changed and self.updated(name, data):
                 restart(unit["name"])
                 ok(f"{unit['name']} (restarted: its files changed since it started)")
                 continue
@@ -601,14 +612,14 @@ class Install:
                 raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
         ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
 
-    def updated(self, service: str, unit: str) -> bool:
-        """SVC-06: whether the unit's daemon runs and a file it was started from (its service's, the
-        service interface's) changed since it started."""
-        started = unit_started(unit)
+    def updated(self, service: str, data: dict) -> bool:
+        """SVC-06: whether the service's daemon runs and a file it was started from (started_from)
+        changed since it started."""
+        started = unit_started(data["name"])
         if started is None:
             return False
         newest = 0.0
-        for folder in (self.root / "src/services" / f for f in (service, "interface")):
+        for folder in (self.root / f for f in started_from(service, data)):
             for f in folder.rglob("*"):
                 if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
                     newest = max(newest, f.stat().st_mtime)

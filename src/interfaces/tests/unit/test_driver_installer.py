@@ -6,6 +6,7 @@ import json
 import sys
 
 import pytest
+from support.harness import REPO
 
 from interfaces.driver.host import installer
 
@@ -278,7 +279,7 @@ def test_a_services_manifest_may_say_it_runs_jobs_and_names_no_job_command(tmp_p
     poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "jobs": True}
     i = install_of(tmp_path, monkeypatch, {"poll": poll})
     assert i.service_manifests() == [("poll", poll)]
-    for bad in ({**poll, "jobs": "yes"}, {**poll, "job": "src/interfaces/driver/host/views.py job"}):
+    for bad in ({**poll, "jobs": "yes"}, {**poll, "runtime": 1}, {**poll, "job": "src/interfaces/driver/host/views.py job"}):
         (tmp_path / "src/services/poll/service.json").write_text(json.dumps(bad))
         with pytest.raises(installer.Refused, match="service.json"):
             i.service_manifests()
@@ -325,21 +326,58 @@ def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypa
             i.lingering()
 
 
-def test_a_running_daemon_is_updated_when_its_or_the_interfaces_files_are_newer_than_its_start(tmp_path, monkeypatch):
-    """SVC-06."""
+@pytest.mark.parametrize("changed, runtime, restarts", [
+    ("src/services/credentials/host/daemon.py", False, True), ("src/services/interface/wire.py", False, True),
+    ("src/common/host/__init__.py", False, True),
+    ("src/orchestration/host/docker.py", True, True), ("src/broker/sandbox_api.py", True, True),
+    ("src/orchestration/host/docker.py", False, False), ("src/broker/sandbox_api.py", False, False),
+    ("src/services/poll/host/daemon.py", True, False),  # another service's
+    ("src/services/credentials/tests/unit/test_x.py", True, False),
+])
+def test_SVC_06_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_newer_than_its_start(
+        tmp_path, monkeypatch, changed, runtime, restarts):
+    """SVC-06: its own files, the service interface's, the common ones, and of a service whose manifest
+    says `runtime` the runtime port's and the broker's request checks, which its daemon loads too."""
     import os
-    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "x"}})
-    (tmp_path / "src/services/interface").mkdir()
-    code = tmp_path / "src/services/interface/wire.py"
+    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "x",
+                                                           **({"runtime": True} if runtime else {})}})
+    [(name, data)] = i.service_manifests()
+    code = tmp_path / changed
+    code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text("")
-    os.utime(code, (1000, 1000))
-    os.utime(tmp_path / "src/services/credentials/service.json", (1000, 1000))
+    for f in (tmp_path / "src").rglob("*"):
+        os.utime(f, (1000, 1000))
     monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
-    assert not i.updated("credentials", "c.service")
+    assert not i.updated(name, data)
     os.utime(code, (3000, 3000))
-    assert i.updated("credentials", "c.service")
+    assert i.updated(name, data) is restarts
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
-    assert not i.updated("credentials", "c.service")
+    assert not i.updated(name, data)
+
+
+LOADED = """
+import importlib, json, sys
+from pathlib import Path
+src = Path(sys.argv[1])
+sys.path.insert(0, str(src))
+importlib.import_module(f"services.{sys.argv[2]}.host.daemon")
+print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in list(sys.modules.values())
+                         if getattr(m, "__file__", None) and Path(m.__file__).is_relative_to(src)})))
+"""
+
+
+@pytest.mark.parametrize("service", sorted(p.parent.name for p in (REPO / "src/services").glob("*/service.json")))
+def test_SVC_06_what_a_services_daemon_loads_is_what_an_update_restarts_it_for(service):
+    """The manifests held to the daemons: a layer one starts to load is one its manifest says."""
+    import subprocess
+    import sys
+    data = json.loads((REPO / "src/services" / service / "service.json").read_text())
+    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), service], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    folders = installer.started_from(service, data)
+    left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2) and not any(f.startswith(folder + "/") for folder in folders)]
+    assert not left, f"{service}'s daemon loads files no update restarts it for: {left}"
+    assert data.get("runtime", False) is any(f.startswith("src/orchestration/") for f in json.loads(done.stdout))
 
 
 def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):

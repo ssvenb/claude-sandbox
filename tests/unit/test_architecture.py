@@ -239,12 +239,23 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 
 # --- the rules -----------------------------------------------------------------------------------
 
+# The one path past a layer: install.sh's part for the services restarts a daemon whose code changed since it
+# started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are.
+# It loads and runs none of them, so only a path is excepted here, never an import; and it has them from
+# nowhere else, as it runs before there is any service to ask.
+COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker"}}
+
+
+def excepted(path: str, used: str, how: str) -> bool:
+    return used in COMPARES_FILE_TIMES_OF.get(path, ()) and how.startswith("names the path")
+
+
 def violations() -> list[str]:
     patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
     wrong = []
     for path in FILES:
         for used, how in uses(path, (REPO / path).read_text(), patterns, functions).items():
-            if not allowed(component_of(path), used):
+            if not allowed(component_of(path), used) and not excepted(path, used, how):
                 wrong.append(f"{path} ({component_of(path)}) {how}: it may not use {used}")
     return sorted(wrong)
 
@@ -252,6 +263,16 @@ def violations() -> list[str]:
 def test_every_layer_uses_only_what_it_may():
     wrong = violations()
     assert not wrong, "The layering (ARCHITECTURE.md) is broken:\n  " + "\n  ".join(wrong)
+
+
+def test_the_installers_exception_is_for_paths_alone_and_for_what_it_names():
+    path = "src/interfaces/driver/host/installer.py"
+    patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
+    for text, passes in (('X = "src/orchestration"\n', True), ('X = "src/broker"\nY = "src/services/interface"\n', True),
+                         ('from orchestration.host import runtime\nX = "src/orchestration"\n', False),
+                         ("from services.interface import wire\n", False), ('X = "src/services/sandbox/host/sandbox.py"\n', False)):
+        assert all(excepted(path, used, how) for used, how in uses(path, text, patterns, functions).items()) is passes, text
+    assert not excepted("src/interfaces/driver/host/runs.py", "orchestration", "names the path src/orchestration")
 
 
 def test_every_component_is_one_the_rules_know():
@@ -303,7 +324,8 @@ def test_only_the_services_reach_layer_two():
     """The runtime is the services': what a plugin or an agent needs of it, the sandbox service does
     for them (`runtime`, `register_container`), and it starts a run's container."""
     patterns, functions = path_patterns(["orchestration"]), {}
-    reaching = {component_of(p) for p in FILES if "orchestration" in uses(p, (REPO / p).read_text(), patterns, functions)}
+    reaching = {component_of(p) for p in FILES
+                if (how := uses(p, (REPO / p).read_text(), patterns, functions).get("orchestration")) and not excepted(p, "orchestration", how)}
     assert reaching and all(layer(c) == SERVICE_LAYER for c in reaching), reaching
 
 

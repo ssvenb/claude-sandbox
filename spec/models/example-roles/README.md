@@ -14,7 +14,7 @@ researches and what the reviewer checks on its pull request (ORC-197..206, ORC-2
 PoC engineer experiments in `lab/`, what the reviewer checks on its pull request and where the lead
 hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research
 assumptions to experiments to requirements (ORC-260..266): the researcher, or the requirements
-engineer, takes a PoC engineer's results on a base that holds its experiments (ORC-256, ORC-265), and
+engineer, takes a PoC engineer's results on the integration branch, once its pull request is merged there (ORC-256, ORC-265), and
 CI checks the trace (CI-23). A researcher and a PoC engineer take
 their pull requests through the same states as a coder (ORC-207, ORC-250): "Coder" in the diagram
 stands for any of them, and the lead uses a researcher's or a PoC engineer's results only once its pull
@@ -46,17 +46,17 @@ stateDiagram-v2
     state "Lead asks the user how to go on" as StepIn
     state "Repository done" as Done
     state "Integration branch created" as IntBranch
-    state "Part merged into the integration branch" as PartMerged
+    state "Pull request merged into the integration branch" as PartMerged
     state "Coder opens the pull request from the integration branch, then a reviewer" as Final
     state "A person merges" as Person
 
     [*] --> Plan
-    Plan --> IntBranch : the work split into more than one part: create_branch first (ORC-193)
-    IntBranch --> Plan : each part, its sessions with the integration branch as target and base (ORC-193)
+    Plan --> IntBranch : none yet, and the work split into more than one part or a researcher or PoC engineer to start, even a single one: create_branch first (ORC-193)
+    IntBranch --> Plan : each part, or the whole work as one, its sessions with the integration branch as target and base (ORC-193)
     Plan --> RE : the task changes a requirement and spec/REQUIREMENTS.md exists (ORC-164)
-    Plan --> RDraft : optional, a deeper technical analysis needed, on the integration branch where there is one (ORC-212)
+    Plan --> RDraft : optional, a deeper technical analysis needed or a PoC engineer's verdicts to relay, the integration branch as target and base, once any work it builds on is merged there (ORC-212, ORC-256)
     RDraft --> Draft : the researcher takes its pull request through the coder's states (ORC-207)
-    Plan --> PDraft : optional, assumptions or concepts to test, a researcher's only after its pull request is approved and on a base that holds that research, the integration branch as target where there is one (ORC-253)
+    Plan --> PDraft : optional, assumptions or concepts to test, the integration branch as target and base, once any work it builds on, such as a researcher's, is merged there (ORC-253)
     PDraft --> Draft : the PoC engineer takes its pull request through the coder's states (ORC-250)
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)
@@ -78,8 +78,8 @@ stateDiagram-v2
     Stopped --> StepIn : the cycle is stuck (ORC-147)
     Approved --> Done : into the default branch: lead checks the CI only now, not done before it is green (ORC-104)
     Approved --> PartMerged : into an integration branch, CI green: lead merges a part's, a researcher's or a PoC engineer's unless merged already (ORC-194)
-    PartMerged --> Plan : the next part, from the integration branch (ORC-193)
-    PartMerged --> Final : every part merged (ORC-195)
+    PartMerged --> Plan : the next part, researcher or PoC engineer, from the integration branch (ORC-193, ORC-212, ORC-253)
+    PartMerged --> Final : every pull request of the task's work merged, none still to come (ORC-195)
     Final --> Verdict : reviewed as one pull request, checking it holds the approved parts (ORC-196)
     Done --> Person : the pull request into the default branch (ORC-195)
     Person --> [*]

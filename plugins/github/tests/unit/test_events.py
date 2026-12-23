@@ -1,8 +1,6 @@
-"""plugins/github: its events functions on `pulls` and `branch-ci` (GH-34..GH-41), what `pulls` returns
-for them (GH-35) and `branch-ci`'s one request (GH-41), run in-process on results as the sources return
-them."""
+"""plugins/github: its events functions on `pulls` and `branch-ci` (GH-34..GH-41), run in-process on
+results as the sources return them. What the sources ask GitHub: test_polling.py."""
 import json
-import types
 
 import pytest
 from support.harness import REPO, load
@@ -107,25 +105,9 @@ def test_each_branchs_latest_commit_whose_runs_all_finished_gives_its_ci_event(p
         ("github.branch.ci-failed", "a2", "r21")]
 
 
-def test_branch_ci_returns_the_runs_it_read_in_one_request_without_a_forks(plugin, monkeypatch):
-    """GH-41: the runs' fields its events function takes; a fork's run is no branch of the repo's."""
-    asked = []
-    github = types.SimpleNamespace(GitHubError=Exception, runs=lambda *a: asked.append(a) or [
-        {**run(2, "a", "a1"), "head_repository": {"full_name": "o/r"}, "extra": 1},
-        {**run(1, "a", "f1"), "head_repository": {"full_name": "fork/r"}}])
-
-    class Project:
-        def __init__(self, view, note):
-            self.token, self.slug, self.github, self.api, self.view = "t", ("o", "r"), github, "api", view
-        ask = plugin.Project.ask
-    monkeypatch.setattr(plugin, "Project", Project)
-    assert plugin.branch_ci(types.SimpleNamespace(note=lambda t: None)) == {"workflow_runs": [run(2, "a", "a1")]}
-    assert asked == [("api", "t", "o", "r")]
-
-
-def test_a_failed_request_between_two_good_results_replays_nothing(plugin):
-    """POLL-41, GH-25: a source's failed request ({}: no token, a GitHub error) is no previous result, so
-    the good result after it gives no events; nor does the failed one itself."""
+def test_a_result_without_a_token_between_two_good_ones_replays_nothing(plugin):
+    """POLL-41: a source's result without a token ({}) is no previous result, so the good result after it
+    gives no events; nor does that one itself."""
     good = pulls(pr(3, status="ok", reviews=[(9, "rita", "CHANGES_REQUESTED")]), pr(9, merged=True))
     assert plugin.pull_events(good, {}) == [] and plugin.pull_events({}, good) == []
     runs = {"workflow_runs": [run(20, "a", "a1")]}

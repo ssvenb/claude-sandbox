@@ -3,6 +3,7 @@ plugins, and the project's view (the polling service's jobs, composed as it comp
 import http.server
 import json
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -71,6 +72,8 @@ def github(sb, request):
                 out, status = {"message": "Bad credentials"}, api.fail
             elif self.path.split("?")[0].endswith("/actions/runs"):  # the repo's workflow runs (GH-41)
                 out, status = {"total_count": len(api.runs), "workflow_runs": api.runs}, 200
+            elif re.fullmatch(r"/repos/[^/]+/[^/]+/pulls", self.path.split("?")[0]):  # whether they changed (GH-42)
+                out, status = [], 200
             else:
                 out, status = {"message": "Not Found"}, 404
             data = json.dumps(out).encode()

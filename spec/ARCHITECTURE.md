@@ -589,24 +589,24 @@ made and started, and none of the port's operations needs one.
 | Operation | Takes → answers | On Docker (the broker) | On Kubernetes, later |
 |---|---|---|---|
 | `workload.run` | a workload; attached to the caller's input, output and terminal → its exit status, or detached → its name | `sandbox.create`, `sandbox.start` | create a pod, attach |
-| `workload.exec` | name, `command`, `user`, `workdir`, input → exit status, output | `sandbox.exec` | exec, `user` and `workdir` set by a wrapping command |
-| `workload.list`, `workload.inspect` | `labels`, or a name → `{id, name, image, state, started, labels, ports, mounts}`, `state` one of `waiting`, `running`, `ended` | `sandbox.list`, `sandbox.inspect` | list, get |
-| `workload.log` | name, `tail` → its output | `sandbox.logs` | log |
-| `workload.remove` | name; ended first where it runs → whether there was one | `sandbox.remove` | delete |
-| `image.build` | `name`, a context directory or a recipe's text (a Dockerfile), `args`, `labels`, `newest_bases` → exit status, output | `image.build` | a builder and a registry |
-| `image.list`, `image.remove` | `name` or `built`; ids → images `{id, names, labels, created}`; the ids removed | `image.list`, `image.remove` | the registry |
-| `runtime.info` | → `{nested_containers}` (RTM-05) | `host.info` | the cluster's runtime classes |
+| `workload.exec` | name, `command` (a list: the whole argv), `user`, `workdir`, `input` → `{exit, stdout, stderr}` | `sandbox.exec` | exec, `user` and `workdir` set by a wrapping command |
+| `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, started, labels, ports, mounts}`, `state` one of `waiting`, `running`, `ended` | `sandbox.list`, `sandbox.inspect` | list, get |
+| `workload.log` | name, `tail` → its output, a text | `sandbox.logs` | log |
+| `workload.remove` | name; ended first where it runs → `true`, or `false` where there was none | `sandbox.remove` | delete |
+| `image.build` | `name`, `context` (a context directory) or `recipe` (a recipe's text: a Dockerfile), `args`, `labels`, `newest_bases` → `{exit, output}`, also when the build fails | `image.build` | a builder and a registry |
+| `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; the list of the ids removed | `image.list`, `image.remove` | the registry |
+| `runtime.info` | → `{nested_containers}`, `true` or `false` (RTM-05) | `host.info` | the cluster's runtime classes |
 
 | A workload's field | Means | On Docker |
 |---|---|---|
 | `name`, `labels`, `image` | what it is called, whose it is, what it starts from (an image's name or id) | the same |
-| `command`, `args` | the program in place of the image's own; its arguments | `entrypoint`, `command` |
+| `command`, `args` | the program in place of the image's own, a string (one program; `workload.exec`'s `command` is a list, the whole argv); its arguments, a list | `entrypoint`, `command` |
 | `env` | its environment, every value a secret (SEC-92) | `env`, in the API's body |
-| `user`, `workdir` | whom it runs as (a number, or a name of the image's), where it starts | the same |
-| `mounts` | `{source, target, readonly}`; `source` is `{host_path}` today | `mounts` |
-| `features` | more than a plain workload has, by name: `tun`, `net_admin`, `kvm`, `nested_containers` (container engines of its own inside) | `tun`, `net_admin`, `kvm`, `sysbox` |
+| `user`, `workdir` | whom it runs as (always a string: a name, a uid or `uid:gid`), where it starts | the same |
+| `mounts` | a list of `{source, target, readonly}`; `source` is `{host_path}` today | `mounts` |
+| `features` | more than a plain workload has, a list of names: `tun`, `net_admin`, `kvm`, `nested_containers` (container engines of its own inside) | `tun`, `net_admin`, `kvm`, `sysbox` |
 | `network` | `outbound` (out to the internet, reached by nobody unless `ports` says so) or `none` | `bridge`, `none` |
-| `ports` | `{port, host_ip, host_port}` it is reached at on the host | `ports` |
+| `ports` | a list of `{port, host_ip, host_port}` it is reached at on the host | `ports` |
 | `terminal`, `input` | it has a terminal; its input stays open for the caller | `tty`, `interactive` |
 | `unprivileged` | no capability, and no way to gain one | `drop_capabilities` |
 | `reaper` | an init process as its PID 1 (AGT-89) | `init` |

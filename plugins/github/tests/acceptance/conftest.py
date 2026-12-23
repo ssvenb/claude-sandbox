@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 import pytest
-from support.harness import FakeDocker
+from support.harness import FakeDocker, load
 
 from interfaces.driver.host import runs
 
@@ -137,6 +137,7 @@ def wrapper(sb, creds):
 #     PUT  /repos/{owner}/{repo}/pulls/{number}/merge     {"merge_method", "sha"}: merges it (200 {"sha", "merged"});
 #                                                         409 where `sha` is not its head; 405 where it is not open
 
+import hashlib  # noqa: E402
 import http.server  # noqa: E402
 import re  # noqa: E402
 import threading  # noqa: E402
@@ -191,12 +192,15 @@ def peer_pid(port: int):
 class RestGitHub:
     """The stand-in GitHub (see above). `.branches` {name: sha}, `.pulls`, `.reviews`, `.checks`,
     `.statuses`; `.fail` {(method, path regex): (status, message)}; `.requests`: [(method, path, token,
-    body, the asking process's lineage)]."""
+    body, the asking process's lineage)]; `.log`: each request with its answer (`method`, `path`, `asked`
+    its If-None-Match, `status`, `out` what the answer holds, a 304's too). A GET's 200 has an `ETag`, and
+    is a `304` where the request's If-None-Match names it. A route may answer (status, out, headers), and a
+    status None for no answer at all."""
 
     def __init__(self):
         self.branches = {"main": MAIN_HEAD}
         self.pulls, self.reviews, self.checks, self.statuses = {}, {}, {}, {}
-        self.fail, self.requests = {}, []
+        self.fail, self.requests, self.log = {}, [], []
         self.merges = iter(f"{n:040x}" for n in range(0xd00d, 0xd00d + 1000))
         fake = self
 
@@ -211,9 +215,21 @@ class RestGitHub:
                 token = (self.headers.get("Authorization") or "").split()[-1:] or [""]
                 path = self.path.split("?", 1)[0]
                 fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address[1]))))
-                status, out = fake.route(self.command, path, body)
-                data = json.dumps(out).encode()
+                status, out, *more = fake.route(self.command, path, body, **fake.takes(self.path))
+                if status is None:  # no answer at all: the connection ends
+                    fake.log.append(types.SimpleNamespace(method=self.command, path=path, asked=None, status=None, out=None))
+                    self.close_connection = True
+                    return
+                headers, data = dict(more[0]) if more else {}, json.dumps(out).encode()
+                asked = self.headers.get("If-None-Match")
+                if self.command == "GET" and status == 200:  # a conditional request, as GitHub answers it
+                    headers["ETag"] = f'W/"{hashlib.sha256(data).hexdigest()}"'
+                    if headers["ETag"].removeprefix("W/") in (asked or ""):
+                        status, data = 304, b""
+                fake.log.append(types.SimpleNamespace(method=self.command, path=path, asked=asked, status=status, out=out))
                 self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -226,6 +242,10 @@ class RestGitHub:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def takes(self, url) -> dict:
+        """What a request's query string is handed to `route` as: nothing, but where a fixture's needs it."""
+        return {}
 
     def pull(self, number, *, base=INTEGRATION, state="open", draft=False, merged=False, head="c" * 40,
              reviews=(("ann", "APPROVED"),), checks=(("ci", "completed", "success"),), statuses=()):
@@ -331,7 +351,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
         daemon.extra.update({n: os.environ[n] for n in ("HOME", "SANDBOX_SETTINGS_DIR", "GITHUB_API_URL")})
         daemon.start(wait=True)
 
-    w = types.SimpleNamespace(github=gh, host_token=HOST_TOKEN, main_head=MAIN_HEAD, integration=INTEGRATION)
+    w = types.SimpleNamespace(tmp=sb.tmp, github=gh, host_token=HOST_TOKEN, main_head=MAIN_HEAD, integration=INTEGRATION)
     w.group = {"plugins": {"github": {"enabled": True},
                            "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
     w.project = {"group": "work", "repo": f"https://github.com/{OWNER}/{NAME}"}
@@ -367,3 +387,6 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     gh.close()
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+
+hub = load("plugins/github/tests/acceptance/hub.py").hub  # the stand-in world of the plugin's sources
+worker = load("plugins/github/tests/acceptance/hub.py").worker  # a source's job worker, its clock the test's

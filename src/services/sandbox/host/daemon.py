@@ -406,9 +406,13 @@ class Sandbox(Service):
         return (TIED,)  # till its containers are gone (_untie)
 
     def _close_run(self, call, run, why=None):
-        """close_run: answered once the run's job has run its on_exit hooks and ended (or was killed);
-        `why` the run's start abandoned, logged (LOG-18)."""
+        """close_run: answered once the containers tied to the session are gone, or have had their time, and
+        the run's job has run its on_exit hooks and ended (or was killed); `why` the run's start
+        abandoned, logged (LOG-18)."""
+        untied = self.untied.get(run)
         super()._close_run(call, run, why)
+        if untied is not None:
+            untied.wait(UNTIE)
         ended = self.ended.get(f"closed:{run}")
         if ended is not None:
             ended.wait(ENDED)

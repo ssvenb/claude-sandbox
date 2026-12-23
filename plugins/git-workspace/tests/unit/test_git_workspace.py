@@ -225,35 +225,58 @@ def test_git_workspace_says_when_git_fails_rather_than_list_no_changes(tmp_path)
     assert done.returncode != 0 and done.stdout == "" and "not a git repository" in done.stderr.lower()
 
 
-def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb):
+@pytest.fixture
+def in_run(sb):
+    """`in_run(**docker)`: the run abc123 open on a sandbox service in the test's HOME, over a stand-in docker so
+    made: (that docker, `changes(*args)`: changes.py as the web UI server runs it, SVC-67)."""
+    from interfaces.service.host.client import sign
+    from interfaces.service.host.sandbox import RunSandbox
+    from support.stages import ensure_daemon
+    started = []
+
+    def go(**how):
+        docker = sb.docker(**how)
+        env = sb._env({"WEB_RUN_ID": "abc123"})
+        started.append(ensure_daemon(env, "sandbox"))
+        RunSandbox(None, env).open_run("abc123-0f0f0f0f", os.getpid(), env)
+        env["SANDBOX_SERVICE_TOKEN"] = sign("plugin:git-workspace@abc123-0f0f0f0f", env)
+        return docker, lambda *args, cwd: subprocess.run([REPO / "plugins/git-workspace/host/changes.py", *args], cwd=cwd,
+                                                         env=env, capture_output=True, text=True)
+    yield go
+    for daemon in started:
+        if daemon is not None:
+            daemon.stop()
+
+
+def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb, in_run):
     """The checkout's .git/config is the agent's: git on the host would run its core.fsmonitor as you."""
     checkout = sb.tmp / "checkout"
     checkout.mkdir()
     subprocess.run(["git", "init", "-q", checkout], check=True)
     planted = sb.tmp / "planted"
     subprocess.run(["git", "-C", checkout, "config", "core.fsmonitor", f"touch {planted}; false"], check=True)
-    # The agent user by number: the entrypoint renumbers `node`, which `docker exec -u node` misses.
-    docker = sb.docker(on_exec='if [ "$3" = 0 ]; then echo 999:1000; exit; fi\n'
-                               f'cat >"{sb.tmp}/stdin"; echo "[]"\n')
-    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "trunk"], cwd=checkout,
-                          env=sb._env({"WEB_RUN_ID": "abc123"}), check=True, capture_output=True, text=True)
-    assert json.loads(done.stdout) == [] and not planted.exists()
-    assert docker.calls("exec") == [["exec", "--user", "0", "sandbox-abc123", "sh", "-c", 'echo "$(id -u node):$(id -g node)"'],
-                                    ["exec", "--user", "999:1000", "--workdir", "/workspace", "--interactive",
-                                     "sandbox-abc123", "python3", "-", "trunk"]]
+    # The agent user by number: the entrypoint renumbers `node`, which a command started as `node` misses.
+    docker, changes = in_run(on_exec='if [ "$3" = 0 ]; then echo 999:1000; exit; fi\n'
+                                     f'cat >"{sb.tmp}/stdin"; echo "[]"\n')
+    docker.running("sandbox-abc123")
+    done = changes("trunk", cwd=checkout)
+    assert done.returncode == 0 and json.loads(done.stdout) == [] and not planted.exists(), done.stderr
+    who, asked = docker.calls("exec")
+    assert who[1:3] == ["--user", "0"] and who[-3:] == ["sh", "-c", 'echo "$(id -u node):$(id -g node)"']
+    assert asked[1:6] == ["--user", "999:1000", "--workdir", "/workspace", "--interactive"] and asked[-3:] == ["python3", "-", "trunk"]
     assert (sb.tmp / "stdin").read_text() == (REPO / "plugins/git-workspace/host/changes.py").read_text()
-    subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "--diff", "", "a.txt"], cwd=checkout,
-                   env=sb._env({"WEB_RUN_ID": "abc123"}), check=True, capture_output=True)  # SEC-26: a diff too
-    assert docker.calls("exec")[-1][-6:] == ["sandbox-abc123", "python3", "-", "--diff", "", "a.txt"] and not planted.exists()
+    assert changes("--diff", "", "a.txt", cwd=checkout).returncode == 0  # SEC-26: a diff too
+    assert docker.calls("exec")[-1][-5:] == ["python3", "-", "--diff", "", "a.txt"] and not planted.exists()
 
 
-def test_git_workspace_says_when_the_runs_container_has_no_agent_user(sb):
-    sb.stub("docker", 'echo "Error: No such container: sandbox-abc123" >&2; exit 1')
-    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=sb.tmp,
-                          env=sb._env({"WEB_RUN_ID": "abc123"}), capture_output=True, text=True)
+def test_git_workspace_says_when_the_runs_container_has_no_agent_user_or_is_not_there(sb, in_run):
+    docker, changes = in_run(on_exec="echo no such user >&2; exit 1\n")
+    gone = changes(cwd=sb.tmp)
+    assert (gone.returncode, gone.stdout) == (1, "") and "changes.py: sandbox-abc123: " in gone.stderr and "No such container" in gone.stderr
+    docker.running("sandbox-abc123")
+    done = changes(cwd=sb.tmp)
     assert (done.returncode, done.stdout) == (1, "")
-    assert done.stderr.startswith("changes.py: no agent user in sandbox-abc123: ")
-    assert "No such container: sandbox-abc123" in done.stderr
+    assert done.stderr == "changes.py: no agent user in sandbox-abc123: no such user\n"
 
 
 def test_git_workspace_leaves_out_a_nested_repository(tmp_path):

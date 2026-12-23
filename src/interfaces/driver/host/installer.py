@@ -608,7 +608,7 @@ class Install:
         if started is None:
             return False
         newest = 0.0
-        for folder in (self.root / "src/services" / service, self.root / "src/services/interface"):
+        for folder in (self.root / "src/services" / f for f in (service, "interface")):
             for f in folder.rglob("*"):
                 if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
                     newest = max(newest, f.stat().st_mtime)

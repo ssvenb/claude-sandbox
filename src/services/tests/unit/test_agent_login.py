@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from services.agent.host import daemon as agent_daemon
-from services.agent.host.client import AgentService, Error
+from interfaces.service.host.agent import AgentService, Error
 from services.interface import wire
 
 KEY = b"k" * 32

@@ -1,5 +1,5 @@
-"""src/interfaces/driver/host/delegation.py: the delegation contract for a driver that serves it, and
-what of the configuration it checks requests against."""
+"""src/interfaces/driver/host/delegation.py: the delegation contract for the driver that does what it
+asks, and what of the configuration it checks requests against."""
 import json
 
 import pytest
@@ -9,8 +9,7 @@ from services.delegation.host import contract
 
 
 def test_a_driver_speaks_the_services_contract_through_its_interface():
-    assert (delegation.check, delegation.declared, delegation.Refused, delegation.OPS) == (
-        contract.check, contract.declared, contract.Refused, contract.OPS)
+    assert (delegation.check, delegation.Refused, delegation.OPS) == (contract.check, contract.Refused, contract.OPS)
     assert delegation.SOCKET == "sessions.sock"
     assert not hasattr(delegation, "starter_env")  # what a session starts with is what its run's open handed over
 

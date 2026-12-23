@@ -39,7 +39,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
     monkeypatch.setenv("WEB_BASE", "/plugins/vs-code/0a1b2c")
     mirror = "/home/me/.agent-workspaces/proj-20261112-0a1b2c"
     request = vscode.run(mirror, "/home/me/.local/share/claude-sandbox/vscode/0a1b2c", "0a1b2c")
-    mounts = [(m["source"], m["target"], m.get("readonly", False)) for m in request["mounts"]]
+    mounts = [(m["source"]["host_path"], m["target"], m["readonly"]) for m in request["mounts"]]
     store = "/home/me/.local/share/claude-sandbox/vscode/0a1b2c"
     assert mounts[:6] == [(f"{store}/data", "/data", False),
                           # every directory on the way to the trust settings a mount point: none can be moved aside
@@ -52,12 +52,11 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
     assert mounts[6][1:] == ("/opt/vscode", True) and len(mounts) == 7
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
     assert request["network"] == "none"
-    assert request["drop_capabilities"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
-    assert request["command"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
+    assert request["unprivileged"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
+    assert request["args"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
     assert request["env"]["WEB_SOCKET"] == "/tmp/sandbox-x/socket/socket" and request["env"]["WEB_FOLDER"] == mirror
-    sys.path.insert(0, str(REPO / "src/broker"))
-    import sandbox_api
-    sandbox_api.check("sandbox.create", request)  # a request the broker takes
+    from orchestration.host import runtime
+    runtime.check("workload.run", request)  # a workload the port takes
 
 
 def test_vscode_settings_are_applied_over_the_ones_already_there(tmp_path, vscode):
@@ -102,24 +101,32 @@ class Exec(Exception):
 
 @pytest.fixture
 def execs(monkeypatch, vscode):
-    """vscode.py's execvp, and what it asks of the host's Docker (sandbox_docker), recorded:
-    .execvp (file, argv), .runs (each Docker method called, its arguments)."""
-    did = types.SimpleNamespace(runs=[])
+    """vscode.py's execvp, and what it asks of the sandbox service, recorded: .execvp (file, argv), .runs (each
+    operation, its fields). `.build` the image's build's answer, `.states` its container's as it is looked at."""
+    did = types.SimpleNamespace(runs=[], build={"exit": 0, "output": ""}, states=["running", "ended"])
 
     def execvp(file, argv):
         did.execvp = (file, argv)
         raise Exec
     monkeypatch.setattr(vscode.os, "execvp", execvp)
 
-    class Docker:
-        def __getattr__(self, method):
-            def call(*args, **kw):
-                did.runs.append((method, args, kw))
-                return {"create": "cid", "start": 0, "build": 0}.get(method)
-            return call
+    class Sandbox:
+        def runtime(self, op, args):
+            did.runs.append((op, args))
+            if op == "image.build":
+                return did.build
+            state = did.states.pop(0)
+            if isinstance(state, Exception):
+                raise state
+            return {"state": state}
+
+        def register_container(self, spec):
+            did.runs.append(("register_container", spec))
+            return spec["name"]
     sys.path.insert(0, str(REPO / "src"))
-    from services.sandbox.host import docker as sandbox_docker
-    monkeypatch.setattr(sandbox_docker, "connect", lambda: Docker())
+    from interfaces.service.host.sandbox import RunSandbox
+    monkeypatch.setattr(RunSandbox, "own", classmethod(lambda cls, env=None: Sandbox()))
+    monkeypatch.setattr(vscode, "LOOK", 0)
     return did
 
 
@@ -138,18 +145,34 @@ def runs(monkeypatch, tmp_path):
                                  store=tmp_path / "share/claude-sandbox/vscode/0a1b2c")
 
 
-def test_vscode_builds_its_image_and_replaces_a_server_of_the_run_before_this_one(runs, vscode, execs):
+def test_vscode_builds_its_image_and_has_its_container_tied_to_the_session_lasting_as_long(runs, vscode, execs):
     with pytest.raises(SystemExit) as done:
         vscode.main([str(runs.mirrors)])
     assert (runs.store / "data/data/User/settings.json").read_text() == ""  # made as you, not by docker as root
     assert json.loads((runs.store / "settings.json").read_text())["security.workspace.trust.enabled"] is True
     name = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
     dockerfile = (REPO / "plugins/vs-code/vscode.Dockerfile").read_text()
-    assert execs.runs == [("build", ("claude-sandbox-vscode",), {"dockerfile": dockerfile, "quiet": True}),
-                          ("remove", (name,), {"force": True}),
-                          ("create", (), vscode.run(str(runs.mirror), runs.store, "0a1b2c")),
-                          ("start", ("cid",), {"attach": True})]
-    assert done.value.code == 0  # the server's own status
+    look = ("workload.inspect", {"name": name})
+    assert execs.runs == [("image.build", {"name": "claude-sandbox-vscode", "recipe": dockerfile}),
+                          ("register_container", vscode.run(str(runs.mirror), runs.store, "0a1b2c")), look, look]
+    assert done.value.code == f"vscode.py: the container {name} has ended"  # what the page says where it never listened
+
+
+@pytest.mark.parametrize("kind, over", [("not_found", True), ("refused", True), ("failed", False)])
+def test_vscode_lasts_while_the_sandbox_service_cannot_say_and_ends_with_the_session(vscode, execs, kind, over):
+    """A restart of the service ends no VS Code; a run whose session has ended (refused) or whose container
+    is gone does."""
+    from interfaces.service.host.client import Error
+    from interfaces.service.host.sandbox import RunSandbox
+    execs.states = [Error(kind, "x")]
+    assert vscode.ended(RunSandbox.own(), "c") is over
+
+
+def test_vscode_whose_image_does_not_build_says_so_and_starts_nothing(runs, vscode, execs, capsys):
+    execs.build = {"exit": 3, "output": "no such base"}
+    with pytest.raises(SystemExit, match="did not build"):
+        vscode.main([str(runs.mirrors)])
+    assert "no such base" in capsys.readouterr().err and [op for op, _ in execs.runs] == ["image.build"]
 
 
 def test_vscode_puts_the_trust_settings_back_on_every_start(runs, vscode, execs):
@@ -170,7 +193,7 @@ def test_vscode_serves_no_run_without_a_mirror(runs, vscode, execs, monkeypatch)
     assert execs.runs == []
 
 
-def test_vscode_removes_the_runs_container_and_data_once_the_run_is_deleted(runs, vscode, execs, monkeypatch):
+def test_vscode_removes_the_runs_data_once_the_run_is_deleted(runs, vscode, execs, monkeypatch):
     other = runs.store.parent / "ffffff"
     (runs.store / "data/data").mkdir(parents=True)
     other.mkdir()
@@ -178,7 +201,7 @@ def test_vscode_removes_the_runs_container_and_data_once_the_run_is_deleted(runs
     with pytest.raises(SystemExit) as done:
         vscode.main([])
     assert done.value.code == 0 and not runs.store.exists() and other.exists()
-    assert execs.runs == [("remove", (f"claude-sandbox-vscode-{os.getuid()}-0a1b2c",), {"force": True})]
+    assert execs.runs == []  # its container went with the run's session (SBX-14)
 
 
 def test_vscode_in_its_container_serves_on_the_socket_offline_with_the_settings_applied(monkeypatch, vscode, execs):

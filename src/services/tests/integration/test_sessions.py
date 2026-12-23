@@ -16,7 +16,7 @@ from support.harness import REPO
 
 from support.locks import Watched
 
-from services.sandbox.host import client, daemon, sessions
+from interfaces.service.host import sandbox as client, daemon, sessions
 
 STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events
 

@@ -127,7 +127,7 @@ def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) 
     start = how_to_start or START
     try:
         service = Delegation(sign(helpers.identity(), env), env)
-        directory = service.delegation_serve(max_sessions=most, roles=roles)["dir"]
+        served = service.delegation_serve(max_sessions=most, roles=roles)["dir"]
     except Error as e:
         if e.kind == "refused" and "is not open on the" in e.message:  # the service came up after the run opened
             helpers.die(f"delegation: the delegation service did not answer when the run started: {start}")
@@ -144,4 +144,4 @@ def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) 
             pass
     helpers.on_exit(close)
     # Read-only: connecting to a socket needs no write.
-    helpers.pass_mount(directory, contract.CONTAINER_DIR, "ro")
+    helpers.pass_mount(served, contract.CONTAINER_DIR, "ro")

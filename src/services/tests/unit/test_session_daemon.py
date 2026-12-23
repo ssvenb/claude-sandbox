@@ -14,7 +14,8 @@ import pytest
 
 from acceptance.services import prepare
 from services.interface import wire
-from services.sandbox.host import client, daemon, sessions
+from interfaces.service.host import sandbox as client
+from services.sandbox.host import daemon, sessions
 
 
 @pytest.fixture

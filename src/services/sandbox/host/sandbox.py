@@ -45,6 +45,15 @@ def container_name(run_id: str) -> str:
     return f"sandbox-{run_id}"
 
 
+def remove(run_id: str) -> bool:
+    """Removes a run's container, running or not: what stops a session whose process cannot (it hands a
+    signal on rather than dying of it). Whether there was one."""
+    try:
+        return Runtime().ask("workload.remove", {"name": container_name(run_id)})
+    except PortError as e:
+        raise Die(e.message) from None
+
+
 def pairs(build_args: list[str]) -> list[tuple[str, str]]:
     """`--build-arg NAME=VALUE` pairs as (NAME, VALUE)."""
     return [tuple(a.split("=", 1)) for a in build_args[1::2]]

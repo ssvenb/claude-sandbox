@@ -6,10 +6,10 @@ import os
 
 import pytest
 
-from services.credproxy.host import serve
-from services.credproxy.host.client import Error
-from services.sandbox.host.spec import Helpers, Refused
-from services.sandbox.host.stage import Stage
+from interfaces.service.host import credproxy as serve
+from interfaces.service.host.credproxy import Error
+from interfaces.service.host.helpers import Helpers, Refused
+from interfaces.driver.host.stage import Stage
 
 ROUTE = {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox"}
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from services.credentials.host import daemon as credentials_daemon
-from services.credentials.host.client import Credentials, wrong_declaration
+from interfaces.service.host.credentials import Credentials, wrong_declaration
 from services.credentials.host.tokens import TokenError
 from services.interface import wire
 from services.interface.server import Error, jobs

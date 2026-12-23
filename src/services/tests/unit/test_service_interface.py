@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 from services.interface import wire
-from services.interface.client import Client, unit, unreachable
-from services.interface.server import (Ending, Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
+from interfaces.service.host.client import Client, unit, unreachable
+from services.interface.server import (Ending, Error, Op, Refused, Service, caller_of, check_args, hung_up, prepare_directories,
                                        read_environment, read_key, started)
 from services.interface.server import jobs
 
@@ -729,3 +729,37 @@ def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
         proc.kill()
         said = proc.communicate()[0].decode(errors="replace")
     assert "listening on" in said, said
+
+
+# --- whether a request's asker hung up -------------------------------------------------------------------
+
+def test_a_connection_past_descriptor_1024_is_not_taken_for_hung_up():
+    """A daemon with many connections: select() cannot look at a descriptor past 1024, poll() can."""
+    import fcntl
+    import resource
+    import socket
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard <= 1100:
+        pytest.skip("this process may not open a descriptor past 1024")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1100), hard))
+    try:
+        a, b = socket.socketpair(socket.AF_UNIX)
+        high = socket.socket(fileno=fcntl.fcntl(a.fileno(), fcntl.F_DUPFD, 1050))
+        a.close()
+        try:
+            assert high.fileno() >= 1024 and not hung_up(high)
+            b.close()
+            assert hung_up(high)
+        finally:
+            high.close()
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def test_a_connection_is_hung_up_once_its_other_end_closed_it():
+    import socket
+    a, b = socket.socketpair(socket.AF_UNIX)
+    assert not hung_up(a)
+    b.close()
+    assert hung_up(a)
+    a.close()

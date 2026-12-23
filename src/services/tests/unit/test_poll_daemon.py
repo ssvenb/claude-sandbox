@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from acceptance.services import prepare
 
-from services.poll.host import client as poll_client
+from interfaces.service.host import poll as poll_client
 from services.poll.host import daemon
 from support.poll import World, endless, jq_of, pushed, until
 

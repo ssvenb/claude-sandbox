@@ -24,7 +24,7 @@ from domain import (
 
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
-from services.sandbox.host import client as session_client
+from interfaces.service.host import sandbox as session_client
 from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, UI, api_server, configured

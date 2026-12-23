@@ -441,7 +441,7 @@ def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(tmp_pa
 
 def runs(**projects):
     """Listed sessions: run id → its project."""
-    state.sessions.update({f"s{n}": NS(project=p, run_id=r) for n, (r, p) in enumerate(projects.items())})
+    state.sessions.update({f"s{n}": NS(project=p, run_id=r, exit=None) for n, (r, p) in enumerate(projects.items())})
 
 
 def test_a_plugin_no_project_of_the_run_serves_has_no_server():
@@ -451,6 +451,25 @@ def test_a_plugin_no_project_of_the_run_serves_has_no_server():
         plugins.plugin_server("q", "a0a0a0")  # another project's plugin
     with pytest.raises(ValueError, match="no session of run ffffff here"):
         plugins.plugin_server("p", "ffffff")  # no such run listed
+
+
+def test_WEB_252_a_run_whose_sessions_have_all_ended_gets_no_server(monkeypatch):
+    """WEB-252: nothing started for it, whether or not one runs still; one of its sessions running is enough."""
+    state.described["/p"] = {"servers": {"p": ["serve"]}}
+    monkeypatch.setattr(plugins, "servers", {("p", "a0a0a0"): (NS(poll=lambda: None), "/x/socket/socket")})
+    monkeypatch.setattr(plugins.os.path, "exists", lambda path: True)
+    state.sessions.update(old=NS(project="/p", run_id="a0a0a0", exit=0), older=NS(project="/p", run_id="a0a0a0", exit=1))
+    with pytest.raises(ValueError, match="the session of run a0a0a0 has ended"):
+        plugins.plugin_server("p", "a0a0a0")
+    state.sessions["now"] = NS(project="/p", run_id="a0a0a0", exit=None)
+    assert plugins.plugin_server("p", "a0a0a0") == "/x/socket/socket"
+
+
+def test_SVC_67_a_page_command_and_a_server_are_handed_the_token_of_their_plugin_of_the_run(monkeypatch):
+    """In the environment, the run's id on the services in it; what it is, the driver interface says."""
+    monkeypatch.setattr(plugins.plugin_data, "handed", lambda env, plugin, run_id: {"SANDBOX_SERVICE_TOKEN": f"{plugin}@{run_id}"})
+    env = plugins.run_env("p", "a0a0a0")
+    assert env["SANDBOX_SERVICE_TOKEN"] == "p@a0a0a0" and env["WEB_RUN_ID"] == "a0a0a0" and env["PATH"] == os.environ["PATH"]
 
 
 @pytest.fixture

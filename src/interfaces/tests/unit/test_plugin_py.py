@@ -14,7 +14,7 @@ from common.host import Die
 from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
 from support import stages as support_stages
 
 
@@ -347,16 +347,6 @@ def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
     assert lines(host.log) == ["/tmp/p", "True"]
     assert asked == [("proxy", "Plugin 'p'", "mine", [{"name": "r", "port": 1}]),
                      ("delegation", "Plugin 'p'", 2, ["a", "b"], "start it"), ("delegation", "Plugin 'p'", None, None, None)]
-
-
-def test_a_plugin_pys_sandbox_docker_is_the_services(host, sb):
-    py = '''
-        import os
-        def register(api):
-            api.on_start(lambda run: open(os.environ["LOG"], "a").write(run.sandbox_docker("spec", ["env:A=x:y=z", "feature:kvm"])))
-        '''
-    host({"p": {"py": py}}).finish()
-    assert json.loads(host.log.read_text()) == {"env": {"A": "x:y=z"}, "features": ["kvm"], "mounts": [], "ports": []}
 
 
 def test_the_later_hooks_run_in_the_order_they_were_registered_the_agents_among_the_plugins(host):

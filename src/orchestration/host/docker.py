@@ -107,7 +107,7 @@ class LocalDocker(Docker, api.Executor):
         found = self.docker_inspect(name)
         if ((found.get("Config") or {}).get("Labels") or {}).get(OWNER) != str(self.owner):
             raise NoSuchContainer(f"no such container: {name}")
-        return found["Id"]
+        return name
 
     def engine_create(self, name, body):
         return api.engine_create(self.engine_socket(), name, body)

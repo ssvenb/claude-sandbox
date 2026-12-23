@@ -7,8 +7,8 @@ import subprocess
 import pytest
 from support.harness import REPO
 
-from services.agent.host import service
-from services.sandbox.host.spec import Helpers, Spec
+from interfaces.service.host import agent as service
+from interfaces.service.host.helpers import Helpers, HookSpec as Spec
 
 SERVICE = REPO / "src/services/agent/container/agent-service.sh"
 
@@ -103,7 +103,7 @@ def served():
 
     from acceptance.services import prepare
     from services.agent.host import daemon
-    from services.agent.host.client import AgentService
+    from interfaces.service.host.agent import AgentService
     home = Path(tempfile.mkdtemp(prefix="ag-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     env = {"HOME": str(home), "PATH": os.environ["PATH"]}
@@ -167,7 +167,7 @@ def test_a_plugin_may_bring_the_agents_credentials(served):
 def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, tmp_path):
     """AGS-02..AGS-05, AGS-10, over the daemon's ops."""
     import os
-    from services.agent.host.client import AgentService, Error
+    from interfaces.service.host.agent import AgentService, Error
     served.open(RUN)
     agent = service.service(Hook(f"agent:a@{RUN}", served.env))
     copy = agent.agent_home()

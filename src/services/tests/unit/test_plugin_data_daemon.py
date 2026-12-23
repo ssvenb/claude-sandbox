@@ -11,11 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from services.interface import client as service_client
+from interfaces.service.host import client as service_client
 from services.interface import wire
 from services.interface.server import Error
 from services.plugin_data.host import daemon as data_daemon
-from services.plugin_data.host.client import ENTRY_MAX, PluginData, key_ok
+from interfaces.service.host.plugin_data import PluginData
+from services.plugin_data.host.entries import ENTRY_MAX, key_ok
 
 KEY = b"k" * 32
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"

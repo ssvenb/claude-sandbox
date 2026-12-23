@@ -252,7 +252,7 @@ sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, sys.argv[3])
 from interfaces.driver.host import config, runs, views
 from interfaces.plugin.host import api, plugins
-from services.sandbox.host.stage import Stage
+from interfaces.driver.host.stage import Stage
 from support.stages import on_the_service
 env = dict(os.environ)
 project = config.load_project(env)

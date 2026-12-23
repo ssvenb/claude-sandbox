@@ -70,6 +70,25 @@ whoever starts them, and refuse to start without it: run `./install.sh` again af
 How it works, how to configure it, its plugins, agents, web UI and security model:
 [ARCHITECTURE.md](spec/ARCHITECTURE.md).
 
+## The auto-merge's settings on GitHub
+
+CI merges a pull request into `main` by itself once it is approved, its CI is green and it changes only
+files under `plugins/` ([CI-24 to CI-27](spec/REQUIREMENTS.md#tests-in-ci),
+[CI-28 to CI-30](spec/SECURITY.md#tests-in-ci)). The repository's owner sets up by hand, before the
+workflow is on `main`:
+
+- **A GitHub App for merging alone**: the repository permission Contents: read and write and no other
+  (Metadata: read comes with it), installed on this repository only, on no bypass list of `main`'s
+  protection.
+- **An environment `auto-merge`** (Settings > Environments), limited to the branch `main`, without
+  required reviewers. Where it is missing, GitHub creates it at the first merge, open to every branch.
+- **That environment's secrets** `AUTO_MERGE_APP_ID` and `AUTO_MERGE_APP_PRIVATE_KEY`, not the
+  repository's: any branch's workflow could read those.
+- **Contents: write for the reviewer app** `agent-sandbox-reviewer-app`: only then does its approval
+  count towards the review `main` requires.
+
+Until the secrets exist, nothing is merged, and the log of the `auto-merge` run names what is missing.
+
 ## Release notes
 
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and

@@ -158,7 +158,7 @@ stateDiagram-v2
 
     [*] --> Called
     Called --> Changes : a session's status changed or it asked a new question since the previous answer, at once (ORC-97, ORC-99, ORC-98)
-    Called --> Previous : within 2 s of the last counted answer, nothing called between, none changed, at once (ORC-112, ORC-113)
+    Called --> Previous : within 0.5 s of the last counted answer, nothing called between, none changed, at once (ORC-112, ORC-113)
     Called --> Blocking : otherwise (ORC-96, ORC-100)
     Blocking --> Changes : a session changes (ORC-96, ORC-98)
     Blocking --> Empty : the timeout passes (ORC-96, ORC-98)

@@ -457,7 +457,7 @@ def quick(monkeypatch):
 @pytest.fixture
 def same_message(quick, monkeypatch):
     """A wait within AGAIN seconds of the last answer is one the agent sent in the same message."""
-    monkeypatch.setattr(main, "AGAIN", 2.0)
+    monkeypatch.setattr(main, "AGAIN", 0.5)
 
 
 def settled(orch):
@@ -584,9 +584,9 @@ def test_a_run_has_one_wait_open_at_a_time_a_new_one_replacing_it(orch, quick):
     assert [(who, [c["id"] for c in said]) for who, said, _ in answers] == [("first", []), ("second", ["s1"])]
 
 
-def test_the_window_of_a_wait_of_the_same_message_is_2_seconds():
+def test_the_window_of_a_wait_of_the_same_message_is_half_a_second():
     """ORC-112."""
-    assert main.AGAIN == 2.0
+    assert main.AGAIN == 0.5
 
 
 def test_a_second_wait_right_after_an_answer_answers_at_once_with_that_answers_entries(orch, same_message):
@@ -638,10 +638,9 @@ def test_another_tool_asked_between_two_waits_has_the_second_wait_block(orch, sa
     assert time.monotonic() - began >= 1
 
 
-def test_the_2_seconds_count_from_the_last_real_answer_not_from_one_given_again(orch, same_message, monkeypatch):
-    """ORC-113: however many waits answered again since, one sent more than 2 s after the last
+def test_the_half_second_counts_from_the_last_real_answer_not_from_one_given_again(orch, same_message):
+    """ORC-113: however many waits answered again since, one sent more than 0.5 s after the last
     answer that told a change or the timeout's end blocks."""
-    monkeypatch.setattr(main, "AGAIN", 0.5)
     orch.held.add("s1", "111111", events=1)
     settled(orch)
     orch.held.sessions["s1"].update(status="idle", events=2)
@@ -654,7 +653,7 @@ def test_the_2_seconds_count_from_the_last_real_answer_not_from_one_given_again(
     assert time.monotonic() - began >= 1
 
 
-def test_the_2_seconds_do_not_count_from_the_answer_to_a_replaced_wait(orch, same_message):
+def test_the_half_second_does_not_count_from_the_answer_to_a_replaced_wait(orch, same_message):
     """ORC-113: a wait a newer one replaced answers [], which is not an answer to answer again."""
     orch.held.add("s1", "111111", events=1)
     settled(orch)
@@ -672,7 +671,7 @@ def test_the_2_seconds_do_not_count_from_the_answer_to_a_replaced_wait(orch, sam
 
 def test_a_wait_replaced_while_it_answers_a_change_leaves_the_newer_waits_answer_the_last(orch, same_message, monkeypatch):
     """ORC-113: a wait that a newer one replaced in the middle of a look, and that answers the change
-    it saw there, does not become the answer the 2 s count from: the newer wait's answer does."""
+    it saw there, does not become the answer the 0.5 s count from: the newer wait's answer does."""
     orch.held.add("s1", "111111", events=1)
     orch.held.add("s2", "222222", events=1)
     settled(orch)

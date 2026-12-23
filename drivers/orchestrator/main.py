@@ -70,7 +70,7 @@ MAX_SESSIONS = 3
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
 log = get_logger("delegation service")  # the delegation service's diagnostics (LOG-08)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
-AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
+AGAIN = 0.5        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
 
 
 def polling(env):

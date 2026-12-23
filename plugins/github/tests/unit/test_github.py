@@ -269,25 +269,31 @@ def test_a_failing_github_api_fails_each_sources_call_with_its_answer(sb, github
     assert all(n.endswith(": HTTP 401 Bad credentials") for n in notes)
 
 
+def tokenless(why):
+    return [f"Plugin 'github': source '{s}': no github-app token for the project: {why}"
+            for s in ("branch-ci", "branches", "issues", "pulls")]
+
+
+@pytest.mark.parametrize("repo", ["https://github.com/o/r", "https://gitlab.com/o/r"])
 @pytest.mark.parametrize("token_auth", [None, {"tokens": []}])
-def test_without_a_token_for_the_view_it_says_so_and_why_and_the_start_box_too(sb, github, viewed, token_auth):
-    """GH-21, PLG-35: no plugin enabled without a role provides github-app tokens (token-auth off,
-    or set up for runs alone): a note, once, and the branches could not be listed."""
-    project(sb, token_auth=token_auth)
+def test_without_a_token_for_the_view_each_sources_call_fails_saying_why(sb, github, viewed, token_auth, repo):
+    """GH-21, PLG-35: no plugin enabled without a role provides github-app tokens (token-auth off, or
+    set up for runs alone): wherever the project's repo is, each call fails, asking GitHub nothing."""
+    project(sb, repo=repo, token_auth=token_auth)
     said = viewed()
-    assert said["notes"] == ["Plugin 'github': no github-app token for the project: "
-                             "no plugin enabled for the project without a role provides github-app tokens"]
-    assert said["branches_error"] == "there is no github-app token for the project to list them with"
+    assert sorted(n for n in said["notes"] if n.startswith("Plugin 'github'")) == tokenless(
+        "no plugin enabled for the project without a role provides github-app tokens")
+    assert "branches_error" not in said and "branches" not in said
     assert github.requests == []
 
 
-def test_a_view_token_that_cannot_be_minted_is_a_note_with_the_minters_first_line(sb, github, viewed):
+def test_a_view_token_that_cannot_be_minted_fails_each_sources_call_with_the_minters_first_line(sb, github, viewed):
     """PLG-36, GH-21."""
     project(sb)
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\necho "more" >&2\nexit 1\n')
     said = viewed()
-    assert said["notes"] == ["Plugin 'github': no github-app token for the project: mint-gh-token: HTTP 401"]
-    assert said["branches_error"].startswith("there is no github-app token")
+    assert sorted(n for n in said["notes"] if n.startswith("Plugin 'github'")) == tokenless("mint-gh-token: HTTP 401")
+    assert "branches" not in said and github.requests == []
 
 
 def test_the_views_token_is_minted_once_for_its_three_sources_and_kept(sb, github, viewed):

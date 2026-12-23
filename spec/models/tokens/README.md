@@ -26,7 +26,7 @@ stateDiagram-v2
     state "Previous token kept, retried a minute later" as Kept
     state "Asking for the view's github-token" as ViewAsk
     state "Pull requests, issues and branches listed" as Listed
-    state "Note why there is no token, branches not listed" as NoToken
+    state "Call failed, GitHub not asked: last result kept with why there is no token as a note, without one the branches not listed" as NoToken
     state "Call failed: last result kept with GitHub's answer as a note, without one the branches not listed" as ApiError
     state "Paused: nothing asked, last result kept with a note until when" as RatePaused
     state "Nothing listed, no note" as NoRepo
@@ -54,7 +54,7 @@ stateDiagram-v2
     ViewEntries --> PollWrong : a hostTokens entry not of a role's tokens entry's shape (TOK-63)
     ViewEntries --> ViewAsk : github on, the project has a repo
     ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15, GH-33: the default branch named)
-    ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36)
+    ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36, POLL-12)
     ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25, POLL-12)
     ViewAsk --> RatePaused : GitHub says a rate limit is exceeded (GH-45, GH-46)
     RatePaused --> RatePaused : called before the time GitHub gave, else 60 s (GH-45, GH-46)
@@ -156,6 +156,7 @@ stateDiagram-v2
 
     [*] --> Call
     Call --> Paused : a rate limit this job worker met has not passed its time (GH-45, GH-46)
+    Call --> Paused : no github-app token for the project (GH-21)
     Call --> Full : no earlier result, or 5 minutes or more since the last full request (GH-43)
     Call --> Check : an earlier result, less than 5 minutes old (GH-42)
     Check --> Same : neither changed (GH-42)

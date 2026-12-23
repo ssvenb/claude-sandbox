@@ -14,7 +14,7 @@ def hub(monkeypatch):
     """The plugin (`.plugin`) with a GitHub whose functions answer `.says[name]` (raised, where an
     exception), `.asked` what was asked, (name, its own arguments); `.now` the clock."""
     plugin = load("plugins/github/plugin.py")
-    h = types.SimpleNamespace(plugin=plugin, asked=[], now=START, view=types.SimpleNamespace(config=lambda *a: ""), says={
+    h = types.SimpleNamespace(plugin=plugin, asked=[], now=START, view=types.SimpleNamespace(config=lambda *a: "", repo="https://github.com/o/r"), says={
         "changed": (True, A), "pulls": {"open": [], "merged": []}, "runs": ([], "r1"), "issues": [],
         "branches": {"branches": [], "more": False, "default": None}})
     h.Error = plugin._github().GitHubError
@@ -32,7 +32,7 @@ def hub(monkeypatch):
     class Project:
         ask = plugin.Project.ask
 
-        def __init__(self, view, note):
+        def __init__(self, view):
             self.token, self.slug, self.github, self.api, self.view = "t", ("o", "r"), github, "api", view
     monkeypatch.setattr(plugin, "Project", Project)
     monkeypatch.setattr(plugin.time, "time", lambda: h.now)

@@ -161,10 +161,12 @@ def connect(folder=None, env=None) -> Views:
 def kept(last, view):
     """Which of a project's views to keep, `view` having come after `last`: `view`, unless it says
     the project is not described yet (POLL-15: a service started anew, or a catalog run again)
-    where `last` was described. Its pull requests and their CI, its servers and status commands
+    where `last` was described, and a source of it was not called yet: one whose sources were all
+    called and failed says why (POLL-39), and is kept. Its pull requests and their CI, its servers and status commands
     stay what they were until the sources answer again."""
     if isinstance(view, dict) and view.get("described") is False and isinstance(last, dict) \
-            and last.get("described") is not False:
+            and last.get("described") is not False \
+            and (not view.get("sources") or any(s.get("last_call") == "not yet" for s in view["sources"])):
         return last
     return view
 
@@ -175,8 +177,8 @@ class Watch:
     subscribed to, on one connection held open, which lasts until `close()`. A connection lost
     (the service left, or was replaced by a newer one) is made again at the next `want()`, every
     project wanted and subscribed to anew; meanwhile each view is as it last came, and so it stays
-    until a described one comes (kept()): a new service has none yet (POLL-20). What kept it from
-    the service is `error`. `changed(project, view)` is told each view as it is kept (None: the
+    until a described one comes, or one whose sources all failed (kept()): a new service has none yet
+    (POLL-20). What kept it from the service is `error`. `changed(project, view)` is told each view as it is kept (None: the
     project's file is gone), in the order they were kept, from a thread of the connection's own;
     `views` is what it starts from (a driver's, kept from an earlier Watch). `events(project, events)`
     is told the events of a project as the service sends them (POLL-40), from that thread too."""

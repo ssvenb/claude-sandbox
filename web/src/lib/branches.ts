@@ -35,6 +35,15 @@ export function branchChoices(project: string, info: ProjectInfo | undefined, se
   });
 }
 
+/** Why a project's branches cannot be listed (WEB-152): the reason of each failed source named
+ *  `branches` where none are listed (WEB-329), else what its plugins said; null where they can be. */
+export function branchesError(info: ProjectInfo | undefined): string | null {
+  if (!info) return null;
+  const failed = info.branches?.length ? [] : (info.sources ?? []).filter(s => s.source === 'branches' && s.last_call === 'failed');
+  return failed.map(s => s.error).filter(Boolean).join('; ')
+    || (info.branches_error ?? (info.branches ? null : 'no plugin of the project lists its branches'));
+}
+
 /** How long ago a commit was made, in a word or two. */
 export function ago(date: string | null | undefined, now = Date.now()): string {
   const t = date ? Date.parse(date) : NaN;

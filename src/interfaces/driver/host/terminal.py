@@ -50,7 +50,7 @@ def attach(held, sid, stdin=0, stdout=1, most=None, redraw=False):
     raw = None
     if os.isatty(stdin):
         raw = termios.tcgetattr(stdin)
-        tty.setraw(stdin)
+        tty.setraw(stdin, termios.TCSADRAIN)  # not its default, which throws away what was typed meanwhile
     try:
         seen = {}  # "offset": how many of the session's bytes this terminal was shown
         keys = {"held": b""}  # a Ctrl-P held back; "sending", "detach": what a daemon that went did not take

@@ -120,6 +120,14 @@ def test_what_is_typed_reaches_the_session_what_it_prints_comes_back_and_its_end
     assert termios.tcgetattr(mine.fd)[3] & termios.ECHO  # and the terminal is as it was
 
 
+def test_what_was_typed_before_the_terminal_is_attached_reaches_the_session(held):
+    """Regression: going raw threw it away, a line typed as run.sh said that the run is running already (INST-116)."""
+    s, mine = start(held), Mine()
+    os.write(mine.ours, b"bye\r")
+    assert select.select([mine.fd], [], [], 10)[0]  # there to read before it attaches
+    assert mine.attach(held, s["id"]).ended() == ("ended", 5)
+
+
 def test_detaching_leaves_the_session_running_and_attaching_again_shows_what_it_printed(held):
     s = start(held)
     mine = Mine().attach(held, s["id"])

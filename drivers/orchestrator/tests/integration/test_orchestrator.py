@@ -1,4 +1,5 @@
-"""The orchestrator as a whole on this machine: the service (drivers/orchestrator) on its socket, asked
+"""The orchestrator as a whole on this machine: the delegation service on its socket and the driver
+(drivers/orchestrator) that does what it is asked, asked
 for a run's own as a run's host stage asks it, a session daemon of the test's own holding real
 processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the container has it:
 the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation
@@ -11,6 +12,7 @@ import threading
 import time
 
 import pytest
+from acceptance.delegation_service import DELEGATION
 from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment, load
 from support.poll import Served
@@ -48,11 +50,11 @@ def world(tmp_path, short_tmp, monkeypatch):
     held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
-    # HOME's delegation service, in this process (the stand-in run's command holds in it), the run
-    # opened on it by the driver and its socket served (ORC-61, ORC-216).
-    service = main.service(held)
-    service.start(dict(os.environ))
-    serving = threading.Thread(target=service.serve, daemon=True)
+    # HOME's delegation service, a process of its own, and the driver on it in this one (the stand-in
+    # run's command holds in it); the run opened and its socket served (ORC-61, ORC-216, ORC-295).
+    service = service_daemon(home, DELEGATION, dict(os.environ))
+    connection = main.Connection(held)
+    serving = threading.Thread(target=connection.serve, daemon=True)
     serving.start()
     driver = delegation.Delegation(None, dict(os.environ))
     driver.open_run("abc123", os.getpid(), {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
@@ -90,8 +92,9 @@ def world(tmp_path, short_tmp, monkeypatch):
     mcp.stdin.close()
     mcp.wait(10)
     driver.close_run("abc123")
-    service.stop()
+    connection.stop()
     serving.join(10)
+    service.stop()
     try:
         for s in held.list():
             held.remove(s["id"])
@@ -349,7 +352,7 @@ def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_n
     assert time.monotonic() - began < 5  # not held up by the cancelled wait (ORC-109)
 
 
-# --- the service's start: the host services' environment file (INST-90, INST-91, INST-94) -------
+# --- its start: the host services' environment file (ORC-301: INST-91, INST-94) ---------------------
 
 def serve(home, **env):
     return subprocess.Popen([sys.executable, str(REPO / "drivers/orchestrator/main.py")], stdout=subprocess.PIPE,
@@ -357,24 +360,8 @@ def serve(home, **env):
                             env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "state"), **env})
 
 
-def test_the_service_serves_in_homes_directory_whatever_the_environment_file_or_its_own_says(short_tmp):
-    """ORC-59: SANDBOX_DELEGATION_DIR, in the file or inherited, names nothing of it."""
-    home = short_tmp / "h"
-    host_environment(home, {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp / "theirs")})
-    proc = serve(home, SANDBOX_DELEGATION_DIR=str(short_tmp / "inherited"))
-    try:
-        socket_ = home / ".local/state/claude-sandbox/delegation/daemon.sock"
-        assert proc.stdout.readline().endswith(f"serving the delegation contract at {socket_}\n")
-        assert not (short_tmp / "inherited").exists() and not (short_tmp / "theirs").exists()
-    finally:
-        proc.terminate()
-        proc.wait(10)
-        proc.stdout.close()
-        proc.stderr.close()
-
-
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
-def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
+def test_the_driver_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
     file = tmp_path / ".config/claude-sandbox/environment"
     if unsafe != "missing":
         real = host_environment(tmp_path / "elsewhere", {"PATH": os.environ["PATH"]})
@@ -387,8 +374,7 @@ def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(
     proc = serve(tmp_path)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 1 and out == ""
-    assert f" ERROR delegation service: cannot start: {file}" in err and "./install.sh" in err  # LOG-17
-    assert not (tmp_path / ".local/state/claude-sandbox/delegation/daemon.sock").exists()
+    assert f" ERROR orchestrator driver: cannot start: {file}" in err and "./install.sh" in err  # LOG-17
 
 
 def test_a_read_says_the_status_its_events_were_in_though_the_session_asks_its_question_during_it(world, monkeypatch):

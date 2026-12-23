@@ -6,14 +6,22 @@ import urllib.request
 
 RUN = "abc123"  # the run the fixture's first pull request and checkout belong to
 
-# `docker exec … python3 - ARG…` (git-workspace's changes, run in the run's container) runs here, in
-# the checkout the server runs it in, without the server's environment as in a container; asked
-# first for the agent's uid:gid (`docker exec -u 0 …`), it answers with ours.
-# VS Code's container (its inspect and attached start; its create, through Docker's API, is
-# vscode_engine's) and `info` are FAKE_DOCKER's; every other docker call does nothing.
-DOCKER = ('#!/bin/sh\ncase $1 in inspect|start|info) exec fake-docker "$@" ;; esac\n[ "$1" = exec ] || exit 0\n'
-          '[ "$3" = 0 ] && { echo "$(id -u):$(id -g)"; exit 0; }\n'
-          'while [ "$1" != python3 ]; do shift; done\nexec env -u WEB_RUN_ID "$@"\n')
+# A run's container (sandbox-<run>) is there and runs. What runs in it with python3 (git-workspace's
+# changes, fed on its input) runs here, in the run's mirror under HOME; asked for the agent's uid:gid
+# (`docker exec --user 0 …`), it answers with ours. The rest (VS Code's container and image) is
+# fake-docker's (support.web's FAKE_DOCKER).
+DOCKER = """#!/bin/sh
+for a in "$@"; do case $a in sandbox-*) run=${a#sandbox-} ;; esac; done
+case $1 in
+  inspect) [ -z "$run" ] || { echo '[{"Id": "sandbox-'"$run"'", "Name": "/sandbox-'"$run"'", "Image": "i", "Config": {"Tty": false, "Labels":' \
+             '{"claude-sandbox.owner": "'"$(id -u)"'"}}, "State": {"Status": "running", "Running": true}}]'; exit 0; } ;;
+  exec) [ "$3" != 0 ] || { echo "$(id -u):$(id -g)"; exit 0; }
+        cd "$HOME"/mirrors/*-"$run" || exit 1
+        while [ "$1" != python3 ]; do shift; done
+        exec "$@" ;;
+esac
+[ -n "$run" ] || exec fake-docker "$@"
+"""
 
 
 def tool(path, body):

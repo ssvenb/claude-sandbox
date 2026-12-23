@@ -22,11 +22,12 @@ UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the serve
 
 def build_ui():
     """Makes sure web/dist is there and no older than what it is built from: `npm run build`
-    (after `npm ci`, without node_modules) when it is not. Without npm, a build that is there is
+    (after `npm ci`, without node_modules) when it is not: the pages' own sources and the plugins' and agents'. Without npm, a build that is there is
     used as it is, and with none the test is skipped. Returns dist."""
     dist = UI / "dist"
     sources = [f for f in (*(UI / "src").rglob("*"), *(UI / name for name in (
-        "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json"))) if f.is_file()]
+        "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json")),
+        *REPO.glob("plugins/*/web/**/*"), *REPO.glob("agents/*/web/**/*")) if f.is_file() and "node_modules" not in f.parts]
     built = (dist / "index.html").stat().st_mtime if (dist / "index.html").exists() else 0
     if built >= max(f.stat().st_mtime for f in sources):
         return dist

@@ -66,7 +66,7 @@ class Host:
 
     def docker(self, running=""):
         # `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
-        # install.sh's sandbox_docker.py does.
+        # install.sh's runtime port does.
         self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
                             'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
                             f' "ps -q "*) printf "%s" "{running}" ;; esac\n')

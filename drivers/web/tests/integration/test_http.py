@@ -27,7 +27,12 @@ from interfaces.driver.host import sessions as held
 from interfaces.service.host import sandbox as session_client
 from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
-from support.web import FAKE_DOCKER, UI, api_server, configured
+from support.harness import load
+from support.web import FAKE_DOCKER, UI, api_server, configured, vscode_engine
+
+from acceptance.services import until
+
+vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 
 
 def test_the_pages_are_one_built_app_and_what_it_loads_is_served_under_its_own_path(ui):
@@ -60,20 +65,19 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
     ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
-    mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
-    mirror.mkdir(parents=True)
-    (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
-    # run.sh itself fails here, but the session keeps its run id, as an ended run does.
-    s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
-                                                  "run_id": "0a1b2c"}).encode()))
-    assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
     docker = ui.tmp / "bin/docker"
     docker.parent.mkdir()
+    env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
+    run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
+    [s], mirror = [s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id], run.mirror
+    (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
+    assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
     docker.chmod(0o755)
     # Asked as soon as the view lists vs-code: the server waits for its part to declare it.
     failed = ui(vscode + "?folder=/x")
-    assert failed.status == 502 and "docker" in json.load(failed)["error"]  # what the plugin said
+    assert failed.status == 502 and "did not build" in json.load(failed)["error"]  # what the plugin said
     docker.write_text(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
@@ -94,8 +98,11 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
     # The run's session deleted: its container and data directory go with it (its agent's home copy is
-    # the agent service's to drop: src/services/tests/unit/test_agent_service.py).
+    # the agent service's to drop: src/services/tests/unit/test_agent_service.py). Its record goes first:
+    # none of the other services answers here to be told of the run (SVC-36).
+    (ui.tmp / ".local/state/claude-sandbox/runs/0a1b2c.json").unlink()
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
+    assert until(lambda: Path(f"{docker}.gone").exists(), 15)  # once the service saw the session's end (SVC-34)
     assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert ui(vscode).status == 502  # nor is it started again
 
@@ -337,7 +344,8 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
 
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
     docker = tmp_path / "docker"
-    docker.write_text(f'#!/bin/sh\necho "$*" >>"{tmp_path}/docker-calls"\n')
+    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "c", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n'
+                      f'echo "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     monkeypatch.setattr(held, "command", lambda *_: ["sleep", "30"])  # what a session's process is

@@ -211,14 +211,14 @@ class Sandbox:
         path.chmod(0o755)
         return path
 
-    def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", images=(), runtimes: str = "runc",
+    def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", on_detached: str = "", images=(), runtimes: str = "runc",
                info_fails: bool = False, ports=None) -> "FakeDocker":
         """`docker` on PATH: tests/stubs/fake_docker.py, with tests/stubs/fake_engine.py as Docker's
-        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build."""
+        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build, a detached start."""
         fake = FakeDocker(self.tmp / "fake-docker")
         shutil.rmtree(fake.dir, ignore_errors=True)  # a fresh Docker each time it is asked for
         fake.dir.mkdir()
-        for name, body in (("on-start", on_start), ("on-exec", on_exec), ("on-build", on_build)):
+        for name, body in (("on-start", on_start), ("on-exec", on_exec), ("on-build", on_build), ("on-detached", on_detached)):
             if body:
                 (fake.dir / name).write_text(body)
         (fake.dir / "images.json").write_text(json.dumps(list(images)))

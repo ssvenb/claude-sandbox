@@ -14,7 +14,7 @@ def test_the_fake_vs_code_server_ends_its_answer_with_an_end_not_a_reset(tmp_pat
     docker = tmp_path / "docker"
     docker.write_text(FAKE_DOCKER)
     path = tmp_path / "socket"
-    (tmp_path / "docker.create").write_text(json.dumps({"Env": [f"WEB_SOCKET={path}"]}))
+    (tmp_path / "docker.create").write_text(json.dumps({"name": "c", "Env": [f"WEB_SOCKET={path}"]}))
     server = subprocess.Popen([sys.executable, "-I", str(docker), "start", "--attach", "c"])
     try:
         for _ in range(500):

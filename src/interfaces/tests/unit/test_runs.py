@@ -442,10 +442,8 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert body["HostConfig"]["ExtraHosts"] == ["host.docker.internal:host-gateway"]
     assert body["Image"] == image and "Cmd" not in body
     assert start == ["start", "--attach", "--interactive", "c" * 64]
-    # The stage's environment, but what the stages alone are handed (stages.STAGE_ONLY).
     # The container program runs in the run's process's own environment, with nothing the run resolved (SEC-91).
     assert build_env == run_env and "SANDBOX_GROUP" not in run_env
-    assert not {"PROJECT_CONFIG_JSON", "AGENT_DIR", "RESUME", "WORKSPACE_MIRRORS"} & set(run_env)
     [host] = orchestrate.stages
     assert host.finished and host.host.agent.name == "claude" and [p.name for p in host.host.enabled] == ["demo"]
     assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],

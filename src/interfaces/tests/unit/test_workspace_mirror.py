@@ -53,7 +53,7 @@ def _undeletable_mirror(sb):
 def test_workspace_mirror_removes_what_its_containers_wrote_as_root(sb):
     run_dir = _undeletable_mirror(sb)
     # Stands in for root in the throwaway container, who may delete anything under the mount.
-    docker = sb.docker(on_start=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
+    docker = sb.docker(on_detached=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
                        images=[{"Id": "0123abcd0123", "RepoTags": ["claude-agent:claude-1"]},
                                {"Id": "4567cdef4567", "RepoTags": ["claude-agent:copilot-2"]}])
     run = mirror(sb, AGENT="claude", RESUME=1).ok()

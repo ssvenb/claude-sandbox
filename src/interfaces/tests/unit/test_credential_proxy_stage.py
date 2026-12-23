@@ -1,4 +1,4 @@
-"""src/services/credproxy/host/serve.py: credential_proxy_serve, the core credential proxy any agent's
+"""src/interfaces/service/host/credproxy.py: credential_proxy_serve, the core credential proxy any agent's
 or plugin's host hook declares routes with. upstream-proxy's tests (plugins/upstream-proxy) cover
 what a plugin's routes get; these, what is the core's own."""
 import json

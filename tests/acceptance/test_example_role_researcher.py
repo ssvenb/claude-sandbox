@@ -66,6 +66,14 @@ def has(text, *patterns) -> list:
     return [p for p in patterns if not re.search(p, text)]
 
 
+def close(text, anchor, *patterns, span=400) -> list:
+    """The patterns (regular expressions) missing around `anchor`: those the text within `span` characters of
+    a match of it lacks, for the match that lacks fewest ([] where one has them all)."""
+    lacks = [[p for p in patterns if not re.search(p, text[max(0, m.start() - span):m.end() + span])]
+             for m in re.finditer(anchor, text)]
+    return min(lacks, key=len) if lacks else [anchor]
+
+
 # ORC-208 (changed): CI counts as green on a head commit on which no check has started when one looks at
 # it, waiting for no check to start (no "within 5 minutes" any more).
 GREEN_WITHOUT_CHECKS = (r"\bgreen\b", r"\bno check\b", r"\bstart|\bbegun|\bbegin")
@@ -73,6 +81,13 @@ WAITED = r"\b(5|five) minutes\b|\bwithin\b[^.;]*\bminutes?\b"
 # "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
 MESSAGED = r"\b(you are|you're|you will be|you'll be|it is|it will be|until|once|when) (messaged|sent a message)\b|\bmessaged (that|with|when)\b"
 END_TURN_ON_MESSAGE = r"\bend(s|ing)? (your|its) turn\b[^.;]*(" + MESSAGED + ")"
+
+
+# ORC-212, ORC-253 (changed): the integration branch always, no longer only where the orchestrator made one.
+IF_CREATED = r"\bwhere (you|it) (have |has |had )?created\b|\bwhere there is one\b|\bwhere it (exists|has one)\b"
+# ... and a session that builds on another's work only once that one's pull request is merged there.
+BUILDS_ON_MERGED = (r"\bbuil(d|ds|ding|t) (up)?on\b", r"\bonly (once|after|when)\b|\bnot before\b", r"\bpull request",
+                    r"\bmerged\b")
 
 
 def no_check_bullets(name) -> list:
@@ -325,13 +340,38 @@ def test_orc_211_the_orchestrator_may_start_researcher_sessions():
 
 def test_orc_212_the_orchestrator_starts_a_researcher_only_for_a_deeper_analysis_on_its_integration_branch():
     """ORC-212: only where it needs a deeper technical analysis, not as a step of the workflow; with the
-    integration branch as `target` and `base` where it has one."""
+    integration branch as `target` and `base`."""
     research = about("lead", "researcher")
     assert research, "the orchestrator's briefing names no researcher"
     text = " ".join(research)
     missing = has(text, r"`researcher`", r"\bonly\b", r"\banalys", r"\bnot\b.{0,40}\bstep|\bno step",
                   r"\bintegration branch", r"`target`", r"`base`")
     assert not missing, f"the orchestrator's briefing on researchers lacks {missing}: {research}"
+
+
+def test_orc_212_the_orchestrator_always_starts_a_researcher_on_the_integration_branch():
+    """ORC-212 (changed): always with the integration branch as `target` and `base`, not only where it has
+    created one."""
+    hit = [b for b in about("lead", "`researcher`") if "`target`" in b]
+    assert hit, "no bullet names a `researcher` session's `target`"
+    assert any(not close(b, r"`target`", r"\bintegration branch", r"`base`") for b in hit), hit
+    old = [b for b in hit if re.search(IF_CREATED, b)]
+    assert not old, f"ORC-212: a researcher still gets the integration branch only where there is one: {old}"
+
+
+def test_orc_212_the_orchestrator_starts_a_researcher_also_to_relay_a_poc_engineers_verdicts():
+    """ORC-212 (changed): only for a deeper technical analysis, or to relay a PoC engineer's verdicts
+    (ORC-256)."""
+    hit = [b for b in about("lead", "`researcher`") if re.search(r"\bonly\b", b) and re.search(r"\banalys", b)]
+    assert hit, "no bullet says when the orchestrator starts a `researcher` session"
+    assert any(re.search(r"\bverdicts?\b", b) for b in hit), f"none of them names a PoC engineer's verdicts: {hit}"
+
+
+def test_orc_212_the_orchestrator_starts_a_researcher_that_builds_on_other_work_only_once_that_is_merged():
+    """ORC-212 (changed): where it builds on the work of another session the orchestrator started, only once
+    that session's pull request is merged into the integration branch."""
+    hit = [b for b in about("lead", "`researcher`") if not close(b, *BUILDS_ON_MERGED)]
+    assert hit, "no bullet has a `researcher` session wait for the merge of the work it builds on"
 
 
 def test_orc_213_the_orchestrator_starts_a_reviewer_on_a_researchers_draft_pull_request_with_green_ci():

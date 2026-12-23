@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 ROLES = Path(__file__).resolve().parents[4] / "examples/roles"
+POC = r"\bpoc[- ]engineer"
 
 
 def _role(name):
@@ -26,6 +27,14 @@ def near(text, anchor, span=600):
         found.append(text[max(0, at - span):at + len(anchor) + span])
         at = text.find(anchor, at + 1)
     return " … ".join(found)
+
+
+def close(text, anchor, *patterns, span=400) -> list:
+    """The patterns (regular expressions) missing around `anchor`: those the text within `span` characters of
+    a match of it lacks, for the match that lacks fewest ([] where one has them all)."""
+    lacks = [[p for p in patterns if not re.search(p, text[max(0, m.start() - span):m.end() + span])]
+             for m in re.finditer(anchor, text)]
+    return min(lacks, key=len) if lacks else [anchor]
 
 
 # "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
@@ -381,7 +390,7 @@ def test_orc_174_the_example_requirements_engineer_commits_pushes_and_names_bran
     assert "in your final message, name the branch and the ids of the requirements you added, changed or removed" in b
 
 
-# --- integration branches (ORC-107, ORC-116, ORC-131, ORC-133, ORC-193..ORC-196) -------------------------
+# --- integration branches (ORC-107, ORC-116, ORC-131, ORC-133, ORC-193..ORC-196, ORC-290) ----------------
 
 def test_orc_107_the_example_lead_finds_which_files_conflict_with_each_pull_requests_base_branch():
     """ORC-107: for each pull request's branch, find out which files conflict where it is merged
@@ -398,13 +407,40 @@ def test_orc_107_the_example_lead_finds_which_files_conflict_with_each_pull_requ
 def test_orc_107_the_example_lead_picks_the_role_by_where_the_conflicted_files_lie():
     """ORC-107: the quality engineer brings the branch up to date with that base branch where every
     conflicted file lies under its push paths (`acceptance/` folders and `.github/`, ORC-135), the
-    coder where none does, and the lead asks the user which role does it where they lie both under
-    them and outside them."""
+    coder where none lies under them or `lab/`, and the lead asks the user which role does it where
+    they lie both under the quality engineer's push paths and outside them."""
     b = _briefing("lead")
-    said = near(b, "git merge-tree --write-tree", 900)
+    said = near(b, "git merge-tree --write-tree", 2500)
     for word in ("bring the branch up to date", "quality engineer", "every conflicted file",
-                 "`acceptance/`", "`.github/`", "the coder", "where none does", "ask the user which role"):
+                 "`acceptance/`", "`.github/`", "the coder", "ask the user which role"):
         assert word in said, (word, said)
+    assert re.search(r"the coder\b.{0,60}\bnone\b|\bnone\b.{0,80}\bthe coder", said), said
+
+
+def test_orc_107_the_example_lead_has_the_poc_engineer_resolve_conflicts_that_all_lie_under_lab():
+    """ORC-107 (changed): the PoC engineer brings the branch up to date where every conflicted file lies
+    under `lab/`."""
+    missing = close(_briefing("lead"), r"`lab/", POC, r"\b(every|all|only)\b", r"\bconflict", span=300)
+    assert not missing, f"nothing has the PoC engineer resolve conflicts under `lab/` alone: {missing}"
+
+
+def test_orc_107_the_example_lead_has_the_poc_engineer_push_lab_first_and_then_the_coder_merge():
+    """ORC-107 (changed): where some conflicted files lie under `lab/` and all others outside it and the
+    quality engineer's push paths: first the PoC engineer pushes, without merging, the `lab/` files as they
+    are to be after the merge, with both sides' content, then the coder merges the base branch, keeping the
+    branch's version of them unchanged."""
+    missing = close(_briefing("lead"), r"\bwithout (a )?merg|\bnot merg|\bno merge", POC, r"`lab/", r"\bconflict",
+                    r"\bpush", r"\bboth sides", r"\bthen\b", r"\bthe coder\b", r"\bbase branch",
+                    r"\bkeep", r"\bversion|\bunchanged", span=700)
+    assert not missing, f"the lead's briefing on conflicts both under `lab/` and elsewhere lacks {missing}"
+
+
+def test_orc_107_the_example_lead_may_start_a_poc_engineer_session_for_conflicts():
+    """ORC-107 (changed): it starts a new session of the role on the branch (`branch`) where it has none, a
+    `poc-engineer` session for this too, as an exception to ORC-253."""
+    said = near(_briefing("lead"), "git merge-tree --write-tree", 2500)
+    missing = close(said, r"\bstart a new session\b", r"`poc-engineer`", r"\bon the branch\b", span=300)
+    assert not missing, f"nothing lets the lead start a `poc-engineer` session to resolve conflicts: {missing}"
 
 
 def test_orc_107_the_example_lead_tells_resumes_or_starts_the_roles_session_on_the_branch():
@@ -412,7 +448,7 @@ def test_orc_107_the_example_lead_tells_resumes_or_starts_the_roles_session_on_t
     where it is running, resume it (`resume_session`, ORC-80) where it has ended, and start a new
     session of that role on the branch where it has none."""
     b = _briefing("lead")
-    said = near(b, "git merge-tree --write-tree", 1200)
+    said = near(b, "git merge-tree --write-tree", 2500)
     for word in ("where it is running", "`resume_session`", "where it has ended", "start a new session",
                  "where it has none"):
         assert word in said, (word, said)
@@ -429,6 +465,41 @@ def test_orc_193_the_example_lead_creates_an_integration_branch_for_a_task_split
     assert said, "the briefing never names create_branch"
     for word in ("integration branch", "part", "`target`", "`base`", "merged into the integration branch"):
         assert word in said, (word, said)
+
+
+def test_orc_193_the_example_lead_creates_the_integration_branch_before_any_researcher_or_poc_engineer():
+    """ORC-193 (changed): in any case before the first `researcher` or `poc-engineer` session on the
+    repository, also where that is the only one."""
+    missing = close(_briefing("lead"), r"`create_branch`", r"\bintegration branch", r"\bresearcher\b", POC,
+                    r"\bbefore\b|\bfirst\b", r"\bonly one\b|\beven\b|\bin any case\b|\balways\b|\balso where\b|\bsingle\b",
+                    span=450)
+    assert not missing, f"nothing creates the integration branch before a researcher or a PoC engineer: {missing}"
+
+
+def test_orc_193_the_example_lead_takes_unsplit_work_as_one_part_into_the_integration_branch():
+    """ORC-193 (changed): where it has created an integration branch, the whole work goes through the
+    workflow as one part where it is not split."""
+    missing = close(_briefing("lead"), r"\b(one|a single) part\b", r"\bwhole\b|\bnot split\b|\bunsplit\b",
+                    r"\bintegration branch")
+    assert not missing, f"nothing takes work that is not split as one part into the integration branch: {missing}"
+
+
+def test_orc_193_the_example_lead_starts_a_part_that_builds_on_research_or_a_poc_only_once_it_is_merged():
+    """ORC-193 (changed): a part that builds on a researcher's or a PoC engineer's work starts only once
+    that one's pull request is merged into the integration branch."""
+    said = " ".join(p for p in _paragraphs("lead") if re.search(r"\bpart\b", p) and re.search(r"\bbuilds? on\b", p))
+    missing = close(said, r"\bbuilds? on\b", r"\bresearcher", POC, r"\bonly (once|after|when)\b",
+                    r"\bmerged into\b", span=300)
+    assert not missing, f"the lead's bullet on a part that builds on other work lacks {missing}: {said}"
+
+
+def test_orc_290_the_example_lead_asks_the_user_where_the_integration_branch_cannot_be_created():
+    """ORC-290: where `create_branch` is refused or fails, ask the user how to go on, and start no
+    `researcher` or `poc-engineer` session with the default branch as its target instead."""
+    missing = close(_briefing("lead"), r"\bcan(no|')t be created|\bcan(no|')t create|\brefuse|`create_branch`[^.]{0,40}\bfail",
+                    r"\bintegration branch|`create_branch`", r"\bask the user", r"\bno\b|\bnot\b|\bnever\b",
+                    r"\bresearcher\b", POC, r"\bdefault branch")
+    assert not missing, f"the lead's briefing on an integration branch it cannot create lacks {missing}"
 
 
 def test_orc_194_the_example_lead_merges_a_parts_pull_request_only_once_approved_green_and_not_merged_already():
@@ -452,6 +523,18 @@ def test_orc_195_the_example_lead_ends_with_one_pull_request_from_the_integratio
     assert said, "the briefing never says 'a pull request from an integration branch'"
     for word in ("every part", "`branch`", "no `target`", "default branch", "reviewer", "person"):
         assert word in said, (word, said)
+
+
+def test_orc_195_the_example_lead_opens_the_one_final_pull_request_only_once_nothing_is_still_to_come():
+    """ORC-195 (changed): once every part's, researcher's and PoC engineer's pull request is merged into the
+    integration branch and no other is still to come; exactly one pull request into the default branch."""
+    hit = " ".join(p for p in _paragraphs("lead") if "a pull request from an integration branch" in p
+                   or re.search(r"\bevery part's", p))
+    assert hit, "no bullet of the lead's says when the final pull request is opened"
+    for what in (r"\bresearcher", POC, r"\bmerged into\b",
+                 r"\bstill to come|\b(no|none|nothing)\b[^.;]*\b(come|follow|left|open|outstanding|planned|start)",
+                 r"\bexactly one\b|\bonly one\b|\ba single\b|\bone single\b"):
+        assert re.search(what, hit), (what, hit)
 
 
 def test_orc_116_orc_196_the_example_reviewer_on_a_pull_request_from_an_integration_branch():

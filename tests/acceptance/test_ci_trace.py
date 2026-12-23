@@ -162,6 +162,19 @@ def test_ci_23_passes_with_research_and_no_lab(tmp_path):
     assert ok is True, f"the trace check fails a wiki of untested assumptions and no lab/:\n{said}"
 
 
+def test_ci_23_passes_where_a_number_is_shared_but_names_no_two_experiments_alike(tmp_path):
+    """CI-23: `025a-x` and `025b-y` (competing approaches, ORC-248) are no duplicates, nor is a directory
+    that is not directly under `lab/`, nor a file there; an `ASM` ID a page names again is no second row."""
+    files = consistent()
+    files["lab/025a-x/README.md"] = experiment()
+    files["lab/025b-y/README.md"] = experiment()
+    files["lab/001-orm/001-data/README.md"] = "# Data\n"
+    files["lab/001-notes.md"] = "# Notes\n"
+    files["research/orm.md"] += "\nIt rests on ASM-01, and ASM-01 is `doable`.\n"
+    ok, said = check(tmp_path, files)
+    assert ok is True, f"the trace check takes these for duplicates:\n{said}"
+
+
 def test_ci_23_an_example_citation_in_a_code_span_cites_nothing(tmp_path):
     """CI-23 with ORC-167, ORC-266: a requirement that shows the citation's form in a code span (as
     `spec/REQUIREMENTS.md` does, `(PoC: lab/003-slug)`) cites no experiment."""
@@ -228,10 +241,21 @@ def broken(name):
         files["spec/SECURITY.md"] += "- **SEC-02** The cache shall be private. (PoC: lab/003b-queue)\n"
     elif name == "a security requirement cites an experiment that does not exist":
         files["spec/SECURITY.md"] += "- **SEC-02** The cache shall be private. (PoC: lab/009-gone)\n"
+    elif name == "two rows have the same ASM ID":
+        files["research/assumptions.md"] += row("ASM-04", "untested", page="cache.md")
+    elif name in SAME_NUMBER:
+        for d in SAME_NUMBER[name]:
+            files[f"lab/{d}/README.md"] = experiment()
     else:
         raise AssertionError(name)
     return files
 
+
+SAME_NUMBER = {
+    "two experiments have the same number and no suffix": ("025-x", "025-y"),
+    "two experiments have the same number and one a suffix": ("025-x", "025a-y"),
+    "two experiments have the same number and the same suffix": ("025a-x", "025a-y"),
+}
 
 BROKEN = [
     "an experiment tests an ASM no row has",
@@ -252,6 +276,8 @@ BROKEN = [
     "a requirement cites an experiment with no verdict",
     "a security requirement cites a refuted experiment",
     "a security requirement cites an experiment that does not exist",
+    "two rows have the same ASM ID",
+    *SAME_NUMBER,
 ]
 
 
@@ -260,7 +286,8 @@ def test_ci_23_fails_where_a_trace_is_broken(tmp_path, name):
     """CI-23: an `ASM` an experiment's front matter names that is no row's ID (ORC-264, ORC-261); a row
     linking an experiment that does not exist or whose verdict does not map to its status (ORC-263); a row
     not `untested` linking no experiment; a requirement (`spec/REQUIREMENTS.md`, `spec/SECURITY.md`) citing
-    an experiment that does not exist or whose verdict is not `confirmed` (ORC-266). The same repository
+    an experiment that does not exist or whose verdict is not `confirmed` (ORC-266); an `ASM` ID of more than
+    one row; two directories under `lab/` with the same number, unless their suffixes differ (ORC-248). The same repository
     with that one trace whole passes (test_ci_23_passes_where_every_trace_holds)."""
     ok, said = check(tmp_path, broken(name))
     assert ok is False, f"the trace check passes where {name}:\n{said}"

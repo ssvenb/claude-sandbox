@@ -6,7 +6,7 @@
 ; says how it is read.
 ;
 ; A situation is what the run's configuration gives the plugin (whether it is enabled, its `command`,
-; `run`, `port`, `demoSetup` and `agentHome`), the run's role's `demo`, the branch the session is
+; `run`, `port`, `demoSetup`, `ignore` and `agentHome`), the run's role's `demo`, the branch the session is
 ; started on and who holds that branch's demo lock, the driver that asks, what the host is like (where
 ; the web UI listens, demo containers other runs left behind), and the one event. "Refuse the run" is
 ; a stop: the run's container does not start. A refused session (DEV-83) starts nothing at all.
@@ -31,6 +31,8 @@
 (declare-const port Port)
 (declare-datatype Setup ((ds-unset) (ds-ok) (ds-bad)))   ; `demoSetup`: unset, a list of strings, anything else
 (declare-const demo-setup Setup)
+(declare-datatype Ignore ((ig-unset) (ig-ok) (ig-bad)))   ; `ignore`: unset or an empty list, a list of name patterns, anything else (an entry empty or with a `/` included)
+(declare-const ignore Ignore)
 (declare-datatype RoleDemo ((rd-on) (rd-off) (rd-bad)))  ; the role's `demo`: true; false, unset or no role; anything else
 (declare-const role-demo RoleDemo)
 
@@ -54,12 +56,15 @@
 ; --- the situation: one event in the run -------------------------------------------------------------------
 
 (declare-datatype Event ((e-none)
-                         (e-change)          ; a file under the demo container's /workspace changes
+                         (e-change)          ; a file under the demo container's /workspace changes, none of the three below
                          (e-change-ignored)  ; … under a directory named .git, node_modules, .venv, __pycache__ or dist
+                         (e-change-named)    ; … whose name, or a directory's it is under, matches an entry of `ignore` (DEV-106)
+                         (e-change-git)      ; … that git's ignore rules match (DEV-107)
                          (e-dead)            ; the demo server is not running
                          (e-setup-fails)     ; a demoSetup command fails
                          (e-end)))           ; the run's container is gone
 (declare-const ev Event)
+(declare-const git-fails Bool)     ; git cannot say which files it ignores in the demo container's checkout (DEV-108)
 
 ; --- what follows from it ------------------------------------------------------------------------------------
 
@@ -70,9 +75,9 @@
   (and enabled (= role-demo rd-on) command-set (not (= port p-unset)) (not run-off)))
 (define-fun taken () Bool (and existing (= holder ho-running)))          ; the lock is another's (DEV-83)
 (define-fun refused () Bool (and wants-demo taken))                      ; the session is refused (DEV-83)
-; The host stage refuses the run: DEV-94, DEV-95, DEV-97, DEV-98 for the plugin's settings, DEV-76 for the role's `demo`.
+; The host stage refuses the run: DEV-94, DEV-95, DEV-97, DEV-98, DEV-105 for the plugin's settings, DEV-76 for the role's `demo`.
 (define-fun bad-settings () Bool
-  (and enabled (or (= run-setting sw-bad) (= home-setting sw-bad) (= port p-bad) (= demo-setup ds-bad))))
+  (and enabled (or (= run-setting sw-bad) (= home-setting sw-bad) (= port p-bad) (= demo-setup ds-bad) (= ignore ig-bad))))
 (define-fun stops () Bool (and (not refused) (or bad-settings (= role-demo rd-bad))))
 (define-fun on () Bool (and enabled (not refused) (not stops)))         ; the plugin's host stage went on, the container starts
 (define-fun serves () Bool (and on command-set (not run-off)))           ; the server runs in the sandbox (DEV-51)
@@ -81,6 +86,7 @@
 
 (assert (=> (not (= ev e-none)) demo))   ; the events are the demo container's
 (assert (=> (= ev e-setup-fails) (= demo-setup ds-ok)))
+(assert (=> (= ev e-change-named) (= ignore ig-ok)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) ----------------------------------------------------------
 
@@ -120,6 +126,7 @@
 (clause DEV-97@e75c355770f0 (and enabled (not refused) (= port p-bad)) (startup stops))
 (clause DEV-98@edc481428822 (and enabled (not refused) (= demo-setup ds-bad)) (startup stops))
 (not-modelled DEV-101@6e4a56aea432 "the web UI server's save of the project, no outcome of a session's run (as DEV-94's and DEV-95's refusal to save)")
+(clause DEV-105@d8d04381300d (and enabled (not refused) (= ignore ig-bad)) (startup stops))
 
 ; --- In the sandbox ---------------------------------------------------------------------------------------------
 
@@ -134,8 +141,11 @@
 (clause DEV-55@49178d86d55a (and demo (= demo-setup ds-ok)) (demo-setup-run before-server))
 (clause DEV-99@28416e208b08 (= ev e-setup-fails) (setup-failure warn-go-on))
 (clause DEV-56@5d2698d2e81d demo (demo-command sandbox-command))
-(clause DEV-57@f2ff3ad97a49 (= ev e-change) (on-change restart))
-(clause DEV-57@f2ff3ad97a49 (= ev e-change-ignored) (on-change keep))
+(clause DEV-57@7b47b92ce638 (= ev e-change) (on-change restart))
+(clause DEV-57@7b47b92ce638 (= ev e-change-ignored) (on-change keep))
+(clause DEV-106@b002ee3d80a8 (= ev e-change-named) (on-change keep))
+(clause DEV-107@edbb5e12ed79 (and (= ev e-change-git) (not git-fails)) (on-change keep))
+(clause DEV-108@2c4dcc402497 (and git-fails (or (= ev e-change) (= ev e-change-git))) (on-change restart))
 (clause DEV-58@3281b9ede041 (= ev e-dead) (when-dead retry-10s))
 (clause DEV-59@ab1dbb915e00 (and demo (= launch l-web)) (bind web-bind))
 (clause DEV-59@ab1dbb915e00 (and demo (not (= launch l-web))) (bind loopback))

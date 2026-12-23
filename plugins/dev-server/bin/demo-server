@@ -4,8 +4,9 @@
 # the root stage of the plugins whose host stage shared with it ($DEMO_SERVER_PLUGINS: Sysbox's Docker daemon,
 # certificates). Then, as node: the credential proxy's forwarder, their agent stage, the demo's own setup
 # commands ($DEMO_SERVER_SETUP, a JSON array) once, then $DEMO_SERVER_COMMAND in /workspace,
-# restarted whenever a file there changes, and every 10 seconds while it is not running (the agent
-# may still be installing what it needs).
+# restarted when a file there changes (not one that git or the project's `ignore`, $DEMO_SERVER_IGNORE,
+# keeps out: bin/demo-changed), and every 10 seconds while it is not running (the agent may still be
+# installing what it needs).
 set -e  # not -u: the plugins' stages are sourced
 
 if [ "${1:-}" != watch ]; then
@@ -41,18 +42,13 @@ printf '%s' "${DEMO_SERVER_SETUP:-[]}" | jq -r '.[]' | while IFS= read -r cmd; d
   sh -c "$cmd" </dev/null || warn "dev-server: demo setup command failed: $cmd"
 done
 stamp=$(mktemp)
-# What the agent edits, not what tools write: git's own files, dependencies, caches.
-changed() {
-  [ -n "$(find . \( -name .git -o -name node_modules -o -name .venv -o -name __pycache__ -o -name dist \) -prune \
-            -o -type f -newer "$stamp" -print 2>/dev/null | head -n 1)" ]
-}
 while :; do
   touch "$stamp"
   echo "--- $(date '+%F %T') $DEMO_SERVER_COMMAND"
   setsid sh -c "$DEMO_SERVER_COMMAND" </dev/null &
   pid=$!
   n=0
-  until changed || { [ $n -ge 5 ] && ! kill -0 "$pid" 2>/dev/null; }; do sleep 2; n=$((n + 1)); done
+  until python3 -I "${0%/*}/demo-changed" "$stamp" || { [ $n -ge 5 ] && ! kill -0 "$pid" 2>/dev/null; }; do sleep 2; n=$((n + 1)); done
   kill -TERM "-$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 done

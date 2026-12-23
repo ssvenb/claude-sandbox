@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from common.host import Die
-from support.harness import REPO, container_lib, load
+from support.harness import REPO, container_lib, git, load
 
 @pytest.fixture(autouse=True)
 def demo_role(sb):
@@ -121,7 +121,7 @@ def dies(hosted, capfd, message, **env):
 # --- dev-server's demo container ----------------------------------------------------------
 
 DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173,
-                                   "demoSetup": ["echo $DEMO_TOKEN >.token"]}}}
+                                   "demoSetup": ["echo $DEMO_TOKEN >.token"], "ignore": [".next", "é*"]}}}
 
 
 @pytest.mark.parametrize("demo", ["1", "0"])
@@ -148,6 +148,16 @@ def test_dev_server_refuses_a_demo_setup_that_is_not_a_list_of_strings_on_every_
     """DEV-98: with a demo or without, with a port or none, a command or none, run false."""
     sb.config({"plugins": {"dev-server": {**settings, "demoSetup": setup}}})
     dies(hosted, capfd, '.plugins["dev-server"].demoSetup must be an array of strings', SANDBOX_DEMO=demo)
+
+
+@pytest.mark.parametrize("demo", ["1", "0"])
+@pytest.mark.parametrize("settings", [{"command": "make serve", "port": 80}, {"command": "make serve"}, {"port": 80},
+                                      {"command": "make serve", "port": 80, "run": False}])
+@pytest.mark.parametrize("ignore", [".next", None, {"0": ".next"}, [1], [".next", ""], ["web/.next"]])
+def test_dev_server_refuses_a_malformed_ignore_on_every_run(sb, hosted, capfd, demo, settings, ignore):
+    """DEV-105: anything but a list of strings (null included), an entry that is empty or holds a /."""
+    sb.config({"plugins": {"dev-server": {**settings, "ignore": ignore}}})
+    dies(hosted, capfd, '.plugins["dev-server"].ignore must be an array of file or folder names', SANDBOX_DEMO=demo)
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
@@ -329,6 +339,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
         "5173/tcp": [{"HostIp": "127.0.0.1" if via_web else bind or "127.0.0.1", "HostPort": ""}]}
     assert env_of(create)["DEMO_SERVER_SETUP"] == '["echo $DEMO_TOKEN >.token"]'
     assert env_of(create)["DEMO_SERVER_COMMAND"] == DEMO["plugins"]["dev-server"]["command"]
+    assert json.loads(env_of(create)["DEMO_SERVER_IGNORE"]) == [".next", "é*"]
     assert env_of(create)["HOST_UID"] == str(os.getuid())
     assert create["name"] == "sandbox-demo-abc123"
     assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
@@ -423,6 +434,104 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
         sock.close()
+
+
+# --- which changes restart the demo: bin/demo-changed ---------------------------------------
+
+@pytest.fixture
+def checkout(sb):
+    """A git checkout, everything in it older than the stamp; `checkout(path, ignore=[...])`: whether a
+    change of that file alone restarts the demo."""
+    work, stamp = sb.tmp / "checkout", sb.tmp / "stamp"
+    work.mkdir()
+    git("init", "-q", cwd=work)
+    stamp.touch()
+    at = stamp.stat().st_mtime
+
+    def changed(path, ignore=()):
+        file = work / os.fsdecode(path)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+        for f in work.rglob("*"):
+            if f.is_file():
+                os.utime(f, (at - 9, at - 9))
+        os.utime(file, (at + 9, at + 9))
+        done = subprocess.run(["python3", "-I", REPO / "plugins/dev-server/bin/demo-changed", stamp], cwd=work,
+                              env=sb._env({"DEMO_SERVER_IGNORE": json.dumps(list(ignore))}), capture_output=True, text=True)
+        assert done.returncode in (0, 1) and not done.stderr, done.stderr
+        return done.returncode == 0
+    changed.work = work
+    return changed
+
+
+@pytest.mark.parametrize("path, ignore, restarts", [
+    ("src/app.py", [], True),
+    ("web/node_modules/x.js", [], False),
+    ("web/dist/x.js", [], False),
+    ("web/dist", [], True),  # a file: the built-in names are directories' (DEV-57)
+    (".git/HEAD", [], False),
+    ("web/.next/deep/x", [".next"], False),
+    ("web/next-env.d.ts", [".next", "next-env.d.ts"], False),
+    (".nextish/x", [".next"], True),
+    ("src/app.py", [".*", "?", "$(touch x)", "-o", "(", "a\0b", "\ud800"], True),  # nor `.` itself, nor find's words
+    ("é/x", ["?"], False),  # a character, not a byte
+    (b"\xff.log", ["*.log"], False),  # a name that is no UTF-8
+])
+def test_a_change_restarts_the_demo_but_for_the_names_it_ignores(checkout, path, ignore, restarts):
+    """DEV-57, DEV-106."""
+    assert checkout(path, ignore) is restarts
+
+
+def test_a_change_of_what_git_ignores_does_not_restart_the_demo(checkout):
+    """DEV-107, DEV-108: untracked and matched by a rule; where git fails, nothing is ignored."""
+    (checkout.work / ".gitignore").write_text("*.log\n/build/\n")
+    (checkout.work / "kept.log").touch()
+    git("add", "-f", "kept.log", cwd=checkout.work)
+    assert not checkout("a.log")
+    assert not checkout(":(top)a\nb.log")  # no pathspec, no line
+    assert not checkout("build/deep/x")
+    assert checkout("kept.log")  # tracked
+    (checkout.work / ".git/index").write_text("no index")
+    assert checkout("a.log")
+
+
+@pytest.mark.parametrize("submodule", [False, True])
+def test_a_nested_repositorys_own_rules_and_the_outer_ones_on_its_folder_keep_the_demo(checkout, submodule):
+    """DEV-57, DEV-107, DEV-108: a file in a nested repository is ignored where that one ignores it or
+    the outer one ignores its folder."""
+    nested = checkout.work / "vendor/lib"
+    deep = nested / "deep/er"
+    for repo in (nested, deep):
+        repo.mkdir(parents=True)
+        git("init", "-q", cwd=repo)
+    (nested / ".gitignore").write_text(".next\n*.log\n")
+    (nested / ".git/info").mkdir(exist_ok=True)
+    (nested / ".git/info/exclude").write_text("scratch\n")
+    (nested / "kept.log").touch()
+    git("add", "-f", "kept.log", cwd=nested)
+    if submodule:
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x", cwd=nested)
+        git("add", "vendor/lib", cwd=checkout.work)
+    (checkout.work / ".gitignore").write_text("*.tmp\n")
+    assert checkout("vendor/lib/a.py")
+    assert checkout("vendor/lib/kept.log")  # tracked there
+    assert checkout("vendor/lib/a.tmp")  # the outer rules are about its folder, not what is in it
+    assert checkout("vendor/lib/deep/er/a.log")  # nor are its own about what is in the one inside it
+    for path in ("vendor/lib/.next/x", "vendor/lib/a.log", "vendor/lib/scratch"):
+        assert not checkout(path), path
+    index = (nested / ".git/index").read_bytes()
+    (nested / ".git/index").write_text("no index")
+    assert checkout("vendor/lib/a.log")  # git cannot say there …
+    assert not checkout("a.tmp")  # … which is nothing to the outer one
+    (nested / ".git/index").write_bytes(index)
+    head = nested / ".git/HEAD"
+    head.rename(nested / ".git/was")
+    assert checkout("vendor/lib/a.log")  # no repository: the outer one does not answer for it
+    (nested / ".git/was").rename(head)
+    (nested / ".gitignore").write_text("/deep/\n")
+    assert not checkout("vendor/lib/deep/er/a.py")
+    (checkout.work / ".gitignore").write_text("/vendor/\n")
+    assert checkout("vendor/lib/a.py") is submodule  # a submodule is tracked, whatever the rules
 
 
 @pytest.mark.parametrize("value", ["yes", "true", "false", 0, 1, [], {}])
@@ -612,3 +721,12 @@ def test_the_manifest_declares_the_port_from_1_to_65535():
     manifest = json.loads((REPO / "plugins/dev-server/plugin.json").read_text())
     port = next(s for s in manifest["settings"] if s["key"] == "port")
     assert (port["type"], port["min"], port["max"]) == ("integer", 1, 65535)
+
+
+def test_the_manifest_declares_ignore_as_name_patterns_without_a_slash():
+    """DEV-105: what the web UI server refuses to save, and the project's form offers."""
+    manifest = json.loads((REPO / "plugins/dev-server/plugin.json").read_text())
+    ignore = next(s for s in manifest["settings"] if s["key"] == "ignore")
+    assert (ignore["type"], ignore["items"]["type"]) == ("list", "string")
+    taken = [e for e in [".next", "*.tsbuildinfo", "", "web/.next", ".next/"] if re.fullmatch(ignore["items"]["pattern"], e)]
+    assert taken == [".next", "*.tsbuildinfo"]

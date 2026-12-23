@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Whether a file under the current directory, the demo's checkout, changed since the file $1 was
+touched, so that bin/demo-server restarts the server: exit 0 if so, 1 if not (DEV-57). Not for what
+tools write: under a directory of SKIPPED, what matches a name pattern of $DEMO_SERVER_IGNORE, a JSON
+array (DEV-106), and what git ignores (DEV-107). Run every 2 seconds: git is asked only about the
+files that did change, and not at all while there are none."""
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+SKIPPED = ["node_modules", ".venv", "__pycache__", "dist"]  # and .git
+
+
+def look(stamp: str, ignore: list[str]) -> tuple[list[bytes], list[bytes]]:
+    """The files newer than `stamp` that no name keeps out, and the folders with a .git: the checkout
+    and the repositories nested in it."""
+    # As bytes no file name holds where a pattern is no text; one with a NUL, which no argument holds, matches nothing.
+    patterns = [p.encode(errors="surrogatepass") for p in ignore if "\0" not in p]
+    named = [a for p in patterns for a in ("-o", "-name", p)]
+    skipped = [a for d in SKIPPED for a in ("-o", "-type", "d", "-name", d)]
+    # -mindepth 1: `.` itself is no name to match. UTF-8: a `?` is a character, not a byte.
+    found = subprocess.run(["find", ".", "-mindepth", "1", "(", "-name", ".git", "-print0", *skipped, *named, ")", "-prune",
+                            "-o", "-type", "f", "-newer", stamp, "-print0"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout
+    paths = found.split(b"\0")[:-1]
+    return ([p for p in paths if not p.endswith(b"/.git")],
+            [p[:-len(b"/.git")] for p in paths if p.endswith(b"/.git")])
+
+
+def git(repo: bytes, *args: str, given: bytes = b"") -> set[bytes] | None:
+    """What a git command that ends its lines with a NUL lists in `repo`; None where it fails."""
+    try:
+        # That repository itself: where its .git is broken, git would go on to the one around it.
+        said = subprocess.run(["git", "--git-dir=.git", "--work-tree=.", *args], cwd=repo, input=given,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:  # the folder is gone meanwhile
+        return None
+    # 1: check-ignore's "none of them"
+    return set(said.stdout.split(b"\0")[:-1]) if said.returncode in (0, 1) else None
+
+
+def changed(stamp: str, ignore: list[str]) -> bool:
+    files, repos = look(stamp, ignore)
+    if not files:
+        return False
+    # Each file is judged by the repository it is in, and that one's folder by the one around it: ignored
+    # where either ignores it (DEV-107). Only the repositories with a changed file are asked.
+    known, every = {b".", *repos}, set(files)
+
+    def home(path: bytes) -> bytes:
+        while path not in known:
+            path = os.path.dirname(path)
+        return path
+
+    homes = {d: home(d) for d in {os.path.dirname(f) for f in files}}
+    own, inner = {}, {}  # by repository: its changed files, the repositories right inside it that have some
+    for f in files:
+        own.setdefault(homes[os.path.dirname(f)], []).append(f)
+    for repo in own:
+        while repo != b".":
+            around = home(os.path.dirname(repo))
+            inner.setdefault(around, set()).add(repo)
+            repo = around
+
+    def judge(repo: bytes) -> set[bytes] | None:
+        """The repositories right inside `repo` it does not ignore; None where a changed file is not
+        ignored. Where git cannot say, `repo` ignores nothing (DEV-108)."""
+        mine, nested = own.get(repo, []), inner.get(repo, set())
+        given = b"".join(b"." + p[len(repo):] + b"\0" for p in [*mine, *nested])
+        # --no-index, and the tracked files listed once: check-ignore itself reads the whole index again for each path.
+        matched = git(repo, "check-ignore", "--no-index", "-z", "--stdin", given=given)
+        out = {repo + p[1:] for p in matched or ()}
+        if not out.issuperset(mine):
+            return None
+        listed = git(repo, "ls-files", "-z") if matched is not None else None
+        if listed is None:
+            return None if mine else nested
+        tracked = {repo + b"/" + p for p in listed}
+        return None if tracked & every else nested - (out - tracked)
+
+    todo = [b"."]
+    with ThreadPoolExecutor(4) as pool:  # what a look waits for is git, once or twice a repository
+        while todo:
+            inside = []
+            for found in pool.map(judge, todo):
+                if found is None:
+                    return True
+                inside += found
+            todo = inside
+    return False
+
+
+if __name__ == "__main__":
+    sys.exit(0 if changed(sys.argv[1], json.loads(os.environ.get("DEMO_SERVER_IGNORE") or "[]")) else 1)

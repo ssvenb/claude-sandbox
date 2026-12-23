@@ -495,6 +495,23 @@ def test_the_example_orchestrator_takes_research_and_poc_work_through_an_integra
         assert old not in flat, old
 
 
+def test_the_example_orchestrator_starts_sessions_on_a_pull_requests_branch_with_its_base_branch_as_target():
+    """ORC-107, ORC-292: without a `target` the branch guard refuses what a merge of the integration branch
+    brings in (GW-14, GW-41); a `base` beside `branch` is refused (ORC-178)."""
+    lead = _briefing("lead")
+    how = "(`branch`, no `base`, and the pull request's base branch as its `target` where that is an integration branch)"
+    for start, end in (("- To have a role do that", "- When a researcher or a PoC engineer reports"),
+                       ("- When a researcher or a PoC engineer reports", "- Check a pull request's CI")):
+        assert how in " ".join(_section(lead, start, end).split()), start
+
+
+def test_the_example_orchestrator_has_the_user_merge_a_pull_request_without_checks():
+    """ORC-194, ORC-208: `merge_pull_request` refuses a head commit with no checks, which counts as green."""
+    branch = " ".join(_section(_briefing("lead"), "## The integration branch", "## CI of the default branch").split())
+    assert ("Where `merge_pull_request` refuses a researcher's or a PoC engineer's pull request because its head commit "
+            "has no checks, ask the user to merge it into the integration branch, and go on once it is merged.") in branch
+
+
 @pytest.mark.parametrize("role, own, other", [("researcher", "research", "lab"), ("poc-engineer", "lab", "research")])
 def test_the_example_researcher_and_poc_engineer_take_free_numbers_and_hand_over_a_renumbering(role, own, other):
     """ORC-248, ORC-260, ORC-293."""

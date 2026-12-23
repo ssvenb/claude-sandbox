@@ -34,6 +34,9 @@ it meets a plugin (SEC-30).
                                                        credentials service
     python -I views.py job mint|provide|gives …        a run's job of the credentials service's, with
                                                        the run's environment (credentials.py)
+    python -I views.py job still-there KIND NAME       of the projects and groups on its input, a JSON list of
+                                                       [kind, name, file], which there still are (runs.py),
+                                                       for the container program: a JSON list of true or false
     python -I views.py job stage RUN PID               the run's job of the sandbox service's: its
                                                        hooks, with the run's environment (stages.py)
 
@@ -60,7 +63,7 @@ from interfaces.driver.host.scopes import settings_dir  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
 from interfaces.driver.host import credentials, stages  # noqa: E402
-from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
+from interfaces.driver.host.runs import environ, still_there_job, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
@@ -510,6 +513,8 @@ def main(argv: list[str]) -> int:
         return credentials.run_job(argv[1:])
     if argv[1:2] == ["stage"]:  # the run's job of the sandbox service (SBX-01): its hooks, with the run's environment
         return stages.job(argv[2:])
+    if argv[1:2] == ["still-there"] and len(argv) == 4:  # the container program's question (INST-136), in the run's process's environment
+        return credentials.answer_job(lambda: still_there_job(*argv[2:]))
     if argv[1:2] == ["worker"] and len(argv) == 5:  # a source's job worker (POLL-10), the service's environment less the sandbox's settings (POLL-21)
         bare = without_settings(dict(os.environ), declared(os.environ))
         os.environ.clear()

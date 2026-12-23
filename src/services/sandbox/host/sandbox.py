@@ -193,8 +193,9 @@ def main(argv: list[str]) -> int:
         with os.fdopen(int(argv[0]), "rb") as f:  # closed before anything is started: nothing inherits it
             asked = json.loads(f.read())
         run_id, asked["current"] = asked.pop("run_id"), asking(asked["current"])
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        return refuse(Die(f"the container program was handed no run: {type(e).__name__}"), COMPONENT)
+    except (OSError, ValueError, KeyError, TypeError):
+        return refuse(Die("the container program was handed no run it can read on its descriptor: only a run's process starts it"),
+                      COMPONENT)
     try:
         return Container().run(run_id, **asked)
     except Die as e:

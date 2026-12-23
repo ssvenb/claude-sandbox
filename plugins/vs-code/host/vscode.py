@@ -135,13 +135,14 @@ def main(argv):
     mount_point(store / "data", USER_FILE)
     (store / "settings.json").write_text(json.dumps(USER, indent=2) + "\n")  # out of the container's reach
     sys.path.insert(0, str(HERE.parents[2] / "src"))
+    from common.host import say
     from interfaces.service.host.client import Error
     from interfaces.service.host.sandbox import RunSandbox
     try:
         sandbox = RunSandbox.own()
         built = sandbox.runtime("image.build", {"name": IMAGE, "recipe": (HERE.parent / "vscode.Dockerfile").read_text()})
         if built["exit"]:
-            print(built["output"], file=sys.stderr)
+            say(built["output"], file=sys.stderr)
             sys.exit(f"vscode.py: the image {IMAGE} did not build")
         container = sandbox.register_container(run(mirror, store, run_id))
     except Error as e:

@@ -27,6 +27,8 @@ import json
 import re
 import sys
 
+from common.host import say
+
 from . import docker
 from . import Failed, NotFound, Overflow, PortError, Refused  # noqa: F401  what a caller of the port catches
 
@@ -226,7 +228,7 @@ def main() -> int:
         print(json.dumps(Runtime().ask("runtime.info")))
         return 0
     except PortError as e:
-        print(e, file=sys.stderr)
+        say(str(e), file=sys.stderr)
         return 1
 
 

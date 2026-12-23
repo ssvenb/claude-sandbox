@@ -82,6 +82,7 @@ def in_container(run_id, args):
     but a command started there as `node` still gets the image's (1000), to whom git refuses the
     checkout (dubious ownership) and finds no repository there."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
+    from common.host import say
     from interfaces.service.host.client import Error
     from interfaces.service.host.sandbox import RunSandbox
     container = f"sandbox-{run_id}"
@@ -97,7 +98,8 @@ def in_container(run_id, args):
     except Error as e:
         sys.exit(f"changes.py: {container}: {e.message}")
     sys.stdout.write(said["stdout"])
-    sys.stderr.write(said["stderr"])
+    if said["stderr"].strip():
+        say(said["stderr"].rstrip("\n"), file=sys.stderr)
     return said["exit"]
 
 

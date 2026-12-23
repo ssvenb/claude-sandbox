@@ -484,6 +484,19 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     assert image("--group", "test") == sandbox.image_tag("claude", "group", "test")
 
 
+def test_INST_136_the_command_a_run_names_says_which_projects_there_still_are(sb, projects):
+    """The very command a run hands the container program (`current`), run as the program runs it: a process
+    of its own that answers one JSON list. Regression: views.py knew no such job, and no old image ever went."""
+    projects(None)  # app.json in the projects' directory
+    asking = sandbox.asking([*views.JOB, "still-there", "project", "gone"])
+    env, os.environ["SANDBOX_SETTINGS_DIR"] = os.environ.get("SANDBOX_SETTINGS_DIR"), str(sb.tmp)
+    try:
+        assert asking([("project", "app", ""), ("project", "gone", ""), ("project", "other", ""), ("group", "team", "")]) == \
+            [True, True, False, False]  # the second: the run's own
+    finally:
+        os.environ.pop("SANDBOX_SETTINGS_DIR") if env is None else os.environ.update(SANDBOX_SETTINGS_DIR=env)
+
+
 def test_old_images_are_those_of_a_project_or_group_no_longer_there_but_never_the_runs_own(sb, orchestrate, monkeypatch, projects):
     """INST-138: a project whose file is gone, a group taken out of the project groups; the run's own
     project (here PROJECT_CONFIG_FILE's, in no projects' directory) is there for as long as it runs."""

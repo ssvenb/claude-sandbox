@@ -351,6 +351,8 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     assert "not done until the pull request into its default branch has green CI on its head commit" in flat  # ORC-104
     assert "`git merge-tree --write-tree --name-only origin/BASE origin/BRANCH`" in flat  # ORC-107
     assert "the quality engineer where every conflicted file lies under its push paths" in flat  # ORC-107
+    assert "the PoC engineer where every conflicted file lies under `lab/`" in flat  # ORC-107
+    assert "the coder where none lies under either" in flat  # ORC-107
     assert "resume it (`resume_session`) where it has ended" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
@@ -477,6 +479,60 @@ def test_the_example_orchestrator_skips_the_requirements_and_quality_engineers_w
     assert ("Skip steps 1 and 2 where the task changes no requirement (a bug fix, a change the requirements already "
             "cover)") in workflow
     assert "the coder then works on a branch of its own, from the task" in workflow
+
+
+def test_the_example_orchestrator_takes_research_and_poc_work_through_an_integration_branch():
+    """ORC-193, ORC-195, ORC-212, ORC-253, ORC-256, ORC-265, ORC-290."""
+    flat = " ".join(_briefing("lead").split())
+    assert ("Start every `researcher` and every `poc-engineer` session with the repository's integration branch (\"The "
+            "integration branch\" below) as its `target` and `base`") in flat  # ORC-212, ORC-253
+    branch = " ".join(_section(_briefing("lead"), "## The integration branch", "## CI of the default branch").split())
+    assert "before you start the first `researcher` or `poc-engineer` session there, even where that is the only one" in branch
+    assert "(`create_branch` is refused or fails), ask the user how to go on" in branch  # ORC-290
+    assert "no other still to come" in branch and "exactly one pull request from it into the default branch" in branch  # ORC-195
+    for old in ("own branch where", "else the researcher's own branch", "else the PoC engineer's own branch",
+                "where you created an integration branch", "where there is one"):
+        assert old not in flat, old
+
+
+def test_the_example_orchestrator_starts_sessions_on_a_pull_requests_branch_with_its_base_branch_as_target():
+    """ORC-107, ORC-292: without a `target` the branch guard refuses what a merge of the integration branch
+    brings in (GW-14, GW-41); a `base` beside `branch` is refused (ORC-178)."""
+    lead = _briefing("lead")
+    how = "(`branch`, no `base`, and the pull request's base branch as its `target` where that is an integration branch)"
+    for start, end in (("- To have a role do that", "- When a researcher or a PoC engineer reports"),
+                       ("- When a researcher or a PoC engineer reports", "- Check a pull request's CI")):
+        assert how in " ".join(_section(lead, start, end).split()), start
+
+
+def test_the_example_orchestrator_has_the_user_merge_a_pull_request_without_checks():
+    """ORC-194, ORC-208: `merge_pull_request` refuses a head commit with no checks, which counts as green."""
+    branch = " ".join(_section(_briefing("lead"), "## The integration branch", "## CI of the default branch").split())
+    assert ("Where `merge_pull_request` refuses a researcher's or a PoC engineer's pull request because its head commit "
+            "has no checks, ask the user to merge it into the integration branch, and go on once it is merged.") in branch
+
+
+@pytest.mark.parametrize("role, own, other", [("researcher", "research", "lab"), ("poc-engineer", "lab", "research")])
+def test_the_example_researcher_and_poc_engineer_take_free_numbers_and_hand_over_a_renumbering(role, own, other):
+    """ORC-248, ORC-260, ORC-293."""
+    flat = " ".join(_briefing(role).split())
+    assert "fetch every branch of origin (`git fetch origin '+refs/heads/*:refs/remotes/origin/*'`)" in flat
+    assert "that has reached the default branch. You may renumber one that has not" in flat
+    part = " ".join(_section(_briefing(role), "## Renumberings", "\n\n## ").split())
+    assert "name the old and the new number in your message and in a comment on your pull request" in part
+    assert f"red only because `{other}/` still names the old number, end your turn without fixing it" in part
+    assert f"the matching change under `{own}/` for a renumbering in `{other}/`, make that change alone" in part
+
+
+def test_the_example_roles_resolve_lab_conflicts_and_review_a_renumbering_as_agreed():
+    """ORC-258, ORC-291, ORC-294."""
+    conflicts = " ".join(_section(_briefing("poc-engineer"), "## Conflicts under `lab/`", "## Finishing").split())
+    assert "run no experiment and open no pull request for it" in conflicts  # ORC-291
+    assert "keep your branch's version of them unchanged (`git checkout --ours`)" in " ".join(_briefing("coder").split())
+    reviewer = " ".join(_briefing("reviewer").split())
+    assert "end your turn without a review, counting no round, where a comment on the pull request names a renumbering" in reviewer
+    for own, other in (("research", "lab"), ("lab", "research")):
+        assert f"a change outside `{own}/`, but not the matching change under `{other}/`" in reviewer  # ORC-294
 
 
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():

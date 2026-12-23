@@ -12,8 +12,11 @@ what lies outside the task). A task that changes no requirement (a bug fix) skip
 coder works on a branch of its own. Only where it needs a deeper technical analysis does the lead
 also start a `researcher`, which writes an LLM wiki under research/ and takes its pull request
 through the same review; only to test assumptions or concepts does it start a `poc-engineer`, which
-builds the smallest experiment for each under lab/ and takes its pull request through the same review. The roles' briefings in `roles/` are binding; this overview only
-sums them up.
+builds the smallest experiment for each under lab/ and takes its pull request through the same review.
+Before the first of either, and before the first session of work it splits into parts, the lead
+creates an integration branch on the repository: every pull request of the task there goes into it,
+and exactly one final pull request goes from it into the default branch. The roles' briefings in
+`roles/` are binding; this overview only sums them up.
 
 ```
  1. REQUIREMENTS
@@ -70,11 +73,14 @@ sums them up.
    the lead asks the user how to go on (it steps in only where the cycle is stuck)
    v
  7. DONE
+   with an integration branch: the lead merges the pull request into it; once nothing more is to
+   come, a coder opens the one final pull request from it into the default branch, reviewed too
    lead: summary to the user, deletes its sessions
-   a person merges the pull request
+   a person merges the pull request into the default branch
 
 
- OPTIONAL, OUTSIDE THE STEPS ABOVE  (the lead starts them only where the task needs them)
+ OPTIONAL, OUTSIDE THE STEPS ABOVE  (the lead starts them only where the task needs them,
+ always on the integration branch, which it creates first: their pull requests go into it)
 
 +------------+   only for a deeper technical analysis: researches the question, writes an
 | researcher |   LLM wiki under research/ (its assumptions with ASM IDs in
@@ -82,23 +88,23 @@ sums them up.
    |
    |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
    v
-   approved, CI green: the lead uses its results
+   approved, CI green: the lead merges it into the integration branch and uses its results
    |
    |  assumptions to test (or ones from the user, a task, a design discussion)
    v
-+--------------+   on a branch that holds the research it tests: builds the smallest experiment
++--------------+   once the research it tests is merged there: builds the smallest experiment
 | poc-engineer |   per assumption under lab/<NNN>-<slug>/, gives each a verdict:
 +--------------+   confirmed, refuted or inconclusive; nothing outside lab/
    |
    |  opens a DRAFT pull request --> the same review (4. to 6.), by a reviewer of its own
    v
-   approved, CI green: the lead hands on its verdicts
+   approved, CI green: the lead merges it into the integration branch and hands on its verdicts
    |
-   +-- on research/ assumptions --> a researcher (on a branch that holds the experiments)
+   +-- on research/ assumptions --> a researcher (on the integration branch)
    |                                sets their statuses and its pages' Feasibility flags
    |
-   +-- confirmed experiments -----> the requirements engineer (1.), on a branch that holds
-                                    them: a requirement that rests on one cites it,
+   +-- confirmed experiments -----> the requirements engineer (1.), on the integration
+                                    branch: a requirement that rests on one cites it,
                                     `(PoC: lab/NNN-slug)`
 ```
 

@@ -10,6 +10,9 @@ It fails where:
   - a row links a lab/<NNN>-<slug> experiment that does not exist, or whose verdict does not map to the
     row's status (confirmed → doable, refuted → not doable, inconclusive → inconclusive, ORC-263);
   - a row whose status is not `untested` links no experiment;
+  - an ASM ID is the ID of more than one row;
+  - two directories directly under lab/ have the same number (`<NNN>-<slug>`, or `<NNN>` with a one-letter
+    suffix, ORC-248), unless both have a suffix and the two differ (025a-x and 025b-y);
   - a requirement in spec/REQUIREMENTS.md or spec/SECURITY.md cites `(PoC: lab/<NNN>-<slug>)` (ORC-266)
     for an experiment that does not exist or whose verdict is not `confirmed`.
 It passes where none of these holds, as on a repository with no research/ and no lab/. It reads lab/'s
@@ -17,11 +20,13 @@ experiments' README.md alone and runs nothing (CI-22). The standard library alon
 """
 import re
 import sys
+from itertools import combinations
 from pathlib import Path
 
 STATUS = {"confirmed": "doable", "refuted": "not doable", "inconclusive": "inconclusive"}
 HEADER = ["id", "page", "assumption", "status", "experiment"]
 EXPERIMENT = re.compile(r"\blab/(\d{3}[a-z]?-[A-Za-z0-9._-]*[A-Za-z0-9_-])")
+NUMBER = re.compile(r"(\d{3})([a-z]?)-")
 ASM = re.compile(r"\bASM-\d+\b")
 CITE = re.compile(r"\(PoC:([^)]*)\)")
 CODE = re.compile(r"(`+).*?\1")
@@ -87,7 +92,15 @@ def check(root: Path) -> list:
     experiments = {d.name: front_matter(d / "README.md") for d in sorted(lab.iterdir())
                    if d.is_dir() and EXPERIMENT.fullmatch(f"lab/{d.name}")} if lab.is_dir() else {}
     found, broken = rows(table), []
-    ids = {asm for _, asm, _, _ in found}
+    ids = {}  # each ID's first row
+    for n, asm, _, _ in found:
+        if ids.setdefault(asm, n) != n and ASM.fullmatch(asm):
+            broken.append(("research/assumptions.md", n, f"{asm} is the ID of line {ids[asm]}'s row too"))
+    numbered = [(d.name, *m.groups()) for d in sorted(lab.iterdir())
+                if d.is_dir() and (m := NUMBER.match(d.name))] if lab.is_dir() else []
+    for (one, number, a), (other, same, b) in combinations(numbered, 2):
+        if number == same and (a == b or not a or not b):
+            broken.append((f"lab/{other}/README.md", 1, f"lab/{other} has the same number as lab/{one}"))
     for name, fm in experiments.items():
         for asm in fm["tests"]:
             if asm not in ids:

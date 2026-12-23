@@ -1,0 +1,95 @@
+name: auto-merge
+
+# Merges an approved pull request with green CI that changes only files under plugins/ (REQUIREMENTS.md,
+# "Tests in CI": CI-24 to CI-27; SECURITY.md: CI-28 to CI-30). The rule is .github/auto_merge.py; its log
+# names each condition a pull request does not meet.
+#
+# Every event here runs the default branch's workflow and code, never a pull request's (CI-30): nothing of
+# one is checked out or run. Two runs at once do no harm: GitHub merges a pull request once, and only at the
+# commit named. So no concurrency group, whose cancelled runs would show as failed on the default branch.
+on:
+  # The CI of a pull request's commit, or a review of it (auto-merge-review), has finished.
+  workflow_run:
+    workflows: [tests, mermaid, auto-merge-review]
+    types: [completed]
+    branches-ignore: [main]
+  status:
+  # The default branch moved: every open pull request is looked at (what one changes may be less now).
+  push:
+    branches: [main]
+
+permissions: {}
+
+env:
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.sha }}  # none on a push: every pull request
+
+jobs:
+  decide:
+    name: Which pull requests to merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      ready: ${{ steps.decide.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/auto_merge.py
+
+  # Only where there is one to merge: the environment, which main alone may use, holds the merging App's key.
+  merge:
+    name: Merge
+    needs: decide
+    if: needs.decide.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: auto-merge
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: The merging App's secrets are there
+        id: secrets
+        env:
+          AUTO_MERGE_APP_ID: ${{ secrets.AUTO_MERGE_APP_ID }}
+          AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+        run: |
+          present=true
+          for name in AUTO_MERGE_APP_ID AUTO_MERGE_APP_PRIVATE_KEY; do
+            if [ -z "${!name}" ]; then
+              present=false
+              echo "::warning::nothing is merged: the environment auto-merge has no secret $name"
+            fi
+          done
+          echo "present=$present" >>"$GITHUB_OUTPUT"
+      # An App's token, not the built-in one, whose merge would start no CI on main.
+      - uses: actions/create-github-app-token@v3
+        id: app
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          client-id: ${{ secrets.AUTO_MERGE_APP_ID }}
+          private-key: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      # Every condition is checked again, then GitHub asked to merge.
+      - if: steps.secrets.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 -I .github/auto_merge.py

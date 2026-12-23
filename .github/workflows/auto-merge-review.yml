@@ -1,0 +1,20 @@
+name: auto-merge-review
+
+# A review, or a new base, may be the last thing a pull request lacks to be merged by CI (CI-24). These
+# events run the pull request's own workflow files, so this one holds nothing and does nothing (CI-30): that
+# it finishes starts auto-merge.yml, the default branch's.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  review:
+    name: Auto-merge, a review or an edit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "auto-merge.yml looks at the pull request next"

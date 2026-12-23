@@ -49,7 +49,7 @@ stateDiagram-v2
     state "Integration branch created" as IntBranch
     state "Pull request merged into the integration branch" as PartMerged
     state "Coder opens the pull request from the integration branch, then a reviewer" as Final
-    state "A person merges" as Person
+    state "A person merges, or the repository's own workflow on approval" as Person
 
     [*] --> Plan
     Plan --> IntBranch : none yet, and the work split into more than one part or a researcher or PoC engineer to start, even a single one: create_branch first (ORC-193)

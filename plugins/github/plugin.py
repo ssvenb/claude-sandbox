@@ -69,7 +69,7 @@ def register(api):
     api.on_start(start)
     for name, which in CREDENTIALS:
         api.credential(name, REFRESH, partial(_token, which))
-    api.source("pulls", OFTEN, pulls)
+    api.source("pulls", OFTEN, pulls, timeout=100)  # up to three requests of github.TIMEOUT each, after the mint
     api.source("branch-ci", OFTEN, branch_ci)
     api.source("issues", EVERY, issues)
     api.source("branches", EVERY, branches)

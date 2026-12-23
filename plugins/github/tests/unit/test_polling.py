@@ -121,3 +121,14 @@ def test_any_other_error_fails_the_call_and_the_next_one_asks_again(hub, source,
     hub.says[what] = good
     hub.call(source)
     assert hub.asked
+
+
+def test_pulls_timeout_covers_its_three_requests_at_their_own_limit():
+    """PLG-25, POLL-11: a slow GitHub gets no job worker killed, and with it what it remembers; more than
+    the three requests, as the token's mint comes before them."""
+    plugin, timeouts = load("plugins/github/plugin.py"), {}
+    skip = lambda *a, **k: None  # noqa: E731
+    plugin.register(types.SimpleNamespace(
+        source=lambda name, seconds, fn, timeout=30: timeouts.update({name: timeout}),
+        on_start=skip, credential=skip, events=skip, action=skip, provide=skip))
+    assert 3 * plugin._github().TIMEOUT < timeouts["pulls"] <= 120

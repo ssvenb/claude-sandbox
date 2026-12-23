@@ -125,42 +125,90 @@
   .branch > h4 > svg { width: 14px; height: 14px; }
   /* The orchestrators: one row across the page, scrolling sideways, each group's windows side by side. */
   .orchestrators { flex: none; margin-top: 20px; min-width: 0; }
-  .orchestrators .row { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: thin; padding: 2px 2px 8px; }
+  /* Its class is not `row`: the settings' `.row` rules (settings.css) would reach into its windows. */
+  .orchestrators .strip { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: thin; padding: 4px 4px 14px; margin: -4px -4px 0; }
   .orchestrators .cluster { flex: none; }
   .orchestrators .cluster > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   .orchestrators .windows { display: flex; }
-  .orchestrators .window { width: 270px; flex: none; min-height: 96px; }
-  /* An ended run: greyed out, with its Resume button where the stop button was. */
-  .window.ended { opacity: .6; }
-  .window.ended:hover, .window.ended:focus-within { opacity: 1; }
-  /* Its pills on top beside its buttons, then its name and what it is at; without pills, its name beside the buttons. */
-  .window { position: relative; display: grid; grid-template: "chips acts" auto "title title" auto "doing doing" 1fr / minmax(0, 1fr) auto; gap: 6px; min-height: 112px; padding: 12px 10px 10px 16px;
-            background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; text-align: left; min-width: 0; }
-  /* The colour along its top is cut to the card's own rounded shape: a layer as large as the card, painted 4px deep. */
+  .orchestrators .window { width: 270px; flex: none; }
+  /* A session's window (WEB-317..WEB-321): a quiet card of one fixed height, in the band and in running now
+     alike. Its status as a bar along its top edge; its title and buttons; what it is at, muted; a project group's run's `project · branch`,
+     muted and mono; a row of icon badges at its foot. One line each, cut with an ellipsis; the rest is in its
+     extended view. A click anywhere on it but its buttons and the badges that open something opens it. */
+  .window { position: relative; display: grid; align-content: start; gap: 3px 8px; height: 104px; padding: 9px 8px 8px 14px;
+            /* rows and gaps (85 px) fill the room inside its border and padding exactly: nothing runs into its padding */
+            grid-template: "title acts" 24px "doing doing" 18px "branch branch" 16px "badges badges" 18px
+                           / minmax(0, 1fr) auto;
+            min-width: 0; text-align: left; cursor: pointer;
+            background: var(--panel); border: 1px solid var(--rule); border-radius: 12px;
+            box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+            transition: border-color .15s ease, box-shadow .15s ease, opacity .15s ease; }
+  /* Its status colour, a bar 4 px deep along its top edge (WEB-320). */
   .window::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
                     background: linear-gradient(var(--top, var(--rule)) 4px, transparent 4px); }
   .window.working, .window.starting { --top: var(--lamp-fill); }
   .window.question { --top: var(--ask); }
   .window.idle { --top: var(--ok); }
-  .window.question { border-color: var(--ask); }
-  /* How it is doing is the colour along its top, and nothing else: its name, and the buttons that stop and delete it. */
-  .window.bare { grid-template: "title acts" auto "doing doing" 1fr / minmax(0, 1fr) auto; }
-  .window .acts { grid-area: acts; display: flex; align-items: flex-start; gap: 4px; }
-  .window .acts .icon { margin-top: -2px; position: relative; z-index: 1; }  /* above the window's own click */
-  .window button.open { all: unset; grid-area: title; cursor: pointer; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.25;
-                        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .window button.open::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }  /* the whole window opens it */
-  .window button.open:focus-visible::after { outline: 2px solid var(--link); outline-offset: 2px; }
-  .window:hover { border-color: var(--muted); }
-  .window.question:hover { border-color: var(--ask); }
-  .window .doing { color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; padding-right: 6px;
-                   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; align-self: start; grid-area: doing; }
-  .window .doing.tool { font-family: var(--mono); font-size: 12px; }
-  .window .chips { grid-area: chips; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
-  .window .chips > * { position: relative; z-index: 1; }
-  .window .chips .role, .window .chips .parent { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--rule);
-                         color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; }
-  .window .chips .parent { display: block; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }  /* started by an orchestrator */
+  .window.question { border-color: var(--ask); background: linear-gradient(var(--ask-wash), transparent 70%), var(--panel); }
+  .window:hover, .window:focus-within { border-color: color-mix(in srgb, var(--muted) 50%, var(--rule)); box-shadow: var(--shadow); }
+  .window.question:hover, .window.question:focus-within { border-color: var(--ask); }
+  @media (prefers-reduced-motion: reduce) { .window { transition: none; } }
+  /* An ended run: greyed out, with its Resume button where the stop button was. */
+  .window.ended { opacity: .6; background: var(--sunk); }
+  .window.ended:hover, .window.ended:focus-within { opacity: 1; }
+  .window .acts { grid-area: acts; display: flex; align-items: center; gap: 2px; margin: -2px -2px 0 0; }
+  .window .acts .icon { opacity: .55; }
+  .window:hover .acts .icon, .window:focus-within .acts .icon { opacity: 1; }
+  .window button.open { all: unset; grid-area: title; align-self: center; cursor: pointer; min-width: 0; border-radius: 5px;
+                        font-size: 14.5px; font-weight: 620; letter-spacing: -.01em; line-height: 20px; color: var(--ink);
+                        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .window button.open:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .window .doing, .window .branch { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .window .doing { grid-area: doing; font-size: 12.5px; line-height: 18px; }
+  .window .doing.tool { font-family: var(--mono); font-size: 11.5px; }
+  .window .branch { grid-area: branch; font-family: var(--mono); font-size: 11px; line-height: 16px; }
+  /* Its badges (WEB-321): icons only, a count beside the pull requests'; their names are in the extended view. */
+  .window .badges { grid-area: badges; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; margin-left: -4px; }
+  .window .badge { height: 18px; min-width: 18px; }
+  .badge { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 22px; min-width: 22px; padding: 0 4px;
+           border-radius: 6px; color: var(--muted); text-decoration: none; }
+  .badge svg { width: 14px; height: 14px; }
+  .badge b { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  a.badge:hover { background: var(--sunk); color: var(--ink); }
+  a.badge:focus-visible { outline: 2px solid var(--link); outline-offset: 0; }
+  .badge.pr.ok { color: var(--ok); }
+  .badge.pr.fail { color: var(--fail); }
+  .badge.pr.done { color: var(--ask); }
+  .badge .lamp { width: 7px; height: 7px; }
+  .badge .lamp.up { border-color: var(--ok); background: var(--ok); }
+
+  /* A role's badge (WEB-324): round, its label's monogram in white on its role's fill. */
+  .window .badge.role { width: 18px; min-width: 0; padding: 0; border-radius: 50%; color: #fff; font-size: 8.5px; font-weight: 700; letter-spacing: .02em; line-height: 1; }
+
+  /* A window's extended view (WEB-322, WEB-325): a toggletip beside the window, in the top layer (placed
+     by useToggletip): its whole title, all it is at, its project and branch in a chip of their own, and each
+     badge by name. Its text wraps; where it is taller than the room beside its window, it scrolls. */
+  .extended { position: fixed; inset: auto; margin: 0; width: 360px; max-width: calc(100vw - 16px); overflow-y: auto; overscroll-behavior: contain;
+              padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--panel); color: var(--ink);
+              box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: auto; }
+  .extended:popover-open { animation: drop .12s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .extended:popover-open { animation: none; } }
+  .extended p { margin: 0; }
+  .extended p + p { margin-top: 6px; }
+  .extended .title { font-weight: 620; font-size: 14px; }
+  .extended .doing { color: var(--muted); }
+  .extended .doing.tool { font-family: var(--mono); font-size: 11.5px; }
+  .extended .chip { display: inline-block; max-width: 100%; padding: 1px 7px; border: 1px solid var(--rule); border-radius: 6px;
+                    background: var(--sunk); color: var(--ink); font-family: var(--mono); font-size: 11.5px; }
+  .extended ul { margin: 8px 0 0; padding: 8px 0 0; list-style: none; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+  .extended li { display: flex; align-items: flex-start; gap: 8px; min-height: 0; font-size: 12.5px; }
+  .extended li .mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: 1px; color: var(--muted); }
+  .extended li .mark svg { width: 14px; height: 14px; }
+  .extended li.pr.ok .mark { color: var(--ok); }
+  .extended li.pr.fail .mark { color: var(--fail); }
+  .extended li .mark .lamp { width: 7px; height: 7px; }
+  .extended li .mark .lamp.up { border-color: var(--ok); background: var(--ok); }
+  .extended li .monogram { border-radius: 50%; color: #fff; font-size: 7.5px; font-weight: 700; line-height: 1; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }
@@ -201,6 +249,9 @@
     .board { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 28px; margin-top: 10px; }
     .board > * { overflow: visible; padding: 0; }
     .board:not(.quiet) .projects { border-left: 0; margin-left: 0; padding-left: 0; }
-    .window { min-height: 0; }
+    /* A pull request's buttons (Resume, Continue on this branch, Start from this branch) wrap under
+       its title rather than push the page sideways (WEB-99). */
+    .project li { flex-wrap: wrap; }
+    .project li > a:first-child { flex: 1 1 55%; }
   }
 }

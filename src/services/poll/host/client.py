@@ -14,7 +14,8 @@ a service: the one of its systemd user unit answers (POLL-01, SVC-08).
       h.want(P, plugin=, source=, seconds=)   lasts until h.close() (POLL-06, POLL-07)
       h.subscribe(P)                 the view now (a stream of its own); then, from `for push in h`,
                                      {project, view} each time it changes, {project, gone: true} once
-                                     its file is gone
+                                     its file is gone, {project, events: [{name, branch, fields}]} as
+                                     its sources' events functions return them (POLL-40)
 
 A refusal is Refused (the service will not serve this client, or its directory is unsafe),
 ValueError (a request it refused) or Failed (it could not be reached, or failed).

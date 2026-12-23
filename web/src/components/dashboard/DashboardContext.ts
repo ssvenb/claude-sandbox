@@ -1,5 +1,5 @@
 import { createContext, useContext, type MouseEvent } from 'react';
-import type { Item, NewSession, Session, Start } from '../../api/types';
+import type { Item, NewSession, RunRecord, Session, Start } from '../../api/types';
 
 /** What the dashboard's buttons do. Whatever opens a tab opens it inside the click. */
 export interface DashboardActions {
@@ -24,8 +24,14 @@ export interface DashboardActions {
   /** Opens the roles: who an agent is, and its authentication methods per project group. */
   configureRoles: () => Promise<void>;
   /** Sets the start box to a project's group and the project, starting nothing (its +, WEB-34);
-   *  with `base`, its branch a new one cut from that one (a pull request's Start from this branch, WEB-274). */
-  openStart: (project: string, base?: string) => void;
+   *  with `base`, its branch a new one cut from that one (a pull request's Start from this branch, WEB-274);
+   *  with `branch`, that existing branch itself (a pull request's Continue on this branch, WEB-316). */
+  openStart: (project: string, base?: string, branch?: string) => void;
+  /** A pull request's Resume (WEB-44): its run's top orchestrator run resumed (WEB-312, WEB-313), or,
+   *  where that run has a running session, that session's chat (WEB-315). */
+  resumeRun: (run: RunRecord) => Promise<void>;
+  /** The run whose record keeps a pull request's head branch in its project, if any (WEB-44, WEB-314). */
+  runOn: (project: string, branch: string | null | undefined) => RunRecord | undefined;
 }
 
 export const DashboardContext = createContext<DashboardActions | null>(null);

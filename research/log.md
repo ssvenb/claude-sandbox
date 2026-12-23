@@ -52,9 +52,76 @@ linking its experiment. Feasibility flags: findings 01, 03–07 and migration.md
 findings 01, 06 and 07, migration (effort 22–33 days), decisions (D9–D11) and index updated.
 Recommendation unchanged: A′ with S1.
 
+## [2026-12-20] ingest | compose-stack: the code, the spec and the prior research at e6cb91fc
+
+Fetched the LLM Wiki gist again. Read README.md, spec/ARCHITECTURE.md, SECURITY.md (SVC-12, SVC-13,
+SVC-29..33, POLL-23), the docker-stack pages and the lab/001..024 verdicts, src/broker/sandbox_api.py,
+the service interface's server half and job runner, sessions.py and holder.py, the credproxy daemon,
+drivers/web (main.py, proxy.py, domain/plugins.py), drivers/orchestrator, and every plugin that starts
+a process or a container. Wrote compose-stack/plan.md first.
+
+## [2026-12-20] ingest | compose-stack: Docker networking documentation and source
+
+The bridge driver and port-publishing pages, the Engine 28 release notes, the dockerd reference, the
+run reference (capabilities), the Compose networks reference, the Engine API version matrix, and moby's
+ipamutils (default address pools). See compose-stack/sources.md.
+
+## [2026-12-20] ingest | compose-stack: experiments N1–N5
+
+Host reach to plain, internal and isolated internal networks; cross-network isolation; a NET_ADMIN
+caller against a multi-homed service, with and without SO_BINDTODEVICE listeners; the default bridge;
+ICC off (not run: no br_netfilter); network counts and timings. See compose-stack/experiments/n1-networks.md.
+
+## [2026-12-20] query | compose-stack: recommendation and the verdict on "networks only"
+
+Filed as compose-stack/index.md, design.md, options.md, affected-ids.md, migration.md and
+decisions.md. Gave the twelve assumptions the design rests on the IDs ASM-25..ASM-36 (ASM-25..30
+marked [NET]) in assumptions.md, all `untested`.
+
+## [2026-12-20] lint | compose-stack
+
+Checked the cross-links and anchors between compose-stack's pages and to docker-stack, a Feasibility
+line on every page, and that every ASM row links its page. Noted on sources.md that ASM-01..24's rows
+still read `untested` although lab/ holds their verdicts: no researcher task has relayed them yet
+(ORC-263), so this research changes none of them.
+
+## [2026-12-20] lint | compose-stack: review round 1
+
+The reviewer found four claims contradicted by the code, the cited documentation or the design's own
+table. Corrected: (1) agent, demo and VS Code containers sit on `egress`, a plain bridge the host
+reaches ("all ports of containers on bridge networks are accessible from the Docker host",
+port-publishing page), so keeping other users off their ports needs a root-owned firewall rule
+(C6, ASM-38, D12), and `job-<R>` is on `egress` too; (2) the drivers run plugin and agent code
+themselves (status commands, sign-in, `models`, `suggest`, `after_sign_in`, `forget_run`): added to
+the inventory and moved to the `jobs` executor on a `runless` network (C5); (3) one driver network per
+service instead of one shared, C3 reworded for servers that share a network, and the SVC-01 claim
+narrowed; (4) the isolated mode is per address family: IPv6 off on every network (C1, ASM-37).
+
 ## [2026-12-20] ingest | session-cards
 
 Read PR #497 (ce566bb3), the requirements, Linear, MDN (Popover, title) and Primer. Wrote session-cards/ with options A–E; recommended B. Added ASM-39.
+
+## [2026-12-20] ingest | compose-stack: the PoC engineer's verdicts on ASM-25..ASM-38
+
+Source: lab/025..038 (pull request #501). Set the fourteen rows of assumptions.md: `doable` ASM-26, 27,
+30–33, 35, 36; `not doable` ASM-28 (a spoofed source in Y's subnet completes a connection on isolated
+networks) and ASM-34 (a double-forked escapee outlives a job's timeout with today's `jobs.run` in a
+job container); `inconclusive` ASM-25, 29, 37, 38 (stand-in hosts only). Feasibility: findings/02
+`open`, 03 and 04 `not doable`, 05 and 06 `doable`. New page compose-stack/results.md (verdicts,
+figures, the real-host runs). Folded in: C4 by ingress device alone with `rp_filter=1` and a
+peer-subnet check; the executors' sweep (D13); `br_netfilter` checked and never
+`DOCKER_IGNORE_BR_NETFILTER_ERROR`, or root's bridge tables (D10); Engine 27 fails closed (D14); the
+broker's read-back; the web server's listener on `front`; the egress table's catch-all line; scale and
+timing. Restated the verdict on "networks only" in index.md, options.md, findings/03 and
+decisions.md: shown between containers, the host side resting on ASM-25, 29, 37, 38; T until they
+are `doable`; the real-host runs as open step S1. Effort 45–68 → 48–71 days.
+
+## [2026-12-20] lint | compose-stack: review round 1 of the verdicts' update
+
+The reviewer found that four lines (results.md, index.md, findings/03 twice) said every
+`inconclusive` assumption matched its hypothesis in the stand-ins. That holds for ASM-25, -37 and
+-38, not for ASM-29: lab/029 had no `br_netfilter`, so ICC off with the module never ran; only root's
+nftables alternative ran, in stand-ins. Corrected there and in options.md's confidence line.
 
 ## [2026-12-20] verdict | session-cards ASM-39
 
@@ -62,4 +129,11 @@ PR #503 (lab/039-popover-hint) refuted ASM-39 as worded: `interestfor` opens the
 
 ## [2026-12-23] renumber | session-cards ASM-25 → ASM-39
 
-PR #504 (compose-stack) uses ASM-25..ASM-38 and lab/025..lab/038 for other assumptions and experiments. The user kept both pull requests, so the session-cards assumption is now ASM-39 (was ASM-25) and its experiment lab/039-popover-hint (was lab/025-popover-hint), also in the entries above. A deliberate exception to "an ASM ID never changes": the old ID never reached the default branch. Content, status and recommendation unchanged.
+PR #504 (compose-stack) uses ASM-25..ASM-38 and lab/025..lab/038 for other assumptions and experiments. The user kept both pull requests, so the session-cards assumption is now ASM-39 (was ASM-25) and its experiment lab/039-popover-hint (was lab/025-popover-hint), also in the entries above. A deliberate exception to "an ASM ID never changes": the old ID never reached the default branch for this assumption. Content, status and recommendation unchanged.
+
+## [2026-12-23] lint | compose-stack: review of the merge with main
+
+Main's lab verdicts of ASM-01..ASM-24 made two claims stale. sources.md now gives those rows'
+statuses in assumptions.md instead of `untested`. A′'s effort is 22–33 days, not 20–31
+(docker-stack/migration.md), in index.md, options.md and migration.md, so this design costs about
+2.2× A′, not 2.3–2.5×; "less than half the work" still holds.

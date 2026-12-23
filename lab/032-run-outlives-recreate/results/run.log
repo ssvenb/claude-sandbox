@@ -1,0 +1,49 @@
+# stand-in st032-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+compose: Docker Compose version v5.8.1
+   Network st032_drv-sandbox Creating 
+   Network st032_drv-sandbox Created 
+   Container st032-sandbox-1 Creating 
+   Container st032-sandbox-1 Created 
+   Container st032-sandbox-1 Starting 
+   Container st032-sandbox-1 Started 
+=== 1. before: compose up, the service started run R1
+  sandbox container: be52f3cb4bbf Up 8 seconds
+  run container    : c52a80970743 running=true started=2026-12-20T17:57:17.929801744Z pid=884
+  network cs-R1    : cs-R1 internal=true map[com.docker.network.bridge.gateway_mode_ipv4:isolated] members=st032-sandbox-1,run-R1,
+    1797789437.827 sandbox[be52f3cb4bbf] started
+    1797789437.879 sandbox[be52f3cb4bbf] network.create cs-R1: 201
+    1797789437.917 sandbox[be52f3cb4bbf] stack.run run-R1: 201
+    1797789439.446 sandbox[be52f3cb4bbf] connect to cs-R1: 200 ok
+    1797789439.446 sandbox[be52f3cb4bbf] holder of R1 via DIR/sock: holder R1 pid 66: 0 lines written
+    1797789439.447 sandbox[be52f3cb4bbf] serving run R1 on cs-R1 at 10.32.1.2:9000
+  DIR/out tail:
+    1797789442.982 tick 3 sandbox be52f3cb4bbf serves R1
+    1797789443.984 tick 4 sandbox be52f3cb4bbf serves R1
+    1797789444.985 tick 5 sandbox be52f3cb4bbf serves R1
+=== 2. docker compose up -d --force-recreate sandbox (at 1797789445.976154492)
+   Container st032-sandbox-1 Recreate 
+   Container st032-sandbox-1 Recreated 
+   Container st032-sandbox-1 Starting 
+   Container st032-sandbox-1 Started 
+=== 3. after
+  sandbox container: 0258743b7bc9 Up 8 seconds
+  run container    : c52a80970743 running=true started=2026-12-20T17:57:17.929801744Z pid=884
+  network cs-R1    : cs-R1 internal=true map[com.docker.network.bridge.gateway_mode_ipv4:isolated] members=st032-sandbox-1,run-R1,
+  new sandbox's log:
+    1797789446.978 sandbox[0258743b7bc9] started
+    1797789446.980 sandbox[0258743b7bc9] found run R1 (container c52a80970743, Up 9 seconds)
+    1797789447.117 sandbox[0258743b7bc9] connect to cs-R1: 200 ok
+    1797789447.117 sandbox[0258743b7bc9] holder of R1 via DIR/sock: holder R1 pid 66: 6 lines written
+    1797789447.118 sandbox[0258743b7bc9] serving run R1 on cs-R1 at 10.32.1.2:9000
+  DIR/out around the re-creation (one line a second, what the run got from 'sandbox:9000' on cs-R1):
+    1797789441.982 tick 2 sandbox be52f3cb4bbf serves R1
+    1797789442.982 tick 3 sandbox be52f3cb4bbf serves R1
+    1797789443.984 tick 4 sandbox be52f3cb4bbf serves R1
+    1797789444.985 tick 5 sandbox be52f3cb4bbf serves R1
+    1797789445.986 tick 6 sandbox be52f3cb4bbf serves R1
+    1797789449.488 tick 7 sandbox 0258743b7bc9 serves R1
+    1797789450.489 tick 8 sandbox 0258743b7bc9 serves R1
+    1797789451.491 tick 9 sandbox 0258743b7bc9 serves R1
+    1797789452.491 tick 10 sandbox 0258743b7bc9 serves R1
+    1797789453.493 tick 11 sandbox 0258743b7bc9 serves R1
+  lines in DIR/out: 12, gaps in tick numbers: 0

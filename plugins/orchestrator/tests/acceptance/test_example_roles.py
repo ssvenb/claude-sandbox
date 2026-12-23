@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROLES = Path(__file__).resolve().parents[4] / "examples/roles"
 
 
@@ -24,6 +26,15 @@ def near(text, anchor, span=600):
         found.append(text[max(0, at - span):at + len(anchor) + span])
         at = text.find(anchor, at + 1)
     return " … ".join(found)
+
+
+# "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
+MESSAGED = r"\b(you are|you're|you will be|you'll be|it is|it will be|until|once|when) (messaged|sent a message)\b|\bmessaged (that|with|when)\b"
+
+
+def ends_turn_until_messaged(text):
+    """Whether `text` has the agent end its turn and go on once a message of its triggers comes."""
+    return bool(re.search(r"\bend(s|ing)? (your|its) turn", text) and re.search(MESSAGED, text))
 
 
 # --- the lead (examples/roles/lead.json) -----------------------------------------------------------
@@ -84,13 +95,17 @@ def test_orc_104_no_repository_is_done_before_green_ci_on_the_head_commit():
     assert "the pull request into its default branch has green ci on its head commit" in b
 
 
-def test_orc_104_the_example_lead_learns_of_ci_before_approval_from_wait_sessions_alone():
-    """ORC-104: checking CI itself means `gh pr checks` or `gh run`, and only after approval; before
-    that it learns of CI changes from `wait_sessions` alone."""
-    b = _briefing("lead")
-    said = near(b, "check a pull request's ci yourself", 400)
+def test_orc_104_the_example_lead_learns_of_ci_before_approval_from_its_sessions_reports_alone():
+    """ORC-104 (changed): checking CI itself means `gh pr checks` or `gh run`, and only after approval;
+    before that it learns of CI from its sessions' reports alone (`read_session`), not from
+    `wait_sessions`."""
+    hit = [p for p in _paragraphs("lead") if "check a pull request's ci yourself" in p]
+    assert hit, "no bullet of the lead's says when to check a pull request's CI itself"
+    said = " ".join(hit)
     assert "gh pr checks" in said and "gh run" in said, said
-    assert "wait_sessions" in said, said
+    assert "read_session" in said and "report" in said, \
+        f"ORC-104: before approval it learns of CI from its sessions' reports (`read_session`) alone: {said}"
+    assert "wait_sessions" not in said, f"ORC-104: it still learns of CI from `wait_sessions`: {said}"
 
 
 def test_orc_105_the_example_lead_waits_with_wait_sessions_naming_no_ids_and_no_timeout():
@@ -103,14 +118,16 @@ def test_orc_105_the_example_lead_waits_with_wait_sessions_naming_no_ids_and_no_
     assert "at very regular intervals" not in b
 
 
-def test_orc_105_the_example_lead_reads_only_a_session_whose_status_question_or_ci_changed():
-    """ORC-105: `read_session` only on a session whose status or question changed, or whose pull
-    request's CI changed where it acts on that; not on every changed one."""
+def test_orc_105_the_example_lead_reads_only_a_session_whose_status_or_question_changed():
+    """ORC-105 (changed): `read_session` only on a session whose status or question changed; not on
+    every changed one, and not on one whose pull request's CI changed (no change of `wait_sessions`')."""
     b = _briefing("lead")
     assert "read each changed one" not in b
-    said = near(b, "read_session", 300)
-    assert re.search(r"read_session`? only", said), said
-    assert "status" in said and "question" in said and "ci" in said, said
+    hit = [x for x in re.split(r"(?<=[.;])\s", b) if re.search(r"read_session`? only", x)]
+    assert hit, "no sentence of the lead's calls `read_session` only on some sessions"
+    said = " ".join(hit)
+    assert "status" in said and "question" in said, said
+    assert not re.search(r"\bci\b", said), f"ORC-105: it still reads a session whose CI changed: {said}"
 
 
 def test_orc_147_the_example_lead_steps_in_at_the_third_round():
@@ -145,20 +162,28 @@ def test_orc_149_the_example_lead_skips_requirements_and_acceptance_tests_where_
 # --- the coder (examples/roles/coder.json) ---------------------------------------------------------
 
 def test_orc_162_the_example_coder_reports_its_green_draft_with_its_number_and_head_commit():
-    """ORC-162: each time its draft pull request's CI is green on its head commit, say so, naming the
-    pull request's number and that head commit, before waiting for the reviewer's review."""
+    """ORC-162 (changed): each time its draft pull request's CI is green on its head commit, say so,
+    naming the pull request's number and that head commit, before it ends its turn."""
     b = _briefing("coder")
     assert "each time your draft pull request's ci is green on its head commit, say so in your message" in b
     assert "naming the pull request's number and that head commit" in b
-    assert "before you wait for the reviewer's review" in b
+    said = near(b, "naming the pull request's number and that head commit", 120)
+    assert re.search(r"before (you|it) ends? (your|its) turn", said), \
+        f"ORC-162: it reports its green draft before it ends its turn: {said}"
+    assert "before you wait for the reviewer's review" not in b
 
 
-def test_orc_175_the_example_coder_watches_ci_after_each_push_until_every_check_has_finished():
-    """ORC-175: after each push, watch the pull request's CI until every check has finished; where one
-    fails, read why, fix the cause and push again."""
-    b = _briefing("coder")
-    assert "after each push, watch its ci until every check has finished" in b
-    assert "where one fails, read why" in b and "fix the cause and push again" in b
+def test_orc_175_the_example_coder_ends_its_turn_after_each_push_until_messaged_that_ci_finished():
+    """ORC-175 (changed): after each push to its pull request, end its turn until it is messaged that
+    its CI has finished; when it is messaged that CI failed, read why, fix the cause and push again."""
+    hit = [p for p in _paragraphs("coder") if re.search(r"\bafter each push", p)]
+    assert hit, "no bullet of the coder's says what to do after each push"
+    said = " ".join(hit)
+    assert "watch its ci until every check has finished" not in said, f"ORC-175: it still watches its CI: {said}"
+    assert ends_turn_until_messaged(said) and re.search(r"\bci\b[^.;]*\bfinish", said), \
+        f"ORC-175: after each push it ends its turn until messaged that its CI has finished: {said}"
+    assert re.search(MESSAGED + r"[^.;]*\bfail", said), f"ORC-175: what it does when messaged that CI failed: {said}"
+    assert "read why" in said and "fix the cause and push again" in said, said
 
 
 def test_orc_152_orc_153_the_example_coder_fixes_the_first_two_rounds_not_the_third():
@@ -178,6 +203,43 @@ def test_orc_153_the_example_coder_counts_each_review_requesting_changes_as_a_ro
     assert "stop once the reviewer has requested changes a third time" in b
 
 
+def test_orc_152_the_example_coder_ends_its_turn_after_a_fix_until_messaged_with_the_next_review():
+    """ORC-152 (changed): fix the changes a reviewer requests in the first two rounds, then end its turn
+    until it is messaged with the reviewer's next review (no waiting for it)."""
+    hit = [p for p in _paragraphs("coder") if re.search(r"requests? changes", p) and re.search(r"\bfix", p)
+           and re.search(r"\bnext review", p)]
+    assert hit, "no bullet of the coder's says what follows its fix of requested changes"
+    said = " ".join(hit)
+    assert "wait for its next review" not in said, f"ORC-152: it still waits for the next review: {said}"
+    assert ends_turn_until_messaged(said), \
+        f"ORC-152: after its fix it ends its turn until it is messaged with the next review: {said}"
+
+
+def test_orc_146_the_example_coder_undrafts_before_a_fix_and_ends_its_turn_until_messaged_with_the_new_review():
+    """ORC-146 (changed): when CI fails after it was marked ready for review, turn it back into a draft
+    (`gh pr ready --undo`) before pushing a fix, then end its turn until messaged with the new review."""
+    hit = [p for p in _paragraphs("coder") if "gh pr ready --undo" in p]
+    assert hit, "no bullet of the coder's turns its pull request back into a draft"
+    said = " ".join(hit)
+    assert re.search(r"before (you|it) pushe?s? a fix", said), said
+    assert not re.search(r"\bwait for it\b", said), f"ORC-146: it still waits for the new review: {said}"
+    assert ends_turn_until_messaged(said) and re.search(r"\breview", said), \
+        f"ORC-146: it ends its turn until it is messaged with the reviewer's new review: {said}"
+
+
+def test_orc_218_the_example_coder_ends_its_turn_once_its_draft_is_open_and_is_messaged_on_ci_and_review():
+    """ORC-218 (changed): once it has opened a draft pull request, end its turn: it will be messaged when
+    its pull request's CI has finished and when the reviewer reviews it (its triggers, ORC-277)."""
+    b = _briefing("coder")
+    assert "do not end your turn" not in b, "ORC-218: the coder is still told not to end its turn"
+    hit = [p for p in _paragraphs("coder") if re.search(r"opened a draft pull request", p)]
+    assert hit, "no bullet of the coder's says what follows once it opened a draft pull request"
+    said = " ".join(hit)
+    assert re.search(r"\bend (your|its) turn", said), f"ORC-218: once its draft is open, it ends its turn: {said}"
+    assert re.search(MESSAGED, said) and re.search(r"\bci\b", said) and re.search(r"\breview", said), \
+        f"ORC-218: it is told it will be messaged when its CI has finished and when the reviewer reviews: {said}"
+
+
 def test_orc_152_the_example_coder_is_finished_only_once_approved_with_green_ci():
     """ORC-152: the task is finished only once the reviewer approved the pull request and its CI is green."""
     assert "the task is not finished until the reviewer has approved the pull request and its ci is green" in _briefing("coder")
@@ -190,20 +252,30 @@ def test_orc_116_the_example_reviewer_requests_changes_on_red_ci_on_a_draft_too(
     assert "red ci on its head commit, on a draft too" in _briefing("reviewer")
 
 
-def test_orc_119_the_example_reviewer_approves_a_marked_ready_draft_once_its_ci_has_finished_green():
-    """ORC-119: after its comment on a draft, wait until the coder marks it ready for review and its CI
-    has finished on its head commit; approve it where that CI is green."""
-    b = _briefing("reviewer")
-    assert "its ci has finished on its head commit" in b
-    assert "approve it where that ci is green" in b
+def test_orc_119_the_example_reviewer_approves_a_marked_ready_draft_once_messaged_that_its_ci_finished_green():
+    """ORC-119 (changed): after its comment on a draft, end its turn until it is messaged that the coder
+    marked it ready for review and that its CI has finished on its head commit; approve it where that CI
+    is green."""
+    hit = [p for p in _paragraphs("reviewer") if re.search(r"after your comment on a draft", p)]
+    assert hit, "no bullet of the reviewer's says what follows its comment on a draft"
+    said = " ".join(hit)
+    assert "approve it where that ci is green" in said, said
+    assert "--watch" not in said and "wait until" not in said, f"ORC-119: it still waits for the draft's CI: {said}"
+    assert ends_turn_until_messaged(said) and re.search(r"\bready for review", said) \
+        and re.search(r"\bci\b[^.;]*\bfinish", said), \
+        f"ORC-119: it ends its turn until messaged that it was marked ready and its CI finished: {said}"
 
 
-def test_orc_151_the_example_reviewer_reviews_again_once_ci_has_finished_on_the_new_head_commit():
-    """ORC-151: stay until it approves or stops (ORC-153); review again what the coder pushed once CI
-    has finished on the new head commit."""
+def test_orc_151_the_example_reviewer_ends_its_turn_between_reviews_and_reviews_again_when_messaged():
+    """ORC-151 (changed): stay until it approves or stops (ORC-153), ending its turn between its reviews;
+    review again what the coder pushed when it is messaged that CI has finished on the new head commit."""
     b = _briefing("reviewer")
     assert "stay with the pull request until you approve it or stop" in b
-    assert "once ci has finished on the new head commit" in b
+    said = near(b, "stay with the pull request until you approve it or stop", 700)
+    assert "every minute or so" not in said, f"ORC-151: it still checks the pull request every minute or so: {said}"
+    assert re.search(r"\bend(ing)? (your|its) turn", said), f"ORC-151: it ends its turn between its reviews: {said}"
+    assert re.search(MESSAGED + r"[^.;]*\bci\b[^.;]*\bfinish[^.;]*\bnew head commit", said), \
+        f"ORC-151: it reviews again when messaged that CI has finished on the new head commit: {said}"
 
 
 def test_orc_153_the_example_reviewer_stops_at_its_third_request_for_changes():
@@ -213,6 +285,24 @@ def test_orc_153_the_example_reviewer_stops_at_its_third_request_for_changes():
     assert "count each review that requests changes on the pull request as a round, one for red ci included" in b
     assert "stop once you have requested changes a third time" in b
     assert "after two rounds of requested changes" not in b
+
+
+# --- the quality engineer (examples/roles/quality-engineer.json) -----------------------------------
+
+def test_orc_136_the_example_quality_engineer_ends_its_turn_after_its_push_until_messaged_that_ci_finished():
+    """ORC-136 (changed): CI runs its acceptance tests on its push; end its turn after that push until it
+    is messaged that CI has finished on its head commit; then its final message names its head commit,
+    that CI run and every acceptance test it wrote, with whether it failed there and why."""
+    b = _briefing("quality-engineer")
+    assert "ci runs your acceptance tests on that push" in b
+    assert "gh run watch" not in b, "ORC-136: the quality engineer still watches its CI run"
+    hit = [p for p in _paragraphs("quality-engineer") if re.search(r"\bpush\b", p) and ends_turn_until_messaged(p)]
+    assert hit, "ORC-136: no bullet of the quality engineer's ends its turn after its push until it is messaged"
+    assert any(re.search(r"\bci\b[^.;]*\bfinish[^.;]*\bhead commit", p) for p in hit), \
+        f"ORC-136: until it is messaged that CI has finished on its head commit: {hit}"
+    final = near(b, "in your final message", 300)
+    for what in ("head commit", "ci run", "acceptance test", "failed there", "why"):
+        assert what in final, (what, final)
 
 
 # --- the requirements engineer (examples/roles/requirements-engineer.json) ------------------------
@@ -409,15 +499,17 @@ def _paragraphs(name):
     return [" ".join(p.split()).lower() for p in out if p.strip()]
 
 
-def test_orc_121_the_example_lead_reads_a_coder_session_whose_ci_wait_sessions_reports_ok():
-    """ORC-121 (changed): when `wait_sessions` reports the CI of a coder session's pull request as `ok`,
-    read that session with `read_session` for its report; start the reviewer once it has reported the
-    draft pull request with green CI."""
+def test_orc_121_the_example_lead_reads_a_coder_session_whose_status_wait_sessions_reports_changed():
+    """ORC-121 (changed): when `wait_sessions` reports that a coder session's status changed, read that
+    session with `read_session` for its report; start the reviewer once it has reported the draft pull
+    request with green CI. `wait_sessions` reports no CI any more (ORC-97)."""
     hit = [p for p in _paragraphs("lead")
-           if "read_session" in p and "wait_sessions" in p and re.search(r"`ok`|\bok\b", p)
+           if "read_session" in p and "wait_sessions" in p and re.search(r"\bstatus\b[^.;]*\bchang", p)
            and "coder" in p and "reviewer" in p and "green ci" in p]
     assert hit, "no bullet of the lead's has it read a coder session with `read_session` when " \
-                "`wait_sessions` reports its pull request's CI `ok`, before starting the reviewer"
+                "`wait_sessions` reports its status changed, before starting the reviewer"
+    assert not any(re.search(r"wait_sessions`? reports (its|the)[^.;]*\bci\b", p) for p in _paragraphs("lead")), \
+        "ORC-121: the lead still reads a session when `wait_sessions` reports its pull request's CI"
 
 
 def _cannot_get_ci_green(name):
@@ -427,12 +519,180 @@ def _cannot_get_ci_green(name):
 
 
 def test_orc_230_the_example_coder_that_cannot_get_ci_green_reports_why_and_ends_its_turn():
-    """ORC-230: if the coder cannot get its pull request's CI green on its head commit itself, it names
-    the pull request's number, the failing check, why it fails and why it cannot fix it, and ends its
-    turn instead of waiting for the review (an exception to ORC-218)."""
+    """ORC-230 (changed): if the coder cannot get its pull request's CI green on its head commit itself, it
+    names the pull request's number, the failing check, why it fails and why it cannot fix it, and ends
+    its turn (no longer an exception to waiting: ORC-218 ends its turn too)."""
     hit = _cannot_get_ci_green("coder")
     assert hit, "no bullet of the coder's has it end its turn when it cannot get its CI green itself"
     text = " ".join(hit)
-    for what in (r"\bnumber\b", r"\bcheck\b", r"\bwhy\b[^.;]*\bfails?\b", r"\bwhy\b[^.;]*\bcan(no|')t\b[^.;]*\bfix",
-                 r"\breview"):
+    for what in (r"\bnumber\b", r"\bcheck\b", r"\bwhy\b[^.;]*\bfails?\b", r"\bwhy\b[^.;]*\bcan(no|')t\b[^.;]*\bfix"):
         assert re.search(what, text), (what, hit)
+
+
+# --- the roles' triggers (ORC-269, ORC-277..ORC-280) ------------------------------------------------
+
+# Each event a role's trigger names, and what its message says happened (a word of it, folded).
+SAYS = {"github.pr.ci-passed": r"\bpass|\bgreen\b|\bsucce", "github.pr.ci-failed": r"\bfail|\bred\b",
+        "github.pr.approved": r"\bapprov", "github.pr.changes-requested": r"\bchanges\b|\brequest",
+        "github.pr.commented": r"\bcomment", "github.pr.pushed": r"\bpush", "github.pr.ready": r"\bready\b",
+        "github.branch.ci-passed": r"\bpass|\bgreen\b|\bsucce", "github.branch.ci-failed": r"\bfail|\bred\b"}
+REVIEWS = {"github.pr.approved", "github.pr.changes-requested", "github.pr.commented"}
+PULL_EVENTS = {"github.pr.ci-passed", "github.pr.ci-failed", *REVIEWS}  # ORC-277
+REVIEWER_EVENTS = {"github.pr.pushed", "github.pr.ready", "github.pr.ci-passed", "github.pr.ci-failed"}  # ORC-278
+BRANCH_EVENTS = {"github.branch.ci-passed", "github.branch.ci-failed"}  # ORC-279
+
+
+def _triggers(name):
+    """The role's triggers (`triggers` beside its `briefing`, ORC-269), each checked for its shape."""
+    found = _role(name).get("triggers")
+    assert isinstance(found, list) and found, f"the example role {name} has no triggers (ORC-269)"
+    for t in found:
+        assert isinstance(t, dict) and set(t) == {"event", "message"}, f"{name}: a trigger is {{event, message}}: {t}"
+        assert isinstance(t["event"], str) and t["event"], t
+        assert isinstance(t["message"], str) and t["message"].strip(), t
+    return found
+
+
+def _check_triggers(name, events, placeholders):
+    """The role has a trigger for each of `events` and for no other; each message says which happened
+    and names `placeholders` (and `{reviewer}` for a review)."""
+    triggers = _triggers(name)
+    assert {t["event"] for t in triggers} == events, f"{name}'s triggers are for {sorted(t['event'] for t in triggers)}"
+    for t in triggers:
+        message = t["message"].lower()
+        assert re.search(SAYS[t["event"]], message), f"{name}: the message for {t['event']} does not say it: {t['message']}"
+        wanted = placeholders + (("{reviewer}",) if t["event"] in REVIEWS else ())
+        for p in wanted:
+            assert p in t["message"], f"{name}: the message for {t['event']} names no {p}: {t['message']}"
+
+
+@pytest.mark.parametrize("name", ["coder", "researcher", "poc-engineer"])
+def test_orc_277_the_example_coder_researcher_and_poc_engineer_have_triggers_for_their_pull_requests_ci_and_reviews(name):
+    """ORC-277: triggers for `github.pr.ci-passed`, `github.pr.ci-failed`, `github.pr.approved`,
+    `github.pr.changes-requested` and `github.pr.commented`, each message saying which happened and
+    naming the event's branch (`{branch}`, changed), the pull request's number (`{number}`) and head
+    commit (`{head}`), and the reviewer (`{reviewer}`) for a review."""
+    _check_triggers(name, PULL_EVENTS, ("{branch}", "{number}", "{head}"))
+
+
+def test_orc_278_the_example_reviewer_has_triggers_for_pushes_ready_and_ci():
+    """ORC-278: triggers for `github.pr.pushed`, `github.pr.ready`, `github.pr.ci-passed` and
+    `github.pr.ci-failed`, each message saying which happened and naming `{branch}` (changed), `{number}`
+    and `{head}`."""
+    _check_triggers("reviewer", REVIEWER_EVENTS, ("{branch}", "{number}", "{head}"))
+
+
+def test_orc_279_the_example_quality_engineer_has_triggers_for_its_branchs_ci():
+    """ORC-279: triggers for `github.branch.ci-passed` and `github.branch.ci-failed`, each message
+    saying which happened and naming the branch (`{branch}`, changed), the head commit (`{head}`) and the
+    run's URL (`{url}`)."""
+    _check_triggers("quality-engineer", BRANCH_EVENTS, ("{branch}", "{head}", "{url}"))
+
+
+def test_orc_286_the_example_lead_has_triggers_for_branch_ci():
+    """ORC-286: the lead (`lead.json`) has triggers for `github.branch.ci-passed` and
+    `github.branch.ci-failed` and no other, each message saying which happened and naming the branch
+    (`{branch}`), the head commit (`{head}`) and the run's URL (`{url}`)."""
+    _check_triggers("lead", BRANCH_EVENTS, ("{branch}", "{head}", "{url}"))
+
+
+def _default_branch_ci(p):
+    return "default branch" in p and re.search(r"\bci\b", p) and re.search(MESSAGED, p)
+
+
+def _own_branch_ci(p):
+    return re.search(r"\byour own branch\b|\bintegration branch\b", p) and re.search(r"\bci\b", p) \
+        and re.search(MESSAGED, p)
+
+
+def test_orc_280_the_example_lead_watches_no_ci_of_the_default_or_its_own_branch_but_learns_of_it_from_its_triggers():
+    """ORC-280 (changed): the lead is briefed to wait for, watch or poll no CI run of the default branch
+    or of its own branch (no `gh run watch`, no `sleep`), but to learn of each from its triggers'
+    messages (ORC-286)."""
+    hit = [p for p in _paragraphs("lead") if (_default_branch_ci(p) or _own_branch_ci(p))
+           and re.search(r"\b(no|not|never|nor|don't|without)\b[^.;]*(gh run watch|\bwatch|\bpoll|\bwait for)", p)]
+    assert hit, "ORC-280: no bullet of the lead's has it watch no CI run of the default or its own branch " \
+                "but learn of it when messaged"
+    said = " ".join(hit)
+    assert "gh run watch" in said and "sleep" in said, f"ORC-280: it names neither `gh run watch` nor `sleep`: {said}"
+    assert "default branch" in said and re.search(r"\byour own branch\b|\bintegration branch\b", said), said
+
+
+def test_orc_287_the_example_lead_makes_sure_each_push_to_the_default_branch_deploys():
+    """ORC-287: the default branch has deployment workflows that run on a push to it, and the lead makes
+    sure each push to it succeeds: messaged that CI failed there, it reads why (`gh run view
+    --log-failed` on the run its message names), then starts a session to fix it or asks the user how
+    to go on; messaged that CI passed there, it does nothing more for it."""
+    hit = [p for p in _paragraphs("lead") if "default branch" in p and re.search(r"\bdeploy", p)]
+    assert hit, "ORC-287: no bullet of the lead's says the default branch has deployment workflows"
+    said = " ".join(hit)
+    assert re.search(r"\bpush", said) and re.search(r"\bsucceed|\bsuccess", said), \
+        f"ORC-287: it does not have the lead make sure each push to the default branch succeeds: {said}"
+    assert "gh run view --log-failed" in said and re.search(r"\bfail", said), \
+        f"ORC-287: messaged that CI failed there, it does not read why with `gh run view --log-failed`: {said}"
+    assert re.search(r"start(s|ing)? a session", said) and re.search(r"\bask[^.;]*\buser\b", said), \
+        f"ORC-287: it does not start a session to fix it or ask the user: {said}"
+    assert re.search(r"\b(pass|green|succeed)[^.;]*\bnothing more\b|\bnothing more\b[^.;]*\b(pass|green|succeed)", said), \
+        f"ORC-287: messaged that CI passed there, it is not told to do nothing more for it: {said}"
+
+
+def test_orc_288_the_example_lead_sees_that_a_failure_on_its_own_branch_is_acted_on():
+    """ORC-288: messaged that CI failed on its own branch (its integration branch), the lead checks
+    whether the session whose work it is (the live session on that branch, else the one whose pull
+    request was last merged into it) is live and acting on it (`list_sessions`, `read_session`), and
+    where not, instructs it (`send_message`, or `resume_session` where it has ended); messaged that CI
+    passed there, it does nothing more for it."""
+    hit = [p for p in _paragraphs("lead") if _own_branch_ci(p) and re.search(r"\bfail", p) and "send_message" in p]
+    assert hit, "ORC-288: no bullet of the lead's says what to do when messaged that CI failed on its own branch"
+    said = " ".join(hit)
+    for tool in ("list_sessions", "read_session", "send_message", "resume_session"):
+        assert tool in said, f"ORC-288: it does not name `{tool}`: {said}"
+    assert re.search(r"\blast merged\b|\bmerged[^.;]*\blast\b", said), \
+        f"ORC-288: it does not name the session whose pull request was last merged into it: {said}"
+    assert re.search(r"\blive\b", said) and re.search(r"\bact(s|ing)? on\b", said), \
+        f"ORC-288: it does not check that the session is live and acting on the failure: {said}"
+    assert re.search(r"\b(pass|green|succeed)[^.;]*\bnothing more\b|\bnothing more\b[^.;]*\b(pass|green|succeed)", said), \
+        f"ORC-288: messaged that CI passed there, it is not told to do nothing more for it: {said}"
+
+
+WAITING = (r"--watch", r"\bgh run watch\b", r"\bsleep\b", r"\bevery minute\b", r"\bminute or so\b",
+           r"\bwatch(es|ing)?\b(?! how long)[^.;]*\b(ci|checks?|run)\b", r"\bpoll")
+
+
+@pytest.mark.parametrize("name", ["coder", "reviewer", "researcher", "poc-engineer", "quality-engineer"])
+def test_orc_280_the_example_roles_with_triggers_wait_for_watch_or_poll_no_ci_run_and_no_review(name):
+    """ORC-280: the coder, reviewer, researcher, PoC engineer and quality engineer are briefed to wait
+    for, watch or poll no CI run and no review (no `gh pr checks --watch`, no `gh run watch`, no
+    `sleep`, no looking again every minute or so): a sentence may name these only after a word that
+    forbids them."""
+    told = [(w, x) for p in _paragraphs(name) for x in re.split(r"(?<=[.;])\s", p) for w in WAITING
+            if (m := re.search(w, x)) and not re.search(r"\b(no|not|never|nor|don't|without)\b", x[:m.start()])]
+    assert not told, f"ORC-280: the {name} is still briefed to wait for, watch or poll: {told}"
+
+
+@pytest.mark.parametrize("name", ["coder", "reviewer", "researcher", "poc-engineer", "quality-engineer"])
+def test_orc_280_the_example_roles_with_triggers_end_their_turn_and_go_on_when_messaged(name):
+    """ORC-280: they end their turn and go on when they are messaged that the event has come (their
+    triggers, ORC-277..ORC-279)."""
+    hit = [p for p in _paragraphs(name) if ends_turn_until_messaged(p)]
+    assert hit, f"ORC-280: no bullet of the {name}'s has it end its turn and go on when it is messaged"
+
+
+@pytest.mark.parametrize("name", ["coder", "reviewer", "researcher", "poc-engineer", "quality-engineer"])
+def test_orc_289_the_example_roles_act_on_their_target_branchs_events_only_for_failures_of_their_own_changes(name):
+    """ORC-289: a message of their triggers names the event's branch, their own branch or their target
+    branch (`TARGET_BRANCH` where they have one, else the default branch); for one naming their
+    target branch (not their own), they act only where it reports CI failed: read why (such as `gh run
+    view --log-failed`) and, only where the failure comes from their own branch's changes (the
+    reviewer's: the pull request it reviews), act on it as on their own branch, else do nothing."""
+    hit = [p for p in _paragraphs(name) if "target_branch" in p and re.search(MESSAGED + r"|\btriggers?\b", p)
+           and re.search(r"\bfail", p)]
+    assert hit, f"ORC-289: no bullet of the {name}'s says what to do with a message naming its target branch"
+    said = " ".join(hit)
+    assert "default branch" in said and re.search(r"\b(your|its) own branch\b", said), \
+        f"ORC-289: the {name} is not told the branch is its own or its target (else the default branch): {said}"
+    assert "gh run view --log-failed" in said, f"ORC-289: the {name} does not read why it failed: {said}"
+    own = r"\bpull request (you|it) review" if name == "reviewer" else r"\b(your|its) own (branch'?s? )?changes\b"
+    assert re.search(own, said), f"ORC-289: the {name} does not act only on failures from its own changes: {said}"
+    assert re.search(r"\bnothing\b", said) and re.search(r"\bonly\b", said), \
+        f"ORC-289: the {name} is not told to do nothing for any other event of its target branch: {said}"

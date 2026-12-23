@@ -1,5 +1,5 @@
 """A plugin.py's part of the project's view (src/interfaces/plugin/host/api.py): its sources, actions,
-tie and map filters and declarations, as register(api) registers them; and what the polling
+map filters (no tie: PLG-67) and declarations, as register(api) registers them; and what the polling
 service's jobs (driver/host/views.py, tested in test_views.py) call a source with: the view's
 context (view_env), a process of its own (in_process), its part of the view (part) (PLG-23..PLG-28,
 PLG-32, CFG-14, SEC-30)."""
@@ -49,9 +49,8 @@ def test_register_keeps_the_sources_actions_filters_and_declarations(loaded):
             api.source("pulls", 60, s)
             api.source("live", 2.0, s, timeout=120)
             api.action("close-pr", act)
-            api.tie(".branch")
             api.map(". + {x: 1}")
-            api.tie(".other")
+            api.map(".other")
             api.command("changes", ["host/changes.py", "--since", "{arg}"])
             api.command("plain", ["git", "status"])
             api.server(["/abs/vscode.py"])
@@ -59,7 +58,8 @@ def test_register_keeps_the_sources_actions_filters_and_declarations(loaded):
     """)
     assert [(s.name, s.seconds, s.timeout) for s in a.sources.values()] == [("pulls", 60, 30), ("live", 2, 120)]
     assert list(a.actions) == ["close-pr"]
-    assert a.filters == [["tie", ".branch"], ["map", ". + {x: 1}"], ["tie", ".other"]]
+    assert a.filters == [["map", ". + {x: 1}"], ["map", ".other"]]
+    assert not hasattr(a, "tie")  # PLG-67: no tie filter
     d = str(loaded.root / "p")
     assert a.declarations() == {"commands": {"p": {"changes": [f"{d}/host/changes.py", "--since", "{arg}"],
                                                    "plain": ["git", "status"]}},
@@ -119,7 +119,7 @@ def test_a_plugin_without_sources_or_declarations_declares_nothing(loaded):
     ("api.action('close', 3)", "Plugin 'p': action 'close' takes a function, not 3."),
     ("api.action('', f)", "a action's name is"),
     ("api.action('x', f); api.action('x', f)", "Plugin 'p': registers the action 'x' twice."),
-    ("api.tie('')", "Plugin 'p': tie takes a jq filter, not ''."),
+    ("api.map('')", "Plugin 'p': map takes a jq filter, not ''."),
     ("api.map(None)", "Plugin 'p': map takes a jq filter, not None."),
     ("api.command('c', 'ls -l')", "Plugin 'p': command 'c' takes a command as a list of strings, not 'ls -l'."),
     ("api.command('c', [])", "command 'c' takes a command as a list of strings"),
@@ -194,8 +194,8 @@ def test_a_source_of_a_plugin_that_declares_its_status_command_returns_none():
 
 @pytest.mark.parametrize("said, notes", [
     ([1], [f"{WHO}: returned list, not its part of the view."]),
-    ({"lists": [{"items": []}], "run_items": "x", "junk": 1, "notes": ["kept"]},
-     ["kept", f"{WHO}: left out what is not its part of the view: junk, lists, run_items."]),
+    ({"lists": [{"items": []}], "run_items": "x", "commands": {"p": {}}, "notes": ["kept"]},
+     ["kept", f"{WHO}: left out what is not its part of the view: commands, lists, run_items."]),
     ({"branches_error": 1, "notes": [2]}, [f"{WHO}: left out what is not its part of the view: branches_error, notes."]),
 ])
 def test_what_is_not_a_sources_part_is_left_out_with_a_note_naming_the_plugin_and_the_source(said, notes):

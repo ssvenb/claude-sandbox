@@ -3,10 +3,6 @@ and a run's pull requests and changes on the page.
 
     on_start      REPO_URL, BASE_BRANCH, the commit identity and BRANCH_GUARD for the container (the
                   run's branch, RUN_BRANCH, and BRANCH_PREFIX are the core's); nothing is cloned here
-    tie           a pull request on one of its per-run branches, <prefix>/<yyyymmdd>-<RUN_ID>, is that
-                  run's: the page shows it, with its CI, on that run's session row (and offers to close
-                  it when that session is deleted). Applied to the items of the plugins of a lower
-                  priority (the one that listed the pull requests), whatever item carries such a `branch`
     changes       the files a run changed on its branch, which web/ lists beside its chat: what
                   host/changes.py says, run by the web server in the run's checkout (its mirror: MIR-07)
     diff          one of them's diff, the page's path in place of {arg} (refused unless changed)
@@ -18,13 +14,11 @@ reads in the run's container.
 """
 import json
 
-TIE = 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
 OFF = ("false", "0", "no", "off")  # a branch guard switched off
 
 
 def register(api):
     api.on_start(start)
-    api.tie(TIE)
     api.command("changes", ["host/changes.py"])
     api.command("diff", ["host/changes.py", "--diff", "", "{arg}"])
 

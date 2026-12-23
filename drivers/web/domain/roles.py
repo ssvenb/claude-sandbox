@@ -39,6 +39,13 @@ def about():
             for name, role in roles.items()]
 
 
+def default_role():
+    """The role a project's + preselects (WEB-309..WEB-311): this machine's defaultRole where it names
+    a role of roles.json, else None (the first role)."""
+    name = projects.read_json(scopes.system_file(os.environ)).get("defaultRole")
+    return name if isinstance(name, str) and any(r["name"] == name for r in about()) else None
+
+
 def check_role(role, name="this role"):
     """A role's file: its label, description and briefing, whether its sessions get a demo (`demo`,
     DEV-74: true or false, unset for off), and what it sets for each project group
@@ -54,6 +61,7 @@ def check_role(role, name="this role"):
             raise ValueError(f".{key} must be a string")
     if role.get("demo") is not None and not isinstance(role["demo"], bool):
         raise ValueError(f"role {name!r}: .demo must be true or false (got: {json.dumps(role['demo'])})")
+    check_triggers(role)
     per_group = role.get("groupSettings", {})
     if not isinstance(per_group, dict):
         raise ValueError(".groupSettings must be an object keyed by project group")
@@ -75,6 +83,22 @@ def check_role(role, name="this role"):
         for spec in project_config.taken_settings(projects.manifest_owners()):
             if spec["key"] in part and spec["key"] not in takes:
                 raise ValueError(f"{at}.{spec['key']}: the {agent} agent, group {group}'s, takes no {spec['key']}: leave it out")
+
+
+def check_triggers(role):
+    """WEB-327: a role's `triggers` (ORC-269), where it has one, is a list of objects each holding
+    exactly a non-empty string `event` and a non-empty string `message`; else it is refused, naming
+    each entry at fault by its index."""
+    if "triggers" not in role:
+        return
+    triggers = role["triggers"]
+    if not isinstance(triggers, list):
+        raise ValueError(".triggers must be a list of {event, message}")
+    good = lambda t: (isinstance(t, dict) and set(t) == {"event", "message"}  # noqa: E731
+                      and all(isinstance(t[k], str) and t[k] for k in ("event", "message")))
+    if bad := [str(i) for i, t in enumerate(triggers) if not good(t)]:
+        raise ValueError(f".triggers: each entry must hold exactly a non-empty string event and a non-empty string message;"
+                         f" not so at index {', '.join(bad)}")
 
 
 def write_role(name, role):

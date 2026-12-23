@@ -44,16 +44,20 @@ def delete_session(sid: str, req: Optional[m.Tidy] = None):
     """Gone from the list, stopped first if it still runs; with `tidy`, the urls of its run's items
     the page's user said yes to tidying up too (cleanup-offers). The last session of its run takes
     the run's plugin servers with it (VS Code's container and data), and what its agent kept of it
-    (its home copy). A project group's has no plugins: nothing to tidy, no servers; the last session
-    of an orchestrator's run takes the sessions that run started with it, their branches and pull
-    requests left as they are (ORC-103). Says which failed."""
+    (its home copy), unless something keeps the run (SVC-53..SVC-56). A project group's has no
+    plugins: nothing to tidy, no servers; the last session of an orchestrator's run takes the
+    sessions that run started with it, their branches and pull requests left as they are (ORC-103):
+    those first, so that whether the orchestrator's run is kept is decided on what is left of them
+    (SVC-56). Says which failed."""
     s = session(sid)
-    failed, last = delete(s, req.tidy if req else [])
-    if last and s.group:
+    failed = []
+    if s.group and s.run_id:
         with state.lock:
-            started = [o for o in state.sessions.values() if o.parent == s.run_id]
+            last = not any(o is not s and o.run_id == s.run_id for o in state.sessions.values())
+            started = [o for o in state.sessions.values() if last and o.parent == s.run_id]
         for o in started:
             failed += delete(o, [])[0]
+    failed += delete(s, req.tidy if req else [])[0]
     return {"failed": failed}
 
 
@@ -70,7 +74,7 @@ def delete(s, tidy):
         last = bool(s.run_id) and not any(o.run_id == s.run_id for o in state.sessions.values())
     failed = plugins.tidy(s, tidy, offered)
     if last:
-        failed += (plugins.end_servers(s.project, s.run_id) if s.project else []) + sessions.forget_run(s.run_id)
+        failed += (plugins.end_servers(s.project, s.run_id) if s.project else []) + sessions.forget_run(s.run_id, s.project)
     return failed, last
 
 

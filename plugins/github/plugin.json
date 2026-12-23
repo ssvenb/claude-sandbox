@@ -13,5 +13,43 @@
       "description": "The role an issue's Resolve button on the dashboard runs as. Unset: it asks each time (with more than one role). A role that is an orchestrator for the project's group starts a new run of the group, told the project and its repo, instead of a session on the project.",
       "placeholder": "Ask each time"
     }
-  ]
+  ],
+  "operations": {
+    "forge.create-branch": {
+      "takes": {
+        "name": "string"
+      },
+      "answers": {
+        "created": "boolean",
+        "message": "string"
+      }
+    },
+    "forge.merge": {
+      "takes": {
+        "number": "integer",
+        "base": "string"
+      },
+      "answers": {
+        "merge_commit": "string",
+        "message": "string"
+      }
+    }
+  },
+  "events": {
+    "pulls": [
+      "github.pr.ci-passed",
+      "github.pr.ci-failed",
+      "github.pr.pushed",
+      "github.pr.ready",
+      "github.pr.draft",
+      "github.pr.approved",
+      "github.pr.changes-requested",
+      "github.pr.commented",
+      "github.pr.merged"
+    ],
+    "branch-ci": [
+      "github.branch.ci-passed",
+      "github.branch.ci-failed"
+    ]
+  }
 }

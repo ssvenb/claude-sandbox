@@ -189,7 +189,7 @@ class Start(Shape):
 
 
 class Item(Shape):
-    """Something a plugin lists for a project or ties to a run: a pull request, an issue, a published port."""
+    """Something a plugin lists for a project or a run: a pull request, an issue, a published port."""
     url: str
     title: str
     ref: Optional[str] = None
@@ -200,7 +200,7 @@ class Item(Shape):
     note: Optional[str] = None
     status: Optional[ItemStatus] = None
     status_text: Optional[str] = None
-    run_id: Optional[str] = None
+    run_id: Optional[str] = Field(None, description="The run a plugin's session item or live item is of (its demo); a pull request names none: its branch says whose it is (PLG-67)")
     section: Optional[str] = None
     branch: Optional[str] = Field(None, description="The branch it is on: a pull request's, which a new session can be started on")
     start: Optional[Start] = Field(None, description='A button that starts a session on `task`')
@@ -215,7 +215,6 @@ class Branch(Shape):
     """A branch of a project's remote, for the start box."""
     branch: str
     date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
-    run_id: Optional[str] = Field(None, description="The run whose branch it is, as a plugin tied it (api.tie)")
     default: Optional[bool] = Field(None, description="Whether it is the repo's default branch, which no session works on (GH-33, GW-42)")
 
 
@@ -250,7 +249,8 @@ class Session(Shape):
     kind: SessionKind
     run_id: Optional[str]
     role: str = Field(description='The role it runs as; "" for none')
-    branch: str = Field("", description='The existing branch its run works on (a pull request\'s); "" for one of its own')
+    branch: str = Field("", description='The branch its run works on, as its record keeps it (SET-82), else the one it was started on; "" while not known')
+    resumable: bool = Field(False, description="Whether its run's record keeps its own branch name, which a resume needs (SET-81, WEB-127, WEB-168)")
     started: float
     exit: Optional[int] = Field(description='Its exit code once it has ended')
     status: Optional[SessionStatus] = Field(description='Null once it has ended')
@@ -277,13 +277,28 @@ class RoleInfo(Shape):
     orchestrates: List[str] = Field([], description="The project groups it is an orchestrator for: Resolve starts the group's run as it")
 
 
+class RunRecord(Shape):
+    """A run whose record this machine keeps, as the dashboard reads it."""
+    run_id: str
+    project: str = Field(description='Its project (a project group\'s run\'s, the one it was started on); "" for none')
+    group: str = Field(description='The project group whose run it is; "" for a project\'s run')
+    branch: str = Field(description="The branch it works on (SET-82, SET-86)")
+    own: bool = Field(description="Whether its record keeps its own branch name, which a resume needs (SET-81)")
+    role: str
+    parent: str = Field(description='The run that started it (SET-83); "" for none')
+    started: float = Field(description="When it was last started or resumed, epoch seconds (SET-87); 0 for not known")
+    deleted: bool = Field(description="Kept after its last session was deleted (SVC-54)")
+
+
 class AppState(Shape):
     projects: List[str]
     groups: List[str] = Field(description="The project groups, which an orchestrator session may be started for")
     project_groups: Dict[str, str] = Field(description='The project group of each project; "" for none')
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
+    default_role: Optional[str] = Field(None, description="The role a project's + preselects: defaultRole where it names a role, else none (the first)")
     projects_file: str
     sessions: List[Session]
+    runs: List[RunRecord] = Field(default_factory=list, description="The runs whose records this machine keeps (SET-82, SET-83, SET-87): where a pull request's Resume goes (WEB-44, WEB-312)")
 
 
 class Projects(Shape):
@@ -361,6 +376,7 @@ class PluginManifest(SettingsPart):
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
     suggest: bool = Field(None, description="Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls")
+    events: Dict[str, List[str]] = Field(None, description="The event names it declares (PLG-68), by source: what a role's triggers are offered")
 
 
 class Section(Shape):

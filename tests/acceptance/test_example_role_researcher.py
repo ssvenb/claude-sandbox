@@ -66,11 +66,18 @@ def has(text, *patterns) -> list:
     return [p for p in patterns if not re.search(p, text)]
 
 
-GREEN_WITHOUT_CHECKS = (r"\b(5|five) minutes\b", r"\bgreen\b", r"\bcheck", r"\bstart|\bbegun|\bbegin")
+# ORC-208 (changed): CI counts as green on a head commit on which no check has started when one looks at
+# it, waiting for no check to start (no "within 5 minutes" any more).
+GREEN_WITHOUT_CHECKS = (r"\bgreen\b", r"\bno check\b", r"\bstart|\bbegun|\bbegin")
+WAITED = r"\b(5|five) minutes\b|\bwithin\b[^.;]*\bminutes?\b"
+# "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
+MESSAGED = r"\b(you are|you're|you will be|you'll be|it is|it will be|until|once|when) (messaged|sent a message)\b|\bmessaged (that|with|when)\b"
+END_TURN_ON_MESSAGE = r"\bend(s|ing)? (your|its) turn\b[^.;]*(" + MESSAGED + ")"
 
 
 def no_check_bullets(name) -> list:
-    return [b.lower() for b in bullets(name) if re.search(r"\b(5|five) minutes\b", b.lower())]
+    """The bullets of a role's briefing on a head commit on which no check has started."""
+    return [b.lower() for b in bullets(name) if re.search(r"\bno check\b", b.lower())]
 
 
 # --- the researcher ------------------------------------------------------------------------------------
@@ -219,7 +226,8 @@ def test_orc_206_the_researcher_treats_what_it_fetches_from_the_web_as_data():
 
 def test_orc_207_the_researcher_opens_a_draft_pull_request_and_takes_it_through_ci_and_review():
     """ORC-207: its own branch; a draft pull request into `TARGET_BRANCH` where it has one, else the default
-    branch; through CI and review as the coder (ORC-145, ORC-146, ORC-152, ORC-153, ORC-162, ORC-175)."""
+    branch; through CI and review as the coder (ORC-145, ORC-146, ORC-152, ORC-153, ORC-162, ORC-175: changed,
+    it ends its turn after each push until it is messaged that its CI has finished)."""
     text = flat("researcher")
     missing = has(text,
                   r"\bbranch of (its|your) own|\bown branch|\byour branch",
@@ -230,20 +238,34 @@ def test_orc_207_the_researcher_opens_a_draft_pull_request_and_takes_it_through_
                   r"\bapprov",  # ORC-152: finished once approved and green
                   r"\bround", r"\bthird\b",  # ORC-153
                   r"\bhead commit",  # ORC-162
-                  r"\bwatch\b|--watch")  # ORC-175
+                  END_TURN_ON_MESSAGE)  # ORC-175 (changed): ends its turn until messaged that CI finished
     assert not missing, f"the researcher's briefing lacks {missing}"
 
 
-@pytest.mark.parametrize("name", ["researcher", "reviewer", "lead"])
-def test_orc_208_a_researchers_pull_request_with_no_check_started_within_5_minutes_counts_as_green(name):
-    """ORC-208: the researcher, the reviewer and the orchestrator count a researcher's pull request's CI as
-    green on a head commit on which no check has started within 5 minutes of its push."""
-    five = no_check_bullets(name)
-    assert five, f"the {name}'s briefing names no 5 minutes"
-    hit = [b for b in five if not has(b, *GREEN_WITHOUT_CHECKS) and re.search(r"\bpush", b)]
-    assert hit, f"no bullet of the {name}'s counts CI as green when no check started within 5 minutes: {five}"
-    if name != "researcher":
-        assert any("research" in b for b in hit), f"the {name}'s rule does not concern a researcher's: {hit}"
+@pytest.mark.parametrize("name", ["reviewer", "lead"])
+def test_orc_208_a_researchers_pull_request_with_no_check_started_counts_as_green_without_waiting(name):
+    """ORC-208 (changed): the reviewer and the orchestrator count a researcher's pull request's CI as green
+    on a head commit on which no check has started when they look at it (the orchestrator: as its
+    session's report says, ORC-281), without waiting for a check to start (no 5 minutes)."""
+    waited = [b.lower() for b in bullets(name) if re.search(WAITED, b.lower())]
+    assert not waited, f"ORC-208: the {name} still waits minutes for a check to start: {waited}"
+    hit = [b for b in no_check_bullets(name) if not has(b, *GREEN_WITHOUT_CHECKS) and "research" in b]
+    assert hit, f"no bullet of the {name}'s counts a researcher's CI as green when no check has started"
+    if name == "lead":
+        assert any(re.search(r"\breports?\b", b) for b in hit), f"ORC-208: the lead's, as its session's report says: {hit}"
+
+
+def test_orc_281_the_researcher_reports_after_each_push_whether_a_check_started_and_ends_its_turn():
+    """ORC-281: after each push to its pull request, say in its message the pull request's number, its
+    head commit and whether a check has started on that commit, then end its turn, waiting for no check
+    to start."""
+    hit = [b.lower() for b in bullets("researcher") if re.search(r"\bafter each push", b.lower())]
+    assert hit, "no bullet of the researcher's says what to do after each push"
+    text = " ".join(hit)
+    missing = has(text, r"\bnumber\b", r"\bhead commit", r"\bwhether (a|any) check (has )?start",
+                  r"\bend (your|its) turn")
+    assert not missing, f"ORC-281: the researcher's bullet after each push lacks {missing}: {hit}"
+    assert not re.search(WAITED, text), f"ORC-281: it still waits for a check to start: {hit}"
 
 
 def test_orc_209_the_researchers_final_message_names_its_pull_request_recommendation_and_open_questions():
@@ -313,12 +335,15 @@ def test_orc_212_the_orchestrator_starts_a_researcher_only_for_a_deeper_analysis
 
 
 def test_orc_213_the_orchestrator_starts_a_reviewer_on_a_researchers_draft_pull_request_with_green_ci():
-    """ORC-213: a reviewer session on the researcher's draft pull request, its task naming it a researcher's,
-    once the researcher reports it with green CI, unchecked; then the review is theirs."""
+    """ORC-213 (changed): a reviewer session on the researcher's draft pull request, its task naming it a
+    researcher's, once the researcher reports it with green CI, or with no check started on its head
+    commit (ORC-208, ORC-281), unchecked; then the review is theirs."""
     hit = [b for b in about("lead", "researcher")
            if re.search(r"\breviewer\b", b) and re.search(r"\bdraft pull request", b)
            and re.search(r"\bgreen\b", b) and re.search(r"\bwithout checking", b)]
     assert hit, "no bullet starts a reviewer session on a researcher's draft pull request with green CI"
+    assert any(re.search(r"\bno check\b[^.;]*\bstart", b) for b in hit), \
+        f"ORC-213: or once it reports it with no check started on its head commit: {hit}"
 
 
 def test_orc_214_the_orchestrator_uses_a_researchers_results_only_once_approved_with_green_ci():
@@ -352,9 +377,12 @@ def test_orc_207_the_researcher_that_cannot_get_ci_green_reports_why_and_ends_it
         assert re.search(what, text), (what, hit)
 
 
-def test_orc_213_the_orchestrator_reads_a_researcher_session_whose_ci_wait_sessions_reports_ok():
-    """ORC-213 (changed): when `wait_sessions` reports the CI of a researcher's pull request as `ok`, read
-    that session (`read_session`) for its report before starting the reviewer."""
-    hit = [b for b in about("lead", "researcher")
-           if "read_session" in b and "wait_sessions" in b and re.search(r"`ok`|\bok\b", b)]
-    assert hit, "no bullet has the lead read a researcher session whose pull request's CI went `ok`"
+def test_orc_213_the_orchestrator_reads_a_researcher_session_whose_status_wait_sessions_reports_changed():
+    """ORC-213 (changed): when `wait_sessions` reports that a researcher session's status changed, read that
+    session (`read_session`) for its report before starting the reviewer; `wait_sessions` reports no CI."""
+    researcher = about("lead", "researcher")
+    hit = [b for b in researcher
+           if "read_session" in b and "wait_sessions" in b and re.search(r"\bstatus\b[^.;]*\bchang", b)]
+    assert hit, "no bullet has the lead read a researcher session whose status `wait_sessions` reports changed"
+    assert not any(re.search(r"wait_sessions`? reports (its|the)[^.;]*\bci\b", b) for b in researcher), \
+        "ORC-213: the lead still reads a researcher session when `wait_sessions` reports its CI"

@@ -34,7 +34,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("orchestrates") == "role"  # the sandbox's own, a role's per group (ORC-222)
     assert at("groups") == "system"
     assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
-    assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
+    assert at("briefing") == at("label") == at("description") == at("groupSettings") == at("triggers") == "role"
     assert at("agent") == at("agentProfile") == "group"  # which agent a group runs, with which profile (SET-48, SET-49)
     assert at("agentVersion") == at("agents", "claude", "env") == "profile"
     assert at("model") == at("effort") == "role"  # the sandbox's own, a role's per group (SET-57, SET-77), no profile's any more

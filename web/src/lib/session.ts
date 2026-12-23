@@ -21,21 +21,52 @@ export function parentOf(s: Pick<Session, 'parent'>, sessions: Session[]): Sessi
   return of.find(o => o.exit === null) ?? of[0];
 }
 
+/** Which orchestrator started a session, by its run alone (WEB-322); "" for none. */
+export const byOrchestrator = (s: Pick<Session, 'parent'>): string => s.parent ? `Started by orchestrator ${s.parent}` : '';
+
 /** Which orchestrator started a session, in words: its run, with its title where it is listed; "" for none. */
 export function startedBy(s: Pick<Session, 'parent'>, sessions: Session[]): string {
   if (!s.parent) return '';
   const by = parentOf(s, sessions);
-  return `Started by orchestrator ${s.parent}` + (by?.title ? ` (${by.title})` : '');
+  return byOrchestrator(s) + (by?.title ? ` (${cut(by.title)})` : '');
 }
 
 /** A session's short name: its run. */
 export const label = (s: Session): string => s.run_id + (s.kind === 'resume' ? ' (resumed)' : '');
 
-/** What a session is called: what it was first asked, else its run. */
-export const titled = (s: Session): string => s.title || 'Session ' + s.run_id;
+/** The characters of a title shown where it is named (a tab, a chat's header): the server lists it
+ *  whole, for the dashboard's windows (their line cut with an ellipsis, WEB-318) and their extended view (WEB-322). */
+export const TITLE_CUT = 140;
+/** A title cut to what is shown where it is named. */
+export const cut = (title: string): string => title.slice(0, TITLE_CUT);
+
+/** What a session is called, whole: all it was first asked, else its run. */
+export const wholeTitle = (s: Session): string => s.title || 'Session ' + s.run_id;
+
+/** What a session is called: what it was first asked (its first TITLE_CUT characters), else its run. */
+export const titled = (s: Session): string => cut(wholeTitle(s));
 
 /** What the page calls a role: its label, else its name. */
 export const roleName = (r: RoleInfo): string => r.label || r.name;
+
+/** A role's label as two letters (WEB-324): the first letters of its first two words, upper case; of a
+ *  one-word label its first two letters, the second lower case; of a one-letter label that letter. */
+export function monogram(label: string): string {
+  const words = label.trim().split(/\s+/).filter(Boolean).map(w => [...w]);
+  if (words.length >= 2) return (words[0]![0]! + words[1]![0]!).toUpperCase();
+  const [a = '', b = ''] = words[0] ?? [];
+  return a.toUpperCase() + b.toLowerCase();
+}
+
+/** The fills of role badges: white on each has a contrast of 4.5:1 or more, in either theme (WEB-324). */
+export const ROLE_FILLS = ['#1d4ed8', '#047857', '#b91c1c', '#7e22ce', '#a16207', '#0e7490', '#be185d', '#4338ca', '#c2410c', '#4d7c0f'];
+
+/** A role's fill, by its name alone: the same name, the same colour, whatever its label (WEB-324). */
+export function roleFill(name: string): string {
+  let h = 2166136261;
+  for (const c of name) h = Math.imul(h ^ c.codePointAt(0)!, 16777619);
+  return ROLE_FILLS[(h >>> 0) % ROLE_FILLS.length]!;
+}
 
 /** The role a session runs as, as the roles list it: null for none; one no longer listed by its name alone. */
 export const roleOf = (s: Pick<Session, 'role'>, roles: RoleInfo[]): RoleInfo | null =>

@@ -5,7 +5,7 @@ import { VIEW_EVERY, useDashboard } from '@ui/hooks/useDashboard';
 import { item, project, serve, session, state } from './fixtures';
 import { answering } from './notices';
 
-const running = session({ id: 'ab12', run_id: 'r1', items: [item({ url: 'http://port' })] });
+const running = session({ id: 'ab12', run_id: 'r1', branch: 'feat/r1', items: [item({ url: 'http://port' })] });
 let server: ReturnType<typeof serve>;
 let notices: ReturnType<typeof answering>;
 // The tabs window.open gave, by name.
@@ -24,7 +24,7 @@ describe('useDashboard', () => {
   beforeEach(() => {
     server = serve({
       'GET /api/state': state([running]),
-      'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'https://pr', run_id: 'r1' })] }] }),
+      'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'https://pr', branch: 'feat/r1' })] }] }),
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     notices = answering(true, true, true);

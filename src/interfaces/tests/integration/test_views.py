@@ -48,7 +48,7 @@ def until(check, timeout=20.0):
 
 def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
     """POLL-01, POLL-03, POLL-13..POLL-16, PLG-17: HOME's, in a directory only the user reaches
-    (POLL-23); the view of every plugin's part, tied by a later plugin's filter, pushed once in."""
+    (POLL-23); the view of every plugin's part, mapped by a later plugin's filter (no tie: PLG-67), pushed once in."""
     v = service()
     first = v.get("project")
     assert first["described"] is False and first["notes"] == [daemon.NOT_DESCRIBED]
@@ -60,7 +60,7 @@ def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
     view = until(lambda: next(m["view"] for m in held if "view" in m and m["view"]["lists"] and m["view"]["run_items"]))
     held.close()
     assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]
-    assert view["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "run_id": "09fc4c",
+    assert view["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c",
                                   "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}}]
     assert view["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]
     assert view["notes"] == ["hello", "env: ", "Plugin 'broken': register(api) failed: no App key"]

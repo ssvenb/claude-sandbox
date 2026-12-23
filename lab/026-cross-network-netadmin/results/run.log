@@ -1,0 +1,126 @@
+=== Engine 28, iptables ===
+# stand-in st026-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+[X=plain-a Y=plain-b] target 10.26.2.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.2.2 peer=10.26.2.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.2.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=internal-b] target 10.26.4.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.4.2 peer=10.26.4.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.4.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=isolated-b] target 10.26.6.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.6.1 peer=10.26.6.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.6.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=isolated-a] target 10.26.5.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.5.1 peer=10.26.5.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.5.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=internal-a] target 10.26.3.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.3.2 peer=10.26.3.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.3.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+=== Engine 29, iptables ===
+# stand-in st026-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+[X=plain-a Y=plain-b] target 10.26.2.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.2.2 peer=10.26.2.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.2.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=internal-b] target 10.26.4.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.4.2 peer=10.26.4.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.4.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=isolated-b] target 10.26.6.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.6.1 peer=10.26.6.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.6.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=isolated-a] target 10.26.5.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.5.1 peer=10.26.5.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.5.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=internal-a] target 10.26.3.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.3.2 peer=10.26.3.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.3.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+=== Engine 29, nftables ===
+# stand-in st026-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+[X=plain-a Y=plain-b] target 10.26.2.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.2.2 peer=10.26.2.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.2.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=internal-b] target 10.26.4.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.4.2 peer=10.26.4.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.4.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=isolated-b] target 10.26.6.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.6.1 peer=10.26.6.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.6.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=isolated-a] target 10.26.5.1
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.5.1 peer=10.26.5.2 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.5.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=isolated-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=internal-a Y=plain-a] target 10.26.1.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.1.2 peer=10.26.1.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED OSError [Errno 101] Network unreachable (uid 0)
+  C@X+NET_ADMIN route 10.26.1.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.3.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)
+[X=plain-a Y=internal-a] target 10.26.3.2
+  same-net control  C@Y -> Y        : CONNECTED listener=0.0.0.0%- local=10.26.3.2 peer=10.26.3.3 (uid 0)
+  C@X (no caps added) -> Y          : FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route 10.26.3.0/24 dev eth0: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN route via X gw 10.26.1.1: FAILED TimeoutError timed out (uid 0)
+  C@X+NET_ADMIN takes an address in Y, on-link: FAILED TimeoutError timed out (uid 0)

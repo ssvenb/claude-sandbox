@@ -1,0 +1,15 @@
+# Docker Engine (static binaries) as a root system service of the stand-in host.
+[Unit]
+Description=Docker Engine
+After=network-online.target docker.socket
+Requires=docker.socket
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/dockerd -H fd://
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=always
+Delegate=yes
+KillMode=process
+LimitNOFILE=infinity
+[Install]
+WantedBy=multi-user.target

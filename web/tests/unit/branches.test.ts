@@ -5,18 +5,17 @@ import { item, session } from './fixtures';
 const info = {
   lists: [], notes: [],
   run_items: [item({ url: 'u7', ref: '#7', title: 'Fix login', branch: 'fix/login' }), item({ url: 'u2', ref: '#2', branch: 'old', status: 'done' })],
-  branches: [{ branch: 'claude-code/20261201-abcdef', date: '2026-12-02T00:00:00Z', run_id: 'abcdef' }, { branch: 'main', date: '2026-11-01T00:00:00Z' }],
+  branches: [{ branch: 'claude-code/20261201-abcdef', date: '2026-12-02T00:00:00Z' }, { branch: 'main', date: '2026-11-01T00:00:00Z' }],
 };
 
 describe('branches', () => {
-  it("knows a session's branch: the one it was started on, else its run's own as a plugin tied it", () => {
-    expect(branchOf(session({ branch: 'fix/login' }), info)).toBe('fix/login');
-    expect(branchOf(session({ run_id: 'abcdef' }), info)).toBe('claude-code/20261201-abcdef');
-    expect(branchOf(session({ run_id: '999999' }), info)).toBe('');
+  it("knows a session's branch: its run's record's, else the one it was started on, as the server says it (SET-82)", () => {
+    expect(branchOf(session({ branch: 'fix/login' }))).toBe('fix/login');
+    expect(branchOf(session({ run_id: 'abcdef' }))).toBe('');
   });
 
   it('labels each with its open pull request and the latest session that worked on it, the unlisted pull requests after', () => {
-    const sessions = [session({ id: 'a', run_id: 'abcdef', role: 'coder', title: 'Speed up', started: 1 }),
+    const sessions = [session({ id: 'a', run_id: 'abcdef', branch: 'claude-code/20261201-abcdef', role: 'coder', title: 'Speed up', started: 1 }),
                       session({ id: 'b', branch: 'claude-code/20261201-abcdef', title: 'Review', started: 2 }),
                       session({ id: 'c', project: 'other', branch: 'main', title: 'Elsewhere' })];
     expect(branchChoices('demo', info, sessions, [{ name: 'coder', label: 'Coder' }])).toEqual([

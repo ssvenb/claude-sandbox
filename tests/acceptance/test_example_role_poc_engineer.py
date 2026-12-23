@@ -10,8 +10,8 @@ import re
 
 import pytest
 
-from acceptance.test_example_role_researcher import (GREEN_WITHOUT_CHECKS, REPO, bullets, flat, has, matches,
-                                                     no_check_bullets, role, token)
+from acceptance.test_example_role_researcher import (END_TURN_ON_MESSAGE, GREEN_WITHOUT_CHECKS, REPO, WAITED, bullets,
+                                                     flat, has, matches, no_check_bullets, role, token)
 
 POC = r"\bpoc[- ]engineer"
 LAB = re.compile(r"`lab/(\*\*)?`")
@@ -209,8 +209,8 @@ def test_orc_249_the_poc_engineer_gives_each_experiment_readme_run_sh_its_code_a
 
 def test_orc_250_the_poc_engineer_opens_a_draft_pull_request_and_takes_it_through_ci_and_review():
     """ORC-250: its own branch; a draft pull request into `TARGET_BRANCH` where it has one, else the default
-    branch; through CI and review as the coder (ORC-145, ORC-146, ORC-152, ORC-153, ORC-162, ORC-175,
-    ORC-230)."""
+    branch; through CI and review as the coder (ORC-145, ORC-146, ORC-152, ORC-153, ORC-162, ORC-175: changed,
+    it ends its turn after each push until it is messaged that its CI has finished, ORC-230)."""
     text = flat("poc-engineer")
     missing = has(text,
                   r"\bbranch of (its|your) own|\bown branch|\byour branch",
@@ -221,7 +221,7 @@ def test_orc_250_the_poc_engineer_opens_a_draft_pull_request_and_takes_it_throug
                   r"\bapprov",  # ORC-152
                   r"\bround", r"\bthird\b",  # ORC-153
                   r"\bhead commit",  # ORC-162
-                  r"\bwatch\b|--watch")  # ORC-175
+                  END_TURN_ON_MESSAGE)  # ORC-175 (changed): ends its turn until messaged that CI finished
     assert not missing, f"the PoC engineer's briefing lacks {missing}"
     hit = [b.lower() for b in bullets("poc-engineer")
            if re.search(r"\bcan(no|')t\b", b.lower()) and re.search(r"\bci\b", b.lower()) and "green" in b.lower()
@@ -251,20 +251,27 @@ def test_orc_264_the_poc_engineer_begins_each_readme_with_tests_and_verdict_fron
     assert not missing, f"the PoC engineer's front matter bullet lacks {missing}: {hit}"
 
 
-def test_orc_208_the_poc_engineer_counts_its_pr_with_no_check_started_within_5_minutes_as_green():
-    """ORC-208 (changed): the PoC engineer counts its pull request's CI as green on a head commit on which
-    no check has started within 5 minutes of its push."""
-    five = no_check_bullets("poc-engineer")
-    hit = [b for b in five if not has(b, *GREEN_WITHOUT_CHECKS) and re.search(r"\bpush", b)]
-    assert hit, f"no bullet of the PoC engineer's counts CI as green when no check started within 5 minutes: {five}"
+def test_orc_281_the_poc_engineer_reports_after_each_push_whether_a_check_started_and_ends_its_turn():
+    """ORC-281 (ORC-208 no longer names the PoC engineer): after each push to its pull request, say in its
+    message the pull request's number, its head commit and whether a check has started on that commit,
+    then end its turn, waiting for no check to start."""
+    hit = [b.lower() for b in bullets("poc-engineer") if re.search(r"\bafter each push", b.lower())]
+    assert hit, "no bullet of the PoC engineer's says what to do after each push"
+    text = " ".join(hit)
+    missing = has(text, r"\bnumber\b", r"\bhead commit", r"\bwhether (a|any) check (has )?start",
+                  r"\bend (your|its) turn")
+    assert not missing, f"ORC-281: the PoC engineer's bullet after each push lacks {missing}: {hit}"
+    assert not re.search(WAITED, text), f"ORC-281: it still waits for a check to start: {hit}"
 
 
 @pytest.mark.parametrize("name", ["reviewer", "lead"])
-def test_orc_208_the_reviewer_and_orchestrator_count_a_poc_engineers_pr_with_no_check_in_5_minutes_green(name):
+def test_orc_208_the_reviewer_and_orchestrator_count_a_poc_engineers_pr_with_no_check_started_green_without_waiting(name):
     """ORC-208 (changed): the reviewer and the orchestrator count a PoC engineer's pull request's CI as green
-    on a head commit on which no check has started within 5 minutes of its push."""
-    hit = [b for b in no_check_bullets(name)
-           if not has(b, *GREEN_WITHOUT_CHECKS) and re.search(r"\bpush", b) and re.search(POC, b)]
+    on a head commit on which no check has started when they look at it (the orchestrator: as its
+    session's report says, ORC-281), without waiting for a check to start."""
+    waited = [b.lower() for b in bullets(name) if re.search(WAITED, b.lower())]
+    assert not waited, f"ORC-208: the {name} still waits minutes for a check to start: {waited}"
+    hit = [b for b in no_check_bullets(name) if not has(b, *GREEN_WITHOUT_CHECKS) and re.search(POC, b)]
     assert hit, f"no bullet of the {name}'s counts a PoC engineer's pull request's CI as green without checks"
 
 
@@ -378,14 +385,19 @@ def test_orc_253_the_orchestrator_starts_a_poc_engineer_only_to_test_assumptions
 
 
 def test_orc_254_the_orchestrator_starts_a_reviewer_on_a_poc_engineers_draft_pull_request_with_green_ci():
-    """ORC-254: reads the session when `wait_sessions` reports its CI `ok`; a reviewer session on the draft
-    pull request, its task naming it a PoC engineer's, once reported green, unchecked; then theirs."""
+    """ORC-254 (changed): reads the session when `wait_sessions` reports that its status changed; a reviewer
+    session on the draft pull request, its task naming it a PoC engineer's, once reported with green CI or
+    with no check started on its head commit (ORC-208, ORC-281), unchecked; then theirs."""
     poc = about("lead", POC)
     hit = [b for b in poc if re.search(r"\breviewer\b", b) and re.search(r"\bdraft pull request", b)
            and re.search(r"\bgreen\b", b) and re.search(r"\bwithout checking", b)]
     assert hit, "no bullet starts a reviewer session on a PoC engineer's draft pull request with green CI"
-    assert any("read_session" in b and "wait_sessions" in b and re.search(r"`ok`|\bok\b", b) for b in poc), (
-        "no bullet has the lead read a PoC-engineer session whose pull request's CI went `ok`")
+    assert any(re.search(r"\bno check\b[^.;]*\bstart", b) for b in hit), \
+        f"ORC-254: or once it reports it with no check started on its head commit: {hit}"
+    assert any("read_session" in b and "wait_sessions" in b and re.search(r"\bstatus\b[^.;]*\bchang", b) for b in poc), (
+        "no bullet has the lead read a PoC-engineer session whose status `wait_sessions` reports changed")
+    assert not any(re.search(r"wait_sessions`? reports (its|the)[^.;]*\bci\b", b) for b in poc), \
+        "ORC-254: the lead still reads a PoC-engineer session when `wait_sessions` reports its CI"
 
 
 def test_orc_255_the_orchestrator_uses_a_poc_engineers_results_only_once_approved_with_green_ci():

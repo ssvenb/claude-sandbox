@@ -1,0 +1,92 @@
+real internet from a container of the sandbox's Docker: FAILED TimeoutError timed out (uid 0)
+internet stand-in: 172.17.0.2:8000 (outside every stand-in host)
+=== Engine 28, iptables ===
+# stand-in st029-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist. modprobe: can't change directory to '/lib/modules': No such file or directory 
+(1) create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+(2) created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [(2) icc=false, override, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(2) icc=false, override, no br_netfilter] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(3) plain network (ICC on), no root table:
+  [(3a) ICC on, no table] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(3a) ICC on, no table] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(3a) ICC on, no table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.4 (uid 0)
+  [(3a) ICC on, no table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3a) ICC on, no table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    root's bridge table: table bridge cs_egress_icc { chain forward { type filter hook forward priority 0; policy accept; meta ibrname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(3b) ICC on + bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3b) ICC on + bridge table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(4) root's forward table: table inet cs_egress_fwd { chain forward { type filter hook forward priority filter; policy accept; iifname "br-egress" oifname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(4) ICC on + bridge table + forward table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(4) ICC on + bridge table + forward table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    counters:  meta ibrname "br-egress" counter packets 24 bytes 1152 drop; iifname "br-egress" oifname "br-egress" counter packets 3 bytes 180 drop;
+=== Engine 29, iptables ===
+# stand-in st029-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist. modprobe: can't change directory to '/lib/modules': No such file or directory 
+(1) create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+(2) created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [(2) icc=false, override, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(2) icc=false, override, no br_netfilter] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(3) plain network (ICC on), no root table:
+  [(3a) ICC on, no table] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(3a) ICC on, no table] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(3a) ICC on, no table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.4 (uid 0)
+  [(3a) ICC on, no table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3a) ICC on, no table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    root's bridge table: table bridge cs_egress_icc { chain forward { type filter hook forward priority 0; policy accept; meta ibrname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(3b) ICC on + bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3b) ICC on + bridge table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(4) root's forward table: table inet cs_egress_fwd { chain forward { type filter hook forward priority filter; policy accept; iifname "br-egress" oifname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(4) ICC on + bridge table + forward table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(4) ICC on + bridge table + forward table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    counters:  meta ibrname "br-egress" counter packets 24 bytes 1152 drop; iifname "br-egress" oifname "br-egress" counter packets 3 bytes 180 drop;
+=== Engine 29, nftables ===
+# stand-in st029-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+  /proc/sys/net/bridge: ls: /proc/sys/net/bridge: No such file or directory
+  modprobe br_netfilter: Device "br_netfilter" does not exist. modprobe: can't change directory to '/lib/modules': No such file or directory 
+(1) create with enable_icc=false: Error response from daemon: cannot restrict inter-container communication or run without the userland proxy: stat /proc/sys/net/bridge/bridge-nf-call-iptables: no such file or directory: set environment variable DOCKER_IGNORE_BR_NETFILTER_ERROR=1 to ignore
+(2) created with DOCKER_IGNORE_BR_NETFILTER_ERROR=1: map[com.docker.network.bridge.enable_icc:false com.docker.network.bridge.name:br-egress]
+  [(2) icc=false, override, no br_netfilter] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(2) icc=false, override, no br_netfilter] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(2) icc=false, override, no br_netfilter] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(2) icc=false, override, no br_netfilter] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(3) plain network (ICC on), no root table:
+  [(3a) ICC on, no table] b -> a (10.29.0.2): CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.3 (uid 0)
+  [(3a) ICC on, no table] a -> b (10.29.0.3): CONNECTED listener=0.0.0.0%- local=10.29.0.3 peer=10.29.0.2 (uid 0)
+  [(3a) ICC on, no table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: CONNECTED listener=0.0.0.0%- local=10.29.0.2 peer=10.29.0.4 (uid 0)
+  [(3a) ICC on, no table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3a) ICC on, no table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    root's bridge table: table bridge cs_egress_icc { chain forward { type filter hook forward priority 0; policy accept; meta ibrname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(3b) ICC on + bridge table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(3b) ICC on + bridge table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(3b) ICC on + bridge table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+(4) root's forward table: table inet cs_egress_fwd { chain forward { type filter hook forward priority filter; policy accept; iifname "br-egress" oifname "br-egress" counter packets 0 bytes 0 drop } } 
+  [(4) ICC on + bridge table + forward table] b -> a (10.29.0.2): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> b (10.29.0.3): FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] NET_ADMIN member, route 10.29.0.2/32 via gateway 10.29.0.1 -> a: FAILED TimeoutError timed out (uid 0)
+  [(4) ICC on + bridge table + forward table] a -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+  [(4) ICC on + bridge table + forward table] b -> internet 172.17.0.2:8000: CONNECTED listener=0.0.0.0%- local=172.17.0.2 peer=172.17.0.3 (uid 0)
+    counters:  meta ibrname "br-egress" counter packets 18 bytes 1080 drop; iifname "br-egress" oifname "br-egress" counter packets 3 bytes 180 drop;

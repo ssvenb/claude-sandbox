@@ -11,7 +11,12 @@
 ;   - a request on the run's socket: its tool, whether it is of the contract's shape, what it names
 ;     (the project, the role, the sessions) and, for `wait_sessions`, how the wait goes;
 ;   - the run's end: whether the user deleted it, whether its host stage went without its exit hook;
-;   - the delegation service's start: its directory, another service answering, the runs it had opened.
+;   - the delegation service's start: its directory, another service answering, the runs it had opened;
+;   - an event the polling service sends the delegation service (POLL-40), for one session of the event's
+;     project and one entry of that session's triggers (ORC-269, ORC-270): whether the event's branch is the
+;     one the session's run's record works on or its target branch as the record keeps it (a name, the default
+;     branch the project's view marks, or none: ORC-284, SET-88), whether it is live, whether the entry is well
+;     formed and names the event.
 ; "Stop with an error message" is a stop: the run's container does not start (a service: it does not serve).
 
 (sections
@@ -24,12 +29,13 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Event ((e-run-start) (e-request) (e-run-end) (e-service-start)))
+(declare-datatype Event ((e-run-start) (e-request) (e-run-end) (e-service-start) (e-deliver)))
 (declare-const event Event)
 (define-fun starting () Bool (= event e-run-start))
 (define-fun req () Bool (= event e-request))
 (define-fun ending () Bool (= event e-run-end))
 (define-fun svc-start () Bool (= event e-service-start))
+(define-fun deliver () Bool (= event e-deliver))
 
 ; A run's start.
 (declare-const from-web Bool)      ; started in the dashboard's start box, not with run.sh
@@ -104,12 +110,16 @@
 (define-fun names-session () Bool
   (or (= tool t-read) (= tool t-send) (= tool t-answer) (= tool t-interrupt) (= tool t-stop)
       (= tool t-resume) (= tool t-delete) (and (= tool t-wait) ids-given)))
-(declare-const own Bool)           ; every session it names is one this orchestrator started (its parent)
+(declare-const own Bool)           ; every session it names is one this orchestrator started (its parent), a kept run one whose record names it
 (assert (=> (not names-session) own))
 (declare-const asking Bool)        ; the session send_message names has an open question (ORC-225)
 (assert (=> (not (= tool t-send)) (not asking)))
 (declare-const ended Bool)         ; the session resume_session names has ended
 (assert (=> (not (= tool t-resume)) (not ended)))
+(declare-const kept-run Bool)      ; resume_session names a kept run (SVC-54) by its run id, not a session (ORC-268);
+                                   ; `own` then says its record names this orchestrator's run as its parent (SET-83)
+(assert (=> (not (= tool t-resume)) (not kept-run)))
+(assert (=> kept-run ended))       ; a kept run has no running session
 ; The project and the role: start_session's, or the resumed session's.
 (declare-const in-group Bool)      ; the project is one of the group's
 (declare-const role-own Bool)      ; the role is the orchestrator's own
@@ -148,13 +158,14 @@
 
 ; How a wait_sessions call goes.
 (declare-const changed-at-call Bool) ; a session it waits on changed since the previous answer (ORC-97, ORC-99)
-(declare-const within2 Bool)       ; called within 2 s of the last counted answer (ORC-113)
+(declare-const within-half-s Bool) ; called within 0.5 s of the last counted answer (ORC-113)
 (declare-const between Bool)       ; another of the orchestrator's tools was called since that answer
 (declare-const prev-entries Bool)  ; that answer had entries for the sessions it waits on
-(declare-datatype First ((f-change) (f-timeout) (f-newer) (f-cancel)))
-(declare-const first First)        ; while it blocks, what comes first: a change, its timeout, a newer wait, the agent giving up
+(declare-datatype First ((f-change) (f-timeout) (f-newer) (f-cancel) (f-trigger)))
+(declare-const first First)        ; while it blocks, what comes first: a change, its timeout, a newer wait, the agent giving up,
+                                   ; a triggered message sent to the orchestrator's own session (ORC-285)
 (define-fun wait-ok () Bool (and wait args-ok))
-(define-fun at112 () Bool (and wait-ok within2 (not between) (not changed-at-call)))
+(define-fun at112 () Bool (and wait-ok within-half-s (not between) (not changed-at-call)))
 (define-fun blocks () Bool (and wait-ok (not changed-at-call) (not at112)))
 
 ; The run's end.
@@ -166,6 +177,23 @@
 (declare-const another Bool)       ; another delegation service answers there already (ORC-161)
 (declare-const had-run Bool)       ; it had opened a run's socket before it went
 (declare-const run-alive Bool)     ; that run's host stage still runs
+
+; An event delivered (ORC-272..ORC-276).
+(declare-const on-own Bool)        ; the session's run's record works on the event's branch in the event's project (SET-82)
+(declare-datatype Target ((tg-none) (tg-named) (tg-default)))
+(declare-const target Target)      ; what the record keeps of the run's target branch: nothing (created before SET-88), a name, the default-branch mark
+(declare-const on-named Bool)      ; the event's branch is the target branch the record names
+(declare-const default-one Bool)   ; the project's view, as last sent (POLL-16), marks exactly one branch as the default branch
+(declare-const on-default Bool)    ; the event's branch is that branch
+(assert (=> (not (= target tg-named)) (not on-named)))
+(assert (=> (not (and (= target tg-default) default-one)) (not on-default)))
+(define-fun target-counts () Bool (or (= target tg-named) (and (= target tg-default) default-one)))
+(define-fun on-branch () Bool (or on-own on-named on-default))   ; one of the session's branches is the event's (ORC-284)
+(declare-const live Bool)          ; the session has not ended
+(declare-const bad-entry Bool)     ; the trigger entry is malformed (not an object of exactly a non-empty event and message), or triggers is no list
+(declare-const matching Bool)      ; the entry is a trigger whose `event` equals the event's name (ORC-276)
+(assert (=> (not deliver) (not (or on-own (not (= target tg-none)) default-one live bad-entry matching))))
+(assert (=> bad-entry (not matching)))   ; a malformed entry is no trigger (ORC-275)
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
@@ -197,8 +225,10 @@
 (outcome effort (given) false)                           ; the started session's reasoning effort
 (outcome resumed-effort (started-with composer) (and resume-ok with-effort))
 (outcome lists-earlier (yes) false)                      ; list_sessions holds the sessions started before a resume
+(outcome lists-kept (yes) false)                         ; list_sessions holds its kept child runs, marked deleted (ORC-267)
+(outcome listed-again (yes) false)                       ; a resumed kept run is in the session list again (ORC-268)
 (outcome kept (branch-and-pr) false)                     ; what deleting a session leaves
-(outcome wait-when (at-once on-change on-timeout on-newer unanswered) wait-ok)
+(outcome wait-when (at-once on-change on-timeout on-newer on-trigger unanswered) wait-ok)
 (outcome wait-content (changes previous empty) (and wait-ok (not (and blocks (= first f-cancel)))))
 (outcome counted (no) false)                             ; the wait's changes count as answered
 (outcome wait-limit (s600) false)                        ; how long a wait naming no timeout lasts at most
@@ -206,6 +236,13 @@
 (outcome children (keep-running deleted) ending)         ; the sessions the run started, as it ends
 (outcome service (serves stops) svc-start)               ; the delegation service as it starts
 (outcome old-socket (reopened closed) (and svc-start had-run (not svc-dir-bad) (not another)))
+(outcome delivery (sent nothing) (and deliver on-branch matching))   ; what the session gets of the event
+(outcome sent-when (at-once) false)                      ; when: at once, idle or mid-turn
+(outcome copies (once) false)                            ; how often a trigger's message is sent for one event, its own branch its target too
+(outcome branches (own-and-target own-alone) deliver)    ; the session's branches the event is matched on (ORC-284)
+(outcome resumes (no) false)                             ; whether an ended session is resumed for it
+(outcome drop-log (written) false)                       ; the drop logged, without the message's text
+(outcome bad-log (warned) false)                         ; a warning naming the role and the entry
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator ------------------------------------------------------------
 
@@ -256,20 +293,20 @@
 (not-modelled ORC-57@47d85e1e369f "what read_session returns: no outcome of a request's checks")
 (clause ORC-94@3951fd4ad2ae (and delete shape-ok own) (request done) (effect deleted))
 (clause ORC-95@13a7fbe70add (and delete shape-ok own) (kept branch-and-pr))
-(clause ORC-96@395171864cef (and blocks (= first f-change)) (wait-when on-change))
-(clause ORC-96@395171864cef (and blocks (= first f-timeout)) (wait-when on-timeout))
-(not-modelled ORC-97@0f52bf105ee8 "what counts as a change (status, question or PR CI finishing, not new events or CI turning pending alone): the situation's changed-at-call and first")
-(not-modelled ORC-217@62b44e176f20 "what the orchestrator's own send_message, answer_question or resume_session marks as seen: the situation's changed-at-call")
+(clause ORC-96@31db27428b09 (and blocks (= first f-change)) (wait-when on-change))
+(clause ORC-96@31db27428b09 (and blocks (= first f-timeout)) (wait-when on-timeout))
+(not-modelled ORC-97@3efa24d5fffd "what counts as a change (status or question, not new events or a pull request's CI): the situation's changed-at-call and first")
+(not-modelled ORC-217@8b09769858c4 "what the orchestrator's own send_message, answer_question or resume_session marks as seen: the situation's changed-at-call")
 (clause ORC-225@1f4bf418aacb (and req (= tool t-send) shape-ok own asking) (request refused) (delivered none))
-(not-modelled ORC-110@6d7c878d551b "where a wait takes a pull request's CI from: no outcome of a request")
-(clause ORC-98@11c80d4b296d (and wait-ok changed-at-call) (wait-content changes))
-(clause ORC-98@11c80d4b296d (and blocks (= first f-change)) (wait-content changes))
-(clause ORC-98@11c80d4b296d (and blocks (= first f-timeout)) (wait-content empty))
+(clause ORC-98@6e3a92649886 (and wait-ok changed-at-call) (wait-content changes))
+(clause ORC-98@6e3a92649886 (and blocks (= first f-change)) (wait-content changes))
+(clause ORC-98@6e3a92649886 (and blocks (= first f-timeout)) (wait-content empty))
 (clause ORC-99@f248444bdbaf (and wait-ok changed-at-call) (wait-when at-once))
 (clause ORC-158@4a467d1c976e (and blocks (= first f-newer)) (wait-when on-newer) (wait-content empty) (counted no))
-(clause ORC-112@5ef7629815f0 (and at112 prev-entries) (wait-when at-once) (wait-content previous))
-(clause ORC-112@5ef7629815f0 (and at112 (not prev-entries)) (wait-when at-once) (wait-content empty))
-(not-modelled ORC-113@4c195debcfca "what ORC-112's 2 s count from: the situation's within2")
+(clause ORC-285@523ee6da1809 (and blocks (= first f-trigger)) (wait-when on-trigger) (wait-content empty) (counted no))
+(clause ORC-112@78f69f852e4a (and at112 prev-entries) (wait-when at-once) (wait-content previous))
+(clause ORC-112@78f69f852e4a (and at112 (not prev-entries)) (wait-when at-once) (wait-content empty))
+(not-modelled ORC-113@fd0bb085321e "what ORC-112's 0.5 s count from: the situation's within-half-s")
 (clause ORC-100@9d5d6c0c1aa5 (and wait-ok (not timeout-given)) (wait-limit s600))
 (clause ORC-101@cc544071759b (and wait shape-ok timeout-given (not timeout-ok)) (request refused))
 (not-modelled ORC-102@3537d28c209c "how long the agent waits for a tool call's answer: a standalone fact of the agent's MCP set-up")
@@ -277,7 +314,7 @@
 (not-modelled ORC-109@6332b5159b28 "the MCP server answering past a cancelled call: a standalone fact, no outcome of a request")
 (not-modelled ORC-114@fd1de9642d56 "the plugin's briefing text, a standalone fact")
 (not-modelled ORC-115@0a031dad322d "the tool's description text, a standalone fact")
-(not-modelled ORC-215@f51aa6b8ffa2 "wording of the plugin's briefing and tool description")
+(not-modelled ORC-215@0d9b69f43182 "wording of the plugin's briefing and tool description")
 (not-modelled ORC-226@b5a29d010540 "wording of the plugin's briefing and send_message's description")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
 (not-modelled ORC-180@1500d2410c67 "which branch is an orchestrator's integration branch (the run's branch on the project it was started on, the one the sandbox kept with the run, SET-78, on the others): a definition, the situation's br-exists and base-int")
@@ -302,11 +339,11 @@
 (clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) run-alive) (old-socket reopened))
 (clause ORC-64@4cd5473e13b1 (and svc-start had-run (not svc-dir-bad) (not another) (not run-alive)) (old-socket closed))
-(clause ORC-65@5810fcc27098 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and adds-one args-ok full) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and req shape-ok names-session (not own)) (request refused) (effect none))
-(clause ORC-65@5810fcc27098 (and create shape-ok (not in-group)) (request refused) (branch-op none))
-(clause ORC-65@5810fcc27098 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
+(clause ORC-65@5a84d936f1b5 (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and adds-one args-ok full) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and req shape-ok names-session (not own)) (request refused) (effect none))
+(clause ORC-65@5a84d936f1b5 (and create shape-ok (not in-group)) (request refused) (branch-op none))
+(clause ORC-65@5a84d936f1b5 (and merge shape-ok (not in-group)) (request refused) (merge-op none))
 (not-modelled ORC-66@ad4d7f23ea42 "that names and text are data: a standalone fact, no outcome of a request's checks")
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
 (clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
@@ -315,6 +352,16 @@
 (clause ORC-184@af4768de1111 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
 (clause ORC-184@af4768de1111 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
+(not-modelled ORC-269@992c6ac4d51d "the shape of a role's triggers setting: a standalone fact; a malformed entry is the situation's bad-entry")
+(not-modelled ORC-270@0c2ae4b916a1 "which roles.json the triggers are taken from (the session's start or last resume, kept in its run's record): the situation's matching")
+(not-modelled ORC-271@5c01671b2f01 "which sessions the service watches and which projects it subscribes to and wants: no outcome of one event; the wants are ORC-111's")
+(clause ORC-272@d29762a75546 (and deliver on-branch live matching) (delivery sent) (sent-when at-once) (copies once))
+(clause ORC-284@3c9e6ed2c8d0 (and deliver target-counts) (branches own-and-target))
+(clause ORC-284@3c9e6ed2c8d0 (and deliver (not target-counts)) (branches own-alone))
+(not-modelled ORC-273@d668733d4b5a "how a message's placeholders are filled: its text, no outcome of the model")
+(clause ORC-274@ecbf84a8a44b (and deliver on-branch (not live) matching) (delivery nothing) (resumes no) (drop-log written))
+(clause ORC-275@19d3dee8a1cd (and deliver bad-entry) (bad-log warned))
+(not-modelled ORC-276@4e3f71a120fd "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
 (not-modelled ORC-216@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
@@ -328,7 +375,9 @@
 (clause ORC-71@00a699a85494 (and ending (not deleted)) (children keep-running))
 (clause ORC-103@5eeefd1daa47 (and ending deleted) (children deleted))
 (clause ORC-72@7d8a31b13e0e (and req (= tool t-list) resumed-orch) (lists-earlier yes))
-(clause ORC-80@be2117aed536 resume-ok (request done) (effect restarted))
+(clause ORC-267@092ceb89f9cf (and req (= tool t-list) shape-ok) (lists-kept yes))
+(clause ORC-80@be2117aed536 (and resume-ok (not kept-run)) (request done) (effect restarted))
+(clause ORC-268@a1225a70e719 (and resume-ok kept-run) (request done) (effect restarted) (listed-again yes))
 (clause ORC-80@be2117aed536 (and resume shape-ok own (not ended) in-group role-ok) (effect none))
 (clause ORC-73@6eaff7c83b2b start-ok (request done) (effect started))
 (not-modelled ORC-83@dece42687a2d "how the settings form shows `roles`: a standalone fact of the web UI")
@@ -337,9 +386,10 @@
 
 (clause ORC-56@f7c04f0e21f9 (and goes-on answers) (mount-mode read-only))
 (clause ORC-87@94ba3a810395 (and plugin-start (not settings-bad) dir-bad) (startup stops) (asks no) (plugin-stop yes))
-(not-modelled ORC-111@a2166c1f1081 "what a wait wants of the polling service: the polling model (SPEC-31) holds its wants")
+(not-modelled ORC-111@506690717a35 "which projects the delegation service wants of the polling service (those with a live session that has triggers, none for a wait): the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))
 (waive redundancy ORC-190@d8543443472c "every provider fails a merge whose pull request has another base (PLG-64), so ORC-189 refuses it too; SECURITY.md's rule kept so the two cannot part")
 (not-modelled ORC-191@dce4012f6f5a "that no other branch is created, moved, reset or deleted: a standalone fact; ORC-181 and ORC-182 are the only branch the model's requests touch")
+(not-modelled ORC-283@297ada8a177b "how a field's value is inserted into a message (stripped, cut, tagged, noted): its text, no outcome of the model")
 (not-modelled ORC-192@f7268eed81ca "what the answers hold (no token), not whether there is one: a standalone fact")

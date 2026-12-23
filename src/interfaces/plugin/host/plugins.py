@@ -20,6 +20,7 @@ from common.host import SANDBOX, Die
 ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 PLUGIN_PY, BASH_HOST_SIDE = "plugin.py", ("host.sh", "web.sh")  # its host side; what is refused in its place (PLG-39)
 ENABLED_BY = ("switch", "settings")  # what switches a plugin on: its `enabled`, or its settings
+TYPES = ("string", "boolean", "number", "integer", "object", "array")  # a declared field's type: JSON's names (PLG-68)
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Plugin:
     demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
     python: bool = False                          # it has a host side: a plugin.py
     sibling: bool = False                         # what it hands the sandbox fits a container beside it too (plugin_siblings)
+    operations: dict = field(default_factory=dict)  # the operations it provides: {name: {takes, answers}} (PLG-68)
+    events: dict = field(default_factory=dict)      # each events source's event names: {source: [name, …]} (PLG-68)
 
 
 def workspace_mirrors(env: dict) -> str:
@@ -70,10 +73,45 @@ def discover(root: Path) -> list[Plugin]:
                                 m.get("requiredAgent") or "", enabled_by,
                                 list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)], demo,
-                                (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True))
+                                (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True,
+                                operations(m.get("operations")), events(m.get("events"))))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))
+
+
+def _fields(value) -> dict:
+    """A declaration's fields, {field: JSON type}; ValueError where it is none."""
+    if not isinstance(value, dict) or not all(isinstance(k, str) and k and t in TYPES for k, t in value.items()):
+        raise ValueError
+    return dict(value)
+
+
+def operations(value) -> dict:
+    """A manifest's `operations` (PLG-68): {name: {"takes": {field: type}, "answers": {field: type}}};
+    ValueError where it is not of that shape. None: it declares none."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError
+    out = {}
+    for name, declared in value.items():
+        if not isinstance(name, str) or not name or not isinstance(declared, dict) or set(declared) - {"takes", "answers"}:
+            raise ValueError
+        out[name] = {"takes": _fields(declared.get("takes", {})), "answers": _fields(declared.get("answers", {}))}
+    return out
+
+
+def events(value) -> dict:
+    """A manifest's `events` (PLG-68): {source: [event name, …]}; ValueError where it is not of that
+    shape. None: it declares none."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(
+            isinstance(k, str) and k and isinstance(v, list) and all(isinstance(n, str) and n for n in v)
+            for k, v in value.items()):
+        raise ValueError
+    return {k: list(v) for k, v in value.items()}
 
 
 def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugin]:

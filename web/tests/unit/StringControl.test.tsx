@@ -25,4 +25,17 @@ describe('StringControl', () => {
     control({ type: 'string', monospace: true });
     expect(screen.getByRole('textbox').className).toBe('mono');
   });
+
+  it('offers its choices in a list, and takes any other text typed in', () => {
+    const { draft } = control({ type: 'string', choices: ['a.b', 'c.d'] });
+    const input = screen.getByRole<HTMLInputElement>('combobox');
+    expect([...input.list!.options].map(o => o.value)).toEqual(['a.b', 'c.d']);
+    fireEvent.change(input, { target: { value: 'mine' } });
+    expect(draft).toEqual({ value: 'mine' });
+  });
+
+  it('offers nothing without choices', () => {
+    control({ type: 'string' });
+    expect(screen.getByRole<HTMLInputElement>('textbox').list).toBeNull();
+  });
 });

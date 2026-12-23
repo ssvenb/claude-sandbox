@@ -7,12 +7,14 @@ it meets a plugin (SEC-30).
     v = connect()                       the polling service of this user: its unit's daemon in HOME
                                         (POLL-01; none is ever started here, SVC-08)
     v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
-    v.provided(P, name, arg)            an operation the core declares (forge.create-branch, forge.merge),
-                                        run as the one enabled provider's action (PLG-58)
+    v.provided(P, name, arg)            an operation an enabled plugin's manifest declares (the github
+                                        plugin's forge.create-branch, forge.merge: PLG-55, PLG-68), run as
+                                        the one enabled provider's action (PLG-58)
     h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
-    w = Watch(v, changed); w.want(projects); w.view(P); w.close()
+    w = Watch(v, changed, events=…); w.want(projects); w.view(P); w.close()
                                         projects' views as the service pushes them, wanted
-                                        and subscribed to on one connection, made again when lost
+                                        and subscribed to on one connection, made again when lost;
+                                        `events(P, events)` told each project's events (POLL-40)
 
     python -I views.py job paths                       this process's settings and projects
                                                        directories, resolved (POLL-22)
@@ -23,7 +25,9 @@ it meets a plugin (SEC-30).
                                                        each answered by a line (the service interface's
                                                        jobs.Worker); its part of the view, run in this
                                                        process, which the service kills at the call's
-                                                       timeout with whatever it started (POLL-11)
+                                                       timeout with whatever it started (POLL-11); for a
+                                                       source with an events function, what it returned
+                                                       too, and after it the events of a call (POLL-40)
     python -I views.py job action P PLUGIN NAME ARG    one action, ARG as data (POLL-25)
     python -I views.py job view-provide P PLUGIN TYPE WHICH   a token of P's configuration without a role
                                                        from PLUGIN's provider (CRED-11), for the
@@ -58,7 +62,7 @@ from interfaces.driver.host.config import (apply_settings, check_repo, declared,
 from interfaces.driver.host import credentials, stages  # noqa: E402
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import OPERATIONS, TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, _prctl, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
@@ -97,12 +101,10 @@ class Views(_client.Client):
     NotProvided, NoProvider, ProviderFailed = NotProvided, NoProvider, ProviderFailed
 
     def provided(self, project: str, name: str, arg):
-        """The operation `name` the core declares (OPERATIONS, PLG-55) on `project`, with `arg` (data):
-        the declared fields of the answer of the one plugin enabled for the project that provides it,
-        which the polling service runs as its action (PLG-58). NotProvided where none or more than one
-        provides it (PLG-59, PLG-60), ProviderFailed where it failed (PLG-61, PLG-62)."""
-        if name not in OPERATIONS:
-            raise NotProvided(f"{name!r} is no operation the sandbox declares (it declares: {', '.join(OPERATIONS)}).")
+        """The operation `name` on `project`, with `arg` (data): the fields its provider's manifest
+        declares it answers (PLG-55, PLG-68), of the answer of the one plugin enabled for the project
+        that provides it, which the polling service runs as its action (PLG-58). NotProvided where none
+        or more than one provides it (PLG-59, PLG-60), ProviderFailed where it failed (PLG-61, PLG-62)."""
         view = self.get(project)
         if not isinstance(view, dict) or not isinstance(view.get("provides"), dict):
             view = self.refresh(project)  # its catalog not in yet: waited for (POLL-17)
@@ -120,22 +122,33 @@ class Views(_client.Client):
         if not isinstance(done, dict) or not done.get("done"):
             message = done.get("message") if isinstance(done, dict) else None
             raise ProviderFailed(" ".join(f"Plugin '{plugin}' failed {name}: {message or 'it said nothing'}".split()))
-        return answer_of(plugin, name, done.get("result"))
+        declared = ((view.get("operations") or {}).get(plugin) or {}).get(name) or {}
+        return answer_of(plugin, name, done.get("result"), declared.get("answers") or {})
 
 
-def answer_of(plugin: str, name: str, result) -> dict:
-    """The declared fields of a provider's answer to the operation `name` (PLG-55), each of its type;
-    ProviderFailed naming the plugin, the operation and the field otherwise (PLG-61)."""
+def of_type(value, kind: str) -> bool:
+    """Whether `value` is of the JSON type `kind` (a manifest's name of it: PLG-68)."""
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if isinstance(value, bool):
+        return False
+    return {"string": isinstance(value, str), "integer": isinstance(value, int),
+            "number": isinstance(value, (int, float)), "object": isinstance(value, dict),
+            "array": isinstance(value, list)}.get(kind, False)
+
+
+def answer_of(plugin: str, name: str, result, answers: dict) -> dict:
+    """The fields of a provider's answer to the operation `name` that its manifest declares it answers
+    (`answers`: {field: JSON type}, PLG-68), each of its type; ProviderFailed naming the plugin, the
+    operation and the field otherwise (PLG-61)."""
     if not isinstance(result, dict):
         raise ProviderFailed(f"Plugin '{plugin}' failed {name}: it answered {type(result).__name__}, not an object"
-                             f" with {', '.join(OPERATIONS[name])}.")
-    for field, kind in OPERATIONS[name].items():
-        value = result.get(field)
-        if field not in result or not isinstance(value, kind) or (kind is not bool and isinstance(value, bool)):
-            said = "lacks" if field not in result else f"has a {type(value).__name__} as"
-            raise ProviderFailed(f"Plugin '{plugin}' failed {name}: its answer {said} {field}"
-                                 f" (a {'boolean' if kind is bool else 'string'}).")
-    return {field: result[field] for field in OPERATIONS[name]}
+                             f" with {', '.join(answers)}.")
+    for field, kind in answers.items():
+        if field not in result or not of_type(result[field], kind):
+            said = "lacks" if field not in result else f"has a {type(result[field]).__name__} as"
+            raise ProviderFailed(f"Plugin '{plugin}' failed {name}: its answer {said} {field} (a {kind}).")
+    return {field: result[field] for field in answers}
 
 
 def connect(folder=None, env=None) -> Views:
@@ -165,10 +178,11 @@ class Watch:
     until a described one comes (kept()): a new service has none yet (POLL-20). What kept it from
     the service is `error`. `changed(project, view)` is told each view as it is kept (None: the
     project's file is gone), in the order they were kept, from a thread of the connection's own;
-    `views` is what it starts from (a driver's, kept from an earlier Watch)."""
+    `views` is what it starts from (a driver's, kept from an earlier Watch). `events(project, events)`
+    is told the events of a project as the service sends them (POLL-40), from that thread too."""
 
-    def __init__(self, client: Views, changed=None, views: dict | None = None):
-        self.client, self.changed = client, changed
+    def __init__(self, client: Views, changed=None, views: dict | None = None, events=None):
+        self.client, self.changed, self.events = client, changed, events
         self.lock = threading.Lock()     # over what follows
         self.asking = threading.Lock()   # one want() at a time
         self.telling = threading.Lock()  # one tell at a time, each the view kept then: none older after a newer
@@ -230,7 +244,14 @@ class Watch:
     def _read(self, held):
         for push in held:
             project = push.get("project")
-            if not isinstance(project, str):
+            if isinstance(project, str) and isinstance(push.get("events"), list):
+                with self.lock:
+                    if self.held is not held:
+                        return
+                if self.events is not None:
+                    self.events(project, push["events"])  # a project's events (POLL-40): no view of it
+                continue
+            if not isinstance(project, str) or not ("view" in push or push.get("gone")):
                 continue
             with self.lock:
                 if self.held is not held:
@@ -333,7 +354,8 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
     ctx = Context(name, environ_)
     plugins, sources, loaded = [], [], {}
     for p in ctx.enabled:
-        entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": [], "provides": []}
+        entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": [], "provides": [],
+                 "operations": {}}
         if p.python:
             try:
                 api = load(p, ctx.root)
@@ -342,8 +364,10 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             else:
                 loaded[p.name] = api
                 entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions),
-                             provides=list(api.provides))
-                sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
+                             provides=list(api.provides), operations={n: api.operations[n] for n in api.provides})
+                # A source with an events function: the event names its manifest declares for it (POLL-42).
+                sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout,
+                             **({"events": list(api.declared_events[n])} if n in api.event_fns else {})}
                             for n, s in api.sources.items()]
         plugins.append(entry)
     return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
@@ -387,15 +411,27 @@ def worker(name: str, plugin: str, source_: str) -> int:
         answer({"error": str(e) or "it failed without saying why"})
         return 0
     answer({"ready": True})
-    for _ in calls:
+    for line in calls:
         try:
-            view = view_env(api, ctx.env, name, JOB)
-            result = api.sources[source_].fn(view)
-            if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
-                raise Die(f"returned {type(result).__name__}, not its part of the view.")
-            out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
-            out["notes"] = [*map(str, view.notes), *out["notes"]]
-            said = {"ok": out}
+            try:
+                request = json.loads(line)
+            except ValueError:
+                request = {}
+            if isinstance(request, dict) and isinstance(request.get("events"), list) and len(request["events"]) == 2:
+                # The source's events function (POLL-40): fn(previous, current), what it returns as it is.
+                fn = api.event_fns.get(source_)
+                if fn is None:
+                    raise Die(f"Plugin '{plugin}' attaches no events function to its source '{source_}'.")
+                said = {"ok": fn(*request["events"])}
+            else:
+                view = view_env(api, ctx.env, name, JOB)
+                result = api.sources[source_].fn(view)
+                if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
+                    raise Die(f"returned {type(result).__name__}, not its part of the view.")
+                out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
+                out["notes"] = [*map(str, view.notes), *out["notes"]]
+                # What it returned as it did, too, where an events function takes it (POLL-40).
+                said = {"ok": {"part": out, "raw": result or {}}} if isinstance(request, dict) and request.get("raw") else {"ok": out}
         except BaseException as e:  # noqa: BLE001 - whatever it was, the service says it
             said = {"error": str(e) or type(e).__name__}
         for stream in (sys.stdout, sys.stderr):

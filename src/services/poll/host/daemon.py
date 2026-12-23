@@ -32,7 +32,9 @@ Its ops, each the driver's alone (POLL-01; the service interface's wire, hello f
                                         connection ended (POLL-22)
     get {project}                       the view as last composed, without waiting (POLL-14)
     subscribe {project}                 (a stream) the view; then an event {project, view} each time it
-                                        changes (POLL-16), {project, gone: true} once its file is gone
+                                        changes (POLL-16), {project, gone: true} once its file is gone,
+                                        and {project, events: [{name, branch, fields}]} each time a
+                                        source's events function returns some (POLL-40), sent once
     want {project, plugin?, source?, seconds?}
                                         {}; the project's sources (the plugin's, those of the name)
                                         run at least every `seconds` (2..3600: POLL-08) while the
@@ -46,7 +48,9 @@ Its ops, each the driver's alone (POLL-01; the service interface's wire, hello f
 
 A project is polled from its first ask until its file is gone or the service leaves (POLL-03). A view
 is what compose.py makes of the sources' last results, in the catalog's order, with the catalog's
-agent, plugins and repo, and `described`: whether a source of the project has answered yet (POLL-15).
+agent, plugins and repo, `described`: whether a source of the project has answered yet (POLL-15),
+and `sources`: how each source's last call went (POLL-39), [{plugin, source, last_call: "succeeded" |
+"failed" | "not yet", error?}], so that a client never takes a failed source's kept result for a fresh one.
 """
 from __future__ import annotations
 
@@ -106,6 +110,24 @@ def stale(p) -> bool:
     return any(signature(f) != sig for f, sig in p.files.items())
 
 
+def shapeless(events) -> str | None:
+    """Why what an events function returned is not a list of events of PLG-69's shape ({name, branch,
+    fields}: name and branch non-empty strings, fields an object with `head` a string), None where it is."""
+    if not isinstance(events, list):
+        return f"it returned {type(events).__name__}, not a list of events"
+    for k, e in enumerate(events):
+        if not isinstance(e, dict):
+            return f"its event {k} is {type(e).__name__}, not an object"
+        for key in ("name", "branch"):
+            if not isinstance(e.get(key), str) or not e[key]:
+                return f"its event {k} has no {key} (a non-empty string)"
+        if not isinstance(e.get("fields"), dict):
+            return f"its event {k} has no fields (an object)"
+        if not isinstance(e["fields"].get("head"), str) or not e["fields"]["head"]:
+            return f"its event {k}'s fields have no head (a non-empty string)"
+    return None
+
+
 # --- what it keeps --------------------------------------------------------------------------------
 
 class Source:
@@ -114,7 +136,8 @@ class Source:
     def __init__(self, plugin: str, name: str, seconds: float, timeout: float):
         self.plugin, self.name, self.seconds, self.timeout = plugin, name, seconds, timeout
         self.result: dict | None = None  # its last answer
-        self.note: str | None = None     # why its last call failed
+        self.note: str | None = None     # why its last call failed, as the view's notes say it
+        self.why: str | None = None      # why its last call failed, as the view's sources say it (POLL-39)
         self.running = False
         self.again = False               # a refresh or an action asked for a call
         self.last: float | None = None   # when its last call started
@@ -122,6 +145,9 @@ class Source:
         self.worker: jobs.Worker | None = None
         self.generation = -1             # of the catalog its worker was made from
         self.failing: Repeated | None = None  # its poll, a repeated operation (LOG-34..LOG-37)
+        self.events: list | None = None  # the event names its manifest declares, where it has an events function (POLL-42)
+        self.previous: dict | None = None  # what its last call that answered returned, kept across catalogs made anew (POLL-41)
+        self.events_note: str | None = None  # why its events function's last call failed (POLL-43)
 
     def interval(self, wants) -> float:
         """The shortest of its own interval (the catalog's) and the open wants' for it (POLL-06)."""
@@ -517,13 +543,17 @@ class Poll(Service):
 
     def _take_catalog(self, p: Project, catalog: dict):
         """The project's plugins and sources as the catalog lists them: a source it listed before
-        keeps its last result (POLL-12), one it no longer lists is gone (its job worker with it), a
+        keeps its last result (POLL-12) and its previous one for its events (POLL-41), one it no longer lists is gone (its job worker with it), a
         new one is called at once; every later call goes to a job worker of this catalog (POLL-34)."""
         sources = {}
         for entry in catalog["sources"]:
             plugin, name = str(entry["plugin"]), str(entry["name"])
             s = p.sources.get((plugin, name)) or Source(plugin, name, 0, 0)
             s.seconds, s.timeout = float(entry["seconds"]), float(entry["timeout"])
+            events = entry.get("events")
+            s.events = [str(e) for e in events] if isinstance(events, list) else None
+            if s.events is None:
+                s.events_note = None
             sources[(plugin, name)] = s
         for entry in catalog["plugins"]:
             if not isinstance(entry.get("name"), str):
@@ -538,13 +568,24 @@ class Poll(Service):
 
     def _call(self, p: Project, s: Source):
         worker = None
+        with self.plock:
+            events, previous = s.events, s.previous
+        raw = sent = why = None
         try:
             worker = self._worker(p, s)
-            said, ok = worker.call({"seconds": s.timeout}, s.timeout), True
+            said, ok = worker.call({"seconds": s.timeout, **({"raw": True} if events is not None else {})}, s.timeout), True
+            if events is not None:
+                if not isinstance(said, dict) or not isinstance(said.get("raw"), dict):
+                    raise Error("failed", "the job worker answered no result")
+                said, raw = said.get("part"), said["raw"]
         except Error as e:
             said, ok = e.message, False
         except Exception as e:  # noqa: BLE001 - the call failed, whatever it was: the source is called again
             said, ok = f"{type(e).__name__}: {e}", False
+        # its events function, in the same worker, after a call that answered, where there is a previous
+        # result: the first is a baseline, with no events (POLL-40, POLL-41)
+        if ok and raw is not None and previous is not None:
+            sent, why = self._events(p, s, worker, previous, raw, events)
         if worker is not None and worker.exited:  # LOG-25: a job worker that ended on its own, failing
             LOG.info(f"project {p.name}: plugin {s.plugin}'s source {s.name}: "
                      + failed_command(["its job worker"], worker.exited, bytes(worker.err).decode("utf-8", "replace")))
@@ -560,16 +601,23 @@ class Poll(Service):
                     said = compose.check(said, s.plugin)
                 except ValueError as e:
                     ok, said = False, str(e)
-            before = (s.result, s.note)
+            before, before_events = (s.result, s.note), s.events_note
             if s.failing is None:
                 s.failing = Repeated(LOG, f"project {p.name}: plugin {s.plugin}'s source {s.name}")
+            s.why = None if ok else str(said)
             if ok:
                 s.result, s.note = said, None
                 s.failing.succeeded()  # LOG-36
+                if raw is not None and p.sources.get((s.plugin, s.name)) is s:  # the next call's previous (POLL-41)
+                    s.previous = raw
+                if raw is not None:
+                    s.events_note = why and f"Plugin '{s.plugin}': source '{s.name}': its events function: {why}"
+                    if sent and not p.gone:
+                        self._push_events(p, sent)
             else:  # the last result stands, with why (POLL-12)
                 s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
                 s.failing.failed(said, "its last result stands; it is polled again at its interval")  # LOG-34, LOG-35
-            changed = (s.result, s.note) != before
+            changed = (s.result, s.note) != before or (raw is not None and before_events != s.events_note)
             # What changed is composed anew; so is a view whose last build failed, unless a build of
             # it is queued or on its way already: that one has this answer, as it is the last.
             if not p.gone and p.sources.get((s.plugin, s.name)) is s \
@@ -577,12 +625,43 @@ class Poll(Service):
                 self._compose(p)
             self.changed.notify_all()
 
+    def _events(self, p: Project, s: Source, worker, previous, current, declared) -> tuple:
+        """The source's events function called on its last two results (POLL-40, POLL-41), in its job
+        worker, held to the source's timeout: (the events to send, None), or (None, why it failed:
+        POLL-43). An event its manifest does not declare for the source is left out and logged (POLL-42)."""
+        try:
+            said = worker.call({"events": [previous, current]}, s.timeout)
+        except Error as e:
+            return None, e.message
+        except Exception as e:  # noqa: BLE001 - it failed, whatever it was
+            return None, f"{type(e).__name__}: {e}"
+        wrong = shapeless(said)
+        if wrong:
+            return None, wrong
+        sent = []
+        for e in said:
+            if e["name"] in declared:
+                sent.append({"name": e["name"], "branch": e["branch"], "fields": e["fields"]})
+            else:
+                LOG.warning(f"project {p.name}: plugin {s.plugin}'s source {s.name}: its events function returned the "
+                            f"event {e['name']!r}, which its manifest does not declare for that source: not sent")
+        return sent, None
+
+    def _push_events(self, p: Project, events: list) -> None:
+        """The events sent once to each client subscribed to the project now, and kept nowhere (POLL-40)."""
+        for pushes in list(p.subscribers):
+            if pushes.qsize() >= BACKLOG:  # a client that does not read: its stream ends
+                pushes.put(None)
+                p.subscribers.discard(pushes)
+                continue
+            pushes.put({"project": p.name, "events": events})
+
     # --- the view ----------------------------------------------------------------------------------
 
     def _compose(self, p: Project):
         """Has the project's view made anew (POLL-13) and sent to its subscribers where it changed
         (POLL-16). Called with the lock held. Until its catalog is in, the view is what it says of
-        the project at once; after, the composer makes it, outside the lock: the plugins' tie and
+        the project at once; after, the composer makes it, outside the lock: the plugins'
         map filters run there, each held to compose.FILTER_TIMEOUT."""
         if p.catalog is None:
             self._show(p, self.compose(p))
@@ -632,7 +711,8 @@ class Poll(Service):
 
     def _inputs(self, p: Project) -> tuple:
         """What its view is made of, as it is now (called with the lock held)."""
-        return (p.catalog, [(s.plugin, s.result, s.note) for s in p.sources.values()], p.error)
+        return (p.catalog, [(s.plugin, s.result, s.note, s.name, s.why, s.ended is not None, s.events_note)
+                            for s in p.sources.values()], p.error)
 
     def compose(self, p: Project) -> dict:
         """The project's view, at once (called with the lock held)."""
@@ -641,7 +721,7 @@ class Poll(Service):
     @staticmethod
     def compose_from(catalog, sources, error, runner=None, failed=None) -> dict:
         """Each plugin's part (its declarations, its sources' last results, why a call failed), in
-        the catalog's order, composed with the plugins' tie and map filters; the catalog's agent,
+        the catalog's order, composed with the plugins' map filters; the catalog's agent,
         plugins, repo and notes with it. Until a source answered, it says it is not described yet
         (POLL-15): a project whose plugins have none is described once its catalog is in."""
         if catalog is None:
@@ -649,22 +729,32 @@ class Poll(Service):
             view["notes"] = [error] if error else [NOT_DESCRIBED]
             return {**view, "described": False}
         parts = []
+        # (plugin, result, note, name, why, called, events_note)
+        sources = [(*s, *(None,) * (7 - len(s))) for s in sources]
         for entry in catalog["plugins"]:
-            mine = [(result, note) for plugin, result, note in sources if plugin == entry["name"]]
-            views = [entry.get("declarations") or {}, *(result for result, _ in mine if result is not None),
-                     {"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]}]
+            mine = [(result, note, events) for plugin, result, note, _, _, _, events in sources if plugin == entry["name"]]
+            views = [entry.get("declarations") or {}, *(result for result, _, _ in mine if result is not None),
+                     {"notes": [*(entry.get("notes") or []), *(note for _, note, _ in mine if note),
+                                *(events for _, _, events in mine if events)]}]
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": list(entry.get("filters") or [])})
         view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
-        described = not sources or any(result is not None for _, result, _ in sources)
+        described = not sources or any(result is not None for _, result, *_ in sources)
         if error:
             view["notes"].append(error)
         if not described:
             view["notes"].append(NOT_DESCRIBED)
         return {**view, "agent": catalog.get("agent", ""), "plugins": [e["name"] for e in catalog["plugins"]],
                 "repo": catalog.get("repo", ""), "described": described,
+                # How each source's last call went (POLL-39): a failed one's kept result is no fresh one.
+                "sources": [{"plugin": plugin, "source": name or "",
+                             "last_call": "failed" if note else "succeeded" if called else "not yet",
+                             **({"error": why or note} if note else {})}
+                            for plugin, _, note, name, why, called, _ in sources],
                 # The operations each of its plugins provides (POLL-13, PLG-56): {plugin: [operation, …]}.
-                "provides": {e["name"]: list(e["provides"]) for e in catalog["plugins"] if e.get("provides")}}
+                "provides": {e["name"]: list(e["provides"]) for e in catalog["plugins"] if e.get("provides")},
+                # What its manifest declares each of them takes and answers (PLG-61, PLG-68): {plugin: {operation: …}}.
+                "operations": {e["name"]: dict(e["operations"]) for e in catalog["plugins"] if e.get("operations")}}
 
 
 if __name__ == "__main__":

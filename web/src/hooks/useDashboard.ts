@@ -74,10 +74,10 @@ export function useDashboard(): Dashboard {
   usePolling(refresh, 3000, { now: true });
   usePolling(() => board.state.projects.forEach(p => void reload(p)), VIEW_EVERY);
 
-  // A session's tabs: its page, any item (its pull request) a plugin tied to its run, and those opened from it.
+  // A session's tabs: its page, any item of its run (its pull request, on the branch it works on), and those opened from it.
   const closeTabs = useCallback((s: Session) => {
-    const said = Object.values(board.plugins).filter(info => !!info);
-    const items = said.flatMap(runItems).filter(i => s.run_id && i.run_id === s.run_id).concat(liveItems(s));
+    const said = s.project ? board.plugins[s.project] : undefined;
+    const items = (said ? runItems(said, s.run_id, s.branch) : []).concat(liveItems(s));
     for (const name of [sessionTab(s.id), ...(owned.get(s.id) ?? []), ...items.map(i => itemTab(i.url))]) closeTab(name);
   }, [board, owned]);
 

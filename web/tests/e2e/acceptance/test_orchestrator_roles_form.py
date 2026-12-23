@@ -24,6 +24,17 @@ def boxes(page, group):
         f"bs => bs.map(b => [b.name.slice({len(prefix)}), b.checked])"))
 
 
+def settled_boxes(page, group, expected, within=10):
+    """boxes(), once they are `expected` or `within` seconds have passed: which roles orchestrate a
+    group comes from the page's pushed state, which may lag the roles.json just written."""
+    for _ in range(within * 10):
+        seen = boxes(page, group)
+        if seen == expected:
+            break
+        page.wait_for_timeout(100)
+    return seen
+
+
 def test_ORC_83_ORC_222_the_roles_choice_lists_only_the_roles_the_orchestrator_may_start_for_the_group(settings):
     """ORC-83, ORC-222: neither the role being edited nor a role that orchestrates that group (its
     `orchestrates`, whatever its orchestrator plugin's switch); a role with the orchestrator plugin
@@ -36,6 +47,8 @@ def test_ORC_83_ORC_222_the_roles_choice_lists_only_the_roles_the_orchestrator_m
     settings.click("button[aria-label='Edit role coder']")
     settings.wait_for_selector("dialog[open] form h2:text-is('coder')")
     settings.click("[data-nav='group-work']")
-    assert boxes(settings, "work") == {"helper": True, "homelead": True, "reviewer": True}
+    work = {"helper": True, "homelead": True, "reviewer": True}
+    assert settled_boxes(settings, "work", work) == work
     settings.click("[data-nav='group-home']")
-    assert boxes(settings, "home") == {"helper": True, "lead": True, "reviewer": True}
+    home_ = {"helper": True, "lead": True, "reviewer": True}
+    assert settled_boxes(settings, "home", home_) == home_

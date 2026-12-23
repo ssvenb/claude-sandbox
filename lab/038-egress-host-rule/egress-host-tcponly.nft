@@ -1,0 +1,7 @@
+# The losing alternative: the TCP rule alone.
+table inet cs_egress_host {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta l4proto tcp ip daddr 10.38.0.0/24 ct state new counter reject with tcp reset
+  }
+}

@@ -167,10 +167,15 @@ def service_units(root=REPO) -> set:
     return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")}
 
 
+# The sweep of kept runs' timer and its service, which install.sh registers beside the services' units
+# (SVC-63): no driver's.
+SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
+
+
 def drivers_units(folder: Path, root=REPO) -> list:
-    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03): the
-    drivers' alone, sorted."""
-    services = service_units(root)
+    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03) and the
+    sweep's (SVC-63): the drivers' alone, sorted."""
+    services = service_units(root) | SWEEP_UNITS
     found = folder.iterdir() if folder.exists() else []
     return sorted(p.name for p in found if p.name not in services and p.name.removesuffix(".d") not in services)
 

@@ -157,30 +157,12 @@ def test_WEB_154_several_groups_are_a_pick(board):
     assert choices(board, "Group") == ["work", "home"]
 
 
-def test_WEB_150_a_branch_is_labelled_with_the_latest_session_started_on_it_or_tied_to_it(board):
-    """WEB-150: a branch is labelled with the role and the title of the latest started session of the
-    project on it, ended or running, started on it or tied to it by a plugin."""
-    (home(board) / "roles.json").write_text(json.dumps({"coder": {"label": "Coder"}, "reviewer": {"label": "Reviewer"}}))
-    said(board, branches=[{"branch": "feat/a", "date": "2026-12-01T00:00:00Z"},
-                          {"branch": OWN, "date": "2026-12-02T00:00:00Z", "run_id": "fe0001"}])
-    listed(board,
-           session(run_id="fe0002", branch="feat/a", role="coder", title="Older one", started=1765000000.0),
-           session(run_id="fe0003", branch="feat/a", role="reviewer", title="Newer one", started=1765000500.0),
-           session(run_id="fe0001", role="coder", title="Tied one", started=1765000100.0))
-    board.wait_for_selector(".starter .pick[aria-label='Branch']")
-    board.click(".starter .pick[aria-label='Branch']")
-    texts = {b: " ".join(board.text_content(f".starter .choices [role=option]:has(.name:text-is('{b}'))").split())
-             for b in ("feat/a", OWN)}
-    board.keyboard.press("Escape")
-    assert "Reviewer" in texts["feat/a"] and "Newer one" in texts["feat/a"] and "Older one" not in texts["feat/a"]
-    assert "Coder" in texts[OWN] and "Tied one" in texts[OWN]
-
-
 # --- WEB-153, WEB-208 removed ---------------------------------------------------------------------
 
 def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch(board):
     """WEB-153 and WEB-208 are removed: an ended session whose branch is known offers no "Continue on
-    this branch", neither on the dashboard nor in its own tab."""
+    this branch", neither on its row of the dashboard nor in its own tab. (A pull request listed under
+    its project's pull requests may offer it: WEB-316's, not the ended session's.)"""
     said(board, branches=[{"branch": OWN, "run_id": RUN}])
     s = board.resume()
     tab = chat(board, s)
@@ -192,11 +174,11 @@ def test_WEB_153_WEB_208_removed_an_ended_session_has_no_continue_on_this_branch
     tab.reload()
     tab.wait_for_selector("text=Session ended")
     tab.wait_for_timeout(1000)
-    for page in (board, tab):
-        found = page.evaluate("""() => [...document.querySelectorAll('*')].filter(e =>
+    for page, scope in ((board, "ul.ended"), (tab, "body")):
+        found = page.evaluate("""(scope) => [...document.querySelectorAll(scope + ' *')].filter(e =>
             /continue on this branch/i.test([e.getAttribute('aria-label'), e.getAttribute('title'),
-                                             e.children.length ? '' : e.textContent].join(' '))).length""")
-        assert found == 0, f"{page.url} still offers Continue on this branch"
+                                             e.children.length ? '' : e.textContent].join(' '))).length""", scope)
+        assert found == 0, f"{page.url} still offers Continue on this branch ({scope})"
 
 
 # --- Dashboard: pull requests ---------------------------------------------------------------------
@@ -230,48 +212,12 @@ def test_WEB_162_WEB_274_a_pull_request_of_no_run_is_listed_with_start_from_this
     assert state(board)[0]["branch"] != "fix/by-hand"
 
 
-def test_WEB_162_a_pull_request_leaves_the_list_once_a_listed_run_works_on_its_branch(board):
-    """WEB-162: once a session runs on fix/by-hand (picked as its branch), #4 is no longer listed under
-    the project's pull requests (it is on the branch's heading in running now, WEB-163)."""
-    choose(board, "Branch", "fix/by-hand")
-    board.fill(".starter textarea", "go")
-    opens_tab(board, lambda: board.click(".starter button[type=submit]"))
-    board.wait_for_selector(".running .branch h4:has-text('fix/by-hand')")
-    board.wait_for_selector(".running .branch a.chip:has-text('#4')")
-    assert "By hand" not in board.inner_text(".projects")
-
-
-def test_WEB_161_WEB_163_open_and_merged_pull_requests_on_a_runs_branch_merged_marked(board):
-    """WEB-163: while the run runs, an open and a merged pull request on its branch are on the branch's
-    heading in running now, the merged one marked Merged, the open one with its CI status. WEB-161:
-    once it ended, both are on its row, the merged one marked Merged."""
-    view = json.loads(board.web_json.read_text())
-    view["branches"] = [{"branch": OWN, "run_id": RUN}]
-    view["run_items"] = [
-        {"ref": "#8", "title": "Open on it", "url": board.base + "/pr/8", "branch": OWN, "status": "ok", "status_text": "CI: 2 checks passed"},
-        {"ref": "#9", "title": "Merged from it", "url": board.base + "/pr/9", "branch": OWN, "status": "done", "note": "Merged",
-         "status_text": "Merged"}]
-    write_whole(board.web_json, json.dumps(view))
-    board.resume()
-    heading = ".running .branch"
-    board.wait_for_selector(f"{heading} a.chip:has-text('#9')")
-    tip = lambda sel: board.get_attribute(sel, "title") + " " + board.inner_text(sel)  # noqa: E731
-    assert "Merged" in tip(f"{heading} a.chip:has-text('#9')")
-    assert "CI: 2 checks passed" in tip(f"{heading} a.chip:has-text('#8')")
-    board.click(".window button[aria-label='Stop session']")
-    board.wait_for_selector("ul.ended a.chip:has-text('#9')")
-    assert "Merged" in tip("ul.ended a.chip:has-text('#9')")
-    assert board.query_selector("ul.ended a.chip:has-text('#8')")
-
-
-def test_WEB_127_resume_only_while_no_session_of_its_run_runs_and_where_it_has_a_run_id(board):
-    """WEB-127: an ended session gets a Resume button where it has a RUN_ID and no session of its run
-    is running; none without a RUN_ID, none while its run runs."""
-    listed(board, session(run_id="fe0010", title="Ended, its run idle", started=1765000300.0),
-           session(run_id=None, title="Ended, no run id", started=1765000200.0))
+def test_WEB_127_no_resume_without_a_run_id_nor_while_a_session_of_its_run_runs(board):
+    """WEB-127: an ended session without a RUN_ID gets no Resume button, nor one of a run that has a
+    running session. (Resume where the run's record keeps its own branch name: test_pr_resume.py.)"""
+    listed(board, session(run_id=None, title="Ended, no run id", started=1765000200.0))
     row = lambda title: f"ul.ended li:has-text('{title}')"  # noqa: E731
     board.wait_for_selector(row("Ended, no run id"))
-    assert board.query_selector(f"{row('Ended, its run idle')} button[aria-label='Resume session']")
     assert board.query_selector(f"{row('Ended, no run id')} button[aria-label='Resume session']") is None
     board.unroute("**/api/state")
     board.resume()  # run abc123 runs: an ended session of it gets no Resume

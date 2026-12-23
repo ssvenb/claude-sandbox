@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { isGroupRun, label, parentOf, placeName, projectName, resumeOf, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled } from '@ui/lib/session';
+import { byOrchestrator, isGroupRun, label, monogram, parentOf, placeName, projectName, resumeOf, ROLE_FILLS, roleFill, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled, wholeTitle } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -59,5 +59,27 @@ describe('session', () => {
     expect(startedBy(child, [old, live, child])).toBe('Started by orchestrator ffffff (Split it up)');
     expect(startedBy(child, [child])).toBe('Started by orchestrator ffffff');  // deleted meanwhile
     expect([parentOf(session({}), [old]), startedBy(session({ parent: '' }), [old])]).toEqual([undefined, '']);
+  });
+
+  it('says which orchestrator started a session by its run alone, for a window (WEB-322)', () => {
+    expect([byOrchestrator({ parent: 'ffffff' }), byOrchestrator({ parent: '' })]).toEqual(['Started by orchestrator ffffff', '']);
+  });
+
+  it('names a session by its title cut where it is named, and whole for its extended view (WEB-322)', () => {
+    const long = 'x'.repeat(300);
+    expect([titled(session({ title: long })), wholeTitle(session({ title: long }))]).toEqual(['x'.repeat(140), long]);
+    expect(wholeTitle(session({ title: '' }))).toBe('Session 0a1b2c');
+  });
+
+  it("draws a role's label as its monogram (WEB-324)", () => {
+    expect(['Coding agent', 'Reviewer', 'q', '  lead   engineer of it ', 'RE', 'ébène'].map(monogram)).toEqual(['CA', 'Re', 'Q', 'LE', 'Re', 'Éb']);
+  });
+
+  it("fills a role's badge by its name alone, from a palette white text reads on at 4.5:1 or more (WEB-324)", () => {
+    expect(roleFill('reviewer')).toBe(roleFill('reviewer'));
+    expect(new Set(['reviewer', 'coding-agent', 'q'].map(roleFill)).size).toBeGreaterThan(1);
+    const lum = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+    for (const f of ROLE_FILLS) expect(1.05 / (lum(f) + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
 });

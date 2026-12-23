@@ -1,0 +1,79 @@
+sha256:f6db12452a95b9516879b17d8c00f668ad44ab5cd732a46865e05592c00430e7
+=== 1. boot the stand-in host (privileged, systemd PID 1)
+    systemd: degraded (failed units: sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-modules-load.service )
+=== 2. install as install-host.sh would: user, image, root-owned compose file, root's unit; never log in, never start the stack
+    Created symlink '/etc/systemd/system/multi-user.target.wants/claude-sandbox-stack@name.service' → '/etc/systemd/system/claude-sandbox-stack@.service'.
+    docker: 29.10.2 (API 1.57), Docker Compose version v5.8.1
+    compose file: -rw-r--r-- 1 root root 1762 Dec 20 17:58 /etc/claude-sandbox/name/compose.yml
+    linger files: []
+    containers before the reboot: [] (none: the stack was never started)
+=== 3. reboot: a clean shutdown (SIGRTMIN+3 to systemd) and a fresh boot
+    systemd: degraded (failed units: sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-modules-load.service )
+=== 4. after the boot, nobody logged in
+    uptime of PID 1: 9 s
+    loginctl list-sessions: []  list-users: []  linger: []
+    claude-sandbox-stack@name.service: active
+      unit: Starting claude-sandbox-stack@name.service - claude-sandbox compose stack of name...
+      unit:  Network claude-sandbox-name_runless Creating
+      unit:  Network claude-sandbox-name_front Creating
+      unit:  Network claude-sandbox-name_drv-agent Creating
+      unit:  Network claude-sandbox-name_drv-sandbox Creating
+      unit:  Network claude-sandbox-name_runless Created
+      unit:  Network claude-sandbox-name_front Created
+      unit:  Network claude-sandbox-name_drv-sandbox Created
+      unit:  Container claude-sandbox-name-sandbox-1 Creating
+      unit:  Container claude-sandbox-name-sandbox-1 Created
+      unit:  Network claude-sandbox-name_drv-agent Created
+      unit:  Container claude-sandbox-name-web-1 Creating
+      unit:  Container claude-sandbox-name-agent-1 Creating
+      unit:  Container claude-sandbox-name-web-1 Created
+      unit:  Container claude-sandbox-name-agent-1 Created
+      unit:  Container claude-sandbox-name-web-1 Starting
+      unit:  Container claude-sandbox-name-agent-1 Starting
+      unit:  Container claude-sandbox-name-sandbox-1 Starting
+      unit:  Container claude-sandbox-name-web-1 Started
+      unit:  Container claude-sandbox-name-agent-1 Started
+      unit:  Container claude-sandbox-name-sandbox-1 Started
+      unit: Finished claude-sandbox-stack@name.service - claude-sandbox compose stack of name.
+claude-sandbox-name-agent-1 Up 6 seconds claude-sandbox-host:name
+claude-sandbox-name-web-1 Up 7 seconds claude-sandbox-host:name
+claude-sandbox-name-sandbox-1 Up 5 seconds claude-sandbox-host:name
+    /claude-sandbox-name-sandbox-1 user=1000:1000 capdrop=[ALL] ro=true nets=claude-sandbox-name_drv-sandbox claude-sandbox-name_runless ; hb: 1797789609.0048175 uid=1000
+    /claude-sandbox-name-agent-1 user=1000:1000 capdrop=[ALL] ro=true nets=claude-sandbox-name_drv-agent claude-sandbox-name_runless ; hb: 1797789610.4423697 uid=1000
+    /claude-sandbox-name-web-1 user=1000:1000 capdrop=[ALL] ro=true nets=claude-sandbox-name_drv-agent claude-sandbox-name_drv-sandbox claude-sandbox-name_front claude-sandbox-name_runless ; hb: 1797789609.9132833 uid=1000
+    network claude-sandbox-name_drv-sandbox: internal=true ipv6=false map[com.docker.network.bridge.gateway_mode_ipv4:isolated com.docker.network.bridge.gateway_mode_ipv6:isolated]; host bridge: br-25aab772ad19 UP fe80::88db:f6ff:fef4:e730/64 
+    network claude-sandbox-name_runless: internal=true ipv6=false map[com.docker.network.bridge.gateway_mode_ipv4:isolated com.docker.network.bridge.gateway_mode_ipv6:isolated]; host bridge: br-2a4e6c765766 UP fe80::8ce4:bfff:fece:71f0/64 
+    network claude-sandbox-name_front: internal=false ipv6=false map[]; host bridge: br-c0c54899cb4f UP 10.35.1.49/28 fe80::9c95:cff:fe2f:1a22/64 
+    heartbeats written after the reboot at 1797789599: 1797789609 >= 1797789599
+=== 5. a broker-made-style run (network.create + stack.run, labels, not in the compose file)
+  before:
+    claude-sandbox-name-sandbox-1: id=8be375a89f3c started=2026-12-20T18:00:04.438575347Z running=true
+    claude-sandbox-name-agent-1: id=653d027a16f5 started=2026-12-20T18:00:03.910917009Z running=true
+    claude-sandbox-name-web-1: id=c262b3be2145 started=2026-12-20T18:00:02.979212906Z running=true
+    run-R1: id=a7e8140f38e0 started=2026-12-20T18:00:10.880142165Z running=true
+    cs-1000-R1-box: id=b33518db2a13 members=claude-sandbox-name-sandbox-1,run-R1,claude-sandbox-name-web-1,
+=== 6. as the broker's stack.restart would: docker compose -p claude-sandbox-name -f /etc/claude-sandbox/name/compose.yml up -d --force-recreate sandbox
+     Container claude-sandbox-name-sandbox-1 Recreate 
+     Container claude-sandbox-name-sandbox-1 Recreated 
+     Container claude-sandbox-name-sandbox-1 Starting 
+     Container claude-sandbox-name-sandbox-1 Started 
+  after:
+    claude-sandbox-name-sandbox-1: id=3ef07ab7b93d started=2026-12-20T18:00:12.254508428Z running=true
+    claude-sandbox-name-agent-1: id=653d027a16f5 started=2026-12-20T18:00:03.910917009Z running=true
+    claude-sandbox-name-web-1: id=c262b3be2145 started=2026-12-20T18:00:02.979212906Z running=true
+    run-R1: id=a7e8140f38e0 started=2026-12-20T18:00:10.880142165Z running=true
+    cs-1000-R1-box: id=b33518db2a13 members=run-R1,claude-sandbox-name-web-1,
+    containers on the daemon: claude-sandbox-name-agent-1=running claude-sandbox-name-sandbox-1=running claude-sandbox-name-web-1=running run-R1=running 
+    networks: bridge claude-sandbox-name_drv-agent claude-sandbox-name_drv-sandbox claude-sandbox-name_front claude-sandbox-name_runless cs-1000-R1-box host none 
+=== 6b. a plain 'up -d' (no --force-recreate; what the unit runs at boot) while web is on the run network too
+     Container claude-sandbox-name-agent-1 Running 
+     Container claude-sandbox-name-web-1 Running 
+     Container claude-sandbox-name-sandbox-1 Running 
+  after:
+    claude-sandbox-name-sandbox-1: id=3ef07ab7b93d started=2026-12-20T18:00:12.254508428Z running=true
+    claude-sandbox-name-agent-1: id=653d027a16f5 started=2026-12-20T18:00:03.910917009Z running=true
+    claude-sandbox-name-web-1: id=c262b3be2145 started=2026-12-20T18:00:02.979212906Z running=true
+    run-R1: id=a7e8140f38e0 started=2026-12-20T18:00:10.880142165Z running=true
+    cs-1000-R1-box: id=b33518db2a13 members=run-R1,claude-sandbox-name-web-1,
+=== 7. clean up
+    removed

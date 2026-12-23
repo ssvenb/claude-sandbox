@@ -1,0 +1,7 @@
+# stand-in st031-28-iptables: Engine 28.0.4, backend iptables, kernel 6.8.0-136-generic
+default-address-pools: null
+created 300 networks; networks now on the daemon: 303
+service on 150 networks, 150 interfaces besides lo
+TCP connections accepted on 150 of 150 networks; failures: []
+SUMMARY [{"op": "create", "n": 300, "median": 0.0561, "p95": 0.0714, "max": 0.0919, "first_tenth_median": 0.0562, "last_tenth_median": 0.0604}, {"op": "connect", "n": 149, "median": 0.1559, "p95": 0.2371, "max": 0.3424, "first_tenth_median": 0.1251, "last_tenth_median": 0.1808}, {"op": "disconnect", "n": 149, "median": 0.0634, "p95": 0.0847, "max": 0.0951, "first_tenth_median": 0.0788, "last_tenth_median": 0.0458}, {"op": "remove", "n": 300, "median": 0.0795, "p95": 0.0954, "max": 0.1135, "first_tenth_median": 0.0861, "last_tenth_median": 0.0721}]
+ALL_UNDER_0.5s True

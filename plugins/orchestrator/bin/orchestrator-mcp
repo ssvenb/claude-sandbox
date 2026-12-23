@@ -54,13 +54,15 @@ TOOLS = {
     "resume_session": ("Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
     "delete_session": ("Delete a session: stopped if it still runs, and gone from the session list. Its "
                        "branch and its pull request stay as they are.", {"id": ID}, ["id"]),
-    "wait_sessions": ("Wait until one of your sessions changes (another status, a new question, or the "
-                      "open pull request's CI on its branch finishing as `ok` or `fail`, also with the same result again; "
-                      "new events alone, CI turning `pending` alone, and a session turning `working` or `starting` after "
+    "wait_sessions": ("Wait until one of your sessions changes (another status or a new question; "
+                      "new events alone, a pull request's CI, and a session turning `working` or `starting` after "
                       "your own send_message, answer_question or resume_session to it do not count) since the last answer to a wait, or "
-                      "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
-                      "`after` for read_session), and the pull request's CI where it has one; [] when none changed. "
-                      "Read a session's messages, such as its report of green CI, with read_session. "
+                      "until `timeout` seconds have passed. Returns each changed session's id, run id, status and `next` (the "
+                      "`after` for read_session); [] when none changed. "
+                      "Once it reports that a session's status changed, read that session's messages, such as its report "
+                      "of green CI, with read_session. "
+                      "A message of your own triggers ends an open wait at once with an empty list ([]), your "
+                      "sessions' changes left to your next wait. "
                       "Send at most one wait_sessions call per message, never several in parallel: wait on several "
                       "sessions in one call (their `ids`, or none for every session).",
                       {"ids": {"type": "array", "items": ID, "minItems": 1, "maxItems": 100,

@@ -74,7 +74,8 @@ stateDiagram-v2
     state "Session started" as Started
     state "Session started again" as Restarted
     state "Nothing changed" as Same
-    state "Session deleted, branch and pull request kept" as Gone
+    state "Sessions and kept child runs listed" as Listed
+    state "Session deleted, branch and pull request kept, its run kept while an open item is on its branch (SVC-54)" as Gone
     state "wait_sessions (below)" as Wait
     state "create_branch or merge_pull_request (below)" as Forge
 
@@ -82,13 +83,15 @@ stateDiagram-v2
     Request --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
     Request --> Refused : bad branch, base or target (ORC-82), effort (ORC-85) or timeout (ORC-101)
     Request --> Refused : start_session with both a branch and a base (ORC-178)
-    Request --> Refused : a session it did not start (ORC-65)
+    Request --> Refused : a session it did not start, or a kept run whose record does not name it as parent (ORC-65)
     Request --> Refused : send_message to a session with an open question: conflict naming answer_question and the question's id, nothing delivered (ORC-225)
     Request --> Refused : start or resume: project not the group's, or role its own, one that orchestrates the group, or not in roles (ORC-65, ORC-73)
     Request --> Refused : start, or resume of an ended session, with maxSessions running (ORC-65)
     Request --> Started : start_session allowed (ORC-73), on its branch (ORC-81), cut from its base (ORC-176), aimed at its target (ORC-177), at its effort (ORC-84)
     Request --> Restarted : resume_session of an ended session, allowed (ORC-80), with its base and target (ORC-179), at its effort unless the composer picked one (ORC-86)
     Request --> Same : resume_session of a running session (ORC-80)
+    Request --> Restarted : resume_session of a kept child run by its run id, back in the session list with its conversation, role and parent (ORC-268)
+    Request --> Listed : list_sessions, its kept child runs among them, marked deleted (ORC-267)
     Request --> Gone : delete_session (ORC-94, ORC-95)
     Request --> Wait : wait_sessions
     Request --> Forge : create_branch or merge_pull_request
@@ -97,6 +100,7 @@ stateDiagram-v2
     Started --> [*]
     Restarted --> [*]
     Same --> [*]
+    Listed --> [*]
     Gone --> [*]
     Wait --> [*]
 ```
@@ -153,12 +157,13 @@ stateDiagram-v2
     state "Ended unanswered, changes kept for the next wait" as Unanswered
 
     [*] --> Called
-    Called --> Changes : a session changed since the previous answer, at once (ORC-99, ORC-98)
-    Called --> Previous : within 2 s of the last counted answer, nothing called between, none changed, at once (ORC-112, ORC-113)
+    Called --> Changes : a session's status changed or it asked a new question since the previous answer, at once (ORC-97, ORC-99, ORC-98)
+    Called --> Previous : within 0.5 s of the last counted answer, nothing called between, none changed, at once (ORC-112, ORC-113)
     Called --> Blocking : otherwise (ORC-96, ORC-100)
     Blocking --> Changes : a session changes (ORC-96, ORC-98)
     Blocking --> Empty : the timeout passes (ORC-96, ORC-98)
     Blocking --> Empty : a newer wait is called, changes left to it (ORC-158)
+    Blocking --> Empty : a triggered message is sent to the orchestrator's own session, changes left to the next wait (ORC-285)
     Blocking --> Unanswered : the agent gives up on the call (ORC-108)
     Changes --> [*]
     Previous --> [*]
@@ -179,4 +184,42 @@ stateDiagram-v2
     SvcStart --> SvcStopped : another service answers there (ORC-161)
     SvcStart --> Serving : otherwise (ORC-58), each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
     SvcStopped --> [*]
+```
+
+## An event delivered
+
+One event the polling service sends the delegation service (POLL-40), for one session of the event's
+project and one entry of that session's triggers, as its role's `triggers` were at its start (ORC-269,
+ORC-270), kept in its run's record. The delegation service wants and subscribes to every project with a live session that has
+triggers (ORC-271, ORC-111). A session's branches (ORC-284) are the branch its run's record works on and
+the run's target branch as the record keeps it (SET-88): a name, or the default-branch mark, for which
+the delegation service takes the branch the project's view, as last sent, marks as the default; the
+first alone where the record keeps no target or the view marks no single default branch. An
+orchestrator's session is matched on its own branches alone, never on those of the sessions it started.
+
+```mermaid
+stateDiagram-v2
+    state "Event of the project" as Event
+    state "Session's branches: its own, and its target (named, or the view's default branch)" as Branches
+    state "Session's branches: its own alone" as OwnAlone
+    state "Message filled (values tagged, cut, control-free) and sent at once, idle or mid-turn, once per trigger" as Sent
+    state "Nothing sent, nothing resumed, the drop logged" as Dropped
+    state "Entry skipped, warning logged" as Skipped
+    state "Nothing for this session" as Nothing
+
+    [*] --> Event
+    Event --> Branches : the record names a target, or marks the default branch and the view marks exactly one (ORC-284, SET-88)
+    Event --> OwnAlone : the record keeps no target, or the view marks no single default branch (ORC-284)
+    Branches --> Sent : a live session, one of its branches the event's, an entry naming the event, each time it comes, nothing of it kept in the record (ORC-272, ORC-273, ORC-276, ORC-283)
+    OwnAlone --> Sent : the same, on its own branch (ORC-272)
+    Branches --> Dropped : an ended session, one of its branches the event's, an entry naming the event, nothing of it kept (ORC-274)
+    OwnAlone --> Dropped : the same, on its own branch (ORC-274)
+    Branches --> Skipped : the entry is malformed (ORC-275)
+    OwnAlone --> Skipped : the entry is malformed (ORC-275)
+    Branches --> Nothing : none of its branches, or no entry naming the event
+    OwnAlone --> Nothing : another branch, or no entry naming the event
+    Sent --> [*]
+    Dropped --> [*]
+    Skipped --> [*]
+    Nothing --> [*]
 ```

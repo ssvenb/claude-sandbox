@@ -96,6 +96,8 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there
     briefed = " ".join(run.prompt.split())
     assert "at most one `wait_sessions` call per message, never several in parallel" in briefed
     assert "name them all in one call's `ids` (or leave `ids` out for every session)" in briefed
+    # ORC-215, ORC-285: a message of its own triggers ends the wait with []
+    assert "A message of your own triggers ends an open wait at once with an empty list ([])" in briefed
     # ORC-226: an open question is answered with answer_question, not send_message
     assert "with an open question (status `question`) with `answer_question`, not with `send_message`" in briefed
     s.close()
@@ -169,6 +171,7 @@ def test_it_says_its_tools_with_their_parameters(mcp):
     said = tools["wait_sessions"]["description"]
     assert "at most one wait_sessions call per message, never several in parallel" in said
     assert "wait on several sessions in one call (their `ids`, or none for every session)" in said
+    assert "A message of your own triggers ends an open wait at once with an empty list ([])" in said  # ORC-285
     # ORC-226: send_message is not for a session with an open question
     assert "answer it with answer_question, not send_message" in tools["send_message"]["description"]
     # ORC-84: the effort it may pick for a session, the delegation contract's levels

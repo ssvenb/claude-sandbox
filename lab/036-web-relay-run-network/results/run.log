@@ -1,0 +1,46 @@
+=== Engine 29, iptables ===
+# stand-in st036-29-iptables: Engine 29.10.2, backend iptables, kernel 6.8.0-136-generic
+demo on sib-R at 10.36.2.1, ports published: []
+--- web server BIND=any: listening on 0.0.0.0:8787 (any interface); front=10.36.1.2 sib-R=10.36.2.2
+  web's listening sockets: 0.0.0.0:8787 127.0.0.11:37585 
+  browser (host, 127.0.0.1:8787) via web -> demo:
+    HTTP 200 10.36.2.1:3000 demo says hello from 3f474b7a3b18 path=/page
+    WS relayed[echo:ping-1]
+    WS relayed[echo:ping-2]
+  agent@sib-R -> web sib-R addr 10.36.2.2:8787 : CONNECTED, answered: HTTP/1.0 500 Internal Server Error
+  agent@sib-R -> web front addr 10.36.1.2:8787 (no route): FAILED OSError [Errno 101] Network unreachable
+  agent@sib-R+NET_ADMIN route 10.36.1.0/24 dev eth0 -> 10.36.1.2:8787: CONNECTED, answered: HTTP/1.0 500 Internal Server Error
+  agent@sib-R -> demo 10.36.2.1:3000 (its own run's demo, for reference): CONNECTED, answered: HTTP/1.0 200 OK
+--- web server BIND=front: listening on 0.0.0.0:8787 bound to eth0; front=10.36.1.2 sib-R=10.36.2.2
+  web's listening sockets: 0.0.0.0:8787 127.0.0.11:34887 
+  browser (host, 127.0.0.1:8787) via web -> demo:
+    HTTP 200 10.36.2.1:3000 demo says hello from 3f474b7a3b18 path=/page
+    WS relayed[echo:ping-1]
+    WS relayed[echo:ping-2]
+  agent@sib-R -> web sib-R addr 10.36.2.2:8787 : FAILED ConnectionRefusedError [Errno 111] Connection refused
+  agent@sib-R -> web front addr 10.36.1.2:8787 (no route): FAILED OSError [Errno 101] Network unreachable
+  agent@sib-R+NET_ADMIN route 10.36.1.0/24 dev eth0 -> 10.36.1.2:8787: FAILED ConnectionRefusedError [Errno 111] Connection refused
+  agent@sib-R -> demo 10.36.2.1:3000 (its own run's demo, for reference): CONNECTED, answered: HTTP/1.0 200 OK
+=== Engine 29, nftables ===
+# stand-in st036-29-nftables: Engine 29.10.2, backend nftables, kernel 6.8.0-136-generic
+demo on sib-R at 10.36.2.1, ports published: []
+--- web server BIND=any: listening on 0.0.0.0:8787 (any interface); front=10.36.1.2 sib-R=10.36.2.2
+  web's listening sockets: 0.0.0.0:8787 127.0.0.11:34485 
+  browser (host, 127.0.0.1:8787) via web -> demo:
+    HTTP 200 10.36.2.1:3000 demo says hello from 81979d80cfdb path=/page
+    WS relayed[echo:ping-1]
+    WS relayed[echo:ping-2]
+  agent@sib-R -> web sib-R addr 10.36.2.2:8787 : CONNECTED, answered: HTTP/1.0 500 Internal Server Error
+  agent@sib-R -> web front addr 10.36.1.2:8787 (no route): FAILED OSError [Errno 101] Network unreachable
+  agent@sib-R+NET_ADMIN route 10.36.1.0/24 dev eth0 -> 10.36.1.2:8787: CONNECTED, answered: HTTP/1.0 500 Internal Server Error
+  agent@sib-R -> demo 10.36.2.1:3000 (its own run's demo, for reference): CONNECTED, answered: HTTP/1.0 200 OK
+--- web server BIND=front: listening on 0.0.0.0:8787 bound to eth0; front=10.36.1.2 sib-R=10.36.2.2
+  web's listening sockets: 127.0.0.11:41727 0.0.0.0:8787 
+  browser (host, 127.0.0.1:8787) via web -> demo:
+    HTTP 200 10.36.2.1:3000 demo says hello from 81979d80cfdb path=/page
+    WS relayed[echo:ping-1]
+    WS relayed[echo:ping-2]
+  agent@sib-R -> web sib-R addr 10.36.2.2:8787 : FAILED ConnectionRefusedError [Errno 111] Connection refused
+  agent@sib-R -> web front addr 10.36.1.2:8787 (no route): FAILED OSError [Errno 101] Network unreachable
+  agent@sib-R+NET_ADMIN route 10.36.1.0/24 dev eth0 -> 10.36.1.2:8787: FAILED ConnectionRefusedError [Errno 111] Connection refused
+  agent@sib-R -> demo 10.36.2.1:3000 (its own run's demo, for reference): CONNECTED, answered: HTTP/1.0 200 OK

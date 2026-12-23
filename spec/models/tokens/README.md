@@ -58,7 +58,7 @@ stateDiagram-v2
     ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25, POLL-12)
     ViewAsk --> RatePaused : GitHub says a rate limit is exceeded (GH-45, GH-46)
     RatePaused --> RatePaused : called before the time GitHub gave, else 60 s (GH-45, GH-46)
-    RatePaused --> ViewAsk : called after it (GH-45)
+    RatePaused --> ViewAsk : called after it, or in a new job worker (GH-45)
     Stopped --> [*]
     Off --> [*]
 ```
@@ -155,7 +155,7 @@ stateDiagram-v2
     state "Nothing asked, call failed" as Paused
 
     [*] --> Call
-    Call --> Paused : a rate limit's time has not passed (GH-45, GH-46)
+    Call --> Paused : a rate limit this job worker met has not passed its time (GH-45, GH-46)
     Call --> Full : no earlier result, or 5 minutes or more since the last full request (GH-43)
     Call --> Check : an earlier result, less than 5 minutes old (GH-42)
     Check --> Same : neither changed (GH-42)

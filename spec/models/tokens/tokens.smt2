@@ -64,7 +64,7 @@
 (declare-const kept-fresh Bool)  ; view: a token for the same request was minted less than 40 minutes ago
 (declare-const api-error Bool)   ; view: GitHub answers the github plugin's sources with an error, or not at all
 (declare-const rate-answer Bool) ; view: that error says that a rate limit is exceeded (GH-45)
-(declare-const paused Bool)      ; view: an earlier call got such an answer, and its time has not passed (GH-45)
+(declare-const paused Bool)      ; view: an earlier call of the same job worker got such an answer, and its time has not passed (GH-45)
 (declare-const has-last Bool)    ; view: the polling service keeps a last result of the source (POLL-12)
 (declare-const pulls-earlier Bool)  ; view: pulls' job worker has an earlier result (GH-43)
 (declare-const pulls-changed Bool)  ; view: one of the two lists changed since that result was asked for (GH-42)
@@ -378,7 +378,7 @@
 (clause GH-42@ea854096f74f (and github-on on-github gh-answers pulls-earlier (not pulls-changed) (not pulls-old)) (pulls-asks lists-only))
 (clause GH-43@d3ba7271facb (and github-on on-github gh-answers (or (not pulls-earlier) pulls-changed pulls-old)) (pulls-asks full))
 (not-modelled GH-44@27cd361b5544 "branch-ci's conditional request and its earlier result: a fact of two results, no outcome of the model")
-(clause GH-45@1a01db225e94 (and github-on on-github paused) (pulls-asks nothing))
+(clause GH-45@1368d1716abb (and github-on on-github paused) (pulls-asks nothing))
 (clause GH-46@3c57ba63e18c (and in-view github-on (or rate-answer paused)) (view-note rate-limit))
 (clause GH-46@3c57ba63e18c (and in-view github-on paused has-last) (view-lists kept) (branches kept))
 (clause GH-46@3c57ba63e18c (and in-view github-on paused (not has-last)) (view-lists no) (branches cannot))

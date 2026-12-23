@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 SKIPPED = ["node_modules", ".venv", "__pycache__", "dist"]  # and .git
 
@@ -28,33 +29,67 @@ def look(stamp: str, ignore: list[str]) -> tuple[list[bytes], list[bytes]]:
             [p[:-len(b"/.git")] for p in paths if p.endswith(b"/.git")])
 
 
-def git(*args: str, given: bytes = b"") -> list[bytes] | None:
-    """What a git command that ends its lines with a NUL lists; None where it fails."""
-    said = subprocess.run(["git", *args], input=given, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def git(repo: bytes, *args: str, given: bytes = b"") -> set[bytes] | None:
+    """What a git command that ends its lines with a NUL lists in `repo`; None where it fails."""
+    try:
+        # That repository itself: where its .git is broken, git would go on to the one around it.
+        said = subprocess.run(["git", "--git-dir=.git", "--work-tree=.", *args], cwd=repo, input=given,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:  # the folder is gone meanwhile
+        return None
     # 1: check-ignore's "none of them"
-    return said.stdout.split(b"\0")[:-1] if said.returncode in (0, 1) else None
-
-
-def ignored(paths: list[bytes]) -> set[bytes]:
-    """Those of `paths` git ignores (untracked, and matched by its standard rules); none where it
-    cannot say (DEV-108)."""
-    # --no-index, and the tracked files listed once: check-ignore itself reads the whole index again for each path.
-    matched = git("check-ignore", "--no-index", "-z", "--stdin", given=b"".join(p + b"\0" for p in paths))
-    tracked = git("ls-files", "-z") if matched else None
-    return set() if tracked is None else set(matched) - {b"./" + p for p in tracked}
+    return set(said.stdout.split(b"\0")[:-1]) if said.returncode in (0, 1) else None
 
 
 def changed(stamp: str, ignore: list[str]) -> bool:
     files, repos = look(stamp, ignore)
     if not files:
         return False
-    # A nested repository's own rules are not the checkout's: its files are ignored only where the
-    # checkout's rules ignore its folder.
-    folders = {os.path.dirname(f) + b"/" for f in files}
-    nested = [r for r in repos if r != b"." and any(d.startswith(r + b"/") for d in folders)]
-    out = ignored(files + nested)
-    kept = tuple(r + b"/" for r in nested if r not in out)
-    return any(f not in out or f.startswith(kept) for f in files)
+    # Each file is judged by the repository it is in, and that one's folder by the one around it: ignored
+    # where either ignores it (DEV-107). Only the repositories with a changed file are asked.
+    known, every = {b".", *repos}, set(files)
+
+    def home(path: bytes) -> bytes:
+        while path not in known:
+            path = os.path.dirname(path)
+        return path
+
+    homes = {d: home(d) for d in {os.path.dirname(f) for f in files}}
+    own, inner = {}, {}  # by repository: its changed files, the repositories right inside it that have some
+    for f in files:
+        own.setdefault(homes[os.path.dirname(f)], []).append(f)
+    for repo in own:
+        while repo != b".":
+            around = home(os.path.dirname(repo))
+            inner.setdefault(around, set()).add(repo)
+            repo = around
+
+    def judge(repo: bytes) -> set[bytes] | None:
+        """The repositories right inside `repo` it does not ignore; None where a changed file is not
+        ignored. Where git cannot say, `repo` ignores nothing (DEV-108)."""
+        mine, nested = own.get(repo, []), inner.get(repo, set())
+        given = b"".join(b"." + p[len(repo):] + b"\0" for p in [*mine, *nested])
+        # --no-index, and the tracked files listed once: check-ignore itself reads the whole index again for each path.
+        matched = git(repo, "check-ignore", "--no-index", "-z", "--stdin", given=given)
+        out = {repo + p[1:] for p in matched or ()}
+        if not out.issuperset(mine):
+            return None
+        listed = git(repo, "ls-files", "-z") if matched is not None else None
+        if listed is None:
+            return None if mine else nested
+        tracked = {repo + b"/" + p for p in listed}
+        return None if tracked & every else nested - (out - tracked)
+
+    todo = [b"."]
+    with ThreadPoolExecutor(4) as pool:  # what a look waits for is git, once or twice a repository
+        while todo:
+            inside = []
+            for found in pool.map(judge, todo):
+                if found is None:
+                    return True
+                inside += found
+            todo = inside
+    return False
 
 
 if __name__ == "__main__":

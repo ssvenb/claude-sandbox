@@ -496,20 +496,42 @@ def test_a_change_of_what_git_ignores_does_not_restart_the_demo(checkout):
 
 
 @pytest.mark.parametrize("submodule", [False, True])
-def test_a_change_in_a_nested_repository_restarts_the_demo_unless_its_folder_is_ignored(checkout, submodule):
-    """DEV-57, DEV-107: the nested repository's own rules are not the checkout's."""
+def test_a_nested_repositorys_own_rules_and_the_outer_ones_on_its_folder_keep_the_demo(checkout, submodule):
+    """DEV-57, DEV-107, DEV-108: a file in a nested repository is ignored where that one ignores it or
+    the outer one ignores its folder."""
     nested = checkout.work / "vendor/lib"
-    nested.mkdir(parents=True)
-    git("init", "-q", cwd=nested)
-    (nested / ".gitignore").write_text("*.log\n")
+    deep = nested / "deep/er"
+    for repo in (nested, deep):
+        repo.mkdir(parents=True)
+        git("init", "-q", cwd=repo)
+    (nested / ".gitignore").write_text(".next\n*.log\n")
+    (nested / ".git/info").mkdir(exist_ok=True)
+    (nested / ".git/info/exclude").write_text("scratch\n")
+    (nested / "kept.log").touch()
+    git("add", "-f", "kept.log", cwd=nested)
     if submodule:
-        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x", cwd=nested)
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x", cwd=nested)
         git("add", "vendor/lib", cwd=checkout.work)
+    (checkout.work / ".gitignore").write_text("*.tmp\n")
     assert checkout("vendor/lib/a.py")
-    assert checkout("vendor/lib/a.log")
-    (checkout.work / ".gitignore").write_text("/vendor/\nother\n")
+    assert checkout("vendor/lib/kept.log")  # tracked there
+    assert checkout("vendor/lib/a.tmp")  # the outer rules are about its folder, not what is in it
+    assert checkout("vendor/lib/deep/er/a.log")  # nor are its own about what is in the one inside it
+    for path in ("vendor/lib/.next/x", "vendor/lib/a.log", "vendor/lib/scratch"):
+        assert not checkout(path), path
+    index = (nested / ".git/index").read_bytes()
+    (nested / ".git/index").write_text("no index")
+    assert checkout("vendor/lib/a.log")  # git cannot say there …
+    assert not checkout("a.tmp")  # … which is nothing to the outer one
+    (nested / ".git/index").write_bytes(index)
+    head = nested / ".git/HEAD"
+    head.rename(nested / ".git/was")
+    assert checkout("vendor/lib/a.log")  # no repository: the outer one does not answer for it
+    (nested / ".git/was").rename(head)
+    (nested / ".gitignore").write_text("/deep/\n")
+    assert not checkout("vendor/lib/deep/er/a.py")
+    (checkout.work / ".gitignore").write_text("/vendor/\n")
     assert checkout("vendor/lib/a.py") is submodule  # a submodule is tracked, whatever the rules
-    assert not checkout("other")  # git is asked about no repository without a change
 
 
 @pytest.mark.parametrize("value", ["yes", "true", "false", 0, 1, [], {}])

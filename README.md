@@ -70,6 +70,33 @@ whoever starts them, and refuse to start without it: run `./install.sh` again af
 How it works, how to configure it, its plugins, agents, web UI and security model:
 [ARCHITECTURE.md](spec/ARCHITECTURE.md).
 
+## The auto-merge's settings on GitHub
+
+CI merges a pull request into `main` by itself once it is approved, its CI is green and it changes only
+files under `plugins/` ([CI-24 to CI-27](spec/REQUIREMENTS.md#tests-in-ci),
+[CI-28 to CI-30](spec/SECURITY.md#tests-in-ci)). Any other change needs the approval of the code owner
+that [CODEOWNERS](.github/CODEOWNERS) names ([CI-31](spec/SECURITY.md#tests-in-ci)). The merge uses the
+reviewer app, `agent-sandbox-reviewer-app`. The repository's owner sets up by hand:
+
+Before the workflow is on `main`:
+
+- **An environment `auto-merge`** (Settings > Environments), limited to the branch `main`, without
+  required reviewers. Where it is missing, GitHub creates it at the first merge, open to every branch.
+- **That environment's secrets** `AUTO_MERGE_APP_ID` (the reviewer app's ID) and
+  `AUTO_MERGE_APP_PRIVATE_KEY`, not the repository's: any branch's workflow could read those. The key is
+  an extra private key of the app, used for nothing else, so that it can be revoked on its own.
+
+Once `CODEOWNERS` is on `main`, in this order:
+
+1. **`main`'s protection**: turn on "Require review from Code Owners", and "Dismiss stale pull request
+   approvals when new commits are pushed", so that no approval outlives a later push.
+2. **Contents: write for the reviewer app** instead of read, the new permission accepted on its
+   installation: only then does its approval count towards the review `main` requires, and can it merge.
+   Before step 1, its approval alone would satisfy that review on every pull request.
+
+Until the secrets exist and the app may write, nothing is merged: the log of the `auto-merge` run names a
+missing secret, and without the write permission its `Merge` job fails.
+
 ## Release notes
 
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and

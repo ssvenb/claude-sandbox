@@ -495,6 +495,17 @@ def test_the_example_orchestrator_takes_research_and_poc_work_through_an_integra
         assert old not in flat, old
 
 
+def test_the_example_orchestrator_leaves_the_final_merge_to_a_person_or_the_repositorys_workflow():
+    """ORC-195: never its own, in both places that say so; examples/README.md says the same."""
+    lead = _briefing("lead")
+    who = "A person merges it, or the repository's own workflow on approval, not you."
+    assert who in " ".join(_section(lead, "## The integration branch", "## CI of the default branch").split())
+    assert who.replace("merges it", "merges") in " ".join(_section(lead, "## Finishing", None).split())
+    readme = " ".join((EXAMPLES / "README.md").read_text().split())
+    assert ("a person, or the repository's own workflow on approval, merges the pull request into the default "
+            "branch") in readme
+
+
 def test_the_example_orchestrator_starts_sessions_on_a_pull_requests_branch_with_its_base_branch_as_target():
     """ORC-107, ORC-292: without a `target` the branch guard refuses what a merge of the integration branch
     brings in (GW-14, GW-41); a `base` beside `branch` is refused (ORC-178)."""

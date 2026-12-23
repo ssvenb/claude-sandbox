@@ -74,3 +74,7 @@
   "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
 (exempt "SECURITY.md: Logging"
   "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+
+; The auto-merge's trust rules; ci.smt2 takes them as conditions of CI-24 and CI-27.
+(exempt "SECURITY.md: Tests in CI"
+  "SPEC-47 and its test in spec/tests/, which the requirements engineer may not change, name REQUIREMENTS.md's section alone; ci.smt2 holds an approval that counts (CI-28) and a fork (CI-29) as situation variables")

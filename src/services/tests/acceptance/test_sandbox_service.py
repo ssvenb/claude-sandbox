@@ -86,7 +86,7 @@ def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_driv
     """SVC-15: hello names the service (sandbox) and the wire's version; SBX-07: the sessions' start,
     attach (a stream), prompt, stop and the rest are its ops, callable by the driver alone."""
     said = hello(sandbox)
-    assert said.get("service") == "sandbox" and said.get("v") == 1, said
+    assert said.get("service") == "sandbox" and said.get("v") == 2, said
     ops = said["ops"]
     assert set(SESSIONS) <= set(ops), f"SBX-07: missing {sorted(set(SESSIONS) - set(ops))}"
     assert ops["attach"].get("stream") is True, ops["attach"]

@@ -71,7 +71,7 @@ def test_SVC_15_AGS_01_hello_names_the_agent_service_whose_ops_answer_a_plugin_o
     runs, and what it asks of the agents themselves, AGS-11) and the job executors' is for a plugin or the agent of a run,
     never a polling job's or a run's container's."""
     said = hello(agent_service)
-    assert said.get("service") == "agent" and said.get("v") == 1, said
+    assert said.get("service") == "agent" and said.get("v") == 2, said
     ops = said["ops"]
     drivers = {*RUNS, "hold_run", "signed_in", "sign_in", "sign_in_code", "suggest", "models"}
     assert drivers <= set(ops), f"SVC-34, SVC-36, SVC-76, AGS-11: missing {sorted(drivers - set(ops))}"

@@ -1,5 +1,5 @@
 """Acceptance tests of the job executor (REQUIREMENTS.md › Services › Jobs: JOB-01, JOB-04, JOB-05, JOB-08 to JOB-11, JOB-13 and SVC-42
-to SVC-45, SVC-85 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the user's executor's unit runs
+to SVC-45 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the user's executor's unit runs
 (acceptance/services.py's executor_command), a process of its own in a checkout of the test's own with a plugin `worker`
 whose code does what each job's argument says, connected to a polling service of the test's (Service, below), which hands it
 jobs as the service interface has them (services.py's docstring) and keeps what it sends back.
@@ -249,7 +249,7 @@ def test_JOB_05_the_executor_listens_nowhere_and_shows_its_service_its_own_token
     poll.over(act(poll))
     tcp, unix = listening(executor.proc.pid)
     assert not tcp and not unix, f"JOB-05: it listens on {tcp or unix}"
-    assert {r["token"] for r in poll.heard if r["op"] in ("jobs", "job")} == {token(poll.home, "executor")}
+    assert {who for op in ("jobs", "job") for who, _ in poll.asked_by(op)} == {"executor"}
 
 
 def test_JOB_05_JOB_08_it_connects_again_when_the_service_is_back_and_ends_what_it_ran_for_it(executor, poll, marks, home):
@@ -282,18 +282,6 @@ def test_JOB_10_refused_as_a_second_executor_it_takes_no_job_and_tries_again(hom
         assert poll.over(act(poll)).get("exit") == 0
     finally:
         ex.stop()
-
-
-def test_SVC_85_the_connection_of_its_answers_is_opened_with_the_first_of_them(executor, poll):
-    """SVC-85, JOB-05: connected and sent no job, the executor holds the one connection it asked for its jobs on, none on which
-    it has only said hello (SEC-102); each it opens for its `job` requests brings the first of them at once."""
-    time.sleep(2)  # one opened beside the first, with nothing to say yet, would be there by now
-    assert [r["op"] for r in poll.heard] == ["hello", "jobs"], f"SVC-85: {[r['op'] for r in poll.heard]}"
-    for _ in range(2):
-        assert poll.over(act(poll)).get("exit") == 0
-    said = [r["op"] for r in poll.heard]
-    asked = [op for before, op in zip(said, said[1:]) if before == "hello"]
-    assert said[-1] == "job" and set(asked) <= {"jobs", "job"}, f"SVC-85: a connection that said hello and asked nothing: {said}"
 
 
 # --- JOB-09 ----------------------------------------------------------------------------------------------------------
@@ -383,7 +371,7 @@ def test_JOB_01_SVC_44_a_runs_job_has_the_runs_environment_and_nothing_of_the_ex
         ex = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"], "OF_THE_EXECUTOR": "no"}, root=tree.root).start()
         try:
             assert service.connected(), f"JOB-05: the run's executor did not connect:\n{ex.said()}"
-            assert service.asked("jobs")[0]["token"] == token(home, f"executor@{RUN}")
+            assert service.asked_by("jobs")[0][0] == f"executor@{RUN}"
             said = service.over(service.start("mint", "plugin", "worker", "seen", env=env, timeout=30, tokens={f"plugin:worker@{RUN}": mine}))
             assert said.get("exit") == 0, said
             got = json.loads(json.loads(said["out"]))
@@ -425,7 +413,7 @@ class Runs:
         self.home, self.marks = home, marks
         tree.plugin("hooked", {"priority": 50, "scope": "project"}, HOOKED.format(marks=str(marks)))
         real = Daemon(home, name=SANDBOX[1], folder=SANDBOX[0], root=tree.root).start()
-        with real.wire(None) as w:
+        with real.wire() as w:
             ops = w.call("hello")["ok"]["ops"]
         real.stop()
         self.service = Service(home, "sandbox", ops=ops)
@@ -442,9 +430,9 @@ class Runs:
         return job
 
     def tries(self, service, op: str = "jobs") -> int:
-        """How often the run's executor asked `service` for its jobs, or said hello."""
+        """How often the run's executor asked `service` for its jobs, or connected (`connect`), with a key it has or not."""
         mine = f"executor@{RUN}"
-        return len([r for r in service.asked(op) if (r["args"].get("identity") if op == "hello" else r["token"].rpartition(".")[0]) == mine])
+        return service.callers.count(mine) if op == "connect" else len([who for who, _ in service.asked_by(op) if who == mine])
 
 
 @pytest.fixture
@@ -489,7 +477,7 @@ def test_JOB_13_refused_with_no_job_yet_it_exits_too(runs):
     assert len(runs.service.asked("jobs")) == 1, "JOB-13: asked again after it was refused"
 
 
-@pytest.mark.parametrize("how", ["conflict", "failed", "hang up", "a wrong proof", "refused by the credentials service"])
+@pytest.mark.parametrize("how", ["conflict", "failed", "hang up", "a wrong key", "refused by the credentials service"])
 def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_again(runs, how):
     """JOB-13, JOB-08, JOB-05: the executor's connection ends, and the sandbox service answers its `jobs` with another kind,
     hangs up on it or proves itself wrongly; or the credentials service refuses it (the run is not open there): the run's
@@ -510,16 +498,16 @@ def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_ag
             lives_on()
         assert len(service.asked("jobs")) == 1, "JOB-13: the sandbox service's connection was given up"
         return
-    op = "hello" if how == "a wrong proof" else "jobs"
-    if how == "a wrong proof":
-        service.proof = "wrong"
+    op = "connect" if how == "a wrong key" else "jobs"
+    if how == "a wrong key":
+        service.holds = "wrong"
     else:
         service.refusing = how
     before = runs.tries(service, op)
     service.hang_up("jobs")
     assert until(lambda: runs.tries(service, op) >= before + 3, 30), f"JOB-13: {how}: not tried again"
     lives_on()
-    service.refusing, service.proof = None, "right"
+    service.refusing, service.holds = None, "right"
     assert until(lambda: len(service.taken) == 2, 30), f"JOB-08: {how}: not connected again"
     assert service.taken[1]["args"].get("running") == [job], f"JOB-08: {service.taken[1]}"
     lives_on()
@@ -527,14 +515,16 @@ def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_ag
 
 # --- SEC-98, SEC-100, JOB-04 --------------------------------------------------------------------------------------------
 
-def test_SEC_98_an_impostor_in_a_services_place_is_sent_no_token_and_sends_no_job(home, tree):
-    """SEC-98: what answers at the service's address proves nothing: the executor says hello alone and asks for no jobs."""
-    with Service(home, proof="wrong") as theirs:
+@pytest.mark.parametrize("holds", ["wrong", "none"])
+def test_SEC_98_an_impostor_in_a_services_place_is_asked_for_no_jobs_and_sends_none(home, tree, holds):
+    """SEC-98: what answers at the service's address does not do the handshake (another key; plain JSON, as if it were an answer):
+    the executor asks it for no jobs, and goes on trying: nothing such an answer holds ends it."""
+    with Service(home, holds=holds) as theirs:
         ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
         try:
-            assert until(lambda: len(theirs.heard) >= 3, 30), f"JOB-05: it does not try again: {theirs.heard}"
-            assert {r["op"] for r in theirs.heard} == {"hello"}, f"SEC-98: {theirs.heard}"
-            assert token(home, "executor").rpartition(".")[2] not in json.dumps(theirs.heard)
+            assert until(lambda: theirs.tries >= 3, 45), f"JOB-05: it does not try again: {theirs.tries}\n{ex.said()}"
+            assert theirs.heard == [], f"SEC-98: {theirs.heard}"
+            assert ex.answers(), f"SEC-98: the executor ended:\n{ex.said()}"
         finally:
             ex.stop()
 
@@ -554,7 +544,7 @@ def test_SEC_100_the_users_executor_without_a_sound_token_says_which_file_and_co
     ex.start(wait=False)
     try:
         assert until(lambda: str(file) in ex.said() and "./install.sh" in ex.said(), 30), f"SEC-100:\n{ex.said()}"
-        assert poll.heard == [], f"SEC-100: it connected: {poll.heard}"
+        assert poll.tries == 0, f"SEC-100: it connected: {poll.heard}"
     finally:
         ex.stop()
 

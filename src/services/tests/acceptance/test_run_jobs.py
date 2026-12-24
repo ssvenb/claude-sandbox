@@ -286,13 +286,13 @@ def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(
         [start] = entries(cred, "start")
         left = [start["pid"], *pids()]
         executor = executor_of(start)
-        with cred.service.sandbox.wire(None) as w:
+        with cred.service.sandbox.wire() as w:
             ops = w.call("hello")["ok"]["ops"]
         cred.service.sandbox.kill()
         with StandIn(cred.sb.home, SANDBOX[1], ops, answer=answer) as service:
             assert until(lambda: not alive(executor), 60), "JOB-13: refused for good, the run's executor runs on"
             assert until(lambda: not [p for p in left if alive(p)], 20), "JOB-13, JOB-11: the job, or what it started, lives on"
-            asked = [r for r in service.asked("jobs") if r["token"].startswith(f"executor@{cred.sb.env['RUN_ID']}-")]
+            asked = [r for who, r in service.asked_by("jobs") if who.startswith(f"executor@{cred.sb.env['RUN_ID']}-")]
             assert len(asked) == 1 and len(asked[0]["args"].get("running") or []) == 1, f"JOB-13, JOB-08: {asked}"
             assert not entries(cred, "exit"), "JOB-13: an on_exit hook ran"
             assert cred.service.executor.answers(), "JOB-13: the user's executor, refused, ended"

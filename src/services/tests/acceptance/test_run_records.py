@@ -20,6 +20,8 @@ import threading
 
 import pytest
 
+from support.harness import REPO
+
 from acceptance.services import (ADDRESSES, SANDBOX, STATE, TOKENS, ask, close_run, manifest_file, open_run, shown,
                                  token, until)
 
@@ -191,9 +193,11 @@ def test_SBX_18_of_two_that_change_one_record_at_once_neither_undoes_the_other(r
 
 # A process that asks for the sweep and holds it until it ends: what it was answered, then nothing.
 HOLDER = """import socket, sys
-s = socket.create_connection((sys.argv[1], int(sys.argv[2])))
+sys.path.insert(0, sys.argv[3])
+from acceptance import sealed
+s = sealed.client(socket.create_connection((sys.argv[1], int(sys.argv[2]))), sys.stdin.readline().strip(), "sandbox")
 f = s.makefile("rb")
-for asked in ('{"v":1,"op":"hello","args":{}}', '{"v":1,"op":"sweep","args":{},"token":"%s"}' % sys.stdin.readline().strip()):
+for asked in ('{"v":2,"op":"hello","args":{}}', '{"v":2,"op":"sweep","args":{}}'):
     s.sendall(asked.encode() + b"\\n")
     said = f.readline()
 print(said.decode().strip(), flush=True)
@@ -210,7 +214,7 @@ def swept(records) -> dict:
 def test_SBX_19_while_one_holds_the_sweep_another_is_refused_until_the_first_is_gone(records, how):
     """SBX-19: a process holds the sweep on its connection: two that ask for it meanwhile are refused, `conflict`;
     once that process has closed its connection, or was killed, it is there to be had again."""
-    holder = subprocess.Popen([sys.executable, "-c", HOLDER, *map(str, records.d.address)], stdin=subprocess.PIPE,
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, *map(str, records.d.address), str(REPO / "tests")], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True)
     try:
         holder.stdin.write(token(records.home, "driver") + "\n")  # never on a command line (SVC-32)

@@ -614,7 +614,7 @@ def drop_holds() -> None:
 
 class StandIn:
     """What answers at the address of the service `name` of `home` in its place, a server of the test's: `.heard` every
-    request as it came, `.callers` each connection's identity. `holds`: the key it does the handshake with (SEC-97): the `right`
+    request as it came, `.callers` each connection's identity, `.asked_by(op)` (identity, request) each. `holds`: the key it does the handshake with (SEC-97): the `right`
     one, as the user's service has it; a `wrong` one; `another` service's; or `none`: it answers in plain JSON, as a service of stage 3 would.
     Its hello lists `ops` ({op: {"args", "stream", "callers"}}); any other
     request is answered by `answer(request)`: the answer (a dict), lines to send one after another (a list, or whatever
@@ -626,6 +626,7 @@ class StandIn:
         self.reply = answer or (lambda request: {"ok": None})
         self.heard: list[dict] = []
         self.callers: list[str] = []
+        self.whose: list[tuple[str, dict]] = []
         self.tries = 0
         self.conns: list = []
         self.brought: list = []  # (a connection, an op it brought)
@@ -655,6 +656,9 @@ class StandIn:
     def asked(self, op: str) -> list[dict]:
         return [r for r in list(self.heard) if r.get("op") == op]
 
+    def asked_by(self, op: str) -> list[tuple[str, dict]]:
+        return [(who, r) for who, r in list(self.whose) if r.get("op") == op]
+
     def _accept(self) -> None:
         while True:
             try:
@@ -680,9 +684,11 @@ class StandIn:
                 conn.sendall(json.dumps({"ok": {"service": self.name, "v": 2, "ops": self.ops}}).encode() + b"\n")
                 sealed.silent(conn)
                 return
-            line = sealed.server(conn, self.keys)
+            named: list[str] = []
+            line = sealed.server(conn, lambda identity: named.append(identity) or self.keys(identity))
             with line.makefile("rb") as f:
                 for said in f:
+                    self.whose.append((named[-1], json.loads(said)))
                     if not self._answered(line, conn, json.loads(said)):
                         return
 

@@ -57,7 +57,7 @@ def opened(home, run, hold=True, name=DATA):
 def test_SVC_76_SVC_82_hold_run_is_a_stream_of_the_drivers_and_open_run_takes_no_process(data):
     """SVC-76, SVC-27: `hold_run` takes the run's id, streams, and is the driver's alone; SVC-82: open_run takes no
     process ID: one handed is an arg it does not take (SVC-19)."""
-    with data.wire(None) as w:
+    with data.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     assert ops.get("hold_run") == {"args": {"run": {"type": "string", "required": True}}, "stream": True, "callers": ["driver"]}, \
         f"SVC-76: {ops.get('hold_run')}"

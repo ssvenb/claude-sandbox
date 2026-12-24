@@ -175,7 +175,7 @@ def raw(directory, line: bytes) -> dict:
         s.connect(str(os.path.join(directory, delegation.SOCKET)))
         reader = s.makefile("rb")
         try:
-            s.sendall(json.dumps({"v": 1, "op": "hello", "args": {}}).encode() + b"\n")
+            s.sendall(json.dumps({"v": 2, "op": "hello", "args": {}}).encode() + b"\n")
             hello = json.loads(reader.readline() or b"null")
             assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello on the run's socket answered {hello}"
             s.sendall(line)
@@ -354,7 +354,7 @@ def test_ORC_65_start_and_resume_beyond_max_sessions_are_refused(world):
 # --- ORC-159: what the service refuses on a run's socket ------------------------------------------
 
 def line(op, **args):
-    return json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n"
+    return json.dumps({"v": 2, "op": op, "args": args}).encode() + b"\n"
 
 
 # ORC-159's refusals (ORC-216: one naming no tool of ORC-55 with the kind unknown_op, every other with bad_request).

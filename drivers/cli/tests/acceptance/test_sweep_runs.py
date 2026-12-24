@@ -27,7 +27,9 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import ENVIRONMENT, SANDBOX, Wire, drop_block, manifest, needs_services, new_block, shown
+from acceptance import sealed
+from acceptance.services import (ENVIRONMENT, SANDBOX, Address, Wire, drop_block, manifest, needs_services, new_block, shown,
+                                 token)
 from support.harness import FakeDocker
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
@@ -340,11 +342,16 @@ def held_at_forget_run(service):
     told, over = threading.Event(), threading.Event()
     home, where = service.home, service.address
     own, spare = (home / ENVIRONMENT).read_text(), new_block()
-    real = ("127.0.0.1", spare.ports[service.service])
+    real = Address(("127.0.0.1", spare.ports[service.service]), service.service)
 
-    def serve(conn):
-        with contextlib.suppress(OSError), conn, conn.makefile("rb") as lines, Wire(real, timeout=None) as onward:
-            for line in lines:
+    def serve(plain):
+        named = []
+
+        def key(identity):  # it has the user's service key, as no attacker has: each end's handshake is with the relay (SEC-97)
+            named.append(token(home, identity))
+            return sealed.key(named[-1], service.service)
+        with contextlib.suppress(OSError), plain, sealed.server(plain, key) as conn, Wire(real, named[-1], timeout=None) as onward:
+            for line in conn.makefile("rb"):
                 if json.loads(line)["op"] == "forget_run":
                     told.set()
                     over.wait()

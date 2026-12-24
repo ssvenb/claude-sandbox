@@ -213,7 +213,6 @@ PLACES = {
     "sessions": ("sandbox", "sessions", "record", [SESSION], f"sessions/{SESSION}/meta.json"),
     "conversations": ("sandbox", "conversations", "blob", [SESSION], f"sessions/{SESSION}/state.json"),
     "output": ("sandbox", "output", "log", [SESSION], f"sessions/{SESSION}/out"),
-    "processes": ("sandbox", "processes", "record", [SESSION], f"sessions/{SESSION}/pid"),
     "exits": ("sandbox", "exits", "record", [SESSION], f"sessions/{SESSION}/exit"),
     "tied": ("sandbox", "tied", "record", [RUN], f"sessions/runs/{RUN}/tied.json"),
     "run-records": ("sandbox", "run-records", "record", [RUN_ID], f"runs/{RUN_ID}.json"),
@@ -223,7 +222,7 @@ PLACES = {
     "entries": ("plugin-data", "entries", "log", ["keeper", "notes/a"], "plugin-data/plugins/keeper/notes+a"),
     "a-collection-it-does-not-list": ("agent", "marks", "record", ["a/b", "c"], "agent/marks/a+b/c"),
 }
-KEPT = {"processes": 4242, "exits": -9}  # what these files hold: a number; the others an object, or bytes
+KEPT = {"exits": -9}  # what this file holds: a number; the others an object, or bytes
 
 
 def item(where: str) -> tuple:
@@ -243,14 +242,15 @@ def read(store, shape, collection, key):
 @pytest.mark.parametrize("where", PLACES)
 def test_STO_12_an_item_an_installation_already_has_is_read_where_it_lies(home, opens, where):
     """STO-12: a file as the services kept it before there was a port, at the place ARCHITECTURE.md gives for its
-    collection, beside what is no item there (the socket a service left there before it had an address, a lock, a run's other files): read, listed alone,
-    and put again there."""
+    collection, beside what is no item there (the socket a service left there before it had an address, a lock, the process ID and the socket a session's
+    holder left before SVC-82, a run's other files): read, listed alone, and put again there."""
     service, collection, shape, key, place = PLACES[where]
     field, value, data = item(where)
     file = home / STATE / place
     file.parent.mkdir(parents=True, mode=0o700)
     file.write_bytes(data)
-    for beside in (home / STATE / DIRECTORIES[service] / "daemon.sock", file.parent / ".lock", file.parent / ".sweep.lock"):
+    for beside in (home / STATE / DIRECTORIES[service] / "daemon.sock", file.parent / ".lock", file.parent / ".sweep.lock",
+                   *(home / STATE / "sessions" / SESSION / name for name in ("pid", "sock") if service == "sandbox")):
         beside.parent.mkdir(parents=True, exist_ok=True)
         beside.touch()
     store = opens(service, {collection: (shape, len(key))})

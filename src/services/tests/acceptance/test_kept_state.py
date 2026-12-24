@@ -4,6 +4,7 @@ port's own storing.py); and a service started after the update reads what an ins
 files as the services wrote them before there was a port."""
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -111,21 +112,27 @@ def before_the_update(home, folder: str, files: dict) -> None:
         d.chmod(0o700)
 
 
-def test_STO_12_the_sessions_of_before_the_update_are_there_with_their_conversations(home, serve):
-    """STO-12: a session's files as the service wrote them (meta.json, state.json, out, pid, exit): the daemon
-    started on them lists the session, ended as it had, with its title and its conversation."""
+def test_STO_12_the_sessions_of_before_the_update_are_there_with_their_conversations(home, serve, request):
+    """STO-12: a session's files as the service wrote them (meta.json, state.json, out, exit), and the
+    process ID it kept then (pid), now another process's: the daemon started on them lists the session, ended as it
+    had, with its title and its conversation; the session is removed, and that process runs on (SVC-82)."""
+    other = subprocess.Popen(["sleep", "300"], start_new_session=True)  # a group of its own, as a session's process had
+    request.addfinalizer(lambda: (other.kill(), other.wait()))
     before_the_update(home, "sessions", {
         "0a1b2c3d/meta.json": {"id": "0a1b2c3d", "ui": "chat", "run_id": "0a1b2c", "key": "p/0a1b2c", "started": 1766000000.5,
                                "meta": {"project": "p", "role": "coder"}, "locks": {}},
         "0a1b2c3d/state.json": {"exit": 0, "events": [{"type": "user", "id": "u1", "text": "the question"},
                                                       {"type": "text", "id": "t1", "text": "the answer-7"}],
                                 "title": "An old one", "info": {"model": "opus"}, "ready": True, "offset": 0, "sides": {}, "sided": 0},
-        "0a1b2c3d/out": "", "0a1b2c3d/pid": "4194000", "0a1b2c3d/exit": "0"})
+        "0a1b2c3d/out": "", "0a1b2c3d/pid": str(other.pid), "0a1b2c3d/exit": "0"})
     serve("sandbox")
     [s] = ok(ask(home, "list", name=SANDBOX[1]))
     assert (s["id"], s["exit"], s["title"], s["meta"]["project"]) == ("0a1b2c3d", 0, "An old one", "p"), s
     said = json.dumps(ok(ask(home, "snapshot", {"id": "0a1b2c3d"}, name=SANDBOX[1])))
     assert "the question" in said and "the answer-7" in said, f"STO-12: the conversation is not there: {said[:800]}"
+    ok(ask(home, "remove", {"id": "0a1b2c3d"}, name=SANDBOX[1]))
+    assert ok(ask(home, "list", name=SANDBOX[1])) == []
+    assert other.poll() is None, "SVC-82: the process whose ID an old pid file holds was signalled"
 
 
 def test_STO_12_the_open_runs_and_the_plugins_data_of_before_the_update_are_there(home, serve):

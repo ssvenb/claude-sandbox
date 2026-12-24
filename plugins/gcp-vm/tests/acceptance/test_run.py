@@ -2,7 +2,6 @@
 › VM and agent tools' VM-51; SECURITY.md › Plugins › gcp-vm): the settings the VM is made from, what
 stops a run before its broker starts, the broker's identity, what the container gets, and what the
 run keeps on the host (SEC-73, SEC-82, VM-106, DATA-10)."""
-import pathlib
 import json
 import os
 import stat
@@ -10,7 +9,7 @@ import stat
 import pytest
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
-from acceptance.services import ask
+from acceptance.services import ask, run_credentials
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -243,19 +242,17 @@ def test_VM_101_VM_107_the_container_gets_the_brokers_socket_alone_and_no_google
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
     mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
-    # VM-73 adds the agent's own key, read-only in /run/credentials: the agent's, not the broker's
-    creds = [m for m in mounts if m[1] == "/run/credentials"]
-    others = [m for m in mounts if m[1] != "/run/credentials"]
-    assert len(others) == 1 and len(creds) <= 1, mounts
-    mode, target, source = others[0]
+    assert len(mounts) == 1, mounts
+    mode, target, source = mounts[0]
     assert mode == "ro" and target == "/run/gcp-vm"
     assert os.listdir(source) == ["vm.sock"] and stat.S_ISSOCK(os.stat(os.path.join(source, "vm.sock")).st_mode)
     key = gcp.vm("key").stdout.decode()
-    for mode, _, source in creds:
-        assert mode == "ro", creds
-        files = [p for p in pathlib.Path(source).rglob("*") if p.is_file()]
-        assert all(p.read_text() == key for p in files), "something but the agent's key is in /run/credentials"
-    text = "\n".join(e for e in stage.spec.entries if ":/run/credentials:" not in e)
+    # VM-73 adds the agent's own key, in /run/credentials: the agent's, not the broker's
+    files = {p.name: p.read_text() for p in run_credentials(stage).rglob("*") if p.is_file()}
+    assert "PRIVATE KEY" in key and list(files.values()) == [key], f"not the agent's key alone is in /run/credentials: {sorted(files)}"
+    others = [e for e in stage.spec.entries if not e.startswith("secret:/run/credentials:")]
+    assert not [e for e in others if e.startswith(("secret:", "volume:"))], f"VM-101: more than the socket and the agent's key: {others}"
+    text = "\n".join(others)
     assert SA not in text and "ed25519" not in text and "credential" not in text.lower()
     assert gcp.gce.bodies[NAME]["serviceAccounts"] == []
 

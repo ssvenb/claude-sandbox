@@ -76,7 +76,9 @@ class Up:
         self.runs, self.id = runs, run_id
         self.agent, self.demo, self.closed = f"sandbox-{run_id}", f"claude-sandbox-demo-{run_id}", f"claude-sandbox-closed-{run_id}"
         runs.cred.sb.env["RUN_ID"] = run_id
+        self.image = None
         self.proc = runs.cred("beside", popen=True, **env)
+        runs.up.append(self)  # before it is up: one that does not come up is cleared away too
         up = until(lambda: self.proc.poll() is not None or "ready" in real_docker.docker("logs", self.agent, check=False), 90, 0.3)
         assert up and self.proc.poll() is None, f"the run's container did not come up: {self.said() if self.proc.poll() is not None else 'the run goes on'}"
         self.image = real_docker.container(self.agent)["Image"]
@@ -109,8 +111,7 @@ class Runs:
     def start(self, run_id=None, **env) -> Up:
         """A run brought up, with its two containers beside it."""
         self.ids.append(run_id or os.urandom(3).hex())
-        self.up.append(Up(self, self.ids[-1], **{"BESIDE": "1", **env}))
-        return self.up[-1]
+        return Up(self, self.ids[-1], **{"BESIDE": "1", **env})
 
     def networks(self) -> list[dict]:
         """What Docker has of networks in the test's range."""
@@ -125,18 +126,31 @@ class Runs:
         return found
 
     def close(self):
-        for run in self.up:
-            if run.proc.poll() is None:
-                os.killpg(run.proc.pid, signal.SIGKILL)
-                run.proc.wait(10)
-        for run_id in self.ids:
-            for name in (f"sandbox-{run_id}", *(f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "names"))):
-                real_docker.docker("rm", "--force", name, check=False)
-        for n in self.networks():
-            real_docker.docker("network", "rm", n["Name"], check=False)
-        for image in {run.image for run in self.up}:
-            real_docker.docker("rmi", image, check=False)
-        self.held.release()
+        """Nothing of the test's is left in Docker, however it ended: first what would make more of it is gone, the runs' processes and
+        the sandbox service, then the containers, those on a network of the test's range among them, and the networks."""
+        try:
+            for run in self.up:
+                if run.proc.poll() is None:
+                    os.killpg(run.proc.pid, signal.SIGKILL)
+                    run.proc.wait(10)
+            if self.cred.service is not None and self.cred.service.sandbox is not None:
+                self.cred.service.sandbox.stop()
+        finally:
+            images = {run.image for run in self.up if run.image}
+            names = {f"sandbox-{run_id}" for run_id in self.ids}
+            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "names") for run_id in self.ids}
+            names |= {c["Name"] for n in self.networks() for c in n["Containers"].values()}
+            for name in names:
+                if name.startswith("sandbox-") and (found := real_docker.container(name)):
+                    images.add(found["Image"])
+                real_docker.docker("rm", "--force", "--volumes", name, check=False)
+            for n in self.networks():
+                real_docker.docker("network", "rm", n["Name"], check=False)
+            for image in images:
+                real_docker.docker("rmi", image, check=False)
+            left = [n["Name"] for n in self.networks()]
+            self.held.release()
+        assert not left, f"the test's networks are left in Docker: {left}"
 
 
 @pytest.fixture

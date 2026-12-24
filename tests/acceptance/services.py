@@ -1054,6 +1054,16 @@ def executors_of(home) -> list[UsersExecutor]:
     return [e for e in RUNNING if e.home == Path(home) and e.answers()]
 
 
+def run_credentials(stage) -> Path:
+    """The directory on this machine of the run's credentials, which a stage (support.plugins' `hosted`) has mounted at
+    /run/credentials: a secret of the runtime port, `credentials/<run>` (CRED-01, SVC-40; its place: RTM-13)."""
+    handed = [e for e in stage.spec.entries if e.split(":")[0] in ("mount", "volume", "secret") and "/run/credentials" in e.split(":")[1:3]]
+    prefix = "secret:/run/credentials:credentials/"
+    assert len(handed) == 1 and handed[0].startswith(prefix), \
+        f"CRED-01, SVC-40: /run/credentials is not the run's credentials, a secret, mounted once: {handed}"
+    return Path(stage.env["HOME"]) / STATE / "credentials/runs" / handed[0].removeprefix(prefix) / "credentials"
+
+
 def host_environment(home, env) -> Path:
     """The shared harness's, and what install.sh leaves beside the environment file it writes (prepare()): the services'
     addresses in it, the driver's and the user's executor's tokens."""

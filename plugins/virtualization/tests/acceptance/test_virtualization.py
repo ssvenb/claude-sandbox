@@ -86,7 +86,11 @@ def test_VIRT_08_a_daemon_that_exits_or_does_not_answer_is_warned_of_and_the_boo
 
 
 def test_VIRT_08_a_daemon_that_answers_is_not_warned_of(sb, root_stage):
-    """VIRT-08: the daemon answers: no warning."""
+    """VIRT-08: the daemon answers: no warning. (`ip` and `dnsmasq`, which the stage may start a resolver
+    with for VIRT-10, are stand-ins that succeed, as root's do in the sandbox. What the stage says where
+    they fail, no requirement says, and nothing here checks.)"""
+    sb.stub("ip", "exit 0\n")
+    sb.stub("dnsmasq", "exit 0\n")
     sb.stub("sleep", "exit 0\n")
     sb.stub("dockerd", "exec sleep-for-real 5\n")
     real_sleep = next(p for p in ("/bin/sleep", "/usr/bin/sleep") if os.path.exists(p))

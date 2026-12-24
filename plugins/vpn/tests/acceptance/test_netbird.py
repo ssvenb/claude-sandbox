@@ -252,7 +252,7 @@ def test_NB_04_NB_11_the_pat_goes_to_the_management_servers_rest_api_alone(sb, a
     run = sb.plugin("vpn").ok()
     assert posts(api), "no setup key was minted"
     assert all(r["path"].startswith("/api/") for r in api.requests), api.calls()
-    assert PAT not in "".join(run.spec) and PAT not in run.out + run.err
+    assert PAT not in "".join(run.spec) + repr(run.files) and PAT not in run.out + run.err
     assert PAT not in " ".join(run.build_args)
 
 
@@ -306,12 +306,12 @@ def test_NB_06_a_netbird_setup_key_stops_the_run_saying_to_use_a_netbird_pat(sb,
 def test_NB_14_SEC_10_CRED_02_the_minted_setup_key_is_a_file_of_its_own_in_run_credentials_never_a_variable(
         sb, api, nb_pat, services, make_netbird, hosted):
     """NB-14, SEC-10: the setup key minted from the netbird-pat reaches the container only as a file
-    of its own in /run/credentials (mounted read-only), never as a variable. CRED-02: it is put with
-    the credentials service: the /run/credentials mounted read-only is the run's credentials directory
-    under $HOME/.local/state/claude-sandbox/credentials, and the key's file there is its owner's alone
+    of its own in /run/credentials, never as a variable. CRED-02: it is put with the credentials
+    service: /run/credentials is the run's credentials, a secret of the runtime port (CRED-01, which
+    mounts it read-only: RTM-14), and the key's file there is its owner's alone
     (mode 0600)."""
-    from pathlib import Path
     from support.plugins import credentials_of
+    from acceptance.services import run_credentials
     nb_pat(api)
     services(make_netbird())
     stage = hosted("vpn")
@@ -322,12 +322,8 @@ def test_NB_14_SEC_10_CRED_02_the_minted_setup_key_is_a_file_of_its_own_in_run_c
         "NB-14: the setup key is handed over in a variable"
     files = [n for n, v in credentials_of(stage).items() if v.strip() == minted[0]]
     assert len(files) == 1, f"NB-14: no file of /run/credentials holds the setup key alone: {credentials_of(stage)}"
-    assert any(e.startswith("mount:ro:/run/credentials:") for e in entries)
-    root = (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
-    mounts = [Path(e.rsplit(":", 1)[1]) for e in entries if e.startswith("mount:ro:/run/credentials:")]
-    served = [m for m in mounts if m.resolve().is_relative_to(root)]
-    assert served, f"CRED-02: /run/credentials is not the credentials service's directory under {root}: {mounts}"
-    files = [f for m in served for f in m.iterdir() if f.read_text().strip() == minted[0]]
+    served = run_credentials(stage)
+    files = [f for f in served.iterdir() if f.read_text().strip() == minted[0]]
     assert len(files) == 1, f"CRED-02: the credentials service's directory holds no file of the setup key alone: {served}"
     assert files[0].stat().st_mode & 0o777 == 0o600, f"CRED-02: {files[0]} is not mode 0600"
 

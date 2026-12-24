@@ -162,7 +162,8 @@ def test_SEC_106_a_network_that_is_not_the_callers_is_as_if_there_were_none(brok
     there = f"cs-{ME}-{name}" if whose in strangers else name
     assert there in real_docker.networks(), "SEC-106: it was removed"
     assert there not in real_docker.networks_of(mine)
-    assert broker.ok("network.list", labels={}) == [n for n in broker.ok("network.list", labels={}) if n["name"] not in strangers.values()]
+    listed = {n["name"] for n in broker.ok("network.list", labels={})}  # asked once: other tests' networks come and go meanwhile
+    assert not listed & set(strangers.values()), f"SEC-106: network.list gives those that are not the caller's: {listed}"
 
 
 @pytest.mark.parametrize("whose", ["another's", "nobody's"])

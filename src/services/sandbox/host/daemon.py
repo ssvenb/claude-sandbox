@@ -587,8 +587,16 @@ class Sandbox(Service):
         if ending is None or not ending.state.get("job"):
             super()._leave(run_id)
         elif run_id not in self.runs:
-            self.kept("record.put", collection="runs", key=[run_id],
-                      value={"run": run_id, "args": ending.args, "state": {"job": ending.state["job"]}, "closing": True})
+            self._keep_closing(ending)
+
+    def closes(self, run) -> None:
+        """Marked so before anybody finds the run closed: a daemon that goes from here on takes it back as a closing one."""
+        if run.state.get("job"):
+            self._keep_closing(run)
+
+    def _keep_closing(self, run) -> None:
+        self.kept("record.put", collection="runs", key=[run.id],
+                  value={"run": run.id, "args": run.args, "state": {"job": run.state["job"]}, "closing": True})
 
     def end_jobs(self, run) -> None:
         """closing()'s: the run's job is still to run its exit hooks."""

@@ -527,6 +527,10 @@ class Service:
                 if run.closed.is_set():
                     return
                 run.closed.set()
+            try:
+                self.closes(run)
+            except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
+                self.log.warning(f"run {run.id}: that it closes could not be kept: {e}; the run is closed all the same")
             with self.lock:
                 for of in (self.runs, self.leaving):
                     if of.get(run.id) is run:
@@ -539,6 +543,9 @@ class Service:
                 except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
                     self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
         self.log.info(f"run {run.id}: closed")  # LOG-21
+
+    def closes(self, run: Run) -> None:
+        """The run is about to close: nobody was told so yet (overridden)."""
 
     def end_jobs(self, run: Run) -> None:
         if self.jobs is not None:

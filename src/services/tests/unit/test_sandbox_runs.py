@@ -202,6 +202,18 @@ def test_SBX_05_an_executor_that_was_away_as_its_run_closed_is_told_so_once_it_i
     assert said == {"end": job}
 
 
+def test_SBX_04_a_closing_run_is_kept_as_one_before_anybody_is_told_it_is_closed(sb, monkeypatch):
+    """Regression: a daemon killed right after its first refusal left the record of an open run, taken back as one."""
+    sb.open()
+    sb.executor().ok().job()
+    seen = []
+    real = sb.svc.end_jobs
+    monkeypatch.setattr(sb.svc, "end_jobs", lambda run: (seen.append(sb.record()), real(run)))  # the first of closing it
+    closing(sb)
+    until(lambda: seen)
+    assert seen[0]["closing"] is True and seen[0]["state"]["job"]
+
+
 def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are_gone(sb, monkeypatch):
     """Regression: close_run answered at once, and a daemon that stopped then never asked for their removal."""
     going, gone = threading.Event(), threading.Event()

@@ -110,9 +110,9 @@ def board(tmp_path, browser, ui_dist):
     # The polling service's jobs are the stand-in's, which answers from web.json beside it: the job executors' command.
     tool(sandbox / "poll_job.py", (REPO / "tests/stubs/poll_job.py").read_text())
     executor = sandbox / "src/interfaces/driver/host/executor.py"
-    job = 'str(HERE / "views.py")'
+    job = 'str(HERE / "views.py"), "job"]'
     assert job in executor.read_text()
-    executor.write_text(executor.read_text().replace(job, repr(str(sandbox / "poll_job.py"))))
+    executor.write_text(executor.read_text().replace(job, f'{str(sandbox / "poll_job.py")!r}]'))
     tool(tmp_path / "bin/docker", DOCKER)
     tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
     project = tmp_path / "proj"

@@ -25,10 +25,11 @@ FILE = ".config/claude-sandbox/environment"
 SERVICES = ["web UI server", "delegation service", "session daemon", "polling service", "orchestrator driver", "job executor"]
 # the orchestrator driver: ORC-301; the user's job executor: JOB-04
 # What a service took from the file shows where it can be seen: the web UI server says what it serves,
-# a service daemon's environment (the session daemon's, the polling service's, the delegation service's) and the job executor's
+# a service daemon's environment (the session daemon's, the polling service's, the delegation service's)
 # is in /proc; what the orchestrator driver took (ORC-301) shows in the triggers it keeps
-# (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py).
-TAKES = ["web UI server", "session daemon", "polling service", "delegation service", "job executor"]
+# (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor took (JOB-04), in its jobs
+# (src/services/tests/acceptance/test_job_executor.py).
+TAKES = ["web UI server", "session daemon", "polling service", "delegation service"]
 
 
 def env_file(home: Path) -> Path:
@@ -248,7 +249,7 @@ def environment_file(home: Path, env: dict) -> Path:
 
 @pytest.mark.parametrize("service", TAKES)
 def test_inst_90_each_service_takes_the_files_settings_over_those_it_inherited(home, service):
-    """INST-90, JOB-04: PATH, SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES from the file over the inherited ones."""
+    """INST-90: PATH, SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES from the file over the inherited ones."""
     (theirs := home / "theirs").mkdir()
     (theirs / "projects").mkdir()
     path = f"{home}/file-bin:{os.environ['PATH']}"
@@ -420,7 +421,7 @@ def test_inst_90_each_service_leaves_CLAUDE_SANDBOX_LOG_unset_where_the_file_lac
 # --- LOG-17: a service that cannot start logs why ------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["missing", "world-writable"])
-@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("service", [s for s in SERVICES if s != "job executor"])  # LOG-17 names the services' daemons
 def test_LOG_17_a_service_that_cannot_start_logs_one_error_line_naming_why(home, service, how):
     """LOG-17 (INST-91, INST-94): the environment file missing or refused: the service logs one error
     line of its diagnostics naming why (the file) before it exits with a status other than 0. Its

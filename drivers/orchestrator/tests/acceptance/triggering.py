@@ -25,6 +25,7 @@ from acceptance.delegation_service import Delegating, run_env
 from acceptance.polling import Served
 from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
+from acceptance.services import needs_services
 
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -55,6 +56,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
     service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
     driver's log so far; `hub.served`: the polling service."""
+    needs_services()
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
     (settings / "groups").mkdir()

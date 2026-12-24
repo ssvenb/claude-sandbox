@@ -29,6 +29,7 @@ import pytest
 from acceptance.checkout import checkout
 from acceptance.services import ENVIRONMENT, SANDBOX, Wire, drop_block, manifest, new_block, shown
 from support.harness import FakeDocker
+from acceptance.services import needs_services
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
 
@@ -161,6 +162,7 @@ class Machine:
 
 @pytest.fixture
 def machine(sb, short_tmp, credentials_service):  # noqa: F811  the fixture, by name
+    needs_services()
     copy = checkout(sb.tmp / "checkout")
     if credentials_service is not None:  # the services' jobs (the polling service's sources) are that checkout's
         credentials_service.root = copy.root

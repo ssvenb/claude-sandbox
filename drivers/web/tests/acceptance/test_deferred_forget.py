@@ -23,6 +23,7 @@ from support.web import STUB
 from acceptance.checkout import checkout
 from domain import sessions, state
 from interfaces.driver.host import runs, views
+from acceptance.services import needs_services
 
 BRANCH = "feature/zz9"
 PROJECT = "p"
@@ -143,6 +144,7 @@ class Machine:
 
 @pytest.fixture
 def machine(sb, tmp_path, monkeypatch, credentials_service):
+    needs_services()
     m = Machine(sb, tmp_path, monkeypatch, credentials_service)
     yield m
     for s in list(state.sessions.values()):

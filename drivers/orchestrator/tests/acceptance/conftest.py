@@ -51,7 +51,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, load
 
-from acceptance.services import (SANDBOX, Daemon, drop_block, drop_holds, host_environment, new_block, prepare,
+from acceptance.services import (needs_services, SANDBOX, Daemon, drop_block, drop_holds, host_environment, new_block, prepare,
                                  service_daemon, shown)
 from acceptance.services import until as waiting
 from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, run_env, split
@@ -290,6 +290,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     is an error); `.github` the stand-in GitHub, project app (group work) its repo o/app; `.group`
     the group's file's settings, `.project` app's, `.write()` writes them again; `.answers` every
     answer the agent got (texts)."""
+    needs_services()
     from support.poll import leave
     gh = FakeGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
@@ -476,6 +477,7 @@ def delegation_home():
     """A HOME with a short path, as install.sh leaves it for the services (the environment file, the
     service key), its session daemon (the sandbox service's) answering; everything started in it
     stopped at the end."""
+    needs_services()
     block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}

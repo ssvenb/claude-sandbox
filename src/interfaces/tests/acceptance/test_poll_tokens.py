@@ -8,6 +8,7 @@ from support.harness import REPO
 from acceptance.services import host_environment
 
 from interfaces.driver.host import views
+from acceptance.services import needs_services
 
 READER = """
 def s(view):
@@ -28,6 +29,7 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
     """`view_of(host_tokens)`: project "project" whose group's file holds token-auth's `hostTokens`
     as given (as if edited by hand), a plugin.py whose source says the github-app token its view
     gets, the real token-auth whose App's minter says "tok"; the polling service started on it."""
+    needs_services()
     root = sb.tmp / "plugins"
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))

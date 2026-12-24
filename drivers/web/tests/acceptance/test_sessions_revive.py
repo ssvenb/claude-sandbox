@@ -22,6 +22,7 @@ from support.web import STUB
 
 from acceptance.services import SANDBOX, drop_block, new_block, prepare, service_daemon, until
 from interfaces.driver.host import runs, sessions
+from acceptance.services import needs_services
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -40,6 +41,7 @@ runpy.run_path(main, run_name="__main__")
 @pytest.fixture
 def machine():
     """HOME, its services' environment file and one project, `proj`; the stand-in run.sh and docker in its bin/."""
+    needs_services()
     block = new_block()
     home = Path(tempfile.mkdtemp(prefix="sbr-", dir="/tmp"))
     (home / "bin").mkdir()

@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
+from acceptance.services import needs_services
 
 
 # --- HTTPS servers of the test's, behind a proxy of its own ---------------------------------------
@@ -228,6 +229,7 @@ class Proxy:
 @pytest.fixture
 def proxy(sb):
     """start(routes, env) → Proxy, the routes served for a run of their own; its upstream is .upstream."""
+    needs_services()
     started = []
     upstream = Upstream()
 

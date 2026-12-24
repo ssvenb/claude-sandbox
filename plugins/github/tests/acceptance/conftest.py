@@ -12,6 +12,7 @@ import pytest
 from support.harness import FakeDocker, load
 
 from interfaces.driver.host import runs
+from acceptance.services import needs_services
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
@@ -41,6 +42,7 @@ def run(sb, short_tmp, github):
     sb.env.update(TMPDIR=str(short_tmp), SEEN=str(sb.tmp / "seen.json"))
 
     def go(config, *args, **env):
+        needs_services()
         sb.config({**BASE, **config})
         (sb.tmp / "seen.json").unlink(missing_ok=True)
         done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
@@ -332,6 +334,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     """The github plugin's forge operations as the driver asks for them (see above): `.provided(name,
     arg)` → (its answer, None) or (None, the error as text); `.github` the stand-in GitHub (project app,
     group work, its repo o/app); `.group` and `.project` the files' settings, `.write()` writes them again."""
+    needs_services()
     from interfaces.driver.host import views
     gh = RestGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")

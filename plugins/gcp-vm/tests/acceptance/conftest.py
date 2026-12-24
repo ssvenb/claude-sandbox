@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from acceptance.services import DATA, STATE, close_run, run_entries
 from support.harness import REPO, load
+from acceptance.services import needs_services
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 fake_ssh = load("plugins/gcp-vm/tests/acceptance/fake_ssh.py")
@@ -423,6 +424,7 @@ class Gcp:
 
 @pytest.fixture
 def gcp(sb, hosted, short_tmp):
+    needs_services()
     gce = Gce()
     server = fake.Server(gce)
     server.handle_error = lambda *args: None  # a call dropped on purpose (Gce.unreachable) is not news

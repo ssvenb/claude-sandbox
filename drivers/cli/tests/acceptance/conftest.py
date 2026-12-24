@@ -14,6 +14,7 @@ import pytest
 from support.harness import REPO
 
 from interfaces.driver.host import sessions
+from acceptance.services import needs_services
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
@@ -85,6 +86,7 @@ def state(sb, tmp_path, monkeypatch):
 def cli(sb, state):
     """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script;
     `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client."""
+    needs_services()
     fake = sb.docker(on_start=AGENT)
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))

@@ -24,6 +24,7 @@ from acceptance.checkout import checkout
 from acceptance.services import host_environment, POLL, SANDBOX, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
+from acceptance.services import needs_services
 
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
@@ -81,6 +82,7 @@ def pages(tmp_path, ui_dist):
     """The server, project "proj" with plugin "pages" enabled, and a session resuming run 0a1b2c:
     `pages.ask(name, arg=None, run="0a1b2c")` the page command's answer (status, JSON);
     `pages.log()` what the commands logged; `pages.mirror` the run's mirror."""
+    needs_services()
     own = checkout(tmp_path / "checkout")
     shutil.copytree(REPO / "drivers/web", own.root / "drivers/web",
                     ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))

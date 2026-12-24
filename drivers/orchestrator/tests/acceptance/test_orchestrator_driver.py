@@ -18,6 +18,7 @@ from acceptance.delegation_service import (DRIVER_UNIT, Delegating, Orchestrator
 from acceptance.services import ADDRESSES, SANDBOX, Wire, host_environment, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
+from acceptance.services import needs_services
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -76,6 +77,7 @@ class OneProcess:
 def apart(tmp_path, short_tmp, monkeypatch, request):
     """`apart.service` and `apart.orchestrator`, neither started; `apart.open(run, group, role)` a run
     opened on the service and its socket served: its directory; `apart.held` the sessions."""
+    needs_services()
     if not split():
         return OneProcess()
     settings = tmp_path / "settings"

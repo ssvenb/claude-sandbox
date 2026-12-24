@@ -26,6 +26,7 @@ from acceptance.polling import Served
 from acceptance.services import POLL, SANDBOX, Hold, host_environment, let_go, open_run, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import delegation, sessions
+from acceptance.services import needs_services
 
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -95,6 +96,7 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     delegation service by the driver and its socket served (ORC-61, ORC-216), and its agent (an
     Agent) on it; `world.close(run_id)` closes the socket as a run's host stage does at its end
     (ORC-62); `world.held`: the session daemon's client; `world.driver`: the driver's side."""
+    needs_services()
     (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
@@ -188,6 +190,7 @@ def raw(directory, line: bytes) -> dict:
 def served(short_tmp):
     """HOME's delegation service and orchestrator driver as their systemd user units start them, each a
     process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
+    needs_services()
     home = short_tmp / "svc-home"  # short: a run's socket under it (ORC-59)
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",

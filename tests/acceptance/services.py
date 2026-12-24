@@ -39,7 +39,7 @@ install.sh and systemd have it answer on a user's machine (SVC-03, JOB-03): its 
 key and tokens written where install.sh writes them (INST-88, SVC-29, SEC-99), the daemon started just before the test's
 body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it, with
 every process the test left behind that was handed its block (a run's executor, a session's holder). A checkout without
-the service yet (no service.json) starts none.
+the service, or whose service has no port in its manifest and so listens at no address, starts none.
 """
 from __future__ import annotations
 
@@ -243,6 +243,20 @@ def command(name: str = "credentials", root: Path = REPO) -> list[str]:
     return [str(program) if program.exists() else words[0], *words[1:]]
 
 
+def over_tcp(name: str = "credentials", root: Path = REPO) -> bool:
+    """Whether the checkout `root` has the service, and at an address (SVC-71): its manifest declares its port (SVC-73). One
+    without listens on no address: nothing is started and waited for."""
+    return isinstance((manifest(name, root) or {}).get("port"), int)
+
+
+def needs_services(root: Path = REPO) -> None:
+    """For a test that starts a run or a server of the sandbox's: fails at once, not after every wait of its own (SVC-08: 10 s
+    a service), in a checkout whose services listen at no address, or that has no job executor to run their jobs."""
+    for name in ("sandbox", "agent", "credentials", data_folder(root), "credproxy", "poll"):
+        assert over_tcp(name, root), f"SVC-71, SVC-73: {manifest_file(name, root)} declares no port: the service listens at no address"
+    assert has_executor(root), f"JOB-01, JOB-03: there is no job executor at {Path(root) / EXECUTOR}"
+
+
 def executor_command(root: Path = REPO) -> list[str]:
     """The job executor's command in the checkout `root`: the user's, or, with the token of
     `executor@<run>` in SANDBOX_SERVICE_TOKEN, that run's (JOB-01, JOB-02)."""
@@ -362,8 +376,16 @@ class Daemon:
     def argv(self) -> list[str]:
         return command(self.folder, self.root)
 
+    def ready(self) -> None:
+        """Said at once of a checkout whose service cannot answer at an address, not after a wait for it."""
+        file = manifest_file(self.folder, self.root)
+        assert file.is_file(), f"SVC-02: {file} is missing"
+        assert over_tcp(self.folder, self.root), \
+            f"SVC-71, SVC-73: {file} declares no port: the {self.service} service listens at no address"
+
     def start(self, wait: bool = True, **extra) -> "Daemon":
         self.stop()
+        self.ready()
         with open(self.out, "w") as out:
             self.proc = subprocess.Popen(self.argv(), env={**self.env, **extra}, cwd="/",
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
@@ -722,6 +744,9 @@ class UsersExecutor(Daemon):
     def argv(self) -> list[str]:
         return executor_command(self.root)
 
+    def ready(self) -> None:
+        assert has_executor(self.root), f"JOB-01, JOB-03: there is no job executor at {Path(self.root) / EXECUTOR}"
+
     def stop(self) -> None:
         super().stop()
         if self in RUNNING:
@@ -778,17 +803,17 @@ class Pending:
         env = self.sb._env(self.extra)
         home = Path(env["HOME"])
         folder = data_folder(self.root)
-        if self.data is None and manifest(folder, self.root) is not None:
+        if self.data is None and over_tcp(folder, self.root):
             prepare(home, env)
             self.data = Daemon(home, env, name=DATA, root=self.root, folder=folder).start(wait=wait)
         for attr, (folder, name) in (("sandbox", SANDBOX), ("agent", AGENT), ("poll", POLL), ("credproxy", CREDPROXY)):
-            if getattr(self, attr) is None and manifest(folder, self.root) is not None:
+            if getattr(self, attr) is None and over_tcp(folder, self.root):
                 prepare(home, env)
                 setattr(self, attr, Daemon(home, env, name=name, root=self.root, folder=folder).start(wait=wait))
         if self.executor is None and has_executor(self.root):
             prepare(home, env)
             self.executor = UsersExecutor(home, env, root=self.root).start(wait=wait)
-        if self.daemon is not None or manifest("credentials", self.root) is None:
+        if self.daemon is not None or not over_tcp("credentials", self.root):
             return
         prepare(home, env)
         self.daemon = Daemon(home, env, root=self.root).start(wait=wait)
@@ -903,7 +928,9 @@ def pairs(listed) -> set:
 
 def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | None:
     """The plugin data service's daemon started in `home` (prepared as install.sh leaves it), where
-    none answers there yet: the Daemon to stop, or None."""
+    none answers there yet and the checkout has it at an address: the Daemon to stop, or None."""
+    if not over_tcp(data_folder(root), root):
+        return None
     try:
         with Wire(address_of(home, DATA), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
@@ -921,7 +948,7 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's)
     the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and stopped with it."""
     folder, name = which
-    if manifest(folder, root) is None:
+    if not over_tcp(folder, root):
         return None
     try:
         with Wire(address_of(home, name), timeout=5) as w:

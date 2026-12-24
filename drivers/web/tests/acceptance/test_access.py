@@ -23,7 +23,7 @@ from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
+from acceptance.services import (needs_services, AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
                                  host_environment, manifest, new_block, open_run, service_daemon,
                                  until)
 
@@ -536,6 +536,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
     """The shared `ui` with the services a run is open on answering too, as their units have them: deleting a
     run's last session tells each that the run is gone (SVC-36), and one that does not answer is waited
     for 10 s (SVC-08). The sessions a test leaves are deleted while they still answer."""
+    needs_services()
     env = {"PATH": f"{ui.tmp}/bin:{os.environ['PATH']}", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
     others = [("credentials", "credentials"), (data_folder(), DATA), AGENT, CREDPROXY, DELEGATION]
     started = [Daemon(ui.tmp, env, name=name, folder=folder).start(wait=False)

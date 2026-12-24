@@ -24,6 +24,7 @@ from support.harness import REPO
 from acceptance.services import address_of, host_environment, token
 
 from interfaces.driver.host import views
+from acceptance.services import needs_services
 
 PRELUDE = '''
 import json, os, pathlib, subprocess, time
@@ -85,6 +86,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     configuration with those plugins enabled and a client of the polling service (started on its
     first ask); `.answer(plugin, part)` what a LISTER answers next; `.calls(plugin)` the pids of its
     source's calls so far; `.log()` every line the plugins' code marked."""
+    needs_services()
     # The shipped plugins and the test's, the plugins of a checkout of the test's own: the polling
     # service's jobs run plugin code only from the checkout they run from (SEC-28).
     root = sb.tmp / "plugins"

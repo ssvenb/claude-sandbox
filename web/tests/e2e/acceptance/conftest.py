@@ -26,6 +26,7 @@ from support.harness import REPO
 from support.poll import leave
 
 from acceptance.services import POLL, SANDBOX, host_environment, service_daemon
+from acceptance.services import needs_services
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -171,6 +172,7 @@ def settings(tmp_path, browser, ui_dist, github):
     """The page, its server serving this test's home: `settings.role(entry)` writes role coder's
     github-app token entry for group work, `settings.group(entry)` the group's hostTokens entry;
     `settings.open_role()` / `settings.open_group()` open its sheet with the entry unfolded."""
+    needs_services()
     home = tmp_path / ".config/claude-sandbox"
     (home / "groups").mkdir(parents=True)
     (home / "settings.json").write_text(json.dumps({"groups": ["work"]}))
@@ -274,6 +276,7 @@ def recorded(tmp_path, short_tmp):
     left it, unless `keep` is false (a run whose record this machine does not keep). The board's
     settings get the same roles, and project other once a run of it is recorded. `recorded.drop(run_id)` takes a record off the board's
     machine."""
+    needs_services()
     from acceptance.services import Pending
     from support.harness import Sandbox
 

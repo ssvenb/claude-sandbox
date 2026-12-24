@@ -20,6 +20,7 @@ from acceptance.delegation_service import DRIVER_UNIT, SERVICE_UNIT, Delegating,
 from acceptance.services import StandIn, shown
 
 from interfaces.driver.host import runs
+from acceptance.services import needs_services
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
@@ -42,6 +43,7 @@ def orchestrates_only():
 
 @pytest.fixture
 def run_sh(sb, short_tmp):
+    needs_services()
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = sb.tmp / "auth.json"

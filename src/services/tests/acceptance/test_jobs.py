@@ -1,10 +1,11 @@
 """Acceptance tests of the jobs a service has for a job executor (REQUIREMENTS.md › Services › Jobs: SVC-41 to SVC-46 as
-the service has them, JOB-05 to JOB-07, JOB-10; › Polling service: POLL-31, POLL-44, POLL-45), the executor played by the
+the service has them, JOB-05 to JOB-07, JOB-10, JOB-14; › The sandbox service: SBX-04; › Polling service: POLL-31, POLL-44
+to POLL-47; SECURITY.md: SVC-31 of a run that has closed), the executor played by the
 test: acceptance/services.py's Executor, connected as `executor@<run>` or `executor`, which starts nothing and answers
 as the test says. What an executor itself does with a job is in test_job_executor.py.
 
 Asked of the credentials service, whose `mint` has a run's job for each timed credential and whose `token` has jobs of the
-user's for a plugin without a run; and of the polling service."""
+user's for a plugin without a run; of the sandbox service, whose job is the run's own; and of the polling service."""
 import base64
 import json
 import os
@@ -15,7 +16,7 @@ import time
 import pytest
 
 from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, ask,
-                                 close_run, open_run, token, until)
+                                 close_run, let_go, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -34,7 +35,10 @@ class Asked(threading.Thread):
         self.start()
 
     def run(self):
-        self.said = ask(*self.asked)
+        try:
+            self.said = ask(*self.asked)
+        except OSError as e:  # the service killed meanwhile
+            self.said = {"lost": str(e)}
         self.took = time.monotonic() - self.began
 
     def answer(self, within: float = 30):
@@ -244,6 +248,122 @@ def test_SVC_35_a_run_that_closes_ends_its_jobs(daemon):
         assert "error" in minting.answer(), "SVC-35: a mint of a closed run was answered as done"
 
 
+# --- SVC-31, SBX-04, JOB-14: the run's own job, on the sandbox service ----------------------------------------------
+
+IDLE = ["/bin/sleep", "60"]  # what the sandbox service starts as the run's executor (`executor`): the test is it
+AGENT_OF_RUN = f"agent:claude@{RUN}"
+SAMPLE = {"string": "a", "integer": 10, "number": 1, "boolean": False, "object": {}, "array": []}
+
+
+def with_its_job(home):
+    """The run open on the sandbox service, the test its executor, sent the run's job: (the executor, the job)."""
+    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude", "ENABLED_PLUGINS": ""},
+                    SANDBOX[1], agent="claude", plugins=[], executor=IDLE)
+    assert "ok" in said, said
+    executor = Executor(home, SANDBOX[1], f"executor@{RUN}").ok()
+    job = executor.job()
+    assert (job["kind"], job["args"]) == ("stage", [RUN]), f"SBX-01: {job}"
+    return executor, job
+
+
+def closing_run(home) -> Asked:
+    """close_run, which is answered once the run's job has ended (SBX-04)."""
+    return Asked(home, "close_run", {"run": RUN}, None, SANDBOX[1])
+
+
+def back_with(home, *jobs) -> Executor:
+    """The run's executor connected again, its earlier connection just ended, with `jobs` still running: until the service has
+    heard of that end it may be told `conflict` (JOB-10), and nothing else."""
+    def taken():
+        e = Executor(home, SANDBOX[1], f"executor@{RUN}", running=[j["id"] for j in jobs])
+        if e.first.get("error", {}).get("kind") == "conflict":
+            return e.close()
+        return e
+    found = until(taken, 9, 0.2)  # within the 10 s after which its job would be taken as ended (JOB-12)
+    assert found, "JOB-10: the executor's connection that ended still counts"
+    return found.ok()
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["", "the-daemon-restarted"])
+def test_SVC_31_SBX_04_a_closed_runs_executor_and_job_are_answered_until_the_job_has_ended_and_nothing_else_is(sandbox, restarted):
+    """SVC-31, SBX-04: the run closed while its job still runs its on_exit hooks: the executor's `jobs` (connecting again) and
+    `job`, and the job's `exit_wait` and `runtime`, are not refused as those of a run that is not open; `register_container`
+    (SBX-16) and every other op (`pass_env`) are; the driver finds no run to hold (`not_found`); close_run is answered once
+    the job has ended; from then on `jobs` and `exit_wait` are refused too. The same where the daemon is killed and
+    started again during the hooks."""
+    home = sandbox.home
+    with sandbox.wire(None) as w:
+        ops = w.call("hello")["ok"]["ops"]
+
+    def agents(name, /, **args):
+        given = {n: SAMPLE[a["type"]] for n, a in ops[name]["args"].items() if a["required"]}
+        return ask(home, name, {**given, **args}, AGENT_OF_RUN, SANDBOX[1])
+    executor, job = with_its_job(home)
+    assert "ok" in agents("pass_env"), "SBX-08: refused while the run is open"
+    closing = closing_run(home)
+    assert until(lambda: agents("pass_env").get("error", {}).get("kind") == "refused", 20), "SVC-31: pass_env taken of a closed run"
+    executor.close()
+    if restarted:
+        sandbox.kill()
+        sandbox.start()
+    executor = back_with(home, job)
+    try:
+        assert "ok" in executor.tell(job, out=base64.b64encode(b"tidying\n").decode()), "SVC-31: `job` refused while the job runs"
+        said = agents("exit_wait")
+        assert "ok" in said, f"SVC-31, SBX-04: exit_wait of a run whose job runs its on_exit hooks: {said}"
+        said = agents("runtime", op="workload.list", args={})
+        assert said.get("error", {}).get("kind") != "refused", f"SVC-31, MIR-04: runtime: {said}"
+        failed(agents("pass_env"), "refused", AGENT_OF_RUN, "pass_env")
+        failed(agents("register_container", spec={"name": "sandbox-demo-late", "image": "img"}), "refused")
+        failed(ask(home, "hold_run", {"run": RUN}, name=SANDBOX[1]), "not_found", RUN)
+        assert restarted or closing.said is None, f"SBX-04: close_run answered while the job runs: {closing.said}"
+        assert "ok" in executor.tell(job, exit=0, last=True)
+        assert restarted or "ok" in closing.answer(), closing.said
+    finally:
+        executor.close()
+
+    def over():
+        e = Executor(home, SANDBOX[1], f"executor@{RUN}")
+        e.close()
+        return e.first.get("error", {}).get("kind") == "refused"
+    assert until(over, 20, 0.2), "SVC-31: the executor of a run whose job has ended is still taken"
+    failed(agents("exit_wait"), "refused", AGENT_OF_RUN, "exit_wait")
+
+
+@pytest.mark.parametrize("connected", [True, False], ids=["its-new-executor-connected", "not-yet"])
+def test_JOB_14_an_executor_with_a_job_the_service_does_not_keep_is_refused_and_the_new_one_undisturbed(sandbox, connected):
+    """JOB-14: the run is over and opened anew (a resume); the executor of before comes back with the run's job of before
+    (`running`): `refused`, not `conflict`, naming the run and saying that its job has been taken as ended, whether or not
+    the new executor is connected; the new one is sent the new job, once, and goes on to its end."""
+    home = sandbox.home
+    executor, old = with_its_job(home)
+    closing = closing_run(home)
+    executor.tell(old, exit=0, last=True)
+    assert "ok" in closing.answer(), closing.said
+    executor.close()
+    let_go(home, RUN, SANDBOX[1])
+    said = open_run(home, RUN, {**ENV, "HOME": str(home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude", "ENABLED_PLUGINS": ""},
+                    SANDBOX[1], agent="claude", plugins=[], executor=IDLE)
+    assert "ok" in said, said
+    new = Executor(home, SANDBOX[1], f"executor@{RUN}").ok() if connected else None
+    job = new.job() if connected else None
+    late = Executor(home, SANDBOX[1], f"executor@{RUN}", running=[old["id"]])
+    late.close()
+    message = failed(late.first, "refused", RUN)
+    assert "ended" in message, f"JOB-14: not said that its job has been taken as ended: {message}"
+    if not connected:
+        new = Executor(home, SANDBOX[1], f"executor@{RUN}").ok()
+        job = new.job()
+    try:
+        assert job["kind"] == "stage" and job["id"] != old["id"], f"JOB-14: the job of before again: {job}"
+        assert new.said(1) is None and not new.ended.is_set(), "JOB-14: the new executor was disturbed"
+        closing = closing_run(home)
+        assert "ok" in new.tell(job, exit=0, last=True), "JOB-14: the new executor's job is not taken"
+        assert "ok" in closing.answer(), closing.said
+    finally:
+        new.close()
+
+
 # --- POLL-31, POLL-44, POLL-45 -------------------------------------------------------------------------------------
 
 PROJECT = "proj"
@@ -345,3 +465,126 @@ def test_JOB_06_SVC_16_the_polling_service_answers_before_an_executor_is_there(h
         failed(Asked(home, "suggest", {"plugin": "p", "group": "g", "value": "null"}, None, POLL[1]).answer(60), "failed", EXECUTOR_UNIT)
     finally:
         d.stop()
+
+
+# --- POLL-46, POLL-47: before the polling service knows its directories ----------------------------------------------
+
+NO_CATALOG = {"agent": "claude", "repo": "", "checkout": "/m/*-{run_id}", "sources": [], "files": {}, "notes": [], "providers": [], "plugins": []}
+
+
+class Unasked:
+    """The polling service, not started yet, no executor connected; `.paths` what the job `paths` is to answer: a settings
+    directory (`.settings`) and its projects, `proj` among them. `.get(args)` a `get` of it under way."""
+
+    def __init__(self, home, tmp_path):
+        self.home, self.settings, self.other = home, tmp_path / "settings", tmp_path / "other-settings"
+        for folder in (self.settings / "projects", self.other):
+            folder.mkdir(parents=True)
+        (self.settings / f"projects/{PROJECT}.json").write_text("{}")
+        self.paths = {"ok": {"projects_dir": str(self.settings / "projects"), "settings_dir": str(self.settings)}}
+        self.daemon = Daemon(home, name=POLL[1], folder=POLL[0])
+
+    def get(self) -> Asked:
+        return Asked(self.home, "get", {"project": PROJECT}, None, POLL[1])
+
+    def executor(self) -> Executor:
+        return Executor(self.home, POLL[1]).ok()
+
+    def answered(self, executor, asked, within: float = 30):
+        """What `asked` is answered, the executor giving each catalog it is sent meanwhile."""
+        end = time.monotonic() + within
+        while asked.is_alive() and time.monotonic() < end:
+            said = executor.said(0.1)
+            if isinstance(said, dict) and "start" in said:
+                assert said["start"]["kind"] == "catalog", f"POLL-46: another job than the catalog's: {said}"
+                executor.answer(said["start"], {"ok": NO_CATALOG})
+        return asked.answer(1)
+
+    def serves(self) -> None:
+        """POLL-46: `hello` and `ping` are answered."""
+        with self.daemon.wire() as w:
+            assert "ok" in w.call("hello") and w.call("ping") == {"ok": "pong"}, "POLL-46"
+
+
+def paths_job(executor) -> dict:
+    job = executor.job()
+    assert (job["kind"], job["args"], job["tokens"]) == ("paths", [], {}), f"POLL-46: not the job `paths`: {job}"
+    return job
+
+
+@pytest.fixture
+def unasked(home, tmp_path):
+    u = Unasked(home, tmp_path.resolve())
+    yield u
+    u.daemon.stop()
+
+
+def test_POLL_46_a_get_that_comes_before_the_executor_is_held_and_answered_once_the_paths_are_known(unasked):
+    """POLL-46: started with no executor connected, the polling service answers hello and ping and holds a `get`; the user's
+    executor connects, is sent `paths` (as nobody: no token) and answers it: the `get` is answered with the project's view."""
+    unasked.daemon.start()
+    asking = unasked.get()
+    unasked.serves()
+    asking.join(1)
+    assert asking.said is None, f"POLL-46: answered before the service knows its projects: {asking.said}"
+    with unasked.executor() as executor:
+        executor.answer(paths_job(executor), unasked.paths)
+        said = unasked.answered(executor, asking)
+    assert isinstance(said.get("ok"), dict), f"POLL-46: {said}"
+
+
+def test_POLL_47_with_no_executor_a_get_fails_after_10_s_and_one_that_connects_later_is_asked_at_once(unasked):
+    """POLL-47, JOB-06: no executor for 10 s: the `get` held is answered `failed`, naming the executor's unit, and the
+    service goes on; the executor connected then is sent `paths` though nothing is asked meanwhile, and the next `get` is
+    answered with the view."""
+    began = time.monotonic()  # before the service can have asked for its paths
+    unasked.daemon.start()
+    failed(unasked.get().answer(60), "failed", EXECUTOR_UNIT)
+    assert time.monotonic() - began >= 9.9, f"JOB-06: no executor waited for: failed after {time.monotonic() - began:.1f} s"
+    unasked.serves()
+    with unasked.executor() as executor:
+        executor.answer(paths_job(executor), unasked.paths)
+        said = unasked.answered(executor, unasked.get())
+    assert isinstance(said.get("ok"), dict), f"POLL-47: {said}"
+
+
+def test_POLL_47_a_paths_job_that_fails_fails_what_was_held_and_is_run_again_with_the_next_request(unasked):
+    """POLL-47: the executor connected, `paths` fails: the `get` held is answered `failed` with why, the service goes on and asks
+    for nothing by itself; the next `get` has `paths` run again, and is answered with the view."""
+    unasked.daemon.start()
+    asking = unasked.get()
+    with unasked.executor() as executor:
+        while asking.is_alive():  # once, or again where the `get` came only after the first had failed
+            said = executor.said(0.2)
+            if isinstance(said, dict) and "start" in said:
+                assert said["start"]["kind"] == "paths", said
+                executor.answer(said["start"], "", exit=1, err="the settings directory is torn\n")
+            assert time.monotonic() - asking.began < 40, "POLL-47: the get held is not answered though `paths` failed"
+        failed(asking.said, "failed", "the settings directory is torn")
+        unasked.serves()
+        assert executor.said(1) is None, "POLL-47: `paths` run again with nobody asking"
+        asking = unasked.get()
+        executor.answer(paths_job(executor), unasked.paths)
+        said = unasked.answered(executor, asking)
+    assert isinstance(said.get("ok"), dict), f"POLL-47: {said}"
+
+
+def test_POLL_46_POLL_22_a_client_of_another_settings_directory_is_refused_once_the_service_knows_its_own(unasked):
+    """POLL-46, POLL-22: two clients say hello before the service knows its settings directory, one naming that directory and one
+    another: both hellos are answered; once it knows, the `get` of the first is answered and that of the other refused,
+    naming both directories, and its connection ended."""
+    unasked.daemon.start()
+    with unasked.daemon.wire() as mine, unasked.daemon.wire() as theirs:
+        for w, settings in ((mine, unasked.settings), (theirs, unasked.other)):
+            said = w.call("hello", {"settings_dir": str(settings), "projects_dir": str(settings / "projects")})
+            assert "ok" in said, f"POLL-46: hello, before the service knows its directories: {said}"
+            w.send(w.request("get", {"project": PROJECT}))
+        with unasked.executor() as executor:
+            executor.answer(paths_job(executor), unasked.paths)
+            failed(theirs.recv(), "refused", str(unasked.settings), str(unasked.other))
+            try:
+                assert theirs.recv_raw() == b"", "POLL-22: the connection goes on"
+            except ConnectionResetError:
+                pass
+            said = mine.recv()
+    assert isinstance(said.get("ok"), dict), f"POLL-22: a client of the service's own settings directory: {said}"

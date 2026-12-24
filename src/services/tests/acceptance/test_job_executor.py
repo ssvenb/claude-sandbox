@@ -1,5 +1,5 @@
-"""Acceptance tests of the job executor (REQUIREMENTS.md › Services › Jobs: JOB-01, JOB-04, JOB-05, JOB-08 to JOB-11 and SVC-42
-to SVC-45 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the user's executor's unit runs
+"""Acceptance tests of the job executor (REQUIREMENTS.md › Services › Jobs: JOB-01, JOB-04, JOB-05, JOB-08 to JOB-11, JOB-13 and SVC-42
+to SVC-45, SVC-85 as the executor has them; SECURITY.md: SVC-43, SEC-98, SEC-100): the program the user's executor's unit runs
 (acceptance/services.py's executor_command), a process of its own in a checkout of the test's own with a plugin `worker`
 whose code does what each job's argument says, connected to a polling service of the test's (Service, below), which hands it
 jobs as the service interface has them (services.py's docstring) and keeps what it sends back.
@@ -7,6 +7,7 @@ jobs as the service interface has them (services.py's docstring) and keeps what 
 What a job leaves behind is told by a file each process of it writes its ID to; a process that leaves its parent, its
 process group and its session is a double fork with a session of its own, its descriptors closed (ESCAPE)."""
 import base64
+import contextlib
 import json
 import os
 import queue
@@ -18,8 +19,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, TOKENS, RunsExecutor, StandIn, UsersExecutor, alive,
-                                 has_executor, token, until)
+from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, SANDBOX, TOKENS, Daemon, RunsExecutor, StandIn, UsersExecutor,
+                                 alive, has_executor, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -33,20 +34,27 @@ OPS = {"jobs": {"args": {"running": {"type": "array", "required": False}}, "stre
 
 class Service(StandIn):
     """A service with jobs for an executor: `.send(event)` to the one connected, `.start(kind, *args, …)` a job, its id;
-    `.over(id)` waits for its end: {"out", "err", "exit" | "error"}; `.connected(n)` whether `jobs` was asked n times."""
+    `.over(id)` waits for its end: {"out", "err", "exit" | "error"}; `.connected(n)` whether `jobs` was asked n times.
+    `.refusing`: the kind `jobs` is refused with (`.reason` why), or "hang up"; `.taken` each `jobs` that was not. Any other op
+    of `ops` is left unanswered while the service is there."""
 
-    def __init__(self, home, name="poll", **how):
-        super().__init__(home, name, OPS, answer=self.answered, **how)
+    def __init__(self, home, name="poll", ops=None, **how):
+        super().__init__(home, name, ops or OPS, answer=self.answered, **how)
+        self.reason, self.taken, self.gone = "another executor is connected", [], threading.Event()
         self.events: queue.Queue = queue.Queue()
         self.told: dict = {}
-        self.refusing = False
+        self.refusing: str | None = None
         self.changed = threading.Condition()
 
     def answered(self, request):
         if request["op"] == "jobs":
             if self.refusing:
-                return {"error": {"kind": "conflict", "message": "another executor is connected"}}
+                return None if self.refusing == "hang up" else {"error": {"kind": self.refusing, "message": self.reason}}
+            self.taken.append(request)
             return self.stream()
+        if request["op"] != "job":
+            self.gone.wait()
+            return None
         said = request["args"]
         with self.changed:
             job = self.told.setdefault(said["id"], {"out": b"", "err": b"", "last": False, "parts": []})
@@ -56,6 +64,10 @@ class Service(StandIn):
             job.update({k: said[k] for k in ("exit", "error") if said.get(k) is not None}, last=job["last"] or bool(said.get("last")))
             self.changed.notify_all()
         return {"ok": None}
+
+    def __exit__(self, *a) -> None:
+        self.gone.set()
+        super().__exit__(*a)
 
     def stream(self):
         mine = self.events = queue.Queue()
@@ -182,12 +194,14 @@ def executor(home, tree, poll, marks):
     assert poll.connected(), f"JOB-05: the executor did not connect:\n{ex.said()}"
     yield ex
     ex.stop()
+    reap(marks)
+
+
+def reap(marks) -> None:
     for file in marks.iterdir():
         for pid in pids(file):
-            try:
+            with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
 
 
 def pids(file: Path) -> list[int]:
@@ -258,16 +272,28 @@ def test_JOB_05_JOB_08_it_connects_again_when_the_service_is_back_and_ends_what_
 
 def test_JOB_10_refused_as_a_second_executor_it_takes_no_job_and_tries_again(home, tree, poll, marks):
     """JOB-10: the service refuses it, `conflict`: the executor goes on trying, and once it is taken it runs the jobs sent."""
-    poll.refusing = True
+    poll.refusing = "conflict"
     ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
     try:
         assert poll.connected(3), f"JOB-05: it does not try again:\n{ex.said()}"
-        poll.refusing = False
+        poll.refusing = None
         before = len(poll.asked("jobs"))
         assert poll.connected(before + 1)
         assert poll.over(act(poll)).get("exit") == 0
     finally:
         ex.stop()
+
+
+def test_SVC_85_the_connection_of_its_answers_is_opened_with_the_first_of_them(executor, poll):
+    """SVC-85, JOB-05: connected and sent no job, the executor holds the one connection it asked for its jobs on, none on which
+    it has only said hello (SEC-102); each it opens for its `job` requests brings the first of them at once."""
+    time.sleep(2)  # one opened beside the first, with nothing to say yet, would be there by now
+    assert [r["op"] for r in poll.heard] == ["hello", "jobs"], f"SVC-85: {[r['op'] for r in poll.heard]}"
+    for _ in range(2):
+        assert poll.over(act(poll)).get("exit") == 0
+    said = [r["op"] for r in poll.heard]
+    asked = [op for before, op in zip(said, said[1:]) if before == "hello"]
+    assert said[-1] == "job" and set(asked) <= {"jobs", "job"}, f"SVC-85: a connection that said hello and asked nothing: {said}"
 
 
 # --- JOB-09 ----------------------------------------------------------------------------------------------------------
@@ -302,6 +328,17 @@ def test_SVC_42_POLL_36_a_job_that_ended_by_itself_leaves_no_process_either(exec
     said = poll.over(act(poll, escape=True))
     assert said.get("exit") == 0 and json.loads(said["out"]) == {"ok": {"done": True}}, said
     assert all_gone(marks / "job", marks / "escaped"), "SVC-42: a process the job started outlives it"
+
+
+def test_POLL_36_what_another_job_that_still_runs_has_started_is_left_alone(executor, poll, marks):
+    """POLL-36: a job runs on, with a process that left its session; two others run and end meanwhile, one after the other: the
+    executor looks for what each left among the descendants of its own supervisor alone, and the first job's all live."""
+    act(poll, sleep=600, escape=True)
+    assert until(lambda: pids(marks / "job") and pids(marks / "escaped"), 60), "the job never got going"
+    first = pids(marks / "job") + pids(marks / "escaped")
+    for _ in range(2):
+        assert poll.over(act(poll)).get("exit") == 0
+    assert all(alive(p) for p in first), "POLL-36: a job's end took a process of another job with it"
 
 
 @pytest.mark.parametrize("to", ["output", "standard error"])
@@ -354,6 +391,138 @@ def test_JOB_01_SVC_44_a_runs_job_has_the_runs_environment_and_nothing_of_the_ex
             assert "OF_THE_EXECUTOR" not in got and token(home, f"executor@{RUN}") not in json.dumps(got), "SVC-44: the executor's own"
         finally:
             ex.stop()
+
+
+# --- JOB-13 -----------------------------------------------------------------------------------------------------------
+
+# A run's plugin that, as the run's job loads it, starts a process that leaves its session and ignores SIGTERM (`escaped`) and one
+# that notes a SIGTERM and ends (`willing`, `told`): the job then waits for the service, whatever it asks it.
+HOOKED = ESCAPE + '''
+WILLING = """
+import os, signal, sys, time
+def told(*_):
+    open(sys.argv[2], "w").close()
+    os._exit(0)
+signal.signal(signal.SIGTERM, told)
+with open(sys.argv[1], "a") as f:
+    f.write(str(os.getpid()) + "\\\\n")
+time.sleep(600)
+"""
+
+def register(api):
+    note("stage")
+    escape("escaped")
+    subprocess.Popen([sys.executable, "-c", WILLING, os.path.join({marks!r}, "willing"), os.path.join({marks!r}, "told")])
+    api.on_exit(lambda run: note("exit"))
+'''
+REASON = f"the job of run {RUN} has been taken as ended"
+
+
+class Runs:
+    """The sandbox service, stood in for with the ops the checkout's own has, and the executor of RUN; `.stage()` the run's job."""
+
+    def __init__(self, home, tree, marks):
+        self.home, self.marks = home, marks
+        tree.plugin("hooked", {"priority": 50, "scope": "project"}, HOOKED.format(marks=str(marks)))
+        real = Daemon(home, name=SANDBOX[1], folder=SANDBOX[0], root=tree.root).start()
+        with real.wire(None) as w:
+            ops = w.call("hello")["ok"]["ops"]
+        real.stop()
+        self.service = Service(home, "sandbox", ops=ops)
+        self.service.reason = REASON
+        self.executor = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root)
+
+    def stage(self) -> str:
+        assert self.service.connected(), f"JOB-05: the run's executor did not connect:\n{self.executor.said()}"
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.home), "RUN_ID": RUN[:6], "RUN_DATE": "20261224", "AGENT": "claude",
+               "ENABLED_PLUGINS": "hooked", ADDRESSES: os.environ[ADDRESSES]}
+        job = self.service.start("stage", RUN, env=env, tokens={i: token(self.home, i) for i in (f"agent:claude@{RUN}", f"plugin:hooked@{RUN}")})
+        files = [self.marks / name for name in ("stage", "escaped", "willing")]
+        assert until(lambda: all(pids(f) for f in files), 60), f"SBX-01: the run's job never got going:\n{self.executor.said()}\n{self.service.told}"
+        return job
+
+    def tries(self, service, op: str = "jobs") -> int:
+        """How often the run's executor asked `service` for its jobs, or said hello."""
+        mine = f"executor@{RUN}"
+        return len([r for r in service.asked(op) if (r["args"].get("identity") if op == "hello" else r["token"].rpartition(".")[0]) == mine])
+
+
+@pytest.fixture
+def runs(home, tree, marks):
+    r = Runs(home, tree, marks)
+    with r.service:
+        yield r
+        r.executor.stop()
+    reap(marks)
+
+
+def ends_itself(runs) -> None:
+    """The executor has exited with status 1 and an error message naming the run and the service's reason."""
+    proc = runs.executor.proc
+    assert until(lambda: proc.poll() is not None, 40), f"JOB-13: refused for good, the executor runs on:\n{runs.executor.said()}"
+    assert proc.returncode == 1, f"JOB-13: exit {proc.returncode}\n{runs.executor.said()}"
+    assert RUN in runs.executor.said() and REASON in runs.executor.said(), f"JOB-13: not said why:\n{runs.executor.said()}"
+
+
+def test_JOB_13_JOB_11_refused_by_the_sandbox_service_it_ends_the_runs_job_and_all_it_started_and_exits(runs):
+    """JOB-13: the run's job runs, one process of it out of its session; the executor's connection ends, and its next `jobs`,
+    which names the job, is refused: it asks no more, the job ends, its on_exit hooks not run, and every process it
+    started, sent SIGTERM first (JOB-11); the executor exits with status 1, naming the run and the service's reason."""
+    runs.executor.start()
+    job = runs.stage()
+    runs.service.refusing = "refused"
+    runs.service.hang_up("jobs")
+    ends_itself(runs)
+    asked = runs.service.asked("jobs")
+    assert len(asked) == 2, f"JOB-13: asked again after it was refused: {len(asked) - 1} times"
+    assert asked[1]["args"].get("running") == [job], f"JOB-08: {asked[1]}"
+    assert all_gone(*(runs.marks / name for name in ("stage", "escaped", "willing"))), "JOB-13, JOB-11: a process of the run's job lives on"
+    assert (runs.marks / "told").exists(), "JOB-11: what the job started was sent no SIGTERM"
+    assert not (runs.marks / "exit").exists(), "JOB-13: an on_exit hook ran"
+
+
+def test_JOB_13_refused_with_no_job_yet_it_exits_too(runs):
+    """JOB-13: the very first `jobs` of a run's executor refused (the service no longer keeps the run): it exits at once."""
+    runs.service.refusing = "refused"
+    runs.executor.start(wait=False)
+    ends_itself(runs)
+    assert len(runs.service.asked("jobs")) == 1, "JOB-13: asked again after it was refused"
+
+
+@pytest.mark.parametrize("how", ["conflict", "failed", "hang up", "a wrong proof", "refused by the credentials service"])
+def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_again(runs, how):
+    """JOB-13, JOB-08, JOB-05: the executor's connection ends, and the sandbox service answers its `jobs` with another kind,
+    hangs up on it or proves itself wrongly; or the credentials service refuses it (the run is not open there): the run's
+    job and what it started live on, the executor goes on trying, and is taken again, naming the job it kept."""
+    runs.executor.start()
+    job = runs.stage()
+    service = runs.service
+    kept = [p for name in ("stage", "escaped", "willing") for p in pids(runs.marks / name)]
+
+    def lives_on():
+        assert runs.executor.answers(), f"JOB-13: {how}: the executor ended:\n{runs.executor.said()}"
+        assert all(alive(p) for p in kept), f"JOB-13: {how}: a process of the run's job ended"
+        assert not service.told.get(job, {}).get("last"), f"JOB-13: {how}: the job's end was told"
+    if how == "refused by the credentials service":
+        with Service(runs.home, "credentials") as credentials:
+            credentials.refusing, credentials.reason = "refused", REASON
+            assert until(lambda: runs.tries(credentials) >= 3, 30), "JOB-05: the credentials service is not asked again"
+            lives_on()
+        assert len(service.asked("jobs")) == 1, "JOB-13: the sandbox service's connection was given up"
+        return
+    op = "hello" if how == "a wrong proof" else "jobs"
+    if how == "a wrong proof":
+        service.proof = "wrong"
+    else:
+        service.refusing = how
+    before = runs.tries(service, op)
+    service.hang_up("jobs")
+    assert until(lambda: runs.tries(service, op) >= before + 3, 30), f"JOB-13: {how}: not tried again"
+    lives_on()
+    service.refusing, service.proof = None, "right"
+    assert until(lambda: len(service.taken) == 2, 30), f"JOB-08: {how}: not connected again"
+    assert service.taken[1]["args"].get("running") == [job], f"JOB-08: {service.taken[1]}"
+    lives_on()
 
 
 # --- SEC-98, SEC-100, JOB-04 --------------------------------------------------------------------------------------------

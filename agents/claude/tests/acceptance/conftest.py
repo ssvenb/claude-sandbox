@@ -187,12 +187,13 @@ class Upstream(ThreadingHTTPServer):
 class Proxy:
     """The credential proxy's daemon (src/services/credproxy, its unit's, answering in the run's HOME:
     acceptance/services.py's autouse fixture), serving `routes` (each sent to `upstream`) for a run
-    opened on it and on the agent service (whose agent's provider has it write the user's login,
-    AGS-08), as the claude agent of that run serves them (`serve`, CPX-01), with the run's `env`."""
+    opened on it, on the agent service (whose agent's provider has it write the user's login, AGS-08) and
+    on the sandbox service (which else refuses the run's executor for good, JOB-13), as the claude agent of that run serves them (`serve`, CPX-01), with the run's `env`."""
 
     def __init__(self, home: Path, run: str, routes: list, upstream: Upstream, env: dict):
         from acceptance.credproxy import has_service, missing, open_run, served
-        from acceptance.services import AGENT, EXECUTOR, RunsExecutor, has_executor
+        from acceptance import services
+        from acceptance.services import AGENT, EXECUTOR, SANDBOX, RunsExecutor, has_executor
         assert has_service(), missing()
         assert has_executor(), f"JOB-01, CPX-03: no job executor ({EXECUTOR}) to run the provider's job"
         self.home, self.run = home, run
@@ -200,7 +201,9 @@ class Proxy:
             r["upstream"] = upstream.url
         open_run(home, run, env, service=AGENT[1])
         open_run(home, run, env)
-        # The run's job executor, which the sandbox service would start (JOB-02): the run is not open there.
+        said = services.open_run(home, run, env, SANDBOX[1], agent="claude", plugins=[])
+        assert "ok" in said, said
+        # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.
         self.executor = RunsExecutor(home, run, env).start()
         self.sockets = served(home, f"agent:claude@{run}", "claude", routes, env)
 
@@ -217,9 +220,9 @@ class Proxy:
 
     def stop(self):
         from acceptance.credproxy import close_run
-        from acceptance.services import AGENT
+        from acceptance.services import AGENT, SANDBOX
         self.executor.stop()
-        for service in (None, AGENT[1]):
+        for service in (None, AGENT[1], SANDBOX[1]):
             try:
                 close_run(self.home, self.run, *(() if service is None else (service,)))
             except (OSError, AssertionError):

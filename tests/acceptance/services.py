@@ -610,6 +610,7 @@ class StandIn:
         self.reply = answer or (lambda request: {"ok": None})
         self.heard: list[dict] = []
         self.conns: list = []
+        self.brought: list = []  # (a connection, an op it brought)
         self.server = None
         self.address = address_of(home, name)
 
@@ -625,10 +626,10 @@ class StandIn:
             self.server.close()
         self.hang_up()
 
-    def hang_up(self) -> None:
-        """Every connection ended."""
-        while self.conns:
-            conn = self.conns.pop()
+    def hang_up(self, op: str | None = None) -> None:
+        """Every connection ended; with `op`, those alone that brought a request of it."""
+        for conn in [c for c in list(self.conns) if op is None or (c, op) in list(self.brought)]:
+            self.conns.remove(conn)
             with contextlib.suppress(OSError):
                 conn.shutdown(socket.SHUT_RDWR)
 
@@ -657,6 +658,7 @@ class StandIn:
             for line in f:
                 request = json.loads(line)
                 self.heard.append(request)
+                self.brought.append((conn, request.get("op")))
                 said = self._hello(request.get("args") or {}) if request.get("op") == "hello" else \
                     {"ok": "pong"} if request.get("op") == "ping" else self.reply(request)
                 if said is None:
@@ -671,7 +673,8 @@ class Executor:
     """A job executor of the test's own (JOB-05): connected to the service `name` of `home` as `identity`
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
-    event whatever it is; `.answer(job, value)` the job's answer printed and its end."""
+    event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
+    a second connection, opened with the first of them (SVC-85: one that says hello alone is ended after 10 s, SEC-102)."""
 
     def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None):
         self.home, self.name, self.identity = home, name, identity
@@ -681,7 +684,7 @@ class Executor:
         self.wire.sock.settimeout(None)
         self.events: queue.Queue = queue.Queue()
         self.ended = threading.Event()
-        self.back = greeted(address_of(home, name), self.tok)  # its `job` requests, in their order
+        self.back: Wire | None = None  # the connection of its `job` requests, once there is one
         threading.Thread(target=self._read, daemon=True).start()
 
     def ok(self) -> "Executor":
@@ -712,6 +715,8 @@ class Executor:
 
     def tell(self, job: dict | str, **what):
         """One `job` request about `job`: its answer."""
+        if self.back is None:
+            self.back = greeted(address_of(self.home, self.name), self.tok)
         return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
 
     def answer(self, job: dict, value, exit: int = 0, err: str = "") -> None:
@@ -725,7 +730,8 @@ class Executor:
 
     def close(self) -> None:
         self.wire.close()
-        self.back.close()
+        if self.back is not None:
+            self.back.close()
 
     def __enter__(self) -> "Executor":
         return self.ok()

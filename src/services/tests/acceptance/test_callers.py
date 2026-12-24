@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import socket
+import threading
 import time
 
 import pytest
@@ -167,44 +168,72 @@ def test_SEC_97_a_hello_that_asks_for_no_proof_gets_none(daemon):
 
 # --- SEC-102 ------------------------------------------------------------------------------------------
 
+class Ended(threading.Thread):
+    """When the service ends the connection `w` opened at `began` (`.took`, seconds; None: not within 40 s), read by a thread
+    of its own, so that one ended too soon is seen beside the others; `busy`: it pings twice a second meanwhile. `.said`:
+    what came on it that answers nothing."""
+
+    def __init__(self, w, began: float, busy: bool):
+        super().__init__(daemon=True)
+        self.w, self.began, self.busy, self.took, self.said = w, began, busy, None, b""
+        self.start()
+
+    def run(self):
+        end = self.began + 40
+        try:
+            while self.busy and time.monotonic() < end and self.w.call("ping") is not None:
+                time.sleep(0.5)
+            self.said = b"" if self.busy else self.w.recv_raw()
+        except socket.timeout:
+            return
+        except (OSError, ValueError, AssertionError):  # reset, or ended between a ping and its answer
+            pass
+        if time.monotonic() < end:
+            self.took = time.monotonic() - self.began
+
+
 def test_SEC_102_a_connection_without_a_valid_token_within_10_s_is_ended_and_one_with_goes_on(daemon):
-    """SEC-102: a connection that says nothing, one that only says hello and pings, and one with a token that is not
-    valid: each ended by the service, none before 10 s; one that brought a valid token (its request refused or not)
-    lives on past them."""
+    """SEC-102: a connection that says nothing, one whose hello names the driver and a nonce and that says nothing more, one
+    that says hello and pings, once or all along, one whose request has no token and one whose token is not valid: each
+    ended by the service, none before 10 s; one that brought a request with a valid token, its op answered or refused, and
+    nothing since, lives on past them."""
+    named = {"identity": "driver", "nonce": secrets.token_hex(32)}
+
     def silent(w):
         pass
 
     def pings(w):
         assert w.call("ping") == {"ok": "pong"}
 
-    def wrong(w):
-        w.tok = "driver." + "0" * 64
+    def asks(w):
         refused(w.call("forget_run", {"run": RUN}), "forget_run")
-    opened = []
-    known = greeted(daemon.address, daemon.token("driver"))
+    cases = {"says nothing": (None, None, silent), "names the driver in its hello": (None, named, silent),
+             "says hello and pings": (None, {}, pings), "pings all along": (None, {}, pings),
+             "asks without a token": (None, {}, asks), "has a wrong token": ("driver." + "0" * 64, {}, asks)}
+    opened, watched = [], {}
+    known = {"answered": greeted(daemon.address, daemon.token("driver")),
+             "refused": greeted(daemon.address, daemon.token(f"plugin:probe@{RUN}"))}
     try:
-        assert "ok" in known.call("forget_run", {"run": RUN})
-        for name, does in (("says nothing", silent), ("says hello and pings", pings), ("has a wrong token", wrong)):
+        assert "ok" in known["answered"].call("forget_run", {"run": RUN})
+        refused(known["refused"].call("forget_run", {"run": RUN}), "forget_run")
+        for name, (tok, hello, does) in cases.items():
             began = time.monotonic()
-            w = Wire(daemon.address, None, timeout=40)
-            opened.append((name, began, w))
-            if does is not silent:
-                assert "ok" in w.call("hello")
+            w = Wire(daemon.address, tok, timeout=40)
+            opened.append(w)
+            if hello is not None:
+                said = w.call("hello", hello)
+                assert "ok" in said and ("proof" in said["ok"]) == bool(hello), said
             does(w)
-        for name, began, w in opened:
-            try:
-                said = w.recv_raw()
-            except ConnectionResetError:
-                said = b""
-            except socket.timeout:
-                raise AssertionError(f"SEC-102: a connection that {name} is not ended after 40 s") from None
-            took = time.monotonic() - began
-            assert said == b"", f"SEC-102: a connection that {name} was sent {said[:200]!r}"
-            assert took >= 9.9, f"SEC-102: a connection that {name} was ended after {took:.1f} s"
-        assert known.call("ping") == {"ok": "pong"}, "SEC-102: the connection with a valid token was ended too"
+            watched[name] = Ended(w, began, name == "pings all along")
+        for name, ended in watched.items():
+            ended.join(60)
+            assert ended.took is not None, f"SEC-102: a connection that {name} is not ended after 40 s"
+            assert ended.said == b"", f"SEC-102: a connection that {name} was sent {ended.said[:200]!r}"
+            assert ended.took >= 9.9, f"SEC-102: a connection that {name} was ended after {ended.took:.1f} s"
+        for name, w in known.items():
+            assert w.call("ping") == {"ok": "pong"}, f"SEC-102: a connection whose request with a valid token was {name} was ended too"
     finally:
-        known.close()
-        for _, _, w in opened:
+        for w in [*known.values(), *opened]:
             w.close()
 
 

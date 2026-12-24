@@ -1,4 +1,4 @@
-"""Acceptance tests of a run end to end under its job executor (REQUIREMENTS.md › Services: JOB-01, JOB-02, JOB-11, JOB-12;
+"""Acceptance tests of a run end to end under its job executor (REQUIREMENTS.md › Services: JOB-01, JOB-02, JOB-11 to JOB-13;
 SVC-76, SVC-78; SBX-20, SBX-26; SECURITY.md: SVC-32, SEC-29, SEC-81), as a session starts it: conftest.py's `cred`, a
 checkout of the test's own whose plugins do and log what each test needs, HOME's services and the user's executor
 (acceptance/services.py). What the run's hooks do in their job otherwise is in test_sandbox_service.py."""
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, alive, needs_services, token, until
+from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -225,6 +225,82 @@ def test_JOB_12_a_run_whose_executor_is_gone_for_10_s_before_its_container_stops
         for e in entries(cred, "start"):
             if alive(e["pid"]):
                 os.kill(e["pid"], signal.SIGKILL)
+
+
+# --- JOB-13 ----------------------------------------------------------------------------------------------------------
+
+def killed(*found) -> None:
+    for pid in found:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_JOB_13_JOB_12_an_executor_let_go_on_after_its_job_was_taken_as_ended_ends_with_its_job(cred):
+    """JOB-13, JOB-12, JOB-14: the run's executor stopped (SIGSTOP, as a machine that sleeps) while a host stage runs, and the
+    sandbox service's daemon started again, so that the executor holds no connection to it (one that is merely stopped still
+    holds the one it has: the kernel answers for it): 30 s on the job is taken as ended and the run stops, saying so; the
+    executor let go on is refused: it ends, and the run's job with it."""
+    cred.plugin("hangs", HANGS)
+    proc = cred("hangs", popen=True)
+    executor = None
+    try:
+        assert until(lambda: entries(cred, "start") or proc.poll() is not None, 90) and proc.poll() is None, "the hook never ran"
+        [start] = entries(cred, "start")
+        executor = executor_of(start)
+        os.kill(executor, signal.SIGSTOP)
+        cred.service.sandbox.kill()
+        cred.service.sandbox.start()
+        out, err = proc.communicate(timeout=120)
+        assert proc.returncode == 1 and "job ended" in out + err, f"JOB-12: exit {proc.returncode}\n{out}\n{err}"
+        assert alive(executor), "the stopped executor is gone before it was let go on"
+        os.kill(executor, signal.SIGCONT)
+        assert until(lambda: not alive(executor), 40), "JOB-13: the executor whose job was taken as ended runs on"
+        assert until(lambda: not alive(start["pid"]), 20), "JOB-13: the run's job outlives its executor"
+    finally:
+        over(proc)
+        killed(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
+
+
+def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(cred):
+    """JOB-13: a run whose container is up, its hooks run, an on_exit hook of a plugin's among what they left for its end, and two
+    processes that left the job's session; in the sandbox service's place, one that answers the executor's `jobs` with
+    `refused` and nothing else at all: the executor asks once and ends, the job and both processes with it, the on_exit hook not
+    run. The user's executor, refused alike, has no run and goes on."""
+    cred.plugin("leaves", LEAVES)
+    proc = started(cred, "leaves")
+    folder, silent, left = Path(cred.sb.env["LOG"]).parent, threading.Event(), []
+
+    def pids() -> list[int]:
+        files = [folder / kind for kind in ("stubborn", "willing")]
+        return [int(f.read_text().split()[1]) for f in files if f.exists() and "\n" in f.read_text()]
+
+    def answer(request):
+        if request["op"] == "jobs":
+            return {"error": {"kind": "refused", "message": "the run's job has been taken as ended"}}
+        silent.wait()
+        return None
+    try:
+        assert until(lambda: len(pids()) == 2, 30), "never left"
+        [start] = entries(cred, "start")
+        left = [start["pid"], *pids()]
+        executor = executor_of(start)
+        with cred.service.sandbox.wire(None) as w:
+            ops = w.call("hello")["ok"]["ops"]
+        cred.service.sandbox.kill()
+        with StandIn(cred.sb.home, SANDBOX[1], ops, answer=answer) as service:
+            assert until(lambda: not alive(executor), 60), "JOB-13: refused for good, the run's executor runs on"
+            assert until(lambda: not [p for p in left if alive(p)], 20), "JOB-13, JOB-11: the job, or what it started, lives on"
+            asked = [r for r in service.asked("jobs") if r["token"].startswith(f"executor@{cred.sb.env['RUN_ID']}-")]
+            assert len(asked) == 1 and len(asked[0]["args"].get("running") or []) == 1, f"JOB-13, JOB-08: {asked}"
+            assert not entries(cred, "exit"), "JOB-13: an on_exit hook ran"
+            assert cred.service.executor.answers(), "JOB-13: the user's executor, refused, ended"
+            silent.set()
+    finally:
+        silent.set()
+        over(proc)
+        killed(*left)
 
 
 # --- SBX-20 ----------------------------------------------------------------------------------------------------------

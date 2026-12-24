@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-06), SECURITY.md's
+"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-06, AGS-08), SECURITY.md's
 AGS-10, and the service-wide requirements as they hold of the agent service (SVC-02, SVC-10, SVC-15,
 SVC-27, SVC-31, SVC-36, SVC-37).
 
@@ -8,21 +8,24 @@ end (conftest.py's `cred`) whose agent (`mine`, conftest.py's) asks for the run'
 agent interface's helpers (`run.agent_home()`, `agent_home_copy`, `agent_home_put`,
 `agent_home_remove`, `agent_home_prune`) and logs what each answered; the copy is then looked at where
 AGS-02 puts it, `$HOME/.local/state/claude-sandbox/agent/homes/mine/<RUN_ID>`."""
+import fcntl
+import json
 import os
 import shutil
 import stat
+import threading
 from pathlib import Path
 
 import pytest
 
-from acceptance.services import AGENT, STATE, ask, manifest, manifest_file
+from acceptance.services import AGENT, STATE, ask, manifest, manifest_file, open_run
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 RUNS = ("open_run", "close_run", "forget_run")
-CLOSED = "0f0f0f-00000000"
+CLOSED, OPEN = "0f0f0f-00000000", "0a1b2c-1a2b3c4d"
 
 
 def ok(said, what=""):
@@ -333,3 +336,65 @@ def test_AGS_01_what_a_plugin_says_for_the_agent_and_the_agents_home_are_answere
     cred.sb.env["RUN_ID"] = "0d1e2f"
     done = cred.ok(cred("giver", config=mine.config))
     assert logged(done, "agent")["provided"] == {"ok": False}, "AGS-01: another run's word was answered"
+
+
+# --- AGS-08: the user's login file -------------------------------------------------------------------------
+
+def login_file(agent_service, **keys) -> Path:
+    """The user's login file with `keys`, in a run open on the service (as whose agent it is written)."""
+    ok(open_run(up(agent_service).home, OPEN, {"HOME": str(agent_service.home), "RUN_ID": OPEN[:6]}, AGENT[1]), "open_run")
+    file = agent_service.home / ".claude/.credentials.json"
+    file.parent.mkdir()
+    file.write_text(json.dumps(keys))
+    file.chmod(0o600)
+    return file
+
+
+class Put(threading.Thread):
+    """`agent_login_put` as the run's agent: `.said` its answer, None while there is none."""
+
+    def __init__(self, home, **args):
+        super().__init__(daemon=True)
+        self.home, self.args, self.said = home, args, None
+        self.start()
+
+    def run(self):
+        try:
+            self.said = ask(self.home, "agent_login_put", self.args, f"agent:claude@{OPEN}", AGENT[1])
+        except OSError as e:
+            self.said = f"no answer: {e}"
+
+
+def test_AGS_08_the_login_is_written_at_once_while_the_provider_holds_its_directorys_lock(agent_service):
+    """AGS-08: the login file's directory locked (flock), as the provider that asks for the write holds it (AGS-13): the
+    agent service writes all the same, waiting for no lock: the file replaced, its other keys kept."""
+    file = login_file(agent_service, claudeAiOauth={"accessToken": "old"}, other={"a": 1})
+    before = file.stat().st_ino
+    fd = os.open(file.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        put = Put(agent_service.home, path=str(file), key="claudeAiOauth", value={"accessToken": "new"})
+        put.join(20)
+        assert put.said is not None, "AGS-08: the agent service waits for the lock its caller holds"
+        ok(put.said, "agent_login_put")
+        assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "new"}, "other": {"a": 1}}, file.read_text()
+        assert file.stat().st_ino != before and stat.S_IMODE(file.stat().st_mode) == 0o600, "AGS-08: not replaced atomically"
+        with pytest.raises(BlockingIOError):  # still its caller's: the service let go of nothing
+            other = os.open(file.parent, os.O_RDONLY)
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(other)
+    finally:
+        os.close(fd)
+
+
+def test_AGS_08_writes_at_the_same_moment_are_made_one_at_a_time_and_none_is_lost(agent_service):
+    """AGS-08: twelve entries of the login file written at once, each keeping what the others wrote: all are there."""
+    file = login_file(agent_service, claudeAiOauth={"accessToken": "kept"})
+    puts = [Put(agent_service.home, path=str(file), key="mcpOAuth", entry=f"docs|{n}", value={"accessToken": f"t-{n}"}) for n in range(12)]
+    for put in puts:
+        put.join(40)
+        ok(put.said, "agent_login_put")
+    assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "kept"},
+                                            "mcpOAuth": {f"docs|{n}": {"accessToken": f"t-{n}"} for n in range(12)}}, file.read_text()

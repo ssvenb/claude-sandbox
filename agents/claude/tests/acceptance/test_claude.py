@@ -1,6 +1,6 @@
 """Acceptance tests: REQUIREMENTS.md › Agents › claude and › claude › MCP servers (AGT-06, AGT-09..AGT-16,
 AGT-18, AGT-21, AGT-22, AGT-25, AGT-27, AGT-29, AGT-31, AGT-84..AGT-86), and › Services › The agent
-service as the claude agent's login is written (AGS-08, AGS-09), through the sandbox's run (the run
+service as the claude agent's login is refreshed and written (AGS-08, AGS-09, AGS-13), through the sandbox's run (the run
 process every driver starts), the container's stages as the boot runs them (agent-init.sh,
 launch.sh), the chat bridge (chat.mjs) and the credential proxy's daemon serving the routes the run
 declared (conftest.py: `proxy`).
@@ -293,8 +293,8 @@ def test_ags08_the_refreshed_login_is_written_replacing_the_file_atomically_and_
 
 
 def test_ags08_the_login_is_written_under_a_lock_on_its_directory(machine, proxy, https):
-    """AGS-08: while another holds a lock (flock) on the directory of .credentials.json, the refreshed
-    login is not written; once it is released, it is."""
+    """AGS-08, AGS-13: while another holds the lock (flock) on the directory of .credentials.json, the provider, which
+    writes under that lock, waits for it: the login is not refreshed nor written; once it is released, it is."""
     home, done = login_run(machine)
     write_login(home, expires_in=-60, token="old-access")
     https.answer[TOKEN] = (200, {"access_token": "new-access", "expires_in": 28800})
@@ -309,12 +309,118 @@ def test_ags08_the_login_is_written_under_a_lock_on_its_directory(machine, proxy
         time.sleep(3)
         assert json.loads(file.read_text())["claudeAiOauth"]["accessToken"] == "old-access", \
             "AGS-08: written while its directory was locked"
+        assert not https.requests(*TOKEN[::2]), "AGS-13: refreshed while another held the lock"
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
     asking.join(60)
     assert result.get("status") == 200
     assert until(lambda: json.loads(file.read_text())["claudeAiOauth"]["accessToken"] == "new-access"), file.read_text()
+
+
+def flocks(directory: Path, waiting: bool) -> bool:
+    """Whether a process holds a lock (flock) on `directory`, or, `waiting`, waits for one."""
+    inode = f":{os.stat(directory).st_ino}"
+    rows = [line.split() for line in Path("/proc/locks").read_text().splitlines()]
+    return any("FLOCK" in r and r[-3].endswith(inode) and ("->" in r) == waiting for r in rows)
+
+
+class Asking(threading.Thread):
+    """A request of a run's container on its route: `.status`, once it is answered."""
+
+    def __init__(self, p, route: str, path: str):
+        super().__init__(daemon=True)
+        self.p, self.route, self.path, self.status = p, route, path, None
+        self.start()
+
+    def run(self):
+        try:
+            self.status = self.p.request(self.route, "POST", self.path)[0]
+        except OSError as e:
+            self.status = f"no answer: {e}"
+
+
+@pytest.mark.parametrize("which", ["login", "mcp"])
+def test_ags13_two_runs_that_find_one_login_lapsed_refresh_it_once_and_both_go_on_with_it(machine, sb, https, proxy, which):
+    """AGS-13 (AGT-12, AGT-29): the user's login, or an MCP server's token in the same file, has lapsed as two runs' requests
+    need it at the same moment: the first provider's refresh is held back until the second waits for the lock; one refresh
+    is sent, both requests go on with the new token well before a provider's 30 s (CPX-04), and it is in the file."""
+    if which == "login":
+        home, done = login_run(machine)
+        write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
+        route, path, endpoint = "anthropic", "/v1/messages", TOKEN
+    else:
+        home, done = mcp_run(machine, sb)
+        https.answer[METADATA] = (200, {"issuer": "https://auth.example.com", "token_endpoint": "https://auth.example.com/token"})
+        route, path, endpoint = "mcp-docs", "/mcp", MCP_TOKEN
+    https.answer[endpoint] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    runs = [proxy([done.routes[route]], proxy_env(machine, https)) for _ in range(2)]
+    before = len(https.seen)
+    https.hold.clear()
+    asking = [Asking(p, route, path) for p in runs]
+    # Both at it: one waits for the other's lock, or (what must not be) both ask. One that waits otherwise is given 8 s.
+    until(lambda: len(https.seen) > before and (flocks(home, waiting=True) or len(https.seen) > before + 1), 8)
+    released = time.monotonic()
+    https.hold.set()
+    for a in asking:
+        a.join(60)
+    took = time.monotonic() - released
+    assert [a.status for a in asking] == [200, 200], [a.status for a in asking]
+    assert len(https.requests(*endpoint[::2])) == 1, f"AGS-13: refreshed {len(https.requests(*endpoint[::2]))} times"
+    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer new-access"] * 2, proxy.upstream.seen
+    assert took < 20, f"AGS-13: answered only {took:.1f} s after the refresh could go on"
+    saved = json.loads((home / ".credentials.json").read_text())
+    saved = saved["claudeAiOauth"] if which == "login" else saved["mcpOAuth"]["docs|1"]
+    assert (saved["accessToken"], saved["refreshToken"]) == ("new-access", "new-refresh")
+
+
+def test_ags13_a_login_refreshed_while_the_provider_waited_for_the_lock_is_taken_as_it_is(machine, proxy, https):
+    """AGS-13: another (the user's own Claude Code, say) refreshes the lapsed login under the lock while the provider waits for
+    it: the provider reads the file again and goes on with that login, refreshing nothing."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
+    https.answer[TOKEN] = (200, {"access_token": "twice", "refresh_token": "spent", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    fd = os.open(home, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        asking = Asking(p, "anthropic", "/v1/messages")
+        until(lambda: flocks(home, waiting=True), 8)
+        write_login(home, token="theirs", refresh="their-refresh")
+    finally:
+        os.close(fd)
+    asking.join(60)
+    assert asking.status == 200, asking.status
+    assert not https.requests(*TOKEN[::2]), "AGS-13: a login already refreshed was refreshed again"
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer theirs"
+
+
+def test_ags13_the_provider_holds_the_lock_until_the_agent_service_has_answered_the_write(machine, sb, proxy, https,
+                                                                                         credentials_service):
+    """AGS-13, AGS-08: an agent service of the test's, which takes its time over `agent_login_put {path, key, value}`: the
+    lock on the login file's directory is held all the while, and let go once it has answered."""
+    from acceptance.services import AGENT, StandIn
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    assert credentials_service is not None and credentials_service.agent is not None, "no agent service runs"
+    credentials_service.agent.stop()
+    held = []
+
+    def answer(request):
+        if request["op"] == "agent_login_put":
+            time.sleep(1)  # one that let go once it had asked would have by now
+            held.append(flocks(home, waiting=False))
+        return {"ok": None}
+    args = {n: {"type": t, "required": n != "entry"} for n, t in (("path", "string"), ("key", "string"), ("value", "object"), ("entry", "string"))}
+    with StandIn(sb.home, AGENT[1], {"agent_login_put": {"args": args, "stream": False, "callers": ["agent"]}}, answer=answer) as service:
+        assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
+        [put] = service.asked("agent_login_put")
+    assert held == [True], "AGS-13: the lock was let go before the write was answered"
+    assert put["args"]["path"] == str(home / ".credentials.json") and put["args"]["key"] == "claudeAiOauth", put["args"]
+    assert (put["args"]["value"]["accessToken"], put["args"]["value"]["refreshToken"]) == ("new-access", "new-refresh")
+    assert until(lambda: not flocks(home, waiting=False)), "AGS-13: the lock is still held once the write is answered"
 
 
 def test_ags09_the_claude_agent_writes_the_users_login_only_through_the_agent_service(machine, proxy, https, credentials_service):

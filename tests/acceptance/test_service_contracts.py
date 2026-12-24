@@ -30,7 +30,14 @@ CLIENT = 'from interfaces.service.host.client import Client; Client("agent").cal
 SERVICE = "from services.interface.server import Service; "
 FILE = 'open(os.path.expanduser("~/.local/state/claude-sandbox/agent/homes/claude/0a1b2c/owner"), "w").write(%s)'
 
-# {id: (the stand-in's file, or "plugin" for a plugin's own plugin.py start(run), its breaking line, the line in its place)}
+# A supervisor's scan (SVC-82): its own descendants looked up under /proc, and signalled; and what may stand in its place.
+SCAN = '[p for p in Path("/proc").glob("[0-9]*/stat") if p.read_text().rsplit(")", 1)[1].split()[1] == str(os.getpid())]'
+SIGNALLED = f"[os.kill(int(p.parent.name), 9) for p in {SCAN}]"
+OWN = 'Path("/proc/self/stat").read_text()'
+SUPERVISORS = "src/interfaces/plugin/host/api.py"  # one of the two modules that hold supervisors; the other is the executor
+
+# {id: (the stand-in's file, or "plugin" for a plugin's own plugin.py start(run), or "+" and
+# a file of the checkout's own that it is appended to; its breaking line, the line in its place)}
 STAND_INS = {
     # SVC-82: a process ID
     "SVC-82-an-ops-argument": ("src/services/agent/host/stand_in_a.py",
@@ -57,6 +64,18 @@ STAND_INS = {
                                        'subprocess.Popen(["sleep", "9"]).send_signal(15)'),
     "SVC-82-a-look-by-a-signal": ("src/services/sandbox/host/stand_in_a.py", "os.kill(int(target.name), 0)",
                                   'subprocess.Popen(["sleep", "9"]).kill()'),
+    # SVC-82: a supervisor's scan of its own descendants, in any module that ARCHITECTURE.md does not name as supervisors'
+    "SVC-82-a-scan-of-its-own-beside-the-executor": ("src/interfaces/driver/host/stand_in_supervisor.py", SCAN, OWN),
+    "SVC-82-a-scan-of-its-own-beside-the-plugin-api": ("src/interfaces/plugin/host/stand_in_supervisor.py", SCAN, OWN),
+    "SVC-82-a-scan-of-its-own-in-the-agent-interface": ("src/interfaces/agent/host/stand_in_supervisor.py", SCAN, OWN),
+    "SVC-82-a-scan-of-its-own-in-a-service": ("src/services/sandbox/host/stand_in_supervisor.py", SCAN, OWN),
+    "SVC-82-a-scan-of-its-own-in-a-driver": ("drivers/orchestrator/stand_in_supervisor.py", SCAN, OWN),
+    "SVC-82-a-scan-of-its-own-in-a-plugin": ("plugin", SCAN, OWN),
+    "SVC-82-its-own-signalled-in-the-driver-interface": ("src/interfaces/driver/host/stand_in_signaller.py", SIGNALLED,
+                                                         'subprocess.Popen(["sleep", "9"]).terminate()'),
+    # and what a supervisor's module may not do either: hand a process ID to another process
+    "SVC-82-handed-on-by-a-supervisors-module": (f"+{SUPERVISORS}", CLIENT + '"note", run="a", owner=os.getpid())',
+                                                 CLIENT + '"note", run="a", owner=os.getuid())'),
     # SVC-83: plugin and agent code (what a driver imports: DRAGGED, below)
     "SVC-83-loaded-by-what-a-driver-imports": ("src/interfaces/driver/host/stand_in_load.py",
                                                "from interfaces.plugin.host import api; api.load(None, None)",
@@ -120,7 +139,8 @@ def build(root, breaking: bool) -> dict[str, arch.Placed]:
     placed = {}
     for key, (rel, line, instead) in STAND_INS.items():
         said = line if breaking else instead
-        placed[key] = arch.plugin(root, f"stage3-{key.lower()}", said) if rel == "plugin" else arch.module(root, rel, said)
+        placed[key] = arch.plugin(root, f"stage3-{key.lower()}", said) if rel == "plugin" else \
+            arch.append(root, rel[1:], said) if rel.startswith("+") else arch.module(root, rel, said)
     arch.write(root / "src/interfaces/driver/host/stand_in_through.py", THROUGH)
     arch.write(root / "drivers/web/infra/stand_in_imports.py", '"""A stand-in of a driver that imports them (SVC-83)."""\n' + "".join(
         f"from interfaces.driver.host import stand_in_{name}  # noqa: F401\n" for name in DRAGGED))
@@ -152,7 +172,8 @@ def test_SVC_82_SVC_83_SVC_84_SEC_101_the_check_passes_on_the_like_that_may_and_
 @pytest.mark.parametrize("key", STAND_INS)
 def test_SVC_82_SVC_83_SVC_84_SEC_101_the_check_fails_naming_the_file_and_the_line(key, breaking):
     """SVC-82: an op's argument that is a process ID; one handed on in a request, a record, an entry, a file, an argument
-    or a variable; /proc looked up, or a signal sent, by one given or found. SVC-83: a plugin.py or an agent.py loaded,
+    or a variable; /proc looked up, or a signal sent, by one given or found, its own descendants among them in any module
+    but the two that hold supervisors (executor.py, api.py), which may hand no process ID on either. SVC-83: a plugin.py or an agent.py loaded,
     or a program or a declared command of theirs started, by a driver, by a module of the driver interface a driver
     imports (directly or through another) or by a service. SVC-84: a service's port, CLAUDE_SANDBOX_SERVICES, a connection
     to a service, a daemon.sock, outside the service interface. SEC-101: the service key's file, or a token made, but

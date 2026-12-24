@@ -2,7 +2,7 @@
 of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
-declares, PLG-68)
+declares, PLG-68), › Services › The client half (SVC-85, as `views.hold()` has it)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import socket
+import threading
 import time
 from pathlib import Path
 
@@ -618,6 +619,59 @@ def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_serv
     other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings-link")}
     view = views.connect(env=other_env).get(poll.project)
     assert isinstance(view, dict)
+
+
+# --- SVC-85: a connection is opened with its first request ----------------------------------------------
+
+def connections(port: int) -> int:
+    """This process's open connections to `port` of loopback."""
+    mine = set()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            mine.add(os.readlink(f"/proc/self/fd/{fd}"))
+        except OSError:
+            continue
+    rows = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    return len([r for r in rows if r[3] == "01" and int(r[2].rsplit(":", 1)[1], 16) == port and f"socket:[{r[9]}]" in mine])
+
+
+def test_SVC_85_a_hold_on_which_nothing_is_asked_opens_no_connection(poll):
+    """SVC-85: views.hold() alone holds no connection to the polling service, where it would have sent no request with its
+    token (SEC-102 ends such a one after 10 s): the first want opens it, and it ends with the hold."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    port = address_of(poll.sb.home, "poll")[1]
+    held = c.hold()
+    try:
+        time.sleep(1)  # one opened by a thread of its own would be there by now
+        assert connections(port) == 0, "SVC-85: hold() opened a connection with nothing to ask"
+        held.want(poll.project)
+        assert connections(port) == 1, "POLL-07: no connection holds the want"
+    finally:
+        held.close()
+    until(lambda: connections(port) == 0)
+
+
+def test_SVC_85_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(poll):
+    """SVC-85, POLL-16: a hold that only subscribes, never wants: 15 s on, past the 10 s after which the service ends a
+    connection that has brought no request (SEC-102), it is still open and gets the view as it changes."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    held, pushed, over = c.hold(), [], threading.Event()
+
+    def read():
+        for push in held:
+            pushed.append(push)
+        over.set()
+    try:
+        held.subscribe(poll.project)
+        threading.Thread(target=read, daemon=True).start()
+        assert not over.wait(15), "SVC-85: the hold ended, though its subscription lasts"
+        poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-late", "url": "https://x/a-late"}]}]})
+        assert "a-late" in titles(c.refresh(poll.project))
+        until(lambda: any("a-late" in titles(p.get("view") or {}) for p in list(pushed)))
+    finally:
+        held.close()
 
 
 # --- POLL-30, PLG-50: a catalog that fails -------------------------------------------------------------

@@ -20,6 +20,7 @@ import pytest
 from support.harness import REPO, FakeDocker
 from support.plugins import view_env, view_of
 
+from acceptance.services import ENVIRONMENT
 from interfaces.driver.host import views
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -83,12 +84,13 @@ class Done:
 
 
 @pytest.fixture
-def authed(sb, short_tmp, monkeypatch):
+def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
     """A checkout of the test's own and its settings directory (sb.tmp): `.plugin(name, manifest)`
     adds a recording plugin to it, `.auth(entries)` writes auth.json (the agent's "tok" in it too),
     `.file(entry, field, data)` an entry's file at its place, `.run(config, *args, **env)` a run and
-    `.view(config, **env)` the project's view."""
+    `.view(config, **env)` the project's view. HOME's services and the user's job executor are that checkout's."""
     root = sb.tmp / "checkout"
+    credentials_service.root = root
     for part in PARTS:
         source = REPO / part
         if source.is_dir():
@@ -506,39 +508,45 @@ print(json.dumps({"dir": os.environ.get("SANDBOX_SETTINGS_DIR")}))
 """
 
 
-def suggested(sb, authed, **env) -> dict:
+def suggested(sb, authed, services, directory) -> dict:
     """The test's plugin "hinter", whose `suggest` program prints the SANDBOX_SETTINGS_DIR it was
     handed, asked for a suggestion as a driver asks (the checkout's driver interface, suggest.suggest),
-    from the project's directory: what it answered."""
-    d = authed.checkout / "plugins/hinter"
-    if not d.exists():
-        authed.plugin("hinter", suggest="suggest.py")
-        (d / "suggest.py").write_text(SUGGEST)
-        (d / "suggest.py").chmod(0o755)
+    from the project's directory: what it answered. The polling service has the user's job executor run
+    the program (POLL-45), with the environment file's settings directory, never the driver's (POLL-21,
+    JOB-04): `directory` there and for the driver, which must name the same one (POLL-22); None: unset."""
+    d = authed.plugin("hinter", suggest="suggest.py")
+    (d / "suggest.py").write_text(SUGGEST)
+    (d / "suggest.py").chmod(0o755)
     sb.config(BASE)
+    file = sb.home / ENVIRONMENT
+    lines = [line for line in file.read_text().splitlines() if not line.startswith("SANDBOX_SETTINGS_DIR=")]
+    file.write_text("\n".join([*lines, *([f"SANDBOX_SETTINGS_DIR={directory}"] if directory else [])]) + "\n")
+    services.polling_again(sb._env({"SANDBOX_SETTINGS_DIR": directory}))
     script = (f"import json, os, sys\nsys.path.insert(0, {str(authed.checkout / 'src')!r})\n"
               "from interfaces.driver.host import suggest\n"
               "print(json.dumps(suggest.suggest('hinter', 'work', None, dict(os.environ))))\n")
-    done = subprocess.run([sys.executable, "-c", script], cwd=sb.cwd, env=sb._env(env), capture_output=True,
-                          text=True, timeout=120, check=False)
+    done = subprocess.run([sys.executable, "-c", script], cwd=sb.cwd, env=sb._env({"SANDBOX_SETTINGS_DIR": directory}),
+                          capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def test_AUTH_24_a_plugins_suggest_program_is_handed_the_settings_directory(sb, authed):
+def test_AUTH_24_a_plugins_suggest_program_is_handed_the_settings_directory(sb, authed, credentials_service):
     """AUTH-24: a plugin's `suggest` program, run for a driver, is handed SANDBOX_SETTINGS_DIR, the
     absolute path of the settings directory."""
-    assert suggested(sb, authed)["dir"] == str(authed.dir)
+    assert suggested(sb, authed, credentials_service, str(authed.dir))["dir"] == str(authed.dir)
 
 
-def test_AUTH_24_without_SANDBOX_SETTINGS_DIR_a_suggest_program_is_handed_the_default_directory(sb, authed):
-    """AUTH-24, AUTH-02: SANDBOX_SETTINGS_DIR unset: the `suggest` program is handed
-    ~/.config/claude-sandbox, as an absolute path."""
-    assert suggested(sb, authed, SANDBOX_SETTINGS_DIR=None)["dir"] == str(sb.home / ".config/claude-sandbox")
+def test_AUTH_24_without_SANDBOX_SETTINGS_DIR_a_suggest_program_is_handed_the_default_directory(sb, authed, credentials_service):
+    """AUTH-24, AUTH-02: SANDBOX_SETTINGS_DIR unset, in the environment file and for the driver: the
+    `suggest` program is handed ~/.config/claude-sandbox, as an absolute path."""
+    assert suggested(sb, authed, credentials_service, None)["dir"] == str(sb.home / ".config/claude-sandbox")
 
 
-def test_AUTH_24_a_relative_settings_directory_is_handed_to_a_suggest_program_as_an_absolute_path(sb, authed):
-    """AUTH-24: SANDBOX_SETTINGS_DIR relative, from the project's directory: the `suggest` program is
-    handed its absolute path."""
-    handed = suggested(sb, authed, SANDBOX_SETTINGS_DIR=os.path.relpath(authed.dir, sb.cwd))["dir"]
+def test_AUTH_24_a_relative_settings_directory_is_handed_to_a_suggest_program_as_an_absolute_path(sb, authed, credentials_service):
+    """AUTH-24: SANDBOX_SETTINGS_DIR relative, in the environment file and for the driver: the `suggest`
+    program is handed its absolute path. No requirement says which directory a service takes it from, so
+    it climbs to the root first, and names the same one from any."""
+    relative = "../" * 40 + str(authed.dir).lstrip("/")
+    handed = suggested(sb, authed, credentials_service, relative)["dir"]
     assert handed and os.path.isabs(handed) and same(handed, authed.dir), handed

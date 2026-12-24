@@ -1,8 +1,9 @@
 """Acceptance tests: REQUIREMENTS.md › Agents and › Agents › The agent interface (AGT-01, AGT-05, AGT-80,
 AGT-81), through the sandbox's run (the run process every driver starts: runs.command(), here or of a
 checkout of the test's own, with agents of its own beside the shipped ones), `docker` stood in for, and
-the driver interface's hooks outside a run (agents.after_sign_in, agents.forget_run: what a driver calls
-once a sign-in succeeded or a run is deleted for good), run from that checkout.
+the driver interface's deletion of a run for good (agents.forget_run: the agent service has the user's
+job executor run the hooks, AGS-12), run from that checkout. AGT-81's after-sign-in hook, which only the
+agent service has run (AGS-11), is in src/services/tests/acceptance/test_agent_jobs.py.
 """
 import json
 import os
@@ -112,8 +113,7 @@ def test_agt80_a_failing_agent_py_stops_the_run_before_its_container_naming_the_
 
 # --- AGT-81: a hook outside a run that fails --------------------------------------------------------------
 
-HOOKS = ("def register(api):\n    api.after_sign_in(signed_in)\n    api.forget_run(forget)\n\n"
-         "def signed_in():\n    raise RuntimeError('the sign-in hook broke')\n\n"
+HOOKS = ("def register(api):\n    api.forget_run(forget)\n\n"
          "def forget(run_id):\n    raise RuntimeError('the forget hook broke')\n")
 
 
@@ -133,10 +133,11 @@ def outside_a_run(machine, call: str) -> dict:
     return {**json.loads(done.stdout.strip().splitlines()[-1]), "said": done.stderr}
 
 
-def test_agt81_a_failing_forget_run_hook_is_reported_naming_the_agent_and_the_run_deleted(machine):
+def test_agt81_a_failing_forget_run_hook_is_reported_naming_the_agent_and_the_run_deleted(machine, own_checkout):
     """AGT-81: the agent's forget-run hook raises: the driver interface reports it failed, naming the
     agent and the exception's message; the run is deleted all the same (what it kept for its
     resumption is gone)."""
+    machine.checkout = own_checkout  # HOME's services' and the user's job executor's too, which runs the hook
     machine.own().agent("odd", MANIFEST, HOOKS)
     machine.login("claude")  # the claude run keeps a copy of ~/.claude
     machine.run("--run-id", "0a1b2c").ok()
@@ -148,14 +149,3 @@ def test_agt81_a_failing_forget_run_hook_is_reported_naming_the_agent_and_the_ru
     assert "raised" not in told, told  # reported, not a failure of the deletion itself
     assert "odd" in json.dumps(told["returned"]) and "the forget hook broke" in json.dumps(told["returned"]), told
     assert not [k for k in kept if k.exists()], f"the run was not deleted: {kept}"
-
-
-def test_agt81_a_failing_after_sign_in_hook_is_reported_naming_the_agent_and_the_message(machine):
-    """AGT-81: the agent's after-sign-in hook raises: the driver interface reports it failed, naming the
-    agent and the exception's message (not a bare failure)."""
-    machine.own().agent("odd", MANIFEST, HOOKS)
-    machine.settings["agents"] = {}
-    told = outside_a_run(machine, "agents.after_sign_in('odd', env)")
-    report = json.dumps(told)
-    assert "odd" in report and "the sign-in hook broke" in report, \
-        f"the failed after-sign-in hook was reported as {told}, without the agent and the exception's message"

@@ -25,9 +25,17 @@ from cryptography.x509.oid import NameOID
 from support.harness import REPO
 from support.poll import leave
 
-from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, own_block, service_daemon  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
+
+
+@pytest.fixture(autouse=True)
+def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
+    """Each test's machine has a block of ports of its own, before any other fixture starts a service: on one the
+    tests share, a run's executor that outlives its test would come to the next test's services (JOB-05). What a
+    test leaves running with its block ends with it."""
+
 
 ACCEPTED = {  # what the App's installation on each repo of the group has accepted
     "acme/widgets": {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read",
@@ -276,7 +284,7 @@ def recorded(tmp_path, short_tmp):
     settings get the same roles, and project other once a run of it is recorded. `recorded.drop(run_id)` takes a record off the board's
     machine."""
     needs_services()
-    from acceptance.services import Pending
+    from acceptance.services import ADDRESSES, Block, Pending, end_strays
     from support.harness import Sandbox
 
     from interfaces.driver.host import runs
@@ -288,6 +296,8 @@ def recorded(tmp_path, short_tmp):
     for name in ("RUN_ID", "RUN_DATE", "RESUME"):
         machine.env.pop(name, None)
     machine.env["TMPDIR"] = str(short_tmp)
+    block = Block()  # its services' ports: the board's answer at the test's own, on a key of their own (SVC-71, SEC-97)
+    machine.env[ADDRESSES] = block.value
     own = machine.home / ".config/claude-sandbox"
     (own / "groups").mkdir(parents=True)
     (own / "projects").mkdir()
@@ -333,3 +343,5 @@ def recorded(tmp_path, short_tmp):
     yield record
     services.stop()
     machine.close()
+    end_strays(block.value)  # its runs' executors, say
+    block.release()

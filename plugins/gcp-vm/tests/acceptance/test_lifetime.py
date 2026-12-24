@@ -124,49 +124,16 @@ def test_VM_81_the_runs_exit_hook_sends_the_delete_and_does_not_wait_for_it(gcp)
     assert gcp.gce.held == [NAME], "no deletion was sent"
 
 
-RUN = """
-import os, sys, time
-sys.path.insert(0, sys.argv[1])
-from interfaces.driver.host import config, runs
-from interfaces.plugin.host import api, plugins
-env = dict(os.environ)
-project = config.load_project(env)
-config.apply_settings(env, project)
-root = plugins.plugin_root()
-enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
-stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
-loaded = {p.name: api.load(p, root) for p in enabled}
-# The run opened on the services gcp-vm's start needs, as the tests' in-process stage opens it
-# (support/stages.py): the credentials service (its agent key), the plugin data service (its keys,
-# broker.json, broker.log: SEC-73, DATA-10) and the sandbox service (its socket: SEC-82, SBX-06),
-# this process being the run's, whose end the broker notices (VM-81).
-sys.path.insert(0, sys.argv[3])
-from support.stages import Stage, on_the_service
-stage = Stage(stage_env)
-on_the_service(stage, None, loaded)
-api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
-stage.after_host_stages()
-print("staged", flush=True)
-time.sleep(600)
-"""
-
-
-def test_VM_81_the_broker_finds_within_10_s_that_the_runs_process_is_gone(gcp, sb):
-    """VM-81: the run's process killed (no exit hook): the broker sends the deletion and exits."""
-    script, agent = sb.tmp / "run.py", sb.tmp / "agent-dir"
-    script.write_text(RUN)
-    agent.mkdir()
-    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent), str(REPO / "tests")],
-                           stdout=subprocess.PIPE,
-                           text=True, env=sb._env(gcp.settings()))
+def test_VM_81_the_broker_finds_within_10_s_that_the_runs_job_is_gone(gcp, sb):
+    """VM-81: the run's job, which started the broker, killed (no exit hook): the broker sends the deletion and exits."""
+    run = gcp.job()
     try:
-        next(line for line in run.stdout if line.startswith("staged"))
         up(gcp)
         pid = gcp.broker_pid()
         gcp.gce.hold_deletes = True
         run.kill()
         run.wait()
-        assert gcp.until(lambda: gcp.gone(pid), 15), "the broker outlived the run's process"
+        assert gcp.until(lambda: gcp.gone(pid), 15), "the broker outlived the run's job"
         assert gcp.gce.held == [NAME], "no deletion was sent"
     finally:
         run.kill()

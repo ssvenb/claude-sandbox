@@ -7,8 +7,8 @@ and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01,
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
 Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
-on HOME's daemon started as its unit starts it where the checkout has the unit (POLL-01; else the
-client starts it of its own process with the driver interface's job command, as before), and its
+on HOME's daemon and the user's job executor, started as their units start them (POLL-01, JOB-03;
+the client starts neither, SVC-08), and its
 requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plugin.py ones of the
 test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
 did, it writes to a folder of the test's (`marks`)."""

@@ -9,8 +9,8 @@
                 records each request (`.seen`): Anthropic's API, claude.ai's OAuth endpoint, an MCP
                 server's authorization server
     proxy       the credential proxy's daemon (src/services/credproxy, as its unit runs it) serving the
-                routes a run declared for a run of their own, as the claude agent of that run, each sent
-                to an upstream of the test's that records what reaches it
+                routes a run declared for a run of their own (open on the sandbox and the agent service
+                too, its job executor beside it), as the claude agent of that run, each sent to an upstream of the test's that records what reaches it
 """
 import datetime
 import json

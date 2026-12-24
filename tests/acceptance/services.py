@@ -776,7 +776,8 @@ class UsersExecutor(Daemon):
 
 class RunsExecutor(UsersExecutor):
     """The job executor of the run `run`, a process of its own in HOME `home`, as the sandbox service starts it
-    (JOB-02), its token in its environment (SVC-32): for a test whose run is open on another service alone."""
+    (JOB-02), its token in its environment (SVC-32). A sandbox service that answers in `home` must have the run open too (open_run without `executor`: it then
+    starts none of its own), or it refuses this one for good, which ends (JOB-13); one that does not answer is only away."""
 
     def __init__(self, home, run: str, env: dict | None = None, root: Path = REPO):
         super().__init__(home, env, root)

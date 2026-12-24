@@ -287,7 +287,7 @@ def test_UPX_41_NO_PROXY_of_the_serving_run_naming_the_upstreams_host_goes_direc
 @pytest.fixture
 def jobs(home, tree, proxyd):
     """The job executor of the run RUN, of the checkout `tree` (JOB-02, JOB-05: here the credential proxy alone has
-    jobs for it), started where the checkout has one."""
+    jobs for it; no sandbox service answers, which would refuse it for good, JOB-13), started where the checkout has one."""
     ex = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"]}, root=tree.root)
     assert has_executor(tree.root), f"JOB-01, CPX-05: no job executor ({EXECUTOR}) to run a provider's job"
     yield ex.start()

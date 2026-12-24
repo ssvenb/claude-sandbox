@@ -1,6 +1,7 @@
 """SVC-52: the sandbox's CI fails, naming the unit and the file, if a file the `ExecStart` command of a
 systemd unit declared by a service manifest (src/services/*/service.json, SVC-02) or a driver manifest
-(drivers/*/driver.json, ORC-76) names is missing from the tree or is not executable there.
+(drivers/*/driver.json, ORC-76) names is missing from the tree or is not executable there; and so for the user's job
+executor's unit (JOB-03), which install.sh registers beside them.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
 CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
+EXECUTOR, EXECUTOR_UNIT = "src/interfaces/driver/host/executor.py", "claude-sandbox-jobs.service"  # JOB-03: of no manifest
 
 
 def tree() -> dict[str, str]:
@@ -29,6 +31,7 @@ def declared_units() -> list[tuple[str, str]]:
     for manifest in sorted(REPO.glob("drivers/*/driver.json")):
         for u in json.loads(manifest.read_text()).get("units", []):
             units.append((u["name"], manifest.parent / u["command"].split()[0]))
+    units.append((EXECUTOR_UNIT, REPO / EXECUTOR))
     return [(name, file.relative_to(REPO).as_posix()) for name, file in units]
 
 

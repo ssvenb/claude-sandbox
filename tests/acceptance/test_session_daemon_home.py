@@ -14,13 +14,15 @@ import os
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
-from acceptance.services import SANDBOX, Daemon, manifest, manifest_file
+from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, manifest_file, new_block, prepare,
+                                 shown, strays)
 
-SOCKET = ".local/state/claude-sandbox/sessions"
+FOLDER = ".local/state/claude-sandbox/sessions"
 
 # A process of the user's that needs the session daemon: the driver interface's, as a driver asks it.
 ASK = r"""
@@ -47,18 +49,18 @@ def user(short_tmp):
     the test's own), XDG_STATE_HOME `xdg` (None: unset); `user.ask(op, *args, xdg=)`: what the driver
     interface's session daemon answers such a process; `user.run_sh(*args, xdg=)`: run.sh so;
     `user.serve(xdg=)`: the sandbox service's daemon started as its unit would (with XDG_STATE_HOME
-    `xdg`), where the checkout declares it. Every session daemon a test may have started (under
-    HOME, or under a test's XDG_STATE_HOME) is stopped at the end."""
+    `xdg`), where the checkout declares it. Every session daemon a test started, and what it left, is stopped at the end."""
+    block = new_block()
     home = short_tmp / "h"
     home.mkdir()
     base = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "SANDBOX_")) and k != "INVOCATION_ID"}
     base.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="", SANDBOX_SESSIONS_IDLE="30", LANG="C.UTF-8")
-    host_environment(home, base)
+    prepare(home, base)
 
     class User:
         pass
     u = User()
-    u.home, u.tmp, u.folder = home, short_tmp, home / SOCKET
+    u.home, u.tmp, u.folder = home, short_tmp, home / FOLDER
 
     def env(xdg=None):
         return {**base, **({"XDG_STATE_HOME": str(xdg)} if xdg is not None else {})}
@@ -88,16 +90,7 @@ def user(short_tmp):
     yield u
     for d in daemons:
         d.stop()
-    # One second at a socket, not SVC-08's 10 s: a stopped daemon's socket is left behind.
-    stop = ("import sys; sys.path.insert(0, sys.argv[1])\n"
-            "from interfaces.driver.host import sessions\n"
-            "held = sessions.connect(sys.argv[2]); held.spawn = False; held.service.wait = 1\n"
-            "try:\n    [held.remove(s['id']) for s in held.list()]\nexcept Exception: pass\n"
-            "try:\n    held.shutdown()\nexcept Exception: pass\n")
-    for sock in [*short_tmp.rglob("daemon.sock")]:
-        if sock.parent.name == "sessions":
-            subprocess.run([sys.executable, "-c", stop, str(REPO / "src"), str(sock.parent)], env=env(),
-                           capture_output=True, timeout=60, check=False)
+    drop_block(block)  # and what the test left running: its sessions' holders
 
 
 def elsewhere(user, name):
@@ -108,18 +101,16 @@ def elsewhere(user, name):
 
 # --- INST-141 --------------------------------------------------------------------------------------
 
-def test_INST_141_run_sh_reaches_the_session_daemon_under_HOME_whatever_XDG_STATE_HOME_says(user):
-    """INST-141: run.sh with XDG_STATE_HOME set elsewhere: the session daemon's socket is
-    $HOME/.local/state/claude-sandbox/sessions/daemon.sock, that folder mode 0700, and nothing of
-    the session daemon's is under XDG_STATE_HOME."""
+def test_INST_141_run_sh_reaches_the_session_daemon_at_its_address_whatever_XDG_STATE_HOME_says(user):
+    """INST-141, SVC-71: run.sh with XDG_STATE_HOME set elsewhere reaches the session daemon at the sandbox service's
+    address; $HOME/.local/state/claude-sandbox/sessions is its folder (mode 0700, no socket of its own in it), and
+    nothing of the session daemon's is under XDG_STATE_HOME."""
     xdg = elsewhere(user, "xdg")
     user.serve(xdg=xdg)
     done = user.run_sh("--list", xdg=xdg)
     assert done.returncode == 0, done.stderr[-3000:]
-    sock = user.folder / "daemon.sock"
-    assert sock.is_socket(), (f"no session daemon socket at {sock}; under XDG_STATE_HOME: "
-                              f"{sorted(str(p.relative_to(xdg)) for p in xdg.rglob('*'))}")
     assert stat.S_IMODE(user.folder.stat().st_mode) == 0o700
+    assert not list(user.tmp.rglob("daemon.sock")), "SVC-12: a daemon.sock"
     assert not (xdg / "claude-sandbox/sessions").exists()
 
 
@@ -130,7 +121,6 @@ def test_INST_141_a_held_sessions_folder_is_under_HOME_whatever_XDG_STATE_HOME_s
     xdg = elsewhere(user, "xdg")
     user.serve(xdg=xdg)
     s = user.ask("start", user.home, "0a1b2c", xdg=xdg)
-    assert (user.folder / "daemon.sock").is_socket(), f"no session daemon socket under {user.folder}"
     assert (user.folder / s["id"]).is_dir(), f"no folder of session {s['id']} in {user.folder}"
     assert not (xdg / "claude-sandbox/sessions").exists()
 
@@ -145,20 +135,29 @@ def unit() -> str:
 
 
 def named(said: str) -> None:
-    """SVC-08: the error names the sandbox service's unit."""
+    """SVC-08: the error names the sandbox service, its address and its unit."""
     assert f"systemctl --user status {unit()}" in said, f"SVC-08: the error does not name the unit:\n{said}"
+    where = shown(addresses(os.environ[ADDRESSES])["sandbox"])
+    assert where in said, f"SVC-08: the error does not name the address {where}:\n{said}"
 
 
-def session_daemons(user) -> list[str]:
-    """Every session daemon's socket under the test's folders."""
-    return sorted(str(p.relative_to(user.tmp)) for p in user.tmp.rglob("daemon.sock") if p.parent.name == "sessions")
+def session_daemons(user) -> list[int]:
+    """Every process of the test's that is a session daemon: of the sandbox service's command."""
+    found = []
+    for pid in strays(os.environ[ADDRESSES]):
+        try:
+            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith(b"services/sandbox/host/daemon.py") for a in argv):
+            found.append(pid)
+    return found
 
 
 def test_INST_142_SVC_08_without_the_sandbox_services_daemon_run_sh_fails_naming_its_unit_and_starts_none(user):
     """INST-142, SVC-08: no session daemon answers for HOME: `run.sh --list` fails, with an error
     message naming the sandbox service's unit (`systemctl --user status <unit>`), within 10 s of its
-    first try (and a little time), and no session daemon has been started: none answers at
-    $HOME/.local/state/claude-sandbox/sessions/daemon.sock, then or a little later."""
+    first try (and a little time), and no session daemon has been started, then or a little later."""
     import time
     began = time.monotonic()
     done = user.run_sh("--list")
@@ -187,13 +186,13 @@ def test_INST_142_SVC_08_a_driver_process_without_the_sandbox_services_daemon_fa
 def test_INST_142_processes_of_one_HOME_with_different_XDG_STATE_HOME_reach_the_one_session_daemon(user):
     """INST-142: with the sandbox service's daemon answering for HOME, processes with other
     XDG_STATE_HOMEs (and one with none) use that one: a session one of them started is listed by the
-    others, and no second session daemon's socket appears anywhere."""
+    others, and no second session daemon runs."""
     unit()
     user.serve()
     s = user.ask("start", user.home, "0a1b2c", xdg=elsewhere(user, "xdg-a"))
     for xdg in (elsewhere(user, "xdg-b"), None):
         assert s["id"] in [it["id"] for it in user.ask("list", xdg=xdg)], f"INST-142: not listed with XDG_STATE_HOME {xdg}"
-    assert session_daemons(user) == [f"h/{SOCKET}/daemon.sock"], session_daemons(user)
+    assert len(session_daemons(user)) == 1, session_daemons(user)
 
 
 def test_INST_142_a_session_started_with_one_XDG_STATE_HOME_is_listed_by_run_sh_with_another(user):

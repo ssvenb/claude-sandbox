@@ -1,10 +1,10 @@
 """The delegation service (src/services/delegation, ORC-58) as a driver reaches it on the service
 interface, for acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216, ORC-295): HOME's
-service on its socket ($HOME/.local/state/claude-sandbox/delegation/daemon.sock, ORC-59), the driver's
+service at its address (SVC-71), the driver's
 ops, and the service and the orchestrator driver (drivers/orchestrator, ORC-76) as two processes of
 their own (Delegating), as their units start them.
 
-    open_run {run, pid, env, job?, starter}        the driver's: the run's group, role, day and agent from
+    open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
                                                    AGENT); `starter` the environment its sessions get (ORC-67):
                                                    a run opened without it is served no socket
@@ -26,18 +26,23 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import STATE, Daemon, Wire, manifest, manifest_file, prepare
+from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, greeted, manifest, manifest_file, open_run, prepare,
+                                 shown, token)
 from acceptance.services import until as waiting
 
 DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10
 
 
 class Driver:
-    """The driver's side of HOME's delegation service, on its socket (no token), hello first."""
+    """The driver's side of HOME's delegation service, at its address with the driver's token, hello first."""
 
     def __init__(self, home: Path):
-        self.socket = Path(home) / DIRECTORY / "daemon.sock"
+        self.home = Path(home)
         self.opened: list[str] = []
+
+    @property
+    def address(self) -> tuple[str, int]:
+        return address_of(self.home, DELEGATION[1])
 
     def call(self, op: str, args: dict):
         """The op's answer's `ok`, asserted to be one."""
@@ -48,25 +53,25 @@ class Driver:
     def ask(self, op: str, args: dict):
         """The op's answer as it is ({"ok"} or {"error"})."""
         try:
-            w = Wire(self.socket, timeout=30)
+            w = greeted(self.address, token(self.home, "driver"))
         except OSError as e:
-            raise AssertionError(f"ORC-59, ORC-216: nothing answers at {self.socket} ({e})") from None
+            raise AssertionError(f"ORC-58, ORC-216: nothing answers at {shown(self.address)} ({e})") from None
         with w:
-            hello = w.call("hello")
-            assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello answered {hello}"
             return w.call(op, args)
 
     def answers(self) -> bool:
         try:
-            with Wire(self.socket, timeout=5) as w:
+            with Wire(self.address, timeout=5) as w:
                 return "ok" in (w.call("hello") or {})
         except (OSError, ValueError):
             return False
 
-    def open(self, run: str, env: dict, pid: int | None = None, max_sessions: int = 3, roles=()) -> str:
-        """The run opened on the service (once) and its socket served (ORC-61): the directory answered."""
+    def open(self, run: str, env: dict, max_sessions: int = 3, roles=()) -> str:
+        """The run opened on the service (once), held open as its process holds it (SVC-76), and its socket served
+        (ORC-61): the directory answered."""
         if run not in self.opened:
-            self.call("open_run", {"run": run, "pid": pid or os.getpid(), "env": dict(env), "starter": starter_of(env)})
+            said = open_run(self.home, run, env, DELEGATION[1], starter=starter_of(env))
+            assert isinstance(said, dict) and "ok" in said, f"ORC-216: the driver's open_run {run} answered {said}"
             self.opened.append(run)
         return self.call("delegation_serve", {"run": run, "max_sessions": max_sessions, "roles": list(roles)})["dir"]
 
@@ -77,7 +82,7 @@ class Driver:
     def close_all(self) -> None:
         for run in self.opened:
             try:
-                self.call("close_run", {"run": run})
+                close_run(self.home, run, DELEGATION[1])
             except (AssertionError, OSError):
                 pass
         self.opened.clear()
@@ -186,7 +191,7 @@ class Delegating:
     """HOME's delegation service and orchestrator driver, each a process of its own as its unit starts
     it, started with this process's environment: `.service` (acceptance/services.py's Daemon; None in a
     checkout whose driver's process is the service too), `.orchestrator` (an OrchestratorDriver),
-    `.driver` the driver's side of the service's socket. `command`, `set`: the driver's stand-ins;
+    `.driver` the driver's side of the service. `command`, `set`: the driver's stand-ins;
     `begin` false: neither started yet (the test starts each: `.service.start()`, `.orchestrator.start()`)."""
 
     def __init__(self, home: Path, env: dict | None = None, command: list[str] | None = None, set: dict | None = None,
@@ -208,7 +213,7 @@ class Delegating:
 
     def answering(self) -> None:
         assert waiting(lambda: not self.orchestrator.running() or self.driver.answers(), 20, 0.1) and self.driver.answers(), \
-            f"ORC-59: nothing answers at {self.driver.socket}:\n{self.said()}"
+            f"ORC-59: nothing answers at {shown(self.driver.address)}:\n{self.said()}"
 
     @property
     def pids(self) -> set[int]:

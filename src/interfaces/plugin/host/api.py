@@ -852,21 +852,23 @@ def _supervise(fn, timeout: float, verdict: int, prctl) -> bytes:  # pragma: no 
         os.setpgid(pid, pid)  # here too: a kill before the worker got to it still reaches its group
     except OSError:
         pass
-    data = b""
+    chunks: list[bytes] = []
     try:
-        # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe.
-        while b"\n" not in data:
+        # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe. Looked for in what
+        # came last alone: an answer may be tens of MiB.
+        while not chunks or b"\n" not in chunks[-1]:
             ready, _, _ = select.select([r], [], [], max(began + timeout - time.monotonic(), 0))
             if not ready:
                 return json.dumps({"error": f"timed out after {timeout:g} s"}).encode()
             chunk = os.read(r, 1 << 16)
             if not chunk:
                 break
-            data += chunk
+            chunks.append(chunk)
     finally:
         os.close(r)
         _kill(pid)
         _kill_children()
+    data = b"".join(chunks)
     answer = data.split(b"\n", 1)[0]
     return answer if b"\n" in data else json.dumps({"error": "ended without an answer"}).encode()
 

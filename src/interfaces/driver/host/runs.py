@@ -383,7 +383,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
     stage = Stage(stage_env)
     credentials = data = agent_service = proxy_service = staged = delegating = container = why = None
     try:
-        from . import views  # the jobs' command (views.JOB): views.py uses this module
+        from . import views  # the driver interface's job command (views.JOB), for the container program's question
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])

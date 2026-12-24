@@ -239,7 +239,8 @@ class Sandbox:
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))
 
     def _env(self, env: dict) -> dict:
-        merged = {**self.env, **env}
+        where = {k: v for k, v in os.environ.items() if k == "CLAUDE_SANDBOX_SERVICES"}  # the test's ports (acceptance/services.py)
+        merged = {**where, **self.env, **env}
         return {k: str(v) for k, v in merged.items() if v is not None}
 
     def stage(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:

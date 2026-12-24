@@ -3,36 +3,26 @@ sockets, the shape of what comes on them, and the hand-over to the one orchestra
 (ORC-295..ORC-299, ORC-302), a stand-in here. The service in this process, in a HOME of its own."""
 import json
 import os
-import subprocess
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from support.poll import until
 
-from interfaces.service.host.client import Error, sign
+from acceptance.services import Hold, token
+from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import PART, Delegation
 from services.delegation.host import contract, daemon as delegation_daemon
+from services.interface import server
 from services.interface.server import Refused
-
-
-@pytest.fixture
-def home():
-    """A HOME with a short path (the run's socket is under it), as install.sh leaves it for the services."""
-    import shutil
-    import tempfile
-    from support.harness import host_environment
-    path = Path(tempfile.mkdtemp(prefix="sbu-", dir="/tmp"))
-    host_environment(path, {"PATH": os.environ["PATH"]})
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
 
 
 class Daemon:
     """The delegation service in this process, in HOME `home`: started, serving in a thread, stopped."""
 
-    def __init__(self, home):
-        self.env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    def __init__(self, home, env):
+        self.home, self.env = home, env
         self.svc = delegation_daemon.Delegation()
         self.svc.start(dict(self.env))
         self.thread = threading.Thread(target=self.svc.serve, daemon=True)
@@ -52,19 +42,19 @@ class Daemon:
         return Delegation(None, self.env)
 
     def plugin(self, run="abc123"):
-        return Delegation(sign(f"plugin:orchestrator@{run}", self.env), self.env)
+        return Delegation(token(self.home, f"plugin:orchestrator@{run}"), self.env)
 
-    def open(self, run="abc123", pid=None, **env):
+    def open(self, run="abc123", **env):
         """The run opened and its socket served, as its driver interface and its plugin have it: the socket."""
-        self.driver().open_run(run, pid or os.getpid(), run_env(**env), starter=STARTER)
+        self.driver().open_run(run, run_env(**env), starter=STARTER)
         return Path(self.driver().delegation_serve(run=run)["dir"]) / contract.SOCKET
 
 
 @pytest.fixture
-def daemon(home, monkeypatch):
+def daemon(home, env, monkeypatch):
     monkeypatch.setattr(delegation_daemon, "WAIT", 1.0)
     monkeypatch.setattr(delegation_daemon, "HANDOVER", 0.3)
-    d = Daemon(home)
+    d = Daemon(home, env)
     yield d
     d.stop()
 
@@ -147,7 +137,7 @@ def test_a_runs_socket_is_in_a_directory_of_its_own_in_homes(daemon, home):
 def test_a_run_opened_without_its_starters_environment_is_served_no_socket(daemon, starter):
     """ORC-67: its sessions would run with the orchestrator run's own environment."""
     driver = daemon.driver()
-    driver.open_run("abc123", os.getpid(), run_env(), starter=starter)
+    driver.open_run("abc123", run_env(), starter=starter)
     with pytest.raises(Error, match="starter's environment") as e:
         driver.delegation_serve(run="abc123")
     assert e.value.kind == "refused" and not (daemon.svc.dir / "run-abc123" / contract.SOCKET).exists()
@@ -156,7 +146,7 @@ def test_a_run_opened_without_its_starters_environment_is_served_no_socket(daemo
 def test_a_plugin_of_the_run_serves_its_own_run_alone(daemon):
     """ORC-216, SVC-31: plugin:orchestrator@<run> asks for its own run's socket; another run's is refused,
     as is a run not open."""
-    daemon.driver().open_run("abc123", os.getpid(), run_env(), starter=STARTER)
+    daemon.driver().open_run("abc123", run_env(), starter=STARTER)
     driver = Driver(daemon)
     assert daemon.plugin().delegation_serve(max_sessions=1)["dir"].endswith("/run-abc123")
     driver.close()
@@ -176,14 +166,14 @@ def test_a_plugin_of_the_run_serves_its_own_run_alone(daemon):
 @pytest.mark.parametrize("args, match", [({"max_sessions": 0}, "max_sessions"), ({"roles": ["-x"]}, "roles"),
                                          ({"roles": [1]}, "roles")])
 def test_a_serve_with_limits_that_are_none_is_refused(daemon, args, match):
-    daemon.driver().open_run("abc123", os.getpid(), run_env(), starter=STARTER)
+    daemon.driver().open_run("abc123", run_env(), starter=STARTER)
     with pytest.raises(Error, match=match) as e:
         daemon.driver().delegation_serve(run="abc123", **args)
     assert e.value.kind == "bad_request" and not (daemon.svc.dir / "run-abc123").exists()
 
 
 def test_a_run_without_a_group_has_no_socket(daemon):
-    daemon.driver().open_run("abc123", os.getpid(), run_env(SANDBOX_GROUP=""), starter=STARTER)
+    daemon.driver().open_run("abc123", run_env(SANDBOX_GROUP=""), starter=STARTER)
     with pytest.raises(Error, match="no project group") as e:
         daemon.driver().delegation_serve(run="abc123")
     assert e.value.kind == "bad_request"
@@ -206,7 +196,7 @@ def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
     """ORC-216, ORC-159, SVC-20, SVC-26, with no driver connected: no tool: unknown_op (an old op's name too); another
     shape: bad_request; delegation_serve (whatever token): refused."""
     driver = daemon.driver()
-    driver.open_run("abc123", os.getpid(), run_env(SANDBOX_SETTINGS_DIR="/nowhere"), starter=STARTER)
+    driver.open_run("abc123", run_env(SANDBOX_SETTINGS_DIR="/nowhere"), starter=STARTER)
     sock = Path(driver.delegation_serve(run="abc123")["dir"]) / contract.SOCKET
     said = container(sock, {"op": "start", "args": {}}, {"op": "no_such_tool", "args": {}},
                      {"op": "start_session", "args": {"project": "-app", "role": "coder", "task": "x"}},
@@ -221,35 +211,34 @@ def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
     assert kinds == ["unknown_op", "unknown_op"] + ["bad_request"] * 7 + ["refused"], said
 
 
-def test_a_restarted_service_serves_again_the_sockets_of_the_runs_still_going_and_closes_the_others(home):
+def test_a_restarted_service_serves_again_the_sockets_of_the_runs_still_going_and_closes_the_others(home, env, monkeypatch):
     """ORC-64, ORC-77, SVC-37: the service goes, one run's process ends meanwhile; started again, it
-    answers on the socket of the run still going, in the same directory, and closes the other's."""
-    first = Daemon(home)
-    living, dying = subprocess.Popen(["sleep", "300"]), subprocess.Popen(["sleep", "300"])
+    answers on the socket of the run still going, in the same directory, and closes the other's, which nothing
+    holds again."""
+    monkeypatch.setattr(server, "RESTARTED", 600.0)
+    first = Daemon(home, env)
+    kept, lost = first.open("aaa111"), first.open("bbb222")
+    first.driver().open_run("ccc333", run_env(), starter=STARTER)  # open, its socket never served
+    first.stop(close=False)
+    again = Daemon(home, env)
     try:
-        kept, lost = first.open("aaa111", living.pid), first.open("bbb222", dying.pid)
-        first.driver().open_run("ccc333", living.pid, run_env(), starter=STARTER)  # open, its socket never served
-        first.stop(close=False)
-        dying.kill()
-        dying.wait()
-        again = Daemon(home)
-        try:
-            driver = Driver(again)
-            assert [r["run"] for r in driver.runs] == ["aaa111"] and sorted(again.svc.runs) == ["aaa111", "ccc333"]
-            assert not lost.exists()
-            answer = asking(kept, "group")
-            assert driver.next("request")["run"] == "aaa111"
-            driver.close()
-            assert answer()["error"]["kind"] == "failed"
-        finally:
-            again.stop()
+        holds = [Hold(home, run, "delegation").ok() for run in ("aaa111", "ccc333")]
+        again.svc.runs["bbb222"].lapse = 0  # its time is over
+        until(lambda: sorted(again.svc.runs) == ["aaa111", "ccc333"] and not lost.exists())
+        driver = Driver(again)
+        assert [r["run"] for r in driver.runs] == ["aaa111"]
+        answer = asking(kept, "group")
+        assert driver.next("request")["run"] == "aaa111"
+        driver.close()
+        assert answer()["error"]["kind"] == "failed"
+        for hold in holds:
+            hold.let_go()
     finally:
-        living.kill()
-        living.wait()
+        again.stop()
 
 
 @pytest.mark.parametrize("shape", ["a link", "not yours"])
-def test_a_directory_that_is_a_link_or_not_yours_stops_it_naming_sudo_rm(home, monkeypatch, shape):
+def test_a_directory_that_is_a_link_or_not_yours_stops_it_naming_sudo_rm(home, env, monkeypatch, shape):
     """SEC-59."""
     folder = home / ".local/state/claude-sandbox/delegation"
     if shape == "a link":
@@ -267,8 +256,8 @@ def test_a_directory_that_is_a_link_or_not_yours_stops_it_naming_sudo_rm(home, m
         monkeypatch.setattr(delegation_daemon.os, "lstat", lstat)
     svc = delegation_daemon.Delegation()
     with pytest.raises(Refused, match=f"sudo rm -r {folder}"):
-        svc.start({"HOME": str(home), "PATH": os.environ["PATH"]})
-    assert not [p for p in home.rglob("*") if p.is_socket()]
+        svc.start(env)
+    assert svc.server is None  # nothing listens
 
 
 # --- the hand-over ------------------------------------------------------------------------------------------
@@ -350,7 +339,7 @@ def test_ORC_299_one_driver_at_a_time_the_one_before_given_a_moment_to_be_gone(d
 
 
 def test_ORC_296_a_plugins_serve_waits_for_a_driver_then_fails_naming_its_unit_and_install_sh(daemon):
-    daemon.driver().open_run("abc123", os.getpid(), run_env(), starter=STARTER)
+    daemon.driver().open_run("abc123", run_env(), starter=STARTER)
     with pytest.raises(Error, match=f"{contract.DRIVER_UNIT}.*./install.sh") as e:
         daemon.plugin().delegation_serve()
     assert e.value.kind == "failed" and not (daemon.svc.dir / "run-abc123").exists()

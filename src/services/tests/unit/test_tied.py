@@ -1,17 +1,13 @@
 """src/services/sandbox/host/daemon.py: the containers tied to a run's session (SBX-13..SBX-16) and what a
 closing run may still ask, the runtime port a stand-in; the service in this process, in a HOME of its own."""
 import json
-import os
-import shutil
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from acceptance.services import prepare
-from interfaces.service.host.client import Error, sign
+from acceptance.services import Executor, token
+from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, Overflow
 from services.sandbox.host import daemon as sandbox_daemon
@@ -52,45 +48,28 @@ def runtime(monkeypatch):
     return found
 
 
-@pytest.fixture
-def home():
-    path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
-    prepare(path, {"PATH": os.environ["PATH"]})
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
-
-
 class Daemon:
-    def __init__(self, home):
-        self.env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-        self.svc = sandbox_daemon.Sandbox()
-        self.svc.start(dict(self.env))
-        self.thread = threading.Thread(target=self.svc.serve, daemon=True)
-        self.thread.start()
-        self.driver = RunSandbox(None, self.env)
+    def __init__(self, home, env, serve):
+        self.home, self.env = home, env
+        self.svc = serve(sandbox_daemon.Sandbox())
+        self.driver = RunSandbox(None, env)
 
-    def open(self, run=RUN):
-        self.driver.open_run(run, os.getpid(), self.env, plugins=[], agent="a")
+    def open(self, run=RUN, **more):
+        self.driver.open_run(run, self.env, plugins=[], agent="a", **more)
         return self.plugin("p", run)
 
     def plugin(self, name, run=RUN):
-        return RunSandbox(sign(f"plugin:{name}@{run}", self.env), self.env)
+        return RunSandbox(token(self.home, f"plugin:{name}@{run}"), self.env)
 
     def tied(self):
         """What the service keeps of the containers tied to the run's session, None for nothing."""
         found = self.svc.store.ask("record.get", {"collection": "tied", "key": [RUN]})
         return found and found["value"]
 
-    def stop(self):
-        self.svc.stop()
-        self.thread.join(5)
-
 
 @pytest.fixture
-def daemon(home, runtime):
-    d = Daemon(home)
-    yield d
-    d.stop()
+def daemon(home, env, serve, runtime):
+    return Daemon(home, env, serve)
 
 
 def until(test, within=5):
@@ -174,27 +153,33 @@ def test_a_removal_that_fails_is_tried_again_and_its_run_is_closed_meanwhile(dae
     assert until(lambda: runtime.there == set() and not daemon.svc.run_dir(RUN).exists())
 
 
-def test_SBX_15_what_a_daemon_left_as_it_went_while_removing_is_removed_by_the_next(home, runtime):
+def test_SBX_15_what_a_daemon_left_as_it_went_while_removing_is_removed_by_the_next(home, env, serve, runtime):
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
     (folder / "tied.json").write_text(json.dumps({"demo": f"plugin:p@{RUN}"}))
     runtime.there.add("demo")
-    d = Daemon(home)
-    try:
-        assert until(lambda: runtime.there == set() and not folder.exists())
-    finally:
-        d.stop()
+    Daemon(home, env, serve)
+    assert until(lambda: runtime.there == set() and not folder.exists())
 
 
-def test_a_run_whose_job_still_ends_may_ask_the_runtime_but_register_nothing(daemon, runtime, monkeypatch):
+def test_a_run_whose_job_still_ends_may_ask_the_runtime_but_register_nothing(daemon, runtime):
     """MIR-04: an exit hook removes the run's mirror in a container; SBX-16."""
-    p = daemon.open()
-    monkeypatch.setattr(daemon.svc, "_over", lambda run: None)  # its job has not ended yet
-    daemon.driver.close_run(RUN)
+    p = daemon.open(executor=["true"])  # the test plays it: its job has not ended until it says so
+    executor = Executor(daemon.home, "sandbox", f"executor@{RUN}").ok()
+    job = executor.job()
+    closing = threading.Thread(target=daemon.driver.close_run, args=(RUN,))
+    closing.start()
+    assert until(lambda: RUN not in daemon.svc.runs and RUN in daemon.svc.ending)
     assert p.runtime("workload.list") == "workload.list"
     assert "has ended" in refused(lambda: p.register_container(SPEC))
     refused(lambda: p.pass_value("X", "1"))
+    assert closing.is_alive()
+    executor.tell(job, exit=0, last=True)
+    closing.join(10)
+    assert not closing.is_alive()
+    refused(lambda: p.runtime("workload.list"))
+    executor.close()
 
 
 @pytest.mark.parametrize("raised, kind", [(NotFound("x"), "not_found"), (Failed("x"), "failed"), (Overflow(), "too_large")])

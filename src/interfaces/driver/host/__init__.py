@@ -16,10 +16,18 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
                 the sweep of the kept runs (sweep_deleted_runs: run.sh --sweep-runs)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
-    views.py    the projects' views, as the polling service keeps them, and the jobs it runs on the plugins
-    stages.py   the host stages of a run, in order, in the run's job of the sandbox service (no shell);
-                stage.py that job's exit hooks, once each, a signal waiting for them
+    views.py    the projects' views, as the polling service keeps them
+    pages.py, agents.py, suggest.py    what a driver asks of a run's plugins' pages, of an agent on this machine, and
+                of a plugin for a setting: each a service's to have run
+    run_job.py  a run on the sandbox service, as the run's process has it; holds.py: held open on each service
     container.py a run's container: the sandbox service's container program, run by the run's process
+
+Apart from these, which no driver and no run's process imports (SVC-83): what runs plugin and agent code.
+
+    executor.py the job executor, the user's and each run's: it takes the services' jobs and starts each
+    jobs.py     the job commands it starts (views.py job KIND ARG…), by their kinds: view_jobs.py, run_jobs.py and
+                agent_jobs.py, and stages.py, the run's job: its host stages, in order (no shell);
+                stage.py that job's exit hooks, once each, a signal waiting for them
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there
 are, and their base, the service client, to reach the services (layer 3): it uses no service itself, and

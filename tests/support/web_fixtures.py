@@ -20,7 +20,7 @@ from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, host_environment, prepare, service_daemon
+from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon
 
 
 @pytest.fixture(scope="session")
@@ -88,13 +88,18 @@ def ui(tmp_path, ui_dist):
 
 
 @pytest.fixture
-def session_daemon(monkeypatch):
+def session_daemon(monkeypatch, request):
     """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
     path), which is the server's too: it asks that one (never yours) for its sessions and the runs' records.
     `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
     import os
     import tempfile
     from pathlib import Path
+    block = None
+    if "credentials_service" in request.fixturenames:  # an acceptance test's: its ports first
+        request.getfixturevalue("credentials_service")
+    else:
+        block = new_block()
     home = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
@@ -113,6 +118,8 @@ def session_daemon(monkeypatch):
     sessions.following.set()  # a server that followed it (restore()) stops
     served.stop()
     shutil.rmtree(home, ignore_errors=True)
+    if block is not None:
+        drop_block(block)
 
 
 @pytest.fixture

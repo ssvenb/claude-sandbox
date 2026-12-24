@@ -1,6 +1,6 @@
 """The host services' environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment,
 which install.sh writes (one NAME=VALUE line each, the value as it is), and which the web UI server,
-the delegation service, the session daemon and the polling service each read themselves, as the
+the orchestrator driver, the user's job executor and every service daemon each read themselves, as the
 user, at start.
 
     environment.load()               this process's environment from the file: PATH and the

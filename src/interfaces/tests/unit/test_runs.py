@@ -98,8 +98,8 @@ def orchestrate(sb, monkeypatch):
         """The run on the credentials service, stood in for: what it was opened with and whether it
         was minted and closed, in .credentials; /run/credentials from a directory of the test's."""
 
-        def __init__(self, stage, agent_api, loaded, job, run_=None, declared=None):
-            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False, declared=declared)
+        def __init__(self, stage, agent_api, loaded, run_=None, declared=None):
+            self.record = types.SimpleNamespace(run=run_, opened=False, minted=False, closed=False, declared=declared)
             run.credentials.append(self.record)
 
         def open(self):
@@ -135,9 +135,9 @@ def orchestrate(sb, monkeypatch):
         Stage (as the job runs them: stages.host_stages, the agent and plugins loaded anew), its exit
         hooks once the run closes it."""
 
-        def __init__(self, env, run_, enabled, agent, job):
-            self.stage, self.enabled, self.agent, self.job = run.made[-1], enabled, agent, job
-            self.stage.record.job = types.SimpleNamespace(run=run_, job=job, opened=False, closed=False)
+        def __init__(self, env, run_, enabled, agent):
+            self.stage, self.enabled, self.agent = run.made[-1], enabled, agent
+            self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False)
 
         def open(self):
             self.stage.record.job.opened = True
@@ -157,7 +157,7 @@ def orchestrate(sb, monkeypatch):
             self.stage.record.job.went = True
 
         def container(self):
-            runs.stages.host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
+            host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
             return {"command": sandbox.command(), "entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
 
         def close(self, why=None):
@@ -204,17 +204,15 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs, "RunAgent", Agent)
 
     class Proxy(PluginData):
-        """The run on the credential proxy, stood in for, in .proxies (with the job command it was handed)."""
+        """The run on the credential proxy, stood in for, in .proxies."""
 
-        def __init__(self, stage, run_, job):
-            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, closed=False)
+        def __init__(self, stage, run_):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
             run.proxies.append(self.record)
 
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
-    monkeypatch.setattr(runs.stages, "RunJob", Job)
-    monkeypatch.setattr(runs.stages, "sweep", lambda env, identity: None)
-    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_, job: run.ready.append(run_))
-    monkeypatch.setattr(runs.stages, "host_stages", host_stages)
+    monkeypatch.setattr(runs.run_job, "RunJob", Job)
+    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: run.ready.append(run_))
     monkeypatch.setattr(docker_adapter, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
@@ -347,16 +345,16 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     [agent] = orchestrate.agents
     [stage_] = orchestrate.stages
     assert agent.run == stage_.job.run == opened.run and agent.opened and agent.closed
-    assert stage_.job.opened and stage_.job.closed and stage_.job.job[-1] == "job"  # the driver interface's job command (views.JOB)
+    assert stage_.job.opened and stage_.job.closed
 
 
-def test_a_run_is_opened_and_closed_on_the_credential_proxy_under_its_id_with_the_job_command(sb, orchestrate):
-    """CPX-01, CPX-03: the run opened on the credential proxy under the id the other services have it
-    by, with the driver interface's job command its providers run in, and closed once it is over."""
+def test_a_run_is_opened_and_closed_on_the_credential_proxy_under_its_id(sb, orchestrate):
+    """CPX-01: the run opened on the credential proxy under the id the other services have it by, and
+    closed once it is over."""
     assert orchestrate() == 0
     [opened] = orchestrate.proxies
     [data] = orchestrate.data
-    assert opened.run == data.run and opened.opened and opened.closed and opened.job[-1] == "job"
+    assert opened.run == data.run and opened.opened and opened.closed
 
 
 def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, orchestrate, monkeypatch):

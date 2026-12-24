@@ -32,16 +32,17 @@ import sys
 import termios
 import threading
 import time
-import traceback
 from pathlib import Path
 
 if __name__ == "__main__":  # as the daemon starts it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import PortError, Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.connection import Unreachable, greet  # noqa: E402
 
+LOG = get_logger("sandbox service")
 KEEPS = {"output": ("log", 1), "exits": ("record", 1)}  # what it keeps of its session, by id
 HANGUP = 75  # seconds a process hung up has to end (a run's exit hooks have 60: SBX-05)
 AGAIN = 0.5  # seconds between two tries to reach the service (SBX-27: at least one a second)
@@ -104,8 +105,9 @@ class Holder:
         session with it, its process hearing of it as its output closes."""
         try:
             self._read()
-        except BaseException:
-            traceback.print_exc()
+        except BaseException as e:
+            LOG.error(f"session {self.session}: what its process prints cannot be kept: {e}; the session is ended")
+            LOG.debug("keeping the output failed", exc_info=True)  # LOG-06: the trace at debug
             os._exit(1)
 
     def _read(self):
@@ -158,7 +160,7 @@ class Holder:
                 if e.kind == "refused":
                     self.give_up(e.message)
                     return
-                print(f"session {self.session}: the sandbox service: {e.message}; it is asked again", file=sys.stderr, flush=True)
+                LOG.warning(f"session {self.session}: the sandbox service: {e.message}; it is asked again")
             finally:
                 conn.close()
             time.sleep(AGAIN)
@@ -217,7 +219,7 @@ class Holder:
 
     def give_up(self, why: str) -> None:
         """SBX-29: the process hung up, then killed; nothing kept of a session that is not there."""
-        print(f"session {self.session}: {why}: it is ended", file=sys.stderr, flush=True)
+        LOG.warning(f"session {self.session}: {why}: it is ended")
         self.given_up = True
         for sig, wait in ((signal.SIGHUP, HANGUP), (signal.SIGKILL, None)):
             if self.code is None:

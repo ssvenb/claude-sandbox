@@ -1,21 +1,23 @@
-"""src/services/poll/host/daemon.py and client.py: the polling service, with a job command of the
-test's own standing for the driver interface's (the service knows no plugin): its API, its
-scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POLL-25, POLL-26)."""
+"""src/services/poll/host/daemon.py and its client (interfaces/service/host/poll.py): the polling service, its jobs run
+by an executor of the test's own (acceptance/polling.py's Stand) with a job command standing for the driver interface's
+(the service knows no plugin): its API, its scheduling and its views (POLL-02..POLL-20, POLL-22, POLL-25, POLL-26,
+POLL-39..POLL-47)."""
 import json
 import os
 import re
 import threading
 import time
-import tempfile
 import types
-from pathlib import Path
 
 import pytest
-from acceptance.services import prepare
+from acceptance.polling import Stand
+from acceptance.services import StandIn, Wire, address_of, token
 
 from interfaces.service.host import poll as poll_client
+from services.interface.server import jobs
 from services.poll.host import daemon
 from support.poll import World, endless, jq_of, pushed, until
+
 
 @pytest.fixture
 def world(short_tmp, monkeypatch):
@@ -23,25 +25,35 @@ def world(short_tmp, monkeypatch):
 
 
 @pytest.fixture
-def service(world, monkeypatch):
-    """`service()`: the service in this process (the daemon its unit runs, its job command the
-    world's), in a HOME of its own as install.sh leaves it, serving world's projects; .client() a
-    client of it."""
+def service(world, home, env, serve, monkeypatch):
+    """`service()`: the service in this process (the daemon its unit runs), serving world's projects, and an executor
+    that runs its jobs with the world's job command (`service(executor=False)`: none); .client() a client of it."""
     monkeypatch.setattr(daemon, "TICK", 0.1)
-    started = []
+    stands = []
 
-    def start():
-        home = Path(tempfile.mkdtemp(prefix="ph-", dir=world.tmp))
-        prepare(home, {"PATH": os.environ["PATH"]})
-        d = daemon.Poll(world.job)
-        d.start({"HOME": str(home), "PATH": os.environ["PATH"]})
-        threading.Thread(target=d.serve, daemon=True).start()
-        d.client = lambda **hello: poll_client.Client(d.dir, hello={**world.data["paths"], **hello})
-        started.append(d)
+    def start(executor=True):
+        d = serve(daemon.Poll())
+        d.client = lambda **hello: poll_client.Client({**world.data["paths"], **hello}, env)
+        d.executor = lambda: stands.append(Stand(home, world.job, dict(os.environ))) or stands[-1]
+        if executor:
+            d.executor()
         return d
     yield start
-    for d in started:
-        d.stop()
+    for stand in stands:
+        stand.close()
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """A want may ask for a call every 0.3 s here (POLL-08: 2 s)."""
+    monkeypatch.setattr(daemon, "SECONDS", (0.3, 3600))
+
+
+def timeout_of(world, seconds, project="p"):
+    """The sources of the project have `seconds` a call (the world's: 2)."""
+    for source in world.data["catalog"][project]["ok"]["sources"]:
+        source["timeout"] = seconds
+    world.save()
 
 
 @pytest.mark.parametrize("fails", ["write", "replace"])
@@ -82,44 +94,63 @@ def test_a_client_of_another_settings_directory_is_refused_naming_both(service, 
     assert isinstance(d.client(projects_dir="/elsewhere").get("p"), dict)
 
 
-def test_a_connection_says_hello_first(service, world):
+def test_a_connection_says_hello_first(service, world, home):
     """SVC-15: a first request that is not hello is refused, and nothing is polled."""
-    import socket
-    d = service()
+    service()
     world.project()
-    conn = socket.socket(socket.AF_UNIX)
-    conn.connect(f"/proc/self/fd/{os.open(d.dir, os.O_PATH)}/daemon.sock")
-    conn.sendall(b'{"v": 1, "op": "get", "args": {"project": "p"}}\n')
-    with conn, conn.makefile("rb") as reader:
-        assert json.loads(reader.readline())["error"]["kind"] == "bad_request"
+    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
+        assert w.call("get", {"project": "p"})["error"]["kind"] == "bad_request"
     assert world.calls("catalog") == []
 
 
-def test_a_client_of_another_settings_directory_is_refused_and_its_connection_ended(service, world):
+def test_a_client_of_another_settings_directory_is_refused_and_its_connection_ended(service, world, home):
     """POLL-22: the refusal (kind refused, naming both directories), then the connection's end."""
-    import socket
     d = service()
-    conn = socket.socket(socket.AF_UNIX)
-    folder = os.open(d.dir, os.O_PATH)
-    try:
-        conn.connect(f"/proc/self/fd/{folder}/daemon.sock")
-    finally:
-        os.close(folder)
-    conn.sendall(b'{"v": 1, "op": "hello", "args": {"settings_dir": "/elsewhere"}}\n')
-    with conn, conn.makefile("rb") as reader:
-        said = json.loads(reader.readline())["error"]
+    until(lambda: d.settings_dir)
+    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
+        said = w.call("hello", {"settings_dir": "/elsewhere"})["error"]
         assert said["kind"] == "refused" and "/elsewhere" in said["message"] and str(world.tmp / "settings") in said["message"]
-        assert reader.readline() == b""
+        assert w.recv() is None
+
+
+def test_POLL_46_a_request_waits_for_the_services_directories_and_is_held_to_them_then(service, world, home):
+    """POLL-22 too: a hello that came before they were known is held to them with the first request that needs them."""
+    d = service(executor=False)
+    world.project()
+    said = []
+    asking = threading.Thread(target=lambda: said.append(d.client().get("p")))
+    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
+        assert "ok" in w.call("hello", {"settings_dir": "/elsewhere"})
+        w.send(w.request("get", {"project": "p"}))
+        asking.start()
+        asking.join(0.3)
+        assert asking.is_alive()  # neither is answered yet
+        d.executor()
+        assert w.recv()["error"]["kind"] == "refused" and w.recv() is None
+    asking.join(10)
+    assert said[0]["described"] is False
+
+
+def test_POLL_47_without_an_executor_a_request_fails_naming_its_unit_until_one_connects(service, world, monkeypatch):
+    monkeypatch.setattr(jobs, "CONNECT", 0.3)
+    d = service(executor=False)
+    world.project()
+    with pytest.raises(poll_client.Failed, match="does not know its projects and settings directories: .*claude-sandbox-jobs.service"):
+        d.client().get("p")
+    monkeypatch.setattr(jobs, "CONNECT", 10.0)
+    d.executor()
+    until(lambda: d.settings_dir)  # asked for as one connects, with no request of a client's
+    assert d.client().get("p")["described"] is False
 
 
 def test_hello_takes_the_clients_directories_and_its_ops_are_the_drivers_alone(service):
-    """POLL-01, SVC-15: hello takes settings_dir and projects_dir, neither required; get, subscribe
-    (a stream), want, refresh and action are the driver's alone."""
+    """POLL-01, SVC-15: hello takes settings_dir and projects_dir beside the proof's args, none required; get, subscribe
+    (a stream), want, refresh, action, status and suggest are the driver's alone."""
     d = service()
     hello = d.hello()["ops"]
-    assert hello["hello"]["args"] == {"settings_dir": {"type": "string", "required": False},
-                                      "projects_dir": {"type": "string", "required": False}}
-    for op in ("get", "subscribe", "want", "refresh", "action"):
+    assert hello["hello"]["args"] == {name: {"type": "string", "required": False}
+                                      for name in ("identity", "nonce", "settings_dir", "projects_dir")}
+    for op in ("get", "subscribe", "want", "refresh", "action", "status", "suggest"):
         assert hello[op]["callers"] == ["driver"] and hello[op]["stream"] is (op == "subscribe"), (op, hello[op])
 
 
@@ -129,10 +160,9 @@ def test_a_project_is_not_described_until_a_source_answers_and_get_never_waits(s
     """POLL-03, POLL-14, POLL-15: the first ask starts its polling; the view as it is is answered at once."""
     d = service()
     world.project()
-    world.answer("p", "lister", "pulls", {"lists": []}, sleep=1.5)
-    began = time.monotonic()
+    world.answer("p", "lister", "pulls", {"lists": []}, sleep=1)
     view = d.client().get("p")
-    assert time.monotonic() - began < 1
+    assert world.calls(what="end") == []
     assert view["described"] is False and view["notes"] == [daemon.NOT_DESCRIBED]
     view = until(lambda: (v := d.client().get("p"))["described"] and v)
     assert view["notes"] == [] and view["plugins"] == ["lister"] and view["agent"] == "claude"
@@ -233,14 +263,15 @@ def test_a_job_worker_that_ends_failing_is_logged_with_its_status_and_last_lines
 
 
 def test_a_call_past_its_timeout_is_killed_and_said(service, world):
-    """POLL-11, POLL-12: the source's job worker killed at its source's timeout (2 s)."""
+    """POLL-11, POLL-12: the source's job worker killed at its source's timeout."""
     d = service()
     world.project()
+    timeout_of(world, 0.5)
     world.answer("p", "lister", "pulls", {"lists": []}, sleep=30)
     began = time.monotonic()
     d.client().refresh("p")
-    assert time.monotonic() - began < 6
-    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': the job worker did not answer within 2 s, and was killed"
+    assert time.monotonic() - began < 15
+    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': it did not answer within 0.5 s, and was killed"
     assert world.calls("source", "end") == []
 
 
@@ -281,37 +312,36 @@ def test_one_call_of_a_source_at_a_time_and_refresh_answers_once_its_call_ended(
     assert len(calls) // 2 == 2
 
 
-def test_a_want_runs_a_source_more_often_while_its_connection_is_open(service, world):
+def test_a_want_runs_a_source_more_often_while_its_connection_is_open(service, world, monkeypatch):
     """POLL-06..POLL-08: the shortest of the source's interval and the open wants'; below 2 s is 2 s."""
     assert daemon.clamp(0.1) == 2 and daemon.clamp(10 ** 6) == 3600 and daemon.clamp(5) == 5
     with pytest.raises(ValueError):
         daemon.clamp("5")
+    monkeypatch.setattr(daemon, "SECONDS", (0.5, 3600))
     d = service()
     world.project()
     c = d.client()
     c.refresh("p")
     held = d.client().hold()
     assert held.want("p", seconds=0.1) == {}
-    until(lambda: len(world.calls()) >= 2, timeout=8)
     began = time.monotonic()
-    until(lambda: len(world.calls()) >= 3, timeout=8)
-    assert time.monotonic() - began >= 1.7  # 2 s apart, not 0.1 s (give or take a job's start)
+    until(lambda: len(world.calls()) >= 4)
+    assert time.monotonic() - began >= 0.9  # 0.5 s apart, not 0.1 s (the first may be due at once)
     held.close()
-    time.sleep(0.3)
-    n = len(world.calls())
-    time.sleep(2.5)
-    assert len(world.calls()) == n  # the want went with its connection: 3600 s again
+    until(lambda: not d.projects["p"].wants)
+    [source] = d.projects["p"].sources.values()
+    assert source.interval(d.projects["p"].wants) == 3600  # the want went with its connection
 
 
-def test_a_want_of_a_source_alone_and_one_of_no_interval(service, world):
+def test_a_want_of_a_source_alone_and_one_of_no_interval(service, world, quick):
     d = service()
     world.project(sources=(("lister", "pulls", 3600), ("lister", "issues", 3600)))
     c = d.client()
     c.refresh("p")
     held = d.client().hold()
-    held.want("p", plugin="lister", source="issues", seconds=2)
+    held.want("p", plugin="lister", source="issues", seconds=0.3)
     held.want("p")  # the sources' own intervals: changes nothing
-    until(lambda: len([x for x in world.calls() if "issues" in x]) >= 2, timeout=6)
+    until(lambda: len([x for x in world.calls() if "issues" in x]) >= 3)
     assert len([x for x in world.calls() if "pulls" in x]) == 1
     with pytest.raises(ValueError, match="No source 'nope' of plugin 'lister' in project 'p'"):
         held.want("p", plugin="lister", source="nope")
@@ -347,13 +377,26 @@ def test_a_project_whose_file_is_gone_is_no_longer_polled(service, world):
     held.close()
 
 
-@pytest.mark.parametrize("name", ["../p", ".hidden", "", "a/b", 7])
+@pytest.mark.parametrize("name", ["../p", ".hidden", "", "a/b"])
 def test_only_a_project_of_its_projects_directory_is_taken(service, world, name):
     """POLL-25."""
     d = service()
     (world.tmp / "p.json").write_text("{}")
     with pytest.raises(ValueError):
         d.client().get(name)
+
+
+def test_an_argument_of_another_type_is_a_bad_request(service, world, home):
+    """SVC-19, POLL-25, whatever client sent it: nothing is polled or run."""
+    service()
+    world.project()
+    with Wire(address_of(home, "poll"), token(home, "driver")) as w:
+        w.call("hello")
+        for op, args, why in (("get", {"project": 7}, "get's arg 'project' is string, not integer"),
+                              ("action", {"project": "p", "plugin": "lister", "name": "close", "arg": ["-rf"]},
+                               "action's arg 'arg' is string, not array")):
+            assert w.call(op, args) == {"error": {"kind": "bad_request", "message": why}}
+    assert world.calls("catalog") == [] and world.calls("action") == []
 
 
 # --- actions --------------------------------------------------------------------------------------
@@ -375,8 +418,6 @@ def test_an_action_is_run_answered_and_its_plugins_sources_refreshed(service, wo
         c.action("p", "lister", "merge", "7")
     with pytest.raises(ValueError, match="Plugin 'nope' is not enabled for project 'p'."):
         c.action("p", "nope", "close", "7")
-    with pytest.raises(ValueError, match="action's arg 'arg' is string, not array"):
-        c.call("action", project="p", plugin="lister", name="close", arg=["-rf"])
 
 
 # --- the service ----------------------------------------------------------------------------------
@@ -391,39 +432,28 @@ def test_a_service_started_anew_knows_no_view(service, world):
     assert d.client().get("p")["described"] is False
 
 
-@pytest.mark.parametrize("make, message", [
-    (lambda f: (f.parent / "real").mkdir(mode=0o700) or f.symlink_to(f.parent / "real"), "is a symbolic link"),
-    (lambda f: f.mkdir(mode=0o755) or f.chmod(0o755), "is open to others \\(mode 0755\\)"),
-    (lambda f: f.mkdir(mode=0o700) or f.chmod(0o710), "is open to others \\(mode 0710\\)"),
-    (lambda f: f.write_text(""), "is not a directory"),
-])
-def test_a_client_refuses_a_directory_only_the_user_cannot_reach(short_tmp, make, message):
-    """POLL-23: the client connects to no socket in such a directory."""
-    folder = short_tmp / "poll"
-    make(folder)
-    with pytest.raises(poll_client.Refused, match=message):
-        poll_client.Client(folder).get("p")
-
-
-def test_a_directory_not_the_users_own_is_refused(short_tmp, monkeypatch):
-    folder = short_tmp / "poll"
-    folder.mkdir(mode=0o700)
-    monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
-    with pytest.raises(poll_client.Refused, match=f"{folder} is not yours"):
-        poll_client.open_dir(folder)
-
-
-def test_no_service_answering_fails_naming_its_unit_and_starts_none(short_tmp, monkeypatch):
-    """SVC-08, POLL-01: HOME's directory, whatever XDG_STATE_HOME says; tried for its wait, then a
-    failure naming the unit; nothing started there."""
-    monkeypatch.setattr(poll_client, "WAIT", 0.5)
-    home = short_tmp / "home"
-    assert daemon.state_dir({"HOME": str(home), "XDG_STATE_HOME": "/x"}) == home / ".local/state/claude-sandbox/poll"
+def test_no_service_answering_fails_naming_its_unit_and_starts_none(env, home):
+    """SVC-08, POLL-01: tried for its wait, then a failure naming its address and its unit; nothing started there."""
+    c = poll_client.Client(env=env)
+    c.wait = 0.5
     began = time.monotonic()
-    with pytest.raises(poll_client.Failed, match="systemctl --user status claude-sandbox-poll.service"):
-        poll_client.Client(env={"HOME": str(home)}).get("p")
-    assert 0.5 <= time.monotonic() - began < 5
-    assert not home.exists()
+    with pytest.raises(poll_client.Failed, match="systemctl --user status claude-sandbox-poll.service") as e:
+        c.get("p")
+    assert time.monotonic() - began >= 0.5 and "%s:%s" % address_of(home, "poll") in str(e.value)
+    with pytest.raises(OSError):
+        Wire(address_of(home, "poll"))
+
+
+@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
+def test_SEC_98_what_does_not_prove_itself_is_told_neither_the_directories_nor_a_token(env, home, proof):
+    c = poll_client.Client({"settings_dir": "/mine", "projects_dir": "/mine/projects"}, env)
+    c.wait = 0
+    with StandIn(home, "poll", {"get": {"args": {}, "stream": False, "callers": ["driver"]}}, proof=proof) as other:
+        with pytest.raises(poll_client.Failed, match="is not the user's poll service"):
+            c.get("p")
+        with pytest.raises(poll_client.Failed, match="is not the user's poll service"):
+            c.hold().want("p")
+    assert all(r["op"] == "hello" and set(r["args"]) == {"identity", "nonce"} for r in other.heard)
 
 
 # --- what a plugin may hand it (#273 review) ------------------------------------------------------
@@ -431,7 +461,7 @@ def test_no_service_answering_fails_naming_its_unit_and_starts_none(short_tmp, m
 def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(service, world, monkeypatch):
     """SEC-30: a plugin's map filter runs outside the service's locks, held to its timeout: the
     other requests are answered meanwhile, and the view says which plugin's filter failed."""
-    monkeypatch.setattr(daemon.compose, "FILTER_TIMEOUT", 1.5)
+    monkeypatch.setattr(daemon.compose, "FILTER_TIMEOUT", 1)
     d = service()
     catalog = world.project(sources=(("a", "s", 3600), ("b", "t", 3600)))
     catalog["plugins"][1]["filters"] = [["map", "until(false; .)"]]
@@ -443,12 +473,11 @@ def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(serv
     began = time.monotonic()
     refresh.start()
     until(lambda: jq_of(os.getpid()))  # the filter runs
-    asked = time.monotonic()
-    assert d.client().get("q")["described"] is False and time.monotonic() - asked < 0.5  # answered while jq runs
+    assert d.client().get("q")["described"] is False and refresh.is_alive()  # answered while jq runs
     refresh.join(20)
-    assert time.monotonic() - began >= 1.5
+    assert time.monotonic() - began >= 1
     view = c.get("p")
-    assert "b's map filter failed: it ran longer than 1.5 s" in view["notes"]
+    assert "b's map filter failed: it ran longer than 1 s" in view["notes"]
     assert view["lists"][0]["items"] == [{"title": "a/s", "url": "u"}]  # as they were
 
 
@@ -491,31 +520,62 @@ def test_a_view_that_cannot_be_composed_keeps_its_last_and_says_why(service, wor
     assert c.get("p")["notes"] == [] and c.get("p")["lists"] == []
 
 
-def test_a_job_answering_more_than_its_cap_is_killed_and_said(service, world, monkeypatch):
-    """SEC-46, SVC-43: the source's job worker answering past its cap (64 MiB; here 1) is killed."""
-    monkeypatch.setattr(daemon.jobs, "LIMIT", 1 << 20)
-    d = service()
+@pytest.mark.parametrize("kind, why", [("too_large", "it answered more than 64 MiB, and was killed"),
+                                       ("timeout", "it ran longer than 30 s, and was killed")])
+def test_a_job_its_executor_killed_is_said(serve, play, env, world, kind, why):
+    """SVC-42, SVC-43, POLL-11, POLL-12: the executor holds a job to its timeout, 30 s for an action and a catalog, and to its
+    cap; what it says of one it killed is the action's message and the view's note."""
     world.project()
-    world.data["source"]["p/lister/pulls"] = {"raw": 3 << 20}
-    world.save()
-    began = time.monotonic()
-    d.client().refresh("p")
-    assert time.monotonic() - began < 5
-    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': the job worker answered more than 1 MiB, and was killed"
+
+    def answer(job):
+        if job["kind"] in ("action", "worker"):
+            raise daemon.Error(kind, why)
+        return {"ok": world.data["paths"]} if job["kind"] == "paths" else world.data["catalog"][job["args"][0]]
+    serve(daemon.Poll())
+    executor = play("poll", answer)
+    c = poll_client.Client(world.data["paths"], env)
+    assert c.refresh("p")["notes"][0] == f"Plugin 'lister': source 'pulls': {why}"
+    assert c.action("p", "lister", "close", "7") == {"done": False, "message": why, "result": None}
+    started = {job["kind"]: job for job in executor.started}
+    assert started["action"]["timeout"] == started["catalog"]["timeout"] == 30 and "timeout" not in started["worker"]
+    assert set(started["action"]["tokens"]) == set(started["worker"]["tokens"]) == {"plugin:lister"} and started["catalog"]["tokens"] == {}
+    assert all("env" not in job for job in executor.started)  # POLL-21, SVC-44: the executor's own
 
 
-def test_an_action_past_its_timeout_is_killed_and_said(service, world, monkeypatch):
-    """POLL-11: an action has 30 s (here 1)."""
-    monkeypatch.setattr(daemon, "TIMEOUT", 1)
-    d = service()
-    world.project()
-    world.data["action"] = {"p/lister/close": {"ok": {}, "sleep": 30}}
-    world.save()
-    c = d.client()
-    c.refresh("p")
-    began = time.monotonic()
-    assert c.action("p", "lister", "close", "7") == {"done": False, "message": "the job ran longer than 1 s, and was killed", "result": None}
-    assert time.monotonic() - began < 5 and world.calls("action", "end") == []
+def test_POLL_44_each_status_command_is_told_a_sessions_change_as_that_plugin(serve, play, env, world, capsys):
+    """Side by side, the change on its input; one that fails is logged, and the others and the asker hear nothing of it."""
+    catalog = world.project(sources=(), plugins=["a", "b", "quiet"])
+    for plugin in catalog["plugins"][:2]:
+        plugin["declarations"] = {"on_status": {plugin["name"]: ["told"]}}
+
+    def answer(job):
+        if job["kind"] == "status" and job["args"][1] == "a":
+            raise SystemExit("no webhook")
+        return {"ok": world.data["paths"]} if job["kind"] == "paths" else {"ok": catalog}
+    serve(daemon.Poll())
+    executor = play("poll", answer)
+    c = poll_client.Client(world.data["paths"], env)
+    c.status("p", "0a1b2c", "s1", "http://x", "idle", None)
+    told = {job["args"][1]: job for job in executor.started if job["kind"] == "status"}
+    assert set(told) == {"a", "b"} and all(set(job["tokens"]) == {f"plugin:{name}"} for name, job in told.items())
+    assert json.loads(told["b"]["input"]) == {"project": "p", "run_id": "0a1b2c", "session": "s1", "url": "http://x", "status": "idle",
+                                              "before": None}
+    assert "WARNING polling service: project p: plugin a: its status command failed: no webhook" in capsys.readouterr().err
+
+
+def test_POLL_45_a_suggestion_is_a_job_of_its_plugin_answered_with_an_object(serve, play, env, world):
+    said = {"value": {"options": ["x"]}}
+    serve(daemon.Poll())
+    executor = play("poll", lambda job: {"ok": world.data["paths"]} if job["kind"] == "paths" else said["value"])
+    c = poll_client.Client(world.data["paths"], env)
+    assert c.suggest("a", "work", {"b": 1}) == {"options": ["x"]}
+    [job] = [job for job in executor.started if job["kind"] == "suggest"]
+    assert (job["args"], json.loads(job["input"]), set(job["tokens"])) == (["a", "work"], {"b": 1}, {"plugin:a"})
+    said["value"] = ["x"]
+    with pytest.raises(poll_client.Failed, match="plugin 'a' suggested what is no object"):
+        c.suggest("a", "work", 1)
+    with pytest.raises(ValueError, match="not a plugin's name"):
+        c.suggest("../a", "work", 1)
 
 
 def test_a_project_whose_plugins_have_no_source_is_described_once_its_catalog_is_in(service, world):
@@ -536,17 +596,13 @@ def test_a_sources_interval_is_the_catalogs_unless_a_want_asks_for_less():
 
 # --- its connections ------------------------------------------------------------------------------
 
-def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, world):
-    import socket
+def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, world, home):
     d = service()
     world.project()
     world.answer("p", "lister", "pulls", {"lists": [{"title": "big", "items": [{"title": "x" * 100, "url": "u"}] * 20000}]})
-    stuck = socket.socket(socket.AF_UNIX)
-    folder = os.open(d.dir, os.O_PATH)
-    stuck.connect(f"/proc/self/fd/{folder}/daemon.sock")
-    os.close(folder)
-    stuck.sendall(json.dumps({"v": 1, "op": "hello", "args": world.data["paths"]}).encode() + b"\n"
-                  + json.dumps({"v": 1, "op": "subscribe", "args": {"project": "p"}}).encode() + b"\n")
+    stuck = Wire(address_of(home, "poll"), token(home, "driver"))
+    stuck.send(stuck.request("hello", world.data["paths"]))
+    stuck.send(stuck.request("subscribe", {"project": "p"}))
     c = d.client()
     for n in range(4):  # each a view of MBs pushed to the subscriber that reads none of them
         world.answer("p", "lister", "pulls", {"lists": [{"title": f"big{n}", "items": [{"title": "x" * 100, "url": "u"}] * 20000}]})
@@ -621,7 +677,7 @@ def test_a_filters_jq_is_killed_and_reaped_when_the_service_leaves(service, worl
         os.waitpid(jq, os.WNOHANG)  # reaped too
 
 
-def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refresh(service, world, monkeypatch):
+def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refresh(service, world, quick, monkeypatch):
     """POLL-13, POLL-17 (#273 review 3): a filter that failed once (a jq that could not start, a
     timeout under load) is applied again though no source's answer changed since: on the source's
     next answer, and on a refresh, which answers the view built anew."""
@@ -630,38 +686,40 @@ def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refr
     catalog["plugins"][1]["filters"] = [["map", ". + {mapped: true}"]]
     world.data["catalog"]["p"] = {"ok": catalog}
     world.save()
-    real, fails = d.runner.jq, []
+    real, failing = d.runner.jq, threading.Event()
 
     def jq(program, data):
-        if fails and fails.pop():
+        if failing.is_set():
             raise ValueError("jq could not start")
         return real(program, data)
     monkeypatch.setattr(d.runner, "jq", jq)
     c = d.client()
     assert c.refresh("p")["notes"] == []
     failed = lambda v: v["notes"] == ["b's map filter failed: jq could not start"]  # noqa: E731
-    for n, recover in enumerate(("answer", "refresh")):
-        held = d.client().hold()
-        held.subscribe("p")
-        wanted = d.client().hold()
-        wanted.want("p", seconds=2)
-        fails.append(1)
-        world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": f"x{n}", "url": "u"}]}]})
-        view = pushed(held, failed, within=8)  # its next call's answer changed: built, and failed
-        assert view is not None and view["lists"][0]["items"] == [{"title": f"x{n}", "url": "u"}]
+    for n, recover in enumerate(("refresh", "answer")):
+        items = [{"title": f"x{n}", "url": "u"}]
+        failing.set()
+        world.answer("p", "a", "s", {"lists": [{"title": "s", "items": items}]})
         if recover == "refresh":
-            wanted.close()  # no further answer of its own: the refresh alone builds it again
-            view = c.refresh("p")
-        else:  # its next answer, the same as the last
-            view = pushed(held, lambda v: not v["notes"], within=8)
-            wanted.close()
+            view = c.refresh("p")  # its call's answer changed: built, and failed
+            assert failed(view) and view["lists"][0]["items"] == items
+            failing.clear()
+            view = c.refresh("p")  # the same answer: the refresh alone builds it again
+        else:
+            held = d.client().hold()
+            held.subscribe("p")
+            held.want("p", seconds=0.3)
+            view = pushed(held, failed, within=10)
+            assert view is not None and view["lists"][0]["items"] == items
+            failing.clear()
+            view = pushed(held, lambda v: not v["notes"], within=10)  # its next answer, the same as the last
+            held.close()
         assert view is not None and view["notes"] == []
         assert view["lists"][0]["items"] == [{"title": f"x{n}", "url": "u", "mapped": True}]
-        held.close()
 
 
 @pytest.fixture
-def blocked(service, world, monkeypatch):
+def blocked(service, world, quick, monkeypatch):
     """A service whose project p's last build failed, then whose next build (of a changed answer,
     by a want's call) is held inside its filter's jq until it is let go: `.builds` counts the builds
     from then on, `.settled()` lets it go and waits until no build is on its way any more."""
@@ -694,7 +752,7 @@ def blocked(service, world, monkeypatch):
     mode.update(failing=False, hold=True)
     world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "y", "url": "u"}]}]})
     wanted = d.client().hold()
-    wanted.want("p", seconds=2)  # its next call, in 2 s, answers anew: a build, held in its jq
+    wanted.want("p", seconds=0.3)  # its next call answers anew: a build, held in its jq
     assert entered.wait(10)
     wanted.close()  # no further call of its own
     p = d.projects["p"]
@@ -723,8 +781,8 @@ def test_an_unchanged_answer_queues_no_build_while_one_after_a_failed_build_is_o
     build failed is held on its way, has none other made (that one has it)."""
     calls = len(world.calls("source", "end"))
     held = blocked.d.client().hold()
-    held.want("p", seconds=2)
-    until(lambda: len(world.calls("source", "end")) > calls, timeout=8)  # one more call, the same answer
+    held.want("p", seconds=0.3)
+    until(lambda: len(world.calls("source", "end")) > calls)  # one more call, the same answer
     held.close()
     assert blocked.p.composing  # still held as it came
     view = blocked.settled()
@@ -739,7 +797,7 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
     unless its previous catalog failed for the same reason; its recovery one info line."""
     answers = []
 
-    def job(args, plugin):
+    def job(kind, args, plugin):
         ok, said = answers.pop(0)
         if not ok:
             raise daemon.Error("failed", said)
@@ -765,15 +823,6 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
     assert warned.match(catalog(False, "no such plugin")).group(1) == "no such plugin"
 
 
-def test_without_a_job_command_it_refuses_to_start_naming_install_sh(monkeypatch):
-    """POLL-31, rule 35: the job command is its unit's command line's (the installer's, layer 5's:
-    service.json's `jobs`); a daemon given none names none itself, and does not start."""
-    from services.interface.server import Refused
-    with pytest.raises(Refused, match="install.sh"):
-        daemon.Poll().start({})
-
-
-
 def test_the_view_says_which_operations_each_plugin_provides():
     """POLL-13, PLG-56: {plugin: [operation, …]} from the catalog, for those that provide any."""
     catalog = {"agent": "claude", "repo": "", "notes": [], "checkout": "",
@@ -786,23 +835,23 @@ def test_the_view_says_which_operations_each_plugin_provides():
 
 # --- events functions (POLL-40..POLL-43) -------------------------------------------------------------
 
-def events_pushed(held, within=5.0) -> list:
-    """The events pushed on `held` within `within` seconds: [{name, branch, fields}, …], in order."""
-    import queue
-    found, end = [], time.monotonic() + within
-    while (left := end - time.monotonic()) > 0:
-        try:
-            line = held.pushes.get(timeout=left)
-        except queue.Empty:
-            break
-        if line is None:
-            held.pushes.put(None)
-            break
-        m = json.loads(line)
+def events_pushed(held, last) -> list:
+    """The events pushed on `held`, [{name, branch, fields}, …] in order, up to the push `last` holds for."""
+    found = []
+    while True:
+        m = held.pushes.get(timeout=10)
+        assert m is not None, "the connection ended"
         if "events" in m:
             assert m["project"] == "p" and "view" not in m, m
             found += m["events"]
-    return found
+        elif last(m):
+            return found
+
+
+def gone(world):
+    """The last push there is of the project: its file is gone, now."""
+    (world.projects / "p.json").unlink(missing_ok=True)
+    return lambda m: m.get("gone")
 
 
 PING = {"name": "t.ping", "branch": "feat/x", "fields": {"head": "c0ffee", "number": 7}}
@@ -846,10 +895,11 @@ def test_its_events_are_sent_once_to_each_subscriber_then_and_kept_nowhere(servi
     one.subscribe("p")
     two.subscribe("p")
     c.refresh("p")
-    assert events_pushed(one) == [PING] and events_pushed(two, 1) == [PING]
     late = c.hold()
     late.subscribe("p")
-    assert events_pushed(late, 1) == [] and "c0ffee" not in json.dumps(c.get("p"))
+    assert "c0ffee" not in json.dumps(c.get("p"))
+    last = gone(world)
+    assert events_pushed(one, last) == events_pushed(two, last) == [PING] and events_pushed(late, last) == []
 
 
 def test_an_event_its_manifest_does_not_declare_for_the_source_is_logged_and_left_out(service, world, capsys):
@@ -862,7 +912,7 @@ def test_an_event_its_manifest_does_not_declare_for_the_source_is_logged_and_lef
     held = c.hold()
     held.subscribe("p")
     c.refresh("p")
-    assert events_pushed(held) == [PING]
+    assert events_pushed(held, gone(world)) == [PING]
     err = capsys.readouterr().err
     assert re.search(r"WARNING polling service: project p: plugin lister's source pulls: its events function returned "
                      r"the event 't.secret', which its manifest does not declare for that source: not sent", err), err
@@ -876,14 +926,16 @@ def test_an_event_its_manifest_does_not_declare_for_the_source_is_logged_and_lef
     ({"ok": [{**PING, "branch": 7}]}, "its event 0 has no branch (a non-empty string)"),
     ({"ok": [{**PING, "fields": "x"}]}, "its event 0 has no fields (an object)"),
     ({"ok": [{**PING, "fields": {"number": 7}}]}, "its event 0's fields have no head (a non-empty string)"),
-    ({"ok": [], "sleep": 5}, "the job worker did not answer within 2 s, and was killed"),
+    ({"ok": [], "sleep": 5}, "it did not answer within 0.5 s, and was killed"),
 ], ids=["raises", "not-a-list", "not-an-object", "name", "branch", "fields", "head", "past-its-timeout"])
 def test_an_events_function_that_fails_sends_nothing_of_the_call_and_is_a_note_until_one_returns(service, world, said, why):
     """POLL-43: a note naming the plugin and the source; the source's result stands (its call succeeded)."""
     d = service()
     world.project()
     world.emits("p", "lister", "pulls", [PING])
-    world.data["events"]["p/lister/pulls"] = said
+    world.data["events"]["p/lister/pulls"] = dict(said)
+    if "sleep" in said:
+        timeout_of(world, 0.5)
     world.save()
     c = d.client()
     c.refresh("p")  # the baseline (POLL-41)
@@ -893,10 +945,10 @@ def test_an_events_function_that_fails_sends_nothing_of_the_call_and_is_a_note_u
     note = f"Plugin 'lister': source 'pulls': its events function: {why}"
     assert note in view["notes"], view["notes"]
     assert view["lists"][0]["title"] == "pulls" and view["sources"][0]["last_call"] == "succeeded"
-    assert events_pushed(held, 1) == []
+    assert events_pushed(held, lambda m: note in m["view"]["notes"]) == []
     world.emits("p", "lister", "pulls", [PING])
     view = c.refresh("p")
-    assert note not in view["notes"] and events_pushed(held) == [PING]
+    assert note not in view["notes"] and events_pushed(held, lambda m: note not in m["view"]["notes"]) == [PING]
 
 
 def test_a_catalog_made_anew_keeps_the_sources_previous_result(service, world):

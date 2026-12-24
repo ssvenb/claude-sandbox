@@ -396,7 +396,7 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
     said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"),
                                    json.dumps({"source": "token", "credential": "max"}))
     assert said == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": [str(auth)]}
-    assert kinds.KINDS["credential-provider"][1] is job.credential_provider
+    assert kinds.JOBS["credential-provider"][1] is job.credential_provider
     with pytest.raises(ValueError, match="is not a provider"):
         job.credential_provider("/etc/passwd", "{}")
 

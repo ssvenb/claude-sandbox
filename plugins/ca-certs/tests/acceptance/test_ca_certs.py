@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › ca-certs (CA-02..CA-05): the host stage (plugin.py)
-on its certificates directory (CA_CERTS_DIR), what it hands the sandbox (the directory mounted at
-/opt/ca-certs) and the image build (the EXTRA_CA_CERTS build arg, which the Dockerfile folds into the
+on its certificates directory (CA_CERTS_DIR), what it hands the sandbox (its certificates as
+files at /opt/ca-certs, PLG-70) and the image build (the EXTRA_CA_CERTS build arg, which the Dockerfile folds into the
 build's trust store), and its root stage (root-init.sh) as the boot sources it, the container's paths
 swapped for the test's own and update-ca-certificates a stand-in that records it ran."""
 import subprocess
@@ -62,11 +62,33 @@ def root_stage(sb, mounted, store, after=""):
 
 # --- CA-02 -----------------------------------------------------------------------------------------
 
-def test_CA_02_the_host_stage_mounts_the_certificates_directory_for_the_container(sb, certs):
-    """CA-02: the certificates directory CA_CERTS_DIR names is handed the container, read-only, at
-    /opt/ca-certs, where its root stage takes them into the trust store."""
+def handed(sb, run) -> list[str]:
+    """The subject CN of every certificate a run was handed at /opt/ca-certs, sorted, as its root stage installs them there."""
+    assert run.mounts == [], f"PLG-70: a path of the host is mounted: {run.mounts}"
+    assert list(run.files) == [CONTAINER_DIR], run.files
+    given, store = sb.tmp / "given", sb.tmp / "given-store"
+    given.mkdir()
+    for name, data in run.files[CONTAINER_DIR].items():
+        (given / name).write_bytes(data)
+    stage, _ = root_stage(sb, given, store)
+    stage.ok()
+    return sorted(subjects("".join(p.read_text() for p in store.iterdir())))
+
+
+def test_CA_02_the_host_stage_hands_the_container_every_certificate_of_the_directory(sb, certs):
+    """CA-02, PLG-70: every certificate of the directory CA_CERTS_DIR names, PEM or DER, is handed the container as a
+    file at /opt/ca-certs, from where its root stage takes them all into the trust store; no path of the host is mounted."""
     run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
-    assert run.mounts == [f"{certs}:{CONTAINER_DIR}:ro"]
+    assert handed(sb, run) == ["DER CA", "PEM CA"]
+
+
+def test_CA_02_certificates_whose_files_differ_in_their_extension_or_have_odd_names_all_arrive(sb, certs):
+    """CA-02: every certificate: also two whose files' names differ in the extension alone, and one whose name
+    pass_files takes none such (PLG-70, CRED-04: a space, a letter that is not ASCII)."""
+    certificate(certs / "pem.pem", "Same Stem CA", sb)
+    certificate(certs / "Büro Root CA.crt", "Odd Name CA", sb)
+    run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
+    assert handed(sb, run) == ["DER CA", "Odd Name CA", "PEM CA", "Same Stem CA"]
 
 
 def test_CA_02_the_image_build_gets_every_certificate_pem_and_der(sb, certs):
@@ -85,11 +107,13 @@ def test_CA_02_the_image_build_folds_the_bundle_into_its_trust_store():
 
 
 def test_CA_02_unset_the_directory_is_the_hosts_store(sb):
-    """CA-02: with no CA_CERTS_DIR the directory is /usr/local/share/ca-certificates: it is that one
-    mounted, or, where it holds no certificate, that one named in the refusal (CA-04)."""
+    """CA-02: with no CA_CERTS_DIR the directory is /usr/local/share/ca-certificates: its certificates are
+    handed over, or, where it holds none, it is named in the refusal (CA-04)."""
     run = sb.plugin("ca-certs", CA_CERTS_DIR=None)
     if run.code == 0:
-        assert run.mounts == [f"{STORE}:{CONTAINER_DIR}:ro"]
+        named = subprocess.run(["sh", "-c", f'for f in {STORE}/*; do [ -f "$f" ] || continue; openssl x509 -in "$f" 2>/dev/null || '
+                                'openssl x509 -inform DER -in "$f" 2>/dev/null; done; true'], capture_output=True, text=True, check=True).stdout
+        assert handed(sb, run) == sorted(subjects(named))
     else:
         assert STORE in run.err, run.err
 
@@ -156,10 +180,11 @@ def test_CA_04_a_directory_without_a_certificate_stops_the_run_naming_it(sb, cer
 
 def test_CA_05_the_host_stage_skips_a_file_that_is_no_certificate_with_a_warning_naming_it(sb, certs):
     """CA-05: a file of the directory that is no certificate: a warning naming the file, the run goes
-    on, and the image build gets the others."""
+    on, and the image build and the container get the others."""
     (certs / "notes.txt").write_text("not a certificate\n")
     run = sb.plugin("ca-certs", CA_CERTS_DIR=certs).ok()
     assert str(certs / "notes.txt") in run.err, run.err
+    assert handed(sb, run) == ["DER CA", "PEM CA"]
     assert sorted(subjects(run.builds["EXTRA_CA_CERTS"])) == ["DER CA", "PEM CA"]
 
 

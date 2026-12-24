@@ -580,16 +580,49 @@ def stand_in_docker(ui, script=DOCKER):
     return docker
 
 
-def trust_locked(folder: Path) -> bool:
-    """Whether a file in `folder` is VS Code's user settings with workspace trust on and no question asked (WEB-114)."""
+def trust_locked(folder: Path) -> list[str]:
+    """The files in `folder` that are VS Code's user settings with workspace trust on and no question asked (WEB-114); a folder
+    in it is a place to mount something at."""
+    found = []
     for file in folder.iterdir():
+        if not file.is_file():
+            continue
         try:
             said = json.loads(file.read_text())
         except ValueError:
             continue
         if isinstance(said, dict) and said.get("security.workspace.trust.enabled") is True and said.get("security.workspace.trust.startupPrompt") == "never":
-            return True
-    return False
+            found.append(file.name)
+    return found
+
+
+def ways_to_replace(file: str, binds: list) -> list[str]:
+    """How a process in a container with these `binds` ([source, target, mode?]) could put another file at `file`, one of a
+    read-only mount (WEB-114): a mount over it, or, on the way to it, a directory that lies in a writable mount and is no
+    mount point itself, so that it can be moved aside, the mounts in it with it, and made anew."""
+    writable = {os.path.normpath(b[1]): b[2:] != ["ro"] for b in binds}
+
+    def mount_of(path):
+        return next((str(p) for p in (Path(path), *Path(path).parents) if str(p) in writable), None)
+    found = [f"{file} is itself a mount"] if file in writable else []
+    if writable.get(mount_of(file), True):
+        found.append(f"{file} lies in no read-only mount")
+    for way in map(str, Path(file).parents):
+        if way != "/" and way not in writable and writable.get(mount_of(way)):
+            found.append(f"{way} can be moved aside")
+    return found
+
+
+@pytest.mark.parametrize("binds, safe", [
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "ro"], ["g", "/data/data/User/globalStorage", "rw"]], True),
+    ([["v", "/data", "rw"], ["s", "/data/data/User", "ro"]], False),  # /data/data moved aside
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "ro"], ["g", "/data/data/User/settings.json", "rw"]], False),
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "rw"]], False),
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"]], False),
+])
+def test_WEB_114_the_check_of_the_settings_place_tells_a_replaceable_one(binds, safe):
+    """WEB-114: the check the test below makes of the container's mounts finds each way to put other settings in place."""
+    assert (not ways_to_replace("/data/data/User/settings.json", binds)) == safe
 
 
 def lines(file) -> list[str]:
@@ -599,7 +632,7 @@ def lines(file) -> list[str]:
 CONTAINER = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
 
 
-@pytest.mark.parametrize("deleted_by", ["the web UI", "the session daemon"])
+@pytest.mark.parametrize("deleted_by", ["the web UI", "another driver"])
 def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
     """WEB-110: the run's VS Code server, started on the first request for it while its session runs: its
     image claude-sandbox-vscode built, and the container started. WEB-142, SBX-42: the container sees only the
@@ -608,9 +641,9 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     reaches (where in the container VS Code reads them from is not said here). WEB-116: its
     socket in a directory only the user may enter (0700). WEB-112: the container is tied to the run's
     session (SBX-13): the session ended (stopped, not deleted), it is gone (SBX-14), its data directory
-    kept for a resumed run; the run's last session deleted, by the web UI or another way (the session
-    daemon's remove, as another driver or an orchestrator's delete_session does it), the data directory
-    goes too, and no server is left."""
+    kept for a resumed run; the run's last session deleted, by the web UI or by another driver (which removes
+    the session and has the driver interface delete the run, SVC-53, as an orchestrator's delete_session does), the
+    data directory goes too (SBX-37), and no server is left."""
     ui.viewed()
     docker = stand_in_docker(ui)
     run = a_run(ui)
@@ -637,9 +670,13 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     secrets = {b[0]: b[2:] for b in binds if ui.tmp / STATE / "sessions/secrets" in Path(b[0]).parents}
     assert list(secrets.values()) == [["ro"]], f"WEB-114, PLG-70: its settings are no secret mounted once, read-only: {binds}"
     [settings] = secrets
-    assert trust_locked(Path(settings)), f"WEB-114: no settings that lock workspace trust in {[p.name for p in Path(settings).iterdir()]}"
+    locked = trust_locked(Path(settings))
+    assert locked, f"WEB-114: no settings that lock workspace trust in {[p.name for p in Path(settings).iterdir()]}"
     reached = [b for b in binds if b[2:] != ["ro"] and (Path(b[0]) == Path(settings) or Path(b[0]) in Path(settings).parents or Path(settings) in Path(b[0]).parents)]
     assert not reached, f"WEB-114, WEB-142: the settings are writable from inside: {reached}"
+    [at] = [b[1] for b in binds if b[0] == settings]
+    replaced = {name: ways for name in locked if (ways := ways_to_replace(os.path.normpath(f"{at}/{name}"), binds))}
+    assert not replaced, f"WEB-114: the settings can be replaced from inside: {replaced}: {binds}"
     assert set(sources) - ours - set(secrets) == {str(mirror), sockets, str(opt)} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
     assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
     assert sources[str(mirror)].endswith(":rw")

@@ -944,22 +944,17 @@ class Sandbox(Service):
         return self._ask(env, "workload.remove", {"name": container})
 
     def _its_own(self, call, what: str, workload: dict) -> None:
-        """A workload of a plugin's or the agent's names no network, which is the service's to give (NET-04, NET-05), and no
-        volume or secret but what the caller was handed or the run's own containers get (PLG-70, PLG-71), a project's data
-        read-only (SBX-09)."""
-        if "networks" in workload:
+        """A container a plugin or the agent starts names no network, which is the service's to give (SBX-40, NET-04), and
+        mounts no volume or secret but what it was handed (SBX-42). A `host_path` is not looked at, until part 4.4 takes it away."""
+        if workload.get("networks"):  # an empty list names none
             raise Error("refused", f"{what}: networks: a container's networks are the sandbox service's to give: ask for a way out "
                                    "with register_container's outbound")
-        run, spec = call.run, self.specs.get(call.run.id)
-        of_run = {source.get("volume") for source in spec.sources()} if spec is not None else set()
         for mount in workload.get("mounts") or []:
-            volume, secret = mount["source"].get("volume"), mount["source"].get("secret")
-            if secret is not None and secret not in (run.state.get("files") or []):
-                raise Error("refused", f"{what}: mounts: {who(call)} was handed no secret '{secret}'")
-            if volume is not None and volume not in of_run and not self.own.holds(run, call.caller, volume):
-                raise Error("refused", f"{what}: mounts: {who(call)} was handed no volume '{volume}'")
-            if volume is not None and volume.startswith("data/") and mount.get("readonly") is not True:
-                raise Error("refused", f"{what}: mounts: a project's data is read-only in a container beside the sandbox (SBX-09)")
+            source = mount["source"]
+            named = source.get("volume") or source.get("secret")
+            if named and not self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
+                raise Error("refused", f"{what}: mounts: {who(call)} was not handed '{named}'"
+                                       f"{' to write to' if self.own.mounts(call.run, call.caller, source, True) else ''}")
 
     def register_container(self, call, spec):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
@@ -1152,19 +1147,16 @@ class Sandbox(Service):
     def pass_files(self, call, container_dir, files):
         """PLG-70: the files in a secret of their own, mounted in the run's container: the secret's name."""
         run, spec = self._run(call, "pass_files")
-        with run.lock:
-            secret = self._files(call, run, container_dir, files)
-            spec.add(secret_entry(secret, container_dir))
-            self._keep(run, spec)
-        return secret
-
-    def _files(self, call, run, container_dir: str, files: dict) -> str:
         try:
             found = unpacked(files)
         except ValueError as e:
             raise Error("bad_request", f"{who(call)}: pass_files: {e}") from None
-        self._directory(call, container_dir)
-        return self.own.files(run, found)
+        with run.lock:
+            self._directory(call, container_dir)
+            secret = self.own.files(run, found)
+            spec.add(secret_entry(secret, container_dir))
+            self._keep(run, spec)
+        return secret
 
     def plugin_volume(self, call, name):
         run, spec = self._run(call, "plugin_volume")
@@ -1178,8 +1170,7 @@ class Sandbox(Service):
 
     def sibling_pass(self, call, helper=None, args=()):
         """What the helper would hand the sandbox, handed a container beside it; of a volume or files as those ops do, whose
-        answer it is. Files a plugin's page server passes so, outside any host stage, are nobody's but the container's it
-        then registers with that secret."""
+        answer it is."""
         ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files}
         if helper not in ops:
             return self._helper(lambda h: h.sibling_pass(helper, *args))(call)
@@ -1187,8 +1178,6 @@ class Sandbox(Service):
         named = {a: v for a, v in zip(self.ops[helper].args, args)}
         check_args(self.ops[helper], named)
         with run.lock:
-            if spec.owner is None and helper == "pass_files":
-                return self._files(call, run, **named)
             if spec.owner is None or not spec.owner.siblings:
                 raise Error("bad_request", "sibling_pass is for a plugin's host stage.")
             spec._sibling_own.add(spec.owner.key)
@@ -1227,7 +1216,10 @@ class Sandbox(Service):
                 if not isinstance(name, str) or not spec.staged(name):
                     raise Error("bad_request", f"{who(call)} wants what '{name}' hands the sandbox, but '{name}' is "
                                                "not enabled or comes after it.")
-            return spec.spec_of(*names)
+            found = spec.spec_of(*names)
+            self.own.answered(run, call.caller, found)
+            self._keep(run, spec)
+            return found
 
     def workspace_mirror(self, call):
         run, spec = self._run(call, "workspace_mirror")

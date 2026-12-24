@@ -44,7 +44,7 @@ import sandbox_api as api  # noqa: E402
 from sandbox_api import DockerFailed, NoSuchContainer  # noqa: E402
 
 from . import Failed, NotFound, Overflow, Refused  # noqa: E402
-from .volumes import Secrets, Volumes  # noqa: E402
+from .volumes import Secrets, Volumes, entered  # noqa: E402
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
 INHERIT = "inherit"  # a stream's stdin: this process's own
@@ -555,13 +555,28 @@ class Adapter:
             return self.secrets.mounted(source["secret"], source.get("keys"))
         return source["host_path"]
 
+    def _mounts(self, w: dict) -> list:
+        """The workload's mounts as the sandbox API takes them. The place of one inside another that is a volume or a secret is
+        made there first, as the user: Docker would make it as root, and cannot in what is mounted read-only."""
+        found = [{"source": self._source(m["source"]), "target": m["target"], "readonly": m.get("readonly", False) or "secret" in m["source"]}
+                 for m in w.get("mounts") or []]
+        ours = {posixpath.normpath(m["target"]): made["source"] for m, made in zip(w.get("mounts") or [], found) if "host_path" not in m["source"]}
+        for m in found:
+            target = posixpath.normpath(m["target"])
+            outer = max((o for o in ours if o != "/" and target.startswith(o + "/")), key=len, default=None)
+            if outer is not None and os.path.isdir(ours[outer]):
+                try:
+                    os.close(entered(Path(ours[outer]), posixpath.relpath(target, outer).split("/"), make=True))
+                except OSError as e:
+                    raise Failed(f"workload.run: mounts: no place for {target} in what is mounted at {outer}: {e.strerror}") from None
+        return found
+
     def _create(self, w: dict, attached: bool = False) -> str:
         """The workload's container made: its id. `attached`: its input is its caller's own, and ends with it."""
         body = {"name": w["name"], "image": w["image"], "labels": w.get("labels") or {}, "env": w.get("env") or {},
                 "entrypoint": w.get("command"), "command": w.get("args") or [], "user": w.get("user"),
                 "workdir": w.get("workdir"),
-                "mounts": [{"source": self._source(m["source"]), "target": m["target"],
-                            "readonly": m.get("readonly", False) or "secret" in m["source"]} for m in w.get("mounts") or []],
+                "mounts": self._mounts(w),
                 "features": [FEATURES.get(f, f) for f in w.get("features") or []],
                 "networks": [{"name": n["name"], "aliases": n.get("aliases") or []} for n in w.get("networks") or []],
                 "ports": [{"container": p["port"], **{k: p[k] for k in ("host_ip", "host_port") if k in p}}

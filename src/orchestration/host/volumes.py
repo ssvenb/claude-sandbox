@@ -330,6 +330,9 @@ class Secrets:
                 try:
                     for value in os.listdir(fd) if key is None else [key]:
                         with contextlib.suppress(FileNotFoundError):
+                            if stat.S_ISDIR(os.lstat(value, dir_fd=fd).st_mode):  # a place for another mount in this one
+                                os.rmdir(value, dir_fd=fd)
+                                continue
                             os.unlink(value, dir_fd=fd)
                             there = True
                 finally:

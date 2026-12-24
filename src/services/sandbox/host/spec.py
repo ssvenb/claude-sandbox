@@ -230,10 +230,6 @@ class Spec:
                 out += self.entries[start:end]
         return [e for e in out if e not in self.data] + self.data_siblings
 
-    def sources(self) -> list[dict]:
-        """What the run's containers have mounted, as the runtime port's sources: its own, and those beside it."""
-        return [m["source"] for m in workload([*self.entries, *self.siblings, *self.data_siblings])["mounts"]]
-
     def add_data_dir(self, volume: str, container_dir: str, read_only: bool) -> None:
         """SBX-09: the project's data directory at `container_dir` in the run's container (read-only
         where `read_only`), and read-only there in every sibling (spec_of)."""

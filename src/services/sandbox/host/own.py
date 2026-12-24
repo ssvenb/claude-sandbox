@@ -4,6 +4,7 @@ a network for each of its containers that has a way out.
 
     own = Own(service)                 the daemon (daemon.py): its `_ask` is the port's, in the service's HOME
     own.hand(run, who, volume)         `volume` is one the caller `who` was handed; own.holds(run, caller, volume)
+    own.mounts(run, caller, source, readonly)  whether it may mount that in a container it starts (SBX-42); own.answered(…)
     own.mirror(run, who, said)         the run's mirror, made or emptied for the first that asks (MIR-01, MIR-03, MIR-08)
     own.sweep(run, over, said)         the mirrors of runs that are over, removed (MIR-11)
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
@@ -12,11 +13,12 @@ a network for each of its containers that has a way out.
     own.clear(run, said)               the run is over: its files, its mirror (MIR-04) and its networks (NET-07) gone
     own.sweep_networks(is_open)        as the service starts: those of runs that are not open (NET-07)
 
-`said(which, text)` tells the run's user (SBX-20). What a run's record keeps of it is its state's: `volumes`, `mirror`, `files`.
+`said(which, text)` tells the run's user (SBX-20). What a run's record keeps of it is its state's: `volumes`, `answered`, `mirror`, `files`.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -25,6 +27,7 @@ import threading
 from common.host import warning
 from orchestration.host.runtime import DATE, REPO
 from services.interface.wire import Error
+from services.sandbox.host.spec import workload
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 RUN, HOME = "claude-sandbox.run", "claude-sandbox.home"  # a network's labels: whose it is, of which HOME's service
@@ -74,6 +77,24 @@ class Own:
             return True
         except Error:
             return False
+
+    def answered(self, run, caller, entries: list) -> None:
+        """What plugin_spec answers the caller, whose mounts it may then make in a container of its own, writable only where
+        they are writable there (SBX-42). Called with the run's lock held."""
+        mine = run.state.setdefault("answered", {}).setdefault(caller.identity, {})
+        for mount in workload(entries)["mounts"]:
+            source = json.dumps(mount["source"], sort_keys=True)
+            mine[source] = mine.get(source, False) or not mount["readonly"]
+
+    def mounts(self, run, caller, source: dict, readonly: bool) -> bool:
+        """SBX-42: whether the caller may mount `source`, a volume or a secret, in a container it starts: by what was handed
+        it, and nothing asked of the runtime."""
+        volume = source.get("volume")
+        if volume is not None and (volume == f"home/{run.args.get('agent')}/{run_id_of(run)}"
+                                   or caller.identity in (run.state.get("volumes") or {}).get(volume, ())):
+            return True
+        writable = (run.state.get("answered") or {}).get(caller.identity, {}).get(json.dumps(source, sort_keys=True))
+        return writable is not None and (readonly or writable)
 
     # --- the mirror ------------------------------------------------------------------------------------------
 

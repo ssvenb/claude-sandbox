@@ -447,12 +447,38 @@ session. `volume.remove` takes what a user of the agent's own containers wrote t
 | `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23) |
 
 <a id="what-a-plugin-may-ask"></a>
-**What a plugin may ask of the runtime port** (SBX-11, SBX-40). `runtime` passes on the operations on workloads and images and
-`runtime.info`. It refuses those on networks and the two streams, and it and `register_container` refuse a workload that
+**What a plugin may ask of the runtime port** (SBX-11, SBX-40..SBX-42). `runtime` passes on the operations on workloads and images and
+`runtime.info`. It refuses those on networks, volumes and secrets and the two streams, and it and `register_container` refuse a workload that
 names `networks`. The request's fields are checked first (RTM-03), so a wrong field is named as such. A plugin says of its container only
 that it is to have a way out (`register_container({…, "outbound": True})`); the sandbox service makes the network, for that container
 alone (NET-04), so no plugin puts a container on another run's network (NET-05) or makes one of its own. In place of a
 stream a plugin asks `workload.inspect` and `workload.log` again, and has its input taken by `workload.exec`.
+
+Volumes and secrets a plugin has through the helpers alone: `plugin_volume`, `workspace_mirror`, `pass_volume`, `pass_data_dir`, `pass_files`,
+`put_credential`. Their operations are refused for its own volumes too (SBX-41): the sandbox service makes one, and removes it when the run is deleted for good
+(SBX-37), and a hook is told no path of the host (MIR-08). In the `mounts` of a container it starts, by `runtime` or `register_container`, a plugin or
+the agent names only what it was handed (SBX-42):
+
+| Source | Handed by | Mounted |
+|---|---|---|
+| `plugin/<itself>/<RUN_ID>/<name>` | `plugin_volume(name)` | as it says |
+| `workspace/<RUN_ID>` | `workspace_mirror()`, to each plugin that asked | as it says |
+| `home/<the run's agent>/<RUN_ID>` | the agent service (`agent_home`, `agent_home_spec`), which the sandbox service does not see: known by its name | as it says |
+| the volumes and secrets in a spec, each with the `path` or `keys` it has there | `plugin_spec(…)`: what that plugin passed for the containers beside the sandbox, and the project's data | writable only where it is there, so the project's data never (SBX-09) |
+
+Everything else is refused, whether it is there or not: another run's, a volume another plugin did not pass on, a service's secret, and
+`credentials/<run>`, the plugin's own run's among them. The service keeps with the run what it handed to which plugin, so a page command or server, which has the plugin's
+identity, may mount what its hook was handed. `sibling_pass` refuses what the helper it names refuses (PLG-71), so nothing becomes
+"handed" by being passed on. What today's plugins and agents mount in containers of their own, from part 4.1 on:
+
+| Who | Mounts |
+|---|---|
+| dev-server's demo | the mirror; what the sibling plugins pass (ca-certs' certificates, the project's data read-only; upstream-proxy's route sockets, a `host_path` until part 4.4); with `agentHome`, the home copy |
+| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); the page server's socket and `/opt/vscode`, `host_path`s until part 4.4 |
+| gcp-vm, git-workspace, data-mounts, virtualization, the agents | none: they start no container. gcp-vm passes its socket, data-mounts the project's data and an agent its home copy to the run's container (`pass_socket`, `pass_data_dir`, `pass_volume`); git-workspace asks for `workload.exec`, virtualization for `runtime.info` |
+
+Until part 4.4 a mount's source may still be a `host_path`, which these rules do not look at: one that names a volume's or a secret's place on the host gets
+past them. They hold by name now, and altogether once RTM-19 takes `host_path` away.
 
 **Containers tied to a session** (SBX-13..SBX-16, SBX-38): VS Code's, dev-server's demo and gcp-vm's broker. A plugin registers one with
 `register_container(spec)`, from a hook or from a page command or server of the run (SVC-67), or starts a program of its own in one with `start_process`;
@@ -780,7 +806,7 @@ ops of the driver alone, beside the runs' four:
 
 | Service | Helpers |
 |---|---|
-| sandbox | `pass_env`, `pass_value`, `pass_files(container_dir, files)` (PLG-70), `pass_volume(volume, container_dir, read_only=False)` (a volume a service handed it, by its name, a text such as `plugin/<plugin>/<RUN_ID>/<name>`, PLG-71), `pass_data_dir` (the project's data directory, a volume the sandbox service names, makes where missing and mounts, SBX-09), `pass_feature`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror` (the mirror, a volume), `plugin_volume(name)` (a volume of the plugin's for the run, SBX-37), `runtime(op, args)` (an operation of the [runtime port](#the-runtime-port), but [none on networks and no stream](#what-a-plugin-may-ask), SBX-11, SBX-12, SBX-40), `register_container(spec)` (a container tied to the run's session, `outbound: True` in it for a way out, SBX-13, SBX-14), `start_process(name, command, serves=port)` (a program of the plugin's that outlives the hook, in a container of its own, which the agent reaches at the plugin's name with the secret under `/run/claude-sandbox`, SBX-38, SBX-39) |
+| sandbox | `pass_env`, `pass_value`, `pass_files(container_dir, files)` (PLG-70), `pass_volume(volume, container_dir, read_only=False)` (a volume a service handed it, by its name, a text such as `plugin/<plugin>/<RUN_ID>/<name>`, PLG-71), `pass_data_dir` (the project's data directory, a volume the sandbox service names, makes where missing and mounts, SBX-09), `pass_feature`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror` (the mirror, a volume), `plugin_volume(name)` (a volume of the plugin's for the run, SBX-37), `runtime(op, args)` (an operation of the [runtime port](#the-runtime-port), but [none on networks, volumes or secrets and no stream](#what-a-plugin-may-ask), SBX-11, SBX-12, SBX-40, SBX-41), `register_container(spec)` (a container tied to the run's session, `outbound: True` in it for a way out, SBX-13, SBX-14), `start_process(name, command, serves=port)` (a program of the plugin's that outlives the hook, in a container of its own, which the agent reaches at the plugin's name with the secret under `/run/claude-sandbox`, SBX-38, SBX-39) |
 | credentials | `put_credential(name, data)`, `remove_credential(name)` (CRED-02, CRED-03), `token`, `has_token` |
 | plugin data | `data.put`, `data.get`, `data.list`, `data.remove`, `data.append` (DATA-02, DATA-03), `data.runs` (which of the plugin's runs are open, DATA-13) |
 | agent | `agent_home_spec`, `agent_auth_provide` |

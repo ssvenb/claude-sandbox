@@ -56,7 +56,7 @@ def test_POLL_22_a_connection_proves_the_service_first_then_says_whose_directori
     service.said = {"plugins": []}
     assert service.client.get("p") == {"plugins": []}
     [proving, greeting] = service.asked("hello")
-    assert set(proving["args"]) == {"identity", "nonce"} and greeting["args"] == HELLO
+    assert proving["args"] == {} and greeting["args"] == HELLO
     assert [r["op"] for r in service.heard] == ["hello", "hello", "get"]
 
 

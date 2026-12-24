@@ -250,7 +250,7 @@ def test_ORC_190_the_integration_branch_is_the_runs_own_record_not_what_the_sock
             s = socket.socket(socket.AF_UNIX)
             s.settimeout(60)
             s.connect(os.path.join(o.dir, delegation.SOCKET))
-            s.sendall(json.dumps({"v": 1, "op": op, "args": {"project": "app", "number": PR, **extra}}).encode() + b"\n")
+            s.sendall(json.dumps({"v": 2, "op": op, "args": {"project": "app", "number": PR, **extra}}).encode() + b"\n")
             s.makefile("rb").readline()
             s.close()
     assert merges(o) == []

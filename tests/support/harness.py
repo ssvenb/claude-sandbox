@@ -44,9 +44,10 @@ class Run:
     code: int
     out: str
     err: str
-    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, feature:…, port:…
+    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, volume:…, secret:…, feature:…, port:…
     build_args: list[str] = field(default_factory=list)  # BUILD_ARGS
     prompt: str = ""                                     # AGENT_PROMPT_FILE, container stages
+    files: dict = field(default_factory=dict)            # what pass_files handed: {container directory: {name: bytes}}
 
     def _of(self, kind: str) -> list[str]:
         return [e.split(":", 1)[1] for e in self.spec if e.startswith(kind + ":")]
@@ -63,6 +64,15 @@ class Run:
         for m in self._of("mount"):
             mode, target, source = m.split(":", 2)
             out.append(f"{source}:{target}" + (":ro" if mode == "ro" else ""))
+        return out
+
+    @property
+    def volumes(self) -> list[str]:
+        """The volume entries, as VOLUME:TARGET (and :ro when read-only)."""
+        out = []
+        for v in self._of("volume"):
+            mode, target, volume = v.split(":", 2)
+            out.append(f"{volume}:{target}" + (":ro" if mode == "ro" else ""))
         return out
 
     @property
@@ -139,7 +149,6 @@ class Sandbox:
             "RUN_DATE": "20260102",
             "RESUME": "0",
             "AGENT": "claude",
-            "WORKSPACE_MIRRORS": plugins.workspace_mirrors({"HOME": str(self.home)}),  # the driver interface's
         }
 
     def config(self, data: dict, role: str = "test") -> Path:
@@ -230,7 +239,7 @@ class Sandbox:
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
-        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
+        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body), fake.dir)
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
         return fake
 

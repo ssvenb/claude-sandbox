@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests/stubs"))
 import fake_engine  # noqa: E402
 from orchestration.host import NotFound, Refused, docker  # noqa: E402
+from orchestration.host.docker import api  # noqa: E402
 from orchestration.host.runtime import Runtime  # noqa: E402
 
 ME = pwd.getpwuid(os.getuid()).pw_name
@@ -47,10 +48,12 @@ if args[0] == "ps":
         if all(c["Config"]["Labels"].get(w.split("=", 1)[0]) == w.split("=", 1)[1] for w in want):
             print(c["Id"])
 elif args[:3] == ["inspect", "--type", "container"] or args[:2] == ["inspect", "--format"]:
-    found = [c for c in cs if c["Id"] in args[3:] or c["Id"] == args[-1]]
+    found = [c for c in cs if c["Id"] in args[3:] or c["Name"].lstrip("/") in args[3:]]
     if args[1] == "--format":
         print("2026-01-01T00:00:00Z" if found else "")
         sys.exit(0 if found else 1)
+    if not found:
+        sys.exit("Error response from daemon: No such container: " + args[-1])
     print(json.dumps(found))
 elif args[0] == "start" and "--attach" not in args:
     pass
@@ -68,7 +71,7 @@ elif args[0] == "build":
 elif args[0] == "rm":
     json.dump([c for c in cs if c["Id"] != args[-1]], open(state, "w"))
 elif args[0] == "info":
-    print(json.dumps({{"Runtimes": {{"runc": {{}}, "sysbox-runc": {{}}}}, "ServerVersion": "27.0"}}))
+    print(json.dumps({{"Runtimes": {{"runc": {{}}, "sysbox-runc": {{}}}}, "ServerVersion": "28.0.4"}}))
 """
 
 
@@ -140,7 +143,7 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     [(name, body)] = box.created()
     assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
     assert (body["Image"], body["Env"], body["OpenStdin"]) == ("claude-agent:claude", ["A=1"], True)
-    assert body["HostConfig"] == {"NetworkMode": "bridge", "Binds": [f"{box.tmp}/w:/workspace:rw"], "PortBindings": {}}
+    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [f"{box.tmp}/w:/workspace:rw"], "PortBindings": {}, "LogConfig": api.LOG}
     r, w = os.pipe()
     out = box.tmp / "out"
     with open(out, "wb") as f:
@@ -245,7 +248,7 @@ def test_a_build_context_is_packed_by_the_client_as_dockerignore_says(box):
 
 
 def test_the_port_answers_over_the_broker_and_says_its_refusals(box):
-    assert box.runtime.ask("runtime.info") == {"nested_containers": True}
+    assert box.runtime.ask("runtime.info")["nested_containers"] is True
     with pytest.raises(NotFound, match="no such container"):
         box.runtime.ask("workload.inspect", {"name": "nobody"})
     with pytest.raises(Refused, match="outside the directories"):  # the broker's own refusal

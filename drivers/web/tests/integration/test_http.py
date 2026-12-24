@@ -86,9 +86,9 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     created = json.loads(Path(f"{docker}.create").read_text())
     assert created["HostConfig"]["NetworkMode"] == "none"
     volumes = created["HostConfig"]["Binds"]
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
-    assert f"{mirror}:{mirror}:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
-    assert f"{store}/settings.json:/data/data/User/settings.json:ro" in volumes
+    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37)
+    assert f"{mirror}:/workspace:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
+    assert any(v.startswith(f"{store}/") and v.endswith(":/data:rw") for v in volumes) and any(v.endswith(":/data/data/User:ro") for v in volumes)
     assert ui("/plugins/vs-code/ffffff/").status == 502  # no session of that run here
     assert ui("/plugins/vs-code/").status == 502  # no run named
     # What a plugin serves may be a shell on this machine: our own page only.
@@ -96,14 +96,13 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui(vscode, Host="evil.example").status == 403
     assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
-    # The run's session deleted: its container and data directory go with it (its agent's home copy is
-    # the agent service's to drop: src/services/tests/unit/test_agent_service.py). Its record goes first:
-    # none of the other services answers here to be told of the run (SVC-36).
+    # The run's session deleted: its container goes with it (what the plugin kept for the run goes as the services are told of
+    # the deletion, WEB-112: test_access.py). Its record goes first: not every service answers here to be told of the run (SVC-36).
     put_beside(ui.tmp, "0a1b2c", None)
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
     assert "ok" in close_run(ui.tmp, run.service_run, "sandbox")  # as the run's process does, which ends with its session
     assert until(lambda: Path(f"{docker}.gone").exists(), 15)
-    assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
+    assert f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert ui(vscode).status == 502  # nor is it started again
 
 
@@ -343,7 +342,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
 
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
     docker = tmp_path / "docker"
-    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "c", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n'
+    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "\'$4\'", "Name": "/\'$4\'", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n[ "$1" != context ] || exit 1\n'
                       f'echo "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")

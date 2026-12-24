@@ -214,53 +214,37 @@ def test_a_daemon_answers_nobody_before_its_runs_are_taken_back(home, kept, env,
     try:
         until(lambda: RUN in again.runs)
         with pytest.raises(OSError):
-            Wire(address_of(home, NAME))
+            Wire(address_of(home, NAME), token(home, "driver"))
     finally:
         again.ready.set()
         starting.join(10)
     assert "ok" in Hold(home, RUN, NAME).first
 
 
-# --- a connection that brings no valid token (SEC-102) ---------------------------------------------------------
+# --- a connection that does no handshake (SEC-102) ---------------------------------------------------------------
 
-def test_SEC_102_a_connection_without_a_valid_token_is_ended_in_time_busy_or_idle(home, kept, monkeypatch):
-    """Neither a hello that names an identity, nor a ping, nor a wrong token changes that."""
+def test_SEC_102_a_connection_without_a_handshake_is_ended_in_time_busy_or_idle(home, kept, monkeypatch):
     monkeypatch.setattr(server, "KNOWN", 0.5)
     began = time.monotonic()  # before they connect: the daemon counts from there
-    idle, busy, wrong = (Wire(address_of(home, NAME)) for _ in range(3))
-    with idle, busy, wrong:
-        assert "proof" in busy.call("hello", {"identity": "driver", "nonce": "0" * 64})["ok"]
-        wrong.call("hello")
-        ended = False
-        try:
+    idle, busy = (socket.create_connection(address_of(home, NAME), timeout=20) for _ in range(2))
+    with idle, busy:
+        busy.sendall(b"\x16\x03\x01\x02\x00")  # a hello's beginning, a byte at a time from there on
+        with pytest.raises(OSError):
             while time.monotonic() - began < 20:
-                assert wrong.call("close_run", {"run": RUN}, token="driver." + "0" * 64) in (None, {"error": {
-                    "kind": "refused", "message": "close_run: the token is not valid"}})
-                if busy.call("ping") is None:
-                    ended = True
-                    break
-        except OSError:
-            ended = True
-        assert ended and time.monotonic() - began >= 0.5
-        for w in (idle, wrong):
-            try:
-                assert w.recv() is None
-            except OSError:
-                pass  # reset: ended too
+                busy.sendall(b"\1")
+                time.sleep(0.05)
+        assert 0.5 <= time.monotonic() - began < 15
+        try:
+            assert idle.recv(1) == b""
+        except ConnectionResetError:
+            pass  # ended too
 
 
-def test_SEC_102_one_that_has_brought_a_valid_token_is_never_ended_for_being_idle(home, kept, monkeypatch):
-    """Whether its op was answered or refused."""
+def test_SEC_102_one_that_did_it_is_never_ended_for_being_idle(home, kept, monkeypatch):
+    """Whether it asked anything since or not, and whether that was answered or refused."""
     monkeypatch.setattr(server, "KNOWN", 1.0)
-    with greeted(address_of(home, NAME), token(home, "driver")) as answered, greeted(address_of(home, NAME), token(home, "plugin:p")) as refused:
+    with greeted(address_of(home, NAME), token(home, "driver")) as answered, greeted(address_of(home, NAME), token(home, "plugin:p")) as refused, \
+            Wire(address_of(home, NAME), token(home, "driver")) as silent:
         assert "ok" in answered.call("close_run", {"run": RUN}) and refused.call("close_run", {"run": RUN})["error"]["kind"] == "refused"
         time.sleep(1.3 * server.KNOWN)
-        assert answered.call("ping") == refused.call("ping") == {"ok": "pong"}
-
-
-def test_SVC_79_the_service_keeps_a_look_at_each_connection_it_took(home, kept, monkeypatch):
-    seen = []
-    real = server.wire.kept_alive
-    monkeypatch.setattr(server.wire, "kept_alive", lambda conn: seen.append(real(conn)) or conn)
-    with greeted(address_of(home, NAME)):
-        assert [c.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) for c in seen] == [1]
+        assert answered.call("ping") == refused.call("ping") == {"ok": "pong"} and "ok" in silent.call("hello")

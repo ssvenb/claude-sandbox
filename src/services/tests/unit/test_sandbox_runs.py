@@ -1,5 +1,5 @@
 """src/services/sandbox/host/daemon.py: a run's executor and its job (JOB-02, SBX-01, SBX-04, SBX-20, SBX-26), a closing
-run kept over a restart (SVC-37), a plugin's page commands and servers (SBX-22..SBX-25) and a session's holder
+run kept over a restart (SVC-37), a plugin's page commands and servers (SBX-22..SBX-24) and a session's holder
 (SBX-27, SBX-29), over the daemon in this process; the executors and the holder are the test's."""
 import base64
 import json
@@ -132,7 +132,7 @@ def test_SBX_04_a_closed_run_is_kept_until_its_job_has_ended_which_is_told_to_an
     asking = closing(sb)
     assert e.said() == {"end": job["id"]} and sb.agent.exit_wait(10) is True
     assert sb.record() == {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}, "plugins": [{"name": "p"}], "agent": "a", "executor": IDLE},
-                           "state": {"job": job["id"]}, "closing": True}
+                           "state": {"job": job["id"], "mirror": None, "files": []}, "closing": True}
     with pytest.raises(Error, match="its run is not open"):
         sb.plugin.pass_value("X", "1")
     assert asking.is_alive()
@@ -219,6 +219,8 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     going, gone = threading.Event(), threading.Event()
 
     def ask(env, op, args, **how):
+        if op.endswith(".list"):  # the sweep of mirrors as the run opens, its networks as it closes: none
+            return []
         going.set()
         assert gone.wait(10)
     monkeypatch.setattr(sb.svc, "_ask", ask)
@@ -242,7 +244,7 @@ def test_SBX_26_a_run_opened_again_has_its_job_once_the_one_before_has_ended(sb,
     closing(sb)
     assert first.said() == {"end": old}
     sb.open({"AGAIN": "1"})
-    assert sb.record()["state"]["before"] == old and sb.record()["state"]["job"] is None
+    assert sb.record()["state"]["before"]["job"] == old and sb.record()["state"]["job"] is None
     if restarted:
         sb.svc.stop()
         first.close()
@@ -338,7 +340,7 @@ def test_told_waits_for_all_of_it_to_be_told_and_for_nobody_where_nobody_listens
     assert not waiting.is_alive()
 
 
-# --- a plugin's page commands and servers (SBX-22..SBX-25) -------------------------------------------------------------
+# --- a plugin's page commands and servers (SBX-22..SBX-24) -------------------------------------------------------------
 
 def asked(fn, *args):
     """`fn(*args)` in a thread: `.get()` its answer, or the Error it raised."""
@@ -366,7 +368,8 @@ def paged(sb):
     sb.e = sb.executor().ok()
     sb.stage = sb.e.job()
     sb.agent.turn("plugin:p", "Plugin 'p'")
-    sb.mirror = sb.plugin.workspace_mirror("/mirror")
+    assert sb.plugin.workspace_mirror() == "workspace/0a1b2c"
+    [sb.mirror] = (Path(sb.home) / ".agent-workspaces").glob("*-0a1b2c")
     return sb
 
 
@@ -374,7 +377,7 @@ def test_SBX_22_a_page_command_is_a_job_of_the_runs_as_the_plugin_in_the_runs_mi
     for arg, args in ((None, ["p", "diff"]), ("x y", ["p", "diff", "x y"])):
         asking = asked(paged.driver.page_command, RUN, "p", "diff", arg)
         job = paged.e.job()
-        assert (job["kind"], job["args"], json.loads(job["input"]), job["timeout"]) == ("page-command", args, {"mirror": "/mirror"}, 20)
+        assert (job["kind"], job["args"], json.loads(job["input"]), job["timeout"]) == ("page-command", args, {"mirror": str(paged.mirror)}, 20)
         assert set(job["tokens"]) == {f"plugin:p@{RUN}"} and job["env"]["RUN_ID"] == "0a1b2c"
         paged.e.answer(job, {"ok": {"files": []}})
         assert asking.get() == {"files": []}
@@ -470,23 +473,6 @@ def test_a_long_homes_page_socket_is_reached_by_a_short_link_which_goes_with_its
     finally:
         sandbox_daemon.drop_directory(made)
     assert not os.path.exists(made)
-
-
-def test_SBX_25_a_deleted_runs_page_servers_run_once_by_the_users_executor_and_what_failed_is_answered(sb):
-    users = sb.executor(identity="executor").ok()
-    asking = asked(sb.driver.page_forget, "0a1b2c", ["a", "b", "c"])
-    jobs = {}
-    for _ in range(3):
-        job = users.job()
-        jobs[job["args"][0]] = job
-    assert all((j["kind"], j["args"], j["timeout"], set(j["tokens"])) == ("page-forget", [name, "0a1b2c"], 120, {f"plugin:{name}"})
-               and "env" not in j for name, j in jobs.items())
-    users.tell(jobs["c"], err=base("its image is in use\n"), exit=1, last=True)
-    users.tell(jobs["a"], exit=0, last=True)
-    users.tell(jobs["b"], error={"kind": "timeout", "message": "it ran longer than 120 s"}, last=True)
-    assert asking.get() == ["b: it ran longer than 120 s", "c: its image is in use"]
-    with pytest.raises(Error, match="plugins are plugins' names"):
-        sb.driver.page_forget("0a1b2c", ["../x"])
 
 
 # --- a session's holder (SBX-27, SBX-29) --------------------------------------------------------------------------------

@@ -2,8 +2,9 @@
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build, a container with and without a
-mount, and what is refused; before it, that every service install.sh started answers at its address and the user's job
-executor runs. The standard library alone; the wire is the service interface's (SVC-14).
+mount, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged, and what is refused; before it, that every service install.sh started answers at its address and the user's job
+executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
     runtime_check.py CONTEXT     a build context whose Dockerfile makes an image with /seen, a file holding
                                  "hello" as CONTEXT/seen does; exit status 1 and why where something is wrong
@@ -12,8 +13,8 @@ import hashlib
 import hmac
 import json
 import os
-import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -38,21 +39,27 @@ def token(identity):
 
 
 def connected(service, identity="driver"):
-    """A connection to the service, which proved itself (SEC-97), and its answers' reader."""
-    s = socket.create_connection(address(service), timeout=600)
-    answers, nonce = s.makefile("rb"), secrets.token_hex(32)
-    s.sendall(json.dumps({"v": 1, "op": "hello", "args": {"identity": identity, "nonce": nonce}}).encode() + b"\n")
-    said = json.loads(answers.readline())["ok"]
-    under = token(identity).rpartition(".")[2].encode()
-    assert said.get("proof") == hmac.new(under, f"{said['service']}.{nonce}".encode(), hashlib.sha256).hexdigest(), \
-        f"what answers at {address(service)} is not the {service} service install.sh started"
+    """A connection to the service, sealed with the key the identity's token gives (SEC-97), its hello answered, and its answers' reader."""
+    name = service.replace("_", "-")
+    key = hmac.new(token(identity).rpartition(".")[2].encode(), name.encode(), hashlib.sha256).digest()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version, context.check_hostname = ssl.TLSVersion.TLSv1_3, False  # a certificate is refused: no authority is trusted
+    context.set_psk_client_callback(lambda hint: (identity, key))
+    try:
+        s = context.wrap_socket(socket.create_connection(address(service), timeout=600))
+    except ssl.SSLError as e:
+        raise AssertionError(f"what answers at {address(service)} is not the {service} service install.sh started: {e}") from None
+    answers = s.makefile("rb")
+    s.sendall(json.dumps({"v": 2, "op": "hello", "args": {}}).encode() + b"\n")
+    said = json.loads(answers.readline())
+    assert said.get("ok", {}).get("service") == name, f"{service}: {said}"
     return s, answers
 
 
 def ask(op, args, identity="driver", keep=False):
     """The sandbox service's answer to one op, as the driver or as `identity`; with `keep`, the connection too, open."""
     s, answers = connected("sandbox", identity)
-    s.sendall(json.dumps({"v": 1, "op": op, "args": args, "token": token(identity)}).encode() + b"\n")
+    s.sendall(json.dumps({"v": 2, "op": op, "args": args}).encode() + b"\n")
     said = json.loads(answers.readline())
     if keep:
         return said, s
@@ -84,7 +91,7 @@ def ok(op, **args):
 
 def printed(name, *command, **more):
     """What a container of the image prints: started, awaited, its output, then removed."""
-    ok("workload.run", name=name, image=IMAGE, args=list(command), network="none", **more)
+    ok("workload.run", name=name, image=IMAGE, args=list(command), **more)
     end = time.monotonic() + 60
     while ok("workload.inspect", name=name)["state"] != "ended":
         assert time.monotonic() < end, f"{name} did not end"
@@ -94,9 +101,37 @@ def printed(name, *command, **more):
     return said
 
 
+def as_plugin(op, **args):
+    said = ask(op, args, f"plugin:ci@{RUN}")
+    print(f"{op}: {str(said)[:300]}", flush=True)
+    assert "ok" in said, f"{op}: {said}"
+    return said["ok"]
+
+
+def ended(name):
+    end = time.monotonic() + 60
+    while ok("workload.inspect", name=name)["state"] != "ended":
+        assert time.monotonic() < end, f"{name} did not end"
+        time.sleep(0.5)
+    return ok("workload.log", name=name)
+
+
+def volume_and_network() -> None:
+    """SBX-37, NET-04: a volume of the plugin's, written to by one container it registers and read by another; one that asks for a way out is on
+    a network of the sandbox's own and reaches the internet's names, one that does not is on none."""
+    volume = as_plugin("plugin_volume", name="shared")
+    mounts = [{"source": {"volume": volume}, "target": "/v", "readonly": False}]
+    for name, command, outbound in (("claude-sandbox-ci-4", "echo kept >/v/file && nslookup github.com >/dev/null && echo out", True),
+                                    ("claude-sandbox-ci-5", "cat /v/file; ip route", False)):
+        as_plugin("register_container", spec={"name": name, "image": IMAGE, "command": "sh", "args": ["-c", command], "user": str(os.getuid()),
+                                              "mounts": mounts, **({"outbound": True} if outbound else {})})
+        said, on = ended(name), ok("workload.inspect", name=name)["networks"]
+        assert (said, len(on)) == (("out\n", 1) if outbound else ("kept\n", 0)), f"{name} printed {said!r}, on {on}"
+
+
 def main(context: str) -> None:
     installed()
-    said = ask("open_run", {"run": RUN, "env": dict(os.environ), "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
+    said = ask("open_run", {"run": RUN, "env": {**os.environ, "RUN_ID": RUN[:6]}, "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
     assert "ok" in said, f"open_run: {said}"
     held, connection = ask("hold_run", {"run": RUN}, keep=True)  # as a run's process does (SVC-76)
     assert "ok" in held, f"hold_run: {held}"
@@ -112,9 +147,11 @@ def main(context: str) -> None:
             print(f"{what}: {refused}", flush=True)
             assert refused.get("error", {}).get("kind") == "refused", f"{what} was not refused: {refused}"
         assert ok("workload.list") == [], "a container is left"
+        volume_and_network()
     finally:
         ask("close_run", {"run": RUN})
         connection.close()
+        ask("forget_run", {"run": RUN})  # its volume with it (SVC-36)
 
 
 if __name__ == "__main__":

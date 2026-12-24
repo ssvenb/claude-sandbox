@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Layer 3, the credentials service's daemon (REQUIREMENTS.md › Services › The credentials service):
 one per user, its systemd user unit's command (service.json). It hands each run's container its
-short-lived credentials as files of the run's own directory (credentials/runs/<RUN_ID>/credentials),
-which the driver interface mounts read-only at /run/credentials (CRED-01), and answers the token
-interface (PLG-33).
+short-lived credentials as a secret of the runtime port, `credentials/<run>`, each a value of it, which the driver
+interface has mounted read-only at /run/credentials (CRED-01), and answers the token interface (PLG-33).
 
 Its ops, on the service interface (services/interface):
 
@@ -11,7 +10,7 @@ Its ops, on the service interface (services/interface):
                                       id and environment the timed credentials its plugins and agent declare
                                       (`credentials`: [{owner, name, interval, timeout}]) and its token
                                       providers (`providers`: [{plugin, type, answers, gives}]) (CRED-13);
-                                      it answers the run's credentials directory
+                                      it answers the directory the run's credentials are in
     mint(run)                         the driver's, once every host stage is done: each timed credential
                                       minted for the first time (TOK-09; one failing fails it, TOK-11),
                                       then again every `interval` (TOK-14..TOK-19), each mint a job
@@ -42,6 +41,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, get_logger, now_stamp  # noqa: E402
+from orchestration.host.runtime import PortError, Runtime  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
@@ -52,7 +52,7 @@ PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
 CATALOG_TIMEOUT = 60  # seconds a project's catalog job has
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 OWNER = re.compile(r"(plugin|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-CREDENTIALS = "credentials"  # in a run's directory: its files, mounted into its container
+CREDENTIALS = "credentials"  # in a run's directory: where its secret lies (ARCHITECTURE.md › Volumes and secrets on Docker)
 
 
 def label(owner: str) -> str:
@@ -118,8 +118,17 @@ class Credentials(Service):
     def namespace(self, env):
         return Storage("credentials", RUNS, env)
 
-    def working(self, run_id):
-        return [CREDENTIALS]
+    def ask(self, op: str, **fields):
+        """The runtime port's answer, in this service's HOME, or its error as the wire's."""
+        try:
+            return Runtime({**os.environ, "HOME": str(self.home)}).ask(op, fields)
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+
+    @staticmethod
+    def secret(run_id: str) -> str:
+        """The name of a run's credentials."""
+        return f"credentials/{run_id}"
 
     # --- a run ----------------------------------------------------------------------------------
 
@@ -130,12 +139,9 @@ class Credentials(Service):
             self.check_declared(declared)
             self.check_providers(providers)
             run.state = {"owners": {d["name"]: d["owner"] for d in declared}, "minted": False, "due": {}}
-        directory = run.dir / CREDENTIALS
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        directory.chmod(0o700)
         if restored and run.state.get("minted"):
             self.start_refresher(run)
-        return {"credentials": str(directory)}
+        return {"credentials": str(run.dir / CREDENTIALS)}
 
     @staticmethod
     def check_declared(declared: list) -> None:
@@ -168,8 +174,10 @@ class Credentials(Service):
         with self.failing_lock:
             for key in [k for k in self.failing if k[0] == run.id]:
                 del self.failing[key]
+        self.ask("secret.remove", name=self.secret(run.id))  # CRED-10
 
     def forgetting(self, run_id: str) -> None:
+        self.ask("secret.remove", name=self.secret(run_id))  # of a run that is not open too: one that could not be taken back
         with self.reuse_lock:
             for key in [k for k in self.reused if k[0] == ("run", run_id)]:
                 del self.reused[key]
@@ -180,19 +188,9 @@ class Credentials(Service):
         return f"{call.caller.kind}:{call.caller.name}"
 
     def place(self, run: Run, name: str, raw: bytes) -> None:
-        """`raw` as the credential `name`, replacing one of that name in one step (CRED-02): written
-        beside the run's credentials directory, then renamed into it, mode 0600: readable in the
-        container by the agent's user, which takes the host user's uid (an SSH key as ssh wants it)."""
-        tmp = run.dir / f".put-{name}-{threading.get_ident()}"
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-            tmp.chmod(0o600)
-            tmp.replace(run.dir / CREDENTIALS / name)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        """`raw` as the credential `name`, replacing one of that name in one step (CRED-02): readable in the container by the
+        agent's user, which takes the host user's uid, alone (an SSH key as ssh wants it)."""
+        self.ask("secret.put", name=self.secret(run.id), key=name, data=raw)
 
     def put(self, call, name, data):
         check_name(name)
@@ -216,7 +214,7 @@ class Credentials(Service):
             owner = run.state["owners"].get(name)
             if owner is not None and owner != me:
                 raise Error("conflict", f"the credential '{name}' is {label(owner)}'s, not {label(me)}'s")
-            (run.dir / CREDENTIALS / name).unlink(missing_ok=True)
+            self.ask("secret.remove", name=self.secret(run.id), key=name)
             if owner is not None and name not in {d["name"] for d in run.args.get("credentials") or []}:
                 del run.state["owners"][name]
                 self.save(run)
@@ -231,7 +229,7 @@ class Credentials(Service):
         said = self.jobs.run("mint", [kind, name, declared["name"]], caller=f"{kind}:{name}@{run.id}", run=run,
                              timeout=declared["timeout"], said=told)
         if said is None:
-            (run.dir / CREDENTIALS / declared["name"]).unlink(missing_ok=True)
+            self.ask("secret.remove", name=self.secret(run.id), key=declared["name"])
             return False
         if not isinstance(said, str) or not said:
             raise Error("failed", "it minted no text")

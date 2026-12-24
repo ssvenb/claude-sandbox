@@ -12,6 +12,7 @@ import pytest
 from acceptance.services import until
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
+from support.plugins import credentials_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -106,16 +107,15 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     s = hosted("gcp-vm", **settings())
     assert str(os.getpid()) not in broker_argv(vm_sb).split()  # no process ID of the run's job: its standard input is held open (VM-81)
     mounts = [e for e in s.spec.entries if e.startswith("mount:")]
-    [creds] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/credentials:")]
     [sock] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/gcp-vm:")]
-    assert len(mounts) == 2, mounts
+    assert len(mounts) == 1, mounts
     # SEC-82, SBX-06: its socket is the sandbox service's, in its directory; the broker serves on it.
     assert sock.startswith(f"{vm_sb.home}/.local/state/claude-sandbox/sessions/") and "--socket-fd " in broker_argv(vm_sb)
     # VM-73, SVC-32: the agent's key goes to the credentials service, with the plugin's token on a
     # descriptor the broker inherits, never on its command line.
     assert "--token-fd " in broker_argv(vm_sb) and "plugin:gcp-vm@" not in broker_argv(vm_sb)
     assert "--credentials-dir" not in broker_argv(vm_sb)
-    assert os.listdir(creds) == []
+    assert credentials_of(s) == {} and sum(e.startswith("secret:") for e in s.spec.entries) == 1
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in s.spec.entries)
     assert os.listdir(sock) == ["vm.sock"] and "--state-dir" not in broker_argv(vm_sb)

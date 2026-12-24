@@ -114,7 +114,7 @@ def test_deepseeks_home_is_the_runs_home_copy_in_the_agent_service(proxied):
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
     run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent).ok()
     copy = sb.home / ".local/state/claude-sandbox/agent/homes/deepseek/abc123"  # the agent service's (AGS-02)
-    assert f"{copy}:/home/node/.dsh" in run.mounts and copy.is_dir()
+    assert "home/deepseek/abc123:/home/node/.dsh" in run.volumes and copy.is_dir()
 
 
 def test_deepseek_registers_its_host_stage_and_no_forget_run_hook():

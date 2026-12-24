@@ -1,13 +1,17 @@
 """install-host.sh, through its command line (REQUIREMENTS.md › Installation and running ›
 install-host.sh; SECURITY.md › Installation and running › install-host.sh): run over a host of
 stand-ins (conftest.py), as root where `id -u` says 0."""
+import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 
 import pytest
 from support.harness import REPO
 
+from acceptance import real_docker
 from acceptance.installers import calls, changes, drivers, file_hosts, tree
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
@@ -15,7 +19,8 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a u
 # What restarts Docker: its own restart, and Sysbox's package (which restarts it).
 RESTARTS_DOCKER = ("systemctl restart docker", "service docker restart", "apt-get remove -y sysbox-ce")
 # Calls that only read.
-READS = ("systemctl cat", "systemctl is-active", "dpkg-query", "docker info", "getent", "id ", "dpkg ")
+READS = ("systemctl cat", "systemctl is-active", "dpkg-query", "docker info", "docker version", "docker network ls", "docker network inspect",
+         "getent", "id ", "dpkg ")
 
 
 def sysbox_release(host, version="0.7.1"):
@@ -97,6 +102,192 @@ def test_inst_12_a_pinned_sysbox_is_installed_verified_against_its_hash(host):
     assert good.returncode == 0, good.stdout + good.stderr
     assert [c for c in calls(good, "apt-get install") if c.endswith("sysbox.deb")]
     assert host.sysbox.read_text().strip() == "0.7.1.linux"
+
+
+# --- INST-144, INST-145, INST-146 -------------------------------------------------------------------
+
+DEFAULT = "10.213.0.0/16"
+
+
+def network_range(host) -> str | None:
+    """The range the Docker broker takes its networks from: `--network-range CIDR` in the command its unit runs."""
+    [line] = [ln for ln in (host.units / "claude-sandbox-broker.service").read_text().splitlines() if ln.startswith("ExecStart=")]
+    found = re.search(r"--network-range[ =](\S+)", line)
+    return found[1] if found else None
+
+
+def test_INST_144_the_brokers_address_range_is_the_one_given_or_the_one_before_or_the_default(host):
+    """INST-144: with no --network-range the broker runs with 10.213.0.0/16; with one, with that; a later run without
+    it keeps it, changing nothing; one with another sets that, and the broker running is started again with it."""
+    host.root()
+    first = host.install_host()
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert network_range(host) == DEFAULT, f"INST-144: {network_range(host)}"
+    given = host.install_host("--network-range", "10.77.0.0/16")
+    assert given.returncode == 0, given.stdout + given.stderr
+    assert network_range(host) == "10.77.0.0/16"
+    assert "systemctl try-restart claude-sandbox-broker.service" in given.log, "INST-144: the broker that runs goes on with the range before"
+    before = file_hosts(host)
+    kept = host.install_host()
+    assert kept.returncode == 0 and network_range(host) == "10.77.0.0/16", f"INST-144: not kept: {network_range(host)}\n{kept.stderr}"
+    assert changes(kept) == [] and file_hosts(host) == before, "INST-18: a run that keeps the range changed something"
+
+
+@pytest.mark.parametrize("cidr", ["10.64.0.0/12", "192.168.240.0/20"])
+def test_INST_144_a_range_of_a_12_to_a_20_is_taken(host, cidr):
+    """INST-144: the largest and the smallest range there may be."""
+    host.root()
+    done = host.install_host("--network-range", cidr)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert network_range(host) == cidr
+
+
+def nothing_changed(host, before, done) -> None:
+    """The run stopped having changed nothing but the packages it installs: no file of the host's written, no unit
+    touched, Docker, Sysbox, its build cache and the docker group as they were."""
+    assert done.returncode == 1, f"exit {done.returncode}\n{done.stdout}{done.stderr}"
+    assert changes(done) == [], f"it changed: {changes(done)}"
+    assert file_hosts(host) == before, "it wrote a file"
+
+
+EVERYTHING = ("--sysbox-version", "0.7.1", "--remove-from-docker-group")  # what else a run may change (INST-12, INST-14, INST-39: a cache of 2GB)
+
+
+def to_change(host):
+    """A host where a run would change everything it can."""
+    host.root()
+    host.cache("2GB")
+    host.groups.write_text("svc docker")
+    host.sysbox.write_text("0.6.7.linux")
+    sysbox_release(host, "0.7.1")
+    return file_hosts(host)
+
+
+@pytest.mark.parametrize("cidr", ["10.0.0.0/11", "10.213.0.0/21", "10.213.0.0/28", "10.213.0.0", "2001:db8::/16", "10.300.0.0/16", "10.213.0.0/x"])
+def test_INST_145_a_range_that_is_none_stops_it_naming_it_before_it_changes_anything(host, cidr):
+    """INST-145, INST-12, INST-14, INST-39: wider than a /12, narrower than a /20, no prefix, IPv6, no address: an
+    error message naming the range, exit status 1, and nothing changed."""
+    before = to_change(host)
+    done = host.install_host("--network-range", cidr, *EVERYTHING)
+    nothing_changed(host, before, done)
+    assert cidr in done.stderr and "--network-range" in done.stderr, f"INST-145: {done.stderr}"
+
+
+@pytest.fixture
+def routed():
+    """`routed(*labels)`: a network of this machine's own Docker, outbound, its labels these, in a range nothing else
+    has: (that range, a /16 to /20 around the network's block, the block). This machine has a route to it."""
+    real_docker.needed()
+    held, name = real_docker.Range(), f"claude-sandbox-route-{secrets.token_hex(3)}"
+
+    def go(*labels):
+        real_docker.docker("network", "create", "--subnet", held.first(28), *(x for label in labels for x in ("--label", label)), name)
+        return held.cidr, held.first(28)
+    yield go
+    real_docker.docker("network", "rm", name, check=False)
+    held.release()
+
+
+def test_INST_145_a_range_that_overlaps_a_route_of_the_host_stops_it_naming_both(host, routed):
+    """INST-145: this machine has a route into the range (another program's Docker network lies there): an error
+    message naming the range and that route, exit status 1, nothing changed. The default route, which every range lies
+    in, counts for nothing (the other tests' machine has one)."""
+    cidr, block = routed()
+    before = to_change(host)
+    host.docker(networks=shutil.which("docker"))
+    done = host.install_host("--network-range", cidr, *EVERYTHING)
+    nothing_changed(host, before, done)
+    assert cidr in done.stderr and block in done.stderr, f"INST-145: it names not the range {cidr} and the route {block}: {done.stderr}"
+
+
+def test_INST_145_the_routes_of_the_sandboxs_own_networks_are_none_of_its_business(host, routed):
+    """INST-145: the route is that of a network of the sandbox's own (its owner's label, SEC-105), as on every second
+    run while a sandbox runs: it goes on."""
+    cidr, _ = routed("claude-sandbox.owner=1001")
+    host.root()
+    host.docker(networks=shutil.which("docker"))
+    done = host.install_host("--network-range", cidr)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert network_range(host) == cidr
+
+
+IN_A_NETWORK_OF_ITS_OWN = """import json, os, subprocess, sys
+routes, uid, gid, argv, env, cwd = json.loads(sys.argv[1])
+subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+for to in routes:
+    subprocess.run(["ip", "route", "add", to, "dev", "lo"], check=True)
+os.chroot("/host")
+os.chdir(cwd)
+os.setgroups([])
+os.setgid(gid)
+os.setuid(uid)
+os.execvpe(argv[0], argv, env)
+"""
+
+
+def install_host_with_routes(host, routes, *args):
+    """host.install_host(*args) on a host with these routes and no other but loopback's: this machine's files, as this user, in the
+    network of a container without one, so that no route of the machine's is touched."""
+    real_docker.needed()
+    host.logfile.write_text("")
+    how = [routes, os.getuid(), os.getgid(), ["bash", str(REPO / "install-host.sh"), "--user", "svc", *args], host.env(), str(host.tmp)]
+    done = subprocess.run(["docker", "run", "--rm", "--network", "none", "--pid", "host", "--cap-add", "NET_ADMIN", "--volume", "/:/host",
+                           real_docker.image(), "python3", "-c", IN_A_NETWORK_OF_ITS_OWN, json.dumps(how)],
+                          capture_output=True, text=True, timeout=180, check=False, stdin=subprocess.DEVNULL)
+    done.log = host.logfile.read_text().splitlines()
+    return done
+
+
+HALVES = ["0.0.0.0/1", "128.0.0.0/1"]  # what a VPN takes all traffic by, the default route left as it is
+
+
+def test_INST_145_the_two_halves_a_vpn_routes_by_count_for_nothing(host):
+    """INST-145: a host with a default route and the routes 0.0.0.0/1 and 128.0.0.0/1: a range in either is taken."""
+    host.root()
+    for cidr in (DEFAULT, "172.16.0.0/16"):
+        done = install_host_with_routes(host, ["default", *HALVES], "--network-range", cidr)
+        assert done.returncode == 0, f"INST-145: {cidr}: {done.stdout}{done.stderr}"
+        assert network_range(host) == cidr
+
+
+def test_INST_145_beside_the_two_halves_a_narrower_route_stops_it_and_is_the_one_named(host):
+    """INST-145: the same host with a route 10.0.0.0/8 too, in which the range lies: the error message names the range and that
+    route, neither of the halves; exit status 1, nothing changed."""
+    before = to_change(host)
+    done = install_host_with_routes(host, ["default", *HALVES, "10.0.0.0/8"], "--network-range", DEFAULT, *EVERYTHING)
+    nothing_changed(host, before, done)
+    assert DEFAULT in done.stderr and "10.0.0.0/8" in done.stderr, f"INST-145: it names not the range and the route: {done.stderr}"
+    assert not [half for half in HALVES if half in done.stderr], f"INST-145: it names a half: {done.stderr}"
+
+
+@pytest.mark.parametrize("version", ["27.5.1", "20.10.24", "26.1.5+dfsg1", "19.03.15"])
+def test_INST_146_an_older_docker_engine_stops_it_naming_both_versions_before_it_changes_anything(host, version):
+    """INST-146, INST-12, INST-14, INST-39: Docker Engine older than 28.0: an error message naming its version and
+    28.0, exit status 1, and nothing changed."""
+    before = to_change(host)
+    host.docker(version=version)
+    done = host.install_host(*EVERYTHING)
+    nothing_changed(host, before, done)
+    assert version in done.stderr and "28.0" in done.stderr, f"INST-146: {done.stderr}"
+
+
+@pytest.mark.parametrize("version", ["28.0.0", "28.5.2", "29.10.2", "100.0.1"])
+def test_INST_146_INST_08_a_docker_engine_from_28_0_on_is_taken(host, version):
+    """INST-146, INST-08: 28.0 itself and later ones, their numbers compared as numbers."""
+    host.root()
+    host.docker(version=version)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_INST_146_INST_59_a_broken_manifest_stops_it_before_docker_is_looked_at(host):
+    """INST-146, INST-145: after INST-59: a driver's manifest that is none is what it stops with, though Docker is too
+    old and the range none."""
+    host.root()
+    host.docker(version="20.10.24")
+    copy = drivers(host, a="{", name="broken")
+    done = host.install_host("--network-range", "10.213.0.0/16", root=copy)
+    assert done.returncode != 0 and "driver.json" in done.stderr and "20.10.24" not in done.stderr, done.stderr
 
 
 # --- INST-15 ---------------------------------------------------------------------------------------

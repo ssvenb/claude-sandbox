@@ -1,15 +1,12 @@
 """Acceptance tests of a plugin's page commands and page server as jobs of the sandbox service (REQUIREMENTS.md › Services ›
-The sandbox service, SBX-22 to SBX-25; MIR-07, PLG-32, SVC-67): asked by the driver of the service's daemon in HOME, of a
+The sandbox service, SBX-22 to SBX-24; MIR-07, PLG-32, SVC-67): asked by the driver of the service's daemon in HOME, of a
 run opened there with its executor's command (JOB-02) and the plugin `pages` of a checkout of the test's own.
 
     page_command {"run", "plugin", "name", "arg"?}    the JSON the command prints
     page_server  {"run", "plugin"}                    where the driver reaches it: {"unix": <path>}
-    page_forget  {"run_id", "plugins"}                [] or what failed, a text `<plugin>: why` each; `run_id` the RUN_ID, for
-                                                      the run is open no more
 
 A page command finds the run's RUN_ID in WEB_RUN_ID; a server, besides, the socket it is to listen on in WEB_SOCKET and the path
-its pages are under in WEB_BASE; one run to remove what it kept, WEB_DELETE=1 and WEB_RUN_ID: as the web UI server handed
-them before it had the service run them."""
+its pages are under in WEB_BASE."""
 import http.client
 import json
 import os
@@ -22,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, UsersExecutor, alive, ask, close_run,
+from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, alive, ask, close_run,
                                  executor_command, has_executor, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -100,8 +97,8 @@ class Pages:
         said = open_run(self.home, RUN, self.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}],
                         executor=executor_command(self.copy.root))
         assert "ok" in said, said
-        said = ask(self.home, "workspace_mirror", {"path": str(self.mirror)}, f"plugin:pages@{RUN}", SANDBOX[1])
-        assert "ok" in said, said
+        said = ask(self.home, "workspace_mirror", {}, f"plugin:pages@{RUN}", SANDBOX[1])
+        assert said == {"ok": f"workspace/{RUN_ID}"}, f"MIR-08: {said}"  # the directory there is (RTM-13)
 
     def ask(self, op, **args):
         return ask(self.home, op, args, None, SANDBOX[1])
@@ -258,25 +255,3 @@ def test_SBX_24_JOB_02_a_run_that_closes_takes_its_page_server_and_all_it_starte
     assert "ok" in close_run(pages.home, RUN, SANDBOX[1])
     assert until(lambda: not [p for p in (server["pid"], *children, *executors) if alive(p)], 30), "SBX-24, JOB-02"
     assert until(lambda: not where.exists(), 10), f"SBX-24: {where} is still there"
-
-
-# --- SBX-25 -----------------------------------------------------------------------------------------------------------
-
-def test_SBX_25_WEB_112_each_plugins_server_command_is_run_once_to_forget_the_run(pages):
-    """SBX-25: a run deleted, open no more: the server command of each plugin named is run once by the user's executor, as
-    `plugin:<name>`, with WEB_DELETE=1 and the run's RUN_ID; what failed is answered, naming the plugin and why, and nothing
-    where nothing did."""
-    executor = UsersExecutor(pages.home, {"PATH": os.environ["PATH"]}, root=pages.copy.root).start()
-    try:
-        assert pages.ok("page_forget", run_id=RUN_ID, plugins=["pages", "other"]) == []
-        ran = pages.log("serve")
-        assert len(ran) == 2, f"SBX-25: {len(ran)} runs"
-        assert {e["env"].get("SANDBOX_SERVICE_TOKEN") for e in ran} == {token(pages.home, f"plugin:{n}") for n in ("pages", "other")}
-        for e in ran:
-            assert e["env"].get("WEB_DELETE") == "1" and e["env"].get("WEB_RUN_ID") == RUN_ID, e["env"]
-            assert executor.proc.pid in e["chain"], f"JOB-01: not of the user's executor ({executor.proc.pid}): {e['chain']}"
-        Path(f"{pages.log_file}.locked").touch()
-        [failed] = pages.ok("page_forget", run_id=RUN_ID, plugins=["pages"])
-        assert failed.startswith("pages: ") and "its shelf is locked" in failed, f"SBX-25: {failed}"
-    finally:
-        executor.stop()

@@ -2,7 +2,7 @@
 import os
 
 import pytest
-from support.harness import load, stage
+from support.harness import REPO, load, stage
 
 
 def test_virtualization_off_builds_in_neither(sb):
@@ -120,3 +120,23 @@ def test_a_switch_set_but_not_1_is_off():
     run = Run(VIRTUALIZATION_DOCKER="", VIRTUALIZATION_KVM="0")
     virtualization.start(run)
     assert run.spec == [] and run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "0"}
+
+
+@pytest.mark.parametrize("ip, dnsmasq, starts", [(0, 0, True), (1, 0, False), (0, 2, False)])
+def test_a_resolver_that_does_not_start_is_warned_of_once_and_the_daemon_started_all_the_same(sb, ip, dnsmasq, starts):
+    """VIRT-10, VIRT-11: with it, the daemon hands its containers its address; without it, it has them as it would."""
+    log = sb.tmp / "dockerd.log"
+    script = (REPO / "plugins/virtualization/root-init.sh").read_text()
+    script = script.replace(">/var/log/dockerd.log", f">{log}").replace("[ -x /usr/bin/dockerd ]", "true")
+    (sb.tmp / "root-init.sh").write_text(script)
+    sb.stub("ip", f"echo ip says why; exit {ip}\n")
+    sb.stub("dnsmasq", f"echo dnsmasq says why >&2; exit {dnsmasq}\n")
+    sb.stub("dockerd", f'echo "$*" >"{sb.tmp}/dockerd.argv"\nexec sleep 3\n')
+    sb.stub("docker", f'[ -s "{sb.tmp}/dockerd.argv" ] || [ -e "{sb.tmp}/dockerd.argv" ]\n')
+    run = sb.sh(f'. {sb.tmp}/root-init.sh\necho "the boot goes on"', VIRTUALIZATION_DOCKER="1").ok()
+    assert run.out.splitlines()[-1] == "the boot goes on"
+    warned = [line for line in run.err.splitlines() if line.strip()]
+    assert len(warned) == (0 if starts else 1), run.err
+    assert starts or "may not resolve the names the sandbox resolves" in warned[0]
+    argv = (sb.tmp / "dockerd.argv").read_text().split()
+    assert argv == (["--dns", "192.0.2.53", "--dns-opt", "timeout:5"] if starts else [])

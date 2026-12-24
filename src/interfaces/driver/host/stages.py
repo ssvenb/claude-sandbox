@@ -14,8 +14,7 @@ gets through the service client's helpers, each an op of the sandbox service.
                         executor handed this process for it on a descriptor (SVC-45); its host stages
                         said done to the service; then, told the run is over, its exit hooks (PLG-20, PLG-41)
 
-Before its hooks, the mirrors of runs that are over are removed (sweep, MIR-11). The run's process's side of it is
-run_job.py. The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
+The run's process's side of it is run_job.py. The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
 project's settings already applied, and what the stages alone are handed (run_job.STAGE_ONLY).
 """
 from __future__ import annotations
@@ -30,11 +29,11 @@ from pathlib import Path
 
 from common.host import Die
 from interfaces.agent.host import agents
-from interfaces.plugin.host import api as plugin_api, mirror
+from interfaces.plugin.host import api as plugin_api
 from interfaces.plugin.host.plugins import discover, plugin_root
 from interfaces.service.host import agent as agent_service
 from interfaces.service.host.client import Error, Unreachable, hold, token_of
-from interfaces.service.host.helpers import SANDBOX, Helpers, HookSpec, RemoteSpec
+from interfaces.service.host.helpers import RemoteSpec
 from interfaces.service.host.sandbox import RunSandbox
 
 from . import credentials
@@ -59,7 +58,7 @@ class AgentRun(plugin_api.Run):
     # --- the run's home copy, the agent service's (AGS-02..AGS-04) -----------------------------------
 
     def agent_home(self) -> str:
-        """The run's home copy (made where there is none): its path, for the agent to mount (pass_mount)."""
+        """The run's home copy (made where there is none): a volume, for the agent to mount (pass_volume, AGS-02)."""
         return agent_service.service(self).agent_home()
 
     def agent_home_copy(self, source, target: str, exclude=()) -> None:
@@ -89,17 +88,8 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     run = AgentRun(stage.spec, agent, dict(env), enabled)
     agents.home_stage(agent_api, stage.spec, run)
     plugin_api.plugins_host_stage(stage.spec, enabled, loaded, root, env)
-    run.env["WORKSPACE_MIRROR"] = mirror.current(run)  # a plugin may have made it meanwhile
     agents.host_stage(agent_api, stage.spec, run)
     stage.after_host_stages()
-
-
-def sweep(env: dict, own: RunSandbox, running) -> None:
-    """MIR-11: before the run's host stages, the mirrors of runs that are over removed, as a run's
-    own is removed (`running`: the runs that still have a session), the runtime asked as the run's agent."""
-    spec = HookSpec()
-    spec.state[SANDBOX] = lambda _: own
-    mirror.sweep(Helpers(spec, "The sandbox", dict(env)), set(running))
 
 
 # --- the run's job ---------------------------------------------------------------------------------
@@ -142,12 +132,9 @@ def job(run_id: str) -> int:
             _tell(own.declared, error=str(e))
             return 1
         _tell(own.declared, credentials=declared, providers=plugin_api.providers_of(loaded))
-        going = _wait_to_go(own)
-        if going is None:  # the run is over before its hooks ran
+        if not _wait_to_go(own):  # the run is over before its hooks ran
             return 1
         try:
-            if isinstance(going.get("running"), list):
-                sweep(env, own, going["running"])
             host_stages(stage, agent, agent_api, enabled, loaded, root)
         except Die as e:
             _staged(own, str(e))
@@ -216,19 +203,18 @@ def _tell(op, **args) -> None:
             return
 
 
-def _wait_to_go(own: RunSandbox) -> dict | None:
-    """Until the run's process has opened the run on the services its hooks call (go): what it said with it; None
+def _wait_to_go(own: RunSandbox) -> bool:
+    """Until the run's process has opened the run on the services its hooks call (go): True; False
     where the run is over first (no longer open on the service). A service that is away (a restart of its unit) is
     waited for (SBX-21)."""
     while True:
         try:
-            going = own.go_wait(WAIT)
-            if going is not None:
-                return going
+            if own.go_wait(WAIT):
+                return True
         except Unreachable:
             time.sleep(1)
         except Error:
-            return None
+            return False
 
 
 def _told_to_end(own: RunSandbox) -> None:

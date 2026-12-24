@@ -162,7 +162,7 @@ def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served, monkey
 
 def test_hello_names_the_sandbox_service(served):
     hello = served.client.call("hello")
-    assert hello["service"] == "sandbox" and hello["v"] == 1 and hello["ops"]["attach"]["stream"] is True
+    assert hello["service"] == "sandbox" and hello["v"] == 2 and hello["ops"]["attach"]["stream"] is True
 
 
 def test_a_daemon_saves_what_it_knows_as_it_stops(served):

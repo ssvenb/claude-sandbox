@@ -22,13 +22,13 @@ export default {
       addEventListener(LEAVE, close);
       return () => removeEventListener(LEAVE, close);
     }, []);
-    const folder = session?.workspace;
+    const mirrored = session?.workspace;
     // Its container goes with the session (WEB-328): an ended one has none.
-    if (!folder || !session.run_id || session.exit !== null) return {};
-    const url = `/plugins/vs-code/${session.run_id}/?folder=` + encodeURIComponent(folder);
+    if (!mirrored || !session.run_id || session.exit !== null) return {};
+    const url = `/plugins/vs-code/${session.run_id}/?folder=` + encodeURIComponent('/workspace');  // where its container has the mirror
     // The tab opens at once, or a popup blocker would stop it; VS Code goes in once it answers.
     const open = async () => {
-      const w = (tab.current = window.open('', 'code-' + folder));
+      const w = (tab.current = window.open('', 'code-' + mirrored));
       try {
         const r = await fetch(url);
         if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `VS Code answered ${r.status}`);

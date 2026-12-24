@@ -10,7 +10,7 @@ import pytest
 from common.host import Die
 from interfaces.service.host import helpers as helpers_module
 from interfaces.service.host.client import Error
-from interfaces.service.host.helpers import Helpers, HookSpec as Spec, Refused, workload
+from interfaces.service.host.helpers import Helpers, HookSpec as Spec, Refused, RemoteSpec, workload
 
 
 def helpers(env=None, who="Plugin 'demo'", spec=None):
@@ -46,7 +46,59 @@ def test_the_spec_is_a_workloads_fields(tmp_path):
         "mounts": [{"source": {"host_path": str(tmp_path)}, "target": "/data", "readonly": True}],
         "ports": [{"port": 5173, "host_ip": "127.0.0.1"}, {"port": 80, "host_ip": "0.0.0.0", "host_port": 8080}]}
     with pytest.raises(Refused, match="not an entry"):
-        workload(["volume:x"])
+        workload(["bind:x"])
+
+
+class Service:
+    """The sandbox service as a hook's caller: `.asked` each call; pass_files answers a secret's name."""
+
+    def __init__(self, error=None):
+        self.asked, self.error = [], error
+
+    def __getattr__(self, op):
+        def call(*args, **named):
+            self.asked.append((op, args, named))
+            if self.error:
+                raise self.error
+            return "sandbox/r-1" if "pass_files" in (op, named.get("helper")) else "plugin/demo/abc123/d" if op == "plugin_volume" else None
+        return call
+
+
+def test_PLG_70_PLG_71_volumes_and_files_are_entries_once_the_service_took_them_for_the_sandbox_or_a_sibling():
+    service = Service()
+    h = Helpers(RemoteSpec(lambda identity: service), "Plugin 'demo'", {})
+    with h.spec.own("demo", "Plugin 'demo'"):
+        h.pass_volume(h.plugin_volume("d"), "/d")
+        h.pass_files("/etc/x", {"a": "text", "b": b"\xff"})
+        h.sibling_pass("pass_volume", "plugin/demo/abc123/d", "/s", True)
+        h.sibling_pass(h.pass_files, "/etc/s", {"c": "for it"})
+    asked = [a for a in service.asked if a[0] != "turn"]
+    assert asked[1:] == [
+        ("pass_volume", (), {"volume": "plugin/demo/abc123/d", "container_dir": "/d", "read_only": False}),
+        ("pass_files", (), {"container_dir": "/etc/x", "files": {"a": "dGV4dA==", "b": "/w=="}}),
+        ("sibling_pass", (), {"helper": "pass_volume", "args": ["plugin/demo/abc123/d", "/s", True]}),
+        ("sibling_pass", (), {"helper": "pass_files", "args": ["/etc/s", {"c": "Zm9yIGl0"}]})]
+    assert h.spec.entries == ["volume:rw:/d:plugin/demo/abc123/d", "secret:/etc/x:sandbox/r-1"]
+    assert h.spec.spec_of("demo") == ["volume:ro:/s:plugin/demo/abc123/d", "secret:/etc/s:sandbox/r-1"]
+    assert workload(h.spec.entries)["mounts"] == [
+        {"source": {"volume": "plugin/demo/abc123/d"}, "target": "/d", "readonly": False},
+        {"source": {"secret": "sandbox/r-1"}, "target": "/etc/x", "readonly": True}]
+
+
+def test_a_volume_the_service_refuses_is_no_entry_and_stops_the_hook():
+    h = Helpers(RemoteSpec(lambda identity: Service(Error("refused", "'x/y' is no volume it was handed"))), "Plugin 'demo'", {})
+    for call in (lambda: h.pass_volume("x/y", "/d"), lambda: h.pass_files("/etc/x", {"a": "s3cret"})):
+        with pytest.raises(Refused, match="no volume it was handed"):
+            call()
+    assert h.spec.entries == []
+
+
+@pytest.mark.parametrize("files", [{}, {"a/b": "s3cret"}, {".a": "s3cret"}, {"a" * 65: "s3cret"}, {"a": 7}, {"a": "s3cret" * 110_000}, "s3cret"])
+def test_PLG_70_files_of_no_name_no_text_or_too_large_are_refused_before_they_are_sent_and_never_said(files):
+    service = Service()
+    with pytest.raises(Refused, match="Plugin 'demo': pass_files: ") as e:
+        Helpers(RemoteSpec(lambda identity: service), "Plugin 'demo'", {}).pass_files("/etc/x", files)
+    assert service.asked == [] and "s3cret" not in str(e.value)
 
 
 @pytest.mark.parametrize("call, message", [
@@ -96,7 +148,7 @@ def test_nothing_later_by_default():
 
 @pytest.mark.parametrize("call, message", [
     (lambda h: h.sibling_pass("echo", "hi"),
-     "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_mount, pass_feature, pass_port), not 'echo'"),
+     "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_volume, pass_files, pass_mount, pass_feature, pass_port), not 'echo'"),
     (lambda h: h.sibling_pass("pass_build_arg", "X", "1"), "not 'pass_build_arg'"),
     (lambda h: h.sibling_pass("pass_feature", "bogus"), "wants the feature 'bogus'"),
 ])

@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from acceptance import services
-from acceptance.services import CREDPROXY, Wire, address_of, ask, manifest, manifest_file, state_dir
+from acceptance.services import CREDPROXY, Wire, address_of, ask, manifest, manifest_file, state_dir, token
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 NAME = CREDPROXY[1]  # the credential proxy's directory (SVC-10)
@@ -46,7 +46,7 @@ def call(home, service: str, op: str, args: dict, identity: str | None = None):
 
 
 def declared(home, service: str, op: str) -> dict:
-    with Wire(address_of(home, service)) as w:
+    with Wire(address_of(home, service), token(home, "driver")) as w:
         said = w.call("hello")
     assert isinstance(said, dict) and isinstance(said.get("ok"), dict), f"SVC-15: hello answered {said}"
     ops = said["ok"].get("ops") or {}

@@ -9,7 +9,11 @@ connect() picks one, once: the broker where its socket is, else local (CLAUDE_SA
 local). Both build the same Docker request from the same request (sandbox_api.Executor): the
 broker runs it as root, after what it checks beyond the request; LocalDocker runs it as you. A
 sandbox.create goes to Docker's API on its unix socket (LocalDocker's: DOCKER_HOST, else the docker
-context's), so the container's env is on no command line (#84).
+context's), so the container's env is on no command line (#84). The networks' addresses are from the range
+the broker was started with, or, without one, CLAUDE_SANDBOX_NETWORK_RANGE's (INST-144).
+
+Volumes and secrets are the adapter's own (volumes.py): directories of the user's, which Docker is handed as a
+mount's source.
 
 This is the only client the broker has, and the only code on the host but the broker's own that knows
 Docker (RTM-06): the port (runtime.py) alone uses it, through Adapter.
@@ -37,9 +41,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
 import sandbox_api as api  # noqa: E402
-from sandbox_api import OWNER, DockerFailed, NoSuchContainer  # noqa: E402
+from sandbox_api import DockerFailed, NoSuchContainer  # noqa: E402
 
 from . import Failed, NotFound, Overflow, Refused  # noqa: E402
+from .volumes import Secrets, Volumes, entered  # noqa: E402
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
 INHERIT = "inherit"  # a stream's stdin: this process's own
@@ -79,6 +84,10 @@ class Docker:
     def end(self):
         raise NotImplementedError
 
+    def lasting(self, op, args):
+        """One of api.LASTING: iterated, sent to and closed as sandbox_api's Attachment and Watch are."""
+        raise NotImplementedError
+
 
 # --- local: docker itself --------------------------------------------------------------------------
 
@@ -89,6 +98,7 @@ class LocalDocker(Docker, api.Executor):
         self.owner = os.getuid()
         self.io = None
         self.proc, self.ended = None, False
+        self.socket = None  # Docker's, once looked for
 
     def describe(self):
         return "this user's own (docker)"
@@ -102,19 +112,24 @@ class LocalDocker(Docker, api.Executor):
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
 
-    def resolve(self, name):
-        """As the broker's: another user's container is none (RTM-04)."""
-        found = self.docker_inspect(name)
-        if ((found.get("Config") or {}).get("Labels") or {}).get(OWNER) != str(self.owner):
-            raise NoSuchContainer(f"no such container: {name}")
-        return name
+    def lasting(self, op, args):
+        return self.execute(op, args)
 
-    def engine_create(self, name, body):
-        return api.engine_create(self.engine_socket(), name, body)
+    def network_range(self):
+        cidr = self.env.get(api.RANGE_VARIABLE) or api.RANGE
+        try:
+            return api.network_range(cidr)
+        except ValueError as e:
+            raise DockerFailed(f"{api.RANGE_VARIABLE}: the range {cidr!r}: {e}") from None
 
     def engine_socket(self):
         """Docker's socket as the docker CLI would find it: DOCKER_HOST, else the current context's
         endpoint (Docker Desktop's, rootless), else the default one."""
+        if self.socket is None:
+            self.socket = self._engine_socket()
+        return self.socket
+
+    def _engine_socket(self):
         host = self.env.get("DOCKER_HOST")
         if not host:
             try:
@@ -127,8 +142,7 @@ class LocalDocker(Docker, api.Executor):
         done = subprocess.run(["docker", *argv], env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, check=False)
         if done.returncode:
-            message = done.stderr.strip() or f"docker {argv[0]} failed"
-            raise (NoSuchContainer if "No such container" in message else DockerFailed)(message)
+            raise api.failed(argv, done.stderr)
         return done.stdout
 
     def stream(self, argv, tty, interactive, started=None):
@@ -208,13 +222,21 @@ class BrokerDocker(Docker):
     def describe(self):
         return f"the broker at {self.path}"
 
-    def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
+    def _connected(self, op, args):
         api.check(op, args)  # early, and the same refusal the broker would give
         self.conn = conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             conn.connect(self.path)
         except OSError as e:
+            conn.close()
             raise DockerFailed(f"the claude-sandbox broker ({self.path}) does not answer: {e}") from None
+        return conn
+
+    def lasting(self, op, args):
+        return Lasting(self._connected(op, args), op, args, self.path)
+
+    def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
+        conn = self._connected(op, args)
         with conn:
             send_lock = threading.Lock()
 
@@ -260,9 +282,57 @@ class BrokerDocker(Docker):
             elif "result" in msg:
                 return msg["result"]
             elif "error" in msg:
-                exc = NoSuchContainer if msg.get("missing") else api.Refused if msg.get("refused") else DockerFailed
-                raise exc(msg["error"])
+                raise _error(msg)
         raise DockerFailed(f"the claude-sandbox broker ({self.path}) refused this user or went away")
+
+
+def _error(msg):
+    """The broker's {"error": …} as the exception it stands for."""
+    exc = NoSuchContainer if msg.get("missing") else api.Refused if msg.get("refused") else DockerFailed
+    return exc(msg["error"])
+
+
+class Lasting:
+    """An op of api.LASTING on the broker's connection, as sandbox_api's own of it is iterated, sent to and closed."""
+
+    def __init__(self, conn, op, args, path):
+        self.conn, self.path = conn, path
+        self.sending = threading.Lock()
+        self.closed = False
+        self._frame(api.request(op, args))
+
+    def _frame(self, obj):
+        with self.sending:
+            _try(lambda o: self.conn.sendall(api.frame(o)), obj)  # to one that is gone: its reader hears of it
+
+    def send(self, what):
+        name, value = api.word(what)
+        self._frame(api.chunk("in", value) if name == "in" else {name: value})
+
+    def __iter__(self):
+        try:
+            for line in _lines(self.conn):
+                msg = json.loads(line)
+                if "say" in msg:
+                    yield msg["say"]
+                elif "exit" in msg:
+                    yield msg
+                    return
+                elif "error" in msg:
+                    raise _error(msg)
+                else:
+                    [(which, data)] = msg.items()
+                    yield {which: api.unpack(data)}
+            if not self.closed:
+                raise DockerFailed(f"the claude-sandbox broker ({self.path}) refused this user or went away")
+        finally:
+            self.close()
+
+    def close(self):
+        self.closed = True
+        with contextlib.suppress(OSError):
+            self.conn.shutdown(socket.SHUT_RDWR)
+        self.conn.close()
 
 
 def _lines(conn):
@@ -420,10 +490,10 @@ def pack_dockerfile(text, out):
 # --- the port's terms, on Docker ---------------------------------------------------------------------
 
 FEATURES = {"nested_containers": "sysbox"}  # the port's name: the sandbox API's, where it is another
-NETWORKS = {"outbound": "bridge", "none": "none"}
 STATES = {"created": "waiting", "exited": "ended", "dead": "ended", "removing": "ended"}  # else running
 SYSBOX = "sysbox-runc"  # the runtime a workload of nested_containers has (RTM-05)
 KEPT = 64 << 20  # bytes of a workload's log, or of the end of a build's output, answered at most
+CLEARING = 50  # seconds a throwaway container has to clear a volume
 MARK = "CLAUDE_SANDBOX_EXEC"  # in the environment of a command run in a container, to end it by
 
 
@@ -440,12 +510,33 @@ def _errors():
         raise Failed(str(e)) from None
 
 
+class Stream:
+    """What an operation that goes on says, in the port's terms: iterated, `.send()` and `.close()` from any thread."""
+
+    def __init__(self, source, said=lambda one: one):
+        self.source, self.said = source, said
+
+    def __iter__(self):
+        with _errors():
+            for one in self.source:
+                yield self.said(one)
+
+    def send(self, what) -> None:
+        with _errors():
+            self.source.send(what)
+
+    def close(self) -> None:
+        self.source.close()
+
+
 class Adapter:
     """The port's operations on the Docker `env` says (RTM-02), looked for anew at each: their fields as
     runtime.py checked them, their answers in the port's terms."""
 
     def __init__(self, env=None):
         self.env = dict(os.environ if env is None else env)
+        self.volumes = Volumes(self.env, self._cleared)
+        self.secrets = Secrets(self.env)
 
     def describe(self) -> str:
         return connect(self.env).describe()
@@ -456,18 +547,41 @@ class Adapter:
 
     # --- workloads ---------------------------------------------------------------------------------
 
-    def _create(self, w: dict) -> str:
-        """The workload's container made: its id."""
+    def _source(self, source: dict) -> str:
+        """The directory a mount's source is on this machine (volumes.py)."""
+        if "volume" in source:
+            return self.volumes.within(source["volume"], source.get("path"))
+        if "secret" in source:
+            return self.secrets.mounted(source["secret"], source.get("keys"))
+        return source["host_path"]
+
+    def _mounts(self, w: dict) -> list:
+        """The workload's mounts as the sandbox API takes them. The place of one inside another that is a volume or a secret is
+        made there first, as the user: Docker would make it as root, and cannot in what is mounted read-only."""
+        found = [{"source": self._source(m["source"]), "target": m["target"], "readonly": m.get("readonly", False) or "secret" in m["source"]}
+                 for m in w.get("mounts") or []]
+        ours = {posixpath.normpath(m["target"]): made["source"] for m, made in zip(w.get("mounts") or [], found) if "host_path" not in m["source"]}
+        for m in found:
+            target = posixpath.normpath(m["target"])
+            outer = max((o for o in ours if o != "/" and target.startswith(o + "/")), key=len, default=None)
+            if outer is not None and os.path.isdir(ours[outer]):
+                try:
+                    os.close(entered(Path(ours[outer]), posixpath.relpath(target, outer).split("/"), make=True))
+                except OSError as e:
+                    raise Failed(f"workload.run: mounts: no place for {target} in what is mounted at {outer}: {e.strerror}") from None
+        return found
+
+    def _create(self, w: dict, attached: bool = False) -> str:
+        """The workload's container made: its id. `attached`: its input is its caller's own, and ends with it."""
         body = {"name": w["name"], "image": w["image"], "labels": w.get("labels") or {}, "env": w.get("env") or {},
                 "entrypoint": w.get("command"), "command": w.get("args") or [], "user": w.get("user"),
                 "workdir": w.get("workdir"),
-                "mounts": [{"source": m["source"]["host_path"], "target": m["target"], "readonly": m.get("readonly", False)}
-                           for m in w.get("mounts") or []],
+                "mounts": self._mounts(w),
                 "features": [FEATURES.get(f, f) for f in w.get("features") or []],
-                "network": NETWORKS[w.get("network", "outbound")],
+                "networks": [{"name": n["name"], "aliases": n.get("aliases") or []} for n in w.get("networks") or []],
                 "ports": [{"container": p["port"], **{k: p[k] for k in ("host_ip", "host_port") if k in p}}
                           for p in w.get("ports") or []],
-                "tty": w.get("terminal", False), "interactive": w.get("input", False), "init": w.get("reaper", False),
+                "tty": w.get("terminal", False), "interactive": w.get("input", False), "keep_input": not attached, "init": w.get("reaper", False),
                 "drop_capabilities": w.get("unprivileged", False), "remove": w.get("cleanup", False),
                 "host_gateway": w.get("host_services", False)}
         return self._op("sandbox.create", body)["id"]
@@ -494,7 +608,7 @@ class Adapter:
         if op == "image.build":
             with _errors():
                 return connect(self.env).op("image.build", self._build(given), stdin=self._context(given))
-        cid = self._create(given)
+        cid = self._create(given, attached=True)
         interactive = given.get("input", False)
         return self._started(cid, lambda: connect(self.env).op(
             "sandbox.start", {"id": cid, "attach": True, "interactive": interactive},
@@ -569,6 +683,19 @@ class Adapter:
     def workload_inspect(self, given: dict) -> dict:
         return _workload(self._op("sandbox.inspect", {"id": given["name"]}))
 
+    def workload_attach(self, given: dict) -> Stream:
+        with _errors():
+            return Stream(connect(self.env).lasting("sandbox.attach", {"id": given["name"], "start": given.get("start") or {}}))
+
+    def workload_watch(self, given: dict) -> Stream:
+        def said(one):
+            if isinstance(one, list):
+                return [_workload(c) for c in one]
+            [(what, of)] = one.items()
+            return {what: of if what == "removed" else _workload(of)}
+        with _errors():
+            return Stream(connect(self.env).lasting("sandbox.watch", {"labels": given.get("labels") or {}}), said)
+
     def workload_list(self, given: dict) -> list:
         return [_workload(c) for c in self._op("sandbox.list", {"labels": given.get("labels") or {}})]
 
@@ -608,6 +735,71 @@ class Adapter:
         except NotFound:
             return False
 
+    # --- networks ----------------------------------------------------------------------------------
+
+    def network_create(self, given: dict) -> None:
+        self._op("network.create", {"name": given["name"], "labels": given.get("labels") or {}, "outbound": given.get("outbound", False),
+                                    "host_access": given.get("host_access", False)})
+
+    def network_connect(self, given: dict) -> None:
+        self._op("network.connect", {"network": given["network"], "id": given["name"], "aliases": given.get("aliases") or []})
+
+    def network_disconnect(self, given: dict) -> None:
+        self._op("network.disconnect", {"network": given["network"], "id": given["name"]})
+
+    def network_list(self, given: dict) -> list:
+        return self._op("network.list", {"labels": given.get("labels") or {}})
+
+    def network_remove(self, given: dict) -> bool:
+        try:
+            self._op("network.remove", {"network": given["name"]})
+            return True
+        except NotFound:
+            return False
+
+    # --- volumes and secrets (volumes.py) ------------------------------------------------------------
+
+    def volume_create(self, given: dict) -> None:
+        self.volumes.create(given["name"], given.get("labels") or {})
+
+    def volume_list(self, given: dict) -> list:
+        return self.volumes.list(given.get("labels") or {})
+
+    def volume_path(self, given: dict) -> str:
+        return self.volumes.within(given["name"])
+
+    def volume_remove(self, given: dict) -> bool:
+        return self.volumes.remove(given["name"])
+
+    def secret_put(self, given: dict) -> None:
+        self.secrets.put(given["name"], given["key"], given["data"])
+
+    def secret_remove(self, given: dict) -> bool:
+        return self.secrets.remove(given["name"], given.get("key"))
+
+    def _cleared(self, folder: str) -> None:
+        """RTM-11: what other users of a workload wrote in the directory `folder` of the user's, removed by root in a
+        throwaway container of the newest of the user's images the sandbox's run built, without a network and with nothing
+        else mounted. It has a tag: the broker runs no other (allow_image)."""
+        mine = str(os.getuid())
+        images = sorted((i for i in self._op("image.list", {"reference": None, "built": True})
+                         if i["tags"] and i["labels"].get(api.OWNER, mine) == mine), key=lambda i: i["created"], reverse=True)
+        if not images:
+            raise Failed("there is no image of the sandbox's to remove what another user wrote in it with")
+        cid = self._op("sandbox.create", {
+            "name": f"claude-sandbox-clear-{secrets.token_hex(6)}", "image": images[0]["id"], "entrypoint": "find", "user": "0",
+            "command": ["/volume", "-mindepth", "1", "-delete"], "mounts": [{"source": folder, "target": "/volume", "readonly": False}]})["id"]
+        try:
+            self._op("sandbox.start", {"id": cid})
+            until = time.monotonic() + CLEARING
+            while self._op("sandbox.inspect", {"id": cid})["exit"] is None:
+                if time.monotonic() > until:
+                    raise Failed(f"removing what another user wrote in it took more than {CLEARING} s")
+                time.sleep(0.1)
+        finally:
+            with contextlib.suppress(NotFound):
+                self._op("sandbox.remove", {"id": cid, "force": True})
+
     # --- images --------------------------------------------------------------------------------------
 
     @staticmethod
@@ -641,7 +833,8 @@ class Adapter:
         return self._op("image.remove", {"ids": given["ids"]})["removed"]
 
     def runtime_info(self, given: dict) -> dict:
-        return {"nested_containers": SYSBOX in self._op("host.info", {})["runtimes"]}
+        said = self._op("host.info", {})
+        return {"nested_containers": SYSBOX in said["runtimes"], "tun": said["tun"], "kvm": said["kvm"]}
 
 
 def _decoded(data: bytes) -> str:
@@ -652,6 +845,6 @@ def _workload(c: dict) -> dict:
     """A container as the sandbox API answers it, in the port's terms."""
     return {"id": c["id"], "name": c["name"], "image": c["image"],
             "state": STATES.get(c["state"], "running" if c["running"] else "ended"),
-            "started": c["started"], "labels": c["labels"],
+            "exit": c["exit"], "started": c["started"], "labels": c["labels"], "networks": c["networks"],
             "ports": [{"port": p["container"], "host_ip": p["host_ip"], "host_port": p["host_port"]} for p in c["ports"]],
             "mounts": c["mounts"]}

@@ -240,6 +240,20 @@ def test_SVC_35_a_run_that_closes_has_its_jobs_ended_and_its_executor_let_go_of_
     assert other.result(10) == 1
 
 
+def test_SBX_26_a_job_begun_as_the_run_closed_waits_for_the_executor_to_come_not_the_one_let_go_of(service, executor):
+    """Regression: until the stream of the executor let go of had ended, a moment later, it was still taken for the run's: a run
+    started again at once lost its job to it, and "the job ended while its executor was away"."""
+    run, before = service.open(), executor(f"executor@{RUN}")
+    with service.jobs.changed:  # that stream cannot end meanwhile
+        service.jobs.close(run)
+        job = service.jobs.begin("stage", [RUN], run=run, kept=True)
+        assert not job.handed
+    after = executor(f"executor@{RUN}")
+    assert after.job()["id"] == job.id and not job.done and before.said(5) == {"end": True}
+    until(before.ended.is_set)
+    assert service.jobs.executors[f"executor@{RUN}"] is job.at  # the old stream's end took nothing of the new one's
+
+
 def test_a_run_that_closes_but_for_one_job_lets_its_executor_finish_that_one(service, executor):
     """SBX-04: the run's job has its exit hooks to run."""
     run = service.open()

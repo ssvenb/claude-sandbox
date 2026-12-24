@@ -2,7 +2,6 @@
 its jobs answered by job executors of the test's own (conftest.py's `play`): a run's credentials put and removed
 (CRED-02..CRED-05), its timed ones minted and refreshed (CRED-06, TOK-09..TOK-19), tokens answered and
 reused (CRED-11, CRED-12, CRED-15); and its typed wrappers (client.py, SVC-48)."""
-import shutil
 import stat
 import threading
 import types
@@ -55,10 +54,11 @@ def opened(s, credentials=(), providers=()):
 def test_put_replaces_and_remove_removes_in_the_runs_directory(svc):
     said = opened(svc)
     directory = Path(said["credentials"])
-    assert directory == svc.service.dir / "runs" / RUN / "credentials" and stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert directory == svc.service.dir / "runs" / RUN / "credentials"
     p = svc.as_(f"plugin:p@{RUN}")
     p.put("a", "1")
     p.put("a", "2")
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert (directory / "a").read_text() == "2" and stat.S_IMODE((directory / "a").stat().st_mode) == 0o600
     p.remove("a")
     p.remove("never")
@@ -106,14 +106,18 @@ def test_forget_run_leaves_no_credential_of_a_run_the_daemon_could_not_take_back
     assert not folder.exists()
 
 
-def test_what_forget_run_cannot_remove_is_said(svc, monkeypatch):
+def test_what_forget_run_cannot_remove_is_said(svc):
     opened(svc)
     svc.driver.close_run(RUN)
     folder = svc.service.run_dir(RUN) / "credentials"
     folder.mkdir(parents=True)
-    with monkeypatch.context() as m, pytest.raises(Error, match="not everything of run .* could be removed: Permission denied") as e:
-        m.setattr(shutil, "rmtree", lambda path, **kw: (_ for _ in ()).throw(OSError(13, "Permission denied")))
-        svc.driver.forget_run(RUN)
+    (folder / "left").write_text("x")
+    folder.chmod(0o500)
+    try:
+        with pytest.raises(Error, match=f"the secret credentials/{RUN}: Permission denied") as e:
+            svc.driver.forget_run(RUN)
+    finally:
+        folder.chmod(0o700)
     assert e.value.kind == "failed"
 
 

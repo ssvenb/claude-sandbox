@@ -38,11 +38,12 @@ def tree(tmp_path, *files):
 
 def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_components(tmp_path):
     root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/integration/test_b.py",
-                "src/services/tests/acceptance/test_d.py", "drivers/orchestrator/tests/acceptance/test_c.py")
-    driver, services, layers = ci.PARTS["core"]
+                "src/services/tests/acceptance/test_d.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
+    driver, services, backends, layers = ci.PARTS["core"]
     assert ci.share("core", driver, [], root) == ["drivers/orchestrator/tests/acceptance"]
     assert ci.share("core", services, [], root) == ["src/services/tests/acceptance"]
-    assert ci.share("core", layers, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
+    assert ci.share("core", backends, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
+    assert ci.share("core", layers, [], root) == ["src/common/tests/acceptance"]
     assert ci.share("core", driver, ["src/broker/tests/acceptance"], root) == []
 
 
@@ -145,12 +146,19 @@ PARALLEL = ("unit", "core", "plugins-agents", "cross")
 
 @pytest.mark.parametrize("job", PARALLEL)
 def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
-    """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on each pytest run."""
+    """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on each pytest run: each file on one worker, but in a
+    part of the core's that ci.py says otherwise of (`dist`)."""
     text = job_text(job)
-    assert re.search(r"\n    env:\n(      #.*\n)*      XDIST: -n 4 --dist loadfile\n", text), "no job-level XDIST"
+    dist = re.escape("${{ matrix.dist || 'loadfile' }}") if job == "core" else "loadfile"
+    assert re.search(rf"\n    env:\n(      #.*\n)*      XDIST: -n 4 --dist {dist}\n", text), "no job-level XDIST"
     runs = re.findall(r"uv run pytest [^;\n]*", text)
     assert runs and all(r.rstrip().endswith(" $XDIST") for r in runs), runs
     assert text.count("-n 4") == 1 and text.count("--dist") == 1, "the flags anywhere but XDIST"
+
+
+def test_the_tests_on_a_real_docker_are_dealt_out_one_by_one_and_those_with_global_state_file_by_file():
+    """The part of the ports and their backends alone: its containers' waiting is in one file; the services' files keep their state each."""
+    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load"}
 
 
 @pytest.mark.parametrize("job", ("image", "spec"))

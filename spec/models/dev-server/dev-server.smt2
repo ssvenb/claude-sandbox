@@ -45,8 +45,6 @@
 (declare-const holder Holder)
 (declare-datatype Driver ((dr-web) (dr-runsh) (dr-orch)))   ; who asked for the start or the resume
 (declare-const driver Driver)
-(declare-datatype Launch ((l-terminal) (l-web) (l-oauth)))  ; started from a terminal, the web UI, the web UI behind serve-oauth.py
-(declare-const launch Launch)
 (declare-const dm-on Bool)         ; the data-mounts plugin is enabled for the run (DEV-103)
 
 ; A branch of its own is not known before the session runs: nobody else can be on it (DEV-82).
@@ -105,7 +103,7 @@
 (outcome setup-failure (warn-go-on) false)           ; what a failed demoSetup command does
 (outcome on-change (restart keep) false)             ; what a changed file does to the demo server
 (outcome when-dead (retry-10s) false)                ; what a demo server that is not running gets
-(outcome bind (web-bind loopback) demo)              ; the address the demo's port is published on
+(outcome demo-published (none) false)                ; what of the demo's container is published on the host
 (outcome link (shown) false)                         ; the demo's button and tag
 (outcome demo-gets (siblings) false)                 ; what the demo container is given of the sibling plugins'
 (outcome agent-home (mounted) false)
@@ -128,7 +126,7 @@
 
 ; --- In the sandbox ---------------------------------------------------------------------------------------------
 
-(clause DEV-50@dfe7698386f5 true (sandbox-ports none))
+(clause DEV-50@69a7761613d1 true (sandbox-ports none))
 (clause DEV-51@7c8333f6f244 serves (sandbox-server runs))
 (clause DEV-52@13392d8a0241 serves (mcp-tools given))
 (not-modelled DEV-53@9df54280712c "a command in the image, a standalone fact: no outcome of a run")
@@ -145,9 +143,8 @@
 (clause DEV-107@edbb5e12ed79 (and (= ev e-change-git) (not git-fails)) (on-change keep))
 (clause DEV-108@2c4dcc402497 (and git-fails (or (= ev e-change) (= ev e-change-git))) (on-change restart))
 (clause DEV-58@3281b9ede041 (= ev e-dead) (when-dead retry-10s))
-(clause DEV-59@ab1dbb915e00 (and demo (= launch l-web)) (bind web-bind))
-(clause DEV-59@ab1dbb915e00 (and demo (not (= launch l-web))) (bind loopback))
-(clause DEV-60@f15e529ce4a8 demo (link shown))
+(clause DEV-59@1eb10a2fb6c3 demo (demo-published none))
+(clause DEV-60@86983a3a4a4f demo (link shown))
 (clause DEV-61@25c68ce10330 (= ev e-end) (at-end removed))
 (not-modelled DEV-62@0ca228d8d4ee "where the demo's output goes, a standalone fact")
 (not-modelled DEV-63@069e4628e5fe "what the project's command must do to be reachable: a demand on the project, not the sandbox's behaviour")

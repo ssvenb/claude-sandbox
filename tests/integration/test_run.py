@@ -91,7 +91,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run
     assert calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
-    assert run["HostConfig"]["NetworkMode"] == "bridge" and run["HostConfig"]["PortBindings"] == {}  # publishes nothing
+    # A network of its own, not Docker's shared bridge (NET-04), and publishes nothing.
+    assert re.fullmatch(rf"cs-{os.getuid()}-\S+-out", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
     assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
     assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-77)
@@ -661,19 +662,15 @@ def register(api):
 
 
 def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh, mixed):
-    """MIR-06 (#271 review 2): a WORKSPACE_MIRRORS exported to run.sh reaches no stage, no source
-    and no view: plugins.workspace_mirrors()'s place does."""
-    mirrors = runs.workspace_mirrors({"HOME": str(sb.home)})
-    assert mirrors == f"{sb.home}/.agent-workspaces"
-    (sb.tmp / "plugins/broken/plugin.py").write_text(
-        "def register(api):\n    api.source('s', 60, lambda view: {'notes': ['plugin.py: ' + view.env['WORKSPACE_MIRRORS']]})\n"
-        "    api.on_start(lambda run: open(run.env['LOG'], 'a').write('on_start: ' + run.env['WORKSPACE_MIRRORS'] + '\\n'))\n")
-    said = viewed(sb, WORKSPACE_MIRRORS="/elsewhere", **mixed)
-    assert said["checkout"] == f"{mirrors}/*-{{run_id}}"
-    assert f"plugin.py: {mirrors}" in said["notes"]
-    done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)  # a run: its host stages
+    """MIR-06 (#271 review 2): a WORKSPACE_MIRRORS exported to run.sh changes neither where a run's mirror is nor what the
+    view says of it."""
+    (sb.tmp / "plugins/broken/plugin.py").write_text("def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n")
+    assert viewed(sb, WORKSPACE_MIRRORS="/elsewhere", **mixed)["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)
     assert done.returncode == 0, done.stderr
-    assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}"]
+    [run] = calls(done, "run")
+    [mirror] = [b for b in run["HostConfig"]["Binds"] if b.split(":")[1] == "/workspace"]
+    assert re.fullmatch(rf"{re.escape(str(sb.home))}/\.agent-workspaces/[^/]+-{env_of(run)['RUN_ID']}:/workspace(:rw)?", mirror)
 
 
 # As the run's container starts: each file under what is mounted into it that holds one of the texts, and each socket there.

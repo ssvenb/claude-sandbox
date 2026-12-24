@@ -38,7 +38,7 @@ from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
+from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
 from common.host import SANDBOX, Die, refuse, say
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
@@ -173,11 +173,9 @@ def parse(argv: list[str]) -> dict:
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     """The stages' environment: everything resolved so far, for the host stages to read. What the
     stages alone are handed is left out of what the run goes on with (run_job.stage_env_after). What
-    it says itself is its own alone: whatever `env` held under those names (a shell's
-    WORKSPACE_MIRRORS) is dropped first, never merged (MIR-06)."""
+    it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
-               "WORKSPACE_MIRRORS": workspace_mirrors(env)}
+               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume}
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
@@ -238,7 +236,6 @@ def run(opts: dict) -> int:
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     env.pop("PUSH_DENIED_PATHS", None)  # the core's: what they deny, never your shell's
-    env.pop("WORKSPACE_MIRRORS", None)  # the core's: no setting (MIR-06), never your shell's
     env.pop("SANDBOX_PROJECT", None)  # the core's: the project a group's run was started on (ORC-231), never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
@@ -414,7 +411,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
         delegating = RunDelegation(stage.env, run)
         delegating.open()
-        staged.go()  # its hooks, in its job, which first removes the mirrors of runs that are over (MIR-11)
+        staged.go()  # its hooks, in its job
         spec = staged.container()
         credentials.mint()
         env = run_job.stage_env_after(stage.env)
@@ -470,6 +467,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
             "run_id": env["RUN_ID"], "agent": agent.name, "kind": kind, "name": name, "file": file,
             "current": [*views.JOB, "still-there", kind, name], "build_args": build_args,
             "spec": [*spec["entries"], credentials.mount()], "env": core, "tty": not opts["chat"],
+            "networks": spec["networks"],
             "keep": ["AGENT_VERSION"], "began": began})  # no version named: the image's own (SET-72)
         return container.wait()
     except Die as e:  # its start abandoned: the sandbox service logs why (LOG-18)

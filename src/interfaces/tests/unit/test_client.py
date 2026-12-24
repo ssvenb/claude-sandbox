@@ -78,8 +78,8 @@ def test_a_call_is_the_drivers_or_of_the_token_given_its_unset_args_left_out(ser
     mine = token(services_home.path, "plugin:p@r-1")
     Client("agent", mine, services_home.env).call("put", name="b", on=False)
     [first, second] = service.asked("put")
-    assert (first["args"], first["token"]) == ({"name": "a"}, token(services_home.path, "driver"))
-    assert (second["args"], second["token"]) == ({"name": "b", "on": False}, mine)
+    assert (first["args"], service.callers[0]) == ({"name": "a"}, "driver")
+    assert (second["args"], service.callers[1]) == ({"name": "b", "on": False}, mine.rpartition(".")[0])
 
 
 @pytest.mark.parametrize("op, args, says", [
@@ -97,7 +97,7 @@ def test_SVC_49_a_call_the_service_does_not_list_so_is_not_sent(service, driver,
 
 
 def test_several_calls_go_in_their_order_on_one_connection_each_checked(service, driver):
-    """Line: one hello, one proof; a call that is refused before it is sent leaves the connection to the next."""
+    """Line: one handshake, one hello; a call that is refused before it is sent leaves the connection to the next."""
     with driver.line() as line:
         assert [line.call("put", name=n) for n in ("a", "b")] == ["a", "b"]
         with pytest.raises(Error, match="has no op nope"):
@@ -118,12 +118,12 @@ def test_a_service_that_is_not_there_is_told_from_one_that_goes_before_it_answer
         assert len(service.asked("put")) == 1
 
 
-@pytest.mark.parametrize("proof", ["wrong", "replayed", "none"])
-def test_SEC_98_what_does_not_prove_that_it_is_the_users_service_is_sent_nothing_else(services_home, driver, proof):
-    with StandIn(services_home.path, "agent", OPS, proof=proof) as service:
+@pytest.mark.parametrize("holds", ["wrong", "another", "none"])
+def test_SEC_98_what_does_not_prove_that_it_is_the_users_service_is_sent_nothing(services_home, driver, holds):
+    with StandIn(services_home.path, "agent", OPS, holds=holds) as service:
         with pytest.raises(Unreachable, match="is not the user's agent service"):
             driver.call("put", name="a")
-        assert [r["op"] for r in service.heard] == ["hello"] and "token" not in service.heard[0]
+        assert service.tries and service.heard == []
 
 
 def test_an_answer_that_does_not_come_in_time_is_a_timeout(services_home):

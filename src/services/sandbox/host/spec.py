@@ -14,13 +14,16 @@ it handed.
 
 The spec's entries are typed, never `docker run` flags:
 
-    env:NAME=VALUE   mount:ro|rw:TARGET:SOURCE   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
+    env:NAME=VALUE   volume:ro|rw:TARGET:VOLUME   secret:TARGET:SECRET   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
+    mount:ro|rw:TARGET:SOURCE   (a directory with a service's sockets, until stage 4's part 4.4)
 
-The project's data directory (SBX-09) is the service's alone to name, make and mount: a hook asks for
-it with pass_data_dir, handing no host path.
+A volume and a secret are the runtime port's, by name. The project's data directory (SBX-09) is the service's alone to
+name, make and mount: a hook asks for it with pass_data_dir, handing no host path. So are the files of pass_files: a
+secret the service puts them in.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import re
 from dataclasses import asdict, dataclass
@@ -28,11 +31,12 @@ from pathlib import Path
 
 from common.host import Die
 
-PASS_HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port")
+PASS_HELPERS = ("pass_env", "pass_value", "pass_volume", "pass_files", "pass_mount", "pass_feature", "pass_port")
 # What pass_feature takes, by a hook's name for it, and the runtime port's name for each.
 FEATURES = {"tun": "tun", "net_admin": "net_admin", "kvm": "kvm", "sysbox": "nested_containers"}
 _PORT = re.compile(r"[0-9]+")
-DATA = ("claude-sandbox", "data")  # under ${XDG_DATA_HOME:-~/.local/share}: every project's data directory (SBX-09)
+FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # what pass_files names a file, and plugin_volume a volume: as CRED-04 a credential
+FILES_MAX = 640 * 1024  # bytes of pass_files' files, together
 
 
 def project_name(env: dict) -> str:
@@ -50,10 +54,38 @@ def bad_project_name(name: str) -> bool:
     return name in ("", ".", "..") or "/" in name or "\0" in name
 
 
-def data_home(env: dict) -> Path:
-    """${XDG_DATA_HOME:-~/.local/share} of `env` (an XDG_DATA_HOME that is not absolute is not one)."""
-    xdg = env.get("XDG_DATA_HOME") or ""
-    return Path(xdg) if xdg.startswith("/") else Path(env.get("HOME") or Path.home()) / ".local/share"
+def data_volume(project: str) -> str:
+    """The volume of a project's data (SBX-09)."""
+    return f"data/{project}"
+
+
+def packed(files) -> dict:
+    """pass_files' `files`, {name: text or bytes}, as the wire has them: {name: base64}. ValueError where a name is none
+    of CRED-04's, a value is neither, or they are more than FILES_MAX together; it says no value (SEC-92)."""
+    if not isinstance(files, dict) or not files:
+        raise ValueError("files is a map of at least one name to a text or bytes")
+    out, size = {}, 0
+    for name, data in files.items():
+        if not isinstance(name, str) or not FILE.fullmatch(name):
+            raise ValueError(f"{name!r} is no file's name: 1 to 64 letters, digits, '_', '.' and '-', not starting with '.' or '-'")
+        if isinstance(data, str):
+            data = data.encode("utf-8", "surrogateescape")
+        if not isinstance(data, (bytes, bytearray)):
+            raise ValueError(f"the file {name} is neither a text nor bytes")
+        size += len(data)
+        out[name] = base64.b64encode(data).decode()
+    if size > FILES_MAX:
+        raise ValueError(f"the files are {size} bytes together, more than {FILES_MAX >> 10} KiB")
+    return out
+
+
+def unpacked(files) -> dict:
+    """The files off the wire, {name: bytes}, held to the same: ValueError."""
+    if not isinstance(files, dict) or not all(isinstance(v, str) for v in files.values()):
+        raise ValueError("files is a map of names to base64")
+    found = {name: base64.b64decode(data, validate=True) for name, data in files.items()}
+    packed(found)
+    return found
 
 
 def component_of(who: str) -> str:
@@ -79,6 +111,12 @@ def workload(entries) -> dict:
         elif kind == "mount":
             mode, target, source = rest.split(":", 2)
             out["mounts"].append({"source": {"host_path": source}, "target": target, "readonly": mode == "ro"})
+        elif kind == "volume":
+            mode, target, volume = rest.split(":", 2)
+            out["mounts"].append({"source": {"volume": volume}, "target": target, "readonly": mode == "ro"})
+        elif kind == "secret":
+            target, _, secret = rest.partition(":")
+            out["mounts"].append({"source": {"secret": secret}, "target": target, "readonly": True})
         elif kind == "feature":
             out["features"].append(FEATURES.get(rest, rest))
         elif kind == "port":
@@ -88,6 +126,14 @@ def workload(entries) -> dict:
         else:
             raise Refused(f"not an entry of a run's spec: {entry!r}")
     return out
+
+
+def volume_entry(volume: str, container_dir: str, read_only: bool) -> str:
+    return f"volume:{'ro' if read_only else 'rw'}:{container_dir}:{volume}"
+
+
+def secret_entry(secret: str, container_dir: str) -> str:
+    return f"secret:{container_dir}:{secret}"
 
 
 @dataclass
@@ -184,13 +230,13 @@ class Spec:
                 out += self.entries[start:end]
         return [e for e in out if e not in self.data] + self.data_siblings
 
-    def add_data_dir(self, path: str, container_dir: str, read_only: bool) -> None:
+    def add_data_dir(self, volume: str, container_dir: str, read_only: bool) -> None:
         """SBX-09: the project's data directory at `container_dir` in the run's container (read-only
         where `read_only`), and read-only there in every sibling (spec_of)."""
-        entry = f"mount:{'ro' if read_only else 'rw'}:{container_dir}:{path}"
+        entry = volume_entry(volume, container_dir, read_only)
         self.add(entry)
         self.data.append(entry)
-        sibling = f"mount:ro:{container_dir}:{path}"
+        sibling = volume_entry(volume, container_dir, True)
         if sibling not in self.data_siblings:
             self.data_siblings.append(sibling)
 
@@ -217,10 +263,19 @@ class Passing:
         self.who = who
         self.env = env
         self._quiet = False  # within sibling_pass: what it hands goes to the service as the sibling_pass
+        self._beside = False  # within sibling_pass of a volume or files: the service is told so
 
     def _tell(self, op: str, /, **args):
         """Told of each op done here (the hooks' Helpers, whose spec is the service's too)."""
         return None
+
+    def _hand(self, op: str, *args, needed: bool = False):
+        """A volume or files, which the service has to allow or to keep, handed the sandbox, or a container beside it: its
+        answer. `needed`: nothing goes on without the service."""
+        names = {"pass_volume": ("volume", "container_dir", "read_only"), "pass_files": ("container_dir", "files")}[op]
+        if self._beside:
+            return self._tell("sibling_pass", helper=op, args=list(args))
+        return self._tell(op, **dict(zip(names, args)))
 
     # --- what the sandbox gets -----------------------------------------------------------------
 
@@ -244,6 +299,35 @@ class Passing:
             raise Refused(f"{self.who}: a value handed the sandbox holds no NUL.")
         self.spec.add(f"env:{name}={value}")
         return name, value
+
+    def place(self, container_dir) -> str:
+        """A directory of the container's, as pass_volume and pass_files take one."""
+        container_dir = str(container_dir)
+        if not container_dir.startswith("/") or ":" in container_dir or "\0" in container_dir:
+            raise Refused(f"{self.who}: '{container_dir}' is not an absolute path without ':'.")
+        return container_dir
+
+    def pass_volume(self, volume: str, container_dir: str, read_only: bool = False) -> None:
+        """`volume`, one a service handed the caller (its home copy, the run's mirror, a volume of its own), mounted at
+        `container_dir` (PLG-71)."""
+        if not isinstance(volume, str) or not isinstance(read_only, bool):
+            raise Refused(f"{self.who}: pass_volume takes a volume's name, a directory and whether it is read-only.")
+        container_dir = self.place(container_dir)
+        self._hand("pass_volume", volume, container_dir, read_only)  # refused: nothing is added here
+        self.spec.add(volume_entry(volume, container_dir, read_only))
+
+    def pass_files(self, container_dir: str, files: dict) -> None:
+        """`files`, {name: text or bytes}, at most 640 KiB together, as files of those names in `container_dir`, read-only
+        (PLG-70): in a secret the sandbox service puts them in, whose name it answers."""
+        container_dir = self.place(container_dir)
+        try:
+            handed = packed(files)
+        except ValueError as e:
+            raise Refused(f"{self.who}: pass_files: {e}.") from None
+        secret = self._hand("pass_files", container_dir, handed, needed=True)
+        if not isinstance(secret, str):
+            raise Refused(f"{self.who}: pass_files needs the sandbox service, and the run is not open on it.")
+        self.spec.add(secret_entry(secret, container_dir))
 
     def pass_mount(self, host_path, container_path: str, mode: str = "rw") -> None:
         """`host_path` mounted at `container_path` (ro or rw). Where the broker runs, the host path
@@ -296,8 +380,15 @@ class Passing:
             return
         name = helper if isinstance(helper, str) else getattr(helper, "__name__", repr(helper))
         if name not in PASS_HELPERS:
-            raise Refused(f"{self.who}: sibling_pass takes a pass_ helper (pass_env, pass_value, pass_mount, "
-                          f"pass_feature, pass_port), not '{name}'.")
+            raise Refused(f"{self.who}: sibling_pass takes a pass_ helper ({', '.join(PASS_HELPERS)}), not '{name}'.")
+        if name in ("pass_volume", "pass_files"):  # the service's to allow, or to put in a secret: told as such, not as texts
+            self._beside = True
+            try:
+                with self.spec.for_siblings():
+                    getattr(self, name)(*args)
+            finally:
+                self._beside = False
+            return
         quiet, self._quiet = self._quiet, True
         try:
             with self.spec.for_siblings():

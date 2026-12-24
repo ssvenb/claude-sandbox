@@ -246,13 +246,19 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
 
 # --- DEV-61: the demo goes with its run's session ---------------------------------------------------
 
+def demo_there(docker) -> bool:
+    """Whether Docker has the run's demo container."""
+    return "/sandbox-demo-abc123" in [c["Name"] for c in json.loads((docker.dir / "containers.json").read_text())]
+
+
 def test_DEV_61_when_the_runs_container_is_gone_the_demo_and_its_link_go(sb, run, docker):
     """DEV-61: once the run's container is gone (its exit hooks run, PLG-20), the demo container is
     removed and its button and tag (the published item) taken away."""
     stage = run({"command": COMMAND, "port": 5173})
     until(lambda: items(sb), "the demo's link")
+    assert demo_there(docker), "the check itself: there is no demo container"
     stage.finish()
-    assert "sandbox-demo-abc123" in [c[-1] for c in docker.calls("rm")]
+    assert not demo_there(docker), "DEV-61: the demo container is still there"
     assert items(sb) == []
 
 
@@ -266,9 +272,8 @@ def test_DEV_61_SBX_14_the_demo_is_tied_to_the_session_the_sandbox_service_remov
     before = len(docker.calls("rm"))
     [service_run] = {r for r, _ in run_entries(sb.home, "dev-server") if r.startswith("abc123-")}
     said = ask(sb.home, "close_run", {"run": service_run}, name=SANDBOX[1])
-    there = lambda: "/sandbox-demo-abc123" in [c["Name"] for c in json.loads((docker.dir / "containers.json").read_text())]  # noqa: E731
     try:
-        assert waiting(lambda: not there(), 3), \
+        assert waiting(lambda: not demo_there(docker), 3), \
             f"DEV-61: the demo container is still there once the session ended (close_run: {said})"
         assert len(docker.calls("rm")) > before
     finally:
@@ -430,6 +435,20 @@ def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_sa
     binds = created["HostConfig"].get("Binds") or []
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
     assert at_data == [f"{data}:/data:ro"], binds
+
+
+def test_NET_04_NET_05_the_demo_asks_for_a_network_of_its_own_and_is_on_no_shared_bridge(sb, hosted, docker):
+    """NET-04, NET-05: the demo, whose code may fetch what it needs, is registered with a way out (`outbound`), which
+    the sandbox service gives it as a network of its own: not Docker's shared bridge, where every container of every
+    run reached it, and not none. (What such a network lets through:
+    src/services/tests/acceptance/test_run_networks.py, on a real Docker.)"""
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}}})
+    stage = hosted("dev-server", SANDBOX_DEMO="1")
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    [created] = docker.created()
+    mode = created["HostConfig"].get("NetworkMode")
+    assert mode not in (None, "", "default", "bridge", "host", "none"), f"NET-04: the demo's network is {mode!r}"
 
 
 PASSES_DATA = """

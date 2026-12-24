@@ -77,7 +77,8 @@ def delete(s, tidy):
         last = bool(s.run_id) and not any(o.run_id == s.run_id for o in state.sessions.values())
     failed = plugins.tidy(s, tidy, offered)
     if last:
-        failed += (plugins.end_servers(s.project, s.run_id) if s.project else []) + sessions.forget_run(s.run_id, s.project)
+        plugins.end_servers(s.run_id)
+        failed += sessions.forget_run(s.run_id, s.project)
     return failed, last
 
 

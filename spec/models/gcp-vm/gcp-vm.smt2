@@ -7,7 +7,7 @@
 ; fields, `region`, `project`, `vmAuth`, `briefing`), what the host is like at the run's start (ssh, the
 ; directory the run's files go in, the broker's Google token, Compute Engine), what a resumed run finds,
 ; and, for the one thing that happens, what the broker knows at that moment (whether it has the run's VM,
-; whether it answers at its socket) and what Compute Engine answers. A `vm up` that creates a VM is
+; whether it answers at its address) and what Compute Engine answers. A `vm up` that creates a VM is
 ; abstracted to the zone the broker's tries end in: the first zone that does not answer "out of the
 ; machine type" decides, and only where every zone does are they all out of it (VM-67, VM-68, VM-69).
 ; "The run stops with an error message" is a stop: the run's container does not start.
@@ -35,12 +35,11 @@
 (declare-const vmauth-set Bool)      ; `vmAuth` is set
 (declare-const vmauth-ok Bool)       ; … and its authentication has a serviceAccount …@….gserviceaccount.com (VM-115)
 (declare-const sa-self Bool)         ; … and that serviceAccount is the `auth` authentication's own (SEC-69)
-(declare-const ssh-host Bool)        ; `ssh` is on the host's PATH (VM-97)
 (declare-const earlier Bool)         ; a broker of the same run from before still ran as the run was opened (VM-58)
 (declare-const token-ok Bool)        ; the broker obtains its Google access token (VM-116)
 (declare-const resume-gce-ok Bool)   ; Compute Engine answers the broker's look for the run's VM from before (VM-116)
 (declare-const broker-dies Bool)     ; the broker exits during its start for another reason
-(declare-const socket-late Bool)     ; the broker's socket has not appeared 30 s after it started (VM-117)
+(declare-const port-late Bool)     ; the broker has not answered on its port 30 s after it started (VM-117)
 (declare-const resumed Bool)         ; the run is a resumed one
 (declare-const found Bool)           ; Compute Engine has the run's VM from before as the broker starts (VM-84)
 (declare-const found-running Bool)   ; … and it is running
@@ -54,13 +53,12 @@
 (assert (=> found resumed))                    ; only a resumed run has a VM of its RUN_ID from before
 (assert (=> found-running found))
 
-; Where the host stage stops the run before it starts the broker: VM-111..VM-115, VM-97.
+; Where the host stage stops the run before it starts the broker: VM-111..VM-115.
 (define-fun pre-stop () Bool
-  (or (not sa-ok) (not region-ok) (not project-known) cred-unreadable (and vmauth-set (not vmauth-ok))
-      (not ssh-host)))
+  (or (not sa-ok) (not region-ok) (not project-known) cred-unreadable (and vmauth-set (not vmauth-ok))))
 (define-fun started () Bool (and enabled (not pre-stop)))                 ; the broker is started
 (define-fun dies () Bool (or broker-dies (not token-ok) (not resume-gce-ok))) ; it exits during its start
-(define-fun on () Bool (and started (not dies) (not socket-late)))        ; the run went on, its container with the socket
+(define-fun on () Bool (and started (not dies) (not port-late)))        ; the run went on, its container with the broker's address
 
 ; --- the situation: the one thing that happens in the run ------------------------------------------------
 
@@ -70,7 +68,7 @@
                       (o-run-end)))                                              ; the run ends
 (declare-const op Op)
 (declare-const has-vm Bool)          ; the broker has the run's VM as it happens
-(declare-const reachable Bool)       ; the broker answers at its socket (VM-122, VM-127)
+(declare-const reachable Bool)       ; the broker answers at its address (VM-122, VM-127)
 
 (assert (=> (not (= op o-none)) on))
 
@@ -162,7 +160,7 @@
 (outcome broker-start (exits) false)                    ; the broker exits during its start, naming the cause
 (outcome start-error (holds-log) false)                 ; what the run's stop at the broker's start says
 (outcome mint-with (credential-file adc) started)       ; what the broker's token is minted with
-(outcome container-gets (socket-only) false)            ; what of the broker the container gets
+(outcome container-gets (address-and-secret-only) false)            ; what of the broker the container gets
 (outcome agent-identity (none-of-its-own) false)        ; a Google identity of the plugin's that the agent holds
 (outcome sweep (deletes) false)                         ; the orphaned VMs of this host and user
 (outcome left-vm (kept deleted) (and on found))         ; a resumed run's VM from before
@@ -231,17 +229,16 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Broker ----------------------------------------------------------
 
-(clause VM-58@d974f71e35e3 started (broker started))
-(clause VM-58@d974f71e35e3 (and started earlier) (earlier-broker ended))
+(clause VM-58@2da2dfd4d7d3 started (broker started))
+(clause VM-58@2da2dfd4d7d3 (and started earlier) (earlier-broker ended))
 (not-modelled VM-60@3d94b702d0dc "a command on the agent's PATH: a standalone fact, cannot conflict")
 (clause VM-111@5542a672acca (and enabled (not sa-ok)) (startup stops) (broker none))
 (clause VM-112@d023d1183c2e (and enabled (not region-ok)) (startup stops) (broker none))
 (clause VM-113@a6de90b7e7cb (and enabled (not project-known)) (startup stops) (broker none))
 (clause VM-114@f7ad7d2be44a (and enabled cred-unreadable) (startup stops) (broker none))
 (clause VM-115@567f63898dfb (and enabled vmauth-set (not vmauth-ok)) (startup stops) (broker none))
-(clause VM-97@1c9b0626296a (and enabled (not ssh-host)) (startup stops) (broker none))
 (clause VM-116@b30cc3516b41 (and started (or (not token-ok) (not resume-gce-ok))) (broker-start exits))
-(clause VM-117@9ed674ad6860 (and started (or dies socket-late)) (startup stops) (start-error holds-log))
+(clause VM-117@fe0df743cec8 (and started (or dies port-late)) (startup stops) (start-error holds-log))
 (clause VM-61@f7385e4baeba created (vm-exit e0) (vm-after has))
 (clause VM-118@db019bb4296d (and up-asks has-vm) (vm-exit e0) (vm-after has))
 (clause VM-119@fd975964bbf0 (and creating (= ends r-timeout)) (vm-exit e1) (vm-after none))
@@ -255,7 +252,7 @@
 (clause VM-65@acd1bfff13cc (and creating (= ends r-quota)) (vm-exit e3) (vm-after none))
 (clause VM-121@f18dfb47ce4e (or zone-err q-fail (and creating (= ends r-other))) (vm-exit e1) (vm-after none))
 (clause VM-121@f18dfb47ce4e (and quota-asks quota-unknown) (vm-exit e1))
-(clause VM-122@65f5ef533953 (and on vm-op (not reachable)) (vm-exit e1))
+(clause VM-122@6d592dde3704 (and on vm-op (not reachable)) (vm-exit e1))
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Zones -----------------------------------------------------------
 
@@ -276,7 +273,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › SSH -------------------------------------------------------------
 
-(clause VM-76@5f87308b0bca relays (relay relays))
+(clause VM-76@e4c07241b7b4 relays (relay relays))
 (clause VM-125@fb1b3752711e (and proxy-asks (or (not has-vm) port-silent)) (vm-exit e1) (relay none))
 (not-modelled VM-77@c9c1d9f0a61a "a property of every VM created (its address and tag): cannot conflict")
 
@@ -287,8 +284,8 @@
 (clause VM-80@856f3b4d6afa (and probing login-ok (not procs)) (probe-count none))
 (clause VM-80@856f3b4d6afa (and probing (not login-ok)) (probe-count none))
 (clause VM-126@19af391fea72 (and probing (not login-ok) gone) (vm-after none))
-(clause VM-81@ff5b6c82cb7c (= op o-run-end) (broker-exits yes))
-(clause VM-81@ff5b6c82cb7c (and (= op o-run-end) has-vm) (vm-after none))
+(clause VM-81@326b45714442 (= op o-run-end) (broker-exits yes))
+(clause VM-81@326b45714442 (and (= op o-run-end) has-vm) (vm-after none))
 (not-modelled VM-82@4e50072be34f "Google's deletion after 5 hours is a property of every VM created; what the broker does once it is gone is VM-126")
 (clause VM-83@ff6a03e234ec (and on orphans) (sweep deletes))
 (clause VM-84@91325fc4a66e (and on found found-running keys-kept) (left-vm kept))
@@ -319,7 +316,7 @@
 
 (clause VM-59@625e895ae092 (and started cred-file) (mint-with credential-file))
 (clause VM-59@625e895ae092 (and started (not cred-file)) (mint-with adc))
-(clause VM-101@af7a909c8118 on (container-gets socket-only))
+(clause VM-101@7ae8fff77696 on (container-gets address-and-secret-only))
 (clause VM-107@2507ba2c550d on (agent-identity none-of-its-own))
 (clause SEC-69@0adc027cad27 self-refused (vm-exit e1) (vm-after none))
 (clause VM-108@e6c49c691a42 checking (quota-checked before-create))
@@ -330,4 +327,4 @@
 (clause SEC-71@cbfeaef23080 (and relays other-hostkey) (agent-login refused))
 (clause SEC-71@cbfeaef23080 (and probing other-hostkey) (broker-login refused))
 (clause SEC-72@296a214fbed2 (and creating (= ends r-hostkey)) (vm-exit e1) (vm-after none))
-(clause SEC-73@4bfa4bdb9f11 (and (= op o-run-end) hook) (run-dir deleted))
+(clause SEC-73@79cd34ce37cb (and (= op o-run-end) hook) (run-dir deleted))

@@ -20,7 +20,6 @@ imports it (SVC-83).
         status P PLUGIN                        its status command, the change on its input (POLL-44)
         view-provide P PLUGIN TYPE WHICH       a token of P's configuration without a role (CRED-11)
         suggest PLUGIN GROUP                   what PLUGIN suggests for the setting's value on its input (POLL-45)
-        page-forget PLUGIN RUN_ID              its page server's command, to remove what it kept of a run (SBX-25)
         agents                                 the agents' names
         agent-signed-in, agent-sign-in, agent-suggest AGENT; agent-models AGENT GROUP; agent-forget AGENT RUN_ID
                                                an agent's commands and hooks (AGS-11, AGS-12)
@@ -123,7 +122,6 @@ JOBS = {
     "credential-provider": (answer_job, run_jobs.credential_provider, False),
     "page-command": (answer_job, run_jobs.page_command, False),
     "page-server": (None, run_jobs.page_server, False),
-    "page-forget": (None, run_jobs.page_forget, False),
     "paths": (verdict_job, view_jobs.paths, False),
     "catalog": (verdict_job, held(view_jobs.catalog), True),
     "action": (verdict_job, held(view_jobs.action), True),

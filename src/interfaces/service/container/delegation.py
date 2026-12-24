@@ -17,7 +17,7 @@ import os
 import socket
 import threading
 
-VERSION = 1
+VERSION = 2
 DIR = os.environ.get("DELEGATION_DIR") or "/run/delegation"
 SOCKET = os.path.join(DIR, "sessions.sock")
 TIMEOUT = 120  # seconds an answer may take (starting a session asks the session daemon)

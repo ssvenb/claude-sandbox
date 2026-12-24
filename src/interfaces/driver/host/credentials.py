@@ -77,7 +77,7 @@ class RunCredentials:
         self.service = Credentials(None, self.env)
 
     def open(self) -> dict:
-        """open_run, once (SVC-34, CRED-01): {"credentials": the run's directory}; the run held from then on (SVC-76)."""
+        """open_run, once (SVC-34, CRED-01); the run held from then on (SVC-76)."""
         if self.opened is None:
             try:
                 self.opened = self.service.open_run(self.run, self.env, self.declared, self.providers)
@@ -87,8 +87,9 @@ class RunCredentials:
         return self.opened
 
     def mount(self) -> str:
-        """The spec's entry that mounts the run's credentials read-only at /run/credentials (SVC-40)."""
-        return f"mount:ro:{TARGET}:{self.open()['credentials']}"
+        """The spec's entry that mounts the run's credentials, a secret, read-only at /run/credentials (SVC-40)."""
+        self.open()
+        return f"secret:{TARGET}:credentials/{self.run}"
 
     def mint(self) -> None:
         """TOK-09, TOK-11: every timed credential minted for the first time, before the image is

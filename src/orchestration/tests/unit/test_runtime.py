@@ -11,8 +11,9 @@ GOOD = {"name": "sandbox-x", "image": "claude-agent:x"}
 
 def test_a_whole_workload_is_taken_as_it_is():
     full = {**GOOD, "labels": {"claude-sandbox.x": "1"}, "command": "find", "args": ["/m"], "env": {"A": ""}, "user": "1000:1000",
-            "workdir": "/w", "mounts": [{"source": {"host_path": "/h"}, "target": "/m", "readonly": True}], "features": ["kvm"],
-            "network": "none", "ports": [{"port": 80, "host_ip": "::1", "host_port": 8080}], "terminal": True, "input": True,
+            "workdir": "/w", "mounts": [{"source": {"host_path": "/h"}, "target": "/m", "readonly": True}, {"source": {"volume": "data/p", "path": "a/b"}, "target": "/v"},
+                                      {"source": {"secret": "sandbox/x", "keys": ["k"]}, "target": "/s"}], "features": ["kvm"],
+            "networks": [{"name": "n", "aliases": ["a"]}, {"name": "m"}], "ports": [{"port": 80, "host_ip": "::1", "host_port": 8080}], "terminal": True, "input": True,
             "unprivileged": True, "reaper": True, "cleanup": True, "host_services": True}
     assert set(full) == set(runtime.WORKLOAD)
     assert runtime.check("workload.run", full) == full
@@ -25,7 +26,17 @@ def test_a_whole_workload_is_taken_as_it_is():
     ("workload.run", {**GOOD, "name": "-x"}, "name"),
     ("workload.run", {**GOOD, "user": 1000}, "user"),  # always a string
     ("workload.run", {**GOOD, "workdir": "w"}, "workdir"),
-    ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "v"}, "target": "/m"}]}, "mounts: source: there is no field 'volume'"),
+    ("workload.run", {**GOOD, "network": "outbound"}, "no field 'network'"),
+    ("workload.run", {**GOOD, "networks": [{"name": "n", "kind": "x"}]}, "networks: there is no field 'kind'"),
+    ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "v"}, "target": "/m"}]}, "mounts: source: volume"),
+    ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "data/../x"}, "target": "/m"}]}, "mounts: source: volume"),
+    ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "data/x", "secret": "sandbox/x"}, "target": "/m"}]}, "mounts: source: a source is one of"),
+    ("workload.run", {**GOOD, "mounts": [{"source": {"secret": "sandbox/x", "path": "k"}, "target": "/m"}]}, "mounts: source: there is no field 'path'"),
+    ("workload.attach", {"name": "x", "eof": True}, "no field 'eof'"),
+    ("network.create", {"name": "n", "outbound": True, "host_access": True}, "one of the two"),
+    ("network.create", {"name": "n", "subnet": "10.0.0.0/8"}, "no field 'subnet'"),
+    ("volume.create", {"name": "/etc"}, "name"),
+    ("secret.remove", {"name": "sandbox/x", "key": "../y"}, "key"),
     ("workload.run", {**GOOD, "mounts": [{"source": {"host_path": "/a:b"}, "target": "/m"}]}, "host_path"),
     ("workload.run", {**GOOD, "ports": [{"port": 80, "host_port": 80}]}, "host_port"),
     ("workload.run", {**GOOD, "terminal": 1}, "terminal"),
@@ -49,6 +60,13 @@ def test_SEC_92_a_refused_environment_is_refused_without_its_value(env):
     with pytest.raises(Refused) as refused:
         runtime.check("workload.run", {**GOOD, "env": env})
     assert "TOKEN" in str(refused.value) and "hunter2" not in str(refused.value)
+
+
+@pytest.mark.parametrize("data", ["s3cret", b"s3cret" * 110_000, None])
+def test_SEC_92_a_secrets_value_that_is_refused_is_not_repeated(data):
+    with pytest.raises(Refused) as refused:
+        runtime.check("secret.put", {"name": "sandbox/x", "key": "k", "data": data})
+    assert "data: bytes, at most 640 KiB" in str(refused.value) and "s3cret" not in str(refused.value)
 
 
 def test_a_refused_request_asks_the_backend_nothing(monkeypatch):

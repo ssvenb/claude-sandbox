@@ -13,6 +13,8 @@ import time
 from cryptography.hazmat.primitives import serialization
 from support.harness import load
 
+from acceptance.services import run_credentials
+
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 NAME = "sandbox-vm-abc123"
 
@@ -156,10 +158,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
     assert options.get("user") == "agent", options
     identity = options["identityfile"].replace("~", home, 1)
     assert identity.startswith("/run/credentials/"), identity  # VM-73
-    mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
-    source = [src for mode, target, src in mounts if target == "/run/credentials" and mode == "ro"]
-    assert source, mounts
-    identity = source[0] + identity[len("/run/credentials"):]
+    identity = str(run_credentials(stage)) + identity[len("/run/credentials"):]
     assert not (gcp.agent_home / ".ssh/gcp-vm").exists(), "VM-73: the agent's key was written to ~/.ssh/gcp-vm"
     key = gcp.vm("key").stdout.decode()
     assert open(identity).read() == key and stat.S_IMODE(os.stat(identity).st_mode) == 0o600

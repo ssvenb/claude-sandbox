@@ -58,9 +58,14 @@ def ok(text: str, file=None) -> None:
     say(f"  ✓ {text}", file=file)
 
 
+def warning(component: str, message: str) -> str:
+    """The line a warning is said with (LOG-02)."""
+    return f"⚠️  {component}: {message}"
+
+
 def warn(component: str, message: str) -> None:
     """LOG-02: `⚠️  COMPONENT: MESSAGE` on standard error, and the caller goes on."""
-    print(f"⚠️  {component}: {message}", file=sys.stderr, flush=True)
+    print(warning(component, message), file=sys.stderr, flush=True)
 
 
 # A refusal that names who refuses first, as the sandbox's stage helpers and interfaces do ("Plugin

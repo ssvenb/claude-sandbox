@@ -6,9 +6,9 @@ the sandbox's code reaches a service (SVC-47), the standard library alone.
     client.call("put", name="vm-key", data="…")   the op's result, or Error (.kind, .message)
     with client.line() as line: line.call(…)  several requests on one connection, in their order
 
-Each call is a connection of its own to the service's address (SVC-71): hello first, by which the service
-proves that it is the user's (SEC-97, SEC-98) and whose ops are checked against the call (SVC-49), then the
-request and its answer. A service that does not answer there within 10 s of the first try fails the call,
+Each call is a connection of its own to the service's address (SVC-71), sealed with the key the caller's token gives
+there, by which the service proves that it is the user's (SEC-97, SEC-98): hello first, whose ops are checked against
+the call (SVC-49), then the request and its answer. A service that does not answer there within 10 s of the first try fails the call,
 naming the service, its address and its systemd user unit; the client never starts a daemon itself (SVC-08).
 One that goes before it answers fails it too, and it is not asked again (SVC-80). Each service offers typed
 wrappers on it, a function per op (SVC-48: the modules beside this one).

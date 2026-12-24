@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The plugin data service (DATA-01..DATA-09), PLG-53,
 SECURITY.md's DATA-11 and DATA-12, and the service-wide requirements (SVC-02, SVC-10, SVC-12, SVC-15,
-SVC-28, SVC-31, SVC-34..SVC-37) as they hold of the plugin data service: its daemon started as its
+SVC-31, SVC-34..SVC-37) as they hold of the plugin data service: its daemon started as its
 unit starts it (service.json's command) and spoken to on its socket as any client would
 (acceptance/services.py), the run opened and closed by the driver (open_run, close_run, forget_run);
 and a run end to end (conftest.py's `cred`) whose plugins keep entries through `run.data`, read back
@@ -91,7 +91,7 @@ def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_p
     a run's container."""
     with up(data).wire() as w:
         hello = ok(w.call("hello"))
-    assert hello.get("service") == "plugin-data" and hello.get("v") == 1, hello
+    assert hello.get("service") == "plugin-data" and hello.get("v") == 2, hello
     ops = hello["ops"]
     assert set(OPS) <= set(ops), f"PLG-53: missing {sorted(set(OPS) - set(ops))}"
     for name in OPS:
@@ -108,25 +108,13 @@ def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_p
     assert ops["append"]["args"].get("line") == {"type": "string", "required": True}, ops["append"]
 
 
-# --- SVC-28, SVC-31 -------------------------------------------------------------------------------
+# --- SVC-31 (SVC-28: test_sealed_connections.py) -------------------------------------------------------------------------------
 
 def test_SVC_31_a_runs_plugin_whose_run_is_not_open_is_refused_each_op_naming_caller_and_op(data):
     """SVC-31: plugin:keeper@<run> while its run is not open: each data op refused, naming both."""
     for op in OPS:
         err = error(call(data, KEEPER, op, **args_of(op)), "refused")
         assert KEEPER in err["message"] and op in err["message"], (op, err)
-
-
-def test_SVC_28_a_token_that_is_not_valid_is_refused_by_the_plugin_data_service(data):
-    """SVC-28: a token of another key: refused, naming the op and saying the token is not valid."""
-    import hashlib
-    import hmac
-    opened(data, RUN)
-    bad = KEEPER + "." + hmac.new(b"k" * 32, KEEPER.encode(), hashlib.sha256).hexdigest()
-    with data.wire(bad) as w:
-        ok(w.call("hello"))
-        err = error(w.call("get", args_of("get")), "refused")
-    assert "get" in err["message"] and "not valid" in err["message"], err
 
 
 # --- DATA-01, DATA-02, DATA-03 ---------------------------------------------------------------------

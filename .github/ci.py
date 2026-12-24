@@ -39,13 +39,17 @@ JOBS = (
     ("agents/", "plugins"),
 )
 # The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
-# core: a part's `components`, shell patterns. plugins: a part's `take`, folders or files, each run
+# core: a part's `components`, shell patterns, and, where its tests share no state within a file, `dist`: how pytest-xdist deals
+# them out ("load": test by test, else file by file). plugins: a part's `take`, folders or files, each run
 # where the job's folders hold it; the part whose take is empty runs the rest, less what others take.
 PARTS = {
     "core": [
         {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
         {"part": "services", "components": "src/services"},  # their limits of 10 and 30 s, waited out: a part of its own
-        {"part": "the other layers", "components": "src/broker src/common src/interfaces src/orchestration src/storage"},
+        # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
+        # one file, each test with names and an address range of its own.
+        {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
+        {"part": "the other layers", "components": "src/common src/interfaces"},
     ],
     "plugins": [
         {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},

@@ -82,7 +82,7 @@ def test_a_run_builds_the_sessions_image_and_starts_its_container_attached(host)
                                 sandbox.KIND_LABEL: "project", sandbox.NAME_LABEL: "app"},
                      "args": {"AGENT": "claude", "ENABLED_PLUGINS": "demo"}}
     assert workload == {"name": "sandbox-0a1b2c", "image": image, "env": {"RUN_ID": "0a1b2c", "FROM_STAGE": "1"},
-                        "mounts": [], "features": ["tun"], "ports": [], "input": True, "terminal": True,
+                        "mounts": [], "networks": [], "features": ["tun"], "ports": [], "input": True, "terminal": True,
                         "cleanup": True, "host_services": True, "reaper": True}  # AGT-89: an init process as PID 1
 
 

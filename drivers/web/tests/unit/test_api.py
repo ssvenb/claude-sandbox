@@ -246,7 +246,6 @@ def group_chat(sid="g1"):
 def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeypatch):
     forgotten = []
     monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
-    monkeypatch.setattr(plugins, "end_servers", lambda *_: pytest.fail("no servers"))
     monkeypatch.setattr(plugins, "plugin_command", lambda *_: pytest.fail("no plugins"))
     monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or [])
     state.sessions["g1"] = group_chat()
@@ -264,7 +263,7 @@ def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_u
     monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": forgotten.append(run_id) or [])
     monkeypatch.setattr(plugins, "offers", lambda s, said=None: ["close the pull request"])
     monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: tidied.append((s.id, urls)) or [])
-    monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append(run_id) or [])
+    monkeypatch.setattr(plugins, "end_servers", ended.append)
     lead = state.sessions["g1"] = group_chat()
     lead.run_id = "abc123"
     for sid, run_id, parent in (("k1", "111111", "abc123"), ("k2", "222222", "abc123"), ("k3", "333333", "ffffff")):
@@ -276,7 +275,7 @@ def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_u
     assert all(k.told == [("stop",)] for k in kids)
     # Theirs first, so that whether the orchestrator's run is kept is decided on what is left of them (SVC-56).
     assert tidied == [("k1", []), ("k2", []), ("g1", [])]  # nothing of theirs tidied up
-    assert forgotten == ["111111", "222222", "abc123"] and ended == ["111111", "222222"]
+    assert forgotten == ["111111", "222222", "abc123"] and ended == ["111111", "222222", "abc123"]
 
 
 def test_an_orchestrators_session_whose_run_goes_on_leaves_its_sessions(api, monkeypatch):
@@ -317,12 +316,14 @@ def test_a_deletion_tidies_up_what_the_refreshed_view_offers_not_an_older_one(ap
 
 
 def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
+    """What they kept for it goes with the run, as it is forgotten (WEB-112), and what of that failed is said."""
     ended = []
-    monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append((project, run_id)) or ["vs-code: busy"])
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id, project="": ["could not remove everything"])
+    monkeypatch.setattr(plugins, "end_servers", ended.append)
     state.sessions["c2"] = Chat("c2")  # the run goes on in another session
     assert api.delete("/api/sessions/c1").json() == {"failed": []} and ended == []
-    assert api.delete("/api/sessions/c2").json() == {"failed": ["vs-code: busy"]}
-    assert ended == [("proj", "0a1b2c")]
+    assert api.delete("/api/sessions/c2").json() == {"failed": ["could not remove everything"]}
+    assert ended == ["0a1b2c"]
     state.sessions["c3"] = Chat("c3")
     state.sessions["c3"].run_id = None  # never got a run
     assert api.delete("/api/sessions/c3").json() == {"failed": []} and len(ended) == 1

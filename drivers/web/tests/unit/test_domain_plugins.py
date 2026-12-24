@@ -53,9 +53,9 @@ def polling(monkeypatch):
 @pytest.fixture
 def asked(monkeypatch):
     """The driver interface's pages stood in for: each call, in `asked`; what a command, a server (its path, else a path of
-    its run and plugin) and a run's end answer, in `.command`, `.server`, `.forget`, an exception raised."""
+    its run and plugin) answer, in `.command`, `.server`, an exception raised."""
     class Asked(list):
-        command, server, forget = None, None, []
+        command, server = None, None
     asked = Asked()
 
     def answer(op, said, *args):
@@ -65,7 +65,6 @@ def asked(monkeypatch):
         return said
     monkeypatch.setattr(plugins.pages, "command", lambda *args: answer("command", asked.command, *args))
     monkeypatch.setattr(plugins.pages, "server", lambda run_id, plugin: answer("server", asked.server or f"/s/{run_id}/{plugin}/socket", run_id, plugin))
-    monkeypatch.setattr(plugins.pages, "forget", lambda *args: answer("forget", asked.forget, *args))
     monkeypatch.setattr(plugins, "servers", {})
     return asked
 
@@ -504,13 +503,8 @@ def test_a_plugins_server_that_will_not_start_says_why_and_is_asked_for_again(as
     assert len(asked) == 2 and plugins.servers == {}
 
 
-def test_a_runs_end_has_each_server_remove_what_it_kept(asked):
-    """end_servers(): the run's servers ended with it on the sandbox service (SBX-24); each of the project's plugins that has one is
-    named, started or not (SBX-25); what failed is its answer. Another run's servers are known still."""
-    state.described["/p"] = {"servers": {"q": ["serve", "b"], "p": ["serve", "a"]}}
+def test_a_runs_servers_are_known_no_more_once_it_is_over_and_another_runs_still(asked):
     for key in (("p", "a0a0a0"), ("q", "a0a0a0"), ("p", "b1b1b1")):
         plugins.servers[key] = "/x", time.monotonic()
-    asked.forget = ["q: still busy"]
-    assert plugins.end_servers("/p", "a0a0a0") == ["q: still busy"]
-    assert asked == [("forget", "a0a0a0", ["p", "q"])] and list(plugins.servers) == [("p", "b1b1b1")]
-    assert plugins.end_servers("/gone", "a0a0a0") == [] and len(asked) == 1  # a project no longer described: none to name
+    plugins.end_servers("a0a0a0")
+    assert asked == [] and list(plugins.servers) == [("p", "b1b1b1")]

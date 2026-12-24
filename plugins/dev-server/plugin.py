@@ -132,7 +132,8 @@ def start(run):
     # The demo container, a workload of the runtime port. Its env holds what the plugins pass it (tokens).
     base = workload(spec)
     request = {**base, "name": name, "cleanup": True, "command": "/opt/plugins/dev-server/bin/demo-server",
-               "mounts": base["mounts"] + [{"source": {"host_path": mirror}, "target": "/workspace", "readonly": False}],
+               "mounts": base["mounts"] + [{"source": {"volume": mirror}, "target": "/workspace", "readonly": False}],
+               "outbound": True,  # what it serves may fetch what it needs, over a network of its own (NET-04)
                "ports": base["ports"] + [{"port": port, "host_ip": bind}],
                "env": {**base["env"], "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),

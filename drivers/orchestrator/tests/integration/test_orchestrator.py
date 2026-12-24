@@ -89,7 +89,7 @@ def world(tmp_path, short_tmp, monkeypatch):
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
     world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
-    world.env, world.mcp = env, mcp
+    world.env, world.mcp, world.executor = env, mcp, agents.beside
     yield world
     mcp.stdin.close()
     mcp.wait(10)
@@ -201,7 +201,11 @@ def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world,
     the test's stand-in: the plugins are tested on their own), is no change and no part of an answer."""
     monkeypatch.setattr(main, "LOOK", 0.05)
     monkeypatch.setattr(main, "AGAIN", -1)  # each wait here read the previous answer (ORC-112: its own test)
+    # The polling service's executor is the test's own, there first: the user's, which the agent service has here, tries every
+    # service twice a second, and one of the two alone gets to it (JOB-10).
+    world.executor.stop()
     served = Served(short_tmp, monkeypatch, env=world.env)
+    world.executor.start()
     served.world.project("app", sources=(("github", "pulls", 3600),))
 
     def pull(status):

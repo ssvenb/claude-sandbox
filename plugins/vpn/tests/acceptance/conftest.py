@@ -43,6 +43,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, FakeDocker, load
 
+from acceptance.services import run_credentials
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fake_anyconnect  # noqa: E402  the tests' own stand-in, beside this file
@@ -283,11 +285,8 @@ def booted(sb, short_tmp):
         stock.chmod(0o755)
         entries = list(stage.spec.entries)
         handed = dict(e[4:].split("=", 1) for e in entries if e.startswith("env:") and "=" in e)
-        for e in entries:
-            if e.startswith("mount:ro:/run/credentials:") or e.startswith("mount:rw:/run/credentials:"):
-                source = Path(e.split(":", 3)[3])
-                for f in source.iterdir() if source.is_dir() else []:
-                    shutil.copy(f, root / "run/credentials" / f.name)
+        for f in run_credentials(stage).iterdir():
+            shutil.copy(f, root / "run/credentials" / f.name)
         # NetBird's client: its daemon is up once its socket is there; `up` records its arguments.
         sock = socket.socket(socket.AF_UNIX)
         sock.bind(str(root / "var/run/netbird.sock"))

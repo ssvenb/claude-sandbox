@@ -3,18 +3,18 @@
 `orchestrator.smt2` models REQUIREMENTS.md's Plugins › orchestrator, › Orchestrator runs, › Tools,
 › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator (SPEC-36):
 how a run of a role that orchestrates its group (the core's `orchestrates`, ORC-222) starts, on no project or on one of the group's projects (ORC-231), with the orchestrator plugin on or off, how the delegation service checks and answers
-the requests on the run's socket and hands them to the orchestrator driver, which does the work (ORC-295),
-how a `wait_sessions` call is answered, what becomes of the run's socket and its sessions as it ends, and
+the requests of the run's container and hands them to the orchestrator driver, which does the work (ORC-295),
+how a `wait_sessions` call is answered, what becomes of the run's requests and its sessions as it ends, and
 of the sockets as the service starts again, and how the orchestrator driver connects.
 
-The diagrams show one orchestrator run, one request on its socket, one `wait_sessions` call, one
+The diagrams show one orchestrator run, one request of its container, one `wait_sessions` call, one
 start of the delegation service and one of the orchestrator driver. Each transition is labelled with its condition and the requirements
 whose clauses give it. What the sessions run with (ORC-67, ORC-70), how the lists and the web UI show
 them (ORC-69, ORC-78) and the tokens of the run (ORC-53, ORC-54) hold throughout, and are not
 drawn. A group's run started on a project stays the group's run of its role, shown in the orchestrators
 band (ORC-232), and a resumed one keeps its project and branch (ORC-235).
 
-## A run and its socket
+## A run and its requests
 
 ```mermaid
 stateDiagram-v2
@@ -30,9 +30,9 @@ stateDiagram-v2
     state "Orchestrator run's sandbox set up" as Ready
     state "Stopped with an error message" as Stopped
     state "Asking the delegation service" as Asking
-    state "Running, socket mounted read-only at /run/delegation" as Running
-    state "Ended: socket closed, sessions run on" as Ended
-    state "Deleted: socket closed, sessions deleted" as Deleted
+    state "Running, its container reaching the service with its own key" as Running
+    state "Ended: its requests taken no more, sessions run on" as Ended
+    state "Deleted: its requests taken no more, sessions deleted" as Deleted
 
     [*] --> Asked
     Asked --> Off : plugin's enabled not set (ORC-01) or false (ORC-03) — ORCHESTRATES=1 where the role orchestrates (ORC-222)
@@ -53,10 +53,10 @@ stateDiagram-v2
     Starting --> Asking : otherwise (ORC-61)
     Asking --> Stopped : the service does not answer, how to start it named (ORC-63)
     Asking --> Stopped : it answers, no orchestrator driver connected within 10 s, its unit named (ORC-296)
-    Asking --> Running : it answers, the driver connected: the run's socket mounted (ORC-61, ORC-56)
+    Asking --> Running : it answers, the driver connected: the run's requests taken (ORC-61, ORC-56)
     Running --> Running : a request (below)
-    Running --> Ended : stopped, its agent exits or it fails: the plugin closes it (ORC-62, ORC-71)
-    Running --> Ended : host stage gone: the service closes it within 10 s (ORC-77, ORC-71)
+    Running --> Ended : stopped, its agent exits or it fails: the plugin ends that (ORC-62, ORC-71)
+    Running --> Ended : host stage gone: the service ends that within 10 s (ORC-77, ORC-71)
     Running --> Deleted : the user deletes it (ORC-103)
     Ended --> Running : resumed, the same run id: list_sessions holds its sessions (ORC-72)
     Plain --> [*]
@@ -67,11 +67,11 @@ stateDiagram-v2
     Deleted --> [*]
 ```
 
-## A request on the socket
+## A request of the run's container
 
 ```mermaid
 stateDiagram-v2
-    state "Request on the socket" as Arrived
+    state "Request of the run's container" as Arrived
     state "Handed to the orchestrator driver" as Request
     state "Answered failed, the driver's unit or the doubt named" as Failed
     state "Refused" as Refused
@@ -190,7 +190,7 @@ stateDiagram-v2
     [*] --> SvcStart
     SvcStart --> SvcStopped : its directory not the user's own, or a link (SEC-59)
     SvcStart --> SvcStopped : its address is in use (ORC-161)
-    SvcStart --> Serving : otherwise (ORC-58), each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
+    SvcStart --> Serving : otherwise (ORC-58), each run whose requests it took: taken again where its host stage runs, no more where not (ORC-64)
     SvcStopped --> [*]
 ```
 

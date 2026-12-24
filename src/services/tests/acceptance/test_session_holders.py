@@ -192,7 +192,7 @@ def test_SBX_27_stopped_while_its_holder_is_away_the_session_is_hung_up_once_it_
 def test_SVC_31_a_holder_may_ask_nothing_of_another_session(sandbox, session):
     """SVC-31: holder@<one> naming another session is refused, naming the caller and the op, and gets nothing of it."""
     one, other = session("one"), session("other")
-    with sandbox.wire(None) as w:
+    with sandbox.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     [op] = [n for n, o in ops.items() if o["callers"] == ["holder"]]
     sample = {"string": other.id, "integer": 0, "number": 0, "boolean": False, "object": {}, "array": []}
@@ -265,7 +265,7 @@ def test_SBX_29_a_holder_of_a_session_the_service_does_not_keep_ends_it_and_itse
 
 def test_SBX_29_a_holder_of_no_session_is_refused(sandbox):
     """SBX-29: a valid token of holder@<session> for a session the service never kept: refused."""
-    with sandbox.wire(None) as w:
+    with sandbox.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
     named = [n for n, o in ops.items() if o["callers"] == ["holder"]]
     assert len(named) == 1, f"SBX-27: the op a holder connects with: {named}"

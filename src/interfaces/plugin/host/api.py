@@ -80,7 +80,6 @@ from interfaces.service.host.credentials import DEFAULT_TIMEOUT, WHICH, Credenti
 from interfaces.service.host.helpers import Helpers, Refused, tell
 from interfaces.service.host.plugin_data import PluginData
 
-from . import mirror
 from .plugins import PLUGIN_PY, Plugin
 
 
@@ -239,8 +238,8 @@ class Api:
         """The plugin's HTTP server for a run (PLG-32), a job of its executor's (SBX-23), which the web server asks for
         on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
         guard: run with the run's id in WEB_RUN_ID, it listens on the unix socket WEB_SOCKET names,
-        its paths under WEB_BASE. Once the run's last session is deleted it is stopped, and run once
-        more with WEB_DELETE=1, to remove whatever it kept for the run."""
+        its paths under WEB_BASE. Once the run is over it is stopped; what it is to keep for a resumed one it
+        keeps in volumes of the plugin's (plugin_volume, SBX-37), which go as the run is deleted for good."""
         if self.server_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a server twice.")
         self.server_argv = self._argv("server", argv)
@@ -425,7 +424,6 @@ class Run(Helpers):
         self.dir = Path(directory)
         self.kind = kind
         self.plugins = list(plugins)  # the run's enabled plugins, in priority order
-        self.env["WORKSPACE_MIRROR"] = mirror.current(self)
 
     # --- the credentials service, as the plugin (or the agent) of the run --------------------------
 
@@ -520,21 +518,7 @@ class Run(Helpers):
 
     plugin_config = config
 
-    # --- later in the run: what changed since the plugin's turn --------------------------------
-
-    def after_host_stages(self, fn) -> None:
-        super().after_host_stages(self._current(fn))
-
-    def on_exit(self, fn) -> None:
-        super().on_exit(self._current(fn))
-
-    def _current(self, fn):
-        """`fn`, with what of `env` a later stage may have changed (WORKSPACE_MIRROR: the mirror a
-        later plugin asked for) as it is when `fn` runs, not as it was in the plugin's turn."""
-        def current():
-            self.env["WORKSPACE_MIRROR"] = mirror.current(self)
-            fn()
-        return current
+    # --- beside the sandbox ---------------------------------------------------------------------
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""
@@ -560,14 +544,6 @@ class Run(Helpers):
         login), for a container of the run's beside it to take too, as plugin_spec gives a sibling
         plugin's (dev-server's demo with agentHome, DEV-66)."""
         return agent_service.agent_home_spec(self)
-
-    def workspace_mirror(self) -> str:
-        """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
-        its path, in env["WORKSPACE_MIRROR"] too."""
-        self.env["WORKSPACE_MIRROR"] = mirror.workspace_mirror(self)
-        if self.spec.remote(self) is not None:  # the run's, as the sandbox service keeps it (SBX-08)
-            self._tell("workspace_mirror", path=self.env["WORKSPACE_MIRROR"])
-        return self.env["WORKSPACE_MIRROR"]
 
     def credential_proxy_serve(self, instance: str, routes) -> str:
         """The core credential proxy for these routes (a list, or its JSON): its directory."""

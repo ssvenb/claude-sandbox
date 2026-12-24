@@ -71,10 +71,13 @@ class Host:
         (self.stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{self.logfile}"\n{body}')
         (self.stubs / name).chmod(0o755)
 
-    def docker(self, running=""):
-        """docker, with `running` the ids `docker ps -q` gives (none: no container runs)."""
-        self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
-                            'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
+    def docker(self, running="", version="28.0.4", networks=""):
+        """docker, of Engine `version` (`docker version --format '{{.Server.Version}}'`: how install-host.sh asks, INST-146), with `running`
+        the ids `docker ps -q` gives (none: no container runs) and no networks of its own; `networks`: a docker that is asked
+        for them instead (`docker network …`: a real one, whose routes this machine has)."""
+        self.stub("docker", f'case "$1" in version) echo "{version}"; exit 0 ;; network) ' + (f'exec "{networks}" "$@"' if networks else "exit 0") + ' ;; esac\n'
+                            'case "$1 $2 $3" in "info --format {{json .}}") '
+                            f'echo \'{{"ServerVersion": "{version}", "Runtimes": {{"runc": {{}}, "sysbox-runc": {{}}}}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
                             f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
 
     def root(self, user="svc"):

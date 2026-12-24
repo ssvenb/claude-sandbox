@@ -254,7 +254,8 @@ def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
     stopped = terminals.run("--stop", "0a1b2c")
     assert (stopped.returncode, stopped.stderr) == (0, "") and stopped.stdout.startswith("Stopped ")
     assert terminals.listed() == []
-    assert ["rm", "--force", "sandbox-0a1b2c"] in terminals.fake.calls()  # its container goes with it
+    calls = terminals.fake.calls()  # its container goes with it
+    assert "sandbox-0a1b2c" in [c[1] for c in calls if c[0] == "create"] and ["rm", "--force", f"{1:064x}"] in calls
     missing = terminals.run("--stop", "0a1b2c")
     assert missing.returncode == 1 and "no session '0a1b2c'" in missing.stderr
 

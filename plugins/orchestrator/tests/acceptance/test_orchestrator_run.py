@@ -155,24 +155,21 @@ def test_ORC_296_a_driver_that_connects_within_10_s_lets_the_run_go_on(run_sh, r
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
 
 
-@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
-def test_ORC_87_SEC_98_what_is_not_the_users_delegation_service_stops_the_run_and_is_sent_nothing(run_sh, sb, proof):
-    """ORC-87, SEC-98 (SECURITY.md): what answers at the delegation service's address gives no proof that it is the
-    user's, a wrong one, or one of another nonce: the run stops with an error message that names the service and its
+@pytest.mark.parametrize("holds", ["none", "wrong", "another"])
+def test_ORC_87_SEC_98_what_is_not_the_users_delegation_service_stops_the_run_and_is_sent_nothing(run_sh, sb, holds):
+    """ORC-87, SEC-98 (SECURITY.md): what answers at the delegation service's address answers in plain JSON, or does the handshake
+    with a key of its own or another service's: the run stops with an error message that names the service and its
     address and says that what answers there is not the user's service, before its container starts, having sent it
-    neither a token nor anything of the run's environment: `hello` alone, with the caller's identity and a nonce."""
+    nothing of a request."""
     host_environment(sb.home, {"PATH": os.environ["PATH"]})
     sb.env["OF_THE_RUN"] = "a-secret-of-the-runs-environment"
-    with StandIn(sb.home, DELEGATION_SERVICE, {"open_run": {"args": {}, "stream": False, "callers": ["driver"]}}, proof=proof) as theirs:
+    with StandIn(sb.home, DELEGATION_SERVICE, {"open_run": {"args": {}, "stream": False, "callers": ["driver"]}}, holds=holds) as theirs:
         done = run_sh("--group", "test", config=orchestrator())
-        heard = list(theirs.heard)
+        assert theirs.tries, "the run never asked the delegation service"
+        assert theirs.heard == [], f"SEC-98: sent {theirs.heard}"
     assert done.returncode != 0 and done.created == [], f"ORC-87: the run went on:\n{done.stderr}"
     assert shown(theirs.address) in done.stderr and "delegation" in done.stderr, f"SEC-98: {done.stderr}"
     assert re.search(r"not (the user's|your)", done.stderr), f"SEC-98: not said that it is not the user's service:\n{done.stderr}"
-    assert heard, "the run never asked the delegation service"
-    for request in heard:
-        assert request.get("op") == "hello" and set(request.get("args") or {}) <= {"identity", "nonce"}, f"SEC-98: sent {request}"
-        assert "token" not in request and "a-secret" not in json.dumps(request), f"SEC-98: sent {request}"
 
 
 # What the run's container does with its socket (SVC-26, ORC-216), stood in for as the container starts:
@@ -209,7 +206,7 @@ def ask(path, request):
         os.close(fd)
         s.close()
 for path in socks:
-    hello = {"v": 1, "op": "hello", "args": {}}
+    hello = {"v": 2, "op": "hello", "args": {}}
     said["answers"].append([ask(path, [hello, r]) for r in json.load(open(os.environ["ASK"]))])
 json.dump(said, open(os.environ["SAID"], "w"))
 """
@@ -227,7 +224,7 @@ def container(sb, run_sh):
     class Container:
         @staticmethod
         def ask(requests):
-            (sb.tmp / "ask.json").write_text(json.dumps([{"v": 1, **r} for r in requests]))
+            (sb.tmp / "ask.json").write_text(json.dumps([{"v": 2, **r} for r in requests]))
 
         @staticmethod
         def said():
@@ -256,9 +253,9 @@ def test_ORC_216_the_runs_socket_serves_the_tools_as_service_interface_ops_of_th
 
 
 def test_ORC_216_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):
-    """ORC-216, SVC-26, SVC-27: the container (whatever token it sends) may not call delegation_serve:
+    """ORC-216, SVC-26, SVC-27: the container may not call delegation_serve:
     refused with the kind `refused`."""
-    container.ask([{"op": "delegation_serve", "args": {}, "token": "plugin:orchestrator@abc123.00"}])
+    container.ask([{"op": "delegation_serve", "args": {}}])
     done = run_sh("--group", "test", config=orchestrator())
     assert done.returncode == 0, done.stderr
     said = container.said()

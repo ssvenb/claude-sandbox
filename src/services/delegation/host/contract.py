@@ -10,7 +10,7 @@ delegation.py), and mounts the directory it answers with read-only at /run/deleg
 asks it to close that socket once the run is over (`delegation_serve` with `close`).
 
 A run's socket, in the container, speaks the service interface's wire (hello first; then
-{"v": 1, "op": <tool>, "args": {…}}, answered {"ok": …} or {"error": {"kind", "message"}}), every
+{"v": 2, "op": <tool>, "args": {…}}, answered {"ok": …} or {"error": {"kind", "message"}}), every
 request on it the run's container's (container@<run>, SVC-26). Nothing it sends is trusted: every
 name and text is data, checked here for its shape (a request of another shape: the kind
 bad_request; one naming no tool: unknown_op, ORC-159) and by the driver for what it may reach
@@ -61,7 +61,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = 1
+VERSION = 2
 DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # whose unit ORC-296 and ORC-297 have a refusal name
 SOCKET = "sessions.sock"           # its name in the directory mounted into the container
 CONTAINER_DIR = "/run/delegation"  # where that directory is in the container

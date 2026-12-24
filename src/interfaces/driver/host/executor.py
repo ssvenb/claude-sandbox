@@ -221,7 +221,7 @@ class Kind(NamedTuple):
 
 
 KINDS = {
-    "stage": Kind((1,), kept=True), "page-command": Kind((2, 3)), "page-server": Kind((1,), kept=True), "page-forget": Kind((2,)),
+    "stage": Kind((1,), kept=True), "page-command": Kind((2, 3)), "page-server": Kind((1,), kept=True),
     "mint": Kind((3,)), "provide": Kind((3,)), "gives": Kind((2,)), "view-provide": Kind((4,)), "credential-provider": Kind((2,)),
     "paths": Kind((0,)), "catalog": Kind((1,)), "action": Kind((4,)), "worker": Kind((3,), lines=True), "status": Kind((2,)),
     "suggest": Kind((2,)), "agents": Kind((0,)), "agent-signed-in": Kind((1,)), "agent-sign-in": Kind((1,), lines=True),

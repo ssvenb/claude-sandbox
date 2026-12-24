@@ -21,13 +21,21 @@ from services.interface import wire
 HOLDER = REPO / "src/services/sandbox/host/holder.py"
 
 
+class There(StandIn):
+    """What stands in for the service, with `.line` the sealed connection the holder asked on last."""
+
+    def _answered(self, line, conn, request):
+        self.line = line
+        return super()._answered(line, conn, request)
+
+
 class Service:
     """The sandbox service, stood in for: `.start` the byte it asks a holder's output from; `.refuse`, a reason it refuses it
     for; `.asked` each hold_session's args; `.out`, `.exit` what it was told; `.send(message)` told the holder."""
 
     def __init__(self, home):
         self.start, self.refuse, self.asked, self.out, self.exit = 0, None, [], b"", None
-        self.there = StandIn(home, "sandbox", answer=self._answer)
+        self.there = There(home, "sandbox", answer=self._answer)
 
     def _answer(self, request):
         if request.get("op") == "hold_session":
@@ -43,7 +51,7 @@ class Service:
         return []
 
     def send(self, message) -> None:
-        self.there.conns[-1].sendall(wire.encode({"event": message}))
+        self.there.line.sendall(wire.encode({"event": message}))
 
     def until(self, text: str) -> str:
         until(lambda: text in self.out.decode(errors="replace"))

@@ -9,11 +9,14 @@ import contextlib
 import os
 import sys
 import tempfile
+import time
+from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages
 from interfaces.driver.host.credentials import RunCredentials, service_run
 from interfaces.driver.host.holds import Hold
+from interfaces.driver.host.run_job import Relay
 from interfaces.driver.host.plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
@@ -36,7 +39,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
     with captured() as (out, err):
         stage = Stage(env)
         credentials = None
-        code = 0
+        code, files = 0, {}
         try:
             try:
                 enabled = [found[name] for name in plugin_names]
@@ -51,6 +54,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
                 if host:
                     agents.host_stage(agent_api, stage.spec, agent_run)
                 stage.after_host_stages()
+                files = handed(stage.spec.entries, env)
                 minted(stage, credentials)
                 if during is not None:
                     during(stage)
@@ -59,7 +63,20 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)
             code = 1
-    return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build))
+    return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build), files=files)
+
+
+def handed(entries: list, env: dict) -> dict:
+    """What pass_files handed the sandbox, as its container finds it: {container directory: {name: bytes}}, read off the secrets the
+    sandbox service keeps them in while the run is open."""
+    found = {}
+    for entry in entries:
+        kind, _, rest = entry.partition(":")
+        if kind == "secret":
+            target, _, secret = rest.partition(":")
+            folder = Path(env["HOME"]) / wire.STATE / "sessions/secrets" / secret.removeprefix("sandbox/")
+            found[target] = {file.name: file.read_bytes() for file in sorted(folder.iterdir())}
+    return found
 
 
 def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
@@ -119,15 +136,30 @@ class Opened:
 
     def __init__(self, service, run: str, env: dict):
         self.service, self.run, self.env, self.opened, self.hold = service, run, env, None, None
+        self.plugins = None  # as open_run takes them, for a stage whose spec is the service's (support/plugins.py's hosted)
 
     def open(self):
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env)
-                self.hold = Hold(self.service.client, self.run)
+                self.opened = self.service.open_run(self.run, self.env, agent=self.env.get("AGENT"), plugins=self.plugins)
+                self.relay = Relay()  # what the service says of its mirror, as a run's process hands it on (SBX-20)
+                self.hold = Hold(self.service.client, self.run, self.relay.heard)
+                self._ready()
             except Error as e:
                 raise Die(e.message) from None
         return self.opened
+
+    def _ready(self, within: float = 20.0) -> None:
+        """Once a run of its id from before has ended with all it had, until when no hook of this one's runs (SBX-26)."""
+        job, end = RunSandbox(signed(f"agent:{self.env.get('AGENT') or 'claude'}@{self.run}", self.env), self.env), time.monotonic() + within
+        while True:
+            try:
+                job.client.call("go_wait", wait=0)
+                return
+            except Error as e:
+                if e.kind != "refused" or time.monotonic() > end:
+                    raise
+            time.sleep(0.05)
 
     def close(self):
         if self.opened is not None:
@@ -136,6 +168,7 @@ class Opened:
             except Error:
                 pass
             self.hold.finish()
+            self.relay.stop()
 
 
 # Each service: (its name on the wire, its directory, its folder in src/services).

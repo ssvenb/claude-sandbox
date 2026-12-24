@@ -21,7 +21,7 @@ from .runs import environ
 from .scopes import group_file, settings_dir, system_file
 
 # The core's, which a view has none of or takes from the project alone: never the executor's environment's.
-CORE = ("REPO_URL", "RUN_BRANCH", "PUSH_PATHS", "PUSH_DENIED_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
+CORE = ("REPO_URL", "RUN_BRANCH", "PUSH_PATHS", "PUSH_DENIED_PATHS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
         "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_STARTER_ENV", "SANDBOX_DEMO")
 
 

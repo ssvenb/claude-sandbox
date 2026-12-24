@@ -7,7 +7,7 @@ adds it to Claude Code's requests and refreshes it (start). A copy, not the dire
 agent may write anything into what it is given, and hooks, plugins or settings it left in your own
 ~/.claude would run on this machine the next time Claude starts here, and in every later sandbox.
 The copy is the run's own, so a resumed run finds its conversation in it again; nothing else of
-what the agent changed comes back to yours. The agent service keeps it (AGS-02: its homes/claude/<RUN_ID>),
+what the agent changed comes back to yours. The agent service keeps it (AGS-02: the volume home/claude/<RUN_ID>),
 and removes it once the run is deleted for good (AGS-05): this agent writes no file on the host itself (SVC-50).
 
 Its host stage (on_start, after the plugins', so that one bringing its own credentials, the agent
@@ -23,13 +23,13 @@ pointed at its route. host/routes.py works them out.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 from common.host import say
+from interfaces.service.host.client import Error
 
 HERE = Path(__file__).resolve().parent
 # Anthropic's route on this loopback port in the container; the connectors' on the next, the servers' after.
@@ -68,7 +68,7 @@ def home(run):
     if not source.is_dir():
         run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
     # The run's copy is the agent service's (AGS-02): it makes it, and writes in it, through no link.
-    copy = Path(run.agent_home())
+    copy = run.agent_home()
 
     # Every start: your current settings, none of what a previous container of this run left beside
     # its conversations. Your credentials stay out, and so do your other projects' conversations; the
@@ -77,17 +77,20 @@ def home(run):
     for entry in sorted(source.iterdir()):
         if entry.name not in KEPT_OUT:
             run.agent_home_copy(entry, entry.name)
-    # A directory that is really one: whatever else the agent left there (a link out of the copy, say)
-    # goes first; the service writes through no link anyway (AGS-10).
-    for path in ("projects", "projects/-workspace"):
-        if os.path.islink(copy / path) or (os.path.lexists(copy / path) and not (copy / path).is_dir()):
+    # The memory of a container before goes; and where the agent left something else than a directory on its way (a link out
+    # of the copy, say), that goes first: the service writes and removes through none (AGS-10).
+    for path in ("projects/-workspace/memory", "projects/-workspace", "projects"):
+        try:
             run.agent_home_remove(path)
-    run.agent_home_remove("projects/-workspace/memory")
+            break
+        except Error as e:
+            if e.kind != "bad_request" or path == "projects":
+                raise
     memory = source / "projects/-workspace/memory"
     if memory.is_dir():
         run.agent_home_copy(memory, "projects/-workspace/memory")
 
-    run.pass_mount(copy, "/home/node/.claude")
+    run.pass_volume(copy, "/home/node/.claude")
     # Once the container is gone, the copy shrinks to the run's conversations.
     run.on_exit(lambda: run.agent_home_prune(["projects"]))
 

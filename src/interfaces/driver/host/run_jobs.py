@@ -1,6 +1,6 @@
 """A run's jobs (jobs.py), each with the run's environment: the credentials service's (a timed credential's mint, a
 token provider), the credential proxy's (a route's provider), and a plugin's page commands and servers for the
-sandbox service (SBX-22..SBX-25)."""
+sandbox service (SBX-22..SBX-24)."""
 from __future__ import annotations
 
 import json
@@ -121,20 +121,12 @@ def page_command(plugin: str, name: str, *arg: str) -> dict:
         raise Die(done.stderr.strip() or f"the page command {name} printed no JSON") from None
 
 
-def _serve(plugin: str, env: dict):
-    """This process becomes the plugin's page server (api.server)."""
-    api, _ = _plugin(plugin)
-    if not api.server_argv:
-        raise Die(f"the plugin {plugin} declares no page server")
-    os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, **env})
-
-
 def page_server(plugin: str):
     """The plugin's page server, on the socket this job's input names ({"socket": path}), its pages under WEB_BASE. What a plugin serves may be a shell on your account (VS Code is): its socket is in a directory of 0700, and the only
     way in for a browser is the web UI server's relay."""
-    _serve(plugin, {"WEB_RUN_ID": _run_id(), "WEB_SOCKET": json.load(sys.stdin)["socket"],
-                    "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
+    api, _ = _plugin(plugin)
+    if not api.server_argv:
+        raise Die(f"the plugin {plugin} declares no page server")
+    os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, "WEB_RUN_ID": _run_id(), "WEB_SOCKET": json.load(sys.stdin)["socket"],
+                                                     "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
 
-
-def page_forget(plugin: str, run_id: str):
-    _serve(plugin, {"WEB_RUN_ID": run_id, "WEB_DELETE": "1"})

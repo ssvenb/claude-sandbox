@@ -65,10 +65,11 @@ class Host:
         (self.stubs / name).chmod(0o755)
 
     def docker(self, running=""):
-        # `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
+        # An Engine new enough, with no network of the sandbox's (install-host.sh asks both). `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
         # install.sh's runtime port does.
         self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
                             'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
+                            ' "version --format"*) echo 28.0.4 ;;'
                             f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
 
     def root(self):
@@ -161,7 +162,7 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
     assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
     service = (host.units / "claude-sandbox-broker.service").read_text()
-    assert f" -I {host.broker}/broker.py --user svc\n" in service and "KillMode=process" in service
+    assert f" -I {host.broker}/broker.py --user svc --network-range 10.213.0.0/16\n" in service and "KillMode=process" in service
     assert "systemctl enable --now claude-sandbox-broker.socket" in done.log
     assert "svc is not in the docker group" in done.stdout
     again = host.install_host()
@@ -190,6 +191,17 @@ def test_install_host_without_systemd_falls_back_on_the_docker_group(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert "No systemd here, so no Docker broker" in done.stderr
     assert calls(done, "usermod") == ["usermod -aG docker svc"] and not host.broker.exists()
+    assert "CLAUDE_SANDBOX_NETWORK_RANGE" not in done.stderr
+    given = host.install_host("--network-range", "10.77.0.0/16")
+    assert given.returncode == 0 and "set CLAUDE_SANDBOX_NETWORK_RANGE=10.77.0.0/16" in given.stderr
+
+
+def test_a_docker_that_does_not_answer_is_said_and_holds_nothing_up(host):
+    """INST-146: whether it is too old is then not known."""
+    host.root()
+    host.stub("docker", "exit 1\n")
+    done = host.install_host()
+    assert done.returncode == 0 and "Docker does not say its version" in done.stderr, done.stdout + done.stderr
 
 
 def test_a_new_broker_is_restarted_onto(host):

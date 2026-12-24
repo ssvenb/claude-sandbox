@@ -1,20 +1,20 @@
 """The service interface's wire (REQUIREMENTS.md › Services › The service interface's wire): what a
-client and a service daemon say to each other over TCP (a run's container: over its run socket), in JSON
-alone, one value a line, in UTF-8 (SVC-23):
+client and a service daemon say to each other inside a sealed connection over TCP (sealed.py; a run's container: in the
+clear over its run socket), in JSON alone, one value a line, in UTF-8 (SVC-23):
 
-    request     {"v": 1, "op": <name>, "args": {…}, "token": <token>}   (no token with hello and ping)
+    request     {"v": 2, "op": <name>, "args": {…}}
     answer      {"ok": <result>}  |  {"error": {"kind": <kind>, "message": <text>}}
     a stream    {"ok": <snapshot>}, then {"event": <change>}…, then {"end": true}  (SVC-17)
 
 A connection's first request is `hello` (SVC-15), which names the service, the wire's version and
-its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, "stream", "callers"}}}, and,
-where it named an `identity` and a `nonce`, the service's `proof` that it holds the service key (SEC-97).
+its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, "stream", "callers"}}}. No request
+says whose it is: the connection does, by the key it was made with (SEC-97, SVC-25).
 
 Where a service is (SVC-71): `address(name)`: the entry of CLAUDE_SANDBOX_SERVICES for its name, else
-127.0.0.1 and the port its manifest declares. `connect` opens a connection there; connection.py proves
-who answers before anything of the caller's is sent. A caller's token (SVC-29): its identity, ".", and the
-HMAC-SHA256 of the identity under the user's service key ($HOME/.local/state/claude-sandbox/service.key,
-the services' and install.sh's alone, SEC-101), in lowercase hexadecimal.
+127.0.0.1 and the port its manifest declares. connection.py opens a connection there. A caller's token
+(SVC-29): its identity, ".", and the HMAC-SHA256 of the identity under the user's service key
+($HOME/.local/state/claude-sandbox/service.key, the services' and install.sh's alone, SEC-101), in lowercase
+hexadecimal; it goes to no service: what a connection is made with is `key`, worked out from it.
 
 The standard library alone: it is the client half's too (SVC-47).
 """
@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-VERSION = 1
+VERSION = 2
 KINDS = ("bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed")  # SVC-18
 MAX_LINE = 1024 * 1024  # a request's line, at most (SVC-22)
 STATE = ".local/state/claude-sandbox"  # under $HOME, whatever XDG_STATE_HOME says (SVC-10)
@@ -50,13 +50,12 @@ DIRECTORIES = {"sandbox": "sessions", "agent": "agent", "credentials": "credenti
 TYPES = {"string": (str,), "integer": (int,), "number": (int, float), "boolean": (bool,), "object": (dict,),
          "array": (list,), "null": (type(None),)}
 # A caller's identity (SVC-25): the driver; a plugin's or an agent's code, of a run or of none; a run's
-# container; a run's or the user's job executor; a session's holder.
+# container; a container beside it; a run's or the user's job executor; a session's holder.
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 RUN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"  # a run's id: as RUN_ID has it (6 hex chars from run.sh), a name safe as a directory's
 IDENTITY = re.compile(rf"(?P<driver>driver)|(?P<code>plugin|agent):(?P<name>{NAME})(?:@(?P<of>{RUN}))?"
-                      rf"|container@(?P<container>{RUN})|(?P<executor>executor)(?:@(?P<ran>{RUN}))?|holder@(?P<session>{RUN})")
+                      rf"|container@(?P<container>{RUN})|sibling@(?P<sibling>{RUN})|(?P<executor>executor)(?:@(?P<ran>{RUN}))?|holder@(?P<session>{RUN})")
 RUN_ID = re.compile(RUN)
-NONCE = re.compile(r"[0-9a-f]{64}")  # 32 random bytes (SEC-97)
 ENTRY = re.compile(r"([a-z-]+)=(\[[0-9A-Fa-f:.]+\]|[^\s:\[\]=]+):([0-9]{1,5})")
 # A peer whose machine or network is gone is noticed within 10 s (SVC-79): asked after 3 s of silence, every
 # 2 s; what it did not acknowledge for 7 s ends the connection.
@@ -138,7 +137,7 @@ def kept_alive(conn: socket.socket) -> socket.socket:
     return conn
 
 
-# --- a caller's token (SVC-29), and the service's proof (SEC-97) -----------------------------------------
+# --- a caller's token (SVC-29), and its key at a service (SEC-97) ----------------------------------------
 
 def key_file(env=None) -> Path:
     return state(env) / KEY
@@ -149,20 +148,11 @@ def sign(identity: str, key: bytes) -> str:
     return identity + "." + hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()
 
 
-def verify(token: str, key: bytes) -> str | None:
-    """The identity a token names where it is valid under `key`, else None (SVC-28, SVC-29)."""
-    if not isinstance(token, str) or "." not in token:
-        return None
-    identity, _, mac = token.rpartition(".")
-    if not IDENTITY.fullmatch(identity) or not re.fullmatch(r"[0-9a-f]{64}", mac):
-        return None
-    return identity if hmac.compare_digest(sign(identity, key), token) else None
-
-
-def proof(token: str, service: str, nonce: str) -> str:
-    """What the service answers a hello of `token`'s identity and `nonce` with (SEC-97): only who holds the
-    token, or the service key, works it out."""
-    return hmac.new(token.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
+def key(token: str, service: str) -> bytes:
+    """The pre-shared key a connection to `service` is made with as `token`'s caller (SEC-97): the HMAC-SHA256 of the
+    service's name under the 64 hexadecimal digits, as text, that end the token. Only who holds the token, or the service
+    key it is made of, works it out; another service's is another, another caller's too."""
+    return hmac.new(token.rpartition(".")[2].encode(), service.encode(), hashlib.sha256).digest()
 
 
 class Unsafe(Exception):
@@ -217,9 +207,9 @@ def decode(line: bytes):
         raise ValueError("nested too deep") from None
 
 
-def request(op: str, args: dict, token: str | None = None) -> bytes:
-    """A request's line."""
-    return encode({"v": VERSION, "op": op, "args": args, **({"token": token} if token is not None else {})})
+def request(op: str, args: dict) -> bytes:
+    """A request's line (SVC-14): it names no caller."""
+    return encode({"v": VERSION, "op": op, "args": args})
 
 
 def left(until: float) -> float:
@@ -231,9 +221,9 @@ def left(until: float) -> float:
 
 
 class Lines:
-    """A connection read a line at a time."""
+    """A connection (a socket, or a sealed one) read a line at a time."""
 
-    def __init__(self, conn: socket.socket):
+    def __init__(self, conn):
         self.conn = conn
         self.buffer = bytearray()
 

@@ -1,10 +1,8 @@
 """A plugin's page commands and page servers for a run, asked for by a driver with their names alone: the sandbox
-service has the run's job executor run them (SBX-22..SBX-25), and no driver starts any (SVC-83).
+service has the run's job executor run them (SBX-22..SBX-24), and no driver starts any (SVC-83).
 
     command(run_id, plugin, name, arg)   the JSON the command prints; Failed where there is none
     server(run_id, plugin)               where the plugin's server for the run listens, started where it does not run
-    forget(run_id, plugins)              the run's last session deleted: what each plugin's server kept of it removed;
-                                         what failed, as "<plugin>: why"
 """
 from __future__ import annotations
 
@@ -40,11 +38,3 @@ def server(run_id: str, plugin: str, env=None) -> str:
     """The path of the unix socket it listens on."""
     return _of_run("page_server", run_id, plugin, env=env)["unix"]
 
-
-def forget(run_id: str, plugins: list, env=None) -> list[str]:
-    if not plugins:
-        return []
-    try:
-        return RunSandbox(None, dict(os.environ if env is None else env)).page_forget(run_id, plugins)
-    except Error as e:
-        return [f"the plugins' pages: {e.message}"]

@@ -34,7 +34,7 @@ stateDiagram-v2
     Credential --> Stopped : entry missing, of another type or lacking a field, or the file open to others (UPX-08)
     Credential --> Stopped : GCP token cannot be minted (UPX-23)
     Credential --> Serving : the credential proxy serves the run's own route set, the run's environment (UPX-24, UPX-25)
-    Serving --> Up : sockets mounted read-only (UPX-03)
+    Serving --> Up : each route bridged to its loopback port by a tunnel (UPX-03)
     Up --> Request : a client calls the route's port
     Request --> R403 : method or path not listed (UPX-16, UPX-18)
     Request --> R403 : a dot segment, on every route (UPX-19)

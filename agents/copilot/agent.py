@@ -75,7 +75,7 @@ def home(run):
         else:
             run.agent_home_put("config.json", done.stdout)
 
-    run.pass_mount(copy, "/home/node/.copilot")
+    run.pass_volume(copy, "/home/node/.copilot")
     run.on_exit(lambda: run.agent_home_prune(["session-state"]))
 
 

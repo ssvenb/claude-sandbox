@@ -69,7 +69,7 @@ def test_JOB_05_each_service_that_has_jobs_lists_the_executors_stream_and_its_an
     d = Daemon(home, name=which[1], folder=which[0])
     try:
         d.start()
-        with d.wire(None) as w:
+        with d.wire() as w:
             ops = w.call("hello")["ok"]["ops"]
         assert {"jobs", "job"} <= set(ops), f"JOB-05: the {which[0]} service has no {sorted({'jobs', 'job'} - set(ops))}"
         assert ops["jobs"]["stream"] is True and ops["job"]["stream"] is False
@@ -292,7 +292,7 @@ def test_SVC_31_SBX_04_a_closed_runs_executor_and_job_are_answered_until_the_job
     the job has ended; from then on `jobs` and `exit_wait` are refused too. The same where the daemon is killed and
     started again during the hooks."""
     home = sandbox.home
-    with sandbox.wire(None) as w:
+    with sandbox.wire() as w:
         ops = w.call("hello")["ok"]["ops"]
 
     def agents(name, /, **args):

@@ -1,5 +1,5 @@
 """src/interfaces/driver/host/pages.py: a plugin's page commands and page servers for a run, asked for by a driver with their
-names alone (SBX-22..SBX-25): the sandbox service, stood in for, has the run's job executor run them."""
+names alone (SBX-22..SBX-24): the sandbox service, stood in for, has the run's job executor run them."""
 import pytest
 
 from interfaces.driver.host import config, pages
@@ -29,7 +29,7 @@ def test_a_page_command_is_asked_of_the_run_as_it_was_last_opened_and_its_json_a
     assert [r["args"] for r in service.asked("page_command")] == [
         {"run": "abc123-11111111", "plugin": "git-workspace", "name": "changes"},
         {"run": "abc123-11111111", "plugin": "git-workspace", "name": "diff", "arg": "a b.py"}]
-    assert {r["token"].partition(".")[0] for r in service.asked("page_command")} == {"driver"}
+    assert {who for who, _ in service.asked_by("page_command")} == {"driver"}
 
 
 def test_a_page_server_is_the_path_of_the_socket_it_listens_on(service):
@@ -49,14 +49,3 @@ def test_what_there_is_no_answer_of_is_failed_saying_why(service, ask):
     with pytest.raises(pages.Failed, match="run def456 was never open on the services"):
         ask(service.env, "def456")
     assert len(service.heard) == heard
-
-
-def test_a_deleted_runs_page_servers_are_told_by_its_run_id_and_what_failed_is_said(service):
-    """SBX-25: of plugins that have one alone: none, and no service is asked; a service that fails is said, not raised."""
-    service.said["page_forget"] = ["vs-code: its container could not be removed"]
-    assert pages.forget("abc123", ["vs-code", "q"], env=service.env) == ["vs-code: its container could not be removed"]
-    assert service.asked("page_forget")[0]["args"] == {"run_id": "abc123", "plugins": ["vs-code", "q"]}
-    heard = len(service.heard)
-    assert pages.forget("abc123", [], env=service.env) == [] and len(service.heard) == heard
-    service.said["page_forget"] = Error("failed", "no job executor")
-    assert pages.forget("abc123", ["vs-code"], env=service.env) == ["the plugins' pages: no job executor"]

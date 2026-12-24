@@ -69,7 +69,7 @@ def declared_ops():
 @pytest.fixture
 def stand_in(services_home):
     """stand_in(name, answer, **how): a server of the test's at the address of the service `name` of services_home, its
-    proof right, its ops those the service declares, each request but hello answered by answer(request)
+    handshake right, its ops those the service declares, each request but hello answered by answer(request)
     (acceptance/services.py's StandIn), until the test's end."""
     standing = []
 

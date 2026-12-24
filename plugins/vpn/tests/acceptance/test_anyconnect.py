@@ -144,9 +144,10 @@ def test_AC_05_the_password_is_on_no_command_line_and_goes_to_the_server(sb, ac,
 # --- AC-04, AC-08, SEC-79 --------------------------------------------------------------------------
 
 def handed_files(stage) -> dict:
-    """Every file the sandbox is handed by a mount of the stage's spec: {path: text}."""
+    """Every file the sandbox is handed by a mount of the stage's spec, its credentials (a secret) among them: {path: text}."""
     from pathlib import Path
-    out = {}
+    from acceptance.services import run_credentials
+    out = {str(f): f.read_text(errors="replace") for f in run_credentials(stage).iterdir()}
     for e in stage.spec.entries:
         if not e.startswith("mount:"):
             continue
@@ -168,8 +169,10 @@ def test_AC_04_SEC_09_the_username_and_password_never_enter_the_container(sb, ac
     ac_pass()
     services(make_anyconnect(ac))
     stage = hosted("vpn")
-    assert logged_in(ac), "the host never logged in"
-    handed = "\n".join([*stage.spec.entries, *stage.spec.build, *handed_files(stage).values()])
+    [cookie] = logged_in(ac)
+    files = handed_files(stage)
+    assert any(cookie in text for text in files.values()), f"the check itself: the session's cookie is in none of {sorted(files)}"
+    handed = "\n".join([*stage.spec.entries, *stage.spec.build, *files.values()])
     assert ac.fake.PASSWORD not in handed
     assert ac.fake.USER not in handed
 
@@ -177,13 +180,13 @@ def test_AC_04_SEC_09_the_username_and_password_never_enter_the_container(sb, ac
 def test_AC_08_SEC_79_CRED_02_the_container_gets_cookie_host_and_fingerprint_in_a_file_of_its_own_never_a_variable(
         sb, ac, ac_pass, services, make_anyconnect, hosted):
     """AC-08, SEC-79: the session's cookie reaches the container only in a file of its own in
-    /run/credentials (mounted read-only), with the server's host and its certificate's fingerprint,
-    and in no variable. CRED-02: the session's file is put with the credentials service: the
-    /run/credentials mounted read-only is the run's credentials directory under
-    $HOME/.local/state/claude-sandbox/credentials, and the cookie's file there is its owner's alone
+    /run/credentials, with the server's host and its certificate's fingerprint, and in no variable.
+    CRED-02: the session's file is put with the credentials service: /run/credentials is the run's
+    credentials, a secret of the runtime port (CRED-01, which mounts it read-only: RTM-14), and the
+    cookie's file there is its owner's alone
     (mode 0600)."""
-    from pathlib import Path
     from support.plugins import credentials_of
+    from acceptance.services import run_credentials
     ac_pass()
     services(make_anyconnect(ac))
     stage = hosted("vpn")
@@ -193,18 +196,14 @@ def test_AC_08_SEC_79_CRED_02_the_container_gets_cookie_host_and_fingerprint_in_
     files = {n: v for n, v in credentials_of(stage).items() if cookie in v}
     assert len(files) == 1, f"AC-08: no file of /run/credentials holds the cookie: {credentials_of(stage)}"
     [(name, text)] = files.items()
-    assert any(e.startswith("mount:ro:/run/credentials:") for e in entries)
     fp = ac.fingerprints["a"]
     assert any(f in text or f in text.lower() for f in (fp["pin-sha256"], fp["sha256"], fp["sha1"])), \
         f"AC-08: {name} holds no fingerprint of the server's certificate: {text!r}"
     assert "localhost" in text or "127.0.0.1" in text, f"AC-08: {name} names no server host: {text!r}"
     others = [n for n, v in credentials_of(stage).items() if n != name and (cookie in v)]
     assert not others
-    root = (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
-    mounts = [Path(e.rsplit(":", 1)[1]) for e in entries if e.startswith("mount:ro:/run/credentials:")]
-    served = [m for m in mounts if m.resolve().is_relative_to(root)]
-    assert served, f"CRED-02: /run/credentials is not the credentials service's directory under {root}: {mounts}"
-    files = [f for m in served for f in m.iterdir() if cookie in f.read_text()]
+    served = run_credentials(stage)
+    files = [f for f in served.iterdir() if cookie in f.read_text()]
     assert len(files) == 1, f"CRED-02: the credentials service's directory holds no single file of the cookie: {served}"
     assert files[0].stat().st_mode & 0o777 == 0o600, f"CRED-02: {files[0]} is not mode 0600"
 

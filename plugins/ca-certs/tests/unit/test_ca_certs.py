@@ -27,7 +27,7 @@ def ca_dir(sb):
 
 def test_ca_certs_mounts_and_bundles_pem_and_der(sb, ca_dir):
     run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
-    assert run.mounts == [f"{ca_dir}:/opt/ca-certs:ro"]
+    assert set(run.files) == {"/opt/ca-certs"} and all(b"BEGIN CERTIFICATE" in pem for pem in run.files["/opt/ca-certs"].values())
     assert run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
 
 

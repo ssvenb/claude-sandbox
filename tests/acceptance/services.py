@@ -2,15 +2,14 @@
 as its systemd user unit starts it (the command its `src/services/<name>/service.json` gives, run in
 the checkout, SVC-02, SVC-03), but straight from the test, since a test's HOME has no user manager;
 and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request,
-over TCP to the service's address (SVC-71).
+over TCP to the service's address (SVC-71), inside a TLS 1.3 connection whose key both make from the caller's
+token (SEC-97: sealed.py). A run's container speaks it on its run socket without (SVC-26, until stage 4's part 4.4).
 
     service.json        {"name": "<unit>", "description": "…", "command": "<path in src/services/<name>/>",
                         "port": <its port where CLAUDE_SANDBOX_SERVICES gives no address, SVC-73>}
-    hello               args {"identity": <the token's identity>, "nonce": <64 hex digits>}, neither required
-                        (SEC-97)
-    hello's answer      {"ok": {"service": <name>, "v": 1, "ops": {<op>: {"args": {<arg>: {"type": <JSON
-                        type>, "required": <bool>}}, "stream": <bool>, "callers": [<CALLERS>…]}},
-                        "proof": <64 hex digits, where the client asked for one>}}
+    a request           {"v": 2, "op": <name>, "args": {…}}, no token (SVC-14): its caller is the connection's (SVC-25)
+    hello's answer      {"ok": {"service": <name>, "v": 2, "ops": {<op>: {"args": {<arg>: {"type": <JSON
+                        type>, "required": <bool>}}, "stream": <bool>, "callers": [<CALLERS>…]}}}}
     open_run            {"run", "env", …}, no process ID (SVC-82); hold_run {"run"}: a stream, the driver's
                         alone, that holds it open (SVC-76), `not_found` where the run is not open (SVC-78)
     jobs                a stream of each service that has jobs, a job executor's alone (JOB-05): its args
@@ -64,6 +63,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+from acceptance import sealed
 from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
@@ -73,7 +74,7 @@ TOKENS = {"driver": f"{STATE}/driver.token", "executor": f"{STATE}/executor.toke
 ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # SVC-71
 PORTS = {"sandbox": 17810, "agent": 17811, "credentials": 17812, "plugin-data": 17813, "credproxy": 17814,
          "delegation": 17815, "poll": 17816}  # each service's name and its manifest's port (ARCHITECTURE.md)
-CALLERS = {"driver", "plugin", "agent", "poll", "container", "executor", "holder"}  # SVC-27; `poll`: code without a run
+CALLERS = {"driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder"}  # SVC-25, SVC-27; `poll`: code without a run
 DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
 SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
@@ -191,7 +192,17 @@ def service_name(name: str) -> str:
     return "sandbox" if name == SANDBOX[1] else name
 
 
-def address_of(home, name: str = "credentials") -> tuple[str, int]:
+class Address(tuple):
+    """(host, port), and whose it is: `.service` (SVC-71), which a connection's key is made of (SEC-97)."""
+    service: str
+
+    def __new__(cls, where, service: str):
+        made = super().__new__(cls, where)
+        made.service = service
+        return made
+
+
+def address_of(home, name: str = "credentials") -> Address:
     """Where the service `name` (its name, or its directory's) of HOME `home` answers (SVC-71): what the
     environment file there says, else this process's environment, else its manifest's port on loopback."""
     said = os.environ.get(ADDRESSES, "")
@@ -200,7 +211,7 @@ def address_of(home, name: str = "credentials") -> tuple[str, int]:
             if line.startswith(f"{ADDRESSES}="):
                 said = line.partition("=")[2]
     name = service_name(name)
-    return addresses(said).get(name, ("127.0.0.1", PORTS[name]))
+    return Address(addresses(said).get(name, ("127.0.0.1", PORTS[name])), name)
 
 
 def shown(address) -> str:
@@ -314,14 +325,17 @@ def write_tokens(home) -> None:
 def token(home, identity: str) -> str:
     """A caller's token (SVC-29): its identity, `.`, and the HMAC-SHA256 of the identity under the
     user's service key, in lowercase hexadecimal."""
-    key = (Path(home) / KEY).read_bytes()
+    return signed((Path(home) / KEY).read_bytes(), identity)
+
+
+def signed(key: bytes, identity: str) -> str:
     return identity + "." + hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()
 
 
 def proof(tok: str, service: str, nonce: str) -> str:
-    """What the service `service` answers a hello with that names the identity of `tok` and `nonce` (SEC-97):
-    the HMAC-SHA256 of the service's name, a `.` and the nonce under the 64 hexadecimal digits (as text) that
-    end the token, in lowercase hexadecimal."""
+    """Stage 3's, no acceptance test's any more: what a service answered a hello of `tok`'s identity and `nonce` with. The unit tests of the
+    wire before the handshake (src/services/tests/unit/test_wire.py, test_connection.py) import it, and nothing of theirs would run
+    without: it goes with them."""
     return hmac.new(tok.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
@@ -346,6 +360,27 @@ def until(test, within: float, every: float = 0.1):
             return found
         time.sleep(every)
     return test()
+
+
+SEALED: dict = {}  # (a checkout) whether its services do the handshake of SEC-97, once a service of it was asked
+
+
+def unsealed(address, root: Path = REPO) -> bool:
+    """Whether what listens at `address`, a service of the checkout `root`, answers plain JSON, as every service did before the
+    handshake: found out once, so that a test on such a checkout fails at once and not after each of its waits; of one that is not up
+    yet, no."""
+    if SEALED.get(root):
+        return False
+    try:
+        with socket.create_connection(tuple(address), 5) as sock:
+            if root not in SEALED:
+                sock.sendall(b'{"v":1,"op":"hello","args":{}}\n')
+                SEALED[root] = not sock.recv(1).startswith(b"{")
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        SEALED.setdefault(root, True)  # ended without an answer
+    return not SEALED[root]
 
 
 class Daemon:
@@ -395,14 +430,19 @@ class Daemon:
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
         if wait:
-            assert until(self.answers, 20, 0.2), f"the {self.name} service did not answer at {shown(self.address)}:\n{self.said()}"
+            up = until(lambda: self.unsealed() or self.answers(), 20, 0.2)
+            assert not self.unsealed(), f"SVC-75, SEC-97: the {self.name} service answers plain JSON at {shown(self.address)}: it does no handshake"
+            assert up, f"the {self.name} service did not answer at {shown(self.address)}:\n{self.said()}"
         return self
 
     def said(self) -> str:
         return self.out.read_text(errors="replace") if self.out.exists() else ""
 
+    def unsealed(self) -> bool:
+        return self.name != "executor" and unsealed(self.address, self.root)
+
     def answers(self) -> bool:
-        if self.proc is not None and self.proc.poll() is not None:
+        if self.proc is not None and self.proc.poll() is not None or self.unsealed():
             return False
         try:
             with self.wire() as w:
@@ -410,8 +450,8 @@ class Daemon:
         except OSError:
             return False
 
-    def wire(self, tok: str | None = "the driver's") -> "Wire":
-        """A connection to it, its requests with the token `tok`: the driver's (SVC-24) unless named; None: with none."""
+    def wire(self, tok: str = "the driver's") -> "Wire":
+        """A connection to it made with the key of the token `tok`: the driver's (SVC-24) unless named."""
         return Wire(self.address, self.token("driver") if tok == "the driver's" else tok)
 
     def token(self, identity: str) -> str:
@@ -442,23 +482,30 @@ class Daemon:
 
 
 class Wire:
-    """One connection to a service's address (host, port) or to a unix socket (a run socket, a path: a long one
-    reached through a short link to its folder, AF_UNIX paths being capped near 108 bytes). `.send` writes a
-    request (a dict, as one JSON line, or raw bytes as they are); `.recv` reads one line, as JSON (None at the
-    connection's end). `tok`: the token its requests carry, but `hello` and `ping` (SVC-14); None: none."""
+    """One connection to a service's address (address_of's), sealed with the key of the token `tok` (SEC-97), whose identity is the
+    caller of all its requests (SVC-25); or to a unix socket (a run socket, a path: a long one reached through a short link to its
+    folder, AF_UNIX paths being capped near 108 bytes), which has no handshake. A service that refuses the handshake is an
+    OSError here. `.send` writes a request (a dict, as one JSON line, or raw bytes as they are); `.recv` reads one line, as
+    JSON (None at the connection's end)."""
 
-    def __init__(self, where, tok: str | None = None, timeout: float = 30):
-        self.tok, self.link = tok, None
-        if isinstance(where, (str, Path)):
+    def __init__(self, where, tok: str | None = None, timeout: float | None = 30):
+        self.link = None
+        unix = isinstance(where, (str, Path))
+        if unix:
             self.link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
             self.link.symlink_to(Path(where).parent)
             self.sock = socket.socket(socket.AF_UNIX)
             to = str(self.link / Path(where).name)
         else:
+            assert tok, "SEC-97: a connection to a service's address is made with a caller's key"
             self.sock, to = socket.socket(), tuple(where)
         self.sock.settimeout(timeout)
         try:
+            if not unix and SEALED.get(REPO) is False:
+                raise ConnectionError(f"SVC-75, SEC-97: the {where.service} service answers plain JSON: it does no handshake")
             self.sock.connect(to)
+            if not unix:
+                self.sock = sealed.client(self.sock, tok, where.service)
         except OSError:
             self.close()
             raise
@@ -488,10 +535,7 @@ class Wire:
                     pass
 
     def request(self, op: str, args: dict | None = None, **extra) -> dict:
-        body = {"v": 1, "op": op, "args": args or {}}
-        if self.tok is not None and op not in ("hello", "ping"):
-            body["token"] = self.tok
-        return {**body, **extra}
+        return {"v": 2, "op": op, "args": args or {}, **extra}
 
     def send(self, data) -> None:
         if isinstance(data, dict):
@@ -511,6 +555,11 @@ class Wire:
     def call(self, op: str, args: dict | None = None, **extra):
         self.send(self.request(op, args, **extra))
         return self.recv()
+
+
+def driver_token(home) -> str:
+    """The driver's token in HOME `home`; where install.sh wrote no key there yet, one no service has a key of."""
+    return token(home, "driver") if (Path(home) / KEY).is_file() else "driver." + "0" * 64
 
 
 def greeted(where, tok: str | None = None, timeout: float = 30) -> Wire:
@@ -600,19 +649,27 @@ def drop_holds() -> None:
 
 class StandIn:
     """What answers at the address of the service `name` of `home` in its place, a server of the test's: `.heard` every
-    request as it came. Its hello lists `ops` ({op: {"args", "stream", "callers"}}) and gives, as `proof` says, the service's proof (`right`:
-    as one that holds the service key, SEC-97), a `wrong` one, one `replayed` (of another nonce) or `none`; any other
+    request as it came, `.callers` each connection's identity, `.asked_by(op)` (identity, request) each. `holds`: the key it does the handshake with (SEC-97): the `right`
+    one, as the user's service has it; a `wrong` one; `another` service's; or `none`: it answers whatever comes with `.plain` in plain
+    JSON (its hello, as a service of stage 3 would, unless the test says otherwise).
+    Its hello lists `ops` ({op: {"args", "stream", "callers"}}); any other
     request is answered by `answer(request)`: the answer (a dict), lines to send one after another (a list, or whatever
-    yields them as they come: a stream, left open), or None to hang up; by default {"ok": null}. Used as a context."""
+    yields them as they come: a stream, left open), or None to hang up; by default {"ok": null}. `.tries` counts the
+    connections made to it, `.key` is the service key its keys are made from. Used as a context."""
 
-    def __init__(self, home, name: str, ops: dict | None = None, proof: str = "right", answer=None):
-        self.home, self.name, self.ops, self.proof = home, service_name(name), dict(ops or {}), proof
+    def __init__(self, home, name: str, ops: dict | None = None, holds: str = "right", answer=None):
+        self.home, self.name, self.ops, self.holds = home, service_name(name), dict(ops or {}), holds
         self.reply = answer or (lambda request: {"ok": None})
         self.heard: list[dict] = []
+        self.callers: list[str] = []
+        self.whose: list[tuple[str, dict]] = []
+        self.tries = 0
+        self.plain = {"ok": {"service": self.name, "v": 2, "ops": self.ops}}
         self.conns: list = []
         self.brought: list = []  # (a connection, an op it brought)
         self.server = None
         self.address = address_of(home, name)
+        self.key = (Path(home) / KEY).read_bytes() if (Path(home) / KEY).is_file() else b""
 
     def __enter__(self) -> "StandIn":
         self.server = socket.create_server(self.address)
@@ -636,35 +693,50 @@ class StandIn:
     def asked(self, op: str) -> list[dict]:
         return [r for r in list(self.heard) if r.get("op") == op]
 
+    def asked_by(self, op: str) -> list[tuple[str, dict]]:
+        return [(who, r) for who, r in list(self.whose) if r.get("op") == op]
+
     def _accept(self) -> None:
         while True:
             try:
                 conn, _ = self.server.accept()
             except OSError:
                 return
+            self.tries += 1
             self.conns.append(conn)
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
-    def _hello(self, args: dict) -> dict:
-        said = {"service": self.name, "v": 1, "ops": self.ops}
-        if "identity" in args and "nonce" in args and self.proof != "none":
-            nonce = "0" * 64 if self.proof == "replayed" else args["nonce"]
-            right = proof(token(self.home, args["identity"]), self.name, nonce)
-            said["proof"] = right if self.proof != "wrong" else right[::-1]
-        return {"ok": said}
+    def keys(self, identity: str) -> bytes:
+        """The key it has of a client's identity (SEC-97)."""
+        self.callers.append(identity)
+        if self.holds == "wrong":
+            return secrets.token_bytes(32)
+        other = next(n for n in PORTS if n != self.name)
+        return sealed.key(signed(self.key, identity), self.name if self.holds == "right" else other)
 
     def _serve(self, conn) -> None:
-        with contextlib.suppress(OSError, ValueError), conn, conn.makefile("rb") as f:
-            for line in f:
-                request = json.loads(line)
-                self.heard.append(request)
-                self.brought.append((conn, request.get("op")))
-                said = self._hello(request.get("args") or {}) if request.get("op") == "hello" else \
-                    {"ok": "pong"} if request.get("op") == "ping" else self.reply(request)
-                if said is None:
-                    return
-                for one in [said] if isinstance(said, dict) else said:
-                    conn.sendall(json.dumps(one).encode() + b"\n")
+        with contextlib.suppress(OSError, ValueError), conn:
+            if self.holds == "none":
+                conn.recv(1 << 16)
+                conn.sendall(json.dumps(self.plain).encode() + b"\n")
+                sealed.silent(conn)
+                return
+            named: list[str] = []
+            line = sealed.server(conn, lambda identity: named.append(identity) or self.keys(identity))
+            with line.makefile("rb") as f:
+                for said in f:
+                    self.whose.append((named[-1], json.loads(said)))
+                    if not self._answered(line, conn, json.loads(said)):
+                        return
+
+    def _answered(self, line, conn, request: dict) -> bool:
+        self.heard.append(request)
+        self.brought.append((conn, request.get("op")))
+        said = {"ok": {"service": self.name, "v": 2, "ops": self.ops}} if request.get("op") == "hello" else \
+            {"ok": "pong"} if request.get("op") == "ping" else self.reply(request)
+        for one in [] if said is None else [said] if isinstance(said, dict) else said:
+            line.sendall(json.dumps(one).encode() + b"\n")
+        return said is not None
 
 
 # --- a job executor -------------------------------------------------------------------------------------
@@ -674,7 +746,7 @@ class Executor:
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
     event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
-    a second connection, opened with the first of them (SVC-85: one that says hello alone is ended after 10 s, SEC-102)."""
+    a second connection."""
 
     def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None):
         self.home, self.name, self.identity = home, name, identity
@@ -901,7 +973,7 @@ def pytest_runtest_call(item):
         # Answering before the body runs, which may rearrange HOME (its environment file among it):
         # a daemon that does not start is the test's to find, not this hook's.
         for d in pending.daemons:
-            until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
+            until(lambda: d.proc.poll() is not None or d.unsealed() or d.answers(), 20, 0.1)
     yield
 
 
@@ -944,7 +1016,7 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
     none answers there yet: the Daemon to stop, or None."""
     at_an_address(data_folder(root), root)
     try:
-        with Wire(address_of(home, DATA), timeout=5) as w:
+        with Wire(address_of(home, DATA), driver_token(home), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
                 return None
     except OSError:
@@ -964,7 +1036,7 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
         return None
     at_an_address(folder, root)
     try:
-        with Wire(address_of(home, name), timeout=5) as w:
+        with Wire(address_of(home, name), driver_token(home), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
                 return None
     except OSError:
@@ -980,6 +1052,16 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
 def executors_of(home) -> list[UsersExecutor]:
     """The user's job executors this process started in `home` that run."""
     return [e for e in RUNNING if e.home == Path(home) and e.answers()]
+
+
+def run_credentials(stage) -> Path:
+    """The directory on this machine of the run's credentials, which a stage (support.plugins' `hosted`) has mounted at
+    /run/credentials: a secret of the runtime port, `credentials/<run>` (CRED-01, SVC-40; its place: RTM-13)."""
+    handed = [e for e in stage.spec.entries if e.split(":")[0] in ("mount", "volume", "secret") and "/run/credentials" in e.split(":")[1:3]]
+    prefix = "secret:/run/credentials:credentials/"
+    assert len(handed) == 1 and handed[0].startswith(prefix), \
+        f"CRED-01, SVC-40: /run/credentials is not the run's credentials, a secret, mounted once: {handed}"
+    return Path(stage.env["HOME"]) / STATE / "credentials/runs" / handed[0].removeprefix(prefix) / "credentials"
 
 
 def host_environment(home, env) -> Path:

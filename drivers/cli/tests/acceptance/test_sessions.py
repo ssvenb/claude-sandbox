@@ -1,6 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md › Installation and running › Sessions, through run.sh itself:
 in a terminal (a pty of the test's own) or from a script, its output and its exit status, and what
 `run.sh --list` says the session daemon holds."""
+import json
 import sys
 import time
 
@@ -129,10 +130,14 @@ def test_INST_06_stop_without_a_terminal_ends_the_session_and_its_container_and_
     t = cli.terminal("--run-id", "0a1b2c")
     t.until("agent up")
     t.close()
+
+    def there():  # whether Docker has the session's container
+        return "/sandbox-0a1b2c" in [c["Name"] for c in json.loads((cli.docker.dir / "containers.json").read_text())]
+    assert there(), "the check itself: the session has no container"
     stopped = cli.script("--stop", "0a1b2c")
     assert stopped.returncode == 0, stopped.stderr
     assert cli.listed() == []
-    assert ["rm", "--force", "sandbox-0a1b2c"] in cli.docker.calls()
+    assert not there(), "INST-06: the session's container is still there"
 
 
 def test_INST_06_stop_by_session_id_of_a_web_started_session(cli):

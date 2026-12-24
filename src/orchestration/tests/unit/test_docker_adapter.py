@@ -75,7 +75,7 @@ def test_a_workload_left_alone_is_a_plain_container(on):
     runtime, fake = on()
     assert runtime.ask("workload.run", GOOD) == "sandbox-x"
     [body] = fake.created()
-    assert body["HostConfig"] == {"NetworkMode": "bridge", "Binds": [], "PortBindings": {}}
+    assert body["HostConfig"] == {"NetworkMode": "none", "Binds": [], "PortBindings": {}, "LogConfig": docker.api.LOG}
     assert (body["Tty"], body["OpenStdin"], body["Labels"]) == (False, False, {"claude-sandbox.owner": str(os.getuid())})
 
 

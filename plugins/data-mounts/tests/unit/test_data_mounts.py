@@ -7,7 +7,7 @@ from support.harness import load
 class Run:
     """A run of the plugin API that records what the hook calls; `readOnly` its setting."""
 
-    def __init__(self, settings, answer="/d/project"):
+    def __init__(self, settings, answer="data/project"):
         self.settings, self.answer, self.calls = settings, answer, []
 
     def config(self, key, default=None):
@@ -21,7 +21,7 @@ class Run:
         raise AssertionError(f"data-mounts calls run.{name}")
 
 
-def started(settings, answer="/d/project"):
+def started(settings, answer="data/project"):
     hooks = []
 
     class Api:
@@ -39,9 +39,9 @@ def started(settings, answer="/d/project"):
                                                ({"readOnly": 1.0}, False), ({"readOnly": "True"}, False)])
 def test_data_mounts_asks_for_the_projects_data_directory_at_data(config, read_only, capsys):
     assert started(config).calls == [("/data", read_only)]
-    assert capsys.readouterr().out == f"📁 data-mounts: /d/project → /data ({'ro' if read_only else 'rw'})\n"
+    assert capsys.readouterr().out == f"📁 data-mounts: ~/.local/share/claude-sandbox/data/project → /data ({'ro' if read_only else 'rw'})\n"
 
 
-def test_data_mounts_says_so_where_the_service_hands_no_path(capsys):
+def test_data_mounts_says_so_where_the_service_names_none(capsys):
     started({}, answer=None)
     assert "the project data directory → /data (rw)" in capsys.readouterr().out

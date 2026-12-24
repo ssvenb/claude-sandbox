@@ -32,13 +32,13 @@ def orchestrating(*groups):
 
 class Asked(threading.Thread):
     """One request on a run's socket, on a connection of its own, after hello: `.answer()` waits for its
-    answer; `.took` the seconds until it came."""
+    answer; `.took` the seconds until it came. `beside`: what the request says beside its op and args."""
 
-    def __init__(self, directory: str, op: str, token: str | None = None, **args):
+    def __init__(self, directory: str, op: str, beside: dict | None = None, **args):
         super().__init__(daemon=True)
-        self.op, self.args, self.said, self.took = op, args, None, None
+        self.op, self.args, self.beside, self.said, self.took = op, args, beside or {}, None, None
         [sock] = [p for p in Path(directory).iterdir() if p.is_socket()]
-        self.wire = Wire(sock, token, timeout=90)
+        self.wire = Wire(sock, timeout=90)
         hello = self.wire.call("hello")
         assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello on the run's socket answered {hello}"
         self.start()
@@ -46,7 +46,7 @@ class Asked(threading.Thread):
     def run(self):
         began = time.monotonic()
         try:
-            self.said = self.wire.call(self.op, self.args)
+            self.said = self.wire.call(self.op, self.args, **self.beside)
         except (OSError, ValueError) as e:
             self.said = f"{type(e).__name__}: {e}"
         self.took = time.monotonic() - began
@@ -322,15 +322,17 @@ def test_ORC_302_the_requests_and_their_answers_are_ops_of_the_driver_alone(apar
 
 def test_ORC_302_a_request_is_the_runs_whose_socket_it_came_on_whatever_it_says(apart):
     """ORC-302, SVC-26: two orchestrator runs, of groups work and home. A request on the first's socket
-    that carries the other run's token is the first's all the same: `group` answers work, and a session it
-    starts is the first run's (its parent); an argument naming the other run is refused (ORC-159)."""
+    is the first's: `group` answers work, and a session it starts is the first run's (its parent); one that carries a token, the
+    other run's, is no request of the wire's (SVC-14, SVC-19), and is refused, never taken as the other run's; an argument naming the other run is refused (ORC-159)."""
     apart.service.start()
     apart.orchestrator.start()
     mine, theirs = apart.open(), apart.open(HOME, "home", "boss")
     forged = apart.service.token(f"container@{HOME}")
     assert Asked(theirs, "group").answer().get("ok", {}).get("group") == "home"
-    assert Asked(mine, "group", token=forged).answer().get("ok", {}).get("group") == "work"
-    started = Asked(mine, "start_session", token=forged, project="app", role="coder", task="look around").answer()
+    assert Asked(mine, "group").answer().get("ok", {}).get("group") == "work"
+    said = Asked(mine, "group", beside={"token": forged}).answer()
+    assert said.get("error", {}).get("kind") == "bad_request", f"SVC-19: a request with a token on the run's socket: {said}"
+    started = Asked(mine, "start_session", project="app", role="coder", task="look around").answer()
     assert "ok" in started, f"ORC-302: {started}"
     [s] = apart.held.list()
     assert s["meta"]["parent"] == WORK, f"ORC-302: the session is run {s['meta']['parent']}'s"

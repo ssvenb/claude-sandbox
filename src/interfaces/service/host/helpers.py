@@ -6,7 +6,8 @@ in the run's job (SBX-01), and what they leave for later. Whoever hands them out
                                         service's op too (SBX-08), called as the hook's plugin or agent
                                         (Helpers.identity()); whose turn it is (own) the service is told
     helpers = Helpers(spec, "Plugin 'netbird'", env)
-    helpers.pass_value("GH_HOST", "github.com"); helpers.pass_socket(…); helpers.pass_data_dir(…)
+    helpers.pass_value("GH_HOST", "github.com"); helpers.pass_files("/opt/x", {"a.pem": text})
+    helpers.pass_socket(…); helpers.pass_data_dir(…); helpers.pass_volume(helpers.plugin_volume("data"), "/data")
     helpers.runtime("workload.inspect", {"name": …})    an operation of the runtime port (SBX-11)
     helpers.register_container({…})                     a container tied to the run's session (SBX-13)
     helpers.after_host_stages(fn); helpers.on_exit(fn)  the job's own
@@ -22,10 +23,11 @@ import re
 import socket
 
 from common.host import warn
-from services.sandbox.host.spec import Passing, Refused, Spec, component_of, workload  # noqa: F401  workload: a spec's entries as the port's
+from services.sandbox.host.spec import Passing, Refused, Spec, component_of, volume_entry, workload  # noqa: F401  workload: a spec's entries as the port's
 
 from .client import Error
 
+MIRROR = "sandbox.mirror"  # in a spec's state: the run's mirror, once a hook asked for it
 SANDBOX = "sandbox.client"  # in a spec's state: client(identity), the sandbox service as that caller of the run
 
 
@@ -117,7 +119,34 @@ class Helpers(Passing):
         remote = self.spec.remote(self)
         return tell(remote, op, **args) if remote is not None else None
 
+    def _hand(self, op: str, *args, needed: bool = False):
+        if needed and self.spec.remote(self) is None:  # a stage in a process of its own, whose spec says whose it is: the service all the same
+            client = self._service(op)
+            try:
+                return getattr(client, op)(*args)
+            except Error as e:
+                raise Refused(e.message) from None
+        return super()._hand(op, *args)
+
     # --- what only the service can do ----------------------------------------------------------
+
+    def plugin_volume(self, name: str) -> str:
+        """The plugin's own volume `name` for the run, made empty where there is none, for it to mount in containers it
+        registers, or with pass_volume (SBX-37): kept until the run is deleted for good. What the service refuses raises
+        its Error (`.kind`, `.message`)."""
+        return self._service("plugin_volume").plugin_volume(name)
+
+    def workspace_mirror(self) -> str:
+        """The run's mirror of /workspace on this machine, a volume (MIR-08), made and mounted there by the first that asks:
+        its name."""
+        try:
+            volume = self._service("workspace_mirror").workspace_mirror()
+        except Error as e:
+            raise Refused(e.message) from None
+        if not self.spec.state.get(MIRROR):  # the run's hooks ask here alone: the first had it mounted
+            self.spec.state[MIRROR] = volume
+            self.spec.add(volume_entry(volume, "/workspace", False))
+        return volume
 
     def pass_socket(self, name: str, container_dir: str) -> int:
         """A listening unix socket `name` for the run (mode 0600), made here in a directory of the run's own
@@ -144,10 +173,10 @@ class Helpers(Passing):
         return server
 
     def pass_data_dir(self, container_dir: str, read_only: bool = False) -> str:
-        """The project's data directory (${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>),
+        """The project's data directory (~/.local/share/claude-sandbox/data/<project>), a volume
         which the sandbox service names after the run's project, makes where it is missing (0700) and
         mounts at `container_dir`, read-only where `read_only` is true, and read-only in every
-        sibling container of the run (SBX-09): its path. The hook hands no host path and makes
+        sibling container of the run (SBX-09): the volume's name. The hook hands no host path and makes
         nothing itself. A bad project name (DM-04) or a symbolic link on the way: refused (`.kind`)."""
         container_dir = str(container_dir)
         if not container_dir.startswith("/") or ":" in container_dir:
@@ -161,8 +190,8 @@ class Helpers(Passing):
             refused = Refused(e.message)
             refused.kind = e.kind
             raise refused from None
-        self.spec.add_data_dir(said["dir"], container_dir, read_only is True)
-        return said["dir"]
+        self.spec.add_data_dir(said["volume"], container_dir, read_only is True)
+        return said["volume"]
 
     def _service(self, what: str):
         client = self.spec.client(self)
@@ -178,8 +207,9 @@ class Helpers(Passing):
         return self._service("runtime").runtime(op, args)
 
     def register_container(self, spec: dict) -> str:
-        """A container beside the sandbox (`spec`: a workload of the runtime port), started and tied to
-        the run's session: the sandbox service removes it once the session ends (SBX-13, SBX-14). Its name."""
+        """A container beside the sandbox (`spec`: a workload of the runtime port, but its networks: `outbound` true has the
+        service give it a way out to the internet, over a network of its own, NET-04; without it it has none), started and
+        tied to the run's session: the sandbox service removes it once the session ends (SBX-13, SBX-14). Its name."""
         return self._service("register_container").register_container(spec)
 
     # --- later in the run, and once it is over ---------------------------------------------------

@@ -12,7 +12,8 @@ their own (Delegating), as their units start them.
                                                    {dir}: the run's socket (delegation.SOCKET) in it, which the
                                                    container has at /run/delegation; close: true closes it
     close_run {run}                                the driver's
-    the run's socket                               hello, then the tools of ORC-55 by name, as container@<run>
+    the run's socket                               hello, then the tools of ORC-55 by name, as container@<run>,
+                                                   without a handshake (SVC-26, SVC-39: until part 4.4)
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, greeted, manifest, manifest_file,
+from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, driver_token, greeted, manifest, manifest_file,
                                  open_run, prepare, shown, token)
 from acceptance.services import until as waiting
 
@@ -65,7 +66,7 @@ class Driver:
 
     def answers(self) -> bool:
         try:
-            with Wire(self.address, timeout=5) as w:
+            with Wire(self.address, driver_token(self.home), timeout=5) as w:
                 return "ok" in (w.call("hello") or {})
         except (OSError, ValueError):
             return False

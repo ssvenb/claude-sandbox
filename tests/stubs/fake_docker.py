@@ -9,6 +9,7 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
   containers.json what a create made: name, image, labels, tty, the create's body
   images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` (--filter label=…, dangling=…),
                   `image inspect` and `rmi` know (and what `build` built, its tag's earlier image untagged)
+  networks.json   what the API made of networks (fake_engine.py's Networks): `network rm`, `network disconnect`
   runtimes        `info`'s runtimes, space-separated (runc); info-fails: `info` fails
   on-start, on-exec, on-build   sh run for an attached start, an exec, a build (their argv as
                   "$@"), its status theirs; on-detached: for a detached start, whose container has then ended
@@ -105,6 +106,21 @@ elif verb == "exec":
 elif verb == "rm":
     with changing():
         containers.remove(find(args[-1]) or missing(args[-1]))
+elif verb == "network":  # those Docker's API made (fake_engine.py's Networks)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fake_engine
+
+    def drop(found):
+        ref = args[2] if args[1] == "rm" else args[-2]
+        n = next((n for n in found.values() if ref in (n["Id"], n["Name"])), None)
+        if n is not None and args[1] == "rm":
+            del found[n["Id"]]
+        elif n is not None:
+            n["Containers"].pop(args[-1], None)
+        return n
+    if fake_engine.Networks(here).change(drop) is None:
+        print(f"Error response from daemon: network {args[2]} not found", file=sys.stderr)
+        sys.exit(1)
 elif verb == "stop":
     find(args[-1]) or missing(args[-1])
 elif verb == "images":

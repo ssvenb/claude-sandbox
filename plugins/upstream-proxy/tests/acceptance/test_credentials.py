@@ -252,7 +252,7 @@ def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environm
     run.ok()
     assert [a.status for a in answers] == [200, 200, 200]
     secrets = ["sk-secret-key", "csecret", "tok-1", "ya29."]
-    handed = json.dumps([run.spec, run.out, seen_env, cmdlines])
+    handed = json.dumps([run.spec, repr(run.files), run.out, seen_env, cmdlines])
     assert not [s for s in secrets if s in handed]
     assert run.env.get("O_KEY") == run.env.get("G_KEY") == "proxied-on-the-host"
 
@@ -402,3 +402,4 @@ def test_upx_13_no_gcp_credential_is_needed_by_the_container(proxy_sb, upx, net,
     run.ok()
     assert run.env == {}
     assert [m.split(":")[1] for m in run.mounts] == [upx.MOUNT]
+    assert run.files == {} and not [e for e in run.spec if e.startswith(("secret:", "volume:"))], f"UPX-13: more than the socket: {run.spec}"

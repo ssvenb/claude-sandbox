@@ -68,7 +68,7 @@ def test_a_run_opens_once_on_each_service_is_held_there_and_closes(services_home
     assert [(r["op"], r["args"]) for r in service.heard if r["op"] != "hello"] == [
         ("open_run", {"run": "0a1b2c-00000000", "env": services_home.env}), ("hold_run", {"run": "0a1b2c-00000000"}),
         ("close_run", {"run": "0a1b2c-00000000"})]
-    assert {r["token"].rpartition(".")[0] for r in service.heard if r["op"] != "hello"} == {"driver"}
+    assert set(service.callers) == {"driver"}
 
 
 def test_a_plugin_data_service_that_does_not_answer_stops_the_run_and_a_failed_close_is_said(services_home, run_service, monkeypatch, capsys):

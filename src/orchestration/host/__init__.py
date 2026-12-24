@@ -6,6 +6,7 @@ The runtime port). The storage port: what they keep their state through, in term
     runtime.py  the port: its operations, the fields each takes, the answers and errors it gives
     docker.py   its one backend, Docker: the port's terms ↔ the Docker broker's operations (layer 1),
                 or the user's own `docker` where there is no broker. The only code that uses the broker
+    volumes.py  its volumes and secrets: directories of the user's, by their names
     image.py    an image's tag, whether it needs building, one build at a time
     storage.py  the storage port: a namespace per service, its records, logs and blobs. The only code that
                 uses its backends (layer 1, src/storage)
@@ -29,7 +30,7 @@ class Refused(PortError):
 
 
 class NotFound(PortError):
-    """There is no such workload or image, or it is not the user's."""
+    """There is no such workload, network, volume or image, or it is not the user's."""
     kind = "not_found"
 
 

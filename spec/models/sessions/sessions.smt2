@@ -73,7 +73,7 @@
 (clause INST-06@e29328ba8f25 (and stop known) (session ends) (removed yes) (status zero))
 (clause INST-110@1a7d8dcc2c42 (= mode m-list) (lists yes) (status zero))
 (not-modelled INST-143@0d09265f89a6 "a standalone fact: what one listed line holds for an orchestrator's run on a project; the model's outcome is whether run.sh lists, not what a line says")
-(clause INST-111@3c0d414fefc7 (= mode m-chat) (status of-run))
+(clause INST-111@e47215dee4aa (= mode m-chat) (starts yes) (status of-run))
 (clause INST-07@737805307d37 (and (or runs-a-run attach) (not tty))
   (starts no) (attaches no) (error yes) (status one))
 (clause INST-112@f18c2ea3b302 (and (or attach stop) (not known)) (attaches no) (error yes) (status one))
@@ -83,9 +83,9 @@
 ; --- Host prerequisites ----------------------------------------------------------------------------------
 
 (not-modelled INST-141@d81a03525685 "a standalone fact (where the session folders are, fixed under HOME, and at which address the session daemon is reached): no outcome of a run.sh call")
-(not-modelled INST-142@01ee5b00d6d1 "which session daemon a call reaches (the sandbox service's systemd unit, never one a process starts): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
-(not-modelled INST-08@28378ab646e3 "a standalone fact (what the host needs): no outcome of a run.sh call")
-(not-modelled INST-99@eef33afa0444 "a standalone fact (no bash needed): what the host side is written in, not what a call does")
+(not-modelled INST-142@24a4872a6afb "which session daemon a call reaches (the sandbox service's container, never one a process starts): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
+(not-modelled INST-08@59c5bbc3a6ce "a standalone fact (what the host needs): no outcome of a run.sh call")
+(not-modelled INST-99@6c7555db37ed "a standalone fact (no bash needed): what the host side is written in, not what a call does")
 (not-modelled INST-100@e437e91b7613 "a standalone fact (which shell scripts the host side has), not what a call does")
 (not-modelled INST-101@e62c33ea564e "a standalone fact (what the launchers run under and do), not what a call does")
 (not-modelled INST-09@c85521ed2a48 "a host prerequisite of an option; the refusal without Sysbox is VIRT-03's, outside the modelled sections")

@@ -2,7 +2,7 @@
 of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
-declares, PLG-68), › Services › The client half (SVC-85, as `views.hold()` has it)
+declares, PLG-68)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
@@ -15,14 +15,13 @@ did, it writes to a folder of the test's (`marks`)."""
 import json
 import os
 import shutil
-import socket
 import threading
 import time
 from pathlib import Path
 
 import pytest
 from support.harness import REPO
-from acceptance.services import address_of, host_environment, needs_services, token
+from acceptance.services import Wire, address_of, host_environment, needs_services, token
 
 from interfaces.driver.host import views
 
@@ -593,17 +592,13 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
         views.connect(env=other_env).get(poll.project)
     assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
     # The connection ends with the refusal: a request after it is answered by no one.
-    conn = socket.create_connection(address_of(sb.home, "poll"), timeout=10)
-    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
-    conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
-    assert b"Refused" in reader.readline()
-    try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
-    except OSError:
-        pass
-    assert ended(reader)
-    reader.close()  # the socket's descriptor goes once its file is closed too
-    conn.close()
+    with Wire(address_of(sb.home, "poll"), token(poll.sb.home, "driver"), timeout=10) as w:
+        assert "Refused" in json.dumps(w.call("hello", views.identity(other_env)))
+        try:
+            w.send(w.request("get", {"project": poll.project}))
+        except OSError:
+            pass
+        assert ended(w.file)
 
 
 def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_served(poll):
@@ -621,40 +616,9 @@ def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_serv
     assert isinstance(view, dict)
 
 
-# --- SVC-85: a connection is opened with its first request ----------------------------------------------
-
-def connections(port: int) -> int:
-    """This process's open connections to `port` of loopback."""
-    mine = set()
-    for fd in os.listdir("/proc/self/fd"):
-        try:
-            mine.add(os.readlink(f"/proc/self/fd/{fd}"))
-        except OSError:
-            continue
-    rows = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
-    return len([r for r in rows if r[3] == "01" and int(r[2].rsplit(":", 1)[1], 16) == port and f"socket:[{r[9]}]" in mine])
-
-
-def test_SVC_85_a_hold_on_which_nothing_is_asked_opens_no_connection(poll):
-    """SVC-85: views.hold() alone holds no connection to the polling service, where it would have sent no request with its
-    token (SEC-102 ends such a one after 10 s): the first want opens it, and it ends with the hold."""
-    poll.lister("a")
-    c = poll.start(["a"])
-    port = address_of(poll.sb.home, "poll")[1]
-    held = c.hold()
-    try:
-        time.sleep(1)  # one opened by a thread of its own would be there by now
-        assert connections(port) == 0, "SVC-85: hold() opened a connection with nothing to ask"
-        held.want(poll.project)
-        assert connections(port) == 1, "POLL-07: no connection holds the want"
-    finally:
-        held.close()
-    until(lambda: connections(port) == 0)
-
-
-def test_SVC_85_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(poll):
-    """SVC-85, POLL-16: a hold that only subscribes, never wants: 15 s on, past the 10 s after which the service ends a
-    connection that has brought no request (SEC-102), it is still open and gets the view as it changes."""
+def test_POLL_16_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(poll):
+    """POLL-16, SEC-102: a hold that only subscribes, never wants: 15 s on, past the 10 s a connection has for its handshake, it
+    is still open and gets the view as it changes."""
     poll.lister("a")
     c = poll.start(["a"])
     held, pushed, over = c.hold(), [], threading.Event()
@@ -666,7 +630,7 @@ def test_SVC_85_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(p
     try:
         held.subscribe(poll.project)
         threading.Thread(target=read, daemon=True).start()
-        assert not over.wait(15), "SVC-85: the hold ended, though its subscription lasts"
+        assert not over.wait(15), "SEC-102: the hold ended, though its subscription lasts"
         poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-late", "url": "https://x/a-late"}]}]})
         assert "a-late" in titles(c.refresh(poll.project))
         until(lambda: any("a-late" in titles(p.get("view") or {}) for p in list(pushed)))
@@ -833,24 +797,19 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     poll.lister("a")
     c = poll.start(["a"])
     c.get(poll.project)
-    conn = socket.create_connection(address_of(poll.sb.home, "poll"), timeout=20)
-    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
-    conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
-    assert b'"ok"' in reader.readline()
-    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}, "token": tok}).encode() + b"\n"
-    try:
-        conn.sendall(big)
-    except OSError:
-        pass
-    answer = reader.readline()
-    assert b"error" in answer and b'"ok"' not in answer, answer[:200]
-    try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
-    except OSError:
-        pass
-    assert ended(reader)
-    reader.close()  # the socket's descriptor goes once its file is closed too
-    conn.close()
+    with Wire(address_of(poll.sb.home, "poll"), token(poll.sb.home, "driver"), timeout=20) as w:
+        assert "ok" in w.call("hello", views.identity())
+        try:
+            w.send(w.request("get", {"project": poll.project, "pad": "x" * (1 << 20)}))
+        except OSError:
+            pass
+        answer = w.recv_raw()
+        assert b"error" in answer and b'"ok"' not in answer, answer[:200]
+        try:
+            w.send(w.request("get", {"project": poll.project}))
+        except OSError:
+            pass
+        assert ended(w.file)
 
 
 def test_SEC_45_an_action_argument_over_64_KiB_is_refused(poll):

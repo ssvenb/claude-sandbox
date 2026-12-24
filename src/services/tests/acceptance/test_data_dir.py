@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 # SVC-18: the kinds of a service's errors; a hook's call the service refused or failed raises one.
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
-DATA = ".local/share/claude-sandbox/data"  # ${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data
+DATA = ".local/share/claude-sandbox/data"  # under HOME, whatever XDG_DATA_HOME says
 
 PROBE = '''
 import json, os
@@ -109,18 +109,21 @@ def test_SBX_09_pass_data_dir_makes_the_projects_data_directory_mode_0700_and_mo
     assert (mounts[0][2:] == ["ro"]) if read_only else is_rw(mounts[0]), f"SBX-09: read_only={read_only}: {mounts}"
 
 
-def test_SBX_09_under_XDG_DATA_HOME_where_set_its_missing_parents_made(cred):
-    """SBX-09: XDG_DATA_HOME set (to a directory not there yet): the data directory is
-    $XDG_DATA_HOME/claude-sandbox/data/<project>, made with its missing parents, and mounted."""
+def test_SBX_09_SEC_18_the_data_directory_is_under_HOME_whatever_XDG_DATA_HOME_says(cred):
+    """SBX-09, SEC-18: XDG_DATA_HOME set, and a project's data directory there: the run's container gets ~/.local/share/claude-sandbox/data/<project>, made as
+    ever, and nothing of what XDG_DATA_HOME names, where nothing is made."""
     cred.plugin("probe", PROBE, priority=10)
-    xdg = cred.sb.tmp / "xdg" / "deeper"
-    data = xdg / "claude-sandbox/data/project"
-    done = cred("probe", XDG_DATA_HOME=str(xdg))
+    xdg = cred.sb.tmp / "xdg"
+    (xdg / "claude-sandbox/data/project").mkdir(parents=True)
+    before = sorted(xdg.rglob("*"))
+    done = cred("probe", "data-mounts", XDG_DATA_HOME=str(xdg))
     assert "kind" not in said(done), said(done)
-    assert data.is_dir(), f"SBX-09: {data} was not made:\n{done.said}"
-    assert stat.S_IMODE(data.stat().st_mode) == 0o700
-    assert not (cred.sb.home / DATA).exists(), "SBX-09: made under ~/.local/share though XDG_DATA_HOME is set"
-    assert [m[0] for m in binds_at(the_runs_container(cred, done), "/probe-data")] == [str(data)]
+    data = cred.sb.home / DATA / "project"
+    assert data.is_dir() and stat.S_IMODE(data.stat().st_mode) == 0o700, f"SBX-09: {data} was not made:\n{done.said}"
+    container = the_runs_container(cred, done)
+    assert [m[0] for m in binds_at(container, "/probe-data") + binds_at(container, "/data")] == [str(data)] * 2
+    assert not [b for b in container["HostConfig"]["Binds"] if b.startswith(str(xdg))], "SEC-18: a directory under XDG_DATA_HOME is mounted"
+    assert sorted(xdg.rglob("*")) == before, "SBX-09: made under XDG_DATA_HOME"
 
 
 def test_SBX_09_an_existing_data_directory_keeps_its_mode_and_content(cred):
@@ -223,6 +226,15 @@ def test_SEC_18_the_runs_container_gets_the_projects_own_data_directory_and_noth
              if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(root))]
     assert [b.split(":")[:2] for b in under] == [[str(root / "project"), "/data"]], \
         f"SEC-18: the run's container gets more of data/ than the project's own directory: {under}"
+
+
+def test_SEC_19_without_data_mounts_nothing_of_data_is_mounted(cred):
+    """SEC-19: data-mounts not switched on, the project's data directory there from an earlier run: nothing under
+    ~/.local/share/claude-sandbox/data is in the run's container."""
+    (cred.sb.home / DATA / "project").mkdir(parents=True)
+    done = cred.ok(cred())
+    binds = (the_runs_container(cred, done).get("HostConfig") or {}).get("Binds") or []
+    assert not [b for b in binds if b.startswith(str(cred.sb.home / DATA))], f"SEC-19: {binds}"
 
 
 # --- DM-04: a project's name that is no directory of its own -------------------------------------------

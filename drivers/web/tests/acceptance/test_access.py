@@ -23,7 +23,7 @@ from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, STATE, Daemon, data_folder, drop_block,
                                  host_environment, manifest, needs_services, new_block, open_run, service_daemon,
                                  until)
 
@@ -557,11 +557,11 @@ def ui_env(ui, docker) -> dict:
             "DOCKER_HOST": vscode_engine(docker)}
 
 
-def a_run(ui, run_id="0a1b2c", project="proj", docker=None):
+def a_run(ui, run_id="0a1b2c", project="proj", docker=None, plugins=()):
     """A session of run `run_id` of `project` that runs, its mirror there, its run open on the sandbox
     service (vscode_run.py's Running), listed by the server."""
     return Running(ui.tmp, ui_env(ui, docker or ui.tmp / "bin/docker"), project, run_id,
-                   wait=lambda sid: listed(lambda path: json.load(ui(path)), sid))
+                   wait=lambda sid: listed(lambda path: json.load(ui(path)), sid), plugins=plugins)
 
 
 def an_ended_run(ui, run_id="0a1b2c", project="proj", docker=None):
@@ -580,6 +580,51 @@ def stand_in_docker(ui, script=DOCKER):
     return docker
 
 
+def trust_locked(folder: Path) -> list[str]:
+    """The files in `folder` that are VS Code's user settings with workspace trust on and no question asked (WEB-114); a folder
+    in it is a place to mount something at."""
+    found = []
+    for file in folder.iterdir():
+        if not file.is_file():
+            continue
+        try:
+            said = json.loads(file.read_text())
+        except ValueError:
+            continue
+        if isinstance(said, dict) and said.get("security.workspace.trust.enabled") is True and said.get("security.workspace.trust.startupPrompt") == "never":
+            found.append(file.name)
+    return found
+
+
+def ways_to_replace(file: str, binds: list) -> list[str]:
+    """How a process in a container with these `binds` ([source, target, mode?]) could put another file at `file`, one of a
+    read-only mount (WEB-114): a mount over it, or, on the way to it, a directory that lies in a writable mount and is no
+    mount point itself, so that it can be moved aside, the mounts in it with it, and made anew."""
+    writable = {os.path.normpath(b[1]): b[2:] != ["ro"] for b in binds}
+
+    def mount_of(path):
+        return next((str(p) for p in (Path(path), *Path(path).parents) if str(p) in writable), None)
+    found = [f"{file} is itself a mount"] if file in writable else []
+    if writable.get(mount_of(file), True):
+        found.append(f"{file} lies in no read-only mount")
+    for way in map(str, Path(file).parents):
+        if way != "/" and way not in writable and writable.get(mount_of(way)):
+            found.append(f"{way} can be moved aside")
+    return found
+
+
+@pytest.mark.parametrize("binds, safe", [
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "ro"], ["g", "/data/data/User/globalStorage", "rw"]], True),
+    ([["v", "/data", "rw"], ["s", "/data/data/User", "ro"]], False),  # /data/data moved aside
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "ro"], ["g", "/data/data/User/settings.json", "rw"]], False),
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"], ["s", "/data/data/User", "rw"]], False),
+    ([["v", "/data", "rw"], ["w", "/data/data", "rw"]], False),
+])
+def test_WEB_114_the_check_of_the_settings_place_tells_a_replaceable_one(binds, safe):
+    """WEB-114: the check the test below makes of the container's mounts finds each way to put other settings in place."""
+    assert (not ways_to_replace("/data/data/User/settings.json", binds)) == safe
+
+
 def lines(file) -> list[str]:
     return Path(file).read_text().splitlines() if Path(file).exists() else []
 
@@ -587,16 +632,18 @@ def lines(file) -> list[str]:
 CONTAINER = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
 
 
-@pytest.mark.parametrize("deleted_by", ["the web UI", "the session daemon"])
+@pytest.mark.parametrize("deleted_by", ["the web UI", "another driver"])
 def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
     """WEB-110: the run's VS Code server, started on the first request for it while its session runs: its
-    image claude-sandbox-vscode built, and the container started. WEB-142: the container sees only the
-    run's mirror, its data directory, its socket's directory and, read-only, /opt/vscode. WEB-116: its
+    image claude-sandbox-vscode built, and the container started. WEB-142, SBX-42: the container sees only the
+    run's mirror, its volume of its own, its settings, its socket's directory and, read-only, /opt/vscode. WEB-114, PLG-70: the
+    settings, which keep workspace trust locked, are a secret its hook handed over, mounted read-only, that nothing mounted writable
+    reaches (where in the container VS Code reads them from is not said here). WEB-116: its
     socket in a directory only the user may enter (0700). WEB-112: the container is tied to the run's
     session (SBX-13): the session ended (stopped, not deleted), it is gone (SBX-14), its data directory
-    kept for a resumed run; the run's last session deleted, by the web UI or another way (the session
-    daemon's remove, as another driver or an orchestrator's delete_session does it), the data directory
-    goes too, and no server is left."""
+    kept for a resumed run; the run's last session deleted, by the web UI or by another driver (which removes
+    the session and has the driver interface delete the run, SVC-53, as an orchestrator's delete_session does), the
+    data directory goes too (SBX-37), and no server is left."""
     ui.viewed()
     docker = stand_in_docker(ui)
     run = a_run(ui)
@@ -610,17 +657,31 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     created = json.loads(Path(f"{docker}.create").read_text())
     assert created["name"] == CONTAINER
     assert created["Image"] == "claude-sandbox-vscode"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37, RTM-13)
     sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
     sockets = os.path.dirname(sock)
-    opt = REPO / "plugins/vs-code/host"
-    sources = {b.split(":")[0]: b for b in created["HostConfig"]["Binds"]}
-    assert set(sources) - {str(mirror), sockets, str(opt)} <= {
-        str(store / p) for p in ("data", "data/data", "data/data/User", "settings.json")}, sources
-    assert sources[str(mirror)] == f"{mirror}:{mirror}:rw"
+    opt = run.root / "plugins/vs-code/host"
+    binds = [b.split(":") for b in created["HostConfig"]["Binds"]]  # source, target, mode
+    sources = {b[0]: ":".join(b) for b in binds}
+    assert len({b[1] for b in binds}) == len(binds), f"two mounts at one place: {binds}"
+    ours = {b[0] for b in binds if store in Path(b[0]).parents}
+    assert [b for b in binds if b[1] == "/data" and b[0] in ours and b[2:] != ["ro"]], f"SBX-37: /data is no volume of the plugin's: {binds}"
+    # What the hook handed over with pass_files: a secret of the sandbox service's (PLG-70, RTM-13).
+    secrets = {b[0]: b[2:] for b in binds if ui.tmp / STATE / "sessions/secrets" in Path(b[0]).parents}
+    assert list(secrets.values()) == [["ro"]], f"WEB-114, PLG-70: its settings are no secret mounted once, read-only: {binds}"
+    [settings] = secrets
+    locked = trust_locked(Path(settings))
+    assert locked, f"WEB-114: no settings that lock workspace trust in {[p.name for p in Path(settings).iterdir()]}"
+    reached = [b for b in binds if b[2:] != ["ro"] and (Path(b[0]) == Path(settings) or Path(b[0]) in Path(settings).parents or Path(settings) in Path(b[0]).parents)]
+    assert not reached, f"WEB-114, WEB-142: the settings are writable from inside: {reached}"
+    [at] = [b[1] for b in binds if b[0] == settings]
+    replaced = {name: ways for name in locked if (ways := ways_to_replace(os.path.normpath(f"{at}/{name}"), binds))}
+    assert not replaced, f"WEB-114: the settings can be replaced from inside: {replaced}: {binds}"
+    assert set(sources) - ours - set(secrets) == {str(mirror), sockets, str(opt)} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
+    assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
+    assert sources[str(mirror)].endswith(":rw")
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
     assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
-    assert f"{store}/settings.json:/data/data/User/settings.json:ro" in sources.values()
     # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
     assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
@@ -699,8 +760,8 @@ def test_WEB_110_WEB_252_WEB_112_a_run_whose_session_has_ended_gets_no_vs_code(u
 
 
 def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
-    """WEB-142, SBX-09, SEC-18: even for a run of a project with data-mounts switched on and a project
-    data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
+    """WEB-142, SBX-09, SEC-18: even for a run with data-mounts, whose hook had the project's data mounted (it is then in what
+    `plugin_spec` answers for every container beside the sandbox), and a project data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
     project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
     anything under data/ (its /data stays its own data directory)."""
     listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
@@ -714,7 +775,7 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_direct
     data.chmod(0o700)
     ui.viewed()
     docker = stand_in_docker(ui)
-    a_run(ui)
+    a_run(ui, plugins=["data-mounts"])
     got = ui("/plugins/vs-code/0a1b2c/")
     assert got.status == 200, got.read()
     created = json.loads(Path(f"{docker}.create").read_text())
@@ -723,9 +784,9 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_direct
     assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
     under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
     assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
-    assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"
+    assert len(at_data) == 1 and store in Path(at_data[0].split(":")[0]).parents, f"WEB-142: /data is not the container's own data directory: {binds}"
 
 
 def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_the_reason(ui):
@@ -796,7 +857,11 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
 
     def state(path):
         return json.loads(ask(started.port, path)[1])
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "CLAUDE_SANDBOX_BROKER": ""}
+    docker = home / "bin/docker"  # a stand-in: a run open on this machine's own would leave its network there (NET-04)
+    docker.parent.mkdir()
+    docker.write_text(DOCKER)
+    docker.chmod(0o755)
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
     over = Running(home, env, run_id="0e0e0e", wait=lambda sid: listed(state, sid))
     over.stop()
     assert until(lambda: listed(state, over.id, ended=True), 20)

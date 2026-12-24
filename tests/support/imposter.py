@@ -7,15 +7,16 @@ import time
 
 from acceptance.services import address_of
 
-# Answers to a hello that are no answer of the wire's: each failed the client half with something else than its Error.
-ODD = {"a lone surrogate as its proof": b'{"ok": {"proof": "\\ud800"}}\n', "a lone surrogate as its error": b'{"error": {"message": "\\ud800\\u001b[2J"}}\n',
+# Answers that are no handshake (SEC-98); each, as the answer to a hello in plain JSON, once failed the client half with something
+# else than its Error.
+ODD = {"a lone surrogate in its hello": b'{"ok": {"service": "\\ud800"}}\n', "a lone surrogate as its error": b'{"error": {"message": "\\ud800\\u001b[2J"}}\n',
        "nested too deep": b"[" * 200_000 + b"\n", "a number too long": b'{"ok": ' + b"1" * 10_000 + b"}\n",
-       "no UTF-8": b"\xff\xfe\n", "an answer cut short": b'{"ok": {"pro'}
+       "no UTF-8": b"\xff\xfe\n", "an answer cut short": b'{"ok": {"ser', "a TLS record cut short": b"\x16\x03\x03\x01\x00\x02", "a TLS alert": b"\x15\x03\x03\x00\x02\x02\x28"}
 
 
 class Imposter:
     """At the address of the service `name` of `home`, in its place: each connection's first line is answered with `answer`;
-    with none, with a space every `every` seconds, for ever. `.met`: the connections it was brought. Used as a context."""
+    with none, with the beginning of a TLS record, a byte of it every `every` seconds, for ever. `.met`: the connections it was brought. Used as a context."""
 
     def __init__(self, home, name: str, answer: bytes | None = None, every: float = 0.05):
         self.address, self.answer, self.every = address_of(home, name), answer, every
@@ -44,6 +45,6 @@ class Imposter:
     def _serve(self, conn):
         with contextlib.suppress(OSError), conn:
             conn.recv(1 << 16)
-            for data in [self.answer] if self.answer is not None else itertools.repeat(b" "):
+            for data in [self.answer] if self.answer is not None else itertools.chain([b"\x16\x03\x03\x40\x00"], itertools.repeat(b"\2")):
                 conn.sendall(data)
                 time.sleep(self.every)

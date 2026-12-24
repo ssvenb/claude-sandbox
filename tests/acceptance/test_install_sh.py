@@ -3,7 +3,9 @@ SECURITY.md › Installation and running › install.sh): run as the user, over 
 (conftest.py), with this repository's drivers."""
 import json
 import os
+import re
 import stat
+import tomllib
 
 import pytest
 from support.harness import REPO
@@ -74,6 +76,21 @@ def test_inst_20_install_sh_installs_nothing_machine_wide(host):
     assert [c for c in changes(done) if not c.startswith("systemctl --user")] == []
     assert calls(done, "sudo", "apt-get", "dpkg", "curl") == []
     assert file_hosts(host) == before
+
+
+def test_SVC_86_INST_08_the_environment_is_made_with_a_python_of_3_13_or_later(host):
+    """SVC-86, INST-08: whatever python3 the host has, install.sh has uv make the environment with a Python that has
+    what the services' wire needs, 3.13 or later, which uv fetches where the host has none: uv is told so in its call
+    (`--python`) or by the project it syncs (requires-python, .python-version)."""
+    ready(host)
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    [sync] = [c for c in calls(done, "uv sync") if f"--project {REPO}" in c]
+    asked = re.findall(r"--python[ =]>?=?(\d+)\.(\d+)", sync)
+    needs = re.findall(r">=\s*(\d+)\.(\d+)", tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["requires-python"])
+    pinned = re.findall(r"(\d+)\.(\d+)", (REPO / ".python-version").read_text()) if (REPO / ".python-version").exists() else []
+    versions = [tuple(map(int, v)) for v in (*asked, *needs, *pinned)]
+    assert max(versions, default=(0, 0)) >= (3, 13), f"SVC-86: uv may make the environment with a Python older than 3.13: {sync}, requires-python {needs}"
 
 
 # --- INST-21 ---------------------------------------------------------------------------------------

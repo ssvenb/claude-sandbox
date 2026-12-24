@@ -51,13 +51,14 @@ claude-sandbox --attach a1b2c3                     # this terminal on one of the
 claude-sandbox --stop a1b2c3                       # stop one, and forget it
 ```
 
-The host needs Docker (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
+The host needs Docker Engine 28.0 or later (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
 plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
 `sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest:
 every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
 has the web UI's service listen on HOST without a login, and a later run without it puts it back
 on loopback, with its login). `install.sh` never runs `install-host.sh`: it names what is missing,
-with the command. The sandbox's services (the delegation service among them) and the drivers' (the web UI's,
+with the command. The containers' networks get their addresses from `10.213.0.0/16`; where a route of the
+host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`. The sandbox's services (the delegation service among them) and the drivers' (the web UI's,
 the orchestrator driver) are NAME's systemd user units, which `install.sh` registers; a system unit of one an older
 `install-host.sh` registered is stopped, disabled and removed.
 

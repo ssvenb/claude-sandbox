@@ -1,5 +1,5 @@
-"""SVC-50, SVC-51: each service alone writes the files it keeps; plugins and agents write no file on
-the host themselves, but the vs-code plugin's per-run data directory; `tests/unit/test_architecture.py`
+"""SVC-50, SVC-51, DATA-10: each service alone writes the files it keeps; plugins and agents write no file on
+the host themselves, and there is no exception; `tests/unit/test_architecture.py`
 fails on host code that writes in a place another owns, naming the file and the line.
 
 Read through the check itself: a copy of this checkout (architecture.py) with stand-in host code that
@@ -9,8 +9,6 @@ writes, and `tests/unit/test_architecture.py` run on it. Two copies, made once f
 The check passes on BENIGN, so what it fails on in WRITING is the writes; and it names each write's
 file and line, as "path:line"."""
 from __future__ import annotations
-
-import re
 
 import pytest
 
@@ -108,7 +106,7 @@ SERVICES = {
 }
 LOGIN_FILE = 'open(os.path.expanduser("~/.claude/.credentials.json"), "w").close()'
 
-# The vs-code plugin's own files: what it writes in its per-run data directory is the exception.
+# The vs-code plugin's: it had a per-run data directory of its own to write in; what its container works in is a volume now (SBX-37).
 VSCODE = "plugins/vs-code/host/vscode.py"
 
 
@@ -140,7 +138,10 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
     placed["service:credentials-in-login-file"] = arch.append(
         root, "src/services/credentials/host/tokens.py",
         LOGIN_FILE if writing else 'os.path.exists(os.path.expanduser("~/.claude/.credentials.json"))')
-    # vs-code: a write outside its per-run data directory, in its plugin.py and in host/vscode.py
+    # vs-code: in its plugin.py, in another's place, and where its per-run data directory was, as it wrote there
+    placed["vs-code:its-old-directory"] = arch.append(
+        root, VSCODE, 'store = Path.home() / ".local/share/claude-sandbox/vscode/0a1b2c"; ' +
+        ('(store / "settings.json").write_text("{}")' if writing else '(store / "settings.json").exists()'))
     placed["vs-code:plugin.py"] = arch.append(root, "plugins/vs-code/plugin.py",
                                               'Path.home().joinpath(".cache", "vs-code-stand-in").mkdir()'
                                               if writing else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
@@ -220,21 +221,9 @@ def test_SVC_51_a_service_writing_in_another_owners_place_fails_the_check(key, b
     _named(writing, key)
 
 
-@pytest.mark.parametrize("key", ["vs-code:plugin.py", "vs-code:host-in-agent"])
-def test_SVC_51_the_vs_code_exception_is_its_per_run_data_directory_alone(key, benign, writing):
-    """SVC-50, SVC-51, DATA-10: the vs-code plugin may write its per-run data directory, nothing else; a
-    write of its elsewhere fails the check, naming the file and the line."""
+@pytest.mark.parametrize("key", ["vs-code:plugin.py", "vs-code:host-in-agent", "vs-code:its-old-directory"])
+def test_SVC_51_DATA_10_the_vs_code_plugin_writes_no_file_on_the_host_either(key, benign, writing):
+    """SVC-50, SVC-51, DATA-10: the exception the vs-code plugin's per-run data directory was is gone: a write of its there fails the check
+    as one anywhere else, naming the file and the line."""
     _passes(benign)
     _named(writing, key)
-
-
-def test_SVC_51_the_vs_code_plugins_per_run_data_directory_is_not_named(benign, writing):
-    """SVC-50, DATA-10: the one named exception: the vs-code plugin's writes in its per-run data directory
-    (~/.local/share/claude-sandbox/vscode/<RUN_ID>, its settings.json) pass the check, and are not
-    named when the check fails on other host code; the check does fail on that other code."""
-    _passes(benign)
-    placed, verdict = writing
-    _named(writing, "plugin:open-w")
-    appended = placed["vs-code:host-in-agent"].line
-    named = sorted({int(n) for n in re.findall(rf"{VSCODE}:(\d+)", verdict.out)} - {appended})
-    assert not named, f"the vs-code plugin's writes in its per-run data directory named by the check: {named}"

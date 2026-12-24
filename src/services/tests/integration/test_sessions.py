@@ -33,7 +33,7 @@ def held(tmp_path, monkeypatch):
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
     # It waits for as long as a file `docker-hold` lies in the test's folder: a Docker slow to answer.
-    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "c", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n'
+    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "\'$4\'", "Name": "/\'$4\'", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n[ "$1" != context ] || exit 1\n'
                       f'while [ -e "{tmp_path}/docker-hold" ]; do sleep 0.02; done\necho "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     path = f"{tmp_path}/bin:/usr/bin:/bin"

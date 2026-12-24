@@ -1,10 +1,12 @@
 """A run's VS Code for the web UI server's acceptance tests (REQUIREMENTS.md › Web UI › VS Code): a session
 of a run that runs, started on HOME's sandbox service as a driver starts one, its run open there as the
 run's process opens it (so that a plugin's page server may register a container tied to it, SBX-13), its
+host stages run by its job, so that its page servers may mount what their hooks were handed (SBX-42), its
 mirror there; and a stand-in docker for the run's VS Code container.
 
-    running(home, env, …)    a Running: `.id` the session's, `.mirror`; `.stop()`, `.remove()` it as another
-                             driver does; `.service_run` the run's id on the services
+    running(home, env, …)    a Running: `.id` the session's, `.mirror`; `.stop()`; `.remove()`, its run's last, as
+                             another driver deletes it (SVC-53); `.service_run` the run's id on the services; `.root` the checkout
+                             whose plugins it runs: `root`, else a copy of this one of its own
     listed(ask_json, id)     whether the web UI server lists the session (`ended`: as an ended one)
     DOCKER                   the stand-in: started attached or detached, the container serves on the
                              WEB_SOCKET it was made with, answering each request with its head, until it is
@@ -15,15 +17,18 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, until
-from interfaces.driver.host import sessions
+from acceptance.checkout import checkout
+from acceptance.services import AGENT, SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, service_daemon, until
+from interfaces.driver.host import records, sessions
 
 RUN = "0a1b2c"
+STILL = "still"  # the runs' agent: claude's but for its host side, which does nothing
 
 DOCKER = r"""#!/usr/bin/env python3
 import json, os, signal, socket, sys, time
@@ -110,19 +115,30 @@ def service_run(run_id: str, project: str) -> str:
     return f"{run_id}-{hashlib.sha256(project.encode()).hexdigest()[:8]}"
 
 
-class Running:
-    """A session of run `run_id` of `project` that runs, in HOME `home` (see the module's docstring)."""
+def still(root: Path) -> None:
+    """The agent STILL among those of the checkout `root`."""
+    target = root / "agents" / STILL
+    if not target.exists():
+        shutil.copytree(REPO / "agents/claude", target, ignore=shutil.ignore_patterns("agent.py", "tests", "__pycache__"))
+        (target / "agent.py").write_text("def register(api):\n    pass\n")
 
-    def __init__(self, home, env: dict, project="proj", run_id=RUN, wait=lambda sid: True, root=REPO, mirror=True):
+
+class Running:
+    """A session of run `run_id` of `project` that runs, in HOME `home` (see the module's docstring), with the plugins vs-code, `pages` where its
+    checkout has one, and `plugins`. Without `mirror` the run has none, its host stages not run."""
+
+    def __init__(self, home, env: dict, project="proj", run_id=RUN, wait=lambda sid: True, root=None, mirror=True,
+                 plugins=()):
         self.home, self.service_run = Path(home), service_run(run_id, project)
+        self.run_id, self.project, self.env = run_id, project, {**os.environ, **env, "HOME": str(home)}
         self.mirror = mirror_of(home, project, run_id) if mirror else None
-        records = self.home / STATE / "runs"
-        records.mkdir(parents=True, exist_ok=True)
-        (records / f"{run_id}.json").write_text(json.dumps(
+        kept = self.home / STATE / "runs"
+        kept.mkdir(parents=True, exist_ok=True)
+        (kept / f"{run_id}.json").write_text(json.dumps(
             {"agent": "claude", "profile": "", "created": "20261112", "branch": f"claude-code/20261112-{run_id}",
              "project": project, "group": "", "works_on": f"claude-code/20261112-{run_id}", "role": "", "parent": "",
              "services": [self.service_run]}))
-        self.held = sessions.connect(env={**os.environ, **env, "HOME": str(self.home)})
+        self.held = sessions.connect(env=self.env)
         pid = self.home / f"session-{run_id}.pid"
         pid.unlink(missing_ok=True)
         argv = [sys.executable, "-c", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(600)"]
@@ -132,15 +148,23 @@ class Running:
         assert until(lambda: pid.exists() and pid.read_text(), 20), "the session's process never started"
         self.pid = int(pid.read_text())
         # The run open as its process opens it, with its executor (JOB-02), of the checkout `root`, whose plugins its page
-        # commands and servers are (SBX-22, SBX-23); its job loads its agent and plugins and waits for a `go` that never comes.
-        said = open_run(self.home, self.service_run,
-                        {**env, "RUN_ID": run_id, "RUN_DATE": "20261112", "AGENT": "claude", "ENABLED_PLUGINS": "vs-code pages"},
-                        SANDBOX[1], agent="claude", executor=executor_command(root),
-                        plugins=[{"name": "vs-code", "sibling": False}, {"name": "pages", "sibling": False}])
+        # commands and servers are (SBX-22, SBX-23); its job loads its agent and plugins and waits for a `go`.
+        self.root = Path(root) if root is not None else checkout(self.home / f"checkout-{run_id}").root
+        still(self.root)
+        enabled = [*plugins, "vs-code", "pages"]
+        env = {**env, "RUN_ID": run_id, "RUN_DATE": "20261112", "AGENT": STILL, "ENABLED_PLUGINS": " ".join(enabled), "RESUME": "0",
+               "REPO_URL": f"https://github.com/o/{project}.git", "WORKSPACE_MIRRORS": f"{self.home}/.agent-workspaces",
+               "PROJECT_CONFIG_JSON": json.dumps({"plugins": {name: {"enabled": True} for name in enabled}})}
+        if mirror:  # the agent service, which the host stages tell what the agent's home hook handed
+            service_daemon(self.home, AGENT, env)
+            assert "ok" in (said := open_run(self.home, self.service_run, env, AGENT[1])), f"open_run: {said}"
+        said = open_run(self.home, self.service_run, env, SANDBOX[1], agent=STILL, executor=executor_command(self.root),
+                        plugins=[{"name": name, "sibling": False} for name in enabled])
         assert "ok" in said, f"open_run: {said}"
-        if self.mirror is not None:  # what the run's hooks asked for: where its /workspace is on this machine (MIR-07)
-            said = ask(self.home, "workspace_mirror", {"path": str(self.mirror)}, f"plugin:vs-code@{self.service_run}", SANDBOX[1])
-            assert "ok" in said, f"workspace_mirror: {said}"
+        if mirror:  # its host stages (vs-code's hook asks for the mirror, MIR-08), done once the service has the run's container to start
+            assert "ok" in (said := ask(self.home, "go", {"run": self.service_run}, None, SANDBOX[1])), f"go: {said}"
+            staged = until(lambda: a if (a := ask(self.home, "container", {"run": self.service_run, "wait": 10}, None, SANDBOX[1])) != {"ok": None} else None, 60)
+            assert staged and "ok" in staged, f"the run's host stages: {staged}"
         assert until(lambda: wait(self.id), 20), "the web UI server never listed the session"
 
     def let_go(self) -> None:
@@ -154,6 +178,8 @@ class Running:
 
     def remove(self) -> None:
         self.held.remove(self.id)
+        failed = records.delete_run(self.env, self.run_id, self.project)
+        assert failed == [], f"SVC-53: the run was not deleted for good: {failed}"
 
 
 def listed(ask_json, sid: str, ended=False) -> bool:

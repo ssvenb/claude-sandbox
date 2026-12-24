@@ -273,7 +273,7 @@ def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb,
 def test_git_workspace_says_when_the_runs_container_has_no_agent_user_or_is_not_there(sb, in_run):
     docker, changes = in_run(on_exec="echo no such user >&2; exit 1\n")
     gone = changes(cwd=sb.tmp)
-    assert (gone.returncode, gone.stdout) == (1, "") and "changes.py: sandbox-abc123: " in gone.stderr and "No such container" in gone.stderr
+    assert (gone.returncode, gone.stdout) == (1, "") and "changes.py: sandbox-abc123: " in gone.stderr and "no such container" in gone.stderr
     docker.running("sandbox-abc123")
     done = changes(cwd=sb.tmp)
     assert (done.returncode, done.stdout) == (1, "")

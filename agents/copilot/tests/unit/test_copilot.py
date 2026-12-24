@@ -173,8 +173,8 @@ def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
         sessions.mkdir(exist_ok=True)
         (sessions / "sandbox-abc123.json").write_text("mine\n")
     run = copilot(sb, agent, routes=True).ok()
-    assert run.mounts[0] == f"{copy}:/home/node/.copilot"
-    assert run.mounts[1].endswith(":/run/credential-proxy/copilot:ro") and run.env == PLACEHOLDER
+    assert run.volumes == ["home/copilot/abc123:/home/node/.copilot"]
+    assert run.mounts[0].endswith(":/run/credential-proxy/copilot:ro") and run.env == PLACEHOLDER
     assert routes_of(run)[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
     seen = json.loads((sb.tmp / "seen").read_text())  # your settings and who you are, not your tokens
     assert seen == {k: v for k, v in LOGIN.items() if k not in ("copilotTokens", "authTokens")}
@@ -199,7 +199,7 @@ def test_copilot_home_is_copied_from_the_directory_named(proxied):
     copy = sb.home / COPY  # the agent service's, under HOME whatever XDG_STATE_HOME says
     run = copilot(sb, lambda stage: (sb.tmp / "seen").write_text((copy / "config.json").read_text()), routes=True,
                   COPILOT_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
-    assert run.mounts[0] == f"{copy}:/home/node/.copilot" and "gho_secret" not in (sb.tmp / "seen").read_text()
+    assert run.volumes == ["home/copilot/abc123:/home/node/.copilot"] and "gho_secret" not in (sb.tmp / "seen").read_text()
     assert routes_of(run)[0]["auth"]["options"]["config"] == str(custom / "config.json")
 
 

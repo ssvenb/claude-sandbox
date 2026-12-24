@@ -272,7 +272,8 @@ def follow(pause=0.5):
                         went.append(state.sessions.pop(message["gone"], None))
                     ended, lost = last_of_runs(went), lost_with_the_machine()
                 if ended:
-                    threading.Thread(target=end_servers, args=(ended,), daemon=True).start()
+                    for _, run_id in ended:
+                        plugins.end_servers(run_id)
                 if lost:
                     threading.Thread(target=revive, args=(lost,), daemon=True).start()
         except (held.Failed, OSError) as e:
@@ -288,14 +289,6 @@ def last_of_runs(went):
     left = {o.run_id for o in state.sessions.values()}
     return sorted({(s.project, s.run_id) for s in went
                    if s is not None and getattr(s, "project", "") and getattr(s, "run_id", "") and s.run_id not in left})
-
-
-def end_servers(runs_):
-    """Those runs' plugin servers ended, as Delete ends them for a run's last session (VS Code's
-    container and data directory): what failed, said."""
-    for project, run_id in runs_:
-        for failed in plugins.end_servers(project, run_id):
-            log.warning(f"run {run_id}: ending its servers failed: {failed}; they are left as they are")
 
 
 def restore():

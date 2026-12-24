@@ -13,7 +13,7 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
 
     r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, hold_run, container, close_run; a
-                                 plugin's page_command, page_server and page_forget: SBX-22..SBX-25) or
+                                 plugin's page_command and page_server: SBX-22..SBX-24) or
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container)
 
@@ -219,14 +219,14 @@ class RunSandbox:
         """What the run's job's plugins and agent declare once loaded ({credentials, providers}), None until then."""
         return self.client.call("declarations", run=run, wait=wait)
 
-    def go(self, run: str, running: list | None = None) -> None:
-        """The run's job's hooks may run now; `running`: the RUN_IDs that still have a session (MIR-11)."""
-        self.client.call("go", run=run, running=running)
+    def go(self, run: str) -> None:
+        """The run's job's hooks may run now."""
+        self.client.call("go", run=run)
 
     def container(self, run: str, wait: int = 30) -> dict | None:
         """Asked for the run's container (SBX-03), once its job's host stages are done: the command that
-        builds its image and starts it, and the run's spec to hand it ({command, entries, build}); None
-        until then."""
+        builds its image and starts it, the run's spec to hand it and the networks it is on, made for it (NET-04)
+        ({command, entries, build, networks}); None until then."""
         return self.client.call("container", run=run, wait=wait)
 
     def close_run(self, run: str, why: str | None = None) -> None:
@@ -246,11 +246,6 @@ class RunSandbox:
         """Where the plugin's page server for the run listens ({"unix": path}), started where it does not run (SBX-23)."""
         return interface.Client(SERVICE, self.client.token, self.client.env, timeout=BUILD).call("page_server", run=run, plugin=plugin)
 
-    def page_forget(self, run_id: str, plugins: list) -> list:
-        """The run of that RUN_ID deleted: each plugin's page server run once to remove what it kept of it (SBX-25):
-        what failed, as "<plugin>: why"."""
-        return self.client.call("page_forget", run_id=run_id, plugins=list(plugins))
-
     def runtime_ready(self, env: dict | None = None) -> bool:
         """Whether what runs the containers answers, asked in the environment `env` (after a boot it may take a while)."""
         return bool(self.client.call("runtime_ready", env=env))
@@ -266,6 +261,16 @@ class RunSandbox:
 
     def pass_value(self, name: str, value: str) -> None:
         self.client.call("pass_value", name=name, value=value)
+
+    def pass_volume(self, volume: str, container_dir: str, read_only: bool = False) -> None:
+        self.client.call("pass_volume", volume=volume, container_dir=container_dir, read_only=read_only)
+
+    def pass_files(self, container_dir: str, files: dict) -> str:
+        """`files` {name: base64} (PLG-70): the secret they are in."""
+        return self.client.call("pass_files", container_dir=container_dir, files=files)
+
+    def plugin_volume(self, name: str) -> str:
+        return self.client.call("plugin_volume", name=name)
 
     def pass_mount(self, host_path: str, container_path: str, mode: str = "rw") -> None:
         self.client.call("pass_mount", host_path=host_path, container_path=container_path, mode=mode)
@@ -286,8 +291,9 @@ class RunSandbox:
     def pass_data_dir(self, container_dir: str, read_only: bool = False) -> dict:
         return self.client.call("pass_data_dir", container_dir=container_dir, read_only=read_only)
 
-    def sibling_pass(self, helper: str | None = None, args: list | None = None) -> None:
-        self.client.call("sibling_pass", helper=helper, args=args)
+    def sibling_pass(self, helper: str | None = None, args: list | None = None):
+        """Of pass_files: the secret they are in; else nothing."""
+        return self.client.call("sibling_pass", helper=helper, args=args)
 
     def runtime(self, op: str, args: dict | None = None):
         """Operation `op` of the runtime port with the fields `args` (SBX-11): its answer."""
@@ -295,7 +301,7 @@ class RunSandbox:
         return client.call("runtime", op=op, args=dict(args or {}))
 
     def register_container(self, spec: dict) -> str:
-        """A container started and tied to the run's session (SBX-13): its name."""
+        """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04): its name."""
         return self.client.call("register_container", spec=dict(spec))
 
     # --- the run's job's -----------------------------------------------------------------------------
@@ -306,8 +312,8 @@ class RunSandbox:
     def declared(self, credentials: list | None = None, providers: list | None = None, error: str | None = None) -> None:
         self.client.call("declared", credentials=credentials, providers=providers, error=error)
 
-    def go_wait(self, wait: int = 30) -> dict | None:
-        return self.client.call("go_wait", wait=wait)
+    def go_wait(self, wait: int = 30) -> bool:
+        return bool(self.client.call("go_wait", wait=wait))
 
     def staged(self, error: str | None = None) -> None:
         self.client.call("staged", error=error)
@@ -321,5 +327,6 @@ class RunSandbox:
     def plugin_spec(self, names: list) -> list:
         return self.client.call("plugin_spec", names=list(names))
 
-    def workspace_mirror(self, path: str | None = None) -> str:
-        return self.client.call("workspace_mirror", path=path)
+    def workspace_mirror(self) -> dict:
+        """{"volume": the run's mirror (MIR-08), "made": whether this made it, and mounted it at /workspace}."""
+        return self.client.call("workspace_mirror")

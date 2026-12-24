@@ -53,6 +53,7 @@ from common.host import say
 from . import docker
 from . import Failed, NotFound, Overflow, PortError, Refused  # noqa: F401  what a caller of the port catches
 
+REPO, DATE = "claude-sandbox.repo", "claude-sandbox.date"  # a mirror's labels (volume workspace/<RUN_ID>): what MIR-01 names it after
 FEATURES = ("tun", "net_admin", "kvm", "nested_containers")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")

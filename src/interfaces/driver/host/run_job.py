@@ -8,7 +8,7 @@ run's plugin or agent code itself (SVC-83).
     staged.declarations()   what its plugins and agent declare, once the job has loaded them
     staged.go()             the job's hooks may run
     staged.container()      once its host stages are done: the command that builds the run's image and starts
-                            its container (SBX-03), and what they handed it ({command, entries, build});
+                            its container (SBX-03), and what they handed it ({command, entries, build, networks});
                             Die with why where one stopped the run
     staged.close()          the run over: its job runs its exit hooks and ends (SBX-04), then this returns
 """
@@ -23,7 +23,6 @@ import time
 from pathlib import Path
 
 from common.host import Die, warn
-from interfaces.service.host import sandbox as session_client
 from interfaces.service.host.client import Error, Unreachable
 from interfaces.service.host.sandbox import RunSandbox
 
@@ -33,21 +32,9 @@ from .stage import signals_deferred
 COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 EXECUTOR = [sys.executable, "-I", str(Path(__file__).resolve().parent / "executor.py")]  # the run's job executor's command (JOB-02)
 # What runs.py hands the host stages alone, and none of what the run starts after them.
-STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
+STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME")
 WAIT = 30  # seconds a call that waits for the run's job waits at most
-SWEEP_WAIT = 2  # seconds the sandbox service has to say which runs have a session: where it does not, no mirror is swept
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
-
-
-def running_runs(env=None) -> list[str] | None:
-    """The run ids of the sessions running in the session daemon, or None where it cannot tell which:
-    then nothing is swept (MIR-11)."""
-    held = session_client.Client(env=env)
-    held.service.wait = SWEEP_WAIT
-    try:
-        return sorted({s["run_id"] for s in held.list() if s.get("exit") is None})
-    except (session_client.Failed, OSError, KeyError, TypeError, ValueError):
-        return None
 
 
 def stage_env_after(env: dict) -> dict:
@@ -86,16 +73,16 @@ class RunJob:
         return self._waiting(self.service.declarations)
 
     def go(self) -> None:
-        """The run open on the services its hooks call: the job's hooks may run now, told which runs still have a
-        session, for the mirrors of the others (MIR-11)."""
+        """The run open on the services its hooks call: the job's hooks may run now."""
         try:
-            self.service.go(self.run, running_runs(self.env))
+            self.service.go(self.run)
         except Error as e:
             raise Die(e.message) from None
 
     def container(self) -> dict:
-        """Asks for the run's container once its host stages are done (SBX-03): {command, entries, build},
-        the container program's command and what the run's hooks handed the sandbox. Die with what stopped them."""
+        """Asks for the run's container once its host stages are done (SBX-03): {command, entries, build, networks},
+        the container program's command, what the run's hooks handed the sandbox and the networks made for the container
+        (NET-04). Die with what stopped them, or why there is no network (NET-08)."""
         return self._waiting(self.service.container)
 
     def _waiting(self, ask) -> dict:

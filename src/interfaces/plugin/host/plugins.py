@@ -39,8 +39,8 @@ class Plugin:
 
 
 def workspace_mirrors(env: dict) -> str:
-    """Where every run's mirror of /workspace is on this machine (no setting): the stages have it as
-    WORKSPACE_MIRRORS (mirror.py's workspace_mirror makes a run's there), the view as its checkout."""
+    """Where every run's mirror of /workspace is on this machine (no setting, MIR-06): the view has it as its checkout. A
+    run's own is a volume the sandbox service makes and hands its hooks by name alone (MIR-08)."""
     return str(Path(env.get("HOME") or Path.home()) / ".agent-workspaces")
 
 

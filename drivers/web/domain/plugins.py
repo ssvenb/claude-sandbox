@@ -343,12 +343,9 @@ def plugin_server(plugin, run_id):
     return path
 
 
-def end_servers(project, run_id):
-    """A run whose last session was deleted: its plugins' servers ended with the run (SBX-24); each server's command
-    run once more, to remove what it kept for the run (VS Code's data directory: SBX-25), started this time or
-    not. Returns what failed."""
+def end_servers(run_id):
+    """A run whose last session was deleted: its plugins' servers ended with the run (SBX-24), and are asked for no more. What
+    they kept for it goes with the run (its plugins' volumes: SBX-37, WEB-112)."""
     with servers_lock:
         for key in [k for k in servers if k[1] == run_id]:
             del servers[key]
-    said = state.described.get(project, {}).get("servers")
-    return pages.forget(run_id, sorted(said)) if isinstance(said, dict) else []

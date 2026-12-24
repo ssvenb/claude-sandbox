@@ -7,7 +7,7 @@ restart of the service's daemon ends no session (SVC-38); its exit status is the
     sandbox.py FD       FD: an inherited descriptor to read one JSON object from, never the command line or
                         the environment (SEC-91):
 
-    {run_id, agent, kind, name, file, build_args, keep, spec, env, tty, began, current}   (Container.run)
+    {run_id, agent, kind, name, file, build_args, keep, spec, env, tty, networks, began, current}   (Container.run)
 
 `current` is the driver interface's command that says which projects and project groups there still are
 (INST-136): a JSON list of [kind, name, file] on its standard input, a list of true or false answered.
@@ -84,10 +84,11 @@ class Container:
         self.runtime = Runtime(self.env)
 
     def run(self, run_id: str, *, agent: str, kind: str, name: str, current, build_args: list[str], spec: list[str],
-            env: dict, tty: bool, file: str = "", keep: tuple = (), began: float | None = None) -> int:
+            env: dict, tty: bool, file: str = "", keep: tuple = (), began: float | None = None, networks: tuple = ()) -> int:
         """The run's container, from the image of `agent` and the project (`kind` "project") or
         project group ("group") `name`, built with `build_args` (`--build-arg NAME=VALUE` pairs):
-        with what `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the
+        with what `spec` hands it (spec.py's entries) over `env`, its own, on `networks`, which the sandbox service made for
+        it (NET-04; none: it reaches nothing). Its exit status, or the
         build's when that failed. `file`: a project's file, which its image's labels name.
         `current([(kind, name, file), …])`: whether each project (its name, and its file where the image
         names one) or project group is still there (its images are old images once it is not). `keep`:
@@ -128,14 +129,14 @@ class Container:
 
             # What the plugins handed the sandbox (env, mounts, features), and the host's own
             # services at host.docker.internal from inside: the container has a network of its
-            # own, and nothing it serves is published (dev-server's demo container shows you the checkout).
+            # own (NET-05), and nothing it serves is published (dev-server's demo container shows you the checkout).
             handed = workload(spec)
             took = "" if began is None else f" (the run's start took {time.monotonic() - began:.0f} s)"
             say(f"📦 Starting the container {container_name(run_id)}{took}")  # LOG-04, LOG-26
             try:
                 # The web UI removes the container by name to stop a session.
                 code = self.runtime.attached("workload.run", {
-                    **handed, "name": container_name(run_id), "image": image, "env": {**env, **handed["env"]},
+                    **handed, "name": container_name(run_id), "image": image, "env": {**env, **handed["env"]}, "networks": list(networks),
                     "input": True, "terminal": tty, "cleanup": True, "host_services": True,
                     "reaper": True})  # an init process as its PID 1 reaps orphans (AGT-89)
             finally:

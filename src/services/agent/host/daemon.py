@@ -11,8 +11,8 @@ that run alone (SVC-31):
     agent_auth_provided()            whether one of the run said so                 (the agent's, a plugin's)
     agent_home_handed(entries)       the agent's home as handed the sandbox         (the agent's)
     agent_home_spec()                that, for a container beside the sandbox       (a plugin's)
-    agent_home()                     the run's home copy, homes/<agent>/<RUN_ID> (0700), made where
-                                     there is none: its path, which the agent mounts (the agent's)
+    agent_home()                     the run's home copy, the volume home/<agent>/<RUN_ID> of the runtime port, made
+                                     where there is none: its name, which the agent mounts (the agent's)
     agent_home_copy(source, target, exclude?)   a path of the user's copied into it as `cp -a`
                                      does, the names `exclude` lists left out, replacing `target`
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
@@ -57,12 +57,12 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402
+from orchestration.host.runtime import PortError, Runtime  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service  # noqa: E402
 from services.interface.server.jobs import Talking  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
-HOMES = "homes"  # in its directory: homes/<agent>/<RUN_ID>, each run's home copy (AGS-02)
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 HOOK = 60  # seconds an agent's command or hook may take
@@ -138,7 +138,7 @@ class Agent(Service):
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))
         self.op("agent_home_handed", args={"entries": "array"}, callers=agent)(self.home_handed)
         self.op("agent_home_spec", callers=plugin)(lambda call: list(self._run(call).state.get("home") or []))
-        self.op("agent_home", callers=agent)(lambda call: str(self.copy_of(call)))
+        self.op("agent_home", callers=agent)(lambda call: self.volume_of(call))
         self.op("agent_home_copy", args={"source": "string", "target": "string", "exclude": ("array", False)},
                 callers=agent)(self.home_copy)
         self.op("agent_home_put", args={"path": "string", "data": "string"}, callers=agent)(self.home_put)
@@ -182,29 +182,29 @@ class Agent(Service):
 
     # --- the run's home copy (AGS-02..AGS-06, AGS-10) -----------------------------------------------
 
-    def copy_of(self, call) -> Path:
-        """The run's home copy, made where there is none (AGS-02); which it is
-        recorded with the run (AGS-05)."""
+    def ask(self, op: str, **fields):
+        """The runtime port's answer, in this service's HOME, or its error as the wire's."""
+        try:
+            return Runtime({**os.environ, "HOME": str(self.home)}).ask(op, fields)
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+
+    def volume_of(self, call) -> str:
+        """The run's home copy, a volume, made where there is none (AGS-02): its name; which it is recorded with the run
+        (AGS-05)."""
         run = self._run(call)
         agent, run_id = call.caller.name, run_id_of(run)
         if not NAME.fullmatch(agent):
             raise Error("bad_request", f"'{agent}' is no agent's name to keep a home copy under")
         with run.lock:
-            homes = self.dir / HOMES / agent
-            homes.mkdir(mode=0o700, parents=True, exist_ok=True)
-            copy = homes / run_id
-            if not copy.is_dir() or copy.is_symlink():
-                if copy.is_symlink() or copy.exists():
-                    fd = os.open(homes, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                    try:
-                        drop(fd, run_id)
-                    finally:
-                        os.close(fd)
-                copy.mkdir(mode=0o700)
-            os.chmod(copy, 0o700)
+            self.ask("volume.create", name=f"home/{agent}/{run_id}")
             if self.kept("record.get", collection="homes", key=[run.id]) is None:
                 self.kept("record.put", collection="homes", key=[run.id], value={"agent": agent, "run_id": run_id})
-        return copy
+        return f"home/{agent}/{run_id}"
+
+    def copy_of(self, call) -> Path:
+        """Where this service writes in it."""
+        return Path(self.ask("volume.path", name=self.volume_of(call)))
 
     def _in_home(self, call, path, make: bool):
         """The home copy's directory holding `path`'s last name (a descriptor, None where missing and
@@ -390,13 +390,7 @@ class Agent(Service):
         said = found["value"] if isinstance(found["value"], dict) else {}
         agent, rid = said.get("agent"), said.get("run_id")
         if NAME.fullmatch(str(agent)) and RUN_ID.fullmatch(str(rid)):
-            homes = self.dir / HOMES / agent
-            if homes.is_dir() and not homes.is_symlink():
-                fd = os.open(homes, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try:
-                    drop(fd, rid)
-                finally:
-                    os.close(fd)
+            self.ask("volume.remove", name=f"home/{agent}/{rid}")
         self.kept("record.remove", collection="homes", key=[run_id])  # last: it says where the copy is
 
 

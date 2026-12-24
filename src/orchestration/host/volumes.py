@@ -43,7 +43,7 @@ VOLUMES = (
 )
 MIRROR = re.compile(rf"workspace/({RUN_ID})")
 OF_A_RUN = re.compile(rf".+-({RUN_ID})")  # a mirror's folder: <repo>-<date>-<RUN_ID>
-REPO, DATE = "claude-sandbox.repo", "claude-sandbox.date"  # the labels a mirror's folder is named after
+REPO, DATE = "claude-sandbox.repo", "claude-sandbox.date"  # the labels a mirror's folder is named after, and read back off it
 # A service's folder for the secrets it names, in the state directory; a run's credentials lie where they always did.
 SERVICES = {"sandbox": "sessions", "agent": "agent", "plugin-data": "plugin-data", "credproxy": "credproxy", "delegation": "delegation"}
 SECRET = re.compile(r"([a-z-]+)/([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})")
@@ -154,6 +154,8 @@ class Volumes:
 
     def create(self, name: str, labels: dict) -> None:
         place = self._place(name, labels)
+        if MIRROR.fullmatch(name):
+            labels = {k: v for k, v in labels.items() if k not in (REPO, DATE)}
         with _said(f"the volume {name} cannot be made"):
             os.close(entered(*place, make=True))
             if labels:
@@ -173,6 +175,8 @@ class Volumes:
                 its = json.loads(file.read_text()) if file.is_file() else {}
             except (Refused, OSError, ValueError, TypeError):
                 continue  # a folder that is no volume, or went meanwhile
+            if MIRROR.fullmatch(name) and len(of := place[1][-1].rsplit("-", 2)) == 3:
+                its = {**its, REPO: of[0], DATE: of[1]}
             if labels.items() <= its.items():
                 found.append({"name": name, "labels": its})
         return found

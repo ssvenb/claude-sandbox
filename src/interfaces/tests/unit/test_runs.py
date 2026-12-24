@@ -158,7 +158,7 @@ def orchestrate(sb, monkeypatch):
 
         def container(self):
             host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
-            return {"command": sandbox.command(), "entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
+            return {"command": sandbox.command(), "entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build), "networks": []}
 
         def close(self, why=None):
             self.stage.record.job.closed = True

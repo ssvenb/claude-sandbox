@@ -11,7 +11,6 @@ import pytest
 from acceptance.services import token, until
 from common.host import Die
 from interfaces.driver.host import run_job
-from interfaces.service.host import sandbox as client
 from interfaces.service.host.client import Client, Error, Unreachable
 from interfaces.service.host.sandbox import RunSandbox
 from support.harness import REPO
@@ -33,42 +32,8 @@ def executor_running(job: str) -> list[str]:
 
 def test_what_the_run_goes_on_with_is_the_stages_environment_but_what_the_stages_alone_are_handed():
     env = {"RUN_ID": "abc123", "PATH": "/bin", "PROJECT_CONFIG_JSON": "{}", "AGENT_DIR": "/a", "ENABLED_PLUGINS": "x",
-           "RESUME": "0", "WORKSPACE_MIRRORS": "/m"}
+           "RESUME": "0"}
     assert run_job.stage_env_after(env) == {"RUN_ID": "abc123", "PATH": "/bin"}
-
-
-# --- which runs still have a session (MIR-11) ----------------------------------------------------------
-
-def test_the_running_runs_are_unknown_where_no_sandbox_service_answers(services_home, monkeypatch):
-    """MIR-11, fail safe: a session's process runs on under its holder while no daemon answers, and which do only
-    that service says: None, no empty list."""
-    monkeypatch.setattr(run_job, "SWEEP_WAIT", 0)
-    assert run_job.running_runs(services_home.env) is None
-
-
-def test_the_running_runs_are_the_sandbox_services_sessions_not_yet_exited(services_home, monkeypatch):
-    """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
-    monkeypatch.setattr(client.Client, "list", lambda self: [{"run_id": "1b1b1b", "exit": 0}, {"run_id": "0b0b0b", "exit": None},
-                                                             {"run_id": "0a0a0a"}, {"run_id": "0a0a0a", "exit": None}])
-    assert run_job.running_runs(services_home.env) == ["0a0a0a", "0b0b0b"]
-
-    def failing(self):
-        raise client.Failed("no answer")
-    monkeypatch.setattr(client.Client, "list", failing)
-    assert run_job.running_runs(services_home.env) is None
-    monkeypatch.setattr(client.Client, "list", lambda self: [{"exit": None}])  # an answer of no form it knows
-    assert run_job.running_runs(services_home.env) is None
-
-
-def test_the_jobs_hooks_are_told_which_runs_have_a_session_and_that_it_is_unknown(monkeypatch):
-    """MIR-11: go() hands the running runs on, None (unknown) as None."""
-    job = run_job.RunJob({"HOME": "/nowhere"}, "0a1b2c-0", [], AGENT)
-    went = []
-    job.service = types.SimpleNamespace(go=lambda run, running: went.append((run, running)))
-    for running in (["0a0a0a"], [], None):
-        monkeypatch.setattr(run_job, "running_runs", lambda env, running=running: running)
-        job.go()
-    assert went == [("0a1b2c-0", ["0a0a0a"]), ("0a1b2c-0", []), ("0a1b2c-0", None)]
 
 
 # --- what the job prints (SBX-20) ----------------------------------------------------------------------

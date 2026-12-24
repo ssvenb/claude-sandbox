@@ -22,7 +22,7 @@ def service(services_home, stand_in):
 
 
 def asked(service) -> list:
-    return [(r["op"], r["args"], r["token"].rpartition(".")[0]) for r in service.heard if r["op"] != "hello"]
+    return [(r["op"], r["args"], who) for who, r in list(service.whose) if r["op"] != "hello"]
 
 
 def test_an_agents_commands_are_the_agent_services_as_the_driver(service):

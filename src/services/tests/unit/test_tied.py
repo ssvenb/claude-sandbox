@@ -16,8 +16,8 @@ RUN = "abc123-0f0f0f0f"
 
 
 class Runtime:
-    """The runtime port: `.there` the containers, `.asked` every operation; `.on` {operation: fn(args)} in place of what
-    it does."""
+    """The runtime port: `.there` the containers, `.asked` every operation but the lists of volumes and networks the service
+    tidies by (there are none); `.on` {operation: fn(args)} in place of what it does."""
 
     def __init__(self):
         self.there, self.asked, self.on, self.how = set(), [], {}, {}
@@ -26,6 +26,8 @@ class Runtime:
         return self
 
     def ask(self, op, args, **how):
+        if op in ("volume.list", "network.list"):
+            return []
         self.asked.append((op, args.get("name")))
         self.how = how
         if op in self.on:

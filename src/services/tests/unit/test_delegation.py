@@ -19,7 +19,7 @@ from interfaces.driver.host.stage import Stage
 
 
 def line(op, **args):
-    return json.dumps({"v": 1, "op": op, "args": args}).encode()
+    return json.dumps({"v": 2, "op": op, "args": args}).encode()
 
 
 # --- the contract ------------------------------------------------------------------------------
@@ -163,8 +163,8 @@ def test_the_client_asks_a_request_a_connection_hello_first_and_hands_back_its_v
     """ORC-216, SVC-15: the service interface's wire, the tool its op."""
     assert served.client.available()
     assert served.client.ask("read_session", id="s1", after=None) == "read_session"
-    assert served.hellos == [{"v": 1, "op": "hello", "args": {}}]
-    assert served.asked == [{"v": 1, "op": "read_session", "args": {"id": "s1"}}]  # what was left out is not sent
+    assert served.hellos == [{"v": 2, "op": "hello", "args": {}}]
+    assert served.asked == [{"v": 2, "op": "read_session", "args": {"id": "s1"}}]  # what was left out is not sent
 
 
 def test_the_client_waits_on_a_wait_for_as_long_as_it_may_last(served, monkeypatch):
@@ -335,17 +335,16 @@ def test_without_the_service_the_run_is_refused_naming_its_unit_and_install_sh(s
         serving({"HOME": str(tmp_path)})
 
 
-@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
-def test_ORC_87_what_does_not_prove_that_it_is_the_users_service_stops_the_run_told_nothing(home, env, monkeypatch, proof):
-    """SEC-98: neither a token nor anything of the run's environment sent it."""
+@pytest.mark.parametrize("holds", ["none", "wrong", "another"])
+def test_ORC_87_what_does_not_prove_that_it_is_the_users_service_stops_the_run_told_nothing(home, env, monkeypatch, holds):
+    """SEC-98: nothing of a request sent it."""
     monkeypatch.setattr(client, "Delegation", functools.partial(client.Delegation, wait=0))
     who = "plugin:orchestrator@abc123"
-    with StandIn(home, "delegation", {"delegation_serve": {"args": {}, "stream": False, "callers": ["plugin"]}}, proof=proof) as other:
-        with pytest.raises(Refused, match="is not the user's delegation service: it gave no proof"):
+    with StandIn(home, "delegation", {"delegation_serve": {"args": {}, "stream": False, "callers": ["plugin"]}}, holds=holds) as other:
+        with pytest.raises(Refused, match="is not the user's delegation service: it does not do the handshake"):
             serving({**env, TOKEN_VARIABLE: token(home, who)})
-        until(lambda: other.heard)
-    assert [r["op"] for r in other.heard] == ["hello"] and set(other.heard[0]["args"]) == {"identity", "nonce"}
-    assert token(home, who).rpartition(".")[2] not in json.dumps(other.heard)
+        until(lambda: other.tries)
+    assert other.heard == []
 
 
 def test_what_the_service_refuses_refuses_the_run(service, tmp_path):

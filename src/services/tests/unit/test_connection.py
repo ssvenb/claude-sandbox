@@ -9,11 +9,10 @@ import pytest
 from support.imposter import ODD, Imposter
 from support.poll import until
 
-from acceptance.services import StandIn, Wire, address_of, drop_block, new_block, proof, token
+from acceptance.services import StandIn, Wire, address_of, drop_block, new_block, token
 from interfaces.service.host.client import Client, own_token, token_of
 from services.interface import connection
 from services.interface.connection import Gone, TimedOut, Unreachable, greet, unit
-from services.interface.server import Service
 from services.interface.wire import Error
 
 NAME = "credentials"
@@ -31,44 +30,21 @@ def shown(home) -> str:
     return "%s:%s" % address_of(home, NAME)
 
 
-# --- the proof ------------------------------------------------------------------------------------------
+# --- the handshake ------------------------------------------------------------------------------------------
 
-def test_a_service_that_proves_itself_is_handed_the_request_with_the_token(client, home):
+def test_a_service_that_does_the_handshake_is_handed_the_request_without_a_token(client, home):
     with StandIn(home, NAME, OPS, answer=lambda request: {"ok": 7}) as there:
         assert client.call("put", name="x") == 7
-    hello, put = there.heard
-    assert set(hello) == {"v", "op", "args"} and hello["args"]["identity"] == WHO  # no token with it
-    assert put == {"v": 1, "op": "put", "args": {"name": "x"}, "token": token(home, WHO)}
+    assert there.callers == [WHO]
+    assert there.heard == [{"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": "put", "args": {"name": "x"}}]
 
 
-@pytest.mark.parametrize("given", ["none", "wrong", "replayed"])
-def test_SEC_98_one_that_proves_nothing_is_sent_no_token_and_nothing_of_the_request(client, home, given):
-    with StandIn(home, NAME, OPS, proof=given) as other:
-        with pytest.raises(Unreachable, match=f"what answers at {shown(home)} is not the user's credentials service: it gave no proof"):
+@pytest.mark.parametrize("holds", ["none", "wrong", "another"])
+def test_SEC_98_one_that_does_not_is_sent_nothing_of_the_request(client, home, holds):
+    with StandIn(home, NAME, OPS, holds=holds) as other:
+        with pytest.raises(Unreachable, match=f"what answers at {shown(home)} is not the user's credentials service: it does not do the handshake"):
             client.call("put", name="hunter2")
-        until(lambda: other.heard)
-    said = json.dumps(other.heard)
-    assert [r["op"] for r in other.heard] == ["hello"] and "hunter2" not in said and token(home, WHO).rpartition(".")[2] not in said
-
-
-def test_each_hello_asks_with_a_nonce_of_its_own(client, home):
-    with StandIn(home, NAME, OPS) as there:
-        for _ in range(3):
-            client.call("put", name="x")
-    assert len({r["args"]["nonce"] for r in there.asked("hello")}) == 3
-
-
-def test_a_service_proves_that_it_holds_the_key_to_whoever_asks_and_says_nothing_it_signs_otherwise(home, serve):
-    """SEC-97, over the service itself: its proof is of the identity named, the nonce and its own name; a hello that names one
-    of the two alone, or what is none, is a bad request."""
-    serve(Service(NAME))
-    nonce = "ab" * 32
-    with Wire(address_of(home, NAME)) as w:
-        said = w.call("hello", {"identity": WHO, "nonce": nonce})["ok"]
-        assert said["proof"] == proof(token(home, WHO), NAME, nonce)
-        for args in ({"identity": WHO}, {"nonce": nonce}, {"identity": "root", "nonce": nonce}, {"identity": WHO, "nonce": "ab"},
-                     {"identity": WHO, "nonce": nonce.upper()}):
-            assert w.call("hello", args)["error"]["kind"] == "bad_request", args
+        assert until(lambda: other.tries) and other.heard == []
 
 
 # --- a service that is not there, or goes ----------------------------------------------------------------
@@ -81,7 +57,7 @@ def test_SVC_08_a_service_that_is_not_there_is_tried_for_its_wait_then_named_wit
     assert time.monotonic() - began >= 0.5 and not isinstance(e.value, Gone) and e.value.kind == "failed"
     assert shown(home) in e.value.message and "systemctl --user status claude-sandbox-credentials.service" in e.value.message
     with pytest.raises(OSError):  # and none was started
-        Wire(address_of(home, NAME))
+        Wire(address_of(home, NAME), token(home, WHO))
 
 
 def test_one_that_comes_up_meanwhile_is_taken(client, home):
@@ -99,16 +75,16 @@ def test_one_that_comes_up_meanwhile_is_taken(client, home):
 def test_what_hangs_up_or_is_no_service_at_all_is_unreachable(client, home, monkeypatch):
     with StandIn(home, NAME, OPS) as other:
         for answer in ({"ok": None}, {"ok": [1]}, {"error": {"kind": "refused", "message": "go away"}}, {"nope": 1}):
-            monkeypatch.setattr(other, "_hello", lambda args, answer=answer: answer)
-            with pytest.raises(Unreachable, match="is not the user's credentials service"):
+            monkeypatch.setattr(other, "_answered", lambda line, conn, request, answer=answer: line.sendall(json.dumps(answer).encode() + b"\n") or True)
+            with pytest.raises(Unreachable, match="does not say hello as this checkout's does"):
                 client.call("put", name="x")
         monkeypatch.setattr(other, "_serve", lambda conn: conn.close())
-        with pytest.raises(Unreachable, match="does not answer at"):
+        with pytest.raises(Unreachable, match="is not the user's credentials service"):
             client.call("put", name="x")
 
 
 @pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
-def test_whatever_answers_hello_with_what_is_no_answer_is_unreachable(client, home, answer):
+def test_whatever_answers_with_what_is_no_handshake_is_unreachable(client, home, answer):
     """Regression: some of these raised what no caller that connects again catches. Its message is text a terminal and a log
     take as it is."""
     with Imposter(home, NAME, answer):
@@ -117,12 +93,12 @@ def test_whatever_answers_hello_with_what_is_no_answer_is_unreachable(client, ho
     assert e.value.message.isprintable() and e.value.message.encode() and shown(home) in e.value.message
 
 
-def test_SVC_08_a_hello_whose_answer_never_ends_is_given_up_in_time(client, home, monkeypatch):
+def test_SEC_98_a_handshake_that_never_ends_is_given_up_in_time(client, home, monkeypatch):
     """Regression: each byte gave it another STEP seconds."""
     monkeypatch.setattr(connection, "STEP", 0.5)
     began = time.monotonic()
     with Imposter(home, NAME) as other:
-        with pytest.raises(Unreachable, match="does not answer at"):
+        with pytest.raises(Unreachable, match="is not the user's credentials service"):
             client.call("put", name="x")
         assert 0.5 <= time.monotonic() - began < 10 and len(other.met) == 1
         client.wait, began = 1.2, time.monotonic()  # tries after the first have what is left of the wait
@@ -200,7 +176,7 @@ def test_a_services_unit_is_its_manifests_and_one_that_is_none_is_named_all_the_
 def test_SEC_99_the_drivers_token_is_read_from_its_file_and_an_unsafe_one_is_not_taken(home, env):
     with StandIn(home, NAME, OPS) as there:
         Client(NAME, None, env, wait=0).call("put", name="x")
-        assert there.asked("put")[0]["token"] == token(home, "driver")
+        assert there.callers == ["driver"]
         (home / ".local/state/claude-sandbox/driver.token").chmod(0o644)
         with pytest.raises(Error, match="driver.token is open to its group or others.*install.sh"):
             Client(NAME, None, env, wait=0).call("put", name="x")

@@ -161,8 +161,9 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     from interfaces.service.host.agent import AgentService
     served.open(RUN)
     agent = service.service(Hook(f"agent:a@{RUN}", served.env))
-    copy = agent.agent_home()
-    assert copy.endswith("/agent/homes/a/0a1b2c") and oct(os.stat(copy).st_mode & 0o777) == "0o700"
+    assert agent.agent_home() == agent.agent_home() == "home/a/0a1b2c"  # a volume of the runtime port
+    copy = os.path.join(served.env["HOME"], ".local/state/claude-sandbox/agent/homes/a/0a1b2c")  # where that is (RTM-13)
+    assert oct(os.stat(copy).st_mode & 0o777) == "0o700"
     agent.agent_home_put("d/f.txt", "x")
     os.symlink(tmp_path, os.path.join(copy, "out"))  # what a container of the run left
     for path in ("/abs", "a/../../b", "out/f.txt"):

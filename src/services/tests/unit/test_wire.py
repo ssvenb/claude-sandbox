@@ -1,45 +1,41 @@
-"""src/services/interface/wire.py: a caller's token and a service's proof (SVC-29, SEC-97), the files that hold a secret
+"""src/services/interface/wire.py: a caller's token and its key at a service (SVC-29, SEC-97), the files that hold a secret
 (SVC-30, SEC-100), where a service is (SVC-71, SVC-72), and what goes over a connection."""
+import hashlib
+import hmac
 import os
 import socket
 
 import pytest
 
-from acceptance.services import proof as expected_proof
 from services.interface import wire
 
 KEY = b"k" * 32
-NONCE = "0f" * 32
 
 
-# --- a token, and the proof ---------------------------------------------------------------------------
+# --- a token, and its key ---------------------------------------------------------------------------
 
-def test_a_token_is_its_identity_and_its_hmac_and_only_that_verifies():
+def test_a_token_is_its_identity_and_its_hmac():
     good = wire.sign("plugin:p@0a1b2c", KEY)
-    assert good.startswith("plugin:p@0a1b2c.") and len(good.rsplit(".", 1)[1]) == 64
-    assert wire.verify(good, KEY) == "plugin:p@0a1b2c"
-    for bad in (good.upper(), "plugin:q@0a1b2c." + good.rsplit(".", 1)[1], wire.sign("plugin:p@0a1b2c", b"x" * 32),
-                "plugin:p@0a1b2c", "x", "nobody:p." + "0" * 64, good + "\n", "", None, 7):
-        assert wire.verify(bad, KEY) is None
+    assert good == "plugin:p@0a1b2c." + hmac.new(KEY, b"plugin:p@0a1b2c", hashlib.sha256).hexdigest()
 
 
 @pytest.mark.parametrize("identity, ok", [
-    ("driver", True), ("executor", True), ("executor@0a1b2c-1", True), ("holder@0a1b2c3d", True), ("container@0a1b2c", True),
+    ("driver", True), ("executor", True), ("executor@0a1b2c-1", True), ("holder@0a1b2c3d", True), ("container@0a1b2c", True), ("sibling@0a1b2c", True), ("sibling", False), ("driver\n", False),
     ("plugin:vs-code", True), ("agent:claude@0a1b2c", True), ("driver@0a1b2c", False), ("holder", False), ("container", False),
     ("plugin:", False), ("plugin:p@", False), ("plugin:p@a@b", False), ("executor@../x", False), ("root", False), ("", False)])
 def test_SVC_25_the_identities_there_are(identity, ok):
-    """One that is none is no caller, though the key signed it."""
-    assert (wire.verify(wire.sign(identity, KEY), KEY) == identity) is ok
+    assert (wire.IDENTITY.fullmatch(identity) is not None) is ok
 
 
-def test_SEC_97_the_proof_is_of_the_service_the_nonce_and_the_identitys_token():
+def test_SEC_97_a_key_is_of_the_identitys_token_and_the_service_and_no_other():
+    """The HMAC's 32 bytes, keyed with the token's digits as text: another service's, another identity's, another run's and another
+    installation's are others."""
     tok = wire.sign("plugin:p@0a1b2c", KEY)
-    right = wire.proof(tok, "poll", NONCE)
-    assert right == expected_proof(tok, "poll", NONCE) and wire.NONCE.fullmatch(right)
-    others = [wire.proof(tok, "agent", NONCE), wire.proof(tok, "poll", "00" * 32), wire.proof(wire.sign("driver", KEY), "poll", NONCE),
-              wire.proof(wire.sign("plugin:p@0a1b2c", b"x" * 32), "poll", NONCE)]
-    assert right not in others and len(set(others)) == 4
-    assert tok.rpartition(".")[2] not in right
+    right = wire.key(tok, "poll")
+    assert right == hmac.new(tok.rpartition(".")[2].encode(), b"poll", hashlib.sha256).digest() and len(right) == 32
+    others = [wire.key(tok, "agent"), wire.key(wire.sign("driver", KEY), "poll"), wire.key(wire.sign("plugin:p@0a1b2d", KEY), "poll"),
+              wire.key(wire.sign("plugin:p@0a1b2c", b"x" * 32), "poll")]
+    assert len({right, *others}) == 5
 
 
 # --- a file that holds a secret -----------------------------------------------------------------------

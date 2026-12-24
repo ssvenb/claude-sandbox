@@ -144,12 +144,12 @@ def test_POLL_47_without_an_executor_a_request_fails_naming_its_unit_until_one_c
 
 
 def test_hello_takes_the_clients_directories_and_its_ops_are_the_drivers_alone(service):
-    """POLL-01, SVC-15: hello takes settings_dir and projects_dir beside the proof's args, none required; get, subscribe
+    """POLL-01, SVC-15: hello takes settings_dir and projects_dir, neither required; get, subscribe
     (a stream), want, refresh, action, status and suggest are the driver's alone."""
     d = service()
     hello = d.hello()["ops"]
     assert hello["hello"]["args"] == {name: {"type": "string", "required": False}
-                                      for name in ("identity", "nonce", "settings_dir", "projects_dir")}
+                                      for name in ("settings_dir", "projects_dir")}
     for op in ("get", "subscribe", "want", "refresh", "action", "status", "suggest"):
         assert hello[op]["callers"] == ["driver"] and hello[op]["stream"] is (op == "subscribe"), (op, hello[op])
 
@@ -441,19 +441,19 @@ def test_no_service_answering_fails_naming_its_unit_and_starts_none(env, home):
         c.get("p")
     assert time.monotonic() - began >= 0.5 and "%s:%s" % address_of(home, "poll") in str(e.value)
     with pytest.raises(OSError):
-        Wire(address_of(home, "poll"))
+        Wire(address_of(home, "poll"), token(home, "driver"))
 
 
-@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
-def test_SEC_98_what_does_not_prove_itself_is_told_neither_the_directories_nor_a_token(env, home, proof):
+@pytest.mark.parametrize("holds", ["none", "wrong", "another"])
+def test_SEC_98_what_does_not_prove_itself_is_not_told_the_directories(env, home, holds):
     c = poll_client.Client({"settings_dir": "/mine", "projects_dir": "/mine/projects"}, env)
     c.wait = 0
-    with StandIn(home, "poll", {"get": {"args": {}, "stream": False, "callers": ["driver"]}}, proof=proof) as other:
+    with StandIn(home, "poll", {"get": {"args": {}, "stream": False, "callers": ["driver"]}}, holds=holds) as other:
         with pytest.raises(poll_client.Failed, match="is not the user's poll service"):
             c.get("p")
         with pytest.raises(poll_client.Failed, match="is not the user's poll service"):
             c.hold().want("p")
-    assert all(r["op"] == "hello" and set(r["args"]) == {"identity", "nonce"} for r in other.heard)
+    assert other.tries >= 2 and other.heard == []
 
 
 # --- what a plugin may hand it (#273 review) ------------------------------------------------------

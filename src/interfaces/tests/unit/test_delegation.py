@@ -100,7 +100,7 @@ def test_a_run_is_not_opened_where_the_service_is_not_there_is_not_the_users_or_
     error of the driver's (ORC-63 is the plugin's), and at once, for a run that does not orchestrate."""
     service = None
     if how == "not the user's":
-        service = stand_in("delegation", proof="wrong")
+        service = stand_in("delegation", holds="wrong")
     elif how == "refuses":
         service = stand_in("delegation", lambda request: {"error": {"kind": "failed", "message": "no"}})
     began = time.monotonic()
@@ -108,4 +108,4 @@ def test_a_run_is_not_opened_where_the_service_is_not_there_is_not_the_users_or_
     assert run.open() is None
     run.close()
     assert time.monotonic() - began < 5  # no 10 s of a service that may not run
-    assert service is None or [r["op"] for r in service.heard] == ["hello", *(["open_run"] if how == "refuses" else [])]
+    assert service is None or [r["op"] for r in service.heard] == (["hello", "open_run"] if how == "refuses" else [])

@@ -1,6 +1,6 @@
 """src/interfaces/driver/host/run_jobs.py: a run's jobs that run a plugin's or an agent's code, each with the run's
 environment: a provider's token and a timed credential's mint for the credentials service (CRED-06, CRED-11), a route's
-provider for the credential proxy (CPX-03), a page command and a page server for the sandbox service (SBX-22..SBX-25)."""
+provider for the credential proxy (CPX-03), a page command and a page server for the sandbox service (SBX-22..SBX-24)."""
 import io
 import json
 import os
@@ -161,7 +161,7 @@ def test_a_page_command_that_fails_or_prints_no_json_says_why(page, name, why):
         page(name)
 
 
-# --- a page server (SBX-23, SBX-25) ----------------------------------------------------------------------------
+# --- a page server (SBX-23) ----------------------------------------------------------------------------
 
 def test_a_page_server_is_the_job_itself_on_the_socket_its_input_names(sb, monkeypatch):
     """SBX-23: the job becomes the plugin's server, so what ends the job ends it: the run's id, its socket, where its pages
@@ -180,11 +180,5 @@ def test_a_page_server_is_the_job_itself_on_the_socket_its_input_names(sb, monke
     [(path, argv, env)] = became
     assert (path, argv) == (program, [program, "--fast"])
     assert env == {**os.environ, "WEB_RUN_ID": "abc123", "WEB_SOCKET": "/run/dir/socket", "WEB_BASE": "/plugins/p/abc123"}
-    # A run that is deleted, whose environment is nobody's any more: its id is the job's argument (SBX-25).
-    became.clear()
-    monkeypatch.delenv("RUN_ID")
-    run_jobs.page_forget("p", "0a1b2c")
-    [(path, _, env)] = became
-    assert path == program and env == {**os.environ, "WEB_RUN_ID": "0a1b2c", "WEB_DELETE": "1"} and "WEB_SOCKET" not in env
     with pytest.raises(Die, match="the plugin q declares no page server"):
-        run_jobs.page_forget("q", "0a1b2c")
+        run_jobs.page_server("q")

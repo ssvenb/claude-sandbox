@@ -61,6 +61,8 @@ if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from acceptance import sealed
     STATE = Path.home() / ".local/state/claude-sandbox"
     where = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
     RUN = f"{run_id}-{os.getpid():08x}"  # another each time, as a run's process makes its own
@@ -70,9 +72,9 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
         """The service's answer, and the connection it came on, left open."""
         key = (STATE / "service.key").read_bytes()
         token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
-        service = socket.create_connection((where[0], int(where[1])))
+        service = sealed.client(socket.create_connection((where[0], int(where[1]))), token, "sandbox")
         answers = service.makefile("rb")
-        for request in ({"v": 1, "op": "hello", "args": {}}, {"v": 1, "op": op, "args": asked, "token": token}):
+        for request in ({"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": op, "args": asked}):
             service.sendall(json.dumps(request).encode() + b"\n")
             said = json.loads(answers.readline())
             assert "ok" in said, said
@@ -82,8 +84,8 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
                      "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
                      **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})})
     holding = ask("hold_run", {"run": RUN})  # for as long as this process runs
-    for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):
-        ask("workspace_mirror", {"path": str(mirror)}, f"plugin:git-workspace@{RUN}")
+    if any((Path.home() / ".agent-workspaces").glob(f"*-{run_id}")):
+        ask("workspace_mirror", {}, f"plugin:git-workspace@{RUN}")
     at = {"collection": "run-records", "key": [run_id]}
     record, _ = ask("records", {"op": "record.get", "args": at})
     if record:  # its id on the services, kept with the run's record as run.sh keeps it

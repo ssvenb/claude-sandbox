@@ -97,8 +97,13 @@ class Sealed:
             return data
 
     def _feed(self, data: bytes) -> None:
+        """What came; b"": the other end sends no more. TLS is not told so: it takes an end without its goodbye (a process
+        killed, a socket shut) for a failure of the connection, on which nothing could be sent any more either."""
         with self.lock:
-            self.into.write(data) if data else self.into.write_eof()
+            if data:
+                self.into.write(data)
+            else:
+                self.over = True
 
     def _opened(self, size: int) -> bytes:
         """What there is to open now, or b"": more has to come, or nothing will (`over`)."""
@@ -107,7 +112,7 @@ class Sealed:
                 data = self.tls.read(size)
             except ssl.SSLWantReadError:
                 return b""
-            except (ssl.SSLZeroReturnError, ssl.SSLEOFError):  # said goodbye, or went without a word, as a killed process does
+            except ssl.SSLZeroReturnError:  # it said goodbye
                 data = b""
             self.over = self.over or not data
             return data

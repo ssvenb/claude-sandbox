@@ -15,6 +15,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import stages
 from interfaces.driver.host.credentials import RunCredentials, service_run
 from interfaces.driver.host.holds import Hold
+from interfaces.driver.host.run_job import Relay
 from interfaces.driver.host.plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
@@ -139,7 +140,8 @@ class Opened:
         if self.opened is None:
             try:
                 self.opened = self.service.open_run(self.run, self.env)
-                self.hold = Hold(self.service.client, self.run)
+                self.relay = Relay()  # what the service says of its mirror, as a run's process hands it on (SBX-20)
+                self.hold = Hold(self.service.client, self.run, self.relay.heard)
             except Error as e:
                 raise Die(e.message) from None
         return self.opened
@@ -151,6 +153,7 @@ class Opened:
             except Error:
                 pass
             self.hold.finish()
+            self.relay.stop()
 
 
 # Each service: (its name on the wire, its directory, its folder in src/services).

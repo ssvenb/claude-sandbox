@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from support.poll import until
 
+from acceptance import sealed
 from acceptance.services import KEY, Wire, address_of, new_block, drop_block, token
 from services.interface import server, wire
 from interfaces.service.host.client import Client
@@ -84,28 +85,30 @@ def served(env, serve):
     return service
 
 
-def lines(service, *requests, tok="driver"):
-    """The answers to `requests` on one connection (each a dict, or bytes as they are), those without a token of
-    their own with that of the identity `tok` (None: none)."""
-    with Wire(address_of(service.home, NAME)) as w:
-        out = []
+def lines(service, *requests):
+    """The answers to `requests`, each on the connection of its caller (req's `who`; bytes, as they are, on the driver's), which
+    but for the driver's is greeted."""
+    conns, out = {}, []
+    try:
         for r in requests:
-            if isinstance(r, dict) and "token" not in r and tok is not None and r["op"] not in ("hello", "ping"):
-                r = {**r, "token": token(service.home, tok)}
-            w.send(r if isinstance(r, bytes) else wire.encode(r))
-            out.append(w.recv())
+            who, r = r if isinstance(r, tuple) else ("driver", r)
+            if who not in conns:
+                conns[who] = Wire(address_of(service.home, NAME), token(service.home, who))
+                assert who == "driver" or "ok" in conns[who].call("hello")
+            conns[who].send(r if isinstance(r, bytes) else wire.encode(r))
+            out.append(conns[who].recv())
         return out
+    finally:
+        for w in conns.values():
+            w.close()
 
 
 def signed(service, identity):
     return token(service.home, identity)
 
 
-def req(op, args=None, tok=None):
-    r = {"v": 1, "op": op, "args": args or {}}
-    if tok is not None:
-        r["token"] = tok
-    return r
+def req(op, args=None, who="driver"):
+    return who, {"v": 2, "op": op, "args": args or {}}
 
 
 HELLO = req("hello")
@@ -123,7 +126,7 @@ def driver(service) -> Wire:
 @pytest.mark.parametrize("identity, kind, run", [
     ("plugin:p@0a1b2c", "plugin", "0a1b2c"), ("agent:claude@0a1b2c", "agent", "0a1b2c"), ("plugin:p", "poll", None),
     ("agent:claude", "poll", None), ("container@0a1b2c", "container", "0a1b2c"), ("executor", "executor", None),
-    ("executor@0a1b2c", "executor", "0a1b2c")])
+    ("executor@0a1b2c", "executor", "0a1b2c"), ("sibling@0a1b2c", "sibling", "0a1b2c")])
 def test_a_tokens_identity_is_its_caller(identity, kind, run):
     c = caller_of(identity)
     assert (c.kind, c.run, c.identity, c.session) == (kind, run, identity, None)
@@ -243,7 +246,7 @@ def test_a_daemon_listens_where_the_environment_file_says_whatever_its_own_envir
 def test_hello_lists_each_op_with_its_args_stream_and_callers(served):
     [said] = lines(served, HELLO)
     ops = said["ok"]["ops"]
-    assert said["ok"]["service"] == NAME and "proof" not in said["ok"] and said["ok"]["v"] == 1
+    assert said["ok"]["service"] == NAME and said["ok"]["v"] == 2
     assert ops["echo"] == {"args": {"text": {"type": "string", "required": True}, "n": {"type": "integer", "required": False}},
                            "stream": False, "callers": ["plugin", "agent"]}
     assert ops["open_run"]["callers"] == ["driver"] and ops["open_run"]["args"]["extra"]["required"] is False
@@ -251,36 +254,44 @@ def test_hello_lists_each_op_with_its_args_stream_and_callers(served):
 
 
 def test_requests_before_hello_and_malformed_ones_are_bad_requests_and_the_connection_goes_on(served):
-    said = lines(served, req("ping"), HELLO, b"nope\n", b'{"v":2,"op":"ping","args":{}}\n', req("nope"), req("ping"))
-    assert [s.get("error", {}).get("kind") for s in said] == ["bad_request", None, "bad_request", "bad_request", "unknown_op", None]
+    said = lines(served, req("ping"), HELLO, b"nope\n", b'{"v":1,"op":"ping","args":{}}\n',
+                 b'{"v":2,"op":"ping","args":{},"token":"driver.00"}\n', req("nope"), req("ping"))
+    assert [s.get("error", {}).get("kind") for s in said] == ["bad_request", None, *["bad_request"] * 3, "unknown_op", None]
     assert said[-1] == {"ok": "pong"}
 
 
-def test_callers_by_token_and_what_their_ops_allow(served):
+def test_callers_by_their_key_and_what_their_ops_allow(served):
     lines(served, HELLO, req("open_run", {"run": "0a1b2c", "env": {}}))
-    plugin = signed(served, "plugin:p@0a1b2c")
-    said = lines(served, HELLO, req("echo", {"text": "ab", "n": 2}, plugin), req("echo", {"text": "a"}, signed(served, "plugin:p@ffffff")),
-                 req("forget_run", {"run": "0a1b2c"}, plugin), req("poll_only", {}, signed(served, "plugin:p")),
-                 req("echo", {"text": "a"}, "plugin:p@0a1b2c.bad"), req("echo", {"text": "a"}, signed(served, "driver")))
+    plugin = "plugin:p@0a1b2c"
+    said = lines(served, HELLO, req("echo", {"text": "ab", "n": 2}, plugin), req("echo", {"text": "a"}, "plugin:p@ffffff"),
+                 req("forget_run", {"run": "0a1b2c"}, plugin), req("poll_only", {}, "plugin:p"), req("echo", {"text": "a"}))
     assert said[1] == {"ok": {"text": "abab", "caller": "plugin:p@0a1b2c", "run": "0a1b2c"}}
     assert said[2]["error"]["kind"] == "refused" and "not open" in said[2]["error"]["message"]  # SVC-31
     assert said[3]["error"] == {"kind": "refused", "message": "plugin:p@0a1b2c may not call forget_run"}  # SVC-27
     assert said[4] == {"ok": "plugin:p"}
-    assert said[5]["error"]["kind"] == "refused" and "not valid" in said[5]["error"]["message"]  # SVC-28
-    assert said[6]["error"] == {"kind": "refused", "message": "the driver may not call echo"}
+    assert said[5]["error"] == {"kind": "refused", "message": "the driver may not call echo"}
 
 
-def test_SVC_75_a_request_without_a_token_names_no_caller_whatever_address_it_comes_from(served):
-    """Not even the driver's: only hello and ping are answered without one."""
-    said = lines(served, HELLO, req("ping"), req("open_run", {"run": "0a1b2c", "env": {}}), req("count", {"to": 1}), tok=None)
-    assert said[1] == {"ok": "pong"}
-    assert said[2]["error"] == {"kind": "refused", "message": "open_run: the request has no token, so it names no caller"}
-    assert said[3]["error"]["kind"] == "refused" and served.runs == {}
+def test_a_wrong_key_and_a_name_that_is_no_callers_are_ended_and_said_at_debug_alone(served, monkeypatch, capsys):
+    """SVC-28, SVC-75: said with the service's name and what the client named as text alone, never a key."""
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "debug")
+    where, psk = address_of(served.home, NAME), sealed.key(token(served.home, "driver"), NAME)
+    for identity, key in (("driver", b"x" * 32), ("nobody", psk), ("a\nb", psk)):
+        with socket.create_connection(where, timeout=10) as sock, pytest.raises(OSError):
+            sealed.Sealed(sock, sealed.client_context(identity, key))
+    with socket.create_connection(where, timeout=10) as sock:
+        sock.sendall(b'{"v":2,"op":"hello","args":{}}\n')
+        assert b"{" not in sock.recv(4096)
+    parts = []
+    until(lambda: parts.append(capsys.readouterr().err) or "".join(parts).count("is ended") >= 4)
+    said = "".join(parts)
+    assert said.count("its key is not valid") == 3 and "did no handshake" in said and all(" DEBUG " in ln for ln in said.splitlines())
+    assert NAME in said and "'a\\nb'" in said and psk.hex() not in said
 
 
 def test_SVC_31_a_caller_of_a_run_or_a_session_asks_about_its_own_alone(served):
     lines(served, HELLO, req("open_run", {"run": "0a1b2c", "env": {}}))
-    plugin, holder = signed(served, "plugin:p@0a1b2c"), signed(served, "holder@s1")
+    plugin, holder = "plugin:p@0a1b2c", "holder@s1"
     said = lines(served, HELLO, req("mine_alone", {"run": "0a1b2c"}, plugin), req("mine_alone", {"run": "ffffff"}, plugin),
                  req("mine_alone", {"session": "s1"}, holder), req("mine_alone", {"session": "s2"}, holder))
     assert (said[1], said[3]) == ({"ok": "plugin:p@0a1b2c"}, {"ok": "holder@s1"})
@@ -302,11 +313,10 @@ def test_a_stream_answers_its_snapshot_then_each_event_then_its_end(served):
 
 
 def test_a_streams_connection_ends_with_the_stream_though_its_client_does_not_hang_up(served):
-    with socket.create_connection(served.address, timeout=5) as sock:
-        mine = wire.sign("driver", served.key)
-        sock.sendall(wire.request("hello", {}, mine) + wire.request("count", {"to": 0}, mine))
+    with Wire(address_of(served.home, NAME), token(served.home, "driver"), timeout=5) as w:
+        w.send(wire.request("hello", {}) + wire.request("count", {"to": 0}))
         said = b""
-        while data := sock.recv(4096):  # a timeout where it stays open
+        while data := w.sock.recv(4096):  # a timeout where it stays open
             said += data
     assert json.loads(said.splitlines()[-1]) == {"end": True}
 
@@ -341,7 +351,7 @@ def test_a_run_opened_and_closed_is_one_info_line_each_and_an_abandoned_start_on
 
 def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the_run(served):
     """SVC-26, SVC-39, SVC-35: a run socket (0600) in a directory of the run's own (0700): every request on
-    it is container@<run>'s whatever token it carries; the service's address is no container's; the run's
+    it is container@<run>'s, and one that carries a token is none; the service's address is no container's; the run's
     close closes it and takes its file."""
     lines(served, HELLO, req("open_run", {"run": "0a1b2c", "env": {}}))
     run = served.runs["0a1b2c"]
@@ -350,14 +360,14 @@ def test_a_run_socket_takes_each_request_as_the_runs_container_and_goes_with_the
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
     sock = socket.socket(socket.AF_UNIX)
     sock.connect(str(path))
-    tok = signed(served, "plugin:p@0a1b2c")
     with sock, sock.makefile("rb") as f:
         said = []
-        for r in (HELLO, req("mine", tok=tok), req("echo", {"text": "x"}, tok=tok), req("open_run", {"run": "x", "env": {}})):
+        for _, r in (HELLO, req("mine"), req("echo", {"text": "x"}), req("open_run", {"run": "x", "env": {}}),
+                     (None, {**req("mine")[1], "token": signed(served, "plugin:p@0a1b2c")})):
             sock.sendall(wire.encode(r))
             said.append(json.loads(f.readline()))
     assert said[1] == {"ok": {"caller": "container@0a1b2c", "run": "0a1b2c"}}
-    assert [s["error"]["kind"] for s in said[2:]] == ["refused", "refused"] and "container@0a1b2c" in said[2]["error"]["message"]
+    assert [s["error"]["kind"] for s in said[2:]] == ["refused", "refused", "bad_request"] and "container@0a1b2c" in said[2]["error"]["message"]
     assert lines(served, HELLO, req("mine"))[1]["error"]["kind"] == "refused"  # the driver, at its address: no container
     assert served.listen(run, served.dir / "run-0a1b2c", "s.sock") == path  # made anew where it was
     lines(served, HELLO, req("close_run", {"run": "0a1b2c"}))

@@ -92,7 +92,7 @@ def container(path, *requests):
         s.connect(str(path))
         out = []
         for r in ({"op": "hello", "args": {}}, *requests):
-            s.sendall(json.dumps({"v": 1, **r}).encode() + b"\n")
+            s.sendall(json.dumps({"v": 2, **r}).encode() + b"\n")
             out.append(json.loads(f.readline()))
         return out[1:]
 
@@ -194,7 +194,7 @@ def test_close_takes_the_socket_and_its_directory_and_close_run_too(daemon):
 
 def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
     """ORC-216, ORC-159, SVC-20, SVC-26, with no driver connected: no tool: unknown_op (an old op's name too); another
-    shape: bad_request; delegation_serve (whatever token): refused."""
+    shape: bad_request; delegation_serve: refused; a token in a request: bad_request (SVC-19)."""
     driver = daemon.driver()
     driver.open_run("abc123", run_env(SANDBOX_SETTINGS_DIR="/nowhere"), starter=STARTER)
     sock = Path(driver.delegation_serve(run="abc123")["dir"]) / contract.SOCKET
@@ -206,9 +206,9 @@ def test_on_the_runs_socket_a_request_is_refused_by_its_kind(daemon):
                      {"op": "wait_sessions", "args": {"ids": "s1"}},
                      {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "effort": "huge"}},
                      {"op": "start_session", "args": {"project": "app", "role": "coder", "task": "x", "base": "a..b"}},
-                     {"op": "delegation_serve", "args": {}, "token": daemon.plugin().client.token})
+                     {"op": "group", "args": {}, "token": daemon.plugin().client.token}, {"op": "delegation_serve", "args": {}})
     kinds = [a.get("error", {}).get("kind") for a in said]
-    assert kinds == ["unknown_op", "unknown_op"] + ["bad_request"] * 7 + ["refused"], said
+    assert kinds == ["unknown_op", "unknown_op"] + ["bad_request"] * 8 + ["refused"], said
 
 
 def test_a_restarted_service_serves_again_the_sockets_of_the_runs_still_going_and_closes_the_others(home, env, monkeypatch):
@@ -356,7 +356,7 @@ def test_ORC_108_a_request_whose_asker_hung_up_is_told_the_driver(daemon):
     with socket.socket(socket.AF_UNIX) as gone:
         gone.connect(str(sock))
         for op, args in (("hello", {}), ("wait_sessions", {"timeout": 30})):
-            gone.sendall(json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n")
+            gone.sendall(json.dumps({"v": 2, "op": op, "args": args}).encode() + b"\n")
         request = driver.next("request")
     assert driver.next("gone") == request["id"]
     driver.close()

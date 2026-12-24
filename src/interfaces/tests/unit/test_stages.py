@@ -215,23 +215,10 @@ def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     assert len(pids) == 9 and set(pids) == {str(os.getpid())}
 
 
-def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb):
-    """MIR-11: a mirror of a run with no running session is gone; a running one's and the run's own stay."""
-    left, running, own = (sb.home / f".agent-workspaces/widget-20200101-{run}" for run in ("0f0f0f", "1a1a1a", "abc123"))
-    for d in (left, running, own):
-        d.mkdir(parents=True)
-    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), None, ["1a1a1a"])
-    assert not left.exists() and running.exists() and own.exists()
-
-
-@pytest.mark.parametrize("going, swept", [({"running": ["1a1a1a"]}, [["1a1a1a"]]), ({"running": []}, [[]]),
-                                          ({"running": None}, []), (None, [])])
-def test_the_runs_job_sweeps_the_mirrors_only_where_it_is_told_which_runs_have_a_session(sb, staged, monkeypatch, going, swept):
-    """MIR-11, fail safe: a session's process runs on under its holder while no daemon answers, and which do only
-    that service says: told of none (None, not an empty list), the run's job sweeps nothing. A run over before its
-    hooks may run has none run."""
+@pytest.mark.parametrize("going", [True, False])
+def test_a_run_over_before_its_hooks_may_run_has_none_run(sb, staged, monkeypatch, going):
     staged(None)  # the agent "a"
-    said, ran = [], []
+    said = []
 
     class Own:
         def __init__(self, token, env):
@@ -246,7 +233,6 @@ def test_the_runs_job_sweeps_the_mirrors_only_where_it_is_told_which_runs_have_a
     monkeypatch.setattr(stages, "taken_tokens", lambda: {"agent:a@abc123-0": "its token"})
     monkeypatch.setattr(stages, "_told_to_end", lambda own: None)
     monkeypatch.setattr(stages, "_wait_to_go", lambda own: going)
-    monkeypatch.setattr(stages, "sweep", lambda env, own, running: ran.append(running))
 
     def refusing(*_):
         raise Die("no more")  # the job would wait for the run's end
@@ -261,8 +247,7 @@ def test_the_runs_job_sweeps_the_mirrors_only_where_it_is_told_which_runs_have_a
     finally:
         for sig, handler in handlers.items():
             signal.signal(sig, handler)
-    assert ran == swept
-    assert said == [("declared", [], None), *([("staged", "no more")] if going is not None else [])]
+    assert said == [("declared", [], None), *([("staged", "no more")] if going else [])]
 
 
 def test_the_runs_job_takes_its_tokens_from_its_descriptor_and_leaves_no_trace_of_it(monkeypatch):
@@ -345,8 +330,7 @@ def test_the_jobs_word_is_said_again_to_a_service_that_restarts_and_given_up_whe
 
 def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
     """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
-    daemon, and goes once the run's process says so, told which runs have a session; a run no longer open
-    ends the wait (None)."""
+    daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
     monkeypatch.setattr(stages, "WAIT", 2)
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
     driver = RunSandbox(None, env)
@@ -359,11 +343,11 @@ def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(
     assert asked.wait(30)
     sandbox_home.stop()  # the unit restarted
     sandbox_home.start()
-    driver.go(run, ["1a1a1a"])
+    driver.go(run)
     waiting.join(30)
-    assert got == {"go": {"running": ["1a1a1a"]}}
+    assert got == {"go": True}
     driver.close_run(run)
-    assert stages._wait_to_go(own) is None  # its run closed: no hook to run
+    assert stages._wait_to_go(own) is False  # its run closed: no hook to run
 
 
 def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_home):

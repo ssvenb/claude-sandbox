@@ -15,7 +15,7 @@ if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ] && [ -x /usr/bin/dockerd ]; then
        --listen-address="$_virt_dns" --bind-interfaces --cache-size=0; } >>/var/log/dockerd.log 2>&1 </dev/null; then
     dockerd --dns "$_virt_dns" --dns-opt timeout:5 >>/var/log/dockerd.log 2>&1 &
   else  # VIRT-11
-    warn "virtualization: the resolver for the containers of this sandbox's own Docker did not start: they may not resolve the names the sandbox resolves; see /var/log/dockerd.log"
+    warn "virtualization: the containers of this sandbox's own Docker may not resolve the names the sandbox resolves: there is no resolver for them; see /var/log/dockerd.log"
     dockerd >>/var/log/dockerd.log 2>&1 &
   fi
   _virt_dockerd=$! _virt_i=0

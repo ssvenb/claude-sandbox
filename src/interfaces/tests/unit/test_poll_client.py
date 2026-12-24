@@ -3,6 +3,7 @@ projects directories (POLL-22), its refusals as a driver catches them, and what 
 subscriptions each a stream of its own (POLL-06, POLL-07, POLL-16). The service stood in for (acceptance/services.py's StandIn)."""
 import queue
 import threading
+import time
 
 import pytest
 
@@ -101,6 +102,34 @@ def test_SVC_85_what_is_held_connects_with_its_first_want_and_its_wants_share_on
     assert held.want("q") == {"project": "q"}  # a want refused leaves the others, and the connection
     assert len(service.conns) == 1
     held.close()
+
+
+def test_SVC_81_what_is_held_outlives_the_time_an_answer_has(service):
+    """Regression: the wants' connection, on which nothing comes for as long as nothing more is wanted, dropped itself and
+    every subscription after the 600 s an answer has: the wants made anew, the events meanwhile lost (POLL-40)."""
+    service.client.timeout = 0.3
+    held = service.client.hold()
+    got = reads(held)
+    held.want("p")
+    held.subscribe("p")
+    time.sleep(1)
+    assert not held.closed and got.empty()
+    assert held.want("q") == {"project": "q"} and len(service.conns) == 2
+    time.sleep(0.6)
+    service.streams["p"].put({"project": "p", "events": [1]})
+    assert got.get(timeout=20) == {"project": "p", "events": [1]} and not held.closed
+    held.close()
+
+
+def test_SVC_81_a_want_that_is_not_answered_in_time_fails_and_ends_what_is_held(service, monkeypatch):
+    """Its answer, come later, would be taken for the next want's."""
+    held = service.client.hold()
+    held.want("p")
+    service.client.timeout = 0.3
+    monkeypatch.setattr(service, "reply", lambda request: [])
+    with pytest.raises(poll.Failed, match="did not answer want within 0.3 s"):
+        held.want("q")
+    assert held.closed
 
 
 def test_a_subscriptions_view_is_its_answer_and_its_changes_are_pushed(service):

@@ -22,7 +22,8 @@ from .wire import Error
 
 WAIT = 10.0  # seconds a service has to answer at its address from the first try (SVC-08)
 AGAIN = 0.2  # seconds between two tries
-STEP = 10.0  # seconds one try's connect and hello may take
+STEP = 10.0  # seconds one try may take, its connect and the whole of its hello
+LAST = 1.0  # seconds a try has at least, however little of the wait is left
 
 
 class Unreachable(Error):
@@ -109,34 +110,38 @@ def result(line: bytes, what: str):
 def greet(service: str, token: str, env=None, wait: float = WAIT, timeout: float | None = None) -> Connection:
     """A connection to `service`, once it has proved itself: Unreachable after `wait` seconds without one."""
     where = wire.address(service, env)
-    deadline = time.monotonic() + wait
+    began = time.monotonic()
+    deadline = began + wait
     while True:
-        try:
-            return _greeted(service, token, where, timeout)
+        try:  # a try's end is the first's at the latest, or the wait's (SVC-08)
+            return _greeted(service, token, where, timeout, max(min(time.monotonic() + STEP, began + max(wait, STEP)), time.monotonic() + LAST))
         except Unreachable as e:
             if time.monotonic() >= deadline:
                 raise e from None
         time.sleep(AGAIN)
 
 
-def _greeted(service: str, token: str, where: wire.Address, timeout: float | None) -> Connection:
+def _greeted(service: str, token: str, where: wire.Address, timeout: float | None, until: float) -> Connection:
+    """One try, over by `until`. Whatever answers there may not be the user's, and says what it likes: nothing that comes
+    of it is raised as anything but Unreachable, which who connects again takes for a service that is away (JOB-13)."""
     nonce, sock = secrets.token_hex(32), None
     try:
-        sock = wire.kept_alive(socket.create_connection(where, timeout=STEP))
+        sock = wire.kept_alive(socket.create_connection(where, timeout=wire.left(until)))
         sock.sendall(wire.request("hello", {"identity": token.rpartition(".")[0], "nonce": nonce}))
         lines = wire.Lines(sock)
-        line = lines.readline(16 * wire.MAX_LINE)
+        line = lines.readline(16 * wire.MAX_LINE, until)
         if not line:
             raise ConnectionResetError("it hung up")
         try:
             hello = result(line, f"the {service} service's hello")
             why = None if isinstance(hello, dict) and isinstance(hello.get("proof"), str) \
-                and hmac.compare_digest(hello["proof"].encode(), wire.proof(token, service, nonce).encode()) else "gave no proof that it is"
+                and hmac.compare_digest(hello["proof"].encode(errors="replace"), wire.proof(token, service, nonce).encode()) else "gave no proof that it is"
         except Error as e:
-            why = f"answered hello with: {e.message[:200]}"
+            why = f"answered hello with: {ascii(e.message[:200])}"  # printed and logged: no control character of its own
         if why:
             raise Unreachable("failed", f"what answers at {where} is not the user's {service} service: it {why}; "
                                         f"see systemctl --user status {unit(service)}")
+        sock.settimeout(timeout)
         return Connection(service, token, sock, hello, lines, timeout)
     except BaseException as e:
         if sock is not None:
@@ -144,4 +149,7 @@ def _greeted(service: str, token: str, where: wire.Address, timeout: float | Non
         if isinstance(e, OSError):
             raise Unreachable("failed", f"the {service} service does not answer at {where} ({e.strerror or e}): "
                                         f"see systemctl --user status {unit(service)}") from None
+        if isinstance(e, Exception) and not isinstance(e, Unreachable):
+            raise Unreachable("failed", f"what answers at {where} is not the user's {service} service: its hello cannot be read "
+                                        f"({type(e).__name__}); see systemctl --user status {unit(service)}") from None
         raise

@@ -82,13 +82,19 @@ class Held:
         with self.asking:
             if self.line is None:
                 line = self.client.line()
+                line.conn.timeout = None  # nothing comes on it for as long as nothing more is wanted: want() counts the time itself
+                line.conn.sock.settimeout(None)
                 self._keep(line.conn)
                 self.line = line
                 threading.Thread(target=self._answers, args=(line.conn,), daemon=True).start()
             args = {k: v for k, v in dict(project=project, plugin=plugin, source=source, seconds=seconds).items() if v is not None}
             try:
                 self.line.conn.send("want", args)
-                line = self.answers.get()
+                try:
+                    line = self.answers.get(timeout=self.client.timeout)
+                except queue.Empty:  # SVC-81; an answer that comes later would be taken for the next want's
+                    self.close()
+                    raise connection.TimedOut(f"the polling service did not answer want within {self.client.timeout:g} s") from None
                 if line is None:
                     self.answers.put(None)
                     raise self.line.conn.gone("want")

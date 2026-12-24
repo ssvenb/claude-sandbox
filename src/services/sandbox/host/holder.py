@@ -180,11 +180,12 @@ class Holder:
                     elif "end" in said:
                         over.set()
                         break
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError):
                 pass
-            gone.set()
-            with self.changed:
-                self.changed.notify_all()
+            finally:
+                gone.set()
+                with self.changed:
+                    self.changed.notify_all()
         hearing = threading.Thread(target=hear, daemon=True)
         hearing.start()
         try:

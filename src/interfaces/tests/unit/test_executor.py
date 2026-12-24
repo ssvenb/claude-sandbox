@@ -14,6 +14,7 @@ import threading
 import time
 
 import pytest
+from support.imposter import ODD, Imposter
 
 from acceptance.services import StandIn, alive, token, until
 from interfaces.driver.host import executor
@@ -418,6 +419,52 @@ def test_JOB_13_nothing_else_ends_an_executor(world, identity, name, kind):
     assert it.thread.is_alive() and it.status == 0 and not it.ending.is_set()
     service.refusing = None
     assert until(lambda: service.connected, 20, 0.02)
+
+
+@pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
+def test_JOB_13_what_answers_in_its_place_meanwhile_ends_no_job_and_no_link(world, services_home, answer):
+    """Regression: the link's thread ended, and no job was taken from the service any more."""
+    it, service = world(f"executor@{RUN}", "sandbox")
+    job = service.start("stage", RUN, env=world.env)
+    service.when(job, lambda told: b"\n" in told["out"])
+    service.events.put(None)
+    service.__exit__()
+    with Imposter(services_home.path, "sandbox", answer) as other:
+        assert until(lambda: len(other.met) >= 3, 20, 0.01)
+    service.__enter__()
+    assert until(lambda: service.connected == 2, 20, 0.01), "it does not connect again"
+    assert service.asked("jobs")[-1]["args"]["running"] == [job] and alive(world.noted("job-stage")) and it.status == 0
+
+
+def test_an_event_it_cannot_take_does_not_end_the_link(world):
+    it, service = world("executor", "poll")
+    service.events.put({"start": {"kind": "suggest", "args": ["say", "0"]}})  # a job without an ID
+    assert until(lambda: service.connected >= 2, 20, 0.01), "it does not connect again"
+    assert service.over(service.start("suggest", "say", "0", input=""))["exit"] == 0
+
+
+def test_JOB_13_the_executors_own_end_does_not_overtake_the_grace(world, monkeypatch):
+    """Regression: `ending` set wakes the thread that stops the executor, whose `kill`, first, took the grace away."""
+    it, service = world(f"executor@{RUN}", "sandbox")
+    job = service.start("stage", RUN, env={**world.env, "LEAVES": "willing"})
+    service.when(job, lambda told: b"\n" in told["out"])
+    pids = world.noted("job-stage"), world.noted("willing")
+    stopped, real = threading.Event(), it._end_all
+
+    def end_all(*how):  # refused()'s comes last, as where its thread is slow
+        if threading.current_thread() in it.links:
+            assert stopped.wait(20)
+        real(*how)
+        stopped.set()
+    monkeypatch.setattr(it, "_end_all", end_all)
+    stopping = threading.Thread(target=lambda: (it.thread.join(), it.stop()), daemon=True)  # as main() does
+    stopping.start()
+    service.refusing = "refused"
+    service.events.put(None)
+    service.hang_up()
+    stopping.join(30)
+    assert not stopping.is_alive() and it.status == 1 and all(gone(p) for p in pids) and world.has("willing-told")
+    assert b"exit hooks" not in service.told[job]["out"]
 
 
 # --- how it starts (JOB-04, SEC-99, SEC-100) ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import queue
 import threading
 
 import pytest
+from support.imposter import ODD, Imposter
 
 from acceptance.services import until
 from interfaces.driver.host import holds
@@ -70,6 +71,19 @@ def test_SVC_76_a_hold_that_ends_is_taken_again_and_is_heard_on_still(service):
     assert held(service, 2)
     service.say({"out": "from the next one"})
     assert heard.get(timeout=20) == {"out": "from the next one"} and hold.thread.is_alive()
+    service.end()
+    hold.finish()
+
+
+@pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
+def test_SEC_98_what_answers_in_its_place_meanwhile_ends_no_hold(service, services_home, answer):
+    """Regression: the hold's thread ended, and with it the run, about 9 s later."""
+    hold = holds.Hold(service.client, "0a1b2c-0")
+    service.__exit__()
+    with Imposter(services_home.path, "agent", answer) as other:
+        assert until(lambda: len(other.met) >= 3, 20, 0.01) and hold.thread.is_alive()
+    service.__enter__()
+    assert held(service, 2)
     service.end()
     hold.finish()
 

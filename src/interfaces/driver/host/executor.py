@@ -468,6 +468,9 @@ class Link(threading.Thread):
                     for said in stream:
                         if isinstance(said, dict) and isinstance(said.get("event"), dict):
                             self.take(said["event"])
+                except Exception as e:  # noqa: BLE001 - logged; it is connected to again: no job would come from it any more
+                    log.warning(f"the {self.name} service's job cannot be taken: {type(e).__name__}: {e}; it is connected to again")
+                    stream.close()
                 finally:
                     self.connected.clear()
                     for job in self.running():
@@ -529,6 +532,7 @@ class Executor:
         self.run = token.rpartition(".")[0].partition("@")[2] or None
         self.ending = threading.Event()
         self.status = 0
+        self.how = b"kill\n"  # what ends the jobs left as this process ends: `drop` once it is refused (JOB-13)
         self.stage: Job | None = None  # the run's job
         self.links = [Link(self, name) for name in (RUNS if self.run else USERS)]
 
@@ -543,8 +547,9 @@ class Executor:
             return
         self.status = 1
         log.error(f"the run {self.run}: the sandbox service refuses its job executor: {why}; its jobs are ended")
+        self.how = b"drop\n"  # before `ending`, which has stop() end them too: whichever comes first
         self.ending.set()
-        self._end_all(b"drop\n")
+        self._end_all()
 
     def serve(self) -> None:
         """Until it is told to end; a run's, until the run's job has ended, with everything it left (JOB-02)."""
@@ -559,12 +564,12 @@ class Executor:
     def stop(self) -> None:
         """Every job that still runs ended, with everything it started."""
         self.ending.set()
-        self._end_all(b"kill\n")
+        self._end_all()
 
-    def _end_all(self, how: bytes) -> None:
+    def _end_all(self) -> None:
         left = [job for link in self.links for job in link.running()]
         for job in left:
-            job.kill(Error("failed", "its job executor ended"), how)
+            job.kill(Error("failed", "its job executor ended"), self.how)
         until = time.monotonic() + LEAVES + STUCK
         for job in left:
             job.gone.wait(max(0.0, until - time.monotonic()))

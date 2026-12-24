@@ -578,7 +578,8 @@ flowchart LR
     two["credproxy · delegation"]
   end
   subgraph run["run R"]
-    own["run's container · its executor's"]
+    own["run's container"]
+    job["its executor's container"]
     proc["a plugin's process (gcp-vm)"]
     agent["agent's container"]
     demo["demo"]
@@ -586,13 +587,13 @@ flowchart LR
   end
   net(("internet"))
   host -- "127.0.0.1" --> five & two
-  own -- "R-own" --> five & two
+  own & job -- "R-own" --> five & two
   proc -- "R-own" --> five
   agent -- "R-agent" --> two & proc
   demo -- "R-demo" --> two
   host -- "R-vscode" --> vsc
   host -. "R-demo-out" .-> demo
-  own & proc -. "R-own-out" .-> net
+  job & proc -. "R-own-out" .-> net
   agent -. "R-agent-out" .-> net
   demo -. "R-demo-out" .-> net
 ```

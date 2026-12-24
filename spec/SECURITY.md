@@ -138,7 +138,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SVC-11** If a service daemon's directory (SVC-10) or `$HOME/.local/state/claude-sandbox` is a link, is not a directory, is not the user's own, or (the service's own directory) is open to its group or others, then the service daemon shall refuse to start, naming the directory and what is wrong, with exit status 1, without listening there.
 - **SVC-12** Each service daemon shall listen for its callers at its port (SVC-73) on its own container's networks alone, and on no unix socket.
 - **SEC-96** No service shall be reachable from another machine: the runtime shall publish its port on `127.0.0.1` alone (STK-10), and the networks its container is on besides (NET-01, NET-02, NET-03) shall lead nowhere outside (RTM-08).
-- **SVC-13** The sandbox shall hand the agent's container and each container beside it no token and no service's address but those of SBX-36, hand the service key to no container but the services' own, and mount neither a service's directory nor a path of the host into a container of a run, but for the volumes and secrets the services name (SVC-40).
+- **SVC-13** The sandbox shall hand the agent's container and each container beside it no caller's token (SVC-25) and no service's address but those of SBX-36, hand the service key to no container but the services' own, and mount neither a service's directory nor a path of the host into a container of a run, but for the volumes and secrets the services name (SVC-40).
 
 ## Services › The service interface's wire
 
@@ -201,7 +201,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Runtime port
 
 - **SEC-92** The runtime port shall take every value of a workload's environment as a secret: it and its backend shall put none on a command line or in a line of their diagnostics.
-- **SEC-105** The Docker broker shall make a network (`network.create`) from nothing of the caller's but its name, its labels and which of RTM-08's three kinds it is: it shall itself give it the owner's label, an address block of its own from the range of INST-144, no IPv6, and, unless it is outbound or has host access, Docker's `internal` and the `isolated` gateway mode for IPv4 and IPv6; before it answers, it shall read the network back and, if any of these is not so or an address of the host is on an isolated one, remove it and answer with an error.
+- **SEC-105** The Docker broker shall make a network (`network.create`) from nothing of the caller's but its name, its labels and which of RTM-08's three kinds it is: it shall itself give it the owner's label, an address block of its own from the range of INST-144, no IPv6, and, unless it is outbound or has host access, Docker's `internal` and the `isolated` gateway mode for IPv4 and IPv6; before it answers, it shall read the network back and, if any of these is not so or an address of the host is on an isolated one, remove it and answer with an error; it shall refuse a caller who has 1024 networks another.
 - **SEC-106** If a caller asks the Docker broker to connect, disconnect or remove a network, or to start a container on one, that is not the caller's own by its owner's label, or names a container that is not, then the broker shall refuse it as if there were none.
 
 ## Storage port

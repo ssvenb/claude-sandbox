@@ -575,9 +575,9 @@ class Sandbox(Service):
 
     def said(self, run, printed):
         """Tells the run's user, on the output its process relays (SBX-20), a line at a time."""
-        def say(which: str, line: str) -> None:
+        def tells(which: str, line: str) -> None:
             printed.add(which, (line + "\n").encode())
-        return say
+        return tells
 
     def _sweep_mirrors(self, run, swept: threading.Event) -> None:
         """MIR-11: the mirrors of runs that have no running session, and are not open here either, removed; the run's hooks wait

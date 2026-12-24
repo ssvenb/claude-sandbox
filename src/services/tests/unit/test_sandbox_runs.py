@@ -219,6 +219,8 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     going, gone = threading.Event(), threading.Event()
 
     def ask(env, op, args, **how):
+        if op.endswith(".list"):  # the sweep of mirrors as the run opens, its networks as it closes: none
+            return []
         going.set()
         assert gone.wait(10)
     monkeypatch.setattr(sb.svc, "_ask", ask)

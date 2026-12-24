@@ -299,10 +299,10 @@ class Secrets:
             raise Refused(f"'{name}' is a symbolic link or no directory") from None
 
     def _views(self, parent: int, own: str) -> dict:
-        """The folders of some of its keys alone: {folder's name: its keys}."""
+        """The folders of some of its keys alone: {folder's name: its keys}; none of another's whose name begins with this one's."""
         found = {}
         for entry in os.listdir(parent):
-            if entry.startswith(f".{own}-") and entry.endswith(".keys"):
+            if re.fullmatch(rf"\.{re.escape(own)}-[0-9a-f]{{16}}\.keys", entry):
                 with os.fdopen(os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)) as f:
                     found[entry.removesuffix(".keys")] = json.load(f)
         return found

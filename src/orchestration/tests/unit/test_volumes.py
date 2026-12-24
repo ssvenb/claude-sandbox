@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -203,6 +204,20 @@ def test_a_secret_no_value_was_put_in_is_an_empty_one_and_a_name_that_is_none_re
     for name in ("nobody/x", "sandbox/../x", "sandbox", "poll/x"):
         with pytest.raises(Refused, match="no secret's name"):
             secrets.put(name, "k", b"v")
+
+
+def test_a_mount_of_some_keys_is_none_of_a_secret_whose_name_begins_the_same(secrets):
+    """Regression: `run1`'s value was put into the mount of `run1-token`'s, in place of its own, and removing `run1` emptied it."""
+    secrets.put("sandbox/run1-token", "k", b"its own")
+    view = Path(secrets.mounted("sandbox/run1-token", ["k"]))
+    secrets.put("sandbox/run1", "k", b"run1's")
+    assert (view / "k").read_bytes() == b"its own"
+    secrets.remove("sandbox/run1", "k")
+    secrets.put("sandbox/run1", "k", b"again")
+    secrets.remove("sandbox/run1")
+    assert (view / "k").read_bytes() == b"its own"
+    secrets.put("sandbox/run1-token", "k", b"a later one")
+    assert (view / "k").read_bytes() == b"a later one"
 
 
 def test_a_mount_of_some_of_its_keys_has_those_alone_and_what_is_put_and_removed_later(secrets, tmp_path):

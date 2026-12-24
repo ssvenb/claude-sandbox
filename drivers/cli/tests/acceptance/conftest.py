@@ -71,6 +71,7 @@ class Terminal:
 def state(sb, tmp_path, monkeypatch):
     """The state folder of the session daemon run.sh reaches: under the test's HOME (sb.home), which
     alone isolates it (INST-141), never under XDG_STATE_HOME."""
+    needs_services()
     monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
     host_environment(tmp_path / "daemon-home", os.environ)
     yield sb.home / ".local/state"

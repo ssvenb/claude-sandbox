@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import ADDRESSES, drop_block, new_block
+from acceptance.services import ADDRESSES, drop_block, needs_services, new_block
 
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 def home():
     """A HOME with a short path (the polling service's socket is under it), the services the server
     started stopped at the end."""
+    needs_services()
     block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     yield path

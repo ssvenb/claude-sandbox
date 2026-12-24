@@ -53,6 +53,7 @@ def home():
     """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
     default settings directory, and the host services' environment file. The services the server
     started are stopped at the end."""
+    needs_services()
     block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     settings = path / ".config/claude-sandbox"

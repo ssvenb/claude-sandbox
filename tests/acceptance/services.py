@@ -606,6 +606,7 @@ class StandIn:
         self.reply = answer or (lambda request: {"ok": None})
         self.heard: list[dict] = []
         self.conns: list = []
+        self.server = None
         self.address = address_of(home, name)
 
     def __enter__(self) -> "StandIn":
@@ -614,9 +615,10 @@ class StandIn:
         return self
 
     def __exit__(self, *_) -> None:
-        with contextlib.suppress(OSError):
-            self.server.shutdown(socket.SHUT_RDWR)
-        self.server.close()
+        if self.server is not None:
+            with contextlib.suppress(OSError):
+                self.server.shutdown(socket.SHUT_RDWR)
+            self.server.close()
         self.hang_up()
 
     def hang_up(self) -> None:

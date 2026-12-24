@@ -183,6 +183,7 @@ def manifests(tmp_path_factory):
     """`manifests({service: port})`: tests/unit/test_manifests.py run in a copy of this checkout whose services' manifests
     declare the ports of ARCHITECTURE.md but for those given: (its exit status, what it printed)."""
     root = arch.copy_checkout(tmp_path_factory.mktemp("manifests"))
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)  # the check reads the scripts' modes in git too
 
     def run(ports: dict):
         for name, folder in FOLDERS.items():

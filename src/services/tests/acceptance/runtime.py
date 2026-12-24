@@ -1,5 +1,5 @@
 """The runtime port (REQUIREMENTS.md › Runtime port, ARCHITECTURE.md › The runtime port) as a plugin of a
-run reaches it, for the acceptance tests of RTM-01..RTM-05, SBX-11..SBX-16 and SEC-92: the sandbox
+run reaches it, for the acceptance tests of RTM-01..RTM-05, SBX-11..SBX-16, SBX-40..SBX-42 and SEC-92: the sandbox
 service's `runtime` and `register_container`, spoken to on the service's socket as plugin:p@<run>.
 
     runtime {"op": <operation>, "args": {<field>: …}}     its answers, on the wire:
@@ -27,6 +27,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from support.harness import REPO, FakeDocker, Sandbox
@@ -127,7 +128,8 @@ class Port:
     def open(self, run: str = RUN) -> None:
         """The run opened as its process opens it (SVC-34) and held open (SVC-76), without an executor's command: this
         test is its hooks."""
-        said = open_run(self.sb.home, run, self.env, SANDBOX[1], agent="mine",
+        env = {**self.env, "RUN_ID": run.split("-")[0], "RUN_DATE": "20261224", "REPO_URL": "https://github.com/o/widget.git", "AGENT": "mine"}
+        said = open_run(self.sb.home, run, env, SANDBOX[1], agent="mine",
                         plugins=[{"name": "p", "sibling": False}, {"name": "q", "sibling": False}])
         assert isinstance(said, dict) and "ok" in said, f"the driver's open_run: {said}"
 
@@ -156,12 +158,28 @@ class Port:
         assert isinstance(said, dict) and set(said) == {"ok"}, f"SBX-13: register_container answered {said}"
         return said["ok"]
 
+    def have(self, op: str, args: dict, who: str = "plugin:p", run: str = RUN) -> str:
+        """What a helper's op (`plugin_volume`, `workspace_mirror`) handed `who`: the volume's name."""
+        said = self.call(op, args, who, run)
+        assert isinstance(said, dict) and set(said) == {"ok"} and isinstance(said["ok"], str), f"SBX-37, MIR-08: {op} answered {said}"
+        return said["ok"]
+
     # --- docker's side ----------------------------------------------------------------------------
 
     def containers(self) -> list[str]:
         """The names of the containers there are."""
         file = self.docker.dir / "containers.json"
         return [c["Name"].lstrip("/") for c in json.loads(file.read_text())] if file.exists() else []
+
+    def asked(self) -> int:
+        """How many calls docker has had, once what the service asks of it as it starts (NET-07) and as it opens a run is through:
+        nothing more came for half a second."""
+        count, since = len(self.docker.calls()), time.monotonic()
+        while time.monotonic() - since < 0.5:
+            time.sleep(0.05)
+            if (now := len(self.docker.calls())) != count:
+                count, since = now, time.monotonic()
+        return count
 
     def add(self, name: str, status: str = "running", labels: dict | None = None, **more) -> None:
         """A container of the user's that is there already, in Docker's `status`."""

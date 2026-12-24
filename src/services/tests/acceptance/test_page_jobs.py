@@ -97,8 +97,8 @@ class Pages:
         said = open_run(self.home, RUN, self.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}],
                         executor=executor_command(self.copy.root))
         assert "ok" in said, said
-        said = ask(self.home, "workspace_mirror", {"path": str(self.mirror)}, f"plugin:pages@{RUN}", SANDBOX[1])
-        assert "ok" in said, said
+        said = ask(self.home, "workspace_mirror", {}, f"plugin:pages@{RUN}", SANDBOX[1])
+        assert said == {"ok": f"workspace/{RUN_ID}"}, f"MIR-08: {said}"  # the directory there is (RTM-13)
 
     def ask(self, op, **args):
         return ask(self.home, op, args, None, SANDBOX[1])

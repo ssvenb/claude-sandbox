@@ -13,6 +13,9 @@ import time
 import pytest
 from support.harness import REPO
 
+from acceptance.services import SANDBOX, open_run, own_block, prepare, service_daemon, token  # noqa: F401
+from interfaces.service.host.client import TOKEN_VARIABLE
+
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
 MANAGED = json.loads((REPO / "agents" / AGENT / "agent.json").read_text()).get("managedSettings")  # none: deepseek
@@ -207,27 +210,24 @@ def test_without_a_repo_the_run_gets_an_empty_one_of_its_own(image):
 
 
 @pytest.fixture
-def on_the_service(short_tmp):
+def on_the_service(short_tmp, own_block):  # noqa: F811  the fixture, by name
     """`on_the_service(run_id, plugin)`: the run open on a sandbox service of a HOME of its own, on this user's own
-    Docker: the environment the web server runs a page command of `plugin` with for it (SVC-67)."""
-    from acceptance.services import SANDBOX, prepare, service_daemon
-    from interfaces.service.host.client import TOKEN_VARIABLE, sign
-    from interfaces.service.host.sandbox import RunSandbox
+    Docker, and held open: the environment a page command of `plugin` runs with for it (SVC-67)."""
     env = {**os.environ, "HOME": str(short_tmp), "CLAUDE_SANDBOX_BROKER": ""}
     prepare(short_tmp, env)
     daemon = service_daemon(short_tmp, SANDBOX, env)
 
     def go(run_id, plugin):
         run = f"{run_id}-00000000"
-        RunSandbox(None, env).open_run(run, os.getpid(), env)
-        return {**env, "WEB_RUN_ID": run_id, TOKEN_VARIABLE: sign(f"plugin:{plugin}@{run}", env)}
+        said = open_run(short_tmp, run, env, SANDBOX[1], agent=AGENT, plugins=[{"name": plugin, "sibling": False}])
+        assert "ok" in said, said
+        return {**env, "WEB_RUN_ID": run_id, TOKEN_VARIABLE: token(short_tmp, f"plugin:{plugin}@{run}")}
     yield go
-    if daemon is not None:
-        daemon.stop()
+    daemon.stop()
 
 
 def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image, on_the_service):
-    """changes.py from the host, as the web server runs it (WEB_RUN_ID, the plugin's token of the run): into
+    """changes.py from the host, as the run's executor runs it (WEB_RUN_ID, the plugin's token of the run): into
     the run's container, through the sandbox service, as the agent. The entrypoint renumbers node to the host user's uid, which `docker exec -u node`
     misses: git there would refuse the checkout as someone else's and find no repository."""
     if not TERMINAL:

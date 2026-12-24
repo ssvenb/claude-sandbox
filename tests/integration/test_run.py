@@ -10,12 +10,14 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
-from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker, host_environment
 from support.plugins import job, view_env, view_of
+
+from acceptance.services import ADDRESSES
 
 from interfaces.driver.host import runs
 
@@ -674,18 +676,42 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
     assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}"]
 
 
-def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):
-    """POLL-24: neither its socket nor its directory, nor a directory holding them, reaches a container."""
-    poll = sb.home / ".local/state/claude-sandbox/poll"
-    poll.mkdir(parents=True, mode=0o700, exist_ok=True)  # HOME's polling service's, where it runs (POLL-01)
-    if not (poll / "daemon.sock").exists():
-        (poll / "daemon.sock").write_text("")
+# As the run's container starts: each file under what is mounted into it that holds one of the texts, and each socket there.
+MOUNTED = """
+import json, os, stat, sys
+from pathlib import Path
+out, *texts = sys.argv[1:]
+create = [json.loads(line) for line in open(os.environ["FAKE_DOCKER"] + "/calls.jsonl")]
+[body] = [c[2] for c in create if c[0] == "create"]
+found = {"files": 0, "naming it": [], "sockets": []}
+for bind in body["HostConfig"]["Binds"]:
+    source = Path(bind.split(":")[0])
+    for path in [source, *source.rglob("*")]:
+        if stat.S_ISSOCK(path.stat().st_mode):
+            found["sockets"].append(str(path))
+        elif path.is_file():
+            found["files"] += 1
+            found["naming it"] += [f"{path}: {t}" for t in texts if t.encode() in path.read_bytes()]
+Path(out).write_text(json.dumps(found))
+"""
+
+
+def test_POLL_24_a_runs_container_is_handed_no_address_of_the_polling_service_and_no_socket_of_it(sb, run_sh):
+    """Neither in what it is made with, its environment among it, nor in a file mounted into it, though run.sh has the
+    addresses in its own; nor any other service's, nor the variable that names them all."""
+    where = sb._env({})[ADDRESSES]
+    texts = [ADDRESSES, *(entry.partition("=")[2] for entry in where.split(","))]
+    assert "poll=" in where and len(texts) == 8
+    (sb.tmp / "mounted.py").write_text(MOUNTED)
+    (sb.tmp / "fake-docker/on-start").write_text(f'"{sys.executable}" -I "{sb.tmp}/mounted.py" "{sb.tmp}/mounted.json" {" ".join(texts)}\n')
     (sb.home / ".claude").mkdir()
     done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    sources = [Path(b.split(":")[0]) for b in run["HostConfig"]["Binds"]]
-    assert sources and not [s for s in sources if poll == s or poll.is_relative_to(s) or s.is_relative_to(poll)]
+    assert run["Env"] and not [t for t in texts if t in json.dumps(run)]
+    mounted = json.loads((sb.tmp / "mounted.json").read_text())
+    assert mounted["files"] and mounted["naming it"] == []
+    assert not [s for s in mounted["sockets"] if "poll" in s.removeprefix(str(sb.tmp))], mounted["sockets"]
 
 
 def test_a_run_removes_the_old_images_and_keeps_the_others(sb, run_sh):

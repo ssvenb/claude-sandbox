@@ -768,6 +768,58 @@ def test_RTM_16_a_prompt_comes_at_once_again_after_a_restart_once_a_newline_was_
     all_from(s, p, {}, "after a restart")
 
 
+BUSY = """import os, time
+i = 0
+while not os.path.exists("/tmp/quiet"):
+    os.write(1, b"%06d\\n" % i)
+    i += 1
+    time.sleep(0.002)
+os.write(1, b"more> ")
+while not os.path.exists("/tmp/end"):
+    time.sleep(0.01)
+"""
+
+
+def test_RTM_16_a_prompt_comes_after_a_restart_though_lines_were_printed_all_the_while(port):
+    """RTM-16 (ARCHITECTURE.md's table: 5 s again from the first newline on): the process that started the workload goes, and an
+    attachment is made, while the workload prints a line every few ms; then it stops at a prompt: that comes within 5 s, and every
+    line before it once."""
+    name = port.run("busy", args=["-c", BUSY], elsewhere=True)
+    port.backend.again()
+    s = port.stream("workload.attach", name=name)
+    assert until(lambda: s.bytes().count(b"\n") > 100, 15, 0.02), f"RTM-16: {len(s.bytes())} bytes ({s.error})"
+    port.sh(name, "touch /tmp/quiet")
+    assert until(lambda: s.bytes().endswith(b"more> "), PROMPT), f"RTM-16: no prompt after {PROMPT} s: …{s.bytes()[-30:]!r} ({s.error})"
+    port.sh(name, "touch /tmp/end")
+    assert s.over.wait(20) and s.said[-1] == {"exit": 0}, f"RTM-16: {s.said[-1:]} ({s.error})"
+    got = s.bytes()
+    want = b"".join(b"%06d\n" % i for i in range(got.count(b"\n"))) + b"more> "
+    assert got == want, f"RTM-16: {len(got)} bytes, not {len(want)}, the first other one at {differs(got, want)}"
+
+
+ENDS = """import os, sys, time
+os.write(1, b"its last line\\nand words")
+while not os.path.exists("/tmp/at"):
+    time.sleep(0.01)
+time.sleep(max(0, float(open("/tmp/at").read()) - time.time()))
+"""
+
+
+def test_RTM_16_a_workload_that_ends_just_as_it_is_attached_to_gives_all_it_printed(port):
+    """RTM-16: workloads whose starter is gone, each attached to at another moment about its end, from a little before to 90 ms
+    after: each attachment has all its workload printed, and its exit status. (On a real Docker no
+    moment is sure to fall between the backend's look at the workload and at its output: what goes wrong there alone, this may miss.)"""
+    names = [port.run(f"ends-{n}", args=["-c", ENDS], elsewhere=True) for n in range(6)]
+    port.backend.again()
+    for n, name in enumerate(names):
+        end = time.time() + 0.4
+        port.sh(name, f"echo {end} >/tmp/new && mv /tmp/new /tmp/at")
+        time.sleep(max(0, end + n / 50 - 0.01 - time.time()))  # the moment this one is attached to
+        s = port.stream("workload.attach", name=name)
+        assert s.over.wait(20) and s.said and s.said[-1] == {"exit": 0}, f"RTM-16: {n}: {s.said[-1:]} ({s.error})"
+        assert s.bytes() == b"its last line\nand words", f"RTM-16: attached to {n * 20 - 10} ms after its end: {s.said}"
+
+
 PROMPT = 5  # seconds within which what a workload prints reaches whoever is attached, on a busy machine too: one that waits for a line's end never shows it
 
 PROMPTS = """import sys

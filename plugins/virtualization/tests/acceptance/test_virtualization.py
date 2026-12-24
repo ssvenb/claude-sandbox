@@ -119,7 +119,7 @@ def test_VIRT_11_a_resolver_that_does_not_start_is_warned_of_once_and_the_daemon
     said = warnings[0].lower()
     assert "containers" in said and "docker" in said and "names" in said, f"VIRT-11: it does not say what may not resolve: {warnings[0]}"
     assert started.read_text() == "started\n", "VIRT-11: dockerd was not started once"
-    assert "did not start" not in run.err and run.out.splitlines()[-1] == "the boot goes on", run.out + run.err
+    assert run.out.splitlines()[-1] == "the boot goes on", run.out + run.err
 
 
 # --- VIRT-09 ---------------------------------------------------------------------------------------

@@ -384,6 +384,46 @@ def test_DATA_08_SVC_37_entries_outlast_the_daemons_restart(data):
     assert ok(call(data, KEEPER, "get", scope="run", key="k")) == "r", "SVC-37: the run was not taken back"
 
 
+# --- DATA-13: which of its runs are open ------------------------------------------------------------------
+
+def test_DATA_13_runs_answers_the_plugins_runs_and_whether_each_is_open_and_nothing_else(data):
+    """DATA-13: `runs` answers {run: whether it is open here} for each run it keeps an entry of the asking plugin of, to the
+    plugin of a run and to its code without one alike: an open run and one that was closed, not a run without an entry of
+    the plugin's, nor another plugin's; nothing of the entries; and none of it to the driver (SVC-27)."""
+    for run in (RUN, OTHER, CLOSED):
+        opened(data, run)
+    ok(call(data, KEEPER, "put", scope="run", key="k", data="a-secret-of-keepers"))
+    ok(call(data, f"plugin:keeper@{OTHER}", "append", scope="run", key="log", line="x"))
+    ok(call(data, f"plugin:other@{CLOSED}", "put", scope="run", key="k", data="theirs"))
+    ok(call(data, KEEPER, "put", scope="plugin", key="own", data="p"))
+    ok(close_run(data.home, OTHER, DATA))
+    for who in (KEEPER, "plugin:keeper"):
+        said = ok(call(data, who, "runs"), f"DATA-13: {who}")
+        assert said == {RUN: True, OTHER: False}, f"DATA-13: {who}: {said}"
+    assert ok(call(data, "plugin:other", "runs")) == {CLOSED: True}
+    assert ok(call(data, "plugin:nobody", "runs")) == {}
+    ok(call(data, KEEPER, "remove", scope="run", key="k"))
+    assert ok(call(data, "plugin:keeper", "runs")) == {OTHER: False}, "DATA-13: a run it keeps no entry of any more"
+    error(ask(data.home, "runs", {}, None), "refused")
+
+
+def test_DATA_13_PLG_53_a_hook_and_a_source_ask_for_their_runs(cred):
+    """DATA-13, PLG-53: `run.data.runs()` in a run's hook: its own run, open; `view.data.runs()` in the plugin's source, once
+    the run is over: the run, not open."""
+    from support.plugins import view_env, view_of
+    cred.plugin("asker", COMMON + """
+def register(api):
+    api.on_start(lambda run: (run.data.put("run", "k", "v"), log(what="runs", got=tried(run.data.runs))))
+    api.source("runs", 60, lambda view: {"notes": ["runs " + json.dumps(view.data.runs())]})
+""")
+    done = cred.ok(cred("asker"))
+    [said] = [e["got"] for e in done.log if e["what"] == "runs"]
+    assert set(said) == {"ok"} and list(said["ok"].values()) == [True], f"DATA-13: {said}"
+    [run] = said["ok"]
+    notes = view_of(view_env(cred.sb, {}))["notes"]
+    assert f'runs {json.dumps({run: False})}' in notes, f"DATA-13: the source was told {notes}"
+
+
 def test_DATA_08_SVC_36_forget_run_removes_the_runs_entries_and_keeps_the_plugins_own(data):
     """DATA-08, SVC-36: forget_run (the run deleted for good): the run's entries gone, files and all;
     another run's and the plugin's own kept."""

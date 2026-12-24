@@ -6,19 +6,23 @@ runs claude-sandbox is not in it. This service runs as root instead, on a unix s
 user may open (install-host.sh's systemd units, socket-activated), and runs for them the typed
 operations of sandbox_api.py, beside it: {"v": 1, "op": …, "args": {…}}, one a connection. It
 never takes a docker argv, the caller's environment or their file descriptors: it builds the argv
-itself from the checked request (sandbox_api.Executor), except sandbox.create's, which goes to
-Docker's API on its socket as a JSON body, so the container's env (the run's secrets) is on no
-command line another user could read (#84); and it streams what an op prints and reads
+itself from the checked request (sandbox_api.Executor), except for what goes to
+Docker's API on its socket: sandbox.create's and network.create's JSON bodies, so that a container's env (the
+run's secrets) is on no command line another user could read (#84), and what no argv does; and it streams what an op prints and reads
 (an exec, an attached start, a build's context) as frames on the connection, through a pty of
 its own when the caller asked for a terminal.
 
     broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
-              [--allow-mount-ro PATH]...
+              [--allow-mount-ro PATH]... [--network-range CIDR]
 
 Beyond what sandbox_api checks of a request's fields, the broker holds:
 
   - Containers are the caller's own: every one it creates is labelled with their uid (OWNER), and
     an op naming another (by name or id) finds no such container.
+  - Networks are the caller's own too (SEC-106), and made of nothing of theirs but a name, labels and the kind
+    (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
+    is to be open; read back before the broker answers, and removed where it is not so. No container is made
+    on Docker's shared bridge.
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
   - Mounts (SOURCES): an absolute, normalized path under one of the allowed roots (the caller's
@@ -57,13 +61,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sandbox_api, root's copy beside it
 import sandbox_api as api  # noqa: E402
-from sandbox_api import NoSuchContainer, Refused, DockerFailed  # noqa: E402
+from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
 MAX_LINE = 16 << 20
 SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2}
-UNSTARTED = "0001-01-01T00:00:00Z"
 
 
 # --- mount sources ----------------------------------------------------------------------------
@@ -218,6 +221,7 @@ class Connection(api.Executor):
         self.gone = False
         self.inbox = queue.Queue()  # the client's input (bytes; None at its end), until a stream takes it
         self.tty = None  # the pty's master, for {"resize"}
+        self.lasting = None  # what goes on until the client closes it (api.LASTING)
 
     # the wire
     def send(self, obj):
@@ -248,7 +252,12 @@ class Connection(api.Executor):
                     if self.proc and self.proc.poll() is None:
                         self.proc.terminate()
                 self.inbox.put(None)
+                if self.lasting is not None:
+                    self.lasting.close()
                 return
+            if self.lasting is not None:
+                self.told(msg)
+                continue
             if "in" in msg:
                 try:
                     self.inbox.put(api.unpack(msg["in"]))
@@ -270,6 +279,32 @@ class Connection(api.Executor):
                     if self.proc and self.proc.poll() is None:
                         self.proc.send_signal(msg["signal"])
 
+    def told(self, msg):
+        """A frame of the client of an attached container: its input, its terminal's size, a signal. One of another form
+        is dropped."""
+        try:
+            if "in" in msg:
+                msg = {"in": api.unpack(msg["in"])}
+            self.lasting.send(msg)
+        except (AttributeError, ValueError, TypeError, Refused, DockerFailed):
+            pass
+
+    def lasts(self, answer):
+        """What goes on, told as it comes: each of an attached container's as a frame, each of a watch's as {"say": …}."""
+        self.lasting = answer
+        threading.Thread(target=self.listen, daemon=True).start()  # from here on: what the client sends is this one's
+        try:
+            for one in answer:
+                if isinstance(answer, api.Watch):
+                    self.send({"say": one})
+                elif "exit" in one:
+                    self.send(one)
+                else:
+                    [(which, data)] = one.items()
+                    self.send_data(which, data)
+        finally:
+            answer.close()
+
     # docker
     def env(self):
         return {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "HOME": os.environ.get("HOME", "/root"),
@@ -279,11 +314,14 @@ class Connection(api.Executor):
         done = subprocess.run([self.broker.docker, *argv], env=self.env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, check=False)
         if done.returncode:
-            raise DockerFailed(done.stderr.strip() or f"docker {argv[0]} failed")
+            raise api.failed(argv, done.stderr)
         return done.stdout
 
-    def engine_create(self, name, body):
-        return api.engine_create(self.broker.docker_socket, name, body)
+    def engine_socket(self):
+        return self.broker.docker_socket
+
+    def network_range(self):
+        return self.broker.network_range
 
     def stream(self, argv, tty, interactive, started=None):
         if tty:
@@ -348,22 +386,6 @@ class Connection(api.Executor):
                 return
 
     # what the broker holds beyond the request's fields
-    def mine(self):
-        """name or id → id, of the caller's containers."""
-        mine = {}
-        ids = self.run(api.list_argv(self.owner, {})).split()
-        for c in json.loads(self.run([*api.INSPECT_CONTAINERS, *ids])) if ids else []:
-            mine[c["Id"]] = c["Id"]
-            mine[c["Name"].lstrip("/")] = c["Id"]
-        return mine
-
-    def resolve(self, name):
-        mine = self.mine()
-        cid = mine.get(name) or next((c for c in set(mine.values()) if len(name) >= 12 and c.startswith(name)), None)
-        if cid is None:
-            raise NoSuchContainer(f"no such container: {name}")
-        return cid
-
     def allow_image(self, image):
         if api.IMAGE_TAG.match(image):
             return
@@ -373,8 +395,7 @@ class Connection(api.Executor):
             raise Refused(f"image {image!r}: no such image") from None
         if any(api.IMAGE_TAG.match(t) for t in found.get("RepoTags") or []):
             return
-        ids = list(set(self.mine().values()))
-        if ids and found["Id"] in {c["Image"] for c in json.loads(self.run([*api.INSPECT_CONTAINERS, *ids]))}:
+        if found["Id"] in {c["Image"] for c in self.inspected(self.run(api.list_argv(self.owner, {})).split())}:
             return
         raise Refused(f"image {image!r}: neither claude-sandbox's nor one of your containers'")
 
@@ -420,9 +441,13 @@ class Connection(api.Executor):
         except (ValueError, Refused, TypeError) as e:
             self.send({"error": f"refused: {e}", "refused": True})
             return
-        threading.Thread(target=self.listen, daemon=True).start()
+        if op not in api.LASTING:
+            threading.Thread(target=self.listen, daemon=True).start()
         try:
             result = self.execute(op, args)
+            if op in api.LASTING:
+                self.lasts(result)
+                return
         except NoSuchContainer as e:
             self.send({"error": str(e), "missing": True})
         except Refused as e:
@@ -451,9 +476,11 @@ def peer_uid(conn):
 
 
 class Broker:
-    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET):
+    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET,
+                 network_range=api.RANGE):
         self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
         self.stage_dir, self.binding = stage_dir, binding
+        self.network_range = api.network_range(network_range)
         self.lock = threading.Lock()
 
     def prepare(self):
@@ -532,13 +559,17 @@ def main(argv=None):
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
     p.add_argument("--allow-mount-ro", action="append", default=["/usr/local/share/ca-certificates"],
                    help="a path mounted read-only whoever owns it")
+    p.add_argument("--network-range", default=api.RANGE, help="the IPv4 range the containers' networks get their addresses from")
     p.add_argument("--no-bind", action="store_true", help=argparse.SUPPRESS)  # the tests, not root
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
     roots = [user.pw_dir, "/tmp", "/var/tmp", f"/run/user/{user.pw_uid}", *opts.allow_root]
-    broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
-                    docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind,
-                    docker_socket=opts.docker_socket)
+    try:
+        broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
+                        docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind,
+                        docker_socket=opts.docker_socket, network_range=opts.network_range)
+    except ValueError as e:
+        p.error(f"--network-range: {e}")
     broker.prepare()
     # At once, whatever its threads are doing: what it leaves (staged mounts) the next one's prepare()
     # clears, and the docker clients it started hold the sessions' stdio (KillMode=process) and stay.

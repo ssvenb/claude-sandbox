@@ -7,22 +7,43 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
     runtime.ask(op, args)             the operation's answer; Refused, NotFound or Failed (RTM-04)
 
     workload.run      a workload's fields (WORKLOAD)     its name, once it is started (detached)
+    workload.attach   name, start                        a stream: what it printed from that byte on, {"out" | "err": bytes},
+                                                         at its end {"exit": status}; .send() takes {"in": bytes},
+                                                         {"size": [rows, columns]} and {"signal": number}; its end
+                                                         ends neither the workload nor its input (RTM-16)
+    workload.watch    labels                             a stream: the list of those there are, then {"started" | "ended":
+                                                         workload} and {"removed": name} each (RTM-15)
     workload.exec     name, command, user, workdir, input     {exit, stdout, stderr}
     workload.list     labels                             [what workload.inspect answers, …]
-    workload.inspect  name                               {id, name, image, state, started, labels, ports,
-                                                         mounts}: `state` waiting, running or ended, `mounts`
-                                                         the paths in the workload something is mounted at
+    workload.inspect  name                               {id, name, image, state, exit, started, labels, networks, ports,
+                                                         mounts}: `state` waiting, running or ended, `exit` its
+                                                         status once it has ended, `networks` {name: its address there},
+                                                         `mounts` the paths in the workload something is mounted at
     workload.log      name, tail                         its output
     workload.remove   name                               whether there was one
+    network.create    name, labels, outbound | host_access    a network that leads nowhere outside its members but where it
+                                                         is of one of those two kinds (RTM-08); one there is kept
+    network.connect   network, name, aliases             -
+    network.disconnect    network, name                  -
+    network.list      labels                             [{name, labels, outbound, host_access, members}, …]
+    network.remove    name                               whether there was one
+    volume.create     name, labels                       -; one there is kept
+    volume.list       labels                             [{name, labels}, …]
+    volume.path       name                               where this process sees it
+    volume.remove     name                               whether there was one: gone with all in it (RTM-11)
+    secret.put        name, key, data                    -
+    secret.remove     name, key                          whether there was one (without `key`: all of it)
     image.build       name, context | recipe, args, labels, newest_bases     {exit, output}
     image.list        name, built                        [{id, names, labels, created}, …]
     image.remove      ids                                the ids removed
-    runtime.info      -                                  {nested_containers}
+    runtime.info      -                                  {nested_containers, tun, kvm}
 
-Every value of a workload's `env` is a secret (SEC-92): no refusal here says one.
+A stream is iterated, sent to and closed (.close()) from any thread; what ends it early is raised where it is iterated.
+Every value of a workload's `env` is a secret (SEC-92), and `data` is: no refusal here says one.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import sys
@@ -33,10 +54,12 @@ from . import docker
 from . import Failed, NotFound, Overflow, PortError, Refused  # noqa: F401  what a caller of the port catches
 
 FEATURES = ("tun", "net_admin", "kvm", "nested_containers")
-NETWORKS = ("outbound", "none")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 USER = re.compile(r"[A-Za-z0-9_.-]{1,64}(:[A-Za-z0-9_.-]{1,64})?")
+VOLUME = re.compile(r"[a-z]+(/(?!\.{1,2}(/|\Z))[^/\0]{1,255}){1,4}")
+KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")  # a secret's value's
+DATA_MAX = 640 * 1024  # bytes of one
 HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})")
 
 
@@ -91,6 +114,23 @@ def _path(v):
     if not isinstance(v, str) or not v.startswith("/") or "\0" in v or ":" in v:
         raise Refused(f"an absolute path without ':', not {v!r}")
     return v
+
+
+def _source(v):
+    """What a mount shows: a volume, whole or a path in it (which its backend looks at: RTM-12), a secret, or some of its
+    values; until stage 4's part 4.4 a host's directory too, which holds a service's sockets."""
+    kinds = {"volume": {"volume": (VOLUME_NAME, True), "path": (_string("a path in it"), False)},
+             "secret": {"secret": (SECRET_NAME, True), "keys": (_each(_string("a value's key", KEY), "keys"), False)},
+             "host_path": {"host_path": (_path, True)}}
+    if not isinstance(v, dict) or len(named := [k for k in kinds if k in v]) != 1:
+        raise Refused("a source is one of {volume, path?} and {secret, keys?}")
+    return _fields(v, kinds[named[0]])
+
+
+def _bytes(v):
+    if not isinstance(v, (bytes, bytearray)) or len(v) > DATA_MAX:
+        raise Refused(f"bytes, at most {DATA_MAX >> 10} KiB")  # a secret: never repeated
+    return bytes(v)
 
 
 def _directory(v):
@@ -152,7 +192,11 @@ def _fields(given: dict, fields: dict, op: str = "") -> dict:
 
 
 NAMED = (_string("a workload's name", NAME), True)
-MOUNT = _record("a mount", {"source": (_record("a source", {"host_path": (_path, True)}), True), "target": (_path, True),
+NETWORK_NAME = _string("a network's name", NAME)
+VOLUME_NAME, SECRET_NAME = _string("a volume's name", VOLUME), _string("a secret's name", VOLUME)
+ALIASES = (_each(_string("an alias", NAME), "aliases"), False)
+NETWORK = _record("a network", {"name": (NETWORK_NAME, True), "aliases": ALIASES})
+MOUNT = _record("a mount", {"source": (_source, True), "target": (_path, True),
                             "readonly": (_flag, False)})
 PORT = _record("a port", {"port": (_number(1, 65535), True), "host_ip": (_string("an address", HOST_IP), False),
                           "host_port": (_number(1024, 65535), False)})
@@ -161,18 +205,31 @@ WORKLOAD = {
     "command": (_string("a program"), False), "args": (_each(_string("an argument"), "arguments"), False),
     "env": (_env, False), "user": (_string("a name, a uid or uid:gid", USER), False), "workdir": (_path, False),
     "mounts": (_each(MOUNT, "mounts"), False), "features": (_each(_one_of(FEATURES), "features"), False),
-    "network": (_one_of(NETWORKS), False), "ports": (_each(PORT, "ports"), False),
+    "networks": (_each(NETWORK, "networks"), False), "ports": (_each(PORT, "ports"), False),
     "terminal": (_flag, False), "input": (_flag, False), "unprivileged": (_flag, False), "reaper": (_flag, False),
     "cleanup": (_flag, False), "host_services": (_flag, False),
 }
 OPS = {
     "workload.run": WORKLOAD,
+    "workload.attach": {"name": NAMED, "start": (_number(0, 1 << 62), False)},
+    "workload.watch": {"labels": (_labels, False)},
     "workload.exec": {"name": NAMED, "command": (_each(_string("a word"), "words"), True),
                       "user": WORKLOAD["user"], "workdir": WORKLOAD["workdir"], "input": (_string("a text"), False)},
     "workload.list": {"labels": (_labels, False)},
     "workload.inspect": {"name": NAMED},
     "workload.log": {"name": NAMED, "tail": (_number(0, 1 << 20), False)},
     "workload.remove": {"name": NAMED},
+    "network.create": {"name": (NETWORK_NAME, True), "labels": (_labels, False), "outbound": (_flag, False), "host_access": (_flag, False)},
+    "network.connect": {"network": (NETWORK_NAME, True), "name": NAMED, "aliases": ALIASES},
+    "network.disconnect": {"network": (NETWORK_NAME, True), "name": NAMED},
+    "network.list": {"labels": (_labels, False)},
+    "network.remove": {"name": (NETWORK_NAME, True)},
+    "volume.create": {"name": (VOLUME_NAME, True), "labels": (_labels, False)},
+    "volume.list": {"labels": (_labels, False)},
+    "volume.path": {"name": (VOLUME_NAME, True)},
+    "volume.remove": {"name": (VOLUME_NAME, True)},
+    "secret.put": {"name": (SECRET_NAME, True), "key": (_string("a value's key", KEY), True), "data": (_bytes, True)},
+    "secret.remove": {"name": (SECRET_NAME, True), "key": (_string("a value's key", KEY), False)},
     "image.build": {"name": (_string("an image's name"), True), "context": (_directory, False), "recipe": (_string("a text"), False),
                     "args": (_args, False), "labels": (_labels, False), "newest_bases": (_flag, False)},
     "image.list": {"name": (_string("an image's name"), False), "built": (_flag, False)},
@@ -190,6 +247,8 @@ def check(op: str, args: dict) -> dict:
     checked = _fields(args, OPS[op], op)
     if op == "workload.exec" and not checked["command"]:
         raise Refused("workload.exec: command: a list of words, not an empty one")
+    if op == "network.create" and checked.get("outbound") and checked.get("host_access"):
+        raise Refused("network.create: outbound or host_access: one of the two at most")
     if op == "image.build" and ("context" in checked) == ("recipe" in checked):
         raise Refused("image.build: context or recipe: one of the two")
     return checked
@@ -200,6 +259,14 @@ class Runtime:
 
     def __init__(self, env=None):
         self.backend = docker.Adapter(env)
+
+    @classmethod
+    def over(cls, backend: str, env=None) -> "Runtime":
+        """The port over the adapter `backend` beside this module, whatever RTM-02 would choose: the contract test's alone
+        (RTM-18); no service names one."""
+        self = cls.__new__(cls)
+        self.backend = importlib.import_module(f".{backend}", __package__).Adapter(env)
+        return self
 
     def describe(self) -> str:
         """Which backend it is, to say."""

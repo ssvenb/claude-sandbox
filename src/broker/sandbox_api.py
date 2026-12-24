@@ -3,9 +3,15 @@
 Shared by the broker (broker.py, as root, which checks a request and runs it) and by its client
 (src/orchestration/host/docker.py: BrokerDocker over the broker's socket, LocalDocker running
 `docker` itself where there is no broker). Both build the very same Docker request from a checked
-request, here, so the two cannot drift apart: sandbox.create's JSON body for Docker's API on its
-socket (create_body: a container's env, the run's secrets, on no command line), every other op's
-`docker` argv. Nothing else in claude-sandbox speaks Docker's CLI or API.
+request, here, so the two cannot drift apart: a JSON body for Docker's API on its socket where an op says how a
+container or a network is made (create_body: a container's env, the run's secrets, on no command line; network_body,
+all of it but a name, labels and the kind the sandbox's own, SEC-105), the API too for what no `docker` argv does (what
+a container printed from its first byte in the order it came, its input alone, its terminal's size: Attachment;
+every network in one answer), and every other op's `docker` argv. Nothing else in claude-sandbox speaks Docker's CLI
+or API.
+
+Two ops go on (LASTING): sandbox.attach and sandbox.watch, each an object that is iterated, sent to and closed
+from any thread, here too, for the broker to put on its connection and LocalDocker to hand on as it is.
 
 A request is {"v": 1, "op": OP, "args": {...}}; OPS says what each op takes. `check(op, args)`
 refuses an unknown op, an unknown field, a value of the wrong type or outside what it allows, and
@@ -15,10 +21,17 @@ root's copy of this directory.
 from __future__ import annotations
 
 import base64
+import contextlib
 import http.client
+import ipaddress
 import json
+import os
+import queue
 import re
 import socket
+import stat
+import threading
+import time
 import urllib.parse
 
 VERSION = 1
@@ -44,9 +57,20 @@ FEATURES = {
 FLAGS = {
     "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--follow", "--tail",
     "--quiet", "--tag", "--label", "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
-    "--pull",
+    "--pull", "--signal",
 }
-# Docker's Engine API, as sandbox.create speaks it (20.10 and later: host-gateway).
+SIGNALS = {1, 2, 3, 10, 12, 15}  # what a container may be sent: HUP, INT, QUIT, USR1, USR2, TERM
+# The networks of the sandbox's containers (SEC-105): where their addresses are from unless install-host.sh set another
+# range (INST-144), how much of it each gets, how many a caller may have, and what Docker calls them.
+RANGE = "10.213.0.0/16"
+RANGE_VARIABLE = "CLAUDE_SANDBOX_NETWORK_RANGE"  # the range, where there is no broker to have been told it
+BLOCK = 28  # a network's prefix: 13 addresses for containers
+NETWORKS = 1024
+GATEWAY_MODES = tuple(f"com.docker.network.bridge.gateway_mode_ipv{v}" for v in (4, 6))
+# A container's log keeps every byte as it was printed (json-file's keeps text alone), and all of it (RTM-16): `local`
+# without the limits it has by default.
+LOG = {"Type": "local", "Config": {"max-size": "1024p", "max-file": "1", "compress": "false"}}
+# Docker's Engine API, as it is spoken here (20.10 and later: host-gateway).
 ENGINE = "/v1.41"
 DOCKER_SOCKET = "/var/run/docker.sock"
 
@@ -166,10 +190,12 @@ def _image(v):
 
 
 MOUNT = _record({"source": (_path, REQUIRED), "target": (_path, REQUIRED), "readonly": (_bool, False)}, "mount")
+NETWORK = _record({"name": (_str(NAME, "network"), REQUIRED), "aliases": (_list(_str(NAME, "alias")), list)}, "network")
 PORT = _record({"container": (_int(1, 65535, "container port"), REQUIRED),
                 "host_ip": (_str(HOST_IP, "host address"), "127.0.0.1"),
                 "host_port": (_optional(_int(1024, 65535, "host port")), None)}, "port")
 ID = (_str(NAME, "container"), REQUIRED)
+NET = (_str(NAME, "network"), REQUIRED)
 
 OPS = {
     "sandbox.create": {
@@ -179,13 +205,14 @@ OPS = {
         "mounts": (_list(MOUNT), list),
         "features": (_list(_feature), list),
         "ports": (_list(PORT), list),
-        "network": (_choice({"bridge", "none"}, "network"), "bridge"),
+        "networks": (_list(NETWORK), list),  # the caller's own (SEC-106); none: Docker's `none`, never its shared bridge
         "user": (_optional(_str(USER, "user")), None),
         "workdir": (_optional(_path), None),
         "entrypoint": (_optional(_text), None),
         "command": (_list(_text), list),
         "labels": (_labels, dict),
         "interactive": (_bool, False),
+        "keep_input": (_bool, False),  # its input stays open once whoever wrote to it is gone (RTM-16)
         "tty": (_bool, False),
         "remove": (_bool, False),  # once it exits
         "init": (_bool, False),
@@ -200,7 +227,15 @@ OPS = {
                      "interactive": (_bool, False), "tty": (_bool, False)},
     "sandbox.list": {"name": (_optional(_str(NAME, "name")), None), "labels": (_labels, dict)},
     "sandbox.inspect": {"id": ID},
+    "sandbox.attach": {"id": ID, "start": (_int(0, 1 << 62, "start"), 0)},
+    "sandbox.watch": {"labels": (_labels, dict)},
     "sandbox.logs": {"id": ID, "follow": (_bool, False), "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
+    # Nothing of a network but these is the caller's to say (SEC-105); neither outbound nor host_access: isolated.
+    "network.create": {"name": NET, "labels": (_labels, dict), "outbound": (_bool, False), "host_access": (_bool, False)},
+    "network.connect": {"network": NET, "id": ID, "aliases": (_list(_str(NAME, "alias")), list)},
+    "network.disconnect": {"network": NET, "id": ID},
+    "network.remove": {"network": NET},
+    "network.list": {"labels": (_labels, dict)},
     "image.build": {"tag": (_str(IMAGE_TAG, "image tag"), REQUIRED), "build_args": (_env, dict),
                     "labels": (_labels, dict), "target": (_optional(_str(NAME, "target")), None),
                     "quiet": (_bool, False),
@@ -214,12 +249,17 @@ OPS = {
 }
 # The ops that stream: the caller's input in, the output out, then an exit status.
 STREAMS = {"sandbox.start", "sandbox.exec", "sandbox.logs", "image.build"}
+# The ops that go on until their caller closes them, or what they are about ends.
+LASTING = {"sandbox.attach", "sandbox.watch"}
 
 
 def check(op, args):
     if op not in OPS:
         raise Refused(f"no operation {op!r}")
-    return _record(OPS[op], op)(args if args is not None else {})
+    checked = _record(OPS[op], op)(args if args is not None else {})
+    if op == "network.create" and checked["outbound"] and checked["host_access"]:
+        raise Refused("network.create: outbound or host_access: a network is of one kind")
+    return checked
 
 
 def request(op, args):
@@ -240,11 +280,19 @@ def parse_request(data):
 # line they were in /proc/<pid>/cmdline, which every user on the host may read (#84). As the JSON
 # body of POST /containers/create on Docker's socket, they are in no process's argv or environment.
 
+def docker_name(owner, name):
+    """What Docker calls the network `name` of the user `owner`."""
+    return f"cs-{owner}-{name}"
+
+
 def create_body(a, owner, sources=None):
     """POST /containers/create's body for a checked sandbox.create (its name goes in the query).
     `sources`: what each mount's source is handed to docker as (the broker's staged copies), else
-    the sources themselves. What `docker create` with the same flags would send."""
-    host = {"NetworkMode": a["network"], "Binds": [], "PortBindings": {}}
+    the sources themselves. What `docker create` with the same flags would send. It is made on the first of its
+    networks, and connected to the others before it starts: this API takes one."""
+    first = a["networks"][0] if a["networks"] else None
+    on = docker_name(owner, first["name"]) if first else "none"
+    host = {"NetworkMode": on, "Binds": [], "PortBindings": {}, "LogConfig": LOG}
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
         host["Binds"].append(f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}")
@@ -275,9 +323,11 @@ def create_body(a, owner, sources=None):
         host["Init"] = True
     body = {"Image": a["image"], "Env": [f"{k}={v}" for k, v in a["env"].items()],
             "Labels": {OWNER: str(owner), **a["labels"]}, "Tty": a["tty"],
-            "OpenStdin": a["interactive"], "StdinOnce": a["interactive"], "AttachStdin": a["interactive"],
+            "OpenStdin": a["interactive"], "StdinOnce": a["interactive"] and not a["keep_input"], "AttachStdin": a["interactive"],
             "AttachStdout": True, "AttachStderr": True,
             "ExposedPorts": exposed, "HostConfig": host}
+    if first:
+        body["NetworkingConfig"] = {"EndpointsConfig": {on: {"Aliases": first["aliases"]}}}
     for field, key in (("User", "user"), ("WorkingDir", "workdir")):
         if a[key] is not None:
             body[field] = a[key]
@@ -292,19 +342,28 @@ class _UnixHTTP(http.client.HTTPConnection):
     def __init__(self, path, timeout):
         super().__init__("localhost", timeout=timeout)
         self.socket_path = path
+        self.raw = None  # its socket, though http.client let go of it for an answer that goes on
 
     def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock = self.raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.socket_path)
 
+    def hang_up(self):
+        """Ended, whoever reads from it woken."""
+        if self.raw is not None:
+            with contextlib.suppress(OSError):
+                self.raw.shutdown(socket.SHUT_RDWR)
+        self.close()
 
-def engine_create(socket_path, name, body, timeout=300):
-    """A container created through Docker's API on its unix socket `socket_path`: its id, or DockerFailed."""
+
+def engine(socket_path, method, path, body=None, timeout=300):
+    """A request to Docker's API on its unix socket `socket_path`: (its status, its answer: JSON, None for none);
+    DockerFailed where it does not answer."""
     conn = _UnixHTTP(socket_path, timeout)
     try:
-        conn.request("POST", f"{ENGINE}/containers/create?{urllib.parse.urlencode({'name': name})}",
-                     json.dumps(body), {"Content-Type": "application/json"})
+        conn.request(method, ENGINE + path, None if body is None else json.dumps(body),
+                     {} if body is None else {"Content-Type": "application/json"})
         resp = conn.getresponse()
         data = resp.read()
     except (OSError, http.client.HTTPException) as e:
@@ -312,12 +371,22 @@ def engine_create(socket_path, name, body, timeout=300):
     finally:
         conn.close()
     try:
-        answer = json.loads(data or b"{}")
+        return resp.status, json.loads(data) if data.strip() else None
     except ValueError:
-        answer = {}
-    if resp.status != 201 or not isinstance(answer.get("Id"), str):
-        raise DockerFailed(answer.get("message") if isinstance(answer, dict) and answer.get("message")
-                           else f"docker create: {resp.status} {resp.reason}")
+        return resp.status, None
+
+
+def said_no(what, status, answer):
+    """The DockerFailed of a request Docker's API refused: its message."""
+    message = answer.get("message") if isinstance(answer, dict) else None
+    return DockerFailed(message or f"{what}: {status}")
+
+
+def engine_create(socket_path, name, body, timeout=300):
+    """A container created through Docker's API on its unix socket `socket_path`: its id, or DockerFailed."""
+    status, answer = engine(socket_path, "POST", f"/containers/create?{urllib.parse.urlencode({'name': name})}", body, timeout)
+    if status != 201 or not isinstance(answer, dict) or not isinstance(answer.get("Id"), str):
+        raise said_no("docker create", status, answer)
     return answer["Id"]
 
 
@@ -369,6 +438,18 @@ def build_argv(a, owner=None):
     return [*argv, "-"]  # the context, a tar, on stdin
 
 
+def disconnect_argv(network, cid):
+    return ["network", "disconnect", "--force", network, cid]
+
+
+def network_remove_argv(network):
+    return ["network", "rm", network]
+
+
+def kill_argv(cid, signum):
+    return ["kill", "--signal", str(signum), cid]
+
+
 def list_argv(owner, a):
     argv = ["ps", "--all", "--quiet", "--no-trunc", "--filter", f"label={OWNER}={owner}"]
     for k, v in a.get("labels", {}).items():
@@ -393,17 +474,25 @@ def removable(i, owner):
 
 # --- what comes back: Docker's JSON, cut down to what the API says -------------------------------
 
-def container(c):
-    """A container as sandbox.inspect and sandbox.list answer it, from `docker inspect`'s JSON."""
+UNSTARTED = "0001-01-01T00:00:00Z"  # when a container that never ran was started, as Docker has it
+ENDED = ("exited", "dead", "removing")  # the states of a container that has run and runs no more
+
+
+def container(c, owner):
+    """A container of `owner`'s as sandbox.inspect and sandbox.list answer it, from `docker inspect`'s JSON; `networks`
+    by the names they were made with, `exit` its status once it has ended."""
     ports = []
     for spec, bound in ((c.get("NetworkSettings") or {}).get("Ports") or {}).items():
         port, _, proto = spec.partition("/")
         for b in bound or []:
             ports.append({"container": int(port), "proto": proto or "tcp", "host_ip": b.get("HostIp", ""),
                           "host_port": int(b["HostPort"]) if b.get("HostPort") else None})
-    state = c.get("State") or {}
+    state, mine = c.get("State") or {}, docker_name(owner, "")
+    on = (c.get("NetworkSettings") or {}).get("Networks") or {}
     return {"id": c.get("Id", ""), "name": (c.get("Name") or "").lstrip("/"), "image": c.get("Image", ""),
             "state": state.get("Status", ""), "running": bool(state.get("Running")),
+            "exit": state.get("ExitCode") if state.get("Status") in ENDED else None,
+            "networks": {n.removeprefix(mine): (e or {}).get("IPAddress", "") for n, e in on.items() if n.startswith(mine)},
             "started": state.get("StartedAt", ""), "labels": (c.get("Config") or {}).get("Labels") or {},
             "ports": ports, "mounts": [m.get("Destination", "") for m in c.get("Mounts") or []]}
 
@@ -414,7 +503,98 @@ def image(i):
 
 
 def info(i):
-    return {"runtimes": sorted((i.get("Runtimes") or {}).keys()), "version": i.get("ServerVersion", "")}
+    """Docker's runtimes and version, and which devices of FEATURES this machine has: /dev/net/tun, and of /dev/kvm the
+    ID of the group it belongs to (RTM-05)."""
+    return {"runtimes": sorted((i.get("Runtimes") or {}).keys()), "version": i.get("ServerVersion", ""),
+            "tun": device("/dev/net/tun") is not None, "kvm": st.st_gid if (st := device("/dev/kvm")) is not None else False}
+
+
+def device(path):
+    """What stat(2) says of a character device; None where there is none."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found if stat.S_ISCHR(found.st_mode) else None
+
+
+# --- a network (SEC-105) ---------------------------------------------------------------------------
+
+def network_range(cidr):
+    """The range the networks' addresses are from: ValueError where it is none a block fits in."""
+    found = ipaddress.ip_network(cidr)
+    if found.version != 4 or found.prefixlen > BLOCK:
+        raise ValueError(f"{cidr} is no IPv4 range that holds a /{BLOCK}")
+    return found
+
+
+def network_body(a, owner, block):
+    """POST /networks/create's body for a checked network.create: its name, labels and kind the caller's, the rest the
+    sandbox's own."""
+    isolated = not (a["outbound"] or a["host_access"])
+    return {"Name": docker_name(owner, a["name"]), "Driver": "bridge", "CheckDuplicate": True, "Internal": not a["outbound"],
+            "EnableIPv6": False, "IPAM": {"Driver": "default", "Config": [{"Subnet": str(block)}]},
+            "Options": {mode: "isolated" for mode in GATEWAY_MODES} if isolated else {},
+            "Labels": {**a["labels"], OWNER: str(owner)}}
+
+
+def kind_of(n):
+    """Which of RTM-08's kinds a network of Docker's is: (outbound, host_access)."""
+    if not n.get("Internal"):
+        return True, False
+    options = n.get("Options") or {}
+    return False, not all(options.get(mode) == "isolated" for mode in GATEWAY_MODES)
+
+
+def subnets(n):
+    """The IPv4 blocks of a network of Docker's."""
+    found = []
+    for c in ((n.get("IPAM") or {}).get("Config")) or []:
+        with contextlib.suppress(ValueError):
+            net = ipaddress.ip_network(c.get("Subnet") or "", strict=False)
+            if net.version == 4:
+                found.append(net)
+    return found
+
+
+def wrong_with(n, body, host):
+    """What of `body` the network `n`, as Docker gives it back, is not, in words; "" where it is as asked. `host`:
+    this machine's addresses (host_addresses), none of which may be on an isolated one (RTM-08)."""
+    asked = ipaddress.ip_network(body["IPAM"]["Config"][0]["Subnet"])
+    if n.get("Driver") != "bridge" or bool(n.get("Internal")) != body["Internal"]:
+        return "it is not internal" if body["Internal"] else "it is no outbound bridge"
+    if n.get("EnableIPv6"):
+        return "it has IPv6"
+    if [str(c.get("Subnet")) for c in ((n.get("IPAM") or {}).get("Config")) or []] != [str(asked)]:
+        return f"its addresses are not {asked}"
+    if any((n.get("Labels") or {}).get(k) != v for k, v in body["Labels"].items()):
+        return "its owner or its labels are missing"
+    if body["Options"]:
+        if any((n.get("Options") or {}).get(k) != v for k, v in body["Options"].items()):
+            return "its gateway modes are not isolated (Docker Engine 28.0 or later is needed)"
+        for address in host(n["Id"]):
+            if address.version == 6 or address in asked:
+                return f"this machine has the address {address} on it"
+    return ""
+
+
+def host_addresses(network_id):
+    """This machine's IPv4 addresses, each, and its IPv6 ones on the network's bridge but for the link's own, which no
+    member of a network without IPv6 can be reached from."""
+    found, last = [], ""
+    with open("/proc/net/fib_trie") as f:
+        for line in f:
+            if "|--" in line:
+                last = line.split()[-1]
+            elif "/32 host LOCAL" in line:
+                found.append(ipaddress.ip_address(last))
+    with contextlib.suppress(FileNotFoundError):  # no IPv6 on this machine
+        with open("/proc/net/if_inet6") as f:
+            for line in f:
+                address, _, _, scope, _, name = line.split()
+                if name == f"br-{network_id[:12]}" and scope != "20":
+                    found.append(ipaddress.ip_address(bytes.fromhex(address)))
+    return found
 
 
 # --- the wire: one JSON object a line ------------------------------------------------------------
@@ -444,9 +624,267 @@ class NoSuchContainer(Refused):
     """Not there, or not the caller's: to them the same."""
 
 
+class NoSuchNetwork(NoSuchContainer):
+    """The same of a network (SEC-106)."""
+
+
 class DockerFailed(Exception):
     """docker itself said no (an image that is not there, a name taken): its stderr."""
 
+
+def failed(argv, stderr):
+    """The exception of a `docker` command that failed, by what it said."""
+    message = stderr.strip() or f"docker {argv[0]} failed"
+    return (NoSuchContainer if "No such container" in message else DockerFailed)(message)
+
+
+MAKING = threading.Lock()  # one network at a time gets its block
+
+
+# --- an attached container (RTM-16) -----------------------------------------------------------------
+
+def word(what):
+    """What an attached container is handed, as (its name, its value): {"in": bytes}, {"size": [rows, columns]} or
+    {"signal": number}, one at a time; Refused for anything else, without repeating input."""
+    if isinstance(what, dict) and len(what) == 1:
+        [(name, value)] = what.items()
+        if name == "in" and isinstance(value, (bytes, bytearray)):
+            return name, bytes(value)
+        if name == "size" and isinstance(value, (list, tuple)) and len(value) == 2 \
+                and all(isinstance(n, int) and not isinstance(n, bool) and 0 < n < 1 << 16 for n in value):
+            return name, list(value)
+        if name == "signal" and isinstance(value, int) and not isinstance(value, bool) and value in SIGNALS:
+            return name, value
+    raise Refused(f"an attached container takes one of in (bytes), size ([rows, columns]) and signal (of {', '.join(map(str, sorted(SIGNALS)))})")
+
+
+class Attachment:
+    """What the container `cid` printed from byte `start` on, in the order it printed it, then what comes, and at its
+    end {"exit": status}: iterated, {"out" | "err": bytes} each. send() hands it {"in": bytes}, {"size": [rows,
+    columns]} and {"signal": number}, close() ends it from any thread; neither ends the container nor its input."""
+
+    # What ends an attachment by its keys on Docker: a byte that no text in UTF-8 holds, so that none of the caller's does.
+    KEYS = "%FF,%FF"
+
+    def __init__(self, docker, cid, start, tty):
+        self.docker, self.cid, self.start, self.tty = docker, cid, start, tty
+        self.lock = threading.Lock()  # over what follows
+        self.conns: list = []
+        self.closed = False
+        self.typing = None  # the connection its input goes to, once there is any
+        self.input = threading.Lock()  # one piece of input after the other
+        self.ended: queue.Queue = queue.Queue()
+        try:
+            self.waiting = self._open("POST", "/wait?condition=not-running")  # before its output is read: it may be gone after
+            self.log = self._open("GET", "/logs?follow=1&stdout=1&stderr=1")
+        except DockerFailed:
+            self.close()
+            raise
+        threading.Thread(target=self._wait, daemon=True).start()
+
+    def _open(self, method, path, headers=None):
+        conn = _UnixHTTP(self.docker.engine_socket(), None)
+        try:
+            conn.request(method, f"{ENGINE}/containers/{self.cid}{path}", headers=headers or {})
+            with self.lock:
+                if self.closed:
+                    raise DockerFailed("the attachment was closed")
+                self.conns.append(conn)
+        except (OSError, http.client.HTTPException) as e:
+            conn.close()
+            raise DockerFailed(f"Docker's API does not answer: {e}") from None
+        return conn
+
+    @staticmethod
+    def _answer(conn):
+        """The response of a request made; Docker's word where it refuses it."""
+        try:
+            resp = conn.getresponse()
+            if resp.status in (101, 200):
+                return resp
+            answer = json.loads(resp.read() or b"{}")
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise DockerFailed(f"Docker's API does not answer: {e}") from None
+        if resp.status == 404:
+            raise NoSuchContainer(answer.get("message") or "no such container")
+        raise said_no("docker attach", resp.status, answer)
+
+    def _wait(self):
+        try:
+            self.ended.put(json.loads(self._answer(self.waiting).read())["StatusCode"])
+        except Exception as e:  # noqa: BLE001 - said by whoever reads the output to its end
+            self.ended.put(e if isinstance(e, DockerFailed) else DockerFailed(f"docker does not say how the container ended: {e}"))
+
+    def __iter__(self):
+        try:
+            left = self.start
+            for which, data in self._output():
+                if left >= len(data):
+                    left -= len(data)
+                    continue
+                data, left = data[left:], 0
+                yield {which: data}
+            code = self.ended.get()
+            if self.closed:
+                return
+            if isinstance(code, Exception):
+                raise code
+            yield {"exit": code}
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            if not self.closed:
+                raise DockerFailed(f"docker stopped answering: {e}") from None
+        except DockerFailed:
+            if not self.closed:
+                raise
+        finally:
+            self.close()
+
+    def _output(self):
+        """Its output, each piece with where it was printed: raw of a terminal, else in Docker's frames (a header of 8 bytes: which, size)."""
+        resp = self._answer(self.log)
+        while self.tty:
+            data = resp.read1(1 << 16)
+            if not data:
+                return
+            yield "out", data
+        while head := self._exactly(resp, 8):
+            size = int.from_bytes(head[4:8], "big")
+            while size:
+                data = resp.read1(min(size, 1 << 16))
+                if not data:
+                    return
+                size -= len(data)
+                yield "err" if head[0] == 2 else "out", data
+
+    @staticmethod
+    def _exactly(resp, size):
+        data = b""
+        while len(data) < size:
+            more = resp.read1(size - len(data))
+            if not more:
+                return b""
+            data += more
+        return data
+
+    def send(self, what):
+        """One word(); what comes too late, once the container has ended, goes nowhere."""
+        name, value = word(what)
+        if name == "in":
+            self._type(value)
+        elif name == "size":
+            self.docker.engine("POST", f"/containers/{self.cid}/resize?h={value[0]}&w={value[1]}")
+        else:
+            with contextlib.suppress(DockerFailed, NoSuchContainer):  # it has ended
+                self.docker.run(kill_argv(self.cid, value))
+
+    def _type(self, data):
+        with self.input:
+            if self.typing is None:
+                conn = self._open("POST", f"/attach?stream=1&stdin=1&detachKeys={self.KEYS}", {"Upgrade": "tcp", "Connection": "Upgrade"})
+                self._answer(conn)
+                self.typing = conn
+            with contextlib.suppress(OSError):
+                self.typing.raw.sendall(data)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            conns, self.conns = self.conns, []
+        for conn in conns:
+            conn.hang_up()
+        self.ended.put(None)
+
+
+# --- watched containers (RTM-15) --------------------------------------------------------------------
+
+class Watch:
+    """The caller's containers of `labels`: iterated, first the list of those there are, as sandbox.inspect answers
+    each, then {"started": container}, {"ended": container} and {"removed": name} as Docker tells of it, until close(),
+    from any thread; DockerFailed once Docker answers no more."""
+
+    LOOK = 10.0  # seconds between two looks at whether Docker still answers: it may be there, and stuck
+
+    def __init__(self, docker, labels):
+        self.docker, self.labels, self.closed = docker, labels, False
+        self.known: dict = {}  # id: the container as last told
+        wanted = [f"{OWNER}={docker.owner}", *(f"{k}={v}" for k, v in labels.items())]
+        asked = urllib.parse.urlencode({"since": f"{time.time() - 1:.6f}", "filters": json.dumps(
+            {"type": ["container"], "event": ["create", "start", "die", "destroy"], "label": wanted})})
+        self.over = threading.Event()
+        self.conn = _UnixHTTP(docker.engine_socket(), None)
+        try:  # before the list is taken: what happens meanwhile is told too
+            self.conn.request("GET", f"{ENGINE}/events?{asked}")
+            self.events = self.conn.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            self.conn.close()
+            raise DockerFailed(f"Docker's API does not answer: {e}") from None
+        if self.events.status != 200:
+            self.conn.close()
+            raise DockerFailed(f"docker events: {self.events.status} {self.events.reason}")
+        threading.Thread(target=self._look, daemon=True).start()
+
+    def _look(self):
+        while not self.over.wait(self.LOOK):
+            try:
+                self.docker.engine("GET", "/_ping", timeout=self.LOOK)
+            except DockerFailed:
+                self.conn.hang_up()  # what reads its events hears that they ended
+                return
+
+    def __iter__(self):
+        try:
+            there = self.docker.listed({"labels": self.labels, "name": None})
+            self.known = {c["id"]: c for c in there}
+            yield there
+            while line := self.events.readline():
+                event = json.loads(line)
+                yield from self._told(event.get("Action"), event.get("Actor") or {}, event.get("time") or time.time())
+            if not self.closed:
+                raise DockerFailed("docker stopped telling of its containers")
+        except (OSError, ValueError, KeyError, http.client.HTTPException) as e:
+            if not self.closed:
+                raise DockerFailed(f"docker stopped telling of its containers: {e}") from None
+        except DockerFailed:
+            if not self.closed:
+                raise
+        finally:
+            self.close()
+
+    def _told(self, action, actor, when):
+        """What an event is told as. What is known tells an event of before the list from a new one."""
+        cid, said = actor.get("ID"), actor.get("Attributes") or {}
+        before = self.known.get(cid)
+        if action == "destroy":
+            if before is not None:
+                del self.known[cid]
+                yield {"removed": before["name"]}
+            return
+        now = self._now(cid, before, said, when)
+        if action == "create":
+            self.known.setdefault(cid, {**now, "state": "created", "running": False, "started": UNSTARTED})
+        elif action == "start" and (before is None or before["started"] != now["started"]):
+            self.known[cid] = {**now, "state": "running", "running": True, "exit": None}
+            yield {"started": self.known[cid]}
+        elif action == "die" and before is not None and before["running"]:
+            self.known[cid] = {**now, "state": "exited", "running": False, "exit": int(said.get("exitCode") or 0)}
+            yield {"ended": self.known[cid]}
+
+    def _now(self, cid, before, said, when):
+        """The container as it is; gone already, as it was last told or the event has it, started then."""
+        try:
+            return container(self.docker.docker_inspect(cid), self.docker.owner)
+        except NoSuchContainer:
+            return {"networks": {}, "ports": [], "mounts": [], "id": cid, "name": said.get("name", ""), "image": said.get("image", ""),
+                    "labels": {k: v for k, v in said.items() if LABEL_KEY.match(k)}, "state": "exited", "running": False, "exit": None,
+                    **(before or {}), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when))}
+
+    def close(self):
+        self.closed = True
+        self.over.set()
+        self.conn.hang_up()
+
+
+# --- running an op: the same for the broker and LocalDocker ---------------------------------------
 
 class Executor:
     """What each op runs, once checked: the one place an op becomes `docker` argv. The broker and
@@ -458,15 +896,44 @@ class Executor:
     def run(self, argv):  # docker's stdout, or DockerFailed
         raise NotImplementedError
 
-    def engine_create(self, name, body):  # POST /containers/create on Docker's socket: the id
+    def engine_socket(self):  # the path of Docker's API's socket
         raise NotImplementedError
+
+    def network_range(self):  # where the networks' addresses are from (INST-144)
+        raise NotImplementedError
+
+    def engine_create(self, name, body):  # POST /containers/create on Docker's socket: the id
+        return engine_create(self.engine_socket(), name, body)
+
+    def engine(self, method, path, body=None, timeout=300):  # another request there: (status, answer)
+        return engine(self.engine_socket(), method, path, body, timeout)
 
     def stream(self, argv, tty, interactive, started=None):  # docker with the caller's stdio: its exit status;
         # `started`: a container this starts, whose staged mounts go once it runs (started())
         raise NotImplementedError
 
-    def resolve(self, name):  # the id of the caller's container `name` (or NoSuchContainer)
-        return name
+    def resolve(self, name):
+        """The id of the caller's container `name` (its name, its id or the first 12 characters of it, at least); what is
+        not there and what is not the caller's are the same to them: NoSuchContainer (SEC-106)."""
+        missing = NoSuchContainer(f"no such container: {name}")
+        try:
+            found = self.docker_inspect(name)
+        except NoSuchContainer:
+            raise missing from None
+        named = found["Name"].lstrip("/") == name or len(name) >= 12 and found["Id"].startswith(name)
+        if not named or ((found.get("Config") or {}).get("Labels") or {}).get(OWNER) != str(self.owner):
+            raise missing
+        return found["Id"]
+
+    def network(self, name):
+        """The caller's network `name`, as Docker gives it; what is not there and what is not the caller's: NoSuchNetwork."""
+        on = docker_name(self.owner, name)
+        status, found = self.engine("GET", f"/networks/{on}")
+        if status not in (200, 404):
+            raise said_no("docker network inspect", status, found)
+        if status == 404 or found.get("Name") != on or (found.get("Labels") or {}).get(OWNER) != str(self.owner):
+            raise NoSuchNetwork(f"no such network: {name}")
+        return found
 
     def allow_image(self, image):
         pass
@@ -489,6 +956,103 @@ class Executor:
     def docker_inspect(self, cid):  # docker's own JSON of a container (not Docker.inspect, the API's)
         return json.loads(self.run([*INSPECT_CONTAINERS, cid]))[0]
 
+    def inspected(self, ids):
+        """docker's own JSON of each of the containers that is still there: others come and go meanwhile."""
+        if not ids:
+            return []
+        try:
+            return json.loads(self.run([*INSPECT_CONTAINERS, *ids]))
+        except NoSuchContainer:
+            found = []
+            for cid in ids:
+                with contextlib.suppress(NoSuchContainer):
+                    found.append(self.docker_inspect(cid))
+            return found
+
+    def listed(self, a):
+        found = [container(c, self.owner) for c in self.inspected(self.run(list_argv(self.owner, a)).split())]
+        return [c for c in found if a["name"] is None or c["name"] == a["name"]]
+
+    # --- networks (SEC-105, SEC-106) -------------------------------------------------------------------
+
+    def networks(self):
+        """Every network of this machine's Docker, as it lists them (which says no members)."""
+        status, found = self.engine("GET", "/networks")
+        if status != 200 or not isinstance(found, list):
+            raise said_no("docker network ls", status, found)
+        return found
+
+    def make_network(self, a):
+        """A network of the caller's, made and read back; one of that name and kind that is there is kept."""
+        with MAKING:
+            there, name = self.networks(), docker_name(self.owner, a["name"])
+            found = next((n for n in there if n.get("Name") == name), None)
+            if found is not None:
+                try:
+                    self._same(a, self.network(a["name"]))
+                except NoSuchNetwork:
+                    raise DockerFailed(f"network {a['name']!r}: its name is taken") from None
+                return
+            mine = sum(1 for n in there if (n.get("Labels") or {}).get(OWNER) == str(self.owner))
+            if mine >= NETWORKS:
+                raise Refused(f"network {a['name']!r}: you have {mine} networks, of {NETWORKS} at most")
+            within, taken = self.network_range(), [block for n in there for block in subnets(n)]
+            for block in within.subnets(new_prefix=BLOCK):
+                if any(block.overlaps(t) for t in taken):
+                    continue
+                body = network_body(a, self.owner, block)
+                status, answer = self.engine("POST", "/networks/create", body)
+                if status == 201 and isinstance(answer, dict) and answer.get("Id"):
+                    self._read_back(a["name"], answer["Id"], body)
+                    return
+                e = said_no("docker network create", status, answer)
+                if "overlap" not in str(e):  # with one another process made meanwhile: the next block, then
+                    raise e
+            raise DockerFailed(f"network {a['name']!r}: the address range {within} has no free /{BLOCK} left")
+
+    def _read_back(self, name, nid, body):
+        """RTM-09: what Docker made of `body` is what was asked, or is gone again."""
+        try:
+            status, found = self.engine("GET", f"/networks/{nid}")
+            wrong = wrong_with(found, body, host_addresses) if status == 200 else f"it cannot be read back ({status})"
+        except Exception as e:  # noqa: BLE001 - whatever it was: it is not known to be as asked
+            wrong = f"it cannot be read back: {e}"
+        if wrong:
+            self.run(network_remove_argv(nid))
+            raise DockerFailed(f"network {name!r}: docker did not make it as asked: {wrong}")
+
+    def _same(self, a, found):
+        """RTM-09: a network that is there is what is asked for, or is not answered as if it were."""
+        if kind_of(found) != (a["outbound"], a["host_access"]):
+            raise Refused(f"network {a['name']!r}: there is one of that name of another kind")
+        body = network_body(a, self.owner, next(iter(subnets(found)), "0.0.0.0/32"))
+        if wrong := wrong_with(found, {**body, "Labels": {OWNER: str(self.owner)}}, host_addresses):
+            raise DockerFailed(f"network {a['name']!r}: there is one of that name, but {wrong}")
+
+    def join(self, network, cid, aliases):
+        """The container `cid` put on a network of the caller's; it leaves Docker's `none` first, beside which there is no other."""
+        if "none" in ((self.docker_inspect(cid).get("NetworkSettings") or {}).get("Networks") or {}):
+            self.run(disconnect_argv("none", cid))
+        status, answer = self.engine("POST", f"/networks/{network['Id']}/connect", {"Container": cid, "EndpointConfig": {"Aliases": aliases}})
+        if status != 200:
+            raise said_no("docker network connect", status, answer)
+
+    def on_networks(self, a):
+        """sandbox.create's networks, each the caller's, before anything is made."""
+        return [(self.network(n["name"]), n["aliases"]) for n in a["networks"]]
+
+    def network_listed(self, n):
+        """A network of the caller's as network.list answers it; None where it is gone meanwhile."""
+        status, found = self.engine("GET", f"/networks/{n['Id']}")
+        if status == 404:
+            return None
+        if status != 200:
+            raise said_no("docker network inspect", status, found)
+        outbound, host_access = kind_of(found)
+        return {"name": found["Name"].removeprefix(docker_name(self.owner, "")), "outbound": outbound, "host_access": host_access,
+                "labels": {k: v for k, v in (found.get("Labels") or {}).items() if k != OWNER},
+                "members": sorted(c.get("Name", "") for c in (found.get("Containers") or {}).values())}
+
     def execute(self, op, args):
         """A checked op's answer: its result, or for a streaming op its exit status. What docker
         answers that is not what it should (no JSON where JSON belongs) is DockerFailed."""
@@ -501,6 +1065,7 @@ class Executor:
         a = check(op, args)
         if op == "sandbox.create":
             self.allow_image(a["image"])
+            networks = self.on_networks(a)
             sources = self.stage(a["mounts"])
             try:
                 cid = self.engine_create(a["name"], create_body(a, self.owner, sources))
@@ -508,6 +1073,13 @@ class Executor:
                 self.unstage()
                 raise
             self.created(cid)
+            try:
+                for network, aliases in networks[1:]:
+                    self.join(network, cid, aliases)
+            except BaseException:
+                self.run(remove_argv({"force": True}, cid))
+                self.removed(cid)
+                raise
             return {"id": cid}
         if op == "sandbox.start":
             cid = self.resolve(a["id"])
@@ -529,12 +1101,38 @@ class Executor:
             return self.stream(exec_argv(a, self.resolve(a["id"])), a["tty"], a["interactive"])
         if op == "sandbox.logs":
             return self.stream(logs_argv(a, self.resolve(a["id"])), False, False)
+        if op == "sandbox.attach":
+            cid = self.resolve(a["id"])
+            return Attachment(self, cid, a["start"], bool((self.docker_inspect(cid).get("Config") or {}).get("Tty")))
+        if op == "sandbox.watch":
+            return Watch(self, a["labels"])
         if op == "sandbox.inspect":
-            return container(self.docker_inspect(self.resolve(a["id"])))
+            return container(self.docker_inspect(self.resolve(a["id"])), self.owner)
         if op == "sandbox.list":
-            ids = self.run(list_argv(self.owner, a)).split()
-            found = [container(c) for c in json.loads(self.run([*INSPECT_CONTAINERS, *ids]))] if ids else []
-            return [c for c in found if a["name"] is None or c["name"] == a["name"]]
+            return self.listed(a)
+        if op == "network.create":
+            self.make_network(a)
+            return {}
+        if op == "network.connect":
+            network = self.network(a["network"])
+            self.join(network, self.resolve(a["id"]), a["aliases"])
+            return {}
+        if op == "network.disconnect":
+            network = self.network(a["network"])
+            self.run(disconnect_argv(network["Id"], self.resolve(a["id"])))
+            return {}
+        if op == "network.remove":
+            network = self.network(a["network"])
+            for cid in network.get("Containers") or {}:
+                with contextlib.suppress(DockerFailed, NoSuchContainer):  # it left, or ended, meanwhile
+                    self.run(disconnect_argv(network["Id"], cid))
+            self.run(network_remove_argv(network["Id"]))
+            return {}
+        if op == "network.list":
+            wanted = {OWNER: str(self.owner), **a["labels"]}
+            mine = [n for n in self.networks() if wanted.items() <= (n.get("Labels") or {}).items()
+                    and n.get("Name", "").startswith(docker_name(self.owner, ""))]
+            return [found for found in map(self.network_listed, mine) if found is not None]
         if op == "image.build":
             return self.stream(build_argv(a, self.owner), False, True)
         if op == "image.list":

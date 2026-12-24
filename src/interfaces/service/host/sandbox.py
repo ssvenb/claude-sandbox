@@ -327,6 +327,6 @@ class RunSandbox:
     def plugin_spec(self, names: list) -> list:
         return self.client.call("plugin_spec", names=list(names))
 
-    def workspace_mirror(self) -> dict:
-        """{"volume": the run's mirror (MIR-08), "made": whether this made it, and mounted it at /workspace}."""
+    def workspace_mirror(self) -> str:
+        """The run's mirror, a volume (MIR-08), made and mounted at /workspace for the first that asks."""
         return self.client.call("workspace_mirror")

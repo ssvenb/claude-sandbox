@@ -12,12 +12,11 @@ shell in there. It runs without a connection token: the web server's tunnel is t
 behind its guard (and a token would not survive anyway: the server refuses its token cookie on any
 navigation another origin started).
 
-`vscode.py <mirrors>` starts the run's container (WEB_RUN_ID), building its image first, as one tied to
+`vscode.py` starts the run's container (WEB_RUN_ID), building its image first, as one tied to
 the run's session, which the sandbox service removes it with (SBX-13), and lasts as long as it does;
 inside, `vscode.py --serve` applies MACHINE and becomes `code serve-web`. The volumes are kept for a resumed run until the
 run is deleted for good, when the sandbox service removes them (WEB-112).
 """
-import glob
 import json
 import os
 import re
@@ -36,6 +35,7 @@ USER_DIR = "/data/data/User"
 # another; and what VS Code itself writes in the settings' folder: its extensions' storage and the files' history.
 VOLUMES = {"data": "/data", "server": "/data/data", "global-storage": f"{USER_DIR}/globalStorage",
            "workspace-storage": f"{USER_DIR}/workspaceStorage", "history": f"{USER_DIR}/History"}
+FOLDER = "/workspace"
 IMAGE = "claude-sandbox-vscode"
 LOOK = 2  # seconds between two looks at whether the container still runs
 HERE = Path(__file__).resolve().parent
@@ -71,9 +71,9 @@ def volume(name, target, readonly=False):
     return {"source": {"volume": name}, "target": str(target), "readonly": readonly}
 
 
-def run(sandbox, mirror, run_id, workload):
-    """The run's VS Code container, a workload of the runtime port. The mirror and the socket keep
-    their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
+def run(sandbox, run_id, workload):
+    """The run's VS Code container, a workload of the runtime port. The mirror is its /workspace, as it is the agent's, and the
+    folder it opens; the socket keeps its path, so WEB_SOCKET means the same in there."""
     sockets = os.path.dirname(os.environ["WEB_SOCKET"])
     # Of what the plugin passed for it, its settings alone: the project's data, in there too, is none of its business (WEB-142).
     settings = next((m for m in workload(sandbox.plugin_spec(["vs-code"]))["mounts"] if m["target"] == USER_DIR and m["readonly"]), None)
@@ -82,10 +82,10 @@ def run(sandbox, mirror, run_id, workload):
     return {"name": name(run_id), "image": IMAGE, "cleanup": True, "reaper": True,
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True,
             "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"],
-                    "WEB_FOLDER": str(mirror)},
+                    "WEB_FOLDER": FOLDER},
             "mounts": [*(volume(sandbox.plugin_volume(v), at) for v, at in VOLUMES.items()),
                        settings,
-                       volume(sandbox.workspace_mirror()["volume"], mirror),
+                       volume(sandbox.workspace_mirror(), FOLDER),
                        bind(sockets, sockets), bind(HERE, "/opt/vscode", readonly=True)],
             "args": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 
@@ -109,10 +109,6 @@ def main(argv):
     run_id = os.environ.get("WEB_RUN_ID", "")
     if not re.fullmatch(r"[0-9a-f]{6}", run_id):
         sys.exit(f"vscode.py: no run id in WEB_RUN_ID ({run_id!r})")
-    [mirrors] = argv
-    mirror = next(iter(sorted(glob.glob(f"{glob.escape(mirrors)}/*-{run_id}"))), None)
-    if not mirror:
-        sys.exit(f"vscode.py: run {run_id} has no mirror in {mirrors}")
     sys.path.insert(0, str(HERE.parents[2] / "src"))
     from common.host import say
     from interfaces.service.host.client import Error
@@ -124,7 +120,7 @@ def main(argv):
         if built["exit"]:
             say(built["output"], file=sys.stderr)
             sys.exit(f"vscode.py: the image {IMAGE} did not build")
-        container = sandbox.register_container(run(sandbox, mirror, run_id, workload))
+        container = sandbox.register_container(run(sandbox, run_id, workload))
     except Error as e:
         sys.exit(f"vscode.py: {e.message}")
     while not ended(sandbox, container):

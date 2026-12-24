@@ -6,7 +6,7 @@ import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
 import { answering } from '../../../../web/tests/unit/notices';
 
-const URL = '/plugins/vs-code/0a1b2c/?folder=%2Fhome%2Fme%2Fmirror';  // its run's VS Code
+const URL = '/plugins/vs-code/0a1b2c/?folder=%2Fworkspace';  // its run's VS Code
 let said: string[];
 let tab: { close: ReturnType<typeof vi.fn>; location: { replace: ReturnType<typeof vi.fn> } };
 

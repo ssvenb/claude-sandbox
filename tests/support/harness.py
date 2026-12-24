@@ -44,9 +44,10 @@ class Run:
     code: int
     out: str
     err: str
-    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, feature:…, port:…
+    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, volume:…, secret:…, feature:…, port:…
     build_args: list[str] = field(default_factory=list)  # BUILD_ARGS
     prompt: str = ""                                     # AGENT_PROMPT_FILE, container stages
+    files: dict = field(default_factory=dict)            # what pass_files handed: {container directory: {name: bytes}}
 
     def _of(self, kind: str) -> list[str]:
         return [e.split(":", 1)[1] for e in self.spec if e.startswith(kind + ":")]
@@ -63,6 +64,15 @@ class Run:
         for m in self._of("mount"):
             mode, target, source = m.split(":", 2)
             out.append(f"{source}:{target}" + (":ro" if mode == "ro" else ""))
+        return out
+
+    @property
+    def volumes(self) -> list[str]:
+        """The volume entries, as VOLUME:TARGET (and :ro when read-only)."""
+        out = []
+        for v in self._of("volume"):
+            mode, target, volume = v.split(":", 2)
+            out.append(f"{volume}:{target}" + (":ro" if mode == "ro" else ""))
         return out
 
     @property

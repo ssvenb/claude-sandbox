@@ -9,6 +9,7 @@ import contextlib
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages
@@ -36,7 +37,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
     with captured() as (out, err):
         stage = Stage(env)
         credentials = None
-        code = 0
+        code, files = 0, {}
         try:
             try:
                 enabled = [found[name] for name in plugin_names]
@@ -51,6 +52,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
                 if host:
                     agents.host_stage(agent_api, stage.spec, agent_run)
                 stage.after_host_stages()
+                files = handed(stage.spec.entries, env)
                 minted(stage, credentials)
                 if during is not None:
                     during(stage)
@@ -59,7 +61,20 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)
             code = 1
-    return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build))
+    return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build), files=files)
+
+
+def handed(entries: list, env: dict) -> dict:
+    """What pass_files handed the sandbox, as its container finds it: {container directory: {name: bytes}}, read off the secrets the
+    sandbox service keeps them in while the run is open."""
+    found = {}
+    for entry in entries:
+        kind, _, rest = entry.partition(":")
+        if kind == "secret":
+            target, _, secret = rest.partition(":")
+            folder = Path(env["HOME"]) / wire.STATE / "sessions/secrets" / secret.removeprefix("sandbox/")
+            found[target] = {file.name: file.read_bytes() for file in sorted(folder.iterdir())}
+    return found
 
 
 def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:

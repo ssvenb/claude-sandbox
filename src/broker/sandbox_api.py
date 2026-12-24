@@ -655,7 +655,9 @@ def word(what):
             return name, list(value)
         if name == "signal" and isinstance(value, int) and not isinstance(value, bool) and value in SIGNALS:
             return name, value
-    raise Refused(f"an attached container takes one of in (bytes), size ([rows, columns]) and signal (of {', '.join(map(str, sorted(SIGNALS)))})")
+    named = ", ".join(map(str, what)) if isinstance(what, dict) else type(what).__name__
+    raise Refused(f"an attached container takes one of in (bytes), size ([rows, columns]) and signal (of {', '.join(map(str, sorted(SIGNALS)))}), "
+                  f"not {named or 'nothing'} as it was given")
 
 
 OUTPUTS = ("out", "err")

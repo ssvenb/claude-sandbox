@@ -34,7 +34,7 @@ only then (SBX-26).
     pass_volume(volume, container_dir, read_only?)   one the caller was handed (PLG-71), else refused
     pass_files(container_dir, files)    the secret `files` ({name: base64}) are put in, mounted there (PLG-70)
     plugin_volume(name)                 the plugin's volume of that name for the run (SBX-37)
-    workspace_mirror()                  {volume, made}: the run's mirror, made and mounted at /workspace for the first
+    workspace_mirror()                  the run's mirror, a volume, made and mounted at /workspace for the first
                                         that asks (MIR-01, MIR-08), gone once the run is over (MIR-04)
     runtime(op, args?)                  an operation of the runtime port (layer 2) on the user's own
                                         containers and images (SBX-11, SBX-12), those of PORT
@@ -1228,7 +1228,7 @@ class Sandbox(Service):
             if made:
                 spec.add(volume_entry(volume, "/workspace", False))
             self._keep(run, spec)
-        return {"volume": volume, "made": made}
+        return volume
 
 
 def socket_directory(folder: Path) -> str | None:

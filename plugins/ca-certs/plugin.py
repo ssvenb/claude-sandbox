@@ -47,14 +47,17 @@ def start(run):
 
 
 def named(file: str, taken) -> str:
-    """A name pass_files takes for the certificate `file`, close to its own and another than each of `taken`: root-init.sh
-    installs each under its name without the extension."""
-    stem = re.sub(r"[^A-Za-z0-9_-]", "_", file.rsplit(".", 1)[0]).lstrip("-")[:50] or "certificate"
-    name, n = f"{stem}.pem", 1
-    while name in taken:
+    """The certificate `file`'s own name, or one close to it where pass_files takes none such or another of `taken` differs in
+    its extension alone: root-init.sh installs each under its name without that."""
+    stems = {t.rsplit(".", 1)[0] for t in taken}
+    if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", file) and file.rsplit(".", 1)[0] not in stems:
+        return file
+    own = re.sub(r"[^A-Za-z0-9_-]", "_", file.rsplit(".", 1)[0]).lstrip("-")[:50] or "certificate"
+    stem, n = own, 1
+    while stem in stems:
         n += 1
-        name = f"{stem}-{n}.pem"
-    return name
+        stem = f"{own}-{n}"
+    return f"{stem}.crt"
 
 
 def skipped_line(skipped: list, total: int) -> str:

@@ -27,6 +27,7 @@ from services.sandbox.host.spec import Passing, Refused, Spec, component_of, vol
 
 from .client import Error
 
+MIRROR = "sandbox.mirror"  # in a spec's state: the run's mirror, once a hook asked for it
 SANDBOX = "sandbox.client"  # in a spec's state: client(identity), the sandbox service as that caller of the run
 
 
@@ -139,12 +140,13 @@ class Helpers(Passing):
         """The run's mirror of /workspace on this machine, a volume (MIR-08), made and mounted there by the first that asks:
         its name."""
         try:
-            said = self._service("workspace_mirror").workspace_mirror()
+            volume = self._service("workspace_mirror").workspace_mirror()
         except Error as e:
             raise Refused(e.message) from None
-        if said["made"]:
-            self.spec.add(volume_entry(said["volume"], "/workspace", False))
-        return said["volume"]
+        if not self.spec.state.get(MIRROR):  # the run's hooks ask here alone: the first had it mounted
+            self.spec.state[MIRROR] = volume
+            self.spec.add(volume_entry(volume, "/workspace", False))
+        return volume
 
     def pass_socket(self, name: str, container_dir: str) -> int:
         """A listening unix socket `name` for the run (mode 0600), made here in a directory of the run's own

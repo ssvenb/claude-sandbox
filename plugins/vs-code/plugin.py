@@ -8,9 +8,6 @@ what the agent is doing in an editor while it works, and the page's VS Code in t
                   alone; the page (web/) opens it
 """
 import json
-import os
-
-from interfaces.plugin.host.plugins import workspace_mirrors
 
 # Workspace trust is application-scoped, so only read from the user's settings: that file comes from this machine, in a
 # secret mounted read-only as its directory, so nothing in VS Code can turn trust off (WEB-114).
@@ -24,8 +21,7 @@ USER_DIR = "/data/data/User"  # under the server's data directory, /data (host/v
 
 def register(api):
     api.on_start(start)
-    # Where every run's mirror is: the page opens the run's own by that path (`?folder=`), which its container has it at too.
-    api.server(["host/vscode.py", workspace_mirrors(dict(os.environ))])
+    api.server(["host/vscode.py"])
 
 
 def start(run):

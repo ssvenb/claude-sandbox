@@ -805,11 +805,15 @@ class Pending:
         self.executor = UsersExecutor(env["HOME"], env, root=self.root).start() if has_executor(self.root) else None
 
     def restart(self, **extra) -> None:
-        """The daemon stopped and started again, `extra` added to its environment (libfaketime's, say);
+        """The daemon stopped and started again, `extra` added to its environment (libfaketime's, say), and the user's
+        job executor, whose environment its jobs without a run have (SVC-44), with it;
         nothing where the checkout has no credentials service."""
         if self.daemon is not None:
             self.daemon.stop()
             self.daemon = None
+        if self.executor is not None:
+            self.executor.stop()
+            self.executor = None
         self.extra.update(extra)
         self.start(wait=True)
 

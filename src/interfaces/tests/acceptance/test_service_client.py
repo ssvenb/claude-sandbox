@@ -1,7 +1,8 @@
 """REQUIREMENTS.md › Services › The client half (SVC-47, SVC-48): the service client, layer 4's base
 (src/interfaces/service, ARCHITECTURE.md › Layers): where it is, what it loads, and that it offers every op
-each service's `hello` lists as a function of its own. The services are started as their units start
-them (acceptance/services.py)."""
+each service's `hello` lists as a function of its own; and what a client does with a service that is not there, not
+the user's, gone or slow (SVC-08, SVC-80, SVC-81, SEC-98, SEC-100). The services are started as their units start
+them, and stood in for (acceptance/services.py)."""
 import ast
 import json
 import os
@@ -20,7 +21,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 CLIENT = REPO / "src/interfaces/service"
 SERVICES = [("credentials", "credentials"), (data_folder(), DATA), SANDBOX, AGENT, CREDPROXY, POLL, ("delegation", "delegation")]
-LIFECYCLE = {"open_run", "close_run", "forget_run"}  # every service has them; the driver opens no run on one that keeps none (poll)
+LIFECYCLE = {"open_run", "hold_run", "close_run", "forget_run"}  # every service has them; the driver opens no run on one that keeps none (poll)
 
 
 def modules() -> list[Path]:
@@ -83,7 +84,8 @@ def ops():
 
 @pytest.mark.parametrize("service", [name for _, name in SERVICES])
 def test_SVC_48_each_op_of_a_service_has_a_function_of_the_service_client(service, ops):
-    """SVC-48: for each op the service's hello lists for a caller on the host, a function of the op's name in
+    """SVC-48: for each op the service's hello lists for a caller on the host (a session's holder is the
+    sandbox service's own code, and none of the client's callers, SVC-47), a function of the op's name in
     the service client, with a parameter for each arg the op requires."""
     functions = {}
     for module in modules():
@@ -95,7 +97,7 @@ def test_SVC_48_each_op_of_a_service_has_a_function_of_the_service_client(servic
     assert service in ops, f"ORC-58, SVC-02: the {service} service declares no unit of its own"
     missing = []
     for op, said in ops[service].items():
-        if op in LIFECYCLE | {"hello", "ping"} or said["callers"] == ["container"]:
+        if op in LIFECYCLE | {"hello", "ping"} or said["callers"] in (["container"], ["holder"]):
             continue
         needs = sum(1 for arg in said["args"].values() if arg["required"])
         if not any(n >= needs for n in functions.get(op, [])):

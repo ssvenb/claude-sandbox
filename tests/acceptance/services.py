@@ -574,8 +574,8 @@ class StandIn:
     """What answers at the address of the service `name` of `home` in its place, a server of the test's: `.heard` every
     request as it came. Its hello lists `ops` ({op: {"args", "stream", "callers"}}) and gives, as `proof` says, the service's proof (`right`:
     as one that holds the service key, SEC-97), a `wrong` one, one `replayed` (of another nonce) or `none`; any other
-    request is answered by `answer(request)`: the answer (a dict), a list of lines to send one after another (a stream,
-    left open), or None to hang up; by default {"ok": null}. Used as a context."""
+    request is answered by `answer(request)`: the answer (a dict), lines to send one after another (a list, or whatever
+    yields them as they come: a stream, left open), or None to hang up; by default {"ok": null}. Used as a context."""
 
     def __init__(self, home, name: str, ops: dict | None = None, proof: str = "right", answer=None):
         self.home, self.name, self.ops, self.proof = home, service_name(name), dict(ops or {}), proof
@@ -631,7 +631,7 @@ class StandIn:
                     {"ok": "pong"} if request.get("op") == "ping" else self.reply(request)
                 if said is None:
                     return
-                for one in said if isinstance(said, list) else [said]:
+                for one in [said] if isinstance(said, dict) else said:
                     conn.sendall(json.dumps(one).encode() + b"\n")
 
 

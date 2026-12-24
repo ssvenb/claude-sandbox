@@ -253,10 +253,7 @@ def test_SVC_81_a_stream_has_no_limit_after_its_first_answer(home):
         time.sleep(3)
         yield {"event": "late"}
 
-    class Late(list):  # what the stand-in sends, one after another, each as it comes
-        def __iter__(self):
-            return late()
-    with StandIn(home, "poll", OPS, answer=lambda r: Late()) as service:
+    with StandIn(home, "poll", OPS, answer=lambda r: late()) as service:
         said = ask(home, op="watch", args={}, stream=2, how={"timeout": 1})
         assert said.get("ok") == [{"ok": "first"}, {"event": "late"}], f"SVC-81: {said}"
         service.reply = lambda r: []

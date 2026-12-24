@@ -11,11 +11,11 @@ if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ] && [ -x /usr/bin/dockerd ]; then
   # documentation, RFC 5737). The option takes the place of those of that file: with its `ndots:0` the daemon would keep
   # names without a dot to itself.
   _virt_dns=192.0.2.53
-  if ip address replace "$_virt_dns/32" dev lo && dnsmasq --conf-file=/dev/null --pid-file=/run/dnsmasq-virtualization.pid \
-       --listen-address="$_virt_dns" --bind-interfaces --cache-size=0 >>/var/log/dockerd.log 2>&1 </dev/null; then
+  if { ip address replace "$_virt_dns/32" dev lo && dnsmasq --conf-file=/dev/null --pid-file=/run/dnsmasq-virtualization.pid \
+       --listen-address="$_virt_dns" --bind-interfaces --cache-size=0; } >>/var/log/dockerd.log 2>&1 </dev/null; then
     dockerd --dns "$_virt_dns" --dns-opt timeout:5 >>/var/log/dockerd.log 2>&1 &
-  else
-    warn "virtualization: no resolver for the containers of the sandbox's own Docker: they may not find the names the sandbox does; see /var/log/dockerd.log"
+  else  # VIRT-11
+    warn "virtualization: the resolver for the containers of this sandbox's own Docker did not start: they may not resolve the names the sandbox resolves; see /var/log/dockerd.log"
     dockerd >>/var/log/dockerd.log 2>&1 &
   fi
   _virt_dockerd=$! _virt_i=0

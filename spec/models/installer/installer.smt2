@@ -49,6 +49,8 @@
 (declare-const remove-group Bool)    ; --remove-from-docker-group
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
+(declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
+(declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host (INST-145)
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
 ; install.sh's.
@@ -92,12 +94,15 @@
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
-; INST-12, INST-14, INST-39 run "in a run as root that neither INST-10 nor INST-59 has stopped";
+; INST-12, INST-14, INST-39, INST-144 run "in a run as root that none of INST-10, INST-59, INST-145 and
+; INST-146 has stopped";
 ; INST-59 says a host without python3 gets its packages before their checks.
-(define-fun ih-checks-pass () Bool (and ih root (not manifest-bad)))
+; ih-manifests-pass: neither INST-10 nor INST-59 has stopped it; ih-checks-pass: nor INST-145 and INST-146.
+(define-fun ih-manifests-pass () Bool (and ih root (not manifest-bad)))
+(define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not range-bad)))
 (define-fun ih-reaches-packages () Bool (and ih root (or no-python3 (not manifest-bad))))
-; Sysbox comes after those two alone: INST-12 installs it in a run neither of them has stopped, so INST-11's
-; "up to the first error that stops it" holds Sysbox back for those two only.
+; Sysbox comes after those four alone: INST-12 installs it in a run none of them has stopped, so INST-11's
+; "up to the first error that stops it" holds Sysbox back for those four only.
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not daemon-bad)))
 
@@ -155,6 +160,9 @@
 (outcome docker-restart (yes no) false)
 (outcome docker-group (removed as-was) (and ih-checks-pass remove-group in-group))
 (outcome ih-changes (none some) false)
+(outcome ih-stops (yes no) false)
+(outcome ih-status (zero one) false)
+(outcome net-range (set as-was) (and ih (or (not root) ih-manifests-pass)))   ; the range the broker takes the networks from
 
 ; install.sh
 (outcome is-stops (yes no) false)
@@ -180,10 +188,10 @@
 ; --- install-host.sh -------------------------------------------------------------------------------------
 
 (clause INST-10@2b6615ce0f9c (and ih (not root))
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (ih-changes none))
+  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (ih-changes none))
 (clause INST-11@5528aad09b83 (and ih-reaches-packages tools-missing) (packages installed) (ih-changes some))
 (clause INST-11@5528aad09b83 (and ih-checks-pass (not sysbox-ok) (not containers)) (sysbox installed) (ih-changes some))
-(clause INST-12@f7a13672f362 (and ih-checks-pass pin (not sysbox-ok) (not containers))
+(clause INST-12@bc425acfe32f (and ih-checks-pass pin (not sysbox-ok) (not containers))
   (sysbox installed) (sysbox-version pinned) (ih-changes some))
 (clause INST-15@c16bd5855e06 (and ih containers) (docker-restart no))
 (not-modelled INST-16@912467247af3 "a standalone fact (no home directory touched): no other requirement has install-host.sh write in one")
@@ -192,8 +200,14 @@
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was)
   (docker-restart no) (ih-changes none))
 
+(clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
+(clause INST-145@e9f9fe3a2296 (and ih-manifests-pass range-bad)
+  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
+(clause INST-146@44609fabf9d1 (and ih-manifests-pass engine-old)
+  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
+
 (not-modelled INST-13@f0bd273a705f "a standalone fact of the sandbox at large, not of an installer run")
-(clause INST-14@1bb25dafa860 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
+(clause INST-14@dd1ad8fd8ac3 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
 (not-modelled INST-17@ff95e7c38d28 "how install-host.sh is run (what it needs), not what a run does")
 (not-modelled INST-81@e1f4aa7743fd "a standalone fact (no driver code as root): drivers have no hook the model could run")
 
@@ -260,16 +274,16 @@
 (clause INST-88@3716f9cf93e4 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
 (clause INST-140@3b70f2f8327b (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
 (not-modelled INST-89@c7bdaa023c7b "what the file holds, not whether it is written")
-(not-modelled INST-90@6078f072b21f "a service's start, not an installer run")
-(not-modelled INST-91@004981187808 "a service's start, not an installer run")
+(not-modelled INST-90@2d62da15d126 "a service's start, not an installer run")
+(not-modelled INST-91@2c216712d45f "a service's start, not an installer run")
 (not-modelled INST-92@2148bd3aedc2 "run.sh's start, not an installer run")
 (not-modelled INST-93@15a83c175f6f "the file's mode, not whether it is written")
-(not-modelled INST-94@3f2ae8ca9d66 "a service's start, not an installer run")
-(not-modelled INST-95@98b1e10e3546 "how the services read the file, not an installer run")
+(not-modelled INST-94@db54352940ac "a service's start, not an installer run")
+(not-modelled INST-95@b66a92ccbef3 "how the services read the file, not an installer run")
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 
-(clause INST-39@3e22477f257c (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
+(clause INST-39@a618bb644af8 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
 (not-modelled INST-40@c16ef6750fb1 "what the changed file keeps, not whether it changes")
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
 (clause INST-49@5e288d47cec8 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))

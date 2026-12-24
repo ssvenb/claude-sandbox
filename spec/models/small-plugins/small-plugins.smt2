@@ -259,6 +259,7 @@
 (not-modelled VIRT-01@3e626489faee "when the plugin runs: PLG-04 and PLG-05 in the configuration's model, whatever the role")
 (clause VIRT-02@ffa4832d8ddd (and docker up) (docker-daemon own-under-sysbox))
 (clause VIRT-03@6701fedf94ca (and docker (not sysbox)) (startup stops))
+(not-modelled VIRT-10@c8a9be1af06f "what names a container inside the sandbox resolves: a standalone fact, no outcome of a start")
 (clause VIRT-08@cc34a2567b54 dockerd-fails (dockerd-failure warn-go-on))
 (clause VIRT-05@cc4779acc77d (and kvm up) (kvm-device passed))
 (clause VIRT-07@9e5da23f4bab (and kvm up) (qemu shipped))

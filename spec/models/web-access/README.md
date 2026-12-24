@@ -12,11 +12,12 @@ run's VS Code opens and goes, and what the development server passes on.
 Each situation is one event, and the diagrams show one event each. Each transition is labelled with
 its condition and the requirements whose clauses give it. Some facts hold wherever their event
 happens, and are not drawn: the server has no login (WEB-12), and the sign-in proxy's cookie is the
-whole domain's (WEB-21). Under that proxy, demos are published on 127.0.0.1 (WEB-23) and only accounts
-of the one domain get through (WEB-17). A started VS Code runs in a container of the run's own, as
-the user, with no capabilities and no network. It sees only the run's mirror (WEB-109, WEB-111,
-WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
-a socket only the user can reach (WEB-116). The development server listens on loopback with no login
+whole domain's (WEB-21). Under that proxy, only accounts of the one domain get through (WEB-17). No
+port of a demo is published on the host (WEB-23); off loopback without a login the server opens a port of
+its own for each live demo (WEB-331). A started VS Code runs in a container of the run's own, as the user,
+with no capabilities, on a network of its own that leads nowhere outside. It sees only the run's mirror and
+its own data (WEB-109, WEB-111, WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
+a port that answers only with the web UI server's secret (WEB-116). The development server listens on loopback with no login
 (WEB-119, WEB-145).
 
 ## Installing and starting the server
@@ -75,8 +76,10 @@ stateDiagram-v2
     state "The API" as Api
 
     [*] --> Request
-    Request --> Demo : behind serve-oauth.py, a demo's subdomain, published (WEB-20, WEB-22, WEB-24)
-    Request --> Demo502 : behind serve-oauth.py, a demo's subdomain, not published (WEB-249)
+    Request --> Demo : behind serve-oauth.py, a live demo's subdomain (WEB-20, WEB-22, WEB-24)
+    Request --> Demo : not behind it, a live demo's name under localhost or another accepted name (WEB-330)
+    Request --> Demo502 : a demo's name with no live demo, never a page of the server's own (WEB-249, SEC-112)
+    Request --> Guard : the name of the demo this server itself is (WEB-25)
     Request --> Guard : any other
     Guard --> R403 : Host not accepted, or a foreign Origin (SEC-75)
     Guard --> Page : accepted Host (127.0.0.1, localhost or the IPv6 loopback in brackets, and the machine's names unless --bind is 127.0.0.1, the IPv6 loopback or localhost, WEB-242, WEB-05, WEB-122, WEB-25), path / or /chat

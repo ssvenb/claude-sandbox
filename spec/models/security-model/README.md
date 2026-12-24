@@ -13,8 +13,9 @@ home and data-mounts. The diagram follows each facet from the container to the h
 labelled with its condition and the requirements whose clauses give it. The facts that hold for every
 run are not drawn: the agent can be root in the container (SEC-02), the agent's version is pinned at build
 time with its self-update off (SEC-07, SEC-22), and the managed settings, `/opt/plugins` and `/opt/agents`
-are root-owned and read-only (SEC-05). Neither is the read-only mounting of the credential proxy's
-sockets (SEC-15), nor the demo-only route's socket kept out of every sandbox (SEC-16).
+are root-owned and read-only (SEC-05). Neither is that the credential proxy
+serves a container its own run's routes alone (SEC-15), nor that a demo-only route is closed to the agent's
+container (SEC-16).
 
 ```mermaid
 stateDiagram-v2
@@ -44,7 +45,7 @@ stateDiagram-v2
     Container --> Stopped : a NetBird service's auth names a netbird-setup-key (NB-06)
     Container --> Stopped : a route names a provider (SEC-38)
     Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash or NUL, refused by the sandbox service (DM-04)
-    Container --> Hostile : files it writes, its output, its requests on a socket (SEC-08)
+    Container --> Hostile : files it writes, its output, its requests to the services (SEC-08)
     Hostile --> Never : what the container wrote or names (SEC-11)
     Container --> GitContainer : the run's change list, a changed file's diff (SEC-12, SEC-26)
     Container --> GitRefused : the diff of a path not among the changes (SEC-27)

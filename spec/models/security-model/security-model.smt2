@@ -128,15 +128,15 @@
 (outcome self-update (disabled) false)                         ; the agent CLI's own update
 
 (outcome in-container (credentials-file no) (not (= cred k-none))) ; whether and how the credential enters the container
-(outcome kept-in (host-process) false)                         ; where a credential the container does not get is kept
+(outcome kept-in (outside-agent) false)                        ; where a credential the container does not get is kept
 (outcome cred-dir (user-only) false)                           ; the host directory the run's tokens are in
 
 (outcome host-runs (yes never) (not (= code x-none)))          ; whether the host runs the code
 (outcome process (run-host-stage apart-per-plugin) false)      ; the host process that runs it (run-host-stage: the run's job, SBX-01; apart-per-plugin: a catalog's or action's own job, a source's job worker, POLL-10)
 (outcome taken-as (hostile-input) (not (= out o-none)))        ; how the host takes what comes out of the container
 (outcome git-in (container nowhere) (not (= git g-none)))      ; where the git operation runs
-(outcome proxy-sockets (read-only) false)                      ; how the credential proxy's sockets are mounted
-(outcome demo-route-socket (unmounted) false)                  ; a demo-only route's socket directory, in a sandbox
+(outcome proxy-serves (own-run-only) false)                    ; whose routes the credential proxy serves a container
+(outcome demo-route (closed) false)                            ; a demo-only route, to the agent's container
 
 (outcome home (per-run-copy none) (and home-agent (or (not home-on) home-dir))) ; the agent's home in the container
 (outcome home-credentials (left-out) false)                    ; the credentials of the user's home
@@ -163,13 +163,13 @@
 (clause SEC-22@e953145daa9d true (self-update disabled))
 
 ; What comes out of the container, and what the host runs.
-(clause SEC-08@f570ab3bb943 (not (= out o-none)) (taken-as hostile-input))
+(clause SEC-08@d1741f58acb2 (not (= out o-none)) (taken-as hostile-input))
 (clause SEC-11@9dfc1afafab6 (= code x-container-written) (host-runs never))
 (clause SEC-12@2944182338cb (= git g-list) (git-in container))
 (clause SEC-26@472516d77a51 (= git g-diff-listed) (git-in container))
 (clause SEC-27@16a8fc3acbe9 (= git g-diff-unlisted) (git-in nowhere))
-(clause SEC-28@1452767727b4 (= code x-checkout) (host-runs yes))
-(clause SEC-28@1452767727b4 (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
+(clause SEC-28@a79779414c4a (= code x-checkout) (host-runs yes))
+(clause SEC-28@a79779414c4a (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
 (clause SEC-29@f539a7cd7c90 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
 (clause SEC-30@e72c50c78e70 (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
 
@@ -177,22 +177,22 @@
 (clause SEC-09@3643235ff0d0 long-lived (in-container no))
 (clause SEC-10@ddc2d8bdbefd for-container (in-container credentials-file))
 (clause SEC-10@ddc2d8bdbefd (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
-(clause SEC-23@c167bdb4fc88 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in host-process))
+(clause SEC-23@55607e503aa1 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in outside-agent))
 
 ; The agent's home copy.
 (clause SEC-13@1f192b6db1ce (and home-agent home-on) (home per-run-copy) (home-credentials left-out))
 (clause SEC-24@868194fbdb4b (and home-agent home-on) (copied-back nothing))
 
 ; Sockets and the host.
-(clause SEC-15@2313890be7b0 true (proxy-sockets read-only))
-(clause SEC-16@cf5048c658ec true (demo-route-socket unmounted))
+(clause SEC-15@548a2adc5a1b true (proxy-serves own-run-only))
+(clause SEC-16@663d28fa8b05 true (demo-route closed))
 (not-modelled SEC-17@e685e1a247f1 "a requirement on the host's set-up (the user's groups), no outcome of a run; INST-13 and INST-14 are the installer's model's")
 
 ; data-mounts.
-(clause SEC-18@f9667d81736d data-up (data project-dir-only))
-(clause SEC-18@f9667d81736d (and data-up read-only) (data-mode read-only))
-(clause DM-04@14145730fced (and dm name-bad) (startup stops))
-(clause SEC-19@d6bbd422e422 (not dm) (data none))
+(clause SEC-18@832fefe8e1a9 data-up (data project-dir-only))
+(clause SEC-18@832fefe8e1a9 (and data-up read-only) (data-mode read-only))
+(clause DM-04@1a69fa761f62 (and dm name-bad) (startup stops))
+(clause SEC-19@868b0d1b4531 (not dm) (data none))
 (not-modelled SEC-20@8f9bda4d4ef4 "what the documentation says of data-mounts: a standalone fact, cannot conflict")
 
 ; --- area-level requirements that apply the principles ------------------------------------------------------

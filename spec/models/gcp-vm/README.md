@@ -25,10 +25,10 @@ stateDiagram-v2
     state "Run ended, broker gone" as Ended
 
     [*] --> Checks : plugin enabled (VM-01)
-    Checks --> Stopped : no serviceAccount, bad region, no project, credentialFile unreadable, bad vmAuth, no ssh (VM-111..VM-115, VM-97)
+    Checks --> Stopped : no serviceAccount, bad region, no project, credentialFile unreadable, bad vmAuth (VM-111..VM-115)
     Checks --> Starting : an earlier broker of the run ended with its job, broker started (VM-58), token as auth (VM-59)
-    Starting --> Stopped : no token, Compute Engine refuses, socket not there in 30 s, error holds the log (VM-116, VM-117)
-    Starting --> NoVM : socket mounted, sweep of orphans (VM-83), VM from before deleted (VM-84)
+    Starting --> Stopped : no token, Compute Engine refuses, not answering on its port in 30 s, error holds the log (VM-116, VM-117)
+    Starting --> NoVM : its address and secret handed to the agent's container (VM-101), sweep of orphans (VM-83), VM from before deleted (VM-84)
     Starting --> Up : VM from before running, keys and host keys kept (VM-84)
 
     NoVM --> NoVM : vm down, exit 0 (VM-64)

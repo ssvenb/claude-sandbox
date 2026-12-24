@@ -83,11 +83,11 @@
 (outcome sandbox-route (yes no) up)                    ; the sandbox gets the route's socket and variables
 (outcome siblings-route (yes no) up)                   ; the siblings get them
 (outcome separation (per-side) false)                  ; each side its own socket directory and variables
-(outcome sockets (read-only) false)                    ; how the sockets are mounted
+(outcome bridged (loopback-tunnel) false)              ; how a container reaches a route
 (outcome container-env (expanded) false)               ; containerEnv's values, ${VAR}s expanded
 (outcome credential-env (placeholder) false)           ; credentialEnv's values
 (outcome container-credential (placeholder-only) false) ; what of a credential the container's SDK holds
-(outcome credential-kept (host-proxy) false)           ; where the credential and its tokens are kept
+(outcome credential-kept (proxy-memory) false)         ; where the credential and its tokens are kept
 (outcome credential-read (every-request) false)        ; when the proxy reads the credential
 (outcome mint-with (credential-file adc) (and up gcp)) ; what a GCP token is minted with
 (outcome downscoped (yes) false)                       ; a GCP token exchanged through its access boundary
@@ -103,10 +103,10 @@
 ; --- REQUIREMENTS.md: Plugins › upstream-proxy -----------------------------------------------------------
 
 (clause UPX-01@c03e807804ea has-routes (plugin runs))
-(clause UPX-02@37743a75e8c6 (not has-routes) (plugin idle) (proxy none))
+(clause UPX-02@2d64221277cc (not has-routes) (plugin idle) (proxy none))
 (clause UPX-32@299663d17bfa (and runs grants) (startup stops) (proxy none))
 (clause UPX-31@d09fbef13c66 (and runs routes-bad) (startup stops))
-(clause UPX-03@498ce0d63c52 up (sockets read-only))
+(clause UPX-03@17849ae09c77 up (bridged loopback-tunnel))
 (clause UPX-04@f369d6225995 (and relayed (= cred c-api-key) header-set) (sent key-in-header))
 (clause UPX-04@f369d6225995 (and relayed (= cred c-api-key) (not header-set)) (sent key-bearer))
 (clause UPX-37@6d2cd0b14b51 (and relayed (= cred c-oauth2)) (sent token-bearer))
@@ -119,7 +119,7 @@
 (clause UPX-10@c334c48a6403 (and up (= side s-siblings)) (sandbox-route no))
 (clause UPX-10@c334c48a6403 (and up (not (= side s-sandbox))) (siblings-route yes))
 (clause UPX-10@c334c48a6403 (and up (= side s-sandbox)) (siblings-route no))
-(clause UPX-11@f685e43eaddb up (separation per-side))
+(clause UPX-11@00befe5735c4 up (separation per-side))
 (not-modelled UPX-12@f5fd436ae57c "how the user is to treat the sides' separation, a guidance: no outcome of a run")
 (clause UPX-13@1e225a1ddaf5 (and up gcp cred-file) (mint-with credential-file))
 (clause UPX-13@1e225a1ddaf5 (and up gcp (not cred-file)) (mint-with adc))
@@ -144,10 +144,10 @@
 (clause UPX-24@b48c81a0b1d9 up (proxy served))
 (clause UPX-24@b48c81a0b1d9 up (at-end stops-routes))
 (clause UPX-25@f06e0bb6f220 up (proxy-env serving-run))
-(clause UPX-29@28e3bae4a065 (and up named) (credential-read every-request))
+(clause UPX-29@b382a7504c9b (and up named) (credential-read every-request))
 
 ; --- SECURITY.md: Plugins › upstream-proxy ---------------------------------------------------------------
 
-(clause UPX-07@467a7fb5a68e (and up named) (credential-kept host-proxy))
+(clause UPX-07@26056c3f0864 (and up named) (credential-kept proxy-memory))
 (clause UPX-30@2a751c23cec8 up (container-credential placeholder-only))
 (clause SEC-38@18da1c48bf80 (and runs auth-extra) (startup stops) (proxy none))

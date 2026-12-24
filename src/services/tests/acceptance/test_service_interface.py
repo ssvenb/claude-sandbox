@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import (ADDRESSES, CALLERS, KEY, SANDBOX, STATE, Daemon, StandIn, address_of, command,
-                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, token, until)
+                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -194,7 +194,7 @@ def test_SVC_15_hello_names_the_service_the_wire_version_and_each_op_with_its_ar
     """SVC-15: hello first; each op's args (name: JSON type, required), whether it streams, its callers."""
     with daemon.wire() as w:
         said = w.call("hello")["ok"]
-    assert said.get("service") == "credentials" and said.get("v") == 1, said
+    assert said.get("service") == "credentials" and said.get("v") == 2, said
     for name, op in ops.items():
         assert isinstance(op.get("stream"), bool), (name, op)
         assert set(op.get("callers") or []) <= CALLERS and op["callers"], (name, op)
@@ -229,14 +229,16 @@ def test_SVC_14_SVC_16_requests_are_answered_one_line_each_in_the_order_they_cam
     (b"this is not JSON\n", "not JSON"),
     (b"[1, 2]\n", "not an object"),
     (b'"ping"\n', "a string"),
-    (json.dumps({"v": 2, "op": "ping", "args": {}}).encode() + b"\n", "v 2"),
+    (json.dumps({"v": 1, "op": "ping", "args": {}}).encode() + b"\n", "v 1"),
     (json.dumps({"op": "ping", "args": {}}).encode() + b"\n", "no v"),
-    (json.dumps({"v": 1, "args": {}}).encode() + b"\n", "no op"),
-    (json.dumps({"v": 1, "op": "ping", "args": []}).encode() + b"\n", "args not an object"),
-    (b'{"v": 1, "op": "ping", "args": {}, "token": "\xff\xfe"}\n', "not UTF-8"),
-], ids=["not-json", "array", "string", "v2", "no-v", "no-op", "args-array", "not-utf8"])
+    (json.dumps({"v": 2, "args": {}}).encode() + b"\n", "no op"),
+    (json.dumps({"v": 2, "op": "ping", "args": []}).encode() + b"\n", "args not an object"),
+    (json.dumps({"v": 2, "op": "ping", "args": {}, "token": "driver.00"}).encode() + b"\n", "a token"),
+    (b'{"v": 2, "op": "ping", "args": {"\xff\xfe": 1}}\n', "not UTF-8"),
+], ids=["not-json", "array", "string", "v1", "no-v", "no-op", "args-array", "a-token", "not-utf8"])
 def test_SVC_19_SVC_23_a_request_not_of_the_wires_form_is_a_bad_request_and_the_connection_goes_on(daemon, line, why):
-    """SVC-19, SVC-23: not one JSON object of SVC-14's form (in UTF-8), or a `v` other than 1."""
+    """SVC-19, SVC-23: not one JSON object of SVC-14's form (in UTF-8; a request carries
+    no token, SVC-14), or a `v` other than 2."""
     with daemon.wire() as w:
         assert "ok" in w.call("hello")
         w.send(line)
@@ -303,7 +305,7 @@ def test_SVC_22_a_request_longer_than_1_MiB_is_refused_too_large_and_the_connect
     """SVC-22 (SECURITY.md)."""
     with daemon.wire() as w:
         assert "ok" in w.call("hello")
-        big = json.dumps({"v": 1, "op": "ping", "args": {"pad": "x" * (1024 * 1024 + 10)}}).encode() + b"\n"
+        big = json.dumps({"v": 2, "op": "ping", "args": {"pad": "x" * (1024 * 1024 + 10)}}).encode() + b"\n"
         try:
             w.send(big)
         except (BrokenPipeError, ConnectionResetError):
@@ -318,36 +320,17 @@ def test_SVC_22_a_request_longer_than_1_MiB_is_refused_too_large_and_the_connect
         assert "ok" in w.call("hello")
 
 
-# --- SVC-24, SVC-25, SVC-27, SVC-28, SVC-29, SVC-31 ------------------------------------------------
+# --- SVC-24, SVC-25, SVC-27, SVC-29, SVC-31 (SVC-28: test_sealed_connections.py) ------------------------------------------------
 
 @pytest.mark.parametrize("identity", [f"plugin:probe@{RUN}", f"agent:claude@{RUN}", "plugin:probe"])
 def test_SVC_25_SVC_27_a_valid_tokens_caller_is_refused_an_op_it_may_not_call_naming_caller_and_op(daemon, args_for, identity):
-    """SVC-25, SVC-29: a token of the service key is taken as the caller it names; SVC-27: forget_run,
+    """SVC-25, SVC-29: a connection made with the key of a caller's token is that caller's; SVC-27: forget_run,
     the driver's alone, refused to it, naming the caller and the op."""
     with daemon.wire(daemon.token(identity)) as w:
         assert "ok" in w.call("hello")
         err = error(w.call("forget_run", args_for("forget_run")), "refused")
     assert identity in err["message"] and "forget_run" in err["message"], err
     assert "not valid" not in err["message"], err
-
-
-@pytest.mark.parametrize("how", ["another key", "no hmac", "upper case", "a changed identity", "garbage"])
-def test_SVC_28_SVC_29_a_token_that_is_not_valid_is_refused_naming_the_op(daemon, home, args_for, how):
-    """SVC-28, SVC-29: only identity "." HMAC-SHA256(identity) under the user's service key, in
-    lowercase hexadecimal, is valid."""
-    import hashlib
-    import hmac
-    identity = f"plugin:probe@{RUN}"
-    good = token(home, identity)
-    bad = {"another key": identity + "." + hmac.new(b"k" * 32, identity.encode(), hashlib.sha256).hexdigest(),
-           "no hmac": identity,
-           "upper case": identity + "." + good.rsplit(".", 1)[1].upper(),
-           "a changed identity": f"plugin:other@{RUN}." + good.rsplit(".", 1)[1],
-           "garbage": "x"}[how]
-    with daemon.wire(bad) as w:
-        assert "ok" in w.call("hello")
-        err = error(w.call("forget_run", args_for("forget_run")), "refused")
-    assert "forget_run" in err["message"] and "not valid" in err["message"], err
 
 
 def test_SVC_31_a_run_callers_request_while_its_run_is_not_open_is_refused_naming_caller_and_op(daemon, ops, args_for):
@@ -446,7 +429,7 @@ def test_SVC_37_a_daemon_killed_and_started_again_answers_at_its_address(home):
     d = Daemon(home)
     try:
         d.start()
-        with greeted(d.address):
+        with greeted(d.address, d.token("driver")):
             d.kill(signal.SIGKILL)
             d.start()
         with d.wire() as w:

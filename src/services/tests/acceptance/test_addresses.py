@@ -296,8 +296,8 @@ def test_LOG_20_a_daemon_that_starts_serving_logs_its_version_and_its_address(ho
 
 
 def test_SVC_13_SVC_71_two_users_services_on_one_machine_need_only_other_addresses(home, tmp_path):
-    """SVC-71: two HOMEs, each with addresses of its own: both services serve, each with its own key (a token of one
-    is not valid at the other's, SVC-28)."""
+    """SVC-71: two HOMEs, each with addresses of its own: both services serve, each with its own key (a caller of one
+    does no handshake with the other's, SEC-97, SVC-28)."""
     from acceptance.services import drop_block, new_block
     block = new_block()
     try:
@@ -310,10 +310,12 @@ def test_SVC_13_SVC_71_two_users_services_on_one_machine_need_only_other_address
             two.start()
             assert one.address != two.address
             for d, theirs, valid in ((one, home, True), (two, home, False)):
-                with d.wire(token(theirs, "driver")) as w:
-                    w.call("hello")
-                    said = w.call("forget_run", {"run": "0a1b2c"})
-                    assert ("ok" in said) is valid, said
+                try:
+                    with d.wire(token(theirs, "driver")) as w:
+                        assert "ok" in w.call("hello") and "ok" in w.call("forget_run", {"run": "0a1b2c"})
+                        assert valid, "SVC-28: the other user's driver was answered"
+                except OSError:
+                    assert not valid, d.said()
             assert alive(one.proc.pid) and alive(two.proc.pid)
         finally:
             one.stop()

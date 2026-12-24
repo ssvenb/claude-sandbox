@@ -1,14 +1,16 @@
-"""REQUIREMENTS.md › Services › The client half (SVC-08, SVC-71, SVC-72, SVC-80, SVC-81) and SECURITY.md › Services (SEC-98,
-SEC-100, SEC-101): what the service client does where a service is not there, is not the user's, goes before it answers
+"""REQUIREMENTS.md › Services › The client half (SVC-08, SVC-71, SVC-72, SVC-80, SVC-81) and SECURITY.md › Services (SEC-97, SEC-98,
+SEC-100, SEC-101, SEC-104): what the service client does where a service is not there, is not the user's, goes before it answers
 or does not answer, and where the driver's token is not sound.
 
 The client runs in a process of its own, in a HOME as install.sh leaves it, as the driver interface uses it
 (`interfaces.service.host.client.Client(service, token, env)`: `call`, `stream`; no token: the driver); what answers at the
-service's address is a stand-in of the test's (acceptance/services.py's StandIn), which keeps every request it is sent."""
+service's address is a stand-in of the test's (acceptance/services.py's StandIn), which keeps every request it is sent, or an
+attacker (acceptance/sealed.py's Rogue and Relay), who keeps every byte."""
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -19,8 +21,9 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, data_folder, manifest,
-                                 prepare, shown, token)
+from acceptance import sealed
+from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, close_run, data_folder, manifest,
+                                 open_run, prepare, shown, token)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -104,55 +107,134 @@ def test_SVC_72_a_malformed_unknown_or_repeated_entry_fails_the_call_connecting_
         said = ask(home, env={ADDRESSES: value})
         assert "kind" in said, f"SVC-72: {value!r} was taken: {said}"
         assert ADDRESSES in said["message"] and (good if entry == "again" else entry) in said["message"], said
-        assert service.heard == [], f"SVC-72: it connected: {service.heard}"
+        assert service.tries == 0, f"SVC-72: it connected: {service.heard}"
 
 
-# --- SEC-97, SEC-98 -----------------------------------------------------------------------------------------
+# --- SEC-97 ---------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("tok", ["driver", "plugin:p@0a1b2c"])
-def test_SEC_97_SEC_98_a_client_asks_for_the_proof_first_and_sends_its_token_only_then(home, tok):
-    """SEC-97, SEC-98, SVC-14: the client's hello names its token's identity (not its token) and a nonce of 64 lowercase
-    hexadecimal digits, another on each connection; the service having proved itself, the request goes with the token."""
+def test_SEC_97_SVC_14_a_client_connects_with_its_tokens_key_and_sends_no_token(home, tok):
+    """SEC-97, SVC-14, SVC-25: the client goes by its token's identity in the handshake, and each request it then sends is
+    {"v": 2, "op", "args"}: no token, and nothing of one, though the service has proven itself."""
     mine = token(home, tok)
     with StandIn(home, "poll", OPS, answer=lambda r: {"ok": "noted"}) as service:
         for _ in range(2):
             said = ask(home, tok="" if tok == "driver" else mine)
             assert said.get("ok") == "noted", said
-        hellos = [h for h in service.asked("hello") if "nonce" in h["args"]]
-        assert len(hellos) >= 2, f"SEC-97: no proof asked for: {service.heard}"
-        assert {h["args"].get("identity") for h in hellos} == {tok}, hellos
-        nonces = [h["args"]["nonce"] for h in hellos]
-        assert all(re.fullmatch(r"[0-9a-f]{64}", n) for n in nonces) and len(set(nonces)) == len(nonces), nonces
-        assert all("token" not in h for h in service.asked("hello")), "SVC-14: hello carries a token"
-        assert [n["token"] for n in service.asked("note")] == [mine] * 2, service.asked("note")
+        assert service.callers == [tok] * 2, f"SEC-97: {service.callers}"
+        assert [r["op"] for r in service.heard] == ["hello", "note"] * 2, service.heard
+        for request in service.heard:
+            assert set(request) == {"v", "op", "args"} and request["v"] == 2, f"SVC-14: {request}"
+            assert mine.rpartition(".")[2] not in json.dumps(request), f"SEC-97: it sent its token: {request}"
 
 
-@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
-def test_SEC_98_what_gives_no_proof_or_a_wrong_one_is_sent_nothing_and_named_after_10_s(home, proof):
-    """SEC-98: no proof, a wrong one, or one of another nonce: the client ends the connection having sent `hello` alone,
-    tries again for the 10 s of SVC-08, then fails, naming the service and its address and saying that what answers there is not the
-    user's service."""
-    with StandIn(home, "poll", OPS, proof=proof) as service:
-        said = ask(home)
-        heard = list(service.heard)
-        message = failed(said, "failed", "poll", shown(service.address))
+def test_SEC_97_the_clients_first_word_offers_tls_1_3_its_identity_and_an_ephemeral_exchange_alone(home):
+    """SEC-97: the client's hello, which crosses in the clear, offers TLS 1.3 and no version before it, the pre-shared key of its one
+    identity, with a key exchange (psk_dhe_ke) and never without one, and no early data (which a stranger could play again);
+    each connection's its own."""
+    with sealed.Rogue(address_of(home, "poll"), lambda conn: conn.recv(1 << 16)) as theirs:
+        ask(home, how={"wait": 1})
+        heard = [h.sent for h in theirs.heard if h.sent]
+    assert len(heard) >= 2, "SVC-08: it did not try again"
+    for data in heard:
+        assert data[:1] == b"\x16", f"SEC-98: the client's first word is no handshake: {data[:80]!r}"
+        extensions = sealed.hello_of(data)["extensions"]
+        versions = extensions.get(sealed.SUPPORTED_VERSIONS, b"\0")[1:]
+        assert versions == sealed.TLS13.to_bytes(2, "big"), f"SEC-97: it offers the versions {versions.hex()}"
+        assert extensions.get(sealed.KEY_MODES) == b"\1\1", f"SEC-97: its key exchange modes: {extensions.get(sealed.KEY_MODES)}"
+        assert extensions.get(sealed.KEY_SHARE), "SEC-97: no key share"
+        assert sealed.identities(extensions.get(sealed.PRE_SHARED_KEY, b"\0\0")) == ["driver"], "SEC-97: not its one identity"
+        assert sealed.EARLY_DATA not in extensions, "SEC-104: early data"
+    assert len({sealed.hello_of(d)["random"] for d in heard}) == len(heard)
+
+
+# --- SEC-98 ---------------------------------------------------------------------------------------------------
+
+def trusting(home) -> dict:
+    """The client's environment where its machine trusts the rogue's certificate: OpenSSL's own variables."""
+    return {"SSL_CERT_FILE": str(home / "certificate.pem"), "SSL_CERT_DIR": str(home)}
+
+
+def with_certificate(home, conn, version=ssl.TLSVersion.TLSv1_3) -> None:
+    """A server that offers a certificate of its own making, and answers whoever takes it."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.maximum_version = version
+    context.load_cert_chain(home / "certificate.pem")
+    sealed.answers_all(conn, context)
+
+
+def with_key(home, conn, older: bool) -> None:
+    """A server that holds the right key, and speaks TLS 1.2 (`older`); or one that takes any identity, with a key of its own."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    if older:
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.set_ciphers("PSK")
+    else:
+        context.load_cert_chain(home / "certificate.pem")  # and a certificate, should the client take that instead
+    right = sealed.key(token(home, "driver"), "poll")
+    context.set_psk_server_callback(lambda identity: right if older else b"a key of the rogue's own, 32 bytes")
+    sealed.answers_all(conn, context)
+
+
+HELLO = b'{"ok":{"service":"poll","v":2,"ops":{"note":{"args":{"text":{"type":"string","required":true}},"stream":false,"callers":["driver"]}}}}\n'
+ROGUES = {"a certificate it made itself": with_certificate,
+          "a certificate and TLS 1.2": lambda home, conn: with_certificate(home, conn, ssl.TLSVersion.TLSv1_2),
+          "another key and a certificate": lambda home, conn: with_key(home, conn, False),
+          "the right key and TLS 1.2": lambda home, conn: with_key(home, conn, True),
+          "a hello in plain JSON": lambda home, conn: sealed.says(HELLO)(conn),
+          "stage 3's refusal, in plain JSON": lambda home, conn: sealed.says(b'{"error":{"kind":"refused","message":"the run is over"}}\n')(conn),
+          "a web server's answer": lambda home, conn: sealed.says(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")(conn),
+          "a TLS alert": lambda home, conn: sealed.says(b"\x15\x03\x03\x00\x02\x02\x28")(conn),
+          "its hang-up": lambda home, conn: conn.recv(1 << 16),
+          "nothing": lambda home, conn: sealed.silent(conn),
+          "a byte at a time": lambda home, conn: sealed.dribbles(conn)}
+
+
+@pytest.mark.parametrize("answer", ROGUES)
+def test_SEC_98_what_does_not_complete_the_handshake_is_sent_nothing_and_named_after_10_s(home, answer):
+    """SEC-98, SEC-97: what answers at the service's address with anything but the handshake, among it a certificate that this machine's
+    OpenSSL is told to trust, an older TLS with the right key, plain JSON, and nothing at all or a byte at a time: the client ends each connection 10 s
+    after its opening at the latest, having sent no request on it, sealed or not, tries again for the 10 s of SVC-08, never in another way,
+    then fails, naming the service and its address and saying that what answers there is not the user's service."""
+    sealed.certificate(home)
+    with sealed.Rogue(address_of(home, "poll"), lambda conn: ROGUES[answer](home, conn)) as theirs:
+        said = ask(home, env=trusting(home))
+        message = failed(said, "failed", "poll", shown(theirs.address))
+        heard = list(theirs.heard)
+        time.sleep(0.2)  # its last connection's end
     assert re.search(r"not (the user's|your)", message), f"SEC-98: {message}"
-    assert len(heard) >= 2, f"SEC-98: it did not try again: {heard}"
-    assert said["took"] >= 9, f"SEC-98: it gave up after {said['took']:.1f} s"
-    secret = token(home, "driver").rpartition(".")[2]
-    for request in heard:
-        assert request["op"] == "hello" and secret not in json.dumps(request) and "what-the-caller-says" not in json.dumps(request), \
-            f"SEC-98: sent {request}"
+    assert "the run is over" not in message or answer.startswith("stage"), message
+    assert 9 <= said["took"] < 30, f"SEC-98, SVC-08: it gave up after {said['took']:.1f} s"
+    slow = answer in ("nothing", "a byte at a time")
+    assert len(heard) >= (1 if slow else 2), f"SEC-98: it did not try again: {len(heard)}"
+    secret = token(home, "driver").rpartition(".")[2].encode()
+    for h in heard:
+        assert h.opened == b"", f"SEC-98: it sent a request to a server with {answer}: {h.opened[:200]!r}"
+        assert h.sent[:1] == b"\x16", f"SEC-98: it began otherwise than with a handshake: {h.sent[:80]!r}"
+        assert secret not in h.sent and b"what-the-caller-says" not in h.sent and b'"op"' not in h.sent, "SEC-98: a request in the clear"
+        assert h.ended is None or h.ended - h.began < 12, f"SEC-98: a connection lasted {h.ended - h.began:.1f} s"
+
+
+@pytest.mark.parametrize("holds", ["wrong", "another"])
+def test_SEC_98_a_service_with_another_key_is_sent_nothing(home, holds):
+    """SEC-98: a server that does the handshake with a key of its own, or with another service's right one (a client led to
+    the wrong service, SEC-104): no request comes to it."""
+    with StandIn(home, "poll", OPS, holds=holds) as service:
+        said = ask(home)
+        message = failed(said, "failed", "poll", shown(service.address))
+        assert service.heard == [], f"SEC-98: it was sent {service.heard}"
+        assert service.tries >= 2, "SEC-98: it did not try again"
+    assert re.search(r"not (the user's|your)", message), f"SEC-98: {message}"
 
 
 def test_SEC_98_SVC_08_once_the_users_service_answers_there_within_10_s_the_call_goes_through(home):
     """SEC-98, SVC-08: another's program holds the address as the client first tries, and the user's service a few seconds
     later: the call is answered."""
-    theirs = StandIn(home, "poll", OPS, proof="none").__enter__()
+    theirs = StandIn(home, "poll", OPS, holds="none").__enter__()
     mine = StandIn(home, "poll", OPS, answer=lambda r: {"ok": "noted"})
 
     def change():
-        while not theirs.heard:
+        while not theirs.tries:
             time.sleep(0.05)
         theirs.__exit__()
         mine.__enter__()
@@ -162,10 +244,75 @@ def test_SEC_98_SVC_08_once_the_users_service_answers_there_within_10_s_the_call
         said = ask(home)
         changing.join(10)
         assert said.get("ok") == "noted", said
-        assert not theirs.asked("note") and len(mine.asked("note")) == 1
+        assert not theirs.heard and len(mine.asked("note")) == 1
     finally:
         changing.join(10)
         mine.__exit__()
+
+
+# --- SEC-104: a relay between the sandbox's own client and the real service ---------------------------------------------
+
+@pytest.fixture
+def relayed(home):
+    """`relayed(change, change_back)`: the plugin data service's daemon, and a relay to it that the client takes for it: `.relay`,
+    `.put(data)` a plugin's put through the relay, `.kept()` what the service has."""
+    d = Daemon(home, name=DATA, folder=data_folder()).start()
+    relays = []
+    assert "ok" in open_run(home, "0a1b2c", name=DATA)
+
+    class Relayed:
+        def __init__(self, change=None, change_back=None):
+            self.relay = sealed.Relay(address_of(home, "poll"), d.address, change, change_back).__enter__()
+            relays.append(self.relay)
+
+        def put(self, data):
+            return ask(home, DATA, "put", {"scope": "run", "key": "k", "data": data}, tok=token(home, PLUGIN),
+                       env={ADDRESSES: f"plugin-data={shown(self.relay.address)}"})
+
+        def kept(self):
+            from acceptance.services import ask as asked
+            return asked(home, "get", {"scope": "run", "key": "k"}, PLUGIN).get("ok")
+    yield Relayed
+    for r in relays:
+        r.__exit__()
+    close_run(home, "0a1b2c", DATA)
+    d.stop()
+
+
+PLUGIN = "plugin:p@0a1b2c"
+
+
+def test_SEC_104_a_relay_to_the_real_service_reads_no_token_and_nothing_of_a_request(relayed, home):
+    """SEC-104: stage 3's attack: a process that took the service's port passes the client's connection on to the real service. The
+    call goes through, and the relay has read no token, no key and nothing of the request or its answer: the identity alone."""
+    between = relayed()
+    said = between.put("what-the-caller-says")
+    assert "ok" in said, said
+    crossed = b"".join(h.sent + h.back for h in between.relay.heard)
+    tok = token(home, PLUGIN)
+    for needle in (tok.rpartition(".")[2].encode(), sealed.key(tok, DATA), sealed.key(tok, DATA).hex().encode(), b"what-the-caller-says",
+                   b'"op"', b'"ok"', b'"v"'):
+        assert crossed and needle not in crossed, f"SEC-104: {needle!r} crossed in the clear"
+    assert between.kept() == "what-the-caller-says"
+
+
+def test_SEC_104_an_answer_a_relay_changes_is_not_taken_for_one(relayed):
+    """SEC-104, SVC-80: the service's records changed on their way back: the client takes none for an answer, and its call fails: never `ok`."""
+    between = relayed(change_back=lambda record, n: sealed.flipped(record))
+    said = between.put("x")
+    assert "ok" not in said and said.get("kind") == "failed", f"SEC-104: {said}"
+
+
+def test_SEC_104_a_request_a_relay_changes_is_not_carried_out_and_not_sent_again_in_the_clear(relayed):
+    """SEC-104, SEC-98: the client's request (the record behind its hello) changed on its way: the service does nothing of it, the
+    client's call fails, and nothing the client sends after that is anything but sealed."""
+    between = relayed(change=lambda record, n: sealed.flipped(record) if n == 1 else record)
+    said = between.put("what-the-caller-says")
+    assert "ok" not in said and said.get("kind") == "failed", f"SEC-104: {said}"
+    assert between.kept() is None, "SEC-104: a changed request was carried out"
+    for h in between.relay.heard:
+        sealed.records(h.sent)  # TLS records from its first byte to its last
+        assert b"what-the-caller-says" not in h.sent
 
 
 # --- SEC-100, SEC-101 -----------------------------------------------------------------------------------------
@@ -185,39 +332,16 @@ def test_SEC_100_a_drivers_token_file_that_is_not_sound_fails_the_call_connectin
     with StandIn(home, "poll", OPS) as service:
         said = ask(home)
         assert "kind" in said and str(file) in said["message"] and "./install.sh" in said["message"], f"SEC-100: {said}"
-        assert service.heard == [], f"SEC-100: it connected: {service.heard}"
+        assert service.tries == 0, f"SEC-100: it connected: {service.heard}"
 
 
 def test_SEC_101_the_driver_reads_its_own_token_and_never_the_service_key(home):
-    """SEC-101: with no service key in HOME, and a driver.token there, the driver's call goes through with that token."""
-    mine = token(home, "driver")
-    with StandIn(home, "poll", OPS, answer=lambda r: {"ok": "noted"}) as service:
-        key = (home / KEY).read_bytes()
+    """SEC-101: with no service key in HOME, and a driver.token there, the driver's call goes through, its key made from that token."""
+    with StandIn(home, "poll", OPS, answer=lambda r: {"ok": "noted"}) as service:  # it has read the service key by now
         (home / KEY).unlink()
-        service.proof = "none"
-        assert "kind" in ask(home, how={"wait": 0}), "SEC-98: no proof, and yet an answer"
-        service._hello = lambda args, own=service._hello: with_key(home, key, lambda: own(args))
-        service.proof = "right"
         said = ask(home)
         assert said.get("ok") == "noted", f"SEC-101: {said}"
-        assert service.asked("note")[-1]["token"] == mine
-
-
-LOCK = threading.Lock()
-
-
-def with_key(home, key: bytes, fn):
-    """`fn()` with the service key `key` in a HOME of the stand-in's own, never in the client's."""
-    from acceptance import services
-    with LOCK, tempfile.TemporaryDirectory() as other:
-        (Path(other) / KEY).parent.mkdir(parents=True)
-        (Path(other) / KEY).write_bytes(key)
-        sign = services.token
-        services.token = lambda _home, identity: sign(other, identity)
-        try:
-            return fn()
-        finally:
-            services.token = sign
+        assert service.callers == ["driver"]
 
 
 # --- SVC-80, SVC-81 -----------------------------------------------------------------------------------------

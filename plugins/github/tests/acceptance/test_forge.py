@@ -12,6 +12,8 @@ import socket
 
 import pytest
 
+from acceptance.services import EXECUTOR
+
 PR = 5
 CREATE, MERGE = "forge.create-branch", "forge.merge"
 
@@ -48,9 +50,9 @@ def test_GH_26_merge_is_provided_by_the_github_plugin_with_the_host_token(forge)
     assert {r[2] for r in f.github.rest()} == {f.host_token}
 
 
-def test_GH_26_PLG_58_the_github_calls_are_made_by_a_job_of_the_polling_service(forge):
-    """GH-26, PLG-58: every call GitHub gets for a forge operation comes from a job of the polling
-    service (its daemon among the caller's ancestors), none from the driver's own process."""
+def test_GH_26_PLG_58_JOB_01_the_github_calls_are_made_by_a_job_of_the_users_executor(forge):
+    """GH-26, PLG-58, JOB-01: every call GitHub gets for a forge operation comes from a job the polling service has the
+    user's job executor run (the executor among the caller's ancestors), none from the driver's own process."""
     f = forge
     f.github.pull(PR)
     f.provided(CREATE, {"name": f.integration})
@@ -60,8 +62,7 @@ def test_GH_26_PLG_58_the_github_calls_are_made_by_a_job_of_the_polling_service(
     for method, path, _, _, line in asked:
         assert line, f"{method} {path}: the caller could not be told"
         assert line[0][0] != os.getpid(), f"{method} {path}: asked by the driver's own process"
-        assert any("services/poll/host/daemon.py" in cmd for _, cmd in line), \
-            f"{method} {path}: not asked by a job of the polling service: {line}"
+        assert any(EXECUTOR in cmd for _, cmd in line), f"{method} {path}: not asked by a job of the executor's: {line}"
 
 
 def test_GH_26_the_github_plugin_not_enabled_for_the_group_provides_nothing(forge):

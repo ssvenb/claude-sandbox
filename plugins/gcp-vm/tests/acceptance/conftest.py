@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import STATE, run_entries
+from acceptance.services import DATA, STATE, close_run, run_entries
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -283,6 +283,10 @@ class Gcp:
     def start(self, **env):
         """The run's host stage. A broker of before that it stops is reaped here, as its run's process
         (this one: the stage ran in it) would be: no zombie for the new start to wait 10 s on."""
+        before = self.stages.get(env.get("RUN_ID") or "abc123")
+        if before is not None and getattr(before, "credentials", None) is not None:  # its process gone: the run is held no more
+            for name in ("sessions", "credentials", DATA):
+                close_run(self.sb.home, before.credentials.run, name)
         earlier = list(self.pids | set(self._announced().values()))
         done = threading.Event()
 

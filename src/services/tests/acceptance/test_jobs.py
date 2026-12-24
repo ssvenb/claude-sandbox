@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from acceptance.services import (CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, AGENT, Daemon, Executor, ask, close_run, open_run, token,
+from acceptance.services import (ADDRESSES, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, AGENT, Daemon, Executor, ask, close_run, open_run, token,
                                  until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -90,7 +90,7 @@ def test_SVC_41_SVC_44_SVC_45_JOB_05_a_runs_job_goes_to_its_executor_with_its_en
         minting = Asked(home, "mint", {"run": RUN})
         job = executor.job()
         assert (job["kind"], job["args"]) == ("mint", ["plugin", "p", "key"]), job
-        assert job["env"] == ENV, f"SVC-44: {job['env']}"
+        assert job["env"] == {ADDRESSES: job["env"].get(ADDRESSES), **ENV}, f"SVC-44: {job['env']}"
         mine = token(home, f"plugin:p@{RUN}")
         assert job["tokens"] == {f"plugin:p@{RUN}": mine}, f"SVC-45: {list(job['tokens'])}"
         assert job.get("timeout") == 7 and isinstance(job["id"], str), job

@@ -191,13 +191,16 @@ class Proxy:
 
     def __init__(self, home: Path, run: str, routes: list, upstream: Upstream, env: dict):
         from acceptance.credproxy import has_service, missing, open_run, served
-        from acceptance.services import AGENT
+        from acceptance.services import AGENT, EXECUTOR, RunsExecutor, has_executor
         assert has_service(), missing()
+        assert has_executor(), f"JOB-01, CPX-03: no job executor ({EXECUTOR}) to run the provider's job"
         self.home, self.run = home, run
         for r in routes:
             r["upstream"] = upstream.url
         open_run(home, run, env, service=AGENT[1])
         open_run(home, run, env)
+        # The run's job executor, which the sandbox service would start (JOB-02): the run is not open there.
+        self.executor = RunsExecutor(home, run, env).start()
         self.sockets = served(home, f"agent:claude@{run}", "claude", routes, env)
 
     @property
@@ -214,6 +217,7 @@ class Proxy:
     def stop(self):
         from acceptance.credproxy import close_run
         from acceptance.services import AGENT
+        self.executor.stop()
         for service in (None, AGENT[1]):
             try:
                 close_run(self.home, self.run, *(() if service is None else (service,)))

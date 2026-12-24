@@ -542,8 +542,10 @@ HOLDS: dict = {}  # (home, service, run): the Hold of a run open_run() opened, u
 
 def open_run(home, run: str, env: dict | None = None, name: str = "credentials", hold: bool = True, **args):
     """The run `run` opened on the service `name` as the driver (`open_run`, no process ID in it: SVC-82) and, unless
-    `hold` is false, held open from then on as a run's process holds it (SVC-76): open_run's answer."""
-    said = ask(home, "open_run", {"run": run, "env": dict(env or {}), **args}, name=name)
+    `hold` is false, held open from then on as a run's process holds it (SVC-76): open_run's answer. Its environment has the
+    addresses its driver reached the services at, as a run's has (its shell's, INST-92): its jobs go by them too."""
+    env = {ADDRESSES: value_of({n: address_of(home, n)[1] for n in PORTS}), **(env or {})}
+    said = ask(home, "open_run", {"run": run, "env": env, **args}, name=name)
     if hold and isinstance(said, dict) and "ok" in said:
         HOLDS[(str(home), name, run)] = Hold(home, run, name).ok()
     return said

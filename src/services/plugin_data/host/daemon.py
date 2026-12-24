@@ -19,6 +19,7 @@ its polling job's (`plugin:<name>`), each on that plugin's entries alone (DATA-0
     list(scope, prefix?)         the scope's keys, sorted (with a prefix: those that start with it)
     remove(scope, key)           the entry gone; none there: nothing changes
     append(scope, key, line)     the line (and a newline) added at the entry's end, made where there is none
+    runs()                       {run: whether it is open here} of each run the plugin has an entry of (DATA-13)
     path(scope, key)             a working copy of the entry, for a host program that reads a file (DATA-04);
                                  None where there is none
 
@@ -92,13 +93,21 @@ class PluginData(Service):
         self.locks_lock = threading.Lock()
         self.copied: set = set()  # (plugin, run or None, key): the entries that have a working copy
         keyed = {"scope": "string", "key": "string", "run": ("string", False)}
-        self.op("put", args={**keyed, "data": "string"}, callers=CALLERS)(self.put)
-        self.op("get", args=keyed, callers=CALLERS)(self.get)
-        self.op("list", args={"scope": "string", "prefix": ("string", False), "run": ("string", False)},
-                callers=CALLERS)(self.list)
-        self.op("remove", args=keyed, callers=CALLERS)(self.remove)
-        self.op("append", args={**keyed, "line": "string"}, callers=CALLERS)(self.append)
-        self.op("path", args=keyed, callers=CALLERS)(self.path)
+
+        def op(name, **how):  # an agent's code has no entries, whatever a plugin is called
+            def declared(fn):
+                def ask(call, **args):
+                    call.caller.plugin_only(name)
+                    return fn(call, **args)
+                self.op(name, callers=CALLERS, **how)(ask)
+            return declared
+        op("put", args={**keyed, "data": "string"})(self.put)
+        op("get", args=keyed)(self.get)
+        op("list", args={"scope": "string", "prefix": ("string", False), "run": ("string", False)})(self.list)
+        op("remove", args=keyed)(self.remove)
+        op("append", args={**keyed, "line": "string"})(self.append)
+        op("path", args=keyed)(self.path)
+        op("runs")(self.its_runs)
 
     def namespace(self, env):
         return Storage("plugin-data", {**RUNS, "run-entries": ("log", 3), "entries": ("log", 2)}, env)
@@ -218,6 +227,11 @@ class PluginData(Service):
             if key.startswith(prefix):
                 found.setdefault(of, []).append(key)
         return found if every else next(iter(found.values()), [])
+
+    def its_runs(self, call):
+        """DATA-13: the runs the caller's plugin has an entry of, each with whether it is open."""
+        found = {run for _, run, _ in self.kept("log.list", collection="run-entries", under=[call.caller.name])}
+        return {run: run in self.runs for run in sorted(found)}
 
     def remove(self, call, scope, key, run=None):
         entry = self.entry(call, scope, key, run)

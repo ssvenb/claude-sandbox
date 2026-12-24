@@ -3,18 +3,20 @@ function per op of its daemon (daemon.py), each taking the op's args and returni
 raising the service's Error (.kind, .message). The standard library alone.
 
     service = AgentService(token, env)     token: the caller's (a run's plugin's or agent's); None: the driver
-    service.open_run(run, pid, env); service.close_run(run); service.forget_run(run)   the driver's
+    service.open_run(run, env); service.close_run(run); service.forget_run(run)   the driver's, and what it asks of
+    service.signed_in(agent), sign_in(agent), sign_in_code(agent, code), suggest(agent), models(agent, group)
+                                           the agents' commands on this machine (AGS-11)
     service.agent_auth_provide(); service.agent_auth_provided()
     service.agent_home_handed(entries); service.agent_home_spec()
     service.agent_home(); service.agent_home_copy(source, target, exclude)
     service.agent_home_put(path, data); service.agent_home_remove(path); service.agent_home_prune(keep)
-    service.agent_login_put(path, key, value, entry, lock)   the user's login file, refreshed (AGS-08)
+    service.agent_login_put(path, key, value, entry)   the user's login file, refreshed (AGS-08)
 
 A run's hooks and this service: how plugins and the agent reach each other on YOUR machine
 without either knowing the other, and where an agent keeps its files. A plugin never reads an
 agent's files or variables, and an agent's agent.py never reads a plugin's: what one has for the other
 goes through the agent service's daemon (daemon.py), each call as the hook's plugin or agent of the
-run (`helpers.identity()`, its token under the user's service key).
+run (`helpers.identity()`, with the token its job was handed).
 
     the agent says (the agent interface, for it)       a plugin reads
     agent_home_handed(helpers, entries)                agent_home_spec(helpers): the agent's home (its
@@ -35,11 +37,10 @@ settings, the launch command, who the agent is.
 """
 from __future__ import annotations
 
-import os
+from .client import Client, Error, token_of  # noqa: F401  what a caller tells a refusal by
 
-from .client import Client, Error, sign  # noqa: F401  (sign: a caller's token)
-
-SERVICE = "agent"  # its name, and its directory's (SVC-10)
+SERVICE = "agent"  # its name (SVC-71)
+SIGN_IN = 150.0  # seconds a sign-in's code may take: its command, then its follow-up hooks
 
 
 class AgentService:
@@ -50,15 +51,33 @@ class AgentService:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, pid: int, env: dict) -> dict:
-        return self.client.call("open_run", run=run, pid=pid, env=env)
+    def open_run(self, run: str, env: dict) -> dict:
+        return self.client.call("open_run", run=run, env=env)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)
 
-    def forget_run(self, run: str) -> None:
-        """The run deleted for good (SVC-36): its home copy gone (AGS-05)."""
-        self.client.call("forget_run", run=run)
+    def forget_run(self, run: str) -> list:
+        """The run deleted for good (SVC-36): its home copy gone (AGS-05), every agent's forget-run hooks run (AGS-12):
+        what failed of them, as "<agent>: why"."""
+        return self.client.call("forget_run", run=run) or []
+
+    def signed_in(self, agent: str) -> bool:
+        return bool(self.client.call("signed_in", agent=agent))
+
+    def sign_in(self, agent: str) -> str:
+        """The link the agent's sign-in prints."""
+        return self.client.call("sign_in", agent=agent)
+
+    def sign_in_code(self, agent: str, code: str) -> str:
+        """The code that page ended on: signed in, what failed of the agent's follow-up ("": nothing)."""
+        return self.client.call("sign_in_code", agent=agent, code=code)
+
+    def suggest(self, agent: str) -> dict:
+        return self.client.call("suggest", agent=agent)
+
+    def models(self, agent: str, group: str) -> dict:
+        return self.client.call("models", agent=agent, group=group)
 
     # --- a run's plugins' and agent's (AGS-01..AGS-04) -----------------------------------------------
 
@@ -89,12 +108,8 @@ class AgentService:
     def agent_home_prune(self, keep) -> None:
         self.client.call("agent_home_prune", keep=[str(k) for k in keep])
 
-    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
-        """AGS-08: `lock`, the login file's directory's descriptor whose lock the caller holds, handed with it."""
-        _, fds = self.client.exchange("agent_login_put", {"path": str(path), "key": key, "value": value, "entry": entry},
-                                      [] if lock is None else [lock])
-        for fd in fds:
-            os.close(fd)
+    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None) -> None:
+        self.client.call("agent_login_put", path=str(path), key=key, value=value, entry=entry)
 
 
 # --- what a run's hook says to it and asks of it ---------------------------------------------------------
@@ -107,7 +122,7 @@ def service(helpers) -> AgentService:
     opener = helpers.spec.state.get(OPEN)
     if opener is not None:
         opener()
-    return AgentService(sign(helpers.identity(), helpers.env), helpers.env)
+    return AgentService(token_of(helpers.identity(), helpers.env), helpers.env)
 
 
 def agent_home_handed(helpers, entries) -> None:

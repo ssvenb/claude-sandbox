@@ -2,8 +2,7 @@
 SVC-48): how the driver interface (layer 5) reaches the sessions and a run's spec, and how a run's job
 calls back. No client starts the service's daemon: it is its systemd user unit (INST-142, SVC-08).
 
-    c = Client()                 the sandbox service of this HOME (its socket in
-                                 $HOME/.local/state/claude-sandbox/sessions, INST-141), as the driver
+    c = Client()                 the sandbox service at its address (SVC-71), as the driver
     c.start(argv=…, cwd=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
@@ -13,7 +12,8 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
                                        terminal session {"o": base64}, and the stream takes send()
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
 
-    r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, container, close_run) or
+    r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, hold_run, container, close_run; a
+                                 plugin's page_command, page_server and page_forget: SBX-22..SBX-25) or
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container)
 
@@ -26,17 +26,16 @@ A refusal of a Client's is the sessions' own exception: NotFound, Conflict, Valu
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
-from services.interface import wire
 from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
                                             pictures)  # hears a refusal as, and checks a first message with
 
 from . import client as interface
-from .client import Error, own_token
+from .client import TOKEN_VARIABLE, Error, own_token
 
-SERVICE = "sandbox"  # its name (its directory: sessions, SVC-10)
-BUILD = 3600.0  # seconds an image's build may take
+SERVICE = "sandbox"  # its name (SVC-71)
+BUILD = 3600.0  # seconds an image's build may take, a page server's among them (VS Code's)
+PAGE = 60.0  # seconds a page command may take: its own 20 (SBX-22), and its executor's 10 to be there
 
 
 class Failed(Exception):
@@ -80,15 +79,11 @@ class Stream:
 
 
 class Client:
-    """The sandbox service as the driver: its sessions (SBX-07). `folder` is where its socket is,
-    where not under this process's HOME; `spawn` is kept for its callers and starts nothing (INST-142)."""
+    """The sandbox service as the driver, at its address in `env`: its sessions (SBX-07)."""
 
-    def __init__(self, folder=None, spawn=False, env=None):
+    def __init__(self, env=None):
         self.env = dict(os.environ if env is None else env)
-        self.dir = Path(folder) if folder else wire.directory(SERVICE, self.env)
-        self.spawn = spawn
         self.service = interface.Client(SERVICE, None, self.env)
-        self.service.folder = self.dir
 
     def call(self, op, **args):
         try:
@@ -153,9 +148,6 @@ class Client:
         while the run is open (WEB-305). None where no such run is open."""
         return self.call("run_plugins", run=run) if run else None
 
-    def shutdown(self):
-        """The daemon is its unit's (INST-142): nothing here stops it."""
-
 
 class Records:
     """The records the sandbox service keeps for the driver interface (SBX-17), of the HOME of `env`: a record is
@@ -200,9 +192,6 @@ class RunSandbox:
     def call(self, op: str, /, **args):
         return self.client.call(op, **args)
 
-    def exchange(self, op: str, args: dict, fds=()):
-        return self.client.exchange(op, args, fds)
-
     @classmethod
     def own(cls, env=None) -> "RunSandbox":
         """As the plugin of the run whose token this process was handed (SVC-32, SVC-67): a program a
@@ -210,17 +199,21 @@ class RunSandbox:
         env = dict(os.environ if env is None else env)
         token = own_token(env)
         if token is None:
-            raise Error("refused", f"no service token in {wire.TOKEN_VARIABLE}: this program is a plugin's, run for a run")
+            raise Error("refused", f"no service token in {TOKEN_VARIABLE}: this program is a plugin's, run for a run")
         return cls(token, env)
 
     # --- the driver's -------------------------------------------------------------------------------
 
-    def open_run(self, run: str, pid: int, env: dict, job: list | None = None, plugins: list | None = None,
-                 agent: str | None = None, fds=()) -> dict:
-        """Opens the run (SVC-34), its job started where `job` names the driver interface's command
-        (SBX-01), its standard output and error `fds`: {"dir": its directory}."""
-        return self.client.exchange("open_run", {"run": run, "pid": pid, "env": env, "job": job, "plugins": plugins,
-                                                 "agent": agent}, fds)[0]
+    def open_run(self, run: str, env: dict, plugins: list | None = None, agent: str | None = None,
+                 executor: list | None = None) -> dict:
+        """Opens the run (SVC-34), its job executor started where `executor` names the driver interface's
+        command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory}."""
+        return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor)
+
+    def hold_run(self, run: str) -> interface.Stream:
+        """The run held open for as long as the stream is (SVC-76), on which what the run's job prints comes:
+        {"out" | "err": base64} each (SBX-20)."""
+        return self.client.stream("hold_run", run=run)
 
     def declarations(self, run: str, wait: int = 30) -> dict | None:
         """What the run's job's plugins and agent declare once loaded ({credentials, providers}), None until then."""
@@ -243,6 +236,20 @@ class RunSandbox:
 
     def forget_run(self, run: str) -> None:
         self.client.call("forget_run", run=run)
+
+    def page_command(self, run: str, plugin: str, name: str, arg: str | None = None):
+        """The JSON the plugin's page command `name` prints for the run (SBX-22), `arg` in place of a last `{arg}`."""
+        return interface.Client(SERVICE, self.client.token, self.client.env, timeout=PAGE).call(
+            "page_command", run=run, plugin=plugin, name=name, arg=arg)
+
+    def page_server(self, run: str, plugin: str) -> dict:
+        """Where the plugin's page server for the run listens ({"unix": path}), started where it does not run (SBX-23)."""
+        return interface.Client(SERVICE, self.client.token, self.client.env, timeout=BUILD).call("page_server", run=run, plugin=plugin)
+
+    def page_forget(self, run_id: str, plugins: list) -> list:
+        """The run of that RUN_ID deleted: each plugin's page server run once to remove what it kept of it (SBX-25):
+        what failed, as "<plugin>: why"."""
+        return self.client.call("page_forget", run_id=run_id, plugins=list(plugins))
 
     def runtime_ready(self, env: dict | None = None) -> bool:
         """Whether what runs the containers answers, asked in the environment `env` (after a boot it may take a while)."""
@@ -272,9 +279,9 @@ class RunSandbox:
     def pass_build_arg(self, name: str, value: str) -> None:
         self.client.call("pass_build_arg", name=name, value=value)
 
-    def pass_socket(self, name: str, container_dir: str) -> tuple:
-        """({"dir": the socket's directory}, [the listening socket's descriptor, the caller's to close]) (SBX-06)."""
-        return self.client.exchange("pass_socket", {"name": name, "container_dir": container_dir})
+    def pass_socket(self, name: str, container_dir: str) -> dict:
+        """{"dir": the directory made for the socket `name`, mounted at `container_dir`} (SBX-06)."""
+        return self.client.call("pass_socket", name=name, container_dir=container_dir)
 
     def pass_data_dir(self, container_dir: str, read_only: bool = False) -> dict:
         return self.client.call("pass_data_dir", container_dir=container_dir, read_only=read_only)

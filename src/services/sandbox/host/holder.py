@@ -2,39 +2,37 @@
 """Holds one session's process, so that it outlives the session daemon (sessions.py: a restart, an
 update) and whichever driver started it.
 
-    holder.py HOME SESSION [--pty ROWSxCOLS] -- ARGV...
+    holder.py HOME ADDRESSES SESSION [--pty ROWSxCOLS] -- ARGV...
 
 Runs ARGV on pipes (a chat: stdout and stderr merged), or with --pty on a terminal of its own of
 that size (a run someone attaches their terminal to), in a session of its own, and keeps all it
 prints in the log `output` of the sandbox service's namespace of the storage port, that of the daemon's
-HOME (the process it holds may have another). The daemon talks to it over `sock` in the session's directory in
-JSON lines. Its first line is
-{"from": N}: the output from byte N on (negative: the last -N bytes), answered by {"from": M}
-(where it really starts) and then {"o": base64} as it comes; then {"in": base64} and
-{"eof": true} (closes its stdin; nothing on a terminal, which is hung up instead) go the other way,
-and {"size": [rows, cols]} for a terminal that changed its size. Once the process has ended, a client is
-told {"exit": code} after its output, and the holder leaves (the record `exits` has the code too) — not
-before a client has heard it, so a daemon that was away when it ended still learns how.
+HOME; ADDRESSES is the services' addresses as the daemon has them (the process it holds may have others).
 
-A session the daemon has given up (it waits only so long for the socket) is nobody's: its record `sessions` is
-gone. The holder starts nothing for one, and while no client is there it looks whether its session is still kept:
-where it is not, the process is hung up, which has a run end its container and hooks, killed where that does not
-end it, and nothing of the session is left.
+It has the token of `holder@<session>` in its environment, which the process it holds does not get, and
+connects with it to the sandbox service (SBX-27), again and again where that goes: the op `hold_session`,
+a stream whose first answer {"from": N} says from which byte of the output on the service wants it. Then the
+holder sends {"o": base64} as it comes and, once the process has ended, {"exit": code} (the record `exits` has
+the code too), and the service {"in": base64}, {"eof": true} (closes its stdin; nothing on a terminal, which is
+hung up instead), {"size": [rows, cols]} for a terminal that changed its size, and {"hangup": true}, which stops
+it. The holder leaves once the service has ended the stream: it has heard how the process ended.
+
+A session the service does not keep, or has taken as ended (SBX-28), it refuses: then the process is hung up,
+which has a run end its container and hooks, killed where that does not end it (SBX-29), and nothing the holder
+kept of the session is left.
 """
 import base64
 import fcntl
-import json
 import os
 import queue
-import select
 import signal
-import socket
-import subprocess
 import struct
+import subprocess
 import sys
 import termios
 import threading
 import time
+import traceback
 from pathlib import Path
 
 if __name__ == "__main__":  # as the daemon starts it: the core's packages, from this checkout
@@ -42,11 +40,12 @@ if __name__ == "__main__":  # as the daemon starts it: the core's packages, from
 
 from orchestration.host.storage import PortError, Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
+from services.interface.connection import Unreachable, greet  # noqa: E402
 
-KEEPS = {"output": ("log", 1), "processes": ("record", 1), "exits": ("record", 1)}  # what it keeps of its session, by id
-SESSIONS = {"sessions": ("record", 1)}  # who the session is, the daemon's to put and remove
-LOOK = 1.0  # seconds between two looks, while no client is there, at whether the session is still kept
+KEEPS = {"output": ("log", 1), "exits": ("record", 1)}  # what it keeps of its session, by id
 HANGUP = 75  # seconds a process hung up has to end (a run's exit hooks have 60: SBX-05)
+AGAIN = 0.5  # seconds between two tries to reach the service (SBX-27: at least one a second)
+PART = 1 << 18  # bytes of output sent at once: a line of the wire is at most 1 MiB
 
 
 def resize(fd, rows, cols):
@@ -66,161 +65,190 @@ def on_terminal(argv, rows, cols):
     return child, ours
 
 
-def end(child, out_fd):
-    """The process and its group hung up, then killed; what it still prints is read away, so that it can end."""
-    def drain():
+class Holder:
+    """The process of session `session`, its output kept in `store`, and the connection that tells the service of it."""
+
+    def __init__(self, store, session: str, argv: list, size=None):
+        self.store, self.session, self.terminal = store, session, size is not None
+        if self.terminal:
+            self.child, self.out = on_terminal(argv, *size)
+            self.into = self.out
+        else:
+            self.child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          start_new_session=True)  # a group of its own, to stop as one
+            self.out, self.into = self.child.stdout.fileno(), self.child.stdin.fileno()
+        self.changed = threading.Condition()  # over what follows
+        self.printed = 0     # bytes of output kept so far
+        self.code = None     # how the process ended, once it has and all it printed is kept
+        self.given_up = False  # the service refused the session: nothing more is kept of it
+        self.inbox: queue.Queue = queue.Queue()
+
+    def ask(self, op, collection, **fields):
+        return self.store.ask(op, {"collection": collection, "key": [self.session], **fields})
+
+    # --- the process ------------------------------------------------------------------------------------
+
+    def feed(self):
+        """Its input, in a thread of its own: a big prompt (pictures) must not stop the output being read."""
+        while (data := self.inbox.get()) is not None:
+            try:
+                while data:
+                    data = data[os.write(self.into, data):]
+            except OSError:
+                return
+        if not self.terminal:  # a terminal is read from the same end: it is hung up, not closed
+            os.close(self.into)
+
+    def read(self):
+        """What it prints, kept as it comes, and how it ended. Where it cannot be kept the holder ends, and the
+        session with it, its process hearing of it as its output closes."""
         try:
-            while os.read(out_fd, 65536):
-                pass
-        except OSError:
-            pass
-    threading.Thread(target=drain, daemon=True).start()
-    for sig, wait in ((signal.SIGHUP, HANGUP), (signal.SIGKILL, None)):
+            self._read()
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+
+    def _read(self):
+        while True:
+            try:
+                data = os.read(self.out, 1 << 16)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            if not self.given_up:
+                self.ask("log.append", "output", data=data)
+            with self.changed:
+                self.printed += len(data)
+                self.changed.notify_all()
+        code = self.child.wait()  # what ended it, as waitstatus_to_exitcode() has it: -N for signal N
+        if not self.given_up:
+            self.ask("record.put", "exits", value=code)
+        with self.changed:
+            self.code = code
+            self.changed.notify_all()
+        self.inbox.put(None)
+
+    def signal(self, sig):
+        """To the process and its group, which this process started."""
         try:
-            os.killpg(child.pid, sig)
+            os.killpg(self.child.pid, sig)
         except ProcessLookupError:
             pass
+
+    # --- the service --------------------------------------------------------------------------------------
+
+    def serve(self, token: str, env: dict) -> None:
+        """Connected to the service until it has heard how the process ended, or refuses the session."""
+        while True:
+            try:
+                conn = greet("sandbox", token, env, wait=0)
+            except Unreachable:
+                time.sleep(AGAIN)
+                continue
+            try:
+                conn.send("hold_session", {"session": self.session, "printed": self.printed})
+                start = conn.answer("hold_session")["from"]
+                conn.sock.settimeout(None)
+                if self.attached(conn, start):
+                    return
+            except Unreachable:
+                pass
+            except wire.Error as e:
+                if e.kind == "refused":
+                    self.give_up(e.message)
+                    return
+                print(f"session {self.session}: the sandbox service: {e.message}; it is asked again", file=sys.stderr, flush=True)
+            finally:
+                conn.close()
+            time.sleep(AGAIN)
+
+    def attached(self, conn, at: int) -> bool:
+        """The output from byte `at` on told as it comes, and what the service says done, until the connection ends:
+        whether the service ended it, having heard how the process ended."""
+        gone = threading.Event()
+        over = threading.Event()
+
+        def hear():
+            try:
+                while line := conn.lines.readline():
+                    said = wire.decode(line)
+                    if "event" in said:
+                        self.told(said["event"])
+                    elif "end" in said:
+                        over.set()
+                        break
+            except (OSError, ValueError):
+                pass
+            gone.set()
+            with self.changed:
+                self.changed.notify_all()
+        hearing = threading.Thread(target=hear, daemon=True)
+        hearing.start()
         try:
-            child.wait(wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+            while not gone.is_set():
+                with self.changed:
+                    self.changed.wait_for(lambda: gone.is_set() or self.printed > at or self.code is not None)
+                    code, printed = self.code, self.printed
+                if at < printed:
+                    data = self.ask("log.read", "output", start=at, most=PART)["data"]
+                    conn.sock.sendall(wire.encode({"o": base64.b64encode(data).decode()}))
+                    at += len(data)
+                elif code is not None:
+                    conn.sock.sendall(wire.encode({"exit": code}))
+                    gone.wait()
+        except OSError:
+            pass
+        return over.is_set() and self.code is not None
+
+    def told(self, message: dict) -> None:
+        """What the service sends the process."""
+        if "in" in message:
+            self.inbox.put(base64.b64decode(message["in"]))
+        elif message.get("eof"):
+            self.inbox.put(None)
+        elif message.get("hangup"):
+            self.signal(signal.SIGHUP)
+        elif self.terminal and "size" in message:
+            try:
+                resize(self.out, int(message["size"][0]), int(message["size"][1]))
+            except (OSError, ValueError, TypeError, IndexError, struct.error):
+                pass
+
+    def give_up(self, why: str) -> None:
+        """SBX-29: the process hung up, then killed; nothing kept of a session that is not there."""
+        print(f"session {self.session}: {why}: it is ended", file=sys.stderr, flush=True)
+        self.given_up = True
+        for sig, wait in ((signal.SIGHUP, HANGUP), (signal.SIGKILL, None)):
+            if self.code is None:
+                self.signal(sig)
+            with self.changed:
+                if self.changed.wait_for(lambda: self.code is not None, wait):
+                    break
+        if self.ask("record.get", "sessions") is None:  # not one that has ended, whose record says how it was
+            for collection, (shape, _) in KEEPS.items():
+                self.ask(f"{shape}.remove", collection)
 
 
 def main():
-    home, session, *rest = sys.argv[1:]
-    store = Storage("sandbox", {**KEEPS, **SESSIONS}, {"HOME": home})
-    folder = wire.directory("sandbox", {"HOME": home}) / session
-
-    def given_up():
-        """Whether the session is kept no more; not where that cannot be read."""
-        try:
-            return store.ask("record.get", {"collection": "sessions", "key": [session]}) is None
-        except PortError:
-            return False
-    if given_up():
+    home, addresses, session, *rest = sys.argv[1:]
+    token = os.environ.pop(wire.TOKEN_VARIABLE)  # the holder's: the process it holds has none of it (SVC-32)
+    store = Storage("sandbox", {**KEEPS, "sessions": ("record", 1)}, {"HOME": home})  # `sessions`: the daemon's to put and remove
+    try:
+        kept = store.ask("record.get", {"collection": "sessions", "key": [session]}) is not None
+    except PortError:
+        kept = True
+    if not kept:
         sys.exit(f"session {session} is not kept any more: nothing is started")
-    terminal = rest[0] == "--pty"
-    if terminal:
-        rows, cols = (int(n) for n in rest[1].split("x"))
-        child, out_fd = on_terminal(rest[3:], rows, cols)
-        in_fd = out_fd
+    if rest[0] == "--pty":
+        holder = Holder(store, session, rest[3:], tuple(int(n) for n in rest[1].split("x")))
     else:
-        child = subprocess.Popen(rest[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 start_new_session=True)  # a group of its own, to stop as one
-        out_fd, in_fd = child.stdout.fileno(), child.stdin.fileno()
-    store.ask("log.append", {"collection": "output", "key": [session], "data": b""})  # there from the start, though it prints nothing
-    store.ask("record.put", {"collection": "processes", "key": [session], "value": child.pid})
+        holder = Holder(store, session, rest[1:])
+    holder.ask("log.append", "output", data=b"")  # there from the start, though it prints nothing
+    for work in (holder.feed, holder.read):
+        threading.Thread(target=work, daemon=True).start()
+    holder.serve(token, {wire.ADDRESSES: addresses})
 
-    # Input goes through a thread: a big prompt (pictures) must not stop the output being read.
-    inbox = queue.Queue()
-
-    def feed():
-        while (data := inbox.get()) is not None:
-            try:
-                while data:
-                    data = data[os.write(in_fd, data):]
-            except OSError:
-                return
-        if not terminal:  # a terminal is read from the same end: it is hung up, not closed
-            os.close(in_fd)
-    threading.Thread(target=feed, daemon=True).start()
-
-    def since(n):
-        printed = store.ask("log.read", {"collection": "output", "key": [session], "start": n})
-        return printed["start"], printed["data"]
-
-    server = socket.socket(socket.AF_UNIX)
-    os.chdir(folder)  # a socket's path is at most 108 bytes: bound here by its name alone
-    server.bind("sock")
-    server.listen()
-    clients = {}  # socket → [what it sent that is not a whole line yet, attached?]
-    code = None
-
-    def send(c, message):
-        try:
-            c.sendall(json.dumps(message).encode() + b"\n")
-            return True
-        except OSError:
-            c.close()
-            clients.pop(c, None)
-            return False
-
-    def told(heard):
-        """Once the process has ended, the clients that have heard it all are done with, and so are
-        we: every one of `heard`, not the first alone (a daemon on its way out and the one that
-        takes its place may both be attached for a moment)."""
-        if code is not None and [c for c in list(heard) if send(c, {"exit": code})]:
-            (folder / "sock").unlink(missing_ok=True)
-            sys.exit(0)
-
-    def attached():
-        return [c for c, (_, on) in clients.items() if on]
-
-    looked = time.monotonic()
-    while True:
-        ready, _, _ = select.select([server, *clients] + ([out_fd] if code is None else []), [], [], None if clients else LOOK)
-        if not clients and server not in ready and time.monotonic() - looked >= LOOK:
-            looked = time.monotonic()
-            if given_up():
-                server.close()
-                if code is None:
-                    end(child, out_fd)
-                (folder / "sock").unlink(missing_ok=True)
-                (folder / "log").unlink(missing_ok=True)
-                for collection, (shape, _) in KEEPS.items():
-                    store.ask(f"{shape}.remove", {"collection": collection, "key": [session]})
-                sys.exit(f"session {session} was given up before anyone attached to it: it is ended")
-        for r in ready:
-            if r is out_fd:
-                try:
-                    data = os.read(out_fd, 65536)
-                except OSError:
-                    data = b""
-                if not data:
-                    code = child.wait()  # what ended it, as waitstatus_to_exitcode() has it: -N for signal N
-                    store.ask("record.put", {"collection": "exits", "key": [session], "value": code})
-                    inbox.put(None)
-                    told(attached())
-                    continue
-                store.ask("log.append", {"collection": "output", "key": [session], "data": data})
-                for c in attached():
-                    send(c, {"o": base64.b64encode(data).decode()})
-            elif r is server:
-                clients[server.accept()[0]] = [b"", False]
-            elif r in clients:
-                try:
-                    got = r.recv(1 << 20)
-                except OSError:
-                    got = b""
-                if not got:
-                    r.close()
-                    del clients[r]
-                    continue
-                *lines, clients[r][0] = (clients[r][0] + got).split(b"\n")
-                for line in lines:
-                    try:
-                        msg = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(msg, dict):
-                        continue
-                    if "from" in msg and not clients[r][1]:  # attach: what it missed, then live
-                        start, data = since(int(msg["from"]))
-                        clients[r][1] = True
-                        if send(r, {"from": start}) and (not data or send(r, {"o": base64.b64encode(data).decode()})):
-                            told([r])
-                    elif "in" in msg and code is None:
-                        inbox.put(base64.b64decode(msg["in"]))
-                    elif msg.get("eof"):
-                        inbox.put(None)
-                    elif terminal and "size" in msg and code is None:
-                        try:
-                            resize(out_fd, int(msg["size"][0]), int(msg["size"][1]))
-                        except (OSError, ValueError, TypeError, IndexError, struct.error):
-                            pass
-                    if r not in clients:  # a send to it failed
-                        break
 
 if __name__ == "__main__":
     main()

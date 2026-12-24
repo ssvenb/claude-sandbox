@@ -9,6 +9,7 @@ raising the service's Error (.kind, .message). The standard library alone.
     service.list("run", "logs/")        the scope's keys (with a prefix: those that start with it); a
                                         polling job's of the scope "run" without a run: {run: [key, …]}
     service.remove("run", "items"); service.append("run", "broker.log", line); service.path("run", key)
+    service.runs()                      {run: whether it is open} of the runs it has an entry of (DATA-13)
 
 Every op but the driver's takes `run`, the run's id on the services: a run's plugin may leave it out
 (its own run), a polling job names it for an entry of a run (DATA-05).
@@ -17,7 +18,8 @@ from __future__ import annotations
 
 from services.plugin_data.host.entries import SERVICE
 
-from .client import Client, Error, own_token, sign  # noqa: F401  (sign: a caller's token)
+from .client import Client, Error, own_token  # noqa: F401  what a caller takes with it
+
 
 class PluginData:
     """The plugin data service, as caller `token` (None: the driver), in `env`'s HOME."""
@@ -27,9 +29,9 @@ class PluginData:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, pid: int, env: dict) -> dict:
+    def open_run(self, run: str, env: dict) -> dict:
         """Opens the run (SVC-34): {"dir": its directory}."""
-        return self.client.call("open_run", run=run, pid=pid, env=env)
+        return self.client.call("open_run", run=run, env=env)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)
@@ -57,3 +59,7 @@ class PluginData:
 
     def path(self, scope: str, key: str, run: str | None = None) -> str | None:
         return self.client.call("path", scope=scope, key=key, run=run)
+
+    def runs(self) -> dict:
+        """{run: whether it is open} of each run the plugin has an entry of (DATA-13)."""
+        return self.client.call("runs")

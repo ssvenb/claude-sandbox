@@ -17,12 +17,12 @@ hook's caller where its state names a client (SANDBOX).
 """
 from __future__ import annotations
 
+import os
 import re
+import socket
 
 from common.host import warn
 from services.sandbox.host.spec import Passing, Refused, Spec, component_of, workload  # noqa: F401  workload: a spec's entries as the port's
-
-from services.interface.wire import close_fd
 
 from .client import Error
 
@@ -84,6 +84,23 @@ def tell(client, op: str, /, **args):
         raise Refused(e.message) from None
 
 
+def listening(folder: str, name: str) -> int:
+    """The descriptor of a unix socket listening as `name` (0600) in `folder`, reached by the folder's own
+    descriptor: a path in an AF_UNIX address is at most 108 bytes."""
+    at = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+    server = socket.socket(socket.AF_UNIX)
+    try:
+        server.bind(f"/proc/self/fd/{at}/{name}")
+        os.chmod(f"/proc/self/fd/{at}/{name}", 0o600)  # in a directory of 0700: no other user got to it before
+        server.listen(64)
+        return server.detach()
+    except BaseException:
+        server.close()
+        raise
+    finally:
+        os.close(at)
+
+
 class Helpers(Passing):
     """The helpers of one owner's hooks, in the run's spec `spec`: `who` names it in a refusal, `env`
     is its environment."""
@@ -103,10 +120,10 @@ class Helpers(Passing):
     # --- what only the service can do ----------------------------------------------------------
 
     def pass_socket(self, name: str, container_dir: str) -> int:
-        """A listening unix socket `name` the sandbox service makes for the run (mode 0600, in a
-        directory of the run's own there, mounted read-only at `container_dir` in the container):
-        its descriptor, the hook's to hand a process it starts (pass_fds) and to close (SBX-06). The
-        hook binds no socket on the host itself."""
+        """A listening unix socket `name` for the run (mode 0600), made here in a directory of the run's own
+        which the sandbox service makes and mounts read-only at `container_dir` in the container: its
+        descriptor, the hook's to hand a process it starts (pass_fds) and to close (SBX-06). The hook binds
+        no socket on the host itself."""
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
             raise Refused(f"{self.who}: pass_socket's name is 1 to 64 letters, digits, '.', '_' and '-', not {name!r}.")
         container_dir = str(container_dir)
@@ -116,15 +133,15 @@ class Helpers(Passing):
         if client is None:
             raise Refused(f"{self.who}: pass_socket needs the sandbox service, and the run is not open on it.")
         try:
-            said, fds = client.exchange("pass_socket", {"name": name, "container_dir": container_dir})
+            folder = client.pass_socket(name, container_dir)["dir"]
         except Error as e:
             raise Refused(e.message) from None
-        if len(fds) != 1:
-            for fd in fds:
-                close_fd(fd)
-            raise Refused(f"{self.who}: the sandbox service handed no socket for {name}.")
-        self.spec.add(f"mount:ro:{container_dir}:{said['dir']}")
-        return fds[0]
+        try:
+            server = listening(folder, name)
+        except OSError as e:
+            raise Refused(f"{self.who}: pass_socket could not listen on {name} in {folder}: {e.strerror or e}") from None
+        self.spec.add(f"mount:ro:{container_dir}:{folder}")
+        return server
 
     def pass_data_dir(self, container_dir: str, read_only: bool = False) -> str:
         """The project's data directory (${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>),

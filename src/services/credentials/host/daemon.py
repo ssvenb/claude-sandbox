@@ -8,8 +8,7 @@ interface (PLG-33).
 Its ops, on the service interface (services/interface):
 
     open_run, close_run, forget_run   the driver's (SVC-34..SVC-36): open_run takes besides the run's
-                                      id, process, environment and the driver interface's job command
-                                      the timed credentials its plugins and agent declare
+                                      id and environment the timed credentials its plugins and agent declare
                                       (`credentials`: [{owner, name, interval, timeout}]) and its token
                                       providers (`providers`: [{plugin, type, answers, gives}]) (CRED-13);
                                       it answers the run's credentials directory
@@ -18,15 +17,15 @@ Its ops, on the service interface (services/interface):
                                       then again every `interval` (TOK-14..TOK-19), each mint a job
     put(name, data), remove(name)     a run's plugin's or agent's: a credential in place, or gone
                                       (CRED-02..CRED-05)
-    token(type, which, project, job)  a token of a provider enabled in the caller's configuration: a
+    token(type, which, project)       a token of a provider enabled in the caller's configuration: a
                                       run's, or for a polling job the project's without a role
-                                      (`project`, whose providers its catalog job names, `job` the
-                                      driver interface's job command); each mint a job (CRED-11),
+                                      (`project`, whose providers its catalog job names); each mint a job (CRED-11),
                                       an answer reused for the time it gives, in memory alone (CRED-12)
     has_token(type)                   whether a provider enabled in the run would answer, minting nothing
 
 It names no plugin, reads no manifest and imports no plugin's code: every mint, provider and catalog
-is a job of the driver interface's command (SVC-41). The standard library alone.
+is a job of a job executor's (SVC-41): a run's of the run's own, a polling job's of the user's. The
+standard library alone.
 """
 from __future__ import annotations
 
@@ -46,9 +45,7 @@ from common.host import Repeated, get_logger, now_stamp  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
-from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
-from services.interface.server import jobs  # noqa: E402
 
 TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
@@ -105,7 +102,7 @@ def contents(files) -> dict:
 class Credentials(Service):
     def __init__(self):
         super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
-                         log=get_logger("credentials"))
+                         log=get_logger("credentials"), has_jobs=True)
         self.reused: dict = {}  # (configuration, type, which): (token, until): in memory alone (CRED-12, TOK-58)
         self.reuse_lock = threading.Lock()
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
@@ -114,8 +111,8 @@ class Credentials(Service):
         self.op("mint", args={"run": "string"}, callers=("driver",))(self.first_mint)
         self.op("put", args={"name": "string", "data": "string"}, callers=("plugin", "agent"))(self.put)
         self.op("remove", args={"name": "string"}, callers=("plugin", "agent"))(self.remove)
-        self.op("token", args={"type": "string", "which": ("string", False), "project": ("string", False),
-                               "job": ("array", False)}, callers=("plugin", "agent", "poll"))(self.token)
+        self.op("token", args={"type": "string", "which": ("string", False), "project": ("string", False)},
+                callers=("plugin", "agent", "poll"))(self.token)
         self.op("has_token", args={"type": "string"}, callers=("plugin", "agent"))(self.has_token)
 
     def namespace(self, env):
@@ -132,8 +129,6 @@ class Credentials(Service):
         if not restored:
             self.check_declared(declared)
             self.check_providers(providers)
-            if not run.args.get("job") and (declared or providers):
-                raise Error("bad_request", "open_run: a run with timed credentials or token providers needs the job command (job)")
             run.state = {"owners": {d["name"]: d["owner"] for d in declared}, "minted": False, "due": {}}
         directory = run.dir / CREDENTIALS
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -233,8 +228,8 @@ class Credentials(Service):
         """One mint of a timed credential, as a job of its owner's for the run: whether it gave one
         (None gives none). Error where it failed. What the job wrote to its stderr goes to `told`."""
         kind, _, name = declared["owner"].partition(":")
-        said = jobs.run([*run.args["job"], "mint", kind, name, declared["name"]], run.args["env"],
-                        wire.sign(f"{kind}:{name}@{run.id}", self.key), declared["timeout"], said=told)
+        said = self.jobs.run("mint", [kind, name, declared["name"]], caller=f"{kind}:{name}@{run.id}", run=run,
+                             timeout=declared["timeout"], said=told)
         if said is None:
             (run.dir / CREDENTIALS / declared["name"]).unlink(missing_ok=True)
             return False
@@ -334,27 +329,24 @@ class Credentials(Service):
 
     # --- the token interface (CRED-11, CRED-12, CRED-15) ----------------------------------------
 
-    def configuration(self, call, project, job):
-        """Whose configuration a token request is made in, and how its providers are asked: (its key,
-        its providers, the environment and job command their jobs run with, their identity's suffix,
-        whether it is without a role)."""
+    def configuration(self, call, project):
+        """Whose configuration a token request is made in: (its key, the run whose job each provider's is, None for a
+        project's without a role, and its providers, None where its catalog job is to name them)."""
         if call.caller.kind == "poll":
-            if project is None or job is None:
-                raise Error("bad_request", "token: a polling job names its project and the job command (project, job)")
+            call.caller.plugin_only("token")
+            if project is None:
+                raise Error("bad_request", "token: a polling job names its project (project)")
             if not PROJECT.fullmatch(project):
                 raise Error("bad_request", f"token: '{project}' is no project's name")
-            if not job or not all(isinstance(w, str) for w in job):
-                raise Error("bad_request", "token: job is a command, a list of strings")
-            return ("project", project), None, dict(os.environ), list(job), "", True
-        run = call.run
-        return ("run", run.id), run.args.get("providers") or [], run.args["env"], run.args.get("job"), f"@{run.id}", False
+            return ("project", project), None, None
+        return ("run", call.run.id), call.run, call.run.args.get("providers") or []
 
-    def token(self, call, type, which="repo", project=None, job=None):
+    def token(self, call, type, which="repo", project=None):
         if which not in tokens.WHICH:
             raise Error("bad_request", f"token: which is one of {', '.join(tokens.WHICH)}, not {which!r}")
-        key, providers, env, command, at, without_role = self.configuration(call, project, job)
+        key, run, providers = self.configuration(call, project)
         if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
-            catalog = jobs.run([*command, "catalog", project], env, None, CATALOG_TIMEOUT)
+            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
             if not isinstance(catalog, dict) or "ok" not in catalog:
                 why = catalog.get("error") if isinstance(catalog, dict) else None
                 raise Error("failed", f"the project's catalog: {why or 'no answer'}")
@@ -374,11 +366,13 @@ class Credentials(Service):
             if p.get("type") != type or which not in (p.get("answers") or ["repo"]):
                 continue
             who = f"Plugin '{p['plugin']}'"
-            argv = [*command, "view-provide", project, p["plugin"], type, which] if without_role else \
-                [*command, "provide", p["plugin"], type, which]
+            caller = f"plugin:{p['plugin']}"
             before = len(told)
             try:
-                said = jobs.run(argv, env, wire.sign(f"plugin:{p['plugin']}{at}", self.key), PROVIDER_TIMEOUT, said=told)
+                said = self.jobs.run("view-provide", [project, p["plugin"], type, which], caller=caller, timeout=PROVIDER_TIMEOUT,
+                                     said=told) if run is None else \
+                    self.jobs.run("provide", [p["plugin"], type, which], caller=f"{caller}@{run.id}", run=run,
+                                  timeout=PROVIDER_TIMEOUT, said=told)
             except Error as e:  # all it wrote to its stderr, for the mint that asked (TOK-11, PLG-36)
                 raise with_stderr(e, "".join(told[before:])) from None
             try:
@@ -391,7 +385,7 @@ class Credentials(Service):
                 with self.reuse_lock:
                     self.reused[cached] = (token, time.time() + reuse)
             return {"token": token, "why": None, "said": "".join(told)}
-        return {"token": None, "why": tokens.why(type, without_role), "said": "".join(told)}
+        return {"token": None, "why": tokens.why(type, run is None), "said": "".join(told)}
 
     def has_token(self, call, type):
         run = call.run
@@ -400,8 +394,8 @@ class Credentials(Service):
                 continue
             if not p.get("gives"):
                 return True
-            said = jobs.run([*run.args["job"], "gives", p["plugin"], type], run.args["env"],
-                            wire.sign(f"plugin:{p['plugin']}@{run.id}", self.key), PROVIDER_TIMEOUT)
+            said = self.jobs.run("gives", [p["plugin"], type], caller=f"plugin:{p['plugin']}@{run.id}", run=run,
+                                 timeout=PROVIDER_TIMEOUT)
             if said is True:
                 return True
         return False

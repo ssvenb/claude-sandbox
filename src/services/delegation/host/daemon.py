@@ -298,8 +298,8 @@ class Delegation(Service):
 
     def start(self, environ=None):
         """SEC-59: a directory of the service's that is a link or not the user's own stops it,
-        naming `sudo rm -r` of it; then the server half's checks, its socket (ORC-161: another one
-        answering there stops it) and its runs taken back (ORC-64)."""
+        naming `sudo rm -r` of it; then the server half's checks, its address (ORC-161: another one
+        listening there stops it) and its runs taken back (ORC-64)."""
         folder = wire.directory(SERVICE, environ)
         try:
             st = os.lstat(folder)

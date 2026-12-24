@@ -122,11 +122,11 @@ def volume_and_network() -> None:
     volume = as_plugin("plugin_volume", name="shared")
     mounts = [{"source": {"volume": volume}, "target": "/v", "readonly": False}]
     for name, command, outbound in (("claude-sandbox-ci-4", "echo kept >/v/file && nslookup github.com >/dev/null && echo out", True),
-                                    ("claude-sandbox-ci-5", "cat /v/file; ls /sys/class/net", False)):
+                                    ("claude-sandbox-ci-5", "cat /v/file; ip route", False)):
         as_plugin("register_container", spec={"name": name, "image": IMAGE, "command": "sh", "args": ["-c", command], "user": str(os.getuid()),
                                               "mounts": mounts, **({"outbound": True} if outbound else {})})
         said, on = ended(name), ok("workload.inspect", name=name)["networks"]
-        assert (said, len(on)) == (("out\n", 1) if outbound else ("kept\nlo\n", 0)), f"{name} printed {said!r}, on {on}"
+        assert (said, len(on)) == (("out\n", 1) if outbound else ("kept\n", 0)), f"{name} printed {said!r}, on {on}"
 
 
 def main(context: str) -> None:

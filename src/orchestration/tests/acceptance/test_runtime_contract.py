@@ -421,6 +421,33 @@ def test_RTM_15_a_watch_answers_those_there_are_then_each_start_end_and_removal_
     assert watch.over.wait(10), "RTM-15: a closed watch goes on"
 
 
+def test_RTM_15_workloads_that_come_and_go_meanwhile_fail_no_list_and_end_no_watch(port):
+    """RTM-15, RTM-04: a dozen short workloads that remove themselves (`cleanup`), as other runs' come and go: each `workload.list` asked meanwhile is
+    answered (one that went between being found and being looked at is no failure), and the watch goes on and has told of each of them."""
+    watch = port.stream("workload.watch", labels=port.labels)
+    assert until(lambda: watch.said, 10), f"RTM-15: no first answer ({watch.error})"
+    names, errors = [f"short-{n}" for n in range(12)], []
+
+    def come(mine):
+        for what in mine:
+            try:
+                port.run(what, command="sh", args=["-c", "sleep 0.3"], cleanup=True)
+            except Exception as e:  # noqa: BLE001 - said below
+                errors.append(f"{what}: {e}")
+    threads = [threading.Thread(target=come, args=(names[n::3],)) for n in range(3)]
+    for t in threads:
+        t.start()
+    asked = 0
+    while any(t.is_alive() for t in threads) or asked < 10:
+        port.ok("workload.list", labels=port.labels)
+        asked += 1
+    for t in threads:
+        t.join(60)
+    assert not errors, errors
+    gone = until(lambda: {port.named(n) for n in names} <= {s["removed"] for s in watch.said[1:] if "removed" in s}, 15)
+    assert gone and not watch.over.is_set(), f"RTM-15: not told of each: {watch.said[1:]} ({watch.error})"
+
+
 @pytest.mark.parametrize("backend", [name for name, b in running.BACKENDS.items() if b.cut is not None], indirect=True)
 def test_RTM_15_a_watch_whose_backend_goes_away_ends_as_failed(port):
     """RTM-15: the backend stops answering: the watch ends with the kind `failed`, and does not go on as if nothing changed. (On each backend a
@@ -498,7 +525,8 @@ def test_RTM_16_a_terminals_size_and_keys_reach_the_workload(port):
 @pytest.mark.parametrize("terminal", [False, True], ids=["pipes", "terminal"])
 def test_RTM_16_what_was_printed_comes_byte_for_byte_whatever_it_is(port, terminal):
     """RTM-16: several hundred KiB without a line's end, of characters of two to four bytes, then bytes that are no text at all, printed
-    before anybody attached: every byte as it was printed, and from any byte on, also from within a character."""
+    before anybody attached: every byte as it was printed, and from any byte on, also from within a character. (Docker's `json-file` log keeps
+    text alone, and spoils a character that lies across its 16 KiB pieces; its `local` log keeps the bytes: seen on Engine 29.10.2.)"""
     name = port.run("prints", terminal=terminal, args=["-c", "import sys\nw = sys.stdout.buffer.write\nw(('a' + 'é€😀' * 40000).encode())\n"
                                                        "w(b'\\xff\\xfe\\x00\\x80 end')\nsys.stdout.flush()"])
     want = ("a" + "é€😀" * 40000).encode() + b"\xff\xfe\x00\x80 end"

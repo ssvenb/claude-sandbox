@@ -1,4 +1,4 @@
-"""Acceptance tests of what the Docker broker makes of a network and whose it lets a caller touch (SECURITY.md: SEC-105, SEC-106;
+"""Acceptance tests of what the Docker broker makes of a network, and of whose networks and containers it lets a caller touch (SECURITY.md: SEC-105, SEC-106;
 ARCHITECTURE.md › The Docker broker), asked on its socket as the runtime port's Docker adapter asks, over a real Docker (Engine 28.0 or later),
 which is then asked what is there. What such networks let through is the runtime port's contract (src/orchestration's
 test_runtime_contract.py).

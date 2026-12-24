@@ -49,9 +49,11 @@ def start(run):
         except Exception as e:
             log(what="names", kind=getattr(e, "kind", None), text=str(e))
 '''
-# The user's docker, but for the build of the agent's image: real_docker's, whose program listens and says `agent`, with the build's tag and labels.
+# The user's docker, but for the build of the agent's image: real_docker's, whose program listens and says `agent`, with the build's tag and labels;
+# and it removes no image: a run tidies away the user's old ones (INST-136), and to this test's HOME every image of a real sandbox on this machine is old.
 DOCKER = r'''#!/bin/sh
 unset DOCKER_HOST
+case "$1 $2" in rmi*|"image rm"*|"image remove"*|"image prune"*) echo "Error response from daemon: conflict: not in a test" >&2; exit 1 ;; esac
 [ "$1" = build ] || exec "{docker}" "$@"
 cat >/dev/null
 shift
@@ -77,6 +79,7 @@ class Up:
         self.proc = runs.cred("beside", popen=True, **env)
         up = until(lambda: self.proc.poll() is not None or "ready" in real_docker.docker("logs", self.agent, check=False), 90, 0.3)
         assert up and self.proc.poll() is None, f"the run's container did not come up: {self.said() if self.proc.poll() is not None else 'the run goes on'}"
+        self.image = real_docker.container(self.agent)["Image"]
 
     def said(self) -> str:
         out, err = self.proc.communicate(timeout=60)
@@ -131,6 +134,8 @@ class Runs:
                 real_docker.docker("rm", "--force", name, check=False)
         for n in self.networks():
             real_docker.docker("network", "rm", n["Name"], check=False)
+        for image in {run.image for run in self.up}:
+            real_docker.docker("rmi", image, check=False)
         self.held.release()
 
 

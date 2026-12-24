@@ -49,7 +49,7 @@ stateDiagram-v2
     Ready --> Starting : plugin on (ORC-03, ORC-02)
     Ready --> Bare : plugin off (ORC-224)
     Starting --> Stopped : maxSessions or roles invalid (ORC-160)
-    Starting --> Stopped : the service's directory (under HOME) not the user's alone, not connected (ORC-87)
+    Starting --> Stopped : what answers at the service's address proves not to be the user's service, sent nothing (ORC-87)
     Starting --> Asking : otherwise (ORC-61)
     Asking --> Stopped : the service does not answer, how to start it named (ORC-63)
     Asking --> Stopped : it answers, no orchestrator driver connected within 10 s, its unit named (ORC-296)
@@ -189,7 +189,7 @@ stateDiagram-v2
 
     [*] --> SvcStart
     SvcStart --> SvcStopped : its directory not the user's own, or a link (SEC-59)
-    SvcStart --> SvcStopped : another service answers there (ORC-161)
+    SvcStart --> SvcStopped : its address is in use (ORC-161)
     SvcStart --> Serving : otherwise (ORC-58), each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
     SvcStopped --> [*]
 ```

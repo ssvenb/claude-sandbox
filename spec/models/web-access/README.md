@@ -173,7 +173,7 @@ stateDiagram-v2
     Clicked --> Shown : its server answers without an error (WEB-108)
     Clicked --> Closed : its server answers with an error (WEB-251)
     Shown --> Closed : the session's page goes with its session (WEB-254)
-    [*] --> Started : first request for the run's VS Code while a session of it runs, image built where stale (WEB-110)
+    [*] --> Started : first request for the run's VS Code while a session of it runs and none of its servers does, image built where stale (WEB-110)
     Started --> Removed : run's last session deleted while the server runs, its container gone with the session before (WEB-112)
     NoButton --> [*]
     Shown --> [*]

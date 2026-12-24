@@ -82,8 +82,8 @@
 
 ; --- Host prerequisites ----------------------------------------------------------------------------------
 
-(not-modelled INST-141@1c527fa3566a "a standalone fact (where the session daemon's socket and session folders are, fixed under HOME): no outcome of a run.sh call")
-(not-modelled INST-142@63b497217e91 "which session daemon a call reaches (the sandbox service's systemd unit, never one a process starts): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
+(not-modelled INST-141@d81a03525685 "a standalone fact (where the session folders are, fixed under HOME, and at which address the session daemon is reached): no outcome of a run.sh call")
+(not-modelled INST-142@01ee5b00d6d1 "which session daemon a call reaches (the sandbox service's systemd unit, never one a process starts): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
 (not-modelled INST-08@28378ab646e3 "a standalone fact (what the host needs): no outcome of a run.sh call")
 (not-modelled INST-99@eef33afa0444 "a standalone fact (no bash needed): what the host side is written in, not what a call does")
 (not-modelled INST-100@e437e91b7613 "a standalone fact (which shell scripts the host side has), not what a call does")

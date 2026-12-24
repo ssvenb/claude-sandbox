@@ -48,7 +48,7 @@
 (declare-const enabled-true Bool)  ; and sets it true
 (declare-const orches Bool)        ; the role's groupSettings.<group>.orchestrates is true (ORC-222)
 (declare-const settings-bad Bool)  ; maxSessions not a whole number from 1 on, or roles not a list (ORC-160)
-(declare-const dir-bad Bool)       ; the service's directory (ORC-59, under HOME) is not the user's own, a link or open to others (ORC-87)
+(declare-const impostor Bool)       ; what answers at the service's address does not prove that it is the user's delegation service (ORC-87)
 (declare-const answers Bool)       ; the delegation service answers
 (declare-const driver-up Bool)     ; an orchestrator driver is connected to the delegation service within 10 s (ORC-296, ORC-297)
 (declare-const driver-lost Bool)   ; its connection ends before it has answered the request handed to it (ORC-298)
@@ -83,7 +83,7 @@
   (and starting as-group (or proj-bad (and (not from-web) branch-arg (not on-project)) (and (not from-web) base-arg) fb-fail)))
 (define-fun orch-start () Bool (and starting as-group orches))   ; an orchestrator run starts (ORC-50)
 (define-fun plugin-start () Bool (and orch-start plugin-on))     ; ... with the orchestrator plugin on
-(define-fun goes-on () Bool (and plugin-start (not settings-bad) (not dir-bad)))
+(define-fun goes-on () Bool (and plugin-start (not settings-bad) (not impostor)))
 
 ; A request on the run's socket.
 (declare-datatype Tool ((t-group) (t-start) (t-list) (t-read) (t-send) (t-answer) (t-interrupt)
@@ -183,7 +183,7 @@
 
 ; The delegation service's start.
 (declare-const svc-dir-bad Bool)   ; its directory is not the user's own, or a link (SEC-59)
-(declare-const another Bool)       ; another delegation service answers there already (ORC-161)
+(declare-const another Bool)       ; its address is in use, by another delegation service say (ORC-161)
 (declare-const had-run Bool)       ; it had opened a run's socket before it went
 (declare-const run-alive Bool)     ; that run's host stage still runs
 
@@ -346,9 +346,9 @@
 ; --- › Delegation service -----------------------------------------------------------------------------
 
 (clause ORC-58@e8d708a70ec6 (and svc-start (not svc-dir-bad) (not another)) (service serves))
-(clause ORC-161@1f0db129098a (and svc-start another) (service stops))
+(clause ORC-161@a4fa6b8b8f1b (and svc-start another) (service stops))
 (not-modelled ORC-76@c4d2177b8eb6 "the orchestrator driver's user unit declaration, which the installer's model (SPEC-09) registers, and that it uses the driver interface alone: a standalone fact")
-(not-modelled ORC-59@c839a07ad84b "where the service listens (fixed under HOME), a standalone fact")
+(not-modelled ORC-59@ad3d40bfb4eb "where the runs' sockets are (fixed under HOME), a standalone fact")
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@06a3ec52965c goes-on (asks yes))
 (clause ORC-61@06a3ec52965c (and goes-on answers driver-up) (mounted yes))
@@ -417,7 +417,7 @@
 ; --- SECURITY.md: Plugins › orchestrator ----------------------------------------------------------------
 
 (clause ORC-56@f7c04f0e21f9 (and goes-on answers driver-up) (mount-mode read-only))
-(clause ORC-87@94ba3a810395 (and plugin-start (not settings-bad) dir-bad) (startup stops) (asks no) (plugin-stop yes))
+(clause ORC-87@cb818a0cc7af (and plugin-start (not settings-bad) impostor) (startup stops) (asks no) (plugin-stop yes))
 (not-modelled ORC-111@e3466f4b8478 "which projects the orchestrator driver wants of the polling service (those with a live session that has triggers, none for a wait): the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
 (clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))

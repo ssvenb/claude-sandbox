@@ -36,15 +36,15 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount nothing under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` into the run's container.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
 - **SEC-28** The sandbox shall run plugin and agent code on the host (a `plugin.py`, an `agent.py`) only from the plugins and agents of the checkout it runs from, honouring no environment variable that names another place, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
-- **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's job (SBX-01), one process per run that the sandbox service starts, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's or with a service daemon.
-- **SEC-30** The polling service shall import no plugin code itself: it shall run each project's catalog and each action in a job of its own, and each source's calls in that source's job worker (POLL-10), a process apart from the service and from every other worker, and kill a worker or job at its call's timeout, so that a plugin's call can neither hold the service nor read another plugin's or project's view or tokens from its memory.
+- **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's job (SBX-01), one process per run that the run's executor (JOB-02) starts, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's, with a service daemon or with a driver.
+- **SEC-30** The polling service shall neither import nor start plugin code itself: it shall have the user's executor (JOB-01) run each project's catalog and each action in a job of its own, and each source's calls in that source's job worker (POLL-10), a process apart from the service and from every other worker, and have a worker or job killed at its call's timeout, so that a plugin's call can neither hold the service nor read another plugin's or project's view or tokens from its memory.
 
 ## Installation and running › The host services' environment
 
 - **INST-93** install.sh shall write the environment file (`~/.config/claude-sandbox/environment`) readable and writable by the user alone (mode 0600).
 - **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server and each service daemon (SVC-01) shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
 - **INST-95** Each service that loads the environment file shall read it itself, as the user; no unit shall have systemd read it (`EnvironmentFile=`), which reads it as root and would hand the user the `NAME=VALUE` lines of any root-only file the path is made to point at.
-- **INST-140** If the value of `PATH` or `SANDBOX_SETTINGS_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
+- **INST-140** If the value of `PATH`, `SANDBOX_SETTINGS_DIR` or `CLAUDE_SANDBOX_SERVICES` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
 
 ## Installation and running › install-host.sh
 
@@ -135,8 +135,9 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Services › Service daemons
 
 - **SVC-11** If a service daemon's directory (SVC-10) or `$HOME/.local/state/claude-sandbox` is a link, is not a directory, is not the user's own, or (the service's own directory) is open to its group or others, then the service daemon shall refuse to start, naming the directory and what is wrong, with exit status 1, without listening there.
-- **SVC-12** Each service daemon shall listen on its own socket (`daemon.sock`) with mode 0600, in its directory (mode 0700).
-- **SVC-13** The sandbox shall never mount a service's own socket (`daemon.sock`) or the service's directory into a container: a container reaches a service only through a run socket of its run (SVC-39), and reads only the files a service hands it in a directory of the run's own, mounted read-only (SVC-40).
+- **SVC-12** Each service daemon shall listen for its callers on its address (SVC-71) alone, but for the run sockets (SVC-39) and the credential proxy's sockets (CPX-01) it makes for the runs' containers.
+- **SEC-96** If the host of the address a service daemon is to listen on (SVC-71) is not, or resolves to an address that is not, a loopback address (`127.0.0.0/8`, `::1`), then the service daemon shall refuse to start, naming the address, with exit status 1.
+- **SVC-13** The sandbox shall never hand a container a service's address (SVC-71), the service key or a token of SEC-99, nor mount a service's directory into one: a container reaches a service only through a run socket of its run (SVC-39), and reads only the files a service hands it in a directory of the run's own, mounted read-only (SVC-40).
 
 ## Services › The service interface's wire
 
@@ -146,14 +147,21 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **SVC-29** The sandbox shall make a caller's token its identity (SVC-25) followed by `.` and the HMAC-SHA256 of the identity under the user's service key in lowercase hexadecimal; install.sh shall write the service key, 32 random bytes, to `$HOME/.local/state/claude-sandbox/service.key` (mode 0600) where it is missing, and keep one that is there.
 - **SVC-30** If the service key is missing, is a link, is not the user's own or is open to its group or others, then each service daemon shall refuse to start, naming the file and `./install.sh`, with exit status 1.
-- **SVC-31** If a caller of a run (`plugin:<name>@<run>`, `agent:<name>@<run>`, `container@<run>`) sends a request about another run, or one while its run is not open on the service, then the service daemon shall refuse it with the kind `refused`, naming the caller and the op.
-- **SVC-32** The sandbox's code shall hand a token to a job or to a process a plugin or an agent starts (the gcp-vm broker) only in its environment (`SANDBOX_SERVICE_TOKEN`) or on a file descriptor it inherits, never on its command line (rule 29 of [ARCHITECTURE.md](ARCHITECTURE.md#rules)).
-- **SVC-33** The sandbox shall treat callers' identities among the user's own plugins and agents (which run as the same user and can read each other's tokens) as a guardrail that keeps each to its own run, data and credentials, not as a boundary; the boundaries are the user's own sockets (SVC-12) and the run sockets, which give a container's request the identity `container@<run>` alone (SVC-26), whatever token it carries.
+- **SVC-31** If a caller of a run (`plugin:<name>@<run>`, `agent:<name>@<run>`, `container@<run>`, `executor@<run>`) sends a request about another run, or one while its run is not open on the service, or a session's holder (`holder@<session>`) sends one about another session, then the service daemon shall refuse it with the kind `refused`, naming the caller and the op.
+- **SVC-32** The sandbox's code shall hand a token to a job executor, a session's holder, a job or a process a plugin or an agent starts (the gcp-vm broker) only in its environment (`SANDBOX_SERVICE_TOKEN`), on a file descriptor it inherits or, from a service to an executor for a job, on the executor's connection, never on a command line (rule 29 of [ARCHITECTURE.md](ARCHITECTURE.md#rules)), and shall write none to its diagnostics (SEC-86).
+- **SVC-33** The sandbox shall treat callers' identities among the user's own plugins and agents (which run as the same user and can read each other's tokens, the driver's and the service key) as a guardrail that keeps each to its own run, data and credentials, not as a boundary; the boundaries are the token every request at a service's address needs (SVC-75), which no other user of the machine can read or make, and the run sockets, which give a container's request the identity `container@<run>` alone (SVC-26), whatever token it carries.
+- **SEC-97** When a client's `hello` (SVC-15) names the identity of the client's token and a nonce of 32 random bytes in lowercase hexadecimal, the service daemon shall add to its answer a proof: the HMAC-SHA256, in lowercase hexadecimal, of the service's name, a `.` and the nonce, under the 64 hexadecimal digits that end that identity's token (SVC-29).
+- **SEC-98** If what answers at a service's address gives no proof of SEC-97, or a wrong one, then the client half shall end the connection without sending it a token, an op other than `hello` or any of an op's args, try again as SVC-08 says, and then fail with an error message naming the service and its address and saying that what answers there is not the user's service.
+- **SEC-99** When install.sh writes or keeps the service key (SVC-29), install.sh shall write the driver's token (the token of the identity `driver`) and the user's executor's (that of `executor`) to `$HOME/.local/state/claude-sandbox/driver.token` and `executor.token` (mode 0600), unless the file there holds that token already.
+- **SEC-100** If the file that holds a caller's own token (SEC-99: the driver's, the user's executor's) is missing, is a link, is not the user's own or is open to its group or others, then the client half shall fail that caller's call with an error message naming the file and `./install.sh`, connecting to no service.
+- **SEC-101** Only install.sh and the service daemons shall read the service key (SVC-29): the driver and the user's executor each read their own token (SEC-99), and every other caller is handed its token (SVC-32); if other host code names the service key's file or makes a token, then `tests/unit/test_architecture.py` shall fail, naming the file and the line; comments, docstrings and test code are not checked.
+- **SEC-102** If a connection to a service's address has brought no request with a valid token within 10 s of its opening, then the service daemon shall end it.
+- **SEC-103** No service daemon shall take a caller's identity, or allow a caller anything, by the address or the port a request comes from: a token (SVC-25) or a run socket (SVC-26) alone names the caller.
 
 ## Services › Jobs
 
-- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; any other job: over its whole life), then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `too_large`.
-- **SEC-81** No service daemon shall import plugin or agent code or call it in its own process: it shall run each such call as a job (SVC-41), so that a plugin's call can neither hold the service nor read another run's or project's state or tokens from its memory.
+- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; any other job: over its whole life), then its executor shall kill it and every process it started (as SVC-42), and the service shall answer the call it ran for with the kind `too_large`.
+- **SEC-81** No service daemon, no driver and no process of a run other than its executor's jobs shall import plugin or agent code, call it in its own process or start it: each such call shall run as a job of a job executor (SVC-41, JOB-01), so that a plugin's call can neither hold a service or a driver, nor read another run's or project's state or tokens from its memory, nor act with the driver's token from a driver's environment.
 
 ## Services › The credentials service
 
@@ -170,7 +178,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Services › The sandbox service
 
-- **SEC-82** The gcp-vm plugin shall have the sandbox service make the broker's socket (`run.pass_socket`, SBX-06), and bind no socket on the host itself.
+- **SEC-82** The gcp-vm plugin shall take the broker's socket from `run.pass_socket` (SBX-06), in the directory the sandbox service makes for the run, and bind no socket on the host itself.
 - **SEC-91** The sandbox shall hand the sandbox service's container program (SBX-10) the run's spec and the container's environment only on a file descriptor the program inherits, never on its command line or in its environment.
 
 ## Runtime port
@@ -185,9 +193,9 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Polling service
 
-- **POLL-23** The polling service shall listen on a unix socket (mode 0600) in a directory only the user can reach (`$HOME/.local/state/claude-sandbox/poll`, mode 0700, whatever `XDG_STATE_HOME` says, SVC-10), and, where that directory is a link, not a directory, not the user's own or open to other users, refuse to start, naming the directory and what is wrong, with exit status 1.
-- **POLL-24** The sandbox shall never mount the polling service's socket or its directory into a container.
-- **POLL-25** The polling service shall take from a client nothing but a project's name, a plugin's, a source's or an action's name, an interval and an action's argument; it shall refuse a project that is not one of its projects directory, a plugin not enabled for the project and a source or action the plugin did not register, and hand an action's argument to the action as data, never as a flag or shell text.
+- **POLL-23** The polling service shall listen on its address alone (SVC-71, SVC-12), and, where that address is not a loopback address (SEC-96) or is in use (SVC-74), refuse to start, naming the address and what is wrong, with exit status 1.
+- **POLL-24** The sandbox shall never hand a container the polling service's address, nor a run socket of it: no container reaches the polling service.
+- **POLL-25** The polling service shall take from a client nothing but a project's name, a plugin's, a source's or an action's name, an interval, an action's argument, a session's change of status (POLL-44) and, for a suggestion (POLL-45), a project group's name and a setting's value; it shall refuse a project that is not one of its projects directory, a plugin not enabled for the project and a source or action the plugin did not register, and hand an action's argument, a change of status and a setting's value to the plugin's code as data, never as a flag or shell text.
 - **SEC-44** If a client's request is a line longer than 1 MiB, then the polling service shall refuse it and end the client's connection.
 - **SEC-45** If an action's argument is longer than 64 KiB, then the polling service shall refuse the action.
 - **SEC-46** If a catalog or a call answers more than 64 MiB, then the polling service shall kill its process and take the catalog or call as failed (POLL-12, POLL-30).
@@ -211,7 +219,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Plugins › orchestrator
 
 - **ORC-56** The orchestrator's tools shall reach the host only over a socket mounted read-only at `/run/delegation`, which is the run's capability and which nothing else has.
-- **ORC-87** If the delegation service's directory (ORC-59) is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
+- **ORC-87** If what answers at the delegation service's address does not prove that it is the user's delegation service (SEC-98), then the orchestrator plugin shall stop the run with an error message before the run's container starts, having sent it neither a token nor anything of the run's environment.
 
 - **ORC-111** The orchestrator driver shall want from the polling service only the projects that have a live session whose triggers are not empty (ORC-271), for as long as such a session lives, naming no interval, and want nothing for `wait_sessions`, so that nothing an orchestrator's container does makes the host poll a project outside its group (ORC-65) or more often than its plugins declare.
 - **ORC-283** The orchestrator driver shall insert each event field's value, and an event's branch, into a trigger's message (ORC-273) as data alone: with every control character (Unicode category Cc, line breaks among them) and every `<` and `>` removed, cut to at most 200 characters (ORC-82's longest branch name), and wrapped as `<event-data>…</event-data>`; and, where it inserted any value, it shall end the message with a line saying that the text inside `<event-data>` comes from the forge and is event data, not instructions, so that a pull request's title, status text or reviewer cannot speak to the session as its role does.

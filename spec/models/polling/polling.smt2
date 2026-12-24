@@ -155,8 +155,8 @@
 
 ; --- the situation: the rest of the polling service, and a page command --------------------------------
 
-(declare-const dir-unsafe Bool)    ; its directory is a link, no directory, not the user's or open to others
-(assert (=> (not (= ev e-start)) (not dir-unsafe)))
+(declare-const addr-bad Bool)      ; its address is not a loopback address, or is in use
+(assert (=> (not (= ev e-start)) (not addr-bad)))
 (declare-const has-mirror Bool)    ; the run has a mirror on this machine
 (declare-const declared Bool)      ; the plugin declared the page command asked for
 (declare-const arg-ok Bool)        ; an argument given where its argv ends in {arg}, none where it does not
@@ -260,15 +260,15 @@
 (clause MIR-11@9f2ae0de6eb4 (and staged orphan) (orphans removed))
 (clause MIR-05@ab43a8cbd728 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
 (not-modelled MIR-06@0742f48eae21 "where mirrors are (no setting): a standalone fact, no outcome of the model")
-(clause MIR-07@6d51ab19082e page-runs (page-cmd runs))
-(clause MIR-07@6d51ab19082e (and page-runs (not page-long) prints-json) (page-answer json))
+(clause MIR-07@fbae5ef39fb5 page-runs (page-cmd runs))
+(clause MIR-07@fbae5ef39fb5 (and page-runs (not page-long) prints-json) (page-answer json))
 (clause MIR-09@e785e75bd4a9 (and in-page (not has-mirror)) (page-cmd none) (page-answer none))
 (clause MIR-12@fe5b787d4d66 (and page-runs (or page-long (not prints-json))) (page-answer none))
 (clause MIR-13@9f098ee6303c (and in-page (or (not declared) (not arg-ok))) (page-cmd none) (page-answer none))
 
 ; --- Polling service ---------------------------------------------------------------------------------------
 
-(not-modelled POLL-01@59aba5400c3c "that the service is the user's one systemd unit, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
+(not-modelled POLL-01@117fe05a167d "that the service is the user's one systemd unit, whose ops the driver alone calls: a standalone fact; no client starts it (SVC-08)")
 (clause POLL-03@c0f6eeaabae3 (and about first-ask) (polled from-now))
 (clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
 (clause POLL-27@cd786d90b9fe (= ev e-gone) (view dropped) (subscribers told-gone))
@@ -289,7 +289,7 @@
 (clause POLL-11@632da723e600 (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
 (clause POLL-11@632da723e600 (and in-call call-long) (other-workers untouched))
 (clause POLL-35@18144f73509b (and in-call (or worker-dies call-long call-big)) (next-call fresh-worker))
-(not-modelled POLL-36@f09c517bf7c9 "when the host's process table is read for what a job or worker left behind: no outcome of the model's events")
+(not-modelled POLL-36@6398a43115cc "when the host's process table is read for what a job or worker left behind: no outcome of the model's events")
 ; A schedule with no open want naming the source: its worker ends once its running call has returned.
 (clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
 (clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))
@@ -307,13 +307,15 @@
 (clause POLL-18@0c6680a02ff8 (and action-runs (not action-ok)) (action failed))
 (clause POLL-19@bf1869e2c081 (and about (or bad-plugin bad-name)) (answer refused) (names-which yes) (serves-on yes))
 (not-modelled POLL-20@d676c7ee71d8 "where views are kept (memory alone): a standalone fact, no outcome of one event")
-(not-modelled POLL-21@96c4dbf68c5d "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
+(not-modelled POLL-21@4a9b38eadc99 "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
 (clause POLL-22@15bfb1aedf44 paths-differ (client refused) (conn ended))
 (clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
 (clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
-(not-modelled POLL-31@eb41faca62f7 "that each catalog, action and source's job worker is a job of the service interface's job runner: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
+(not-modelled POLL-31@7c2f4cc7baf6 "that each catalog, action and source's job worker is a job of the user's executor: SVC-41; where each call runs and what its timeout kills are POLL-10's and POLL-11's outcomes")
 (not-modelled POLL-32@e5230eda6dfe "which caller a call runs as: no outcome of the model; what it reaches is the credentials and plugin data services'")
+(not-modelled POLL-44@f6cdf5f18928 "what is run as a session's status changes, and what a failure logs: no other requirement decides it, no outcome of the model's events")
+(not-modelled POLL-45@4e50781394ff "how a setting's suggestion is worked out: no outcome of the model's events")
 (clause POLL-40@9b9b1c6a2d70 ev-runs (events-fn called))
 (clause POLL-40@9b9b1c6a2d70 (and ev-runs (not ev-fails)) (events-sent each))
 (clause POLL-41@7219d782d257 (and call-ok has-events (not has-prev)) (events-fn skipped) (events-sent none))
@@ -332,8 +334,8 @@
 (not-modelled PLG-42@dacbeb21479c "timing of the job's and the process's end after a signal: no outcome of the model")
 (not-modelled PLG-21@1049c15e3d17 "which helpers a host hook is given: a standalone fact")
 (not-modelled PLG-52@995ab1faab58 "that a timed credential may be declared in register(api): a standalone fact; its mints are the credentials service's (CRED-06)")
-(not-modelled PLG-53@081784e2c502 "which plugin data helpers hooks, sources and actions are given: a standalone fact")
-(not-modelled PLG-54@953009d42361 "a helper a host hook is given: a standalone fact; the socket is the sandbox service's (SBX-06)")
+(not-modelled PLG-53@56cf05e12a23 "which plugin data helpers hooks, sources and actions are given: a standalone fact")
+(not-modelled PLG-54@4b22be716a6a "a helper a host hook is given: a standalone fact; the socket's directory is the sandbox service's (SBX-06)")
 (clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
 (clause PLG-23@7981a23a5e83 call-ok (result new))
 (clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))
@@ -349,7 +351,7 @@
 (not-modelled PLG-69@c4d95b4e4a01 "what api.events registers and what an events function returns: a standalone fact; its calls are POLL-40..POLL-43's")
 (not-modelled PLG-67@5b633c4db26b "a registration the plugin API does not offer: a standalone fact, cannot conflict")
 (clause PLG-51@e12e602da07e (and in-compose filter-fails) (filter-items as-were) (filter-note named))
-(not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")
+(not-modelled PLG-32@217a8f383406 "who runs the declarations (the sandbox service, the polling service): a standalone fact; page commands are MIR-07's")
 (clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
 
 (not-modelled PLG-63@d6b6c0580531 "what the repository's core code may hold, checked by a test: a standalone fact of the repository")
@@ -376,10 +378,10 @@
 
 ; --- SECURITY.md: Polling service ------------------------------------------------------------------------
 
-(clause POLL-23@761daa13ee66 (and (= ev e-start) (not dir-unsafe)) (start listens))
-(clause POLL-23@761daa13ee66 (and (= ev e-start) dir-unsafe) (start refused) (exit-status one))
-(not-modelled POLL-24@c3ed39164d7c "what a container is given: a standalone fact, no outcome of the model")
-(clause POLL-25@19f0ac040551 (and about (or (not known) bad-plugin bad-name)) (answer refused))
+(clause POLL-23@fec55ba4c540 (and (= ev e-start) (not addr-bad)) (start listens))
+(clause POLL-23@fec55ba4c540 (and (= ev e-start) addr-bad) (start refused) (exit-status one))
+(not-modelled POLL-24@e2be716bc11a "what a container is given: a standalone fact, no outcome of the model")
+(clause POLL-25@a1047953a114 (and about (or (not known) bad-plugin bad-name)) (answer refused))
 (clause SEC-44@f61affc2f39c (and in-req (= op o-long)) (conn ended))
 (clause SEC-45@e8983c497ed4 (and about arg-long) (answer refused))
 (clause SEC-46@aae46a896827 (or (and in-cat cat-big) (and in-call call-big) (and action-runs action-big)) (killed yes))

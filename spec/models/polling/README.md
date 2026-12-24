@@ -82,9 +82,9 @@ stateDiagram-v2
 ```
 
 A catalog and an action each run in a job of their own that ends when it returns; a source's calls
-run one at a time in that source's long-lived job worker (POLL-10). The service reads the host's
-process table for what was left behind only when a job or worker ends or is killed (POLL-36), and
-ends every worker when its daemon exits (POLL-38).
+run one at a time in that source's long-lived job worker (POLL-10), each a job of the user's executor
+(POLL-31). The executor reads its process table for what was left behind only when a job or worker ends
+or is killed (POLL-36), and every worker ends when the service's daemon exits (POLL-38).
 
 A project with no source is described once its catalog is in (POLL-15). A map filter that fails leaves
 its items as they were, with a note (PLG-51). A status command declared with `api.on_status` wins
@@ -118,7 +118,7 @@ stateDiagram-v2
 ```
 
 The service runs as the user's systemd unit and does not exit when idle (POLL-01). It refuses to start where
-its directory is a link, no directory, not the user's own or open to others (POLL-23).
+its address is not a loopback address or is in use (POLL-23).
 
 The fourth diagram shows a page asking the web UI server for a plugin's page command for a run.
 

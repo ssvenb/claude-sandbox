@@ -170,8 +170,8 @@
 (clause SEC-27@16a8fc3acbe9 (= git g-diff-unlisted) (git-in nowhere))
 (clause SEC-28@1452767727b4 (= code x-checkout) (host-runs yes))
 (clause SEC-28@1452767727b4 (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
-(clause SEC-29@f720eb1724d4 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
-(clause SEC-30@fbf470b73a44 (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
+(clause SEC-29@f539a7cd7c90 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
+(clause SEC-30@e72c50c78e70 (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
 
 ; Credentials.
 (clause SEC-09@3643235ff0d0 long-lived (in-container no))

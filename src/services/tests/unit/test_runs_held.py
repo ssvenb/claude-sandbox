@@ -226,8 +226,8 @@ def test_a_daemon_answers_nobody_before_its_runs_are_taken_back(home, kept, env,
 def test_SEC_102_a_connection_without_a_valid_token_is_ended_in_time_busy_or_idle(home, kept, monkeypatch):
     """Neither a hello that names an identity, nor a ping, nor a wrong token changes that."""
     monkeypatch.setattr(server, "KNOWN", 0.5)
+    began = time.monotonic()  # before they connect: the daemon counts from there
     idle, busy, wrong = (Wire(address_of(home, NAME)) for _ in range(3))
-    began = time.monotonic()
     with idle, busy, wrong:
         assert "proof" in busy.call("hello", {"identity": "driver", "nonce": "0" * 64})["ok"]
         wrong.call("hello")

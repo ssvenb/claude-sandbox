@@ -16,7 +16,7 @@ def test_hosted_ends_its_stages_the_last_first_on_the_daemons_the_first_started(
     sb.roots(plugins_dir=root)
     fixture = support_plugins.hosted.__wrapped__(sb)
     run = next(fixture)
-    first, second = run("p"), run("p")
+    first, second = run("p"), run("p", RUN_ID="def456")  # a run of its own: one is held open once (SVC-77)
     assert first.credentials.sandbox.daemon is not None and second.credentials.sandbox.daemon is None
     began = time.monotonic()
     next(fixture, None)

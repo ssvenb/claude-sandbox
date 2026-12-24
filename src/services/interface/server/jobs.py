@@ -160,8 +160,8 @@ class Jobs:
             for job in [j for j in self.jobs.values() if j.identity == identity and j is not but]:
                 self._tell(job, {"end": job.id})
                 self._finish(job, Error("failed", f"run {run.id} closed before its job ended"))
-            if but is None and identity in self.executors:
-                self.executors[identity].told.put(None)
+            if but is None and identity in self.executors:  # from now on: a job of the run opened again is the next one's (SBX-26)
+                self.executors.pop(identity).told.put(None)
 
     def look(self) -> None:
         """JOB-12: the kept jobs of an executor that stayed away too long have ended."""
@@ -239,7 +239,8 @@ class Jobs:
                 yield told
         finally:
             with self.changed:
-                self.executors.pop(identity, None)
+                if self.executors.get(identity) is me:
+                    del self.executors[identity]
                 for job in [j for j in self.jobs.values() if j.at is me]:
                     if job.kept:
                         job.at = None

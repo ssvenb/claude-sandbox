@@ -26,8 +26,8 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, greeted, manifest, manifest_file, open_run, prepare,
-                                 shown, token)
+from acceptance.services import (STATE, Daemon, Wire, address_of, close_run, greeted, manifest, manifest_file,
+                                 open_run, prepare, shown, token)
 from acceptance.services import until as waiting
 
 DIRECTORY = f"{STATE}/delegation"  # ORC-59, SVC-10

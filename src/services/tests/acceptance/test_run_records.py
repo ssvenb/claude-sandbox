@@ -20,7 +20,8 @@ import threading
 
 import pytest
 
-from acceptance.services import ADDRESSES, SANDBOX, STATE, TOKENS, ask, close_run, manifest_file, open_run, shown, token, until
+from acceptance.services import (ADDRESSES, SANDBOX, STATE, TOKENS, ask, close_run, manifest_file, open_run, shown,
+                                 token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

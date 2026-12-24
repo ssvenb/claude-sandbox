@@ -21,10 +21,9 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO
-from acceptance.services import address_of, host_environment, token
+from acceptance.services import address_of, host_environment, needs_services, token
 
 from interfaces.driver.host import views
-from acceptance.services import needs_services
 
 PRELUDE = '''
 import json, os, pathlib, subprocess, time

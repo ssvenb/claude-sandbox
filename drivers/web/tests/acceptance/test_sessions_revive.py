@@ -20,9 +20,8 @@ import pytest
 from support.harness import REPO
 from support.web import STUB
 
-from acceptance.services import SANDBOX, drop_block, new_block, prepare, service_daemon, until
+from acceptance.services import SANDBOX, drop_block, needs_services, new_block, prepare, service_daemon, until
 from interfaces.driver.host import runs, sessions
-from acceptance.services import needs_services
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

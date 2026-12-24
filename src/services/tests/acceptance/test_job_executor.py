@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, TOKENS, RunsExecutor, StandIn, UsersExecutor, alive, has_executor,
-                                 token, until)
+from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, TOKENS, RunsExecutor, StandIn, UsersExecutor, alive,
+                                 has_executor, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

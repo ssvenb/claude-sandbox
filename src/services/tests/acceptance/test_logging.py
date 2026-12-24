@@ -18,8 +18,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance.credproxy import Upstream, request, served
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run, shown,
-                                 until)
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run,
+                                 shown, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

@@ -23,10 +23,10 @@ from support.harness import REPO
 
 from acceptance.delegation_service import DELEGATION, Delegating, run_env
 from acceptance.polling import Served
-from acceptance.services import POLL, SANDBOX, Hold, host_environment, let_go, open_run, prepare, service_daemon
+from acceptance.services import (POLL, SANDBOX, Hold, host_environment, let_go, needs_services, open_run, prepare,
+                                 service_daemon)
 from acceptance.services import until as waiting
 from interfaces.driver.host import delegation, sessions
-from acceptance.services import needs_services
 
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"

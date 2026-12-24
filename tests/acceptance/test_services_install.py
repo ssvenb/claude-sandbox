@@ -12,8 +12,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import (AGENT, CREDPROXY, EXECUTOR, EXECUTOR_UNIT, POLL, SANDBOX, data_folder, manifest, manifest_file,
-                                 token)
+from acceptance.services import (AGENT, CREDPROXY, EXECUTOR, EXECUTOR_UNIT, POLL, SANDBOX, data_folder, manifest,
+                                 manifest_file, token)
 from acceptance.delegation_service import DELEGATION, SERVICE_UNIT
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")

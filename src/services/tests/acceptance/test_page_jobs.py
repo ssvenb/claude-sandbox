@@ -22,8 +22,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, UsersExecutor, alive, ask, close_run, executor_command, has_executor,
-                                 open_run, token, until)
+from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, UsersExecutor, alive, ask, close_run,
+                                 executor_command, has_executor, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

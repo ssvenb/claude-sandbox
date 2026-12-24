@@ -15,7 +15,7 @@ from pathlib import Path
 
 from support.poll import World
 
-from acceptance.services import POLL, Daemon, Executor, has_executor, prepare, EXECUTOR
+from acceptance.services import EXECUTOR, POLL, Daemon, Executor, has_executor, prepare
 
 
 class Stand(threading.Thread):

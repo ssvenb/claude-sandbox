@@ -5,10 +5,9 @@ import json
 
 import pytest
 from support.harness import REPO
-from acceptance.services import host_environment
+from acceptance.services import host_environment, needs_services
 
 from interfaces.driver.host import views
-from acceptance.services import needs_services
 
 READER = """
 def s(view):

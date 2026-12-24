@@ -27,9 +27,8 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import DATA, STATE, close_run, run_entries
+from acceptance.services import DATA, STATE, close_run, needs_services, run_entries
 from support.harness import REPO, load
-from acceptance.services import needs_services
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 fake_ssh = load("plugins/gcp-vm/tests/acceptance/fake_ssh.py")

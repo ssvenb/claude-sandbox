@@ -249,11 +249,18 @@ def over_tcp(name: str = "credentials", root: Path = REPO) -> bool:
     return isinstance((manifest(name, root) or {}).get("port"), int)
 
 
+def at_an_address(name: str, root: Path = REPO) -> None:
+    """The service of the folder `name` is one that can answer at an address: else its first use fails, saying so."""
+    file = manifest_file(name, root)
+    assert file.is_file(), f"SVC-02: {file} is missing"
+    assert over_tcp(name, root), f"SVC-71, SVC-73: {file} declares no port: the {name} service listens at no address"
+
+
 def needs_services(root: Path = REPO) -> None:
     """For a test that starts a run or a server of the sandbox's: fails at once, not after every wait of its own (SVC-08: 10 s
     a service), in a checkout whose services listen at no address, or that has no job executor to run their jobs."""
     for name in ("sandbox", "agent", "credentials", data_folder(root), "credproxy", "poll"):
-        assert over_tcp(name, root), f"SVC-71, SVC-73: {manifest_file(name, root)} declares no port: the service listens at no address"
+        at_an_address(name, root)
     assert has_executor(root), f"JOB-01, JOB-03: there is no job executor at {Path(root) / EXECUTOR}"
 
 
@@ -378,10 +385,7 @@ class Daemon:
 
     def ready(self) -> None:
         """Said at once of a checkout whose service cannot answer at an address, not after a wait for it."""
-        file = manifest_file(self.folder, self.root)
-        assert file.is_file(), f"SVC-02: {file} is missing"
-        assert over_tcp(self.folder, self.root), \
-            f"SVC-71, SVC-73: {file} declares no port: the {self.service} service listens at no address"
+        at_an_address(self.folder, self.root)
 
     def start(self, wait: bool = True, **extra) -> "Daemon":
         self.stop()
@@ -930,9 +934,8 @@ def pairs(listed) -> set:
 
 def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | None:
     """The plugin data service's daemon started in `home` (prepared as install.sh leaves it), where
-    none answers there yet and the checkout has it at an address: the Daemon to stop, or None."""
-    if not over_tcp(data_folder(root), root):
-        return None
+    none answers there yet: the Daemon to stop, or None."""
+    at_an_address(data_folder(root), root)
     try:
         with Wire(address_of(home, DATA), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
@@ -950,8 +953,9 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's)
     the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and stopped with it."""
     folder, name = which
-    if not over_tcp(folder, root):
+    if manifest(folder, root) is None:
         return None
+    at_an_address(folder, root)
     try:
         with Wire(address_of(home, name), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):

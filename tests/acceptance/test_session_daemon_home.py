@@ -19,8 +19,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, manifest_file, new_block, prepare,
-                                 shown, strays)
+from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, manifest_file, new_block,
+                                 prepare, shown, strays)
 
 FOLDER = ".local/state/claude-sandbox/sessions"
 

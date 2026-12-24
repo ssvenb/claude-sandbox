@@ -21,10 +21,9 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.checkout import checkout
-from acceptance.services import host_environment, POLL, SANDBOX, service_daemon, token
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
-from acceptance.services import needs_services
 
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")

@@ -19,8 +19,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, data_folder, manifest, prepare, shown,
-                                 token)
+from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, data_folder, manifest,
+                                 prepare, shown, token)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

@@ -27,9 +27,8 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import ENVIRONMENT, SANDBOX, Wire, drop_block, manifest, new_block, shown
+from acceptance.services import ENVIRONMENT, SANDBOX, Wire, drop_block, manifest, needs_services, new_block, shown
 from support.harness import FakeDocker
-from acceptance.services import needs_services
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
 

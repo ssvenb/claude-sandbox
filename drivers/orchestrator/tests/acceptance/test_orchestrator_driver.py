@@ -15,10 +15,9 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance.delegation_service import (DRIVER_UNIT, Delegating, OrchestratorDriver, needs_split, run_env, split)
-from acceptance.services import ADDRESSES, SANDBOX, Wire, host_environment, prepare, service_daemon
+from acceptance.services import ADDRESSES, SANDBOX, Wire, host_environment, needs_services, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
-from acceptance.services import needs_services
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

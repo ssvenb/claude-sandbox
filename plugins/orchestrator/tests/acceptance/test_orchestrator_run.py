@@ -14,13 +14,11 @@ from pathlib import Path
 
 import pytest
 from support.harness import FakeDocker
-from acceptance.services import host_environment
+from acceptance.services import StandIn, host_environment, needs_services, shown
 
 from acceptance.delegation_service import DRIVER_UNIT, SERVICE_UNIT, Delegating, needs_split
-from acceptance.services import StandIn, shown
 
 from interfaces.driver.host import runs
-from acceptance.services import needs_services
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 

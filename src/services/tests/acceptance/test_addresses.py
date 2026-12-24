@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import (ADDRESSES, ENVIRONMENT, PORTS, STATE, Daemon, address_of, addresses, alive, data_folder,
-                                 manifest, prepare, shown, token, until)
+from acceptance.services import (ADDRESSES, ENVIRONMENT, PORTS, STATE, Daemon, address_of, addresses, alive,
+                                 data_folder, manifest, prepare, shown, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

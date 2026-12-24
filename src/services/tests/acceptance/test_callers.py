@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from acceptance.services import (CALLERS, SANDBOX, Daemon, Wire, address_of, ask, close_run, data_folder, greeted, manifest,
-                                 open_run, proof, until)
+from acceptance.services import (CALLERS, SANDBOX, Daemon, Wire, address_of, ask, close_run, data_folder, greeted,
+                                 manifest, open_run, proof, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 RUN = "0a1b2c-1a2b3c4d"

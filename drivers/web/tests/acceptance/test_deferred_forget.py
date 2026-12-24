@@ -17,13 +17,12 @@ import shutil
 import time
 
 import pytest
-from acceptance.services import host_environment
+from acceptance.services import host_environment, needs_services
 from support.web import STUB
 
 from acceptance.checkout import checkout
 from domain import sessions, state
 from interfaces.driver.host import runs, views
-from acceptance.services import needs_services
 
 BRANCH = "feature/zz9"
 PROJECT = "p"

@@ -25,8 +25,7 @@ from cryptography.x509.oid import NameOID
 from support.harness import REPO
 from support.poll import leave
 
-from acceptance.services import POLL, SANDBOX, host_environment, service_daemon
-from acceptance.services import needs_services
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon
 
 sync_api = pytest.importorskip("playwright.sync_api")
 

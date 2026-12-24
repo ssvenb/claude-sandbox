@@ -14,8 +14,8 @@ import time
 
 import pytest
 
-from acceptance.services import (ADDRESSES, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, AGENT, Daemon, Executor, ask, close_run, open_run, token,
-                                 until)
+from acceptance.services import (ADDRESSES, AGENT, CREDPROXY, EXECUTOR_UNIT, POLL, SANDBOX, Daemon, Executor, ask,
+                                 close_run, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

@@ -23,8 +23,8 @@ from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (needs_services, AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
-                                 host_environment, manifest, new_block, open_run, service_daemon,
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
+                                 host_environment, manifest, needs_services, new_block, open_run, service_daemon,
                                  until)
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")

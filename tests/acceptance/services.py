@@ -332,6 +332,13 @@ def signed(key: bytes, identity: str) -> str:
     return identity + "." + hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()
 
 
+def proof(tok: str, service: str, nonce: str) -> str:
+    """Stage 3's, no acceptance test's any more: what a service answered a hello of `tok`'s identity and `nonce` with. The unit tests of the
+    wire before the handshake (src/services/tests/unit/test_wire.py, test_connection.py) import it, and nothing of theirs would run
+    without: it goes with them."""
+    return hmac.new(tok.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
 def alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -640,7 +647,8 @@ def drop_holds() -> None:
 class StandIn:
     """What answers at the address of the service `name` of `home` in its place, a server of the test's: `.heard` every
     request as it came, `.callers` each connection's identity, `.asked_by(op)` (identity, request) each. `holds`: the key it does the handshake with (SEC-97): the `right`
-    one, as the user's service has it; a `wrong` one; `another` service's; or `none`: it answers in plain JSON, as a service of stage 3 would.
+    one, as the user's service has it; a `wrong` one; `another` service's; or `none`: it answers whatever comes with `.plain` in plain
+    JSON (its hello, as a service of stage 3 would, unless the test says otherwise).
     Its hello lists `ops` ({op: {"args", "stream", "callers"}}); any other
     request is answered by `answer(request)`: the answer (a dict), lines to send one after another (a list, or whatever
     yields them as they come: a stream, left open), or None to hang up; by default {"ok": null}. `.tries` counts the
@@ -653,6 +661,7 @@ class StandIn:
         self.callers: list[str] = []
         self.whose: list[tuple[str, dict]] = []
         self.tries = 0
+        self.plain = {"ok": {"service": self.name, "v": 2, "ops": self.ops}}
         self.conns: list = []
         self.brought: list = []  # (a connection, an op it brought)
         self.server = None
@@ -706,7 +715,7 @@ class StandIn:
         with contextlib.suppress(OSError, ValueError), conn:
             if self.holds == "none":
                 conn.recv(1 << 16)
-                conn.sendall(json.dumps({"ok": {"service": self.name, "v": 2, "ops": self.ops}}).encode() + b"\n")
+                conn.sendall(json.dumps(self.plain).encode() + b"\n")
                 sealed.silent(conn)
                 return
             named: list[str] = []

@@ -303,6 +303,31 @@ def test_JOB_13_the_on_exit_hooks_of_a_run_whose_executor_is_refused_do_not_run(
         killed(*left)
 
 
+def test_SEC_98_JOB_13_an_impostor_in_the_sandbox_services_place_ends_no_run(cred):
+    """SEC-98, JOB-13, SVC-78: a run whose container is up; in the sandbox service's place, for longer than it is given to answer (SVC-08), a program that has no key
+    says in plain JSON that the run is refused, and not open: the run's process, its executor and its job live on; the service back, the run goes on and
+    ends with its container, its on_exit hook run."""
+    cred.plugin("leaves", LEAVES)
+    proc, executor = started(cred, "leaves"), None
+    try:
+        [start] = entries(cred, "start")
+        executor = executor_of(start)
+        cred.service.sandbox.kill()
+        for kind in ("refused", "not_found"):
+            with StandIn(cred.sb.home, SANDBOX[1], holds="none") as theirs:
+                theirs.plain = {"error": {"kind": kind, "message": "the run is over"}}
+                assert until(lambda: theirs.tries >= 6, 30), f"JOB-08: not tried again: {theirs.tries}"
+                time.sleep(3)
+                assert proc.poll() is None, f"SEC-98: the run ended on an impostor's word ({kind}):\n{proc.communicate()}"
+                assert alive(executor) and alive(start["pid"]), f"SEC-98: the run's executor or job ended on an impostor's word ({kind})"
+        cred.service.sandbox.start()
+        ended(proc)
+        assert entries(cred, "exit"), "SEC-98: its on_exit hook did not run"
+    finally:
+        over(proc)
+        killed(*filter(None, [executor]), *(e["pid"] for e in entries(cred, "start")))
+
+
 # --- SBX-20 ----------------------------------------------------------------------------------------------------------
 
 TALKS = COMMON + '''

@@ -432,7 +432,7 @@ class Runs:
     def tries(self, service, op: str = "jobs") -> int:
         """How often the run's executor asked `service` for its jobs, or connected (`connect`), with a key it has or not."""
         mine = f"executor@{RUN}"
-        return service.callers.count(mine) if op == "connect" else len([who for who, _ in service.asked_by(op) if who == mine])
+        return service.tries if service.holds == "none" else service.callers.count(mine) if op == "connect" else len([who for who, _ in service.asked_by(op) if who == mine])
 
 
 @pytest.fixture
@@ -477,10 +477,10 @@ def test_JOB_13_refused_with_no_job_yet_it_exits_too(runs):
     assert len(runs.service.asked("jobs")) == 1, "JOB-13: asked again after it was refused"
 
 
-@pytest.mark.parametrize("how", ["conflict", "failed", "hang up", "a wrong key", "refused by the credentials service"])
+@pytest.mark.parametrize("how", ["conflict", "failed", "hang up", "a wrong key", "a refusal in plain JSON", "refused by the credentials service"])
 def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_again(runs, how):
     """JOB-13, JOB-08, JOB-05: the executor's connection ends, and the sandbox service answers its `jobs` with another kind,
-    hangs up on it or proves itself wrongly; or the credentials service refuses it (the run is not open there): the run's
+    hangs up on it, proves itself wrongly, or, no service of the user's, says in plain JSON that the run is refused (SEC-98); or the credentials service refuses it (the run is not open there): the run's
     job and what it started live on, the executor goes on trying, and is taken again, naming the job it kept."""
     runs.executor.start()
     job = runs.stage()
@@ -498,9 +498,10 @@ def test_JOB_13_JOB_08_anything_else_leaves_the_runs_job_running_and_is_tried_ag
             lives_on()
         assert len(service.asked("jobs")) == 1, "JOB-13: the sandbox service's connection was given up"
         return
-    op = "connect" if how == "a wrong key" else "jobs"
-    if how == "a wrong key":
-        service.holds = "wrong"
+    impostor = {"a wrong key": "wrong", "a refusal in plain JSON": "none"}.get(how)
+    op = "jobs" if impostor is None else "connect"
+    if impostor is not None:
+        service.holds, service.plain = impostor, {"error": {"kind": "refused", "message": REASON}}
     else:
         service.refusing = how
     before = runs.tries(service, op)

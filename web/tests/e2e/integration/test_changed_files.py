@@ -77,7 +77,7 @@ def test_a_changed_files_diff_opens_in_a_tab_of_its_own_side_by_side_or_in_one_c
     # anew, the file as it is now.
     diff.set_viewport_size({"width": 400, "height": 800})
     tab.click("#changes .file:has-text('app.py')")
-    diff.wait_for_function("() => document.body.innerText.includes('changed again')")  # a function: /page's policy allows no eval
+    diff.wait_for_function("() => document.body?.innerText.includes('changed again')")  # a function: /page's policy allows no eval
     diff.wait_for_selector("#diff table.unified")
     assert [c[-1] for c in cells()] == ["@@ -1,2 +1 @@", "a", "b", "changed again"]
     assert len(board.context.pages) == 3  # the dashboard, the chat and the diff: no second diff tab

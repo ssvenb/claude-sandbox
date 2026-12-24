@@ -8,6 +8,7 @@ a workload, a listener of its own for workloads to reach) is the same for each.
 Docker Engine 28.0 or later is needed for all of it (real_docker.needed: skipped without one, failed in CI). Whether a process of the host
 reaches an isolated network was not decided on a real host (lab/025, lab/037: ASM-25, ASM-37): no verdict rests on it here; the
 test that looks says what it found."""
+import hashlib
 import re
 import threading
 import time
@@ -549,6 +550,164 @@ def test_RTM_16_what_was_printed_comes_byte_for_byte_whatever_it_is(port, termin
 
 def differs(a: bytes, b: bytes) -> int:
     return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+
+
+LONG = 112  # MiB: more than the 5 files of 20 MB Docker's `local` log keeps by default (ARCHITECTURE.md › A container's log)
+BLOCK = "(b'%07d ' % i * 2047 + b'       \\n') * 64"  # its MiB `i`, in lines of 16 KiB, a log's entry each: printed and read back in a second or two
+
+
+def test_RTM_16_more_than_100_MB_printed_before_anybody_attached_come_whole_from_the_first_byte(port):
+    """RTM-16: 112 MiB (117 MB) printed, and the workload ended, before the first attachment: from byte 0 every byte, in order, then
+    its exit status; none dropped as a log of a size limit drops its oldest. Read as it comes and kept nowhere."""
+    name = port.run("prints", args=["-c", f"import os\nfor i in range({LONG}):\n    b = {BLOCK}\n    while b:\n        b = b[os.write(1, b):]"])
+    ended = until(lambda: s if (s := port.ok("workload.inspect", name=name))["state"] == "ended" else None, 90, 0.5)
+    assert ended and ended["exit"] == 0, f"the check itself: it did not print it all: {ended}"
+    got, last, count, first, went = hashlib.sha256(), [], 0, b"", []
+    answer = port.ok("workload.attach", name=name)
+
+    def read():
+        nonlocal count, first
+        try:
+            for one in answer:
+                if "out" in one:
+                    first = first or one["out"][:7]
+                    got.update(one["out"])
+                    count += len(one["out"])
+                else:
+                    last.append(one)
+        except Exception as e:  # noqa: BLE001 - said below
+            went.append(e)
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(90)
+    over = not reader.is_alive()
+    answer.close()
+    assert over and not went and last == [{"exit": 0}], f"RTM-16: after {count} bytes: {last or went or 'it goes on after 90 s'}"
+    want = hashlib.sha256()
+    for i in range(LONG):
+        want.update(eval(BLOCK, {"i": i}))  # noqa: S307 - this file's own
+    assert (count, first) == (LONG << 20, b"0000000"), f"RTM-16: {count} bytes of {LONG << 20}, the first of MiB {first!r}"
+    assert got.digest() == want.digest(), "RTM-16: as many bytes, but others or in another order"
+
+
+def each(said) -> list[tuple[str, int]]:
+    """Every byte an attachment gave, in the order it came, and on which output."""
+    return [(which, byte) for one in said for which in ("out", "err") if which in one for byte in one[which]]
+
+
+def test_RTM_16_start_counts_the_bytes_of_both_outputs_together_in_the_order_they_are_kept(port):
+    """RTM-16 (ARCHITECTURE.md, `workload.attach`'s `start`): a workload that prints on its two outputs by turns, in pieces of several
+    lengths: attached from byte 0, all of each; attached again from a count of both together, at a piece's beginning, within one, and
+    at the end: exactly the rest, each byte on the output it was on, in the same order."""
+    name = port.run("turns", args=["-c", "import os, time\nfor i in range(20):\n    for fd in (1, 2):\n"
+                                         "        os.write(fd, b'%d:%d;' % (fd, i) * (i % 4 + 1) + b'\\n')\n        time.sleep(0.02)"])
+    assert until(lambda: port.ok("workload.inspect", name=name)["state"] == "ended", 30)
+
+    def attached(start):
+        s = port.stream("workload.attach", name=name, start=start)
+        assert s.over.wait(30) and s.said[-1] == {"exit": 0}, f"RTM-16: from byte {start}: {s.said[-1:]} ({s.error})"
+        return s
+    whole = attached(0)
+    for fd, which in ((1, "out"), (2, "err")):
+        assert whole.bytes(which) == b"".join(b"%d:%d;" % (fd, i) * (i % 4 + 1) + b"\n" for i in range(20)), f"RTM-16: {which}: {whole.bytes(which)!r}"
+    every = each(whole.said)
+    turns = [i for i, (a, b) in enumerate(zip(every, every[1:]), 1) if a[0] != b[0]]
+    assert len(turns) >= 10, f"RTM-16: the two outputs are not in the order they were printed in: {len(turns)} turns of 39"
+    for start in (1, turns[4], turns[4] + 2, turns[9], turns[-1] + 1, len(every) - 1, len(every)):
+        got = each(attached(start).said)
+        assert got == every[start:], f"RTM-16: from byte {start} of both: {bytes(b for _, b in got[:40])!r}…, not {bytes(b for _, b in every[start:start + 40])!r}…"
+
+
+PROMPT = 5  # seconds within which what a workload prints reaches whoever is attached, on a busy machine too: one that waits for a line's end never shows it
+
+PROMPTS = """import sys
+def say(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+say("ready\\n")
+sys.stdin.readline()
+say("name> ")
+name = sys.stdin.readline().strip()
+say("hello " + name + "> ")
+sys.stdin.readline()
+say("\\nend\\n")
+sys.exit(4)
+"""
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipes", "terminal"])
+def test_RTM_16_a_prompt_without_a_lines_end_comes_at_once_and_no_byte_of_it_twice_or_never(port, terminal):
+    """RTM-16: a program that prints a prompt, no line's end after it, and waits for input: whoever is attached has it within
+    5 s, each time. Three attach while the first prompt's line has no end yet: from its first byte on, from within it, from byte 0:
+    once the program has ended each has had exactly what was printed from its byte on, as an attachment made afterwards gives it.
+    (How soon those three have that first prompt itself is not asked: it was printed before they came.)"""
+    name = port.run("prompts", args=["-c", PROMPTS], input=True, terminal=terminal)
+    first = port.stream("workload.attach", name=name)
+    assert until(lambda: lines(first) == ["ready"], 30), f"{first.said} ({first.error})"
+    first.send(**{"in": b"go\n"})
+    assert until(lambda: first.bytes().endswith(b"name> "), PROMPT), f"RTM-16: no prompt after {PROMPT} s: {first.bytes()!r} ({first.error})"
+    reached = len(first.bytes())
+    starts = (reached, reached - 3, 0)
+    late = [port.stream("workload.attach", name=name, start=start) for start in starts]
+    first.send(**{"in": b"Ann\n"})
+    assert until(lambda: first.bytes().endswith(b"hello Ann> "), PROMPT), f"RTM-16: no second prompt after {PROMPT} s: {first.bytes()!r} ({first.error})"
+    first.send(**{"in": b"on\n"})
+    assert first.over.wait(20) and first.said[-1] == {"exit": 4}, f"RTM-16: {first.said[-1:]} ({first.error})"
+    after = port.stream("workload.attach", name=name)
+    assert after.over.wait(20), after.error
+    every = after.bytes()
+    if not terminal:  # which echoes what it was sent, too
+        assert every == b"ready\nname> hello Ann> \nend\n", f"RTM-16: {every!r}"
+    assert first.bytes() == every, f"RTM-16: attached from the start: {first.bytes()!r}, not {every!r}"
+    for start, s in zip(starts, late):
+        assert s.over.wait(20) and s.said[-1] == {"exit": 4}, f"RTM-16: from byte {start}: {s.said[-1:]} ({s.error})"
+        assert s.bytes() == every[start:], f"RTM-16: attached from byte {start}, in a line without its end: {s.bytes()!r}, not {every[start:]!r}"
+
+
+@pytest.mark.parametrize("terminal", [False, True], ids=["pipes", "terminal"])
+def test_RTM_16_attaching_while_a_workload_prints_loses_and_doubles_nothing(port, terminal):
+    """RTM-16: a workload that prints small pieces for 3 s, most without a line's end: attached six times meanwhile, from byte 0
+    and from the byte the last had reached, as a service that comes back does: each has had exactly what was printed from its byte on."""
+    name = port.run("streams", terminal=terminal, args=["-c", "import sys, time\nfor i in range(1500):\n    sys.stdout.write('%05d' % i + ('\\n' if i % 7 == 0 else ' '))\n"
+                                                              "    sys.stdout.flush()\n    time.sleep(0.002)\nprint('end')"])
+    made = []
+    for n in range(6):
+        start = 0 if n % 2 == 0 else len(made[-1][1].bytes())  # made[-1]: one from byte 0
+        made.append((start, port.stream("workload.attach", name=name, start=start)))
+        until(lambda s=made[-1][1]: s.bytes(), 5, 0.02)
+        time.sleep(0.2)
+    assert not made[0][1].over.is_set(), "the check itself: it had ended before the last attached"
+    want = " ".join(f"{i:05d}" for i in range(1500)).split(" ")
+    for start, s in made:
+        assert s.over.wait(30) and s.said[-1] == {"exit": 0}, f"RTM-16: from byte {start}: {s.said[-1:]} ({s.error})"
+    every = made[0][1].bytes()
+    assert every.split() == [w.encode() for w in want] + [b"end"], f"RTM-16: from byte 0: {len(every)} bytes, of {len(want)} pieces {len(every.split()) - 1}"
+    for start, s in made[1:]:
+        got = s.bytes()
+        assert got == every[start:], f"RTM-16: from byte {start}: {len(got)} bytes, not {len(every) - start}; the first other one at {differs(got, every[start:])}"
+
+
+def test_RTM_16_RTM_03_an_attachment_takes_no_end_of_input(port):
+    """RTM-16, RTM-03 (ARCHITECTURE.md › No end of input): `eof` is nothing an attachment can be sent: `refused`, naming it, and the
+    workload's input is open still, for this attachment and for the next."""
+    name = talking(port)
+    first = port.stream("workload.attach", name=name)
+    try:
+        first.send(eof=True)
+    except Exception as e:  # noqa: BLE001 - which it is, the assertions say
+        err = running.refusal(e, "workload.attach's send")
+        assert err["kind"] == "refused" and "eof" in err["message"], f"RTM-03: {err}"
+    else:
+        raise AssertionError("RTM-16: an attachment took `eof`")
+    if first.over.is_set():  # whether a refused message ends the attachment is not said: its workload goes on in any case
+        first = port.stream("workload.attach", name=name)
+    first.send(**{"in": b"on\n"})
+    assert until(lambda: "1 on" in lines(first), 15), f"RTM-16: its input was closed: {first.said} ({first.error})"
+    first.close()
+    second = port.stream("workload.attach", name=name)
+    second.send(**{"in": b"again\n"})
+    assert until(lambda: "2 again" in lines(second), 15), f"RTM-16: {second.said} ({second.error})"
+    assert "end of input" not in lines(second)
 
 
 def test_RTM_17_an_ended_workload_is_kept_with_its_status_and_output_until_it_is_removed(port):

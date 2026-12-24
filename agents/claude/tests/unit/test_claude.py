@@ -276,15 +276,15 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     claude(sb, HOME=sb.tmp / "nobody").dies("❌ Agent 'claude': there is no Claude config directory")  # the agent named once (AGT-80)
     run = claude(sb, routes=True).ok()
     copy = sb.home / COPY
-    assert run.mounts[0] == f"{copy}:/home/node/.claude"
-    assert re.search(r"/claude-[0-9a-f]{8}/sandbox:/run/credential-proxy/claude:ro$", run.mounts[1]), run.mounts[1]  # its route set's (CPX-01)
+    assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()
+    assert re.search(r"/claude-[0-9a-f]{8}/sandbox:/run/credential-proxy/claude:ro$", run.mounts[0]), run.mounts[0]  # its route set's (CPX-01)
     assert run.env == PLACEHOLDER  # your login, through the proxy
     [anthropic] = proxy_routes(sb, run)
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}
     custom = sb.tmp / "elsewhere"
     shutil.copytree(claude_home, custom)
     run = claude(sb, routes=True, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
-    assert run.mounts[0] == f"{copy}:/home/node/.claude"  # the agent service's, under HOME whatever XDG_STATE_HOME says
+    assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()  # the agent service's, under HOME whatever XDG_STATE_HOME says
     assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
 
 

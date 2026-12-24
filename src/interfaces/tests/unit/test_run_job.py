@@ -120,7 +120,7 @@ def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_
     sandbox_home.start()
     RunSandbox(token(env["HOME"], f"agent:a@{run}"), env).staged(None)  # its job, which ran on, says its host stages are done
     waiting.join(30)
-    assert got["spec"].pop("command")[-1].endswith("/sandbox.py") and got == {"spec": {"entries": [], "build": []}}
+    assert got["spec"].pop("command")[-1].endswith("/sandbox.py") and got["spec"].pop("networks") and got == {"spec": {"entries": [], "build": []}}
     job.close()
 
 

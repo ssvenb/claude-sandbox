@@ -139,7 +139,7 @@ class Opened:
     def open(self):
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env)
+                self.opened = self.service.open_run(self.run, self.env, agent=self.env.get("AGENT"))
                 self.relay = Relay()  # what the service says of its mirror, as a run's process hands it on (SBX-20)
                 self.hold = Hold(self.service.client, self.run, self.relay.heard)
             except Error as e:

@@ -21,4 +21,4 @@ def start(run):
     read_only = run.config(".readOnly", False)
     read_only = read_only is True or read_only == "true"
     volume = run.pass_data_dir("/data", read_only)
-    say(f"📁 data-mounts: ~/.local/share/claude-sandbox/{volume} → /data ({'ro' if read_only else 'rw'})")
+    say(f"📁 data-mounts: {f'~/.local/share/claude-sandbox/{volume}' if volume else 'the project data directory'} → /data ({'ro' if read_only else 'rw'})")

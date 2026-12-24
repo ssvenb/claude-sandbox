@@ -319,9 +319,7 @@ def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host,
     first, second = lines(host.log)
     assert first == second == "workspace/abc123"
     assert [e for e in s.spec.entries if e.startswith(("mount:", "volume:"))] == ["volume:rw:/workspace:workspace/abc123"]
-    [where] = (sb.home / ".agent-workspaces").iterdir()
-    s.finish()
-    assert not os.path.exists(where)  # removed with the run
+    assert [p.name for p in (sb.home / ".agent-workspaces").iterdir()] == ["repo-20260102-abc123"]
 
 
 def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
@@ -440,24 +438,6 @@ def test_a_signal_during_a_plugin_pys_hook_still_runs_every_exit_hook(host, sb, 
     finally:
         for each, handler in before.items():
             signal.signal(each, handler)
-
-
-def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, sb):
-    """Regression: run.env was the plugin's turn's, so a mirror a later plugin asked for was ""
-    in its after_host_stages and on_exit hooks (registered by register(api), or by a hook)."""
-    py = '''
-        def register(api):
-            api.after_host_stages(lambda run: note(run, "after"))
-            api.on_exit(lambda run: note(run, "exit"))
-            api.on_start(lambda run: (note(run, "start"), run.on_exit(lambda: note(run, "exit-2"))))
-        def note(run, when):
-            open(run.env["LOG"], "a").write(f"{when}={run.env['WORKSPACE_MIRROR']}\\n")
-        '''
-    mirror = 'def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n'
-    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": mirror}})
-    s.finish()
-    mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
-    assert lines(host.log) == ["start=", f"after={mirror}", f"exit={mirror}", f"exit-2={mirror}"]
 
 
 # --- the credentials service, as the plugin of the run (PLG-21, CRED-02, CRED-03, CRED-11) -----------

@@ -18,7 +18,7 @@ def test_connect_is_homes_service_greeted_with_the_settings_directory(sb, servic
     env = {**sb._env({}), **services_home.env, "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings")}
     assert views.connect(env=env).get("p") == {"plugins": []}
     [proving, greeting] = service.asked("hello")
-    assert proving["args"]["identity"] == "driver" and greeting["args"] == views.identity(env) == {
+    assert service.callers == ["driver"] and proving["args"] == {} and greeting["args"] == views.identity(env) == {
         "settings_dir": str(sb.tmp / "settings"), "projects_dir": str(sb.tmp / "settings/projects")}
     assert service.asked("get")[0]["args"] == {"project": "p"}
 

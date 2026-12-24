@@ -25,7 +25,7 @@ def passed(stage) -> dict:
 
 
 def mounts(stage) -> list:
-    return [e for e in stage.spec.entries if e.startswith("mount:")]
+    return [e for e in stage.spec.entries if e.startswith(("mount:", "volume:"))]
 
 
 def until(done, what: str, seconds: float = 20):
@@ -252,7 +252,8 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     assert (passed(s)["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
-    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sandbox", f"mount:rw:/workspace:{mirror}"]
+    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sandbox", "volume:rw:/workspace:workspace/abc123"]
+    assert f"{mirror}:/workspace:rw" in binds(create)
     assert f"{proxy_dir}/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
     # Which port is which socket: the routes file beside them, each side its own.
     assert routes == ["18080 agent 1\n", "18080 demo 1\n"]
@@ -323,7 +324,8 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert create["name"] == "sandbox-demo-abc123"
     assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
     assert "Runtime" not in create["HostConfig"] and not any("docker.sock" in a or ".claude" in a for a in binds(create))
-    assert [c[-1] for c in docker.calls("rm")] == ["sandbox-demo-abc123"]  # gone with the run
+    assert [c["Name"] for c in json.loads((docker.dir / "containers.json").read_text())] == ["/sandbox-abc123"]  # gone with the run
+    assert create["HostConfig"]["NetworkMode"].endswith("-out")  # a way out, over a network of its own (NET-04)
     assert items_of(sb) == [] and demo_log(sb) == ""
 
 

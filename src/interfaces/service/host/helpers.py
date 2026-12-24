@@ -120,10 +120,10 @@ class Helpers(Passing):
         return tell(remote, op, **args) if remote is not None else None
 
     def _hand(self, op: str, *args, needed: bool = False):
-        if needed and self.spec.remote(self) is None:  # a stage in a process of its own: the service all the same
+        if needed and self.spec.remote(self) is None:  # a stage in a process of its own, whose spec says whose it is: the service all the same
             client = self._service(op)
             try:
-                return client.sibling_pass(op, list(args)) if self._beside else getattr(client, op)(*args)
+                return getattr(client, op)(*args)
             except Error as e:
                 raise Refused(e.message) from None
         return super()._hand(op, *args)

@@ -285,8 +285,9 @@ def hosted(sb):
 
 def credentials_of(stage) -> dict:
     """The run's credentials (/run/credentials) as its stage minted them: {name: content}."""
-    mounts = [e.rsplit(":", 1)[1] for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
-    return {f.name: f.read_text() for m in mounts for f in Path(m).iterdir()}
+    runs = [e.rpartition("/")[2] for e in stage.spec.entries if e.startswith("secret:/run/credentials:credentials/")]
+    folders = [Path(stage.env["HOME"]) / ".local/state/claude-sandbox/credentials/runs" / run / "credentials" for run in runs]
+    return {f.name: f.read_text() for folder in folders if folder.is_dir() for f in folder.iterdir()}
 
 
 @pytest.fixture

@@ -16,8 +16,9 @@ api = broker.api
 
 ME = os.getuid()
 CID = "c" * 64
-MINE = {"Id": "a" * 64, "Name": "/sandbox-abc123", "Image": "sha256:" + "1" * 64, "Config": {"Tty": False}}
-THEIRS = {"Id": "b" * 64, "Name": "/sandbox-def456", "Image": "sha256:" + "2" * 64, "Config": {}}
+MINE = {"Id": "a" * 64, "Name": "/sandbox-abc123", "Image": "sha256:" + "1" * 64,
+        "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(ME)}}}
+THEIRS = {"Id": "b" * 64, "Name": "/sandbox-def456", "Image": "sha256:" + "2" * 64, "Config": {"Labels": {"claude-sandbox.owner": str(ME + 1)}}}
 
 
 class Recorded(broker.Connection):
@@ -35,13 +36,18 @@ class Recorded(broker.Connection):
         if argv[0] == "ps":
             return MINE["Id"] + "\n" if f"label={api.OWNER}={ME}" in argv else ""
         if argv[:3] == api.INSPECT_CONTAINERS:
-            found = [c for c in (MINE, THEIRS) if c["Id"] in argv[3:]]
+            found = [c for ref in argv[3:] for c in (MINE, THEIRS) if ref in (c["Id"], c["Name"][1:]) or c["Id"].startswith(ref)]
+            if len(found) < len(argv[3:]):
+                raise api.NoSuchContainer("No such container")
             return json.dumps(found)
         if argv[:2] == api.INSPECT_IMAGES:
             if argv[2] not in self.images:
                 raise api.DockerFailed("No such image")
             return json.dumps([self.images[argv[2]]])
         return ""
+
+    def engine_socket(self):
+        return "/nonexistent/docker.sock"
 
     def engine_create(self, name, body):
         self.bodies.append((name, body))

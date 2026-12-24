@@ -1142,10 +1142,11 @@ class Executor:
             found = self.docker_inspect(name)
         except NoSuchContainer:
             raise missing from None
-        named = found["Name"].lstrip("/") == name or len(name) >= 12 and found["Id"].startswith(name)
+        cid = found.get("Id") or ""
+        named = (found.get("Name") or "").lstrip("/") == name or len(name) >= 12 and cid.startswith(name)
         if not named or ((found.get("Config") or {}).get("Labels") or {}).get(OWNER) != str(self.owner):
             raise missing
-        return found["Id"]
+        return cid
 
     def network(self, name):
         """The caller's network `name`, as Docker gives it; what is not there and what is not the caller's: NoSuchNetwork."""

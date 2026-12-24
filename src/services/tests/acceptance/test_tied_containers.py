@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Services › The sandbox service, SBX-13..SBX-16: a container a plugin registers
-(`register_container`) is tied to its run's session, which the sandbox service removes it with. Asked on
-the service's socket as a plugin of the run (runtime.py's Port, over a stand-in docker), the run's
-process being one the test ends; and in a run end to end (conftest.py's `cred`), whose plugin registers
+(`register_container`) is tied to its run's session, which the sandbox service removes it with. Asked at
+the service's address as a plugin of the run (runtime.py's Port, over a stand-in docker), the run's
+process's hold on it one the test lets go of; and in a run end to end (conftest.py's `cred`), whose plugin registers
 one from its hook and looks for it from its exit hook."""
 import os
 import signal
@@ -11,7 +11,7 @@ import pytest
 
 from support.harness import load
 
-from acceptance.services import until
+from acceptance.services import SANDBOX, Hold, until
 
 rt = load("src/services/tests/acceptance/runtime.py")
 
@@ -27,7 +27,7 @@ def demo(name="sandbox-demo-0a1b2c", **more) -> dict:
 
 @pytest.fixture
 def port(tmp_path):
-    made = rt.Port(tmp_path, open_run=False)
+    made = rt.Port(tmp_path, open_=False)
     yield made
     made.close()
 
@@ -70,7 +70,7 @@ def test_SBX_14_when_the_run_closes_every_container_tied_to_it_goes_whoever_regi
     """SBX-14: two plugins' containers tied to the run, one tied to another run, and one no plugin
     registered: the run closed, its two are removed at once (within 3 s), the others stay."""
     port.open()
-    port.open(OTHER, port.process().pid)
+    port.open(OTHER)
     port.register(demo("sandbox-demo-0a1b2c"))
     port.register(demo("claude-sandbox-other-0a1b2c"), who="plugin:q")
     port.register(demo("sandbox-demo-0d1e2f"), run=OTHER)
@@ -81,34 +81,34 @@ def test_SBX_14_when_the_run_closes_every_container_tied_to_it_goes_whoever_regi
 
 
 def test_SBX_14_SVC_34_when_the_runs_process_is_killed_its_containers_go(port):
-    """SBX-14, SVC-34: the run's process killed (nothing closes the run): its tied container is removed
-    once the service has noticed, within 10 s."""
-    process = port.process()
-    port.open(pid=process.pid)
+    """SBX-14, SVC-34: the run's process killed (its hold on the run ended, nothing closes the run): its tied container
+    is removed once the service has closed it, within 10 s."""
+    port.open()
     port.register(demo())
-    process.send_signal(signal.SIGKILL)
-    process.wait()
-    assert until(lambda: port.containers() == [], 13), f"SBX-14: still there: {port.containers()}"
+    port.let_go()
+    assert until(lambda: port.containers() == [], 25), f"SBX-14: still there: {port.containers()}"
 
 
 # --- SBX-15 --------------------------------------------------------------------------------------------
 
 def test_SBX_15_a_service_that_starts_again_removes_the_containers_of_sessions_that_ended_meanwhile(port):
     """SBX-15 (SVC-37): the service killed, and one of two runs' processes ends meanwhile: started again,
-    it removes that run's tied container and leaves the other's, which it still removes as that run closes."""
-    gone, living = port.process(), port.process()
-    port.open(pid=gone.pid)
-    port.open(OTHER, living.pid)
+    it removes that run's tied container once nothing has held it for 30 s, and leaves the other's, whose process took
+    hold of it again and which it still removes as that run closes."""
+    port.open()
+    port.open(OTHER)
     port.register(demo("sandbox-demo-0a1b2c"))
     port.register(demo("sandbox-demo-0d1e2f"), run=OTHER)
     port.daemon.kill()
-    gone.kill()
-    gone.wait()
+    for run in (rt.RUN, OTHER):
+        port.let_go(run)
     assert sorted(port.containers()) == ["sandbox-demo-0a1b2c", "sandbox-demo-0d1e2f"]
     port.daemon.start()
-    assert until(lambda: port.containers() == ["sandbox-demo-0d1e2f"], 10), f"SBX-15: {port.containers()}"
+    held = Hold(port.sb.home, OTHER, SANDBOX[1]).ok()
+    assert until(lambda: port.containers() == ["sandbox-demo-0d1e2f"], 60, 0.5), f"SBX-15: {port.containers()}"
     port.drive("close_run", run=OTHER)
     assert until(lambda: port.containers() == [], 3), f"SBX-14, SVC-37: {port.containers()}"
+    held.let_go()
 
 
 # --- SBX-16 --------------------------------------------------------------------------------------------

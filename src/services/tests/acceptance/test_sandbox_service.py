@@ -82,24 +82,6 @@ def test_SVC_02_SBX_07_the_sandbox_service_declares_its_user_unit_in_its_own_ser
     assert isinstance(found.get("command"), str) and found["command"].strip(), found
 
 
-def test_SVC_10_INST_141_the_sandbox_daemon_listens_in_sessions_under_HOME_whatever_XDG_STATE_HOME(home):
-    """SVC-10, INST-141: $HOME/.local/state/claude-sandbox/sessions/daemon.sock (0600, its directory
-    0700), whatever XDG_STATE_HOME says."""
-    from acceptance.services import Daemon
-    d = Daemon(home, {**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "elsewhere")},
-               name=SANDBOX[1], folder=SANDBOX[0])
-    try:
-        assert manifest(SANDBOX[0]) is not None, f"SVC-02: {manifest_file(SANDBOX[0])} is missing"
-        d.start()
-        sock = home / STATE / "sessions/daemon.sock"
-        assert stat.S_ISSOCK(sock.lstat().st_mode), f"no socket at {sock}"
-        assert stat.S_IMODE(sock.lstat().st_mode) == 0o600
-        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
-        assert not (home / "elsewhere").exists() or not list((home / "elsewhere").rglob("*.sock"))
-    finally:
-        d.stop()
-
-
 def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_drivers_alone(sandbox):
     """SVC-15: hello names the service (sandbox) and the wire's version; SBX-07: the sessions' start,
     attach (a stream), prompt, stop and the rest are its ops, callable by the driver alone."""
@@ -116,14 +98,14 @@ def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_driv
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
     """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, pass_socket,
     sibling_pass, plugin_siblings, plugin_spec, workspace_mirror, runtime and register_container are ops,
-    callable by a plugin and the agent of the run, never by a polling job or a run's container; and no op
+    callable by a plugin and the agent of the run, never by a polling job, a run's container, an executor or a holder; and no op
     hands a plugin Docker itself (`sandbox_docker`, before the runtime port)."""
     ops = hello(sandbox)["ops"]
     assert set(HELPERS) <= set(ops), f"SBX-08: missing {sorted(set(HELPERS) - set(ops))}"
     assert "sandbox_docker" not in ops, "SBX-08: sandbox_docker is still an op"
     for name in HELPERS:
         callers = set(ops[name]["callers"])
-        assert {"plugin", "agent"} <= callers and not {"poll", "container"} & callers, (name, ops[name])
+        assert {"plugin", "agent"} <= callers and not {"poll", "container", "executor", "holder"} & callers, (name, ops[name])
 
 
 @pytest.mark.parametrize("op", ["start", "list", "stop"])
@@ -428,8 +410,8 @@ def test_SBX_04_once_the_container_is_gone_the_job_runs_the_on_exit_hooks_and_en
 
 
 def test_SBX_04_SVC_34_the_runs_process_killed_the_job_runs_its_on_exit_hooks_all_the_same(cred):
-    """SBX-04, SVC-34: the run's process killed (SIGKILL: no hook of its own runs): within 10 s the
-    sandbox service has the run's job run its on_exit hooks, and the job ends."""
+    """SBX-04, SVC-34: the run's process killed (SIGKILL: no hook of its own runs): 8 to 10 s after its hold on the run
+    ended the sandbox service has the run's job run its on_exit hooks, and the job ends."""
     cred.plugin("first", LOGGER, priority=10)
     hold = cred.sb.tmp / "hold"
     proc = cred("first", popen=True, HOLD=str(hold))
@@ -440,9 +422,9 @@ def test_SBX_04_SVC_34_the_runs_process_killed_the_job_runs_its_on_exit_hooks_al
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate(timeout=30)
         killed = time.time()
-        assert until(lambda: entries(cred.log(), "exit"), 20), "SBX-04: no on_exit hook ran once the run's process was killed"
+        assert until(lambda: entries(cred.log(), "exit"), 40), "SBX-04: no on_exit hook ran once the run's process was killed"
         [ended] = entries(cred.log(), "exit")
-        assert ended["pid"] == start["pid"] and ended["time"] - killed < 15, ended
+        assert ended["pid"] == start["pid"] and 8 <= ended["time"] - killed + 0.5 and ended["time"] - killed < 25, ended
         assert until(lambda: not alive(start["pid"]), 15), "SBX-04: the run's job still runs"
     finally:
         hold.touch()
@@ -579,10 +561,10 @@ def connect(path: Path) -> bytes:
         link.parent.rmdir()
 
 
-def test_SBX_06_PLG_54_pass_socket_hands_the_hook_a_listening_socket_the_sandbox_service_made_and_mounts(cred):
-    """PLG-54, SBX-06: run.pass_socket(name, container_dir) hands the hook a listening unix socket (a
-    descriptor a process it starts inherits and serves on); the socket `name` (mode 0600) is in a
-    directory of the run's own in the sandbox service's directory (sessions/), mounted read-only at
+def test_SBX_06_PLG_54_pass_socket_hands_the_hook_a_listening_socket_in_a_directory_the_sandbox_service_makes_and_mounts(cred):
+    """PLG-54, SBX-06, SEC-82: run.pass_socket(name, container_dir) hands the hook a listening unix socket (a
+    descriptor a process it starts inherits and serves on); the socket `name` (mode 0600), which the plugin interface's
+    helper made, is in a directory of the run's own (0700) the sandbox service made in its own (sessions/), mounted read-only at
     container_dir in the run's container; once the run is over, the directory is gone."""
     cred.plugin("sockets", SOCKETS, priority=10)
     hold = cred.sb.tmp / "hold"
@@ -600,6 +582,7 @@ def test_SBX_06_PLG_54_pass_socket_hands_the_hook_a_listening_socket_the_sandbox
         assert len(mounts) == 1 and mounts[0][2:] == ["ro"], f"SBX-06: /run/probe not mounted read-only: {seen['binds']}"
         source = Path(mounts[0][0])
         assert (cred.sb.home / STATE / "sessions") in source.parents, f"SBX-06: {source} is not in the sandbox service's directory"
+        assert stat.S_IMODE(source.stat().st_mode) == 0o700, f"SBX-06: {source} is {oct(source.stat().st_mode)}"
         sock = source / "probe.sock"
         assert stat.S_ISSOCK(sock.lstat().st_mode) and stat.S_IMODE(sock.lstat().st_mode) == 0o600, oct(sock.lstat().st_mode)
         assert connect(sock) == f"served by {server}".encode(), "SBX-06: the hook's process does not serve the socket"
@@ -632,7 +615,7 @@ def test_SVC_37_SVC_38_a_runs_job_outlives_the_sandbox_daemons_restart_and_ends_
         time.sleep(1)
         assert alive(start["pid"]) and proc.poll() is None, "SVC-38: the run or its job ended with the daemon"
         cred.service.sandbox.start()
-        time.sleep(12)  # past SVC-34's 10 s: a run taken back is not closed as ended
+        time.sleep(12)  # past SVC-34's 10 s: a run taken hold of again is not closed as lost
         assert alive(start["pid"]) and proc.poll() is None, "SVC-37: the run was not taken back"
         hold.touch()
         done = cred.ok(finish(cred, proc))

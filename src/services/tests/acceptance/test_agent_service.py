@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import AGENT, STATE, Daemon, ask, manifest, manifest_file
+from acceptance.services import AGENT, STATE, ask, manifest, manifest_file
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -63,38 +63,21 @@ def test_SVC_02_the_agent_service_declares_its_user_unit_in_its_own_service_json
     assert isinstance(found.get("command"), str) and found["command"].strip(), found
 
 
-def test_SVC_10_the_agent_daemon_listens_in_agent_under_HOME_whatever_XDG_STATE_HOME(home):
-    """SVC-10: $HOME/.local/state/claude-sandbox/agent/daemon.sock (0600, its directory 0700), whatever
-    XDG_STATE_HOME says."""
-    d = Daemon(home, {**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "elsewhere")},
-               name=AGENT[1], folder=AGENT[0])
-    try:
-        assert manifest(AGENT[0]) is not None, f"SVC-02: {manifest_file(AGENT[0])} is missing"
-        d.start()
-        sock = home / STATE / "agent/daemon.sock"
-        assert stat.S_ISSOCK(sock.lstat().st_mode), f"no socket at {sock}"
-        assert stat.S_IMODE(sock.lstat().st_mode) == 0o600
-        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
-        assert not (home / "elsewhere").exists() or not list((home / "elsewhere").rglob("*.sock"))
-    finally:
-        d.stop()
-
-
 def test_SVC_15_AGS_01_hello_names_the_agent_service_whose_ops_answer_a_plugin_or_the_agent_of_a_run(agent_service):
-    """SVC-15: hello names the service (agent) and the wire's version; AGS-01: each of its ops but the
-    driver's runs (open_run, close_run, forget_run: the driver's alone) is for a plugin or the agent of
-    a run, never a polling job's or a run's container's."""
+    """SVC-15: hello names the service (agent) and the wire's version; AGS-01: each of its ops but the driver's (its
+    runs, and what it asks of the agents themselves, AGS-11) and the job executors' is for a plugin or the agent of a run,
+    never a polling job's or a run's container's."""
     said = hello(agent_service)
     assert said.get("service") == "agent" and said.get("v") == 1, said
     ops = said["ops"]
-    assert set(RUNS) <= set(ops), f"SVC-34, SVC-36: missing {sorted(set(RUNS) - set(ops))}"
-    for name in RUNS:
+    drivers = {*RUNS, "hold_run", "signed_in", "sign_in", "sign_in_code", "suggest", "models"}
+    assert drivers <= set(ops), f"SVC-34, SVC-36, SVC-76, AGS-11: missing {sorted(drivers - set(ops))}"
+    for name in drivers:
         assert ops[name]["callers"] == ["driver"], (name, ops[name])
-    theirs = {n: o for n, o in ops.items() if n not in (*RUNS, "hello", "ping")}
-    assert theirs, f"AGS-01: the agent service has no op for a run's plugins and agent: {sorted(ops)}"
-    for name, op in theirs.items():
-        callers = set(op["callers"])
-        assert callers and callers <= {"plugin", "agent"}, f"AGS-01: {name} callable by {sorted(callers)}"
+    rest = {n: op for n, op in ops.items() if n not in drivers | {"hello", "ping", "jobs", "job"}}
+    assert rest, f"AGS-01: no op but the driver's: {sorted(ops)}"
+    for name, op in rest.items():
+        assert set(op["callers"]) <= {"plugin", "agent"}, f"AGS-01: {name} callable by {op['callers']}"
 
 
 @pytest.mark.parametrize("identity", [f"agent:mine@{CLOSED}", f"plugin:giver@{CLOSED}"])

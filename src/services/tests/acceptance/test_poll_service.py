@@ -1,12 +1,12 @@
 """Acceptance tests of part 4 of the services' redesign for the polling service (REQUIREMENTS.md ›
-Polling service: POLL-01, POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, POLL-02 removed; › Services ›
+Polling service: POLL-01, POLL-10, POLL-11, POLL-31..POLL-38, POLL-02 removed; › Services ›
 Jobs: SVC-41; SECURITY.md: SEC-30, SEC-81, SVC-43 for a source's job worker).
 
 The polling service started as its systemd user unit starts it (src/services/poll/service.json's
 command, acceptance/services.py's Daemon), in a checkout of the test's own (acceptance/checkout.py)
 with plugin.py plugins of the test's own, its settings directory named in HOME's environment file
-(INST-88, INST-90); spoken to on its socket as the driver (no token) over the service interface's wire,
-hello first. What a plugin's code did (its module loaded, a register, a call, an action, each with
+(INST-88, INST-90), and the user's job executor beside it (JOB-01, JOB-03), of the same checkout, which runs its jobs;
+spoken to at its address as the driver over the service interface's wire, hello first. What a plugin's code did (its module loaded, a register, a call, an action, each with
 its process id) it writes to a folder of the test's (`marks`).
 
 A source's job worker lasts while a want names the source (POLL-37): a test that looks at one across
@@ -14,18 +14,18 @@ calls holds a want open (`poll.want()`) and asks for its calls with `refresh`.""
 import json
 import os
 import signal
-import stat
 import time
 from pathlib import Path
 
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import ENVIRONMENT, POLL, STATE, Daemon, Wire, alive, manifest, manifest_file, token, until
+from acceptance.services import (ADDRESSES, ENVIRONMENT, EXECUTOR, POLL, Daemon, UsersExecutor, Wire, alive, greeted, has_executor,
+                                 manifest, manifest_file, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
-OPS = ("get", "subscribe", "want", "refresh", "action")
+OPS = ("get", "subscribe", "want", "refresh", "action", "status", "suggest")
 PROJECT = "project"
 
 PRELUDE = '''
@@ -103,11 +103,12 @@ class Poll:
         auth.chmod(0o600)
         # HOME's environment file as install.sh writes it (INST-88): the daemon's settings directory.
         env = home / ENVIRONMENT
-        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n")
+        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
         env.chmod(0o600)
         self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8",
                     "SANDBOX_SETTINGS_DIR": str(self.settings), "TMPDIR": str(tmp)}
         self.daemon = Daemon(home, self.env, name=POLL[1], root=self.copy.root, folder=POLL[0])
+        self.executor = UsersExecutor(home, self.env, root=self.copy.root)
         self.held: list[Wire] = []
 
     @property
@@ -126,18 +127,13 @@ class Poll:
         assert manifest(POLL[0], self.copy.root) is not None, \
             f"POLL-01, SVC-02: the polling service's unit is missing: {manifest_file(POLL[0])}"
         self.daemon.start(**extra)
+        assert has_executor(self.copy.root), f"JOB-01, POLL-31: no job executor ({EXECUTOR}) to run the service's jobs"
+        self.executor.start()
         return self
 
     def wire(self, tok=None, timeout: float = 60) -> Wire:
-        """A connection, hello said (SVC-15)."""
-        w = Wire(self.daemon.socket, tok, timeout=timeout)
-        try:
-            said = w.call("hello")
-            assert isinstance(said, dict) and "ok" in said, f"SVC-15: hello answered {said}"
-        except BaseException:
-            w.close()
-            raise
-        return w
+        """A connection, hello said (SVC-15): the driver's, or with the token `tok`."""
+        return greeted(self.daemon.address, tok or token(self.home, "driver"), timeout)
 
     def call(self, op: str, args: dict, timeout: float = 60):
         with self.wire(timeout=timeout) as w:
@@ -178,6 +174,7 @@ class Poll:
         for w in self.held:
             w.close()
         self.daemon.stop()
+        self.executor.stop()
         for m in self.log():  # whatever a plugin's code left (its workers, their children), gone with the test
             try:
                 pid = int(m[-1])
@@ -193,6 +190,18 @@ def poll(home, short_tmp):
     p = Poll(home, short_tmp)
     yield p
     p.close()
+
+
+def ancestors(pid: int) -> list[int]:
+    """The processes above `pid`, the nearest first."""
+    found = []
+    while pid > 1:
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+        found.append(pid)
+    return found
 
 
 def gone(pid: int) -> bool:
@@ -230,8 +239,8 @@ def test_POLL_01_the_polling_service_declares_its_user_unit_in_its_own_service_j
     assert isinstance(found.get("command"), str) and found["command"].strip(), found
 
 
-def test_POLL_01_its_ops_are_get_subscribe_want_refresh_action_for_the_driver_alone(poll):
-    """POLL-01 (SVC-15, SVC-27): hello lists the ops get, subscribe, want, refresh and action, each
+def test_POLL_01_its_ops_are_for_the_driver_alone(poll):
+    """POLL-01 (SVC-15, SVC-27): hello lists the ops get, subscribe, want, refresh, action, status and suggest, each
     callable by the driver alone; a polling job's caller (`plugin:<name>`) is refused them."""
     poll.plugin("a")
     poll.enable("a")
@@ -259,54 +268,6 @@ def test_POLL_01_POLL_02_removed_the_service_lasts_with_no_client(poll):
     time.sleep(5)
     assert poll.daemon.proc.poll() is None, f"POLL-02 is removed: the service left with no client:\n{poll.daemon.said()}"
     assert poll.daemon.answers()
-
-
-# --- POLL-23 ----------------------------------------------------------------------------------------
-
-def test_POLL_23_the_socket_is_0600_in_HOMEs_poll_directory_0700_whatever_XDG_STATE_HOME_says(poll):
-    """POLL-23 (SVC-10): $HOME/.local/state/claude-sandbox/poll/daemon.sock, mode 0600, its directory
-    0700, with XDG_STATE_HOME naming elsewhere."""
-    poll.plugin("a")
-    poll.enable("a")
-    elsewhere = poll.tmp / "xdg"
-    poll.start(XDG_STATE_HOME=str(elsewhere))
-    folder = poll.home / STATE / "poll"
-    sock = folder / "daemon.sock"
-    assert stat.S_ISSOCK(sock.lstat().st_mode), f"POLL-23: no socket at {sock}"
-    assert stat.S_IMODE(sock.lstat().st_mode) == 0o600
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert not elsewhere.exists() or not list(elsewhere.rglob("*.sock")), "POLL-23: a socket under XDG_STATE_HOME"
-
-
-def unsafe(poll, kind) -> Path:
-    folder = poll.home / STATE / "poll"
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    if kind == "link":
-        (real := poll.tmp / "real").mkdir(mode=0o700)
-        folder.symlink_to(real)
-    elif kind == "file":
-        folder.write_text("")
-    else:
-        folder.mkdir()
-        folder.chmod(0o750 if kind == "group" else 0o707)
-    return folder
-
-
-@pytest.mark.parametrize("kind, what", [("link", "link"), ("file", "not a directory"), ("group", "open"),
-                                        ("others", "open")])
-def test_POLL_23_an_unsafe_directory_stops_the_service_naming_it_with_exit_status_1(poll, kind, what):
-    """POLL-23: HOME's poll directory a link, not a directory, or open to its group or others: the
-    service started as its unit does not start, names the directory and what is wrong, exit status 1."""
-    poll.plugin("a")
-    folder = unsafe(poll, kind)
-    assert manifest(POLL[0], poll.copy.root) is not None, f"POLL-01: {manifest_file(POLL[0])} is missing"
-    poll.daemon.start(wait=False)
-    until(lambda: poll.daemon.proc.poll() is not None, 20, 0.2)
-    status = poll.daemon.proc.poll()
-    said = poll.daemon.said()
-    assert status == 1, f"POLL-23: exit status {status} with its directory {kind}:\n{said}"
-    assert str(folder) in said and what in said.lower(), said
-    assert not (poll.tmp / "real/daemon.sock").exists()
 
 
 # --- POLL-10, POLL-33, SEC-30: a job worker per source -------------------------------------------------
@@ -343,7 +304,8 @@ def test_POLL_10_the_catalog_and_each_action_run_in_a_job_of_their_own_apart_fro
 
 def test_POLL_10_SEC_30_each_source_has_a_worker_of_its_own_and_the_service_loads_no_plugin(poll):
     """POLL-10, SEC-30, SEC-81: two plugins' sources (and two sources of one plugin) each in a job
-    worker of its own, all apart from the service's process, which never loaded a plugin's code."""
+    worker of its own, all apart from the service's process, which never loaded a plugin's code, and none of them started by it: each is of the
+    user's job executor's (JOB-01)."""
     poll.plugin("a", {"s": 30, "t": 30})
     poll.plugin("b")
     poll.enable("a", "b")
@@ -362,18 +324,22 @@ def test_POLL_10_SEC_30_each_source_has_a_worker_of_its_own_and_the_service_load
     loads = [int(m[-1]) for m in poll.log() if m[0] == "load"]
     assert daemon not in loads and daemon not in workers.values(), \
         f"SEC-30: the polling service ({daemon}) loaded a plugin's code: {loads}"
+    for worker in workers.values():
+        above = ancestors(worker)
+        assert daemon not in above, f"SEC-30, SEC-81: the polling service started the worker {worker}: {above}"
+        assert poll.executor.proc.pid in above, f"JOB-01: the worker {worker} is not the user's executor's: {above}"
 
 
 def test_POLL_31_SVC_41_a_job_worker_is_the_driver_interfaces_job_command_in_a_session_of_its_own(poll):
-    """POLL-31, SVC-41: the source's job worker runs the job command the driver interface (of the
-    checkout the service runs from) names, in a session of its own, as a job of the job runner."""
+    """POLL-31, SVC-41, JOB-01: the source's job worker runs the job command the driver interface (of the checkout the
+    user's executor runs from) names, in a session of its own."""
     poll.plugin("a")
     poll.enable("a")
     poll.start()
     worker = lasting(poll, "a")
     assert os.getsid(worker) == worker, f"SVC-41: the job worker {worker} is not in a session of its own"
     argv = [a.decode(errors="replace") for a in Path(f"/proc/{worker}/cmdline").read_bytes().split(b"\0")]
-    job = str(poll.copy.root / "src/interfaces/driver/host/views.py")  # the daemon's checkout's (job_command())
+    job = str(poll.copy.root / "src/interfaces/driver/host/views.py")  # the executor's checkout's (job_command())
     assert job in argv and argv[argv.index(job) + 1:argv.index(job) + 2] == ["job"], \
         f"POLL-31: the job worker is not the driver interface's job command ({job} job): {argv}"
 

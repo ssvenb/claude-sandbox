@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from acceptance.services import CREDPROXY, Wire, manifest, manifest_file, socket_of, state_dir, token
+from acceptance import services
+from acceptance.services import CREDPROXY, Wire, address_of, ask, manifest, manifest_file, state_dir
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 NAME = CREDPROXY[1]  # the credential proxy's directory (SVC-10)
@@ -41,14 +42,11 @@ def has_service(root=None) -> bool:
 
 def call(home, service: str, op: str, args: dict, identity: str | None = None):
     """One request to `service`'s daemon in `home` (hello first), as `identity` or the driver."""
-    with Wire(socket_of(home, service), token(home, identity) if identity else None) as w:
-        said = w.call("hello")
-        assert isinstance(said, dict) and "ok" in said, f"SVC-15: hello answered {said}"
-        return w.call(op, args)
+    return ask(home, op, args, identity, service)
 
 
 def declared(home, service: str, op: str) -> dict:
-    with Wire(socket_of(home, service)) as w:
+    with Wire(address_of(home, service)) as w:
         said = w.call("hello")
     assert isinstance(said, dict) and isinstance(said.get("ok"), dict), f"SVC-15: hello answered {said}"
     ops = said["ok"].get("ops") or {}
@@ -68,23 +66,22 @@ def ok(said, what=""):
     return said["ok"]
 
 
-def open_run(home, run: str, env: dict, service: str = NAME, pid: int | None = None):
-    """open_run as the driver (SVC-34): the run's id, its process (this one unless named), its environment."""
-    args = fill(home, service, "open_run", {"run": run, "pid": pid or os.getpid(), "env": env})
-    return ok(call(home, service, "open_run", args), f"open_run {run} on {service}")
+def open_run(home, run: str, env: dict, service: str = NAME):
+    """open_run as the driver (SVC-34), the run held open from then on as its process holds it (SVC-76)."""
+    return ok(services.open_run(home, run, env, service), f"open_run {run} on {service}")
 
 
 def close_run(home, run: str, service: str = NAME):
-    return ok(call(home, service, "close_run", fill(home, service, "close_run", {"run": run})), f"close_run {run}")
+    return ok(services.close_run(home, run, service), f"close_run {run}")
 
 
 def sockets(home) -> set[Path]:
-    """Every socket in the credential proxy's directory but its daemon's own."""
+    """Every socket in the credential proxy's directory."""
     found = set()
     for root, _dirs, files in os.walk(state_dir(home, NAME)):
         for f in files:
             p = Path(root) / f
-            if p.is_socket() and p != socket_of(home, NAME):
+            if p.is_socket():
                 found.add(p)
     return found
 

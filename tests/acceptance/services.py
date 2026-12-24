@@ -1,30 +1,57 @@
 """The sandbox's service daemons for acceptance tests (REQUIREMENTS.md › Services): a service started
 as its systemd user unit starts it (the command its `src/services/<name>/service.json` gives, run in
 the checkout, SVC-02, SVC-03), but straight from the test, since a test's HOME has no user manager;
-and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request.
+and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request,
+over TCP to the service's address (SVC-71).
 
-    service.json        {"name": "<unit>", "description": "…", "command": "<path in src/services/<name>/>"}
+    service.json        {"name": "<unit>", "description": "…", "command": "<path in src/services/<name>/>",
+                        "port": <its port where CLAUDE_SANDBOX_SERVICES gives no address, SVC-73>}
+    hello               args {"identity": <the token's identity>, "nonce": <64 hex digits>}, neither required
+                        (SEC-97)
     hello's answer      {"ok": {"service": <name>, "v": 1, "ops": {<op>: {"args": {<arg>: {"type": <JSON
-                        type>, "required": <bool>}}, "stream": <bool>, "callers": [<"driver" | "plugin" |
-                        "agent" | "poll" | "container">…]}}}}
+                        type>, "required": <bool>}}, "stream": <bool>, "callers": [<CALLERS>…]}},
+                        "proof": <64 hex digits, where the client asked for one>}}
+    open_run            {"run", "env", …}, no process ID (SVC-82); hold_run {"run"}: a stream, the driver's
+                        alone, that holds it open (SVC-76), `not_found` where the run is not open (SVC-78)
+    jobs                a stream of each service that has jobs, a job executor's alone (JOB-05): its args
+                        {"running": [<id of a job it kept, JOB-08>…]}, not required; its events
+                        {"start": {"id", "kind", "args", "input"?, "env"?, "tokens", "timeout"?}},
+                        {"say": {"id", "line"}}, {"end": <id>}
+    job                 what a job printed and how it ended, a job executor's alone: {"id", "out"?, "err"?
+                        (base64), "exit"? (an integer, -N for signal N) or "error"? ({"kind", "message"}, a
+                        job killed or not started), "last"? (true: the job is over)}
     a client's error    an exception with .kind (SVC-18) and .message (SVC-48)
 
+**Ports.** No two tests share one, side by side or one after the other: each test has a block of seven
+ports of its own (`Block`), one for each service, handed to whatever it starts as CLAUDE_SANDBOX_SERVICES
+(SVC-71), in this process's environment, in `sb`'s, and in the environment file `prepare` writes in HOME
+(INST-88), which is what a daemon goes by (INST-90) and `address_of` reads. A block lies below 32768, where the
+kernel gives no outgoing connection its port, and is held by a lock on a file (kept for as long as the test
+runs, whichever pytest process it is in), so none is taken between its being found free and a daemon's
+listening there.
+
 `credentials_service` (an autouse fixture each acceptance folder whose tests run runs imports into its
-conftest.py) has the credentials service's daemon, and the plugin data service's, the sandbox
+conftest.py) has the test's block, and the credentials service's daemon, the plugin data service's, the sandbox
 service's, the agent service's, the polling service's and the credential proxy's where the checkout
-has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), answer
+has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), and the user's job executor (JOB-01), answer
 in the HOME of a test that uses `sb`, as
-install.sh and systemd have it answer on a user's machine (SVC-03): its environment file and service
-key written where install.sh writes them (INST-88, SVC-29), the daemon started just before the test's
-body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it. A checkout without
+install.sh and systemd have it answer on a user's machine (SVC-03, JOB-03): its environment file, service
+key and tokens written where install.sh writes them (INST-88, SVC-29, SEC-99), the daemon started just before the test's
+body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it, with
+every process the test left behind that was handed its block (a run's executor, a session's holder). A checkout without
 the service yet (no service.json) starts none.
 """
 from __future__ import annotations
 
+import base64
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
 import os
+import queue
+import random
 import secrets
 import shlex
 import signal
@@ -32,6 +59,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -41,12 +69,143 @@ from support.harness import REPO
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
 ENVIRONMENT = ".config/claude-sandbox/environment"  # INST-88
 KEY = f"{STATE}/service.key"  # SVC-29
+TOKENS = {"driver": f"{STATE}/driver.token", "executor": f"{STATE}/executor.token"}  # SEC-99
+ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # SVC-71
+PORTS = {"sandbox": 17810, "agent": 17811, "credentials": 17812, "plugin-data": 17813, "credproxy": 17814,
+         "delegation": 17815, "poll": 17816}  # each service's name and its manifest's port (ARCHITECTURE.md)
+CALLERS = {"driver", "plugin", "agent", "poll", "container", "executor", "holder"}  # SVC-27; `poll`: code without a run
 DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
 SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
 AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its directory
-POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its directory (POLL-23)
+POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its name (it keeps no directory, SVC-10)
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
+EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
+EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
+
+
+# --- the services' addresses -------------------------------------------------------------------------
+
+class Block:
+    """Seven ports nobody else has while this object holds them (its file's lock): `.value`, what
+    CLAUDE_SANDBOX_SERVICES says of them."""
+    FIRST, LAST, SIZE = 18000, 32000, 10
+    LOCKS = Path(tempfile.gettempdir()) / f"claude-sandbox-test-ports-{os.getuid()}"
+
+    def __init__(self):
+        self.LOCKS.mkdir(mode=0o700, exist_ok=True)
+        starts = list(range(self.FIRST, self.LAST, self.SIZE))
+        random.SystemRandom().shuffle(starts)
+        for first in starts:
+            lock = open(self.LOCKS / str(first), "w")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                lock.close()
+                continue
+            if all(free(first + i) for i in range(len(PORTS))):
+                self.lock, self.first = lock, first
+                break
+            lock.close()
+        else:
+            raise AssertionError(f"no {len(PORTS)} free ports in a row from {self.FIRST} to {self.LAST}")
+        self.ports = {name: first + i for i, name in enumerate(PORTS)}
+        self.value = value_of(self.ports)
+
+    def release(self) -> None:
+        self.lock.close()
+
+
+def value_of(ports: dict) -> str:
+    """CLAUDE_SANDBOX_SERVICES for {service: its port on loopback}."""
+    return ",".join(f"{name}=127.0.0.1:{port}" for name, port in ports.items())
+
+
+def free(port: int) -> bool:
+    """Whether nothing listens on `port` of loopback."""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+BLOCKS: list[Block] = []  # the last is this process's now; the first, the one it began with (a session's fixtures')
+
+
+def new_block() -> Block:
+    """A block of its own for what comes now (a test), in this process's environment."""
+    BLOCKS.append(Block())
+    os.environ[ADDRESSES] = BLOCKS[-1].value
+    return BLOCKS[-1]
+
+
+def drop_block(block: Block) -> None:
+    """The test's block given back, what the test left running with it killed first."""
+    end_strays(block.value)
+    if block in BLOCKS:
+        BLOCKS.remove(block)
+    if BLOCKS:
+        os.environ[ADDRESSES] = BLOCKS[-1].value
+    block.release()
+
+
+def strays(value: str) -> list[int]:
+    """The processes started with the addresses `value` in their environment, but this one."""
+    found = []
+    needle = f"{ADDRESSES}={value}".encode()
+    for file in Path("/proc").glob("[0-9]*/environ"):
+        try:
+            if int(file.parent.name) != os.getpid() and needle in file.read_bytes().split(b"\0"):
+                found.append(int(file.parent.name))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def end_strays(value: str) -> None:
+    for _ in range(20):
+        left = [p for p in strays(value) if alive(p)]
+        if not left:
+            return
+        for pid in left:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(0.05)
+
+
+def addresses(value: str) -> dict:
+    """{service: (host, port)} of a value of CLAUDE_SANDBOX_SERVICES."""
+    found = {}
+    for entry in filter(None, value.split(",")):
+        name, _, where = entry.partition("=")
+        host, _, port = where.rpartition(":")
+        found[name] = (host, int(port))
+    return found
+
+
+def service_name(name: str) -> str:
+    """A service's name (SVC-71) by its directory's (SVC-10): the sandbox service's is `sessions`."""
+    return "sandbox" if name == SANDBOX[1] else name
+
+
+def address_of(home, name: str = "credentials") -> tuple[str, int]:
+    """Where the service `name` (its name, or its directory's) of HOME `home` answers (SVC-71): what the
+    environment file there says, else this process's environment, else its manifest's port on loopback."""
+    said = os.environ.get(ADDRESSES, "")
+    with contextlib.suppress(OSError):
+        for line in (Path(home) / ENVIRONMENT).read_text().splitlines():
+            if line.startswith(f"{ADDRESSES}="):
+                said = line.partition("=")[2]
+    name = service_name(name)
+    return addresses(said).get(name, ("127.0.0.1", PORTS[name]))
+
+
+def shown(address) -> str:
+    """An address as a user reads it: <host>:<port>."""
+    return "%s:%s" % tuple(address)
 
 
 def data_folder(root: Path = REPO) -> str:
@@ -66,41 +225,44 @@ def manifest(name: str = "credentials", root: Path = REPO) -> dict | None:
 
 
 def job_command(root: Path = REPO) -> list[str]:
-    """The driver interface's job command of the checkout `root` (views.JOB of its own), which the
-    installer adds to the unit's command of a service that runs jobs (service.json's `"jobs": true`)."""
+    """The driver interface's job command of the checkout `root` (views.JOB of its own), which its job
+    executors start each job with (JOB-01): `<it> KIND ARG…`."""
     return [sys.executable, "-I", str(Path(root) / "src/interfaces/driver/host/views.py"), "job"]
 
 
 def command(name: str = "credentials", root: Path = REPO) -> list[str]:
     """The service's command, as its unit runs it in the checkout `root`: service.json's `command`, a
-    path in the service's folder (as a driver.json unit's command is in the driver's), followed, where
-    service.json says `"jobs": true`, by the driver interface's job command (job_command(); the
-    installer's service_command(), layer 5: no service names a path of layer 5's, ARCHITECTURE rule 7)."""
+    path in the service's folder (as a driver.json unit's command is in the driver's), and nothing after it:
+    a service names a job by its kind and never by a command (SVC-41)."""
     found = manifest(name, root)
     assert found is not None, f"SVC-02: {manifest_file(name, root)} is missing"
     words = shlex.split(found["command"]) if isinstance(found["command"], str) else list(found["command"])
     program = Path(root) / "src/services" / name / words[0]
     if program.is_file() and not os.access(program, os.X_OK) and program.suffix == ".py":
-        argv = [sys.executable, str(program), *words[1:]]
-    else:
-        argv = [str(program) if program.exists() else words[0], *words[1:]]
-    return [*argv, *job_command(root)] if found.get("jobs") is True else argv
+        return [sys.executable, str(program), *words[1:]]
+    return [str(program) if program.exists() else words[0], *words[1:]]
+
+
+def executor_command(root: Path = REPO) -> list[str]:
+    """The job executor's command in the checkout `root`: the user's, or, with the token of
+    `executor@<run>` in SANDBOX_SERVICE_TOKEN, that run's (JOB-01, JOB-02)."""
+    program = Path(root) / EXECUTOR
+    return [str(program)] if os.access(program, os.X_OK) else [sys.executable, str(program)]
 
 
 def state_dir(home, name: str = "credentials") -> Path:
     return Path(home) / STATE / name
 
 
-def socket_of(home, name: str = "credentials") -> Path:
-    return state_dir(home, name) / "daemon.sock"
-
-
 def prepare(home, env: dict) -> None:
     """What install.sh leaves in HOME for the services: the environment file (PATH and, where `env`
-    has it, SANDBOX_SETTINGS_DIR, and CLAUDE_SANDBOX_LOG where it is `debug`, INST-88) and the service
-    key (32 random bytes, SVC-29), each the user's alone; each kept where it is there already."""
+    has it, SANDBOX_SETTINGS_DIR, CLAUDE_SANDBOX_SERVICES (else this process's: the test's block), and
+    CLAUDE_SANDBOX_LOG where it is `debug`, INST-88), the service
+    key (32 random bytes, SVC-29) and the driver's and the user's executor's tokens (SEC-99), each the user's
+    alone; each kept where it is there already, but that a file without the services' addresses gets the test's."""
     home = Path(home)
     file = home / ENVIRONMENT
+    where = env.get(ADDRESSES) or os.environ.get(ADDRESSES)
     if not file.exists() and not file.is_symlink():
         file.parent.mkdir(parents=True, exist_ok=True)
         lines = [f"{n}={env[n]}\n" for n in ("PATH", "SANDBOX_SETTINGS_DIR") if n in env]
@@ -108,12 +270,24 @@ def prepare(home, env: dict) -> None:
             lines.append("CLAUDE_SANDBOX_LOG=debug\n")
         file.write_text("".join(lines))
         file.chmod(0o600)
+    if where and file.is_file() and not file.is_symlink() and f"{ADDRESSES}=" not in (text := file.read_text()):
+        file.write_text(f"{text}{'' if text.endswith(chr(10)) or not text else chr(10)}{ADDRESSES}={where}\n")
     key = home / KEY
     if not key.exists() and not key.is_symlink():
         key.parent.mkdir(parents=True, exist_ok=True)
         key.parent.chmod(0o700)
         key.write_bytes(secrets.token_bytes(32))
         key.chmod(0o600)
+    write_tokens(home)
+
+
+def write_tokens(home) -> None:
+    """The driver's and the user's executor's tokens beside the service key (SEC-99), where missing."""
+    for identity, rel in TOKENS.items():
+        file = Path(home) / rel
+        if not file.exists() and not file.is_symlink():
+            file.write_text(token(home, identity))
+            file.chmod(0o600)
 
 
 def token(home, identity: str) -> str:
@@ -121,6 +295,13 @@ def token(home, identity: str) -> str:
     user's service key, in lowercase hexadecimal."""
     key = (Path(home) / KEY).read_bytes()
     return identity + "." + hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()
+
+
+def proof(tok: str, service: str, nonce: str) -> str:
+    """What the service `service` answers a hello with that names the identity of `tok` and `nonce` (SEC-97):
+    the HMAC-SHA256 of the service's name, a `.` and the nonce under the 64 hexadecimal digits (as text) that
+    end the token, in lowercase hexadecimal."""
+    return hmac.new(tok.rpartition(".")[2].encode(), f"{service}.{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
 def alive(pid: int) -> bool:
@@ -157,6 +338,7 @@ class Daemon:
         self.folder = folder or name
         self.env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
         self.env["HOME"] = str(home)
+        self.env.setdefault(ADDRESSES, os.environ.get(ADDRESSES, ""))
         for k in ("INVOCATION_ID", "XDG_CONFIG_HOME"):  # not in a unit; HOME's own config directory
             self.env.pop(k, None)
         self.proc: subprocess.Popen | None = None
@@ -165,21 +347,28 @@ class Daemon:
         self.out = Path(out)
 
     @property
-    def socket(self) -> Path:
-        return socket_of(self.home, self.name)
+    def address(self) -> tuple[str, int]:
+        return address_of(self.home, self.name)
+
+    @property
+    def service(self) -> str:
+        return service_name(self.name)
 
     @property
     def directory(self) -> Path:
         return state_dir(self.home, self.name)
 
+    def argv(self) -> list[str]:
+        return command(self.folder, self.root)
+
     def start(self, wait: bool = True, **extra) -> "Daemon":
         self.stop()
         with open(self.out, "w") as out:
-            self.proc = subprocess.Popen(command(self.folder, self.root), env={**self.env, **extra}, cwd="/",
+            self.proc = subprocess.Popen(self.argv(), env={**self.env, **extra}, cwd="/",
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
         if wait:
-            assert until(self.answers, 20, 0.2), f"the {self.name} service did not answer at {self.socket}:\n{self.said()}"
+            assert until(self.answers, 20, 0.2), f"the {self.name} service did not answer at {shown(self.address)}:\n{self.said()}"
         return self
 
     def said(self) -> str:
@@ -194,8 +383,9 @@ class Daemon:
         except OSError:
             return False
 
-    def wire(self, tok: str | None = None) -> "Wire":
-        return Wire(self.socket, tok)
+    def wire(self, tok: str | None = "the driver's") -> "Wire":
+        """A connection to it, its requests with the token `tok`: the driver's (SVC-24) unless named; None: with none."""
+        return Wire(self.address, self.token("driver") if tok == "the driver's" else tok)
 
     def token(self, identity: str) -> str:
         return token(self.home, identity)
@@ -222,18 +412,23 @@ class Daemon:
 
 
 class Wire:
-    """One connection to a service's socket (a long path reached through a short link to its
-    folder: AF_UNIX paths are capped near 108 bytes). `.send` writes a request (a dict, as one JSON
-    line, or raw bytes as they are); `.recv` reads one line, as JSON (None at the connection's end)."""
+    """One connection to a service's address (host, port) or to a unix socket (a run socket, a path: a long one
+    reached through a short link to its folder, AF_UNIX paths being capped near 108 bytes). `.send` writes a
+    request (a dict, as one JSON line, or raw bytes as they are); `.recv` reads one line, as JSON (None at the
+    connection's end). `tok`: the token its requests carry, but `hello` and `ping` (SVC-14); None: none."""
 
-    def __init__(self, path: Path, tok: str | None = None, timeout: float = 30):
-        self.tok = tok
-        self.link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-        self.link.symlink_to(Path(path).parent)
-        self.sock = socket.socket(socket.AF_UNIX)
+    def __init__(self, where, tok: str | None = None, timeout: float = 30):
+        self.tok, self.link = tok, None
+        if isinstance(where, (str, Path)):
+            self.link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
+            self.link.symlink_to(Path(where).parent)
+            self.sock = socket.socket(socket.AF_UNIX)
+            to = str(self.link / Path(where).name)
+        else:
+            self.sock, to = socket.socket(), tuple(where)
         self.sock.settimeout(timeout)
         try:
-            self.sock.connect(str(self.link / Path(path).name))
+            self.sock.connect(to)
         except OSError:
             self.close()
             raise
@@ -247,20 +442,24 @@ class Wire:
 
     def close(self):
         try:
+            with contextlib.suppress(OSError):
+                self.sock.shutdown(socket.SHUT_RDWR)  # the other end hears of it though a thread still reads here
             file = getattr(self, "file", None)
             if file is not None:
-                file.close()  # the socket's descriptor goes once its file is closed too
+                with contextlib.suppress(OSError):
+                    file.close()  # the socket's descriptor goes once its file is closed too
             self.sock.close()
         finally:
-            try:
-                self.link.unlink()
-                self.link.parent.rmdir()
-            except OSError:
-                pass
+            if self.link is not None:
+                try:
+                    self.link.unlink()
+                    self.link.parent.rmdir()
+                except OSError:
+                    pass
 
     def request(self, op: str, args: dict | None = None, **extra) -> dict:
         body = {"v": 1, "op": op, "args": args or {}}
-        if self.tok is not None:
+        if self.tok is not None and op not in ("hello", "ping"):
             body["token"] = self.tok
         return {**body, **extra}
 
@@ -284,17 +483,262 @@ class Wire:
         return self.recv()
 
 
+def greeted(where, tok: str | None = None, timeout: float = 30) -> Wire:
+    """A connection to `where`, its hello answered (SVC-15)."""
+    w = Wire(where, tok, timeout)
+    try:
+        said = w.call("hello")
+        assert isinstance(said, dict) and "ok" in said, f"SVC-15: hello answered {said}"
+        return w
+    except BaseException:
+        w.close()
+        raise
+
+
+# --- a run open on a service, and held (SVC-34, SVC-76) ------------------------------------------------
+
+class Hold:
+    """What a run's process does while it runs: a connection that holds the run `run` open on the service
+    `name` of `home` (`hold_run`). `.first` its answer; `.events()` what came on it since (the sandbox service's
+    {"out" | "err": base64}, SBX-20), read by a thread of its own; `.text(which)` those joined; `.let_go()` the
+    connection ended, as with the process."""
+
+    def __init__(self, home, run: str, name: str = "credentials"):
+        self.wire = greeted(address_of(home, name), token(home, "driver"))
+        self.first = self.wire.call("hold_run", {"run": run})
+        self.wire.sock.settimeout(None)
+        self.got: list = []
+        self.ended = threading.Event()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def ok(self) -> "Hold":
+        assert isinstance(self.first, dict) and "ok" in self.first, f"SVC-76: hold_run answered {self.first}"
+        return self
+
+    def _read(self) -> None:
+        try:
+            while (said := self.wire.recv()) is not None:
+                self.got.append(said)
+        except (OSError, ValueError, AssertionError):
+            pass
+        self.ended.set()
+
+    def events(self) -> list:
+        return [m["event"] for m in list(self.got) if isinstance(m, dict) and "event" in m]
+
+    def text(self, which: str = "out") -> str:
+        return b"".join(base64.b64decode(e[which]) for e in self.events() if isinstance(e, dict) and which in e).decode()
+
+    def let_go(self) -> None:
+        self.wire.close()
+
+
+HOLDS: dict = {}  # (home, service, run): the Hold of a run open_run() opened, until close_run() or the test's end
+
+
+def open_run(home, run: str, env: dict | None = None, name: str = "credentials", hold: bool = True, **args):
+    """The run `run` opened on the service `name` as the driver (`open_run`, no process ID in it: SVC-82) and, unless
+    `hold` is false, held open from then on as a run's process holds it (SVC-76): open_run's answer."""
+    said = ask(home, "open_run", {"run": run, "env": dict(env or {}), **args}, name=name)
+    if hold and isinstance(said, dict) and "ok" in said:
+        HOLDS[(str(home), name, run)] = Hold(home, run, name).ok()
+    return said
+
+
+def let_go(home, run: str, name: str = "credentials") -> None:
+    """The run's process gone: the connection that held `run` open on the service ended."""
+    found = HOLDS.pop((str(home), name, run), None)
+    if found is not None:
+        found.let_go()
+
+
+def close_run(home, run: str, name: str = "credentials", **args):
+    """The run closed by the driver (SVC-35), its hold with it: close_run's answer."""
+    said = ask(home, "close_run", {"run": run, **args}, name=name)
+    let_go(home, run, name)
+    return said
+
+
+def drop_holds() -> None:
+    while HOLDS:
+        HOLDS.popitem()[1].let_go()
+
+
+# --- something else in a service's place ---------------------------------------------------------------
+
+class StandIn:
+    """What answers at the address of the service `name` of `home` in its place, a server of the test's: `.heard` every
+    request as it came. Its hello lists `ops` ({op: {"args", "stream", "callers"}}) and gives, as `proof` says, the service's proof (`right`:
+    as one that holds the service key, SEC-97), a `wrong` one, one `replayed` (of another nonce) or `none`; any other
+    request is answered by `answer(request)`: the answer (a dict), a list of lines to send one after another (a stream,
+    left open), or None to hang up; by default {"ok": null}. Used as a context."""
+
+    def __init__(self, home, name: str, ops: dict | None = None, proof: str = "right", answer=None):
+        self.home, self.name, self.ops, self.proof = home, service_name(name), dict(ops or {}), proof
+        self.reply = answer or (lambda request: {"ok": None})
+        self.heard: list[dict] = []
+        self.conns: list = []
+        self.address = address_of(home, name)
+
+    def __enter__(self) -> "StandIn":
+        self.server = socket.create_server(self.address)
+        threading.Thread(target=self._accept, daemon=True).start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        with contextlib.suppress(OSError):
+            self.server.shutdown(socket.SHUT_RDWR)
+        self.server.close()
+        self.hang_up()
+
+    def hang_up(self) -> None:
+        """Every connection ended."""
+        while self.conns:
+            conn = self.conns.pop()
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+
+    def asked(self, op: str) -> list[dict]:
+        return [r for r in list(self.heard) if r.get("op") == op]
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            self.conns.append(conn)
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _hello(self, args: dict) -> dict:
+        said = {"service": self.name, "v": 1, "ops": self.ops}
+        if "identity" in args and "nonce" in args and self.proof != "none":
+            nonce = "0" * 64 if self.proof == "replayed" else args["nonce"]
+            right = proof(token(self.home, args["identity"]), self.name, nonce)
+            said["proof"] = right if self.proof != "wrong" else right[::-1]
+        return {"ok": said}
+
+    def _serve(self, conn) -> None:
+        with contextlib.suppress(OSError, ValueError), conn, conn.makefile("rb") as f:
+            for line in f:
+                request = json.loads(line)
+                self.heard.append(request)
+                said = self._hello(request.get("args") or {}) if request.get("op") == "hello" else \
+                    {"ok": "pong"} if request.get("op") == "ping" else self.reply(request)
+                if said is None:
+                    return
+                for one in said if isinstance(said, list) else [said]:
+                    conn.sendall(json.dumps(one).encode() + b"\n")
+
+
+# --- a job executor -------------------------------------------------------------------------------------
+
+class Executor:
+    """A job executor of the test's own (JOB-05): connected to the service `name` of `home` as `identity`
+    (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
+    starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
+    event whatever it is; `.answer(job, value)` the job's answer printed and its end."""
+
+    def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None):
+        self.home, self.name, self.identity = home, name, identity
+        self.tok = tok or token(home, identity)
+        self.wire = greeted(address_of(home, name), self.tok)
+        self.first = self.wire.call("jobs", {} if running is None else {"running": running})
+        self.wire.sock.settimeout(None)
+        self.events: queue.Queue = queue.Queue()
+        self.ended = threading.Event()
+        self.back = greeted(address_of(home, name), self.tok)  # its `job` requests, in their order
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def ok(self) -> "Executor":
+        assert isinstance(self.first, dict) and "ok" in self.first, f"JOB-05: {self.identity}'s jobs answered {self.first}"
+        return self
+
+    def _read(self) -> None:
+        try:
+            while (said := self.wire.recv()) is not None:
+                self.events.put(said["event"] if isinstance(said, dict) and "event" in said else said)
+        except (OSError, ValueError, AssertionError):
+            pass
+        self.ended.set()
+
+    def said(self, within: float = 30):
+        try:
+            return self.events.get(timeout=within)
+        except queue.Empty:
+            return None
+
+    def job(self, within: float = 30) -> dict:
+        """The next job it is sent, its `start`; a job in the form of this module's docstring."""
+        said = self.said(within)
+        assert isinstance(said, dict) and set(said) == {"start"}, f"JOB-05: no job within {within:g} s, but {said}"
+        job = said["start"]
+        assert isinstance(job, dict) and {"id", "kind", "args", "tokens"} <= set(job), f"JOB-05: a job's start: {job}"
+        return job
+
+    def tell(self, job: dict | str, **what):
+        """One `job` request about `job`: its answer."""
+        return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
+
+    def answer(self, job: dict, value, exit: int = 0, err: str = "") -> None:
+        """The job printed `value` as JSON (a str: as it is) and `err`, and ended with the status `exit`."""
+        text = value if isinstance(value, str) and exit else json.dumps(value)
+        if text:
+            self.tell(job, out=base64.b64encode(text.encode()).decode())
+        if err:
+            self.tell(job, err=base64.b64encode(err.encode()).decode())
+        self.tell(job, exit=exit, last=True)
+
+    def close(self) -> None:
+        self.wire.close()
+        self.back.close()
+
+    def __enter__(self) -> "Executor":
+        return self.ok()
+
+    def __exit__(self, *_) -> None:
+        self.close()
+
+
+class UsersExecutor(Daemon):
+    """The user's job executor (JOB-01), a process of its own in HOME `home`, as its systemd user unit starts it
+    (executor_command, JOB-03); its `answers`: it runs (it listens nowhere, JOB-05: ask a service that has a
+    job for it whether it is connected)."""
+
+    def __init__(self, home, env: dict | None = None, root: Path = REPO):
+        super().__init__(home, env, name="executor", root=root)
+
+    def argv(self) -> list[str]:
+        return executor_command(self.root)
+
+    def answers(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+
+class RunsExecutor(UsersExecutor):
+    """The job executor of the run `run`, a process of its own in HOME `home`, as the sandbox service starts it
+    (JOB-02), its token in its environment (SVC-32): for a test whose run is open on another service alone."""
+
+    def __init__(self, home, run: str, env: dict | None = None, root: Path = REPO):
+        super().__init__(home, env, root)
+        self.env["SANDBOX_SERVICE_TOKEN"] = token(home, f"executor@{run}")
+
+
+def has_executor(root: Path = REPO) -> bool:
+    return (Path(root) / EXECUTOR).is_file()
+
+
 # --- the autouse fixture ---------------------------------------------------------------------------
 
 class Pending:
     """The test's credentials daemon, started just before its body (`daemon`, once it runs), and the
     plugin data service's, the sandbox service's, the agent service's, the polling service's and the
     credential proxy's where the checkout has them (`data`, `sandbox`, `agent`, `poll`, `credproxy`,
-    once they run)."""
+    once they run), and the user's job executor (`executor`)."""
 
     def __init__(self, sb):
         self.sb, self.daemon, self.data, self.sandbox, self.agent = sb, None, None, None, None
-        self.poll, self.credproxy = None, None
+        self.poll, self.credproxy, self.executor = None, None, None
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
 
@@ -302,6 +746,11 @@ class Pending:
     def daemons(self) -> list:
         return [d for d in (self.daemon, self.data, self.sandbox, self.agent, self.poll, self.credproxy)
                 if d is not None]
+
+    @property
+    def processes(self) -> list:
+        """The daemons, and the user's job executor where the checkout has one."""
+        return [*self.daemons, *([self.executor] if self.executor is not None else [])]
 
     def start(self, wait: bool = False) -> None:
         env = self.sb._env(self.extra)
@@ -314,13 +763,16 @@ class Pending:
             if getattr(self, attr) is None and manifest(folder, self.root) is not None:
                 prepare(home, env)
                 setattr(self, attr, Daemon(home, env, name=name, root=self.root, folder=folder).start(wait=wait))
+        if self.executor is None and has_executor(self.root):
+            prepare(home, env)
+            self.executor = UsersExecutor(home, env, root=self.root).start(wait=wait)
         if self.daemon is not None or manifest("credentials", self.root) is None:
             return
         prepare(home, env)
         self.daemon = Daemon(home, env, root=self.root).start(wait=wait)
 
     def stop(self) -> None:
-        for d in self.daemons:
+        for d in self.processes:
             d.stop()
 
     def restart(self, **extra) -> None:
@@ -336,15 +788,32 @@ class Pending:
 @pytest.fixture(autouse=True)
 def credentials_service(request):
     """The credentials service's daemon in the HOME of a test that uses `sb` (see the module's
-    docstring); None for a test that does not. A module or test may override it (a fixture of the
-    same name) to have none, as a machine whose service does not run."""
-    if "sb" not in request.fixturenames:
-        yield None
-        return
-    pending = Pending(request.getfixturevalue("sb"))
-    request.node.stash[PENDING] = pending
-    yield pending
-    pending.stop()
+    docstring); None for a test that does not. Every test gets a block of ports of its own first. A module or
+    test may override it (a fixture of the same name) to have none, as a machine whose service does not run: it then
+    uses `own_block`, for the ports."""
+    block = new_block()
+    try:
+        if "sb" not in request.fixturenames:
+            yield None
+            return
+        sb = request.getfixturevalue("sb")
+        sb.env[ADDRESSES] = block.value
+        pending = Pending(sb)
+        request.node.stash[PENDING] = pending
+        yield pending
+        pending.stop()
+    finally:
+        drop_holds()
+        drop_block(block)
+
+
+@pytest.fixture
+def own_block():
+    """A block of ports of the test's own, for one whose `credentials_service` starts nothing."""
+    block = new_block()
+    yield block
+    drop_holds()
+    drop_block(block)
 
 
 PENDING = pytest.StashKey[Pending]()
@@ -368,9 +837,7 @@ def pytest_runtest_call(item):
 def ask(home, op: str, args: dict | None = None, identity: str | None = None, name: str = DATA):
     """One request to the service `name` answering in `home`, as `identity` (its token, SVC-29) or as
     the driver (none): its answer, after hello (SVC-15)."""
-    with Wire(socket_of(home, name), token(home, identity) if identity else None) as w:
-        said = w.call("hello")
-        assert isinstance(said, dict) and "ok" in said, f"SVC-15: hello answered {said}"
+    with greeted(address_of(home, name), token(home, identity or "driver")) as w:
         return w.call(op, args or {})
 
 
@@ -403,7 +870,7 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
     """The plugin data service's daemon started in `home` (prepared as install.sh leaves it), where
     none answers there yet: the Daemon to stop, or None."""
     try:
-        with Wire(socket_of(home, DATA), timeout=5) as w:
+        with Wire(address_of(home, DATA), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
                 return None
     except OSError:
@@ -421,7 +888,7 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     if manifest(folder, root) is None:
         return None
     try:
-        with Wire(socket_of(home, name), timeout=5) as w:
+        with Wire(address_of(home, name), timeout=5) as w:
             if "ok" in (w.call("hello") or {}):
                 return None
     except OSError:
@@ -429,3 +896,14 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
     prepare(home, env)
     return Daemon(home, env, name=name, root=root, folder=folder).start()
+
+
+def user_executor(home, env: dict | None = None, root: Path = REPO) -> UsersExecutor:
+    """The user's job executor started in `home` (prepared as install.sh leaves it): to stop."""
+    env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
+    prepare(home, env)
+    assert has_executor(root), f"JOB-01, JOB-03: no job executor at {Path(root) / EXECUTOR}"
+    return UsersExecutor(home, env, root=root).start()
+
+
+new_block()  # this process's, until its first test has one: what a session's or a module's fixtures start answers there

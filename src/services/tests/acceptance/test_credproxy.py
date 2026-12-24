@@ -22,7 +22,7 @@ import pytest
 
 from acceptance.credproxy import (Upstream, call, close_run, declared, missing, ok, open_run, request, serve,
                                   served, sockets)
-from acceptance.services import CREDPROXY, STATE, Daemon, manifest, manifest_file
+from acceptance.services import CREDPROXY, EXECUTOR, STATE, Daemon, RunsExecutor, has_executor, manifest, manifest_file
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -31,10 +31,17 @@ RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
 PROVIDER = '''
 import json, os, sys, time
 
+def _chain():
+    found, pid = [], os.getpid()
+    while pid > 1:
+        found.append(pid)
+        pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
+    return found
+
 def _log(options, what):
     tok = os.environ.get("SANDBOX_SERVICE_TOKEN", "")
     with open(options["log"], "a") as f:
-        f.write(json.dumps({"what": what, "pid": os.getpid(), "sid": os.getsid(0),
+        f.write(json.dumps({"what": what, "pid": os.getpid(), "sid": os.getsid(0), "chain": _chain(),
                             "caller": tok.rsplit(".", 1)[0] if tok else None}) + "\\n")
 
 def _mode(options):
@@ -277,6 +284,16 @@ def test_UPX_41_NO_PROXY_of_the_serving_run_naming_the_upstreams_host_goes_direc
 
 # --- CPX-03, CPX-05, SVC-41, SEC-81: a provider as a job -------------------------------------------------
 
+@pytest.fixture
+def jobs(home, tree, proxyd):
+    """The job executor of the run RUN, of the checkout `tree` (JOB-02, JOB-05: here the credential proxy alone has
+    jobs for it), started where the checkout has one."""
+    ex = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"]}, root=tree.root)
+    assert has_executor(tree.root), f"JOB-01, CPX-05: no job executor ({EXECUTOR}) to run a provider's job"
+    yield ex.start()
+    ex.stop()
+
+
 def provided(tree, home, who: str, tmp: Path):
     """The route of `who` (plugin prov, agent mine) whose auth is its provider.py, its log and mode files."""
     folder = tree.plugins / "prov" if who == "plugin" else tree.agents / "mine"
@@ -286,10 +303,10 @@ def provided(tree, home, who: str, tmp: Path):
 
 @pytest.mark.parametrize("who", ["plugin", "agent"])
 def test_CPX_03_CPX_05_SVC_41_SEC_81_a_provider_runs_as_a_job_of_the_run_never_in_the_daemon(
-        proxyd, tree, upstream, short_tmp, who):
+        proxyd, jobs, tree, upstream, short_tmp, who):
     """CPX-03, CPX-05, SVC-41, SEC-81: a route served by the run's plugin (or agent) names its provider:
     the request carries the credential the provider gave, and the provider's code was loaded and run
-    only in processes other than the daemon's, each in a session of its own, as the plugin (or agent)
+    only in processes other than the daemon's, each in a session of its own and started by the run's executor (JOB-01), as the plugin (or agent)
     of the run that served the route (its token's caller)."""
     home = up(proxyd).home
     identity = f"plugin:prov@{RUN}" if who == "plugin" else f"agent:mine@{RUN}"
@@ -304,11 +321,13 @@ def test_CPX_03_CPX_05_SVC_41_SEC_81_a_provider_runs_as_a_job_of_the_run_never_i
     daemon = proxyd.proc.pid
     assert all(e["pid"] != daemon for e in seen), f"CPX-05, SEC-81: the provider ran in the daemon ({daemon}): {seen}"
     assert all(e["sid"] == e["pid"] for e in seen), f"SVC-41: a provider's job is in a session of its own: {seen}"
+    assert all(jobs.proc.pid in e["chain"] and daemon not in e["chain"] for e in seen), \
+        f"JOB-01, SEC-81: not started by the run's executor ({jobs.proc.pid}): {seen}"
     assert all(e["caller"] == identity for e in seen), f"CPX-03: the job runs as {identity}: {seen}"
 
 
 def test_CPX_04_a_failing_provider_answers_502_without_relaying_and_runs_again_for_the_next_request(
-        proxyd, tree, upstream, short_tmp):
+        proxyd, jobs, tree, upstream, short_tmp):
     """CPX-04 (UPX-34): the route's provider job fails: the request is answered 502 and not relayed;
     the next request runs the provider again, and once it gives a credential, the request is relayed."""
     home = up(proxyd).home
@@ -330,7 +349,7 @@ def test_CPX_04_a_failing_provider_answers_502_without_relaying_and_runs_again_f
 
 
 def test_CPX_06_a_provider_failing_with_a_message_answers_502_with_that_message_in_error(
-        proxyd, tree, upstream, short_tmp):
+        proxyd, jobs, tree, upstream, short_tmp):
     """CPX-06: the route's provider job fails with a message for the user: each request needing its
     credential is answered 502, the JSON body's `error` field that message, not the generic one."""
     home = up(proxyd).home
@@ -348,7 +367,7 @@ def test_CPX_06_a_provider_failing_with_a_message_answers_502_with_that_message_
     assert upstream.seen == []
 
 
-def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd, tree, upstream, short_tmp):
+def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd, jobs, tree, upstream, short_tmp):
     """CPX-04: the route's provider job runs longer than 30 s: the request is answered 502 (within the
     30 s and a margin), not relayed, and the provider's process is killed (SVC-42)."""
     home = up(proxyd).home
@@ -363,7 +382,7 @@ def test_CPX_04_a_provider_running_past_30_s_answers_502_without_relaying(proxyd
     assert answer.status == 502, answer
     assert 25 <= took < 50, f"CPX-04: answered after {took:.0f} s"
     assert upstream.seen == []
-    jobs = {e["pid"] for e in log_of(log)}
-    assert jobs and proxyd.proc.pid not in jobs, f"CPX-05: {log_of(log)}"
+    ran = {e["pid"] for e in log_of(log)}
+    assert ran and proxyd.proc.pid not in ran, f"CPX-05: {log_of(log)}"
     from acceptance.services import alive, until
-    assert until(lambda: not any(alive(p) for p in jobs), 10), f"SVC-42: the provider's job {jobs} was not killed"
+    assert until(lambda: not any(alive(p) for p in ran), 10), f"SVC-42: the provider's job {ran} was not killed"

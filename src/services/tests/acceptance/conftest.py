@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import Daemon, credentials_service, prepare, pytest_runtest_call  # noqa: F401
+from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 

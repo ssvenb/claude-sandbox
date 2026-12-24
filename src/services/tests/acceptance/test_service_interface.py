@@ -1,20 +1,19 @@
 """Acceptance tests of REQUIREMENTS.md › Services (Service daemons, The service interface's wire,
 Callers, The client half: SVC-08, SVC-49; SVC-47 and SVC-48 in src/interfaces' test_service_client.py) and SECURITY.md › Services, through the credentials service's daemon: started
-as its unit starts it (service.json's command), and spoken to on its socket as any client would
+as its unit starts it (service.json's command), and spoken to at its address as any client would
 (acceptance/services.py)."""
 import json
 import os
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from acceptance.services import (KEY, SANDBOX, STATE, Daemon, command, manifest, manifest_file, prepare, service_daemon,
-                                 token, until)
+from acceptance.services import (ADDRESSES, CALLERS, KEY, SANDBOX, STATE, Daemon, StandIn, address_of, command, greeted,
+                                 manifest, manifest_file, prepare, service_daemon, shown, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -60,23 +59,6 @@ def test_SVC_02_the_credentials_service_declares_its_user_unit_in_its_own_servic
     assert program is None or program.exists(), f"its command is not in the checkout: {command()}"
 
 
-# --- SVC-10, SVC-12 --------------------------------------------------------------------------------
-
-def test_SVC_10_SVC_12_the_daemon_listens_on_daemon_sock_0600_in_its_0700_directory_under_HOME(home):
-    """SVC-10, SVC-12: $HOME/.local/state/claude-sandbox/credentials/daemon.sock, whatever
-    XDG_STATE_HOME says; the socket 0600, its directory 0700."""
-    d = Daemon(home, {**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "elsewhere")})
-    try:
-        d.start()
-        sock = home / STATE / "credentials/daemon.sock"
-        assert stat.S_ISSOCK(sock.lstat().st_mode), f"no socket at {sock}"
-        assert stat.S_IMODE(sock.lstat().st_mode) == 0o600
-        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
-        assert not (home / "elsewhere").exists() or not list((home / "elsewhere").rglob("*.sock"))
-    finally:
-        d.stop()
-
-
 # --- SVC-11, SVC-30, SVC-07 (INST-91, INST-94) ------------------------------------------------------
 
 def unsafe_directory(home: Path, how: str) -> Path:
@@ -99,7 +81,8 @@ def unsafe_directory(home: Path, how: str) -> Path:
         return own
     if how == "the state directory a link":
         (elsewhere := home / "elsewhere").mkdir(mode=0o700)
-        shutil.move(str(state / "service.key"), str(elsewhere / "service.key"))
+        for file in list(state.iterdir()):
+            shutil.move(str(file), str(elsewhere / file.name))
         state.rmdir()
         state.symlink_to(elsewhere)
         return state
@@ -116,8 +99,7 @@ def test_SVC_11_an_unsafe_directory_stops_the_daemon_naming_it_with_status_1_wit
         assert "status" in got, f"SVC-11: the daemon started with its directory {how}"
         assert got["status"] == 1, got
         assert str(named) in got["said"], got["said"]
-        assert not list(home.rglob("daemon.sock")), "SVC-11: it listens there"
-        assert not (home / "elsewhere").exists() or not list((home / "elsewhere").rglob("*.sock"))
+        assert not got["daemon"].answers() and "serving" not in got["said"], "SVC-11: it listens"
     finally:
         got["daemon"].stop()
 
@@ -172,7 +154,7 @@ def test_SVC_07_the_daemon_takes_PATH_and_the_settings_directory_from_the_enviro
     """SVC-07 (as INST-90): the file's PATH and SANDBOX_SETTINGS_DIR over those it inherited."""
     (theirs := home / "theirs").mkdir()
     path = f"{home}/file-bin:{os.environ['PATH']}"
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={path}\nSANDBOX_SETTINGS_DIR={theirs}\n")
+    (home / ".config/claude-sandbox/environment").write_text(f"PATH={path}\nSANDBOX_SETTINGS_DIR={theirs}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
     d = Daemon(home, {**os.environ, "HOME": str(home), "SANDBOX_SETTINGS_DIR": str(home / "inherited")})
     try:
         d.start()
@@ -196,7 +178,7 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
         found = shutil.which(name)
         if found:
             os.symlink(found, only / name)
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={only}\n")
+    (home / ".config/claude-sandbox/environment").write_text(f"PATH={only}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
     d = Daemon(home, {**os.environ, "HOME": str(home), "PATH": str(only)})
     try:
         d.start()
@@ -215,12 +197,12 @@ def test_SVC_15_hello_names_the_service_the_wire_version_and_each_op_with_its_ar
     assert said.get("service") == "credentials" and said.get("v") == 1, said
     for name, op in ops.items():
         assert isinstance(op.get("stream"), bool), (name, op)
-        assert set(op.get("callers") or []) <= {"driver", "plugin", "agent", "poll", "container"} and op["callers"], (name, op)
+        assert set(op.get("callers") or []) <= CALLERS and op["callers"], (name, op)
         for arg, a in (op.get("args") or {}).items():
             assert a.get("type") in {"string", "integer", "number", "boolean", "object", "array", "null"}, (name, arg, a)
             assert isinstance(a.get("required"), bool), (name, arg, a)
     # Every service has the driver's runs (SVC-34, SVC-36): the driver's alone (SVC-27).
-    for op in ("open_run", "close_run", "forget_run"):
+    for op in ("open_run", "hold_run", "close_run", "forget_run"):
         assert op in ops, f"SVC-34: no {op} among {sorted(ops)}"
         assert ops[op]["callers"] == ["driver"], (op, ops[op])
 
@@ -338,15 +320,6 @@ def test_SVC_22_a_request_longer_than_1_MiB_is_refused_too_large_and_the_connect
 
 # --- SVC-24, SVC-25, SVC-27, SVC-28, SVC-29, SVC-31 ------------------------------------------------
 
-def test_SVC_24_a_request_without_a_token_on_the_daemons_socket_is_the_drivers(daemon, args_for):
-    """SVC-24: forget_run, the driver's alone, is not refused without a token (a run it does not know:
-    nothing to remove)."""
-    with daemon.wire() as w:
-        assert "ok" in w.call("hello")
-        said = w.call("forget_run", args_for("forget_run"))
-    assert "ok" in said or error(said)["kind"] != "refused", said
-
-
 @pytest.mark.parametrize("identity", [f"plugin:probe@{RUN}", f"agent:claude@{RUN}", "plugin:probe"])
 def test_SVC_25_SVC_27_a_valid_tokens_caller_is_refused_an_op_it_may_not_call_naming_caller_and_op(daemon, args_for, identity):
     """SVC-25, SVC-29: a token of the service key is taken as the caller it names; SVC-27: forget_run,
@@ -392,10 +365,12 @@ def test_SVC_31_a_run_callers_request_while_its_run_is_not_open_is_refused_namin
 
 # --- SVC-08, SVC-09 --------------------------------------------------------------------------------
 
-@pytest.fixture
-def credentials_service():
+@pytest.fixture(autouse=True)
+def credentials_service(own_block, request):
     """No daemon of the autouse fixture's in these tests' HOME: they say what a run does without the
-    credentials service, or bring their own."""
+    credentials service, or bring their own; ports of their own all the same."""
+    if "sb" in request.fixturenames:
+        request.getfixturevalue("sb").env[ADDRESSES] = own_block.value
     return None
 
 
@@ -413,8 +388,8 @@ def records_kept(sb):
 
 
 def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_its_unit_before_its_container(sb, short_tmp, records_kept):
-    """SVC-08: the client half fails within 10 s of its first try (here: a socket nobody answers at
-    gets none), naming the service and `systemctl --user status <unit>`, starting no daemon itself;
+    """SVC-08: the client half fails within 10 s of its first try (here: nothing listens at its address), naming the
+    service, its address and `systemctl --user status <unit>`, starting no daemon itself;
     SVC-09: the run stops with that, exit status 1, before its container starts."""
     from acceptance.checkout import checkout
     unit = (manifest() or {}).get("name", "claude-sandbox-credentials.service")
@@ -435,14 +410,16 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_i
     assert "container started" not in said and not [c for c in (sb.tmp / "fake-docker").glob("containers.json")
                                                      if json.loads(c.read_text())], said
     assert f"systemctl --user status {unit}" in said and "credentials" in said, said
+    where = address_of(sb.home, "credentials")
+    assert shown(where) in said, f"SVC-08: the address is not named: {said}"
     assert took < 60, f"the run took {took:.0f} s to give up"
-    assert not (sb.home / STATE / "credentials/daemon.sock").exists(), "SVC-08: a daemon was started"
+    with pytest.raises(OSError):
+        socket.create_connection(where, timeout=2).close()  # SVC-08: no daemon was started
 
 
 def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(sb, short_tmp, records_kept):
-    """SVC-49: a stand-in credentials service whose hello lists no op: the run's client half fails,
+    """SVC-49: a stand-in credentials service that proves itself (SEC-97) and whose hello lists no op: the run's client half fails,
     naming the service and the op, and sends it nothing after hello."""
-    import threading
     from acceptance.checkout import checkout
     copy = checkout(sb.tmp / "checkout")
     sb.docker(on_start="echo container started\n")
@@ -452,36 +429,9 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
     prepare(sb.home, sb._env({}))
     records_kept()
-    folder = sb.home / STATE / "credentials"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    link = short_tmp / "svc"
-    link.symlink_to(folder)
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(link / "daemon.sock"))
-    server.listen(16)
-    heard: list[dict] = []
-
-    def serve(conn):
-        with conn, conn.makefile("rb") as f:
-            for line in f:
-                request = json.loads(line)
-                heard.append(request)
-                answer = {"ok": {"service": "credentials", "v": 1, "ops": {}}} if request.get("op") == "hello" \
-                    else {"error": {"kind": "unknown_op", "message": request.get("op", "")}}
-                conn.sendall(json.dumps(answer).encode() + b"\n")
-
-    def accept():
-        while True:
-            try:
-                conn, _ = server.accept()
-            except OSError:
-                return
-            threading.Thread(target=serve, args=(conn,), daemon=True).start()
-    threading.Thread(target=accept, daemon=True).start()
-    try:
+    with StandIn(sb.home, "credentials") as service:
         done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env({}), capture_output=True, text=True, timeout=120)
-    finally:
-        server.close()
+        heard = service.heard
     said = done.stdout + done.stderr
     assert done.returncode != 0 and "container started" not in said, said
     assert heard, "the run never reached the credentials service"
@@ -491,13 +441,14 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
 
 # --- SVC-37 (the daemon taken down and started again, no run open) ---------------------------------
 
-def test_SVC_37_a_daemon_killed_and_started_again_answers_on_its_socket(home):
-    """SVC-37: a crash (SIGKILL) leaves its socket behind; started again, the daemon answers there."""
+def test_SVC_37_a_daemon_killed_and_started_again_answers_at_its_address(home):
+    """SVC-37: a crash (SIGKILL), a connection open and all; started again at once, the daemon answers at its address."""
     d = Daemon(home)
     try:
         d.start()
-        d.kill(signal.SIGKILL)
-        d.start()
+        with greeted(d.address):
+            d.kill(signal.SIGKILL)
+            d.start()
         with d.wire() as w:
             assert "ok" in w.call("hello")
     finally:

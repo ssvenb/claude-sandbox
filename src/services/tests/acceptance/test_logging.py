@@ -17,8 +17,9 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.credproxy import Upstream, close_run, open_run, request, served
-from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, until
+from acceptance.credproxy import Upstream, request, served
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, close_run, data_folder, open_run, shown,
+                                 until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -64,15 +65,15 @@ def started():
 # --- LOG-20: a service daemon's start and stop --------------------------------------------------------
 
 @pytest.mark.parametrize("which", SERVICES, ids=[s[1] for s in SERVICES])
-def test_LOG_20_a_service_daemon_logs_its_version_and_socket_when_it_starts_and_why_it_stops(home, which, started):
+def test_LOG_20_a_service_daemon_logs_its_version_and_address_when_it_starts_and_why_it_stops(home, which, started):
     """LOG-20: as it starts serving, one info line naming its version (the commit of the checkout it
-    runs from) and its socket's path; as it stops (SIGTERM, as systemd stops it), one info line saying
+    runs from) and its address (SVC-71); as it stops (SIGTERM, as systemd stops it), one info line saying
     that it stops and why (the signal)."""
     d = started(daemon_of(home, which))
     version = commit()
     info = lines(d.said(), "INFO")
-    begun = [i for i in info if version[:7] in i[3] and str(d.socket) in i[3]]
-    assert len(begun) == 1, f"LOG-20: not one info line naming {version[:7]} and {d.socket}:\n{d.said()}"
+    begun = [i for i in info if version[:7] in i[3] and shown(d.address) in i[3]]
+    assert len(begun) == 1, f"LOG-20: not one info line naming {version[:7]} and {shown(d.address)}:\n{d.said()}"
     d.stop()
     after = lines(d.said(), "INFO")[len(info):]
     stops = [i for i in after if "stop" in i[3].lower() and ("SIGTERM" in i[3] or "signal" in i[3].lower())]
@@ -104,13 +105,13 @@ def test_LOG_21_a_service_logs_one_info_line_as_it_opens_a_run_and_one_as_it_clo
     service did."""
     d = started(daemon_of(home, which))
     before = len(lines(d.said()))
-    open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, service=which[1])
+    assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, which[1])
     assert until(lambda: [i for i in lines(d.said(), "INFO")[before:] if RUN in i[3]], 5), \
         f"LOG-21: no info line naming {RUN} once it was opened:\n{d.said()}"
     opened = [i for i in lines(d.said(), "INFO")[before:] if RUN in i[3]]
     assert len(opened) == 1 and "open" in opened[0][3].lower(), f"LOG-21: {opened}"
     middle = len(lines(d.said()))
-    close_run(home, RUN, service=which[1])
+    assert "ok" in close_run(home, RUN, which[1])
     assert until(lambda: [i for i in lines(d.said(), "INFO")[middle:] if RUN in i[3]], 5), \
         f"LOG-21: no info line naming {RUN} once it was closed:\n{d.said()}"
     closed = [i for i in lines(d.said(), "INFO")[middle:] if RUN in i[3]]
@@ -130,7 +131,7 @@ def test_SEC_86_SEC_87_SEC_88_LOG_30_the_credential_proxy_logs_no_secret_query_o
     d = started(daemon_of(home, CREDPROXY, debug=True))
     upstream = Upstream(b'{"answer": "RESPONSEBODYSECRET"}')
     try:
-        open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, service=CREDPROXY[1])
+        assert "ok" in open_run(home, RUN, {"HOME": str(home), "PATH": os.environ["PATH"]}, CREDPROXY[1])
         sock = served(home, f"plugin:upstream-proxy@{RUN}", "upstream-proxy",
                       [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox"}],
                       {"HOME": str(home), "PATH": os.environ["PATH"]})["api"]

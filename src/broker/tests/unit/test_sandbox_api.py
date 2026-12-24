@@ -79,7 +79,8 @@ def test_unknown_ops_versions_and_fields_are_refused():
                       ({"v": 1, "op": "network.create", "args": {"name": "x", "internal": False}}, "unknown field 'internal'"),
                       ({"v": 1, "op": "network.create", "args": {"name": "x", "outbound": True, "host_access": True}}, "of one kind"),
                       ({"v": 1, "op": "network.connect", "args": {"network": "x"}}, "id is missing"),
-                      ({"v": 1, "op": "sandbox.attach", "args": {"id": "x", "start": -1}}, "start -1"),
+                      *(({"v": 1, "op": "sandbox.attach", "args": {"id": "x", "start": start}}, "start")
+                        for start in (0, 7, -1, None, [1, 2], {"out": -1}, {"err": True}, {"out": 1.5}, {"out": 1, "in": 0})),
                       ({"v": 1, "op": "image.prune", "args": {}}, "no operation"),  # image.remove's, of old images alone
                       ({"v": 1, "op": "image.remove", "args": {"ids": ["claude-agent:x"]}}, "image id"),
                       ({"v": 1, "op": "image.remove", "args": {"ids": ["a" * 12], "force": True}}, "unknown field")]:

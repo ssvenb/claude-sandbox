@@ -65,7 +65,12 @@ class Container:
         self.said.append(argv)
 
     def restarted(self):
-        """The process that recorded it is another now."""
+        """The process that recorded it is another now: its connections ended, what it held in memory is gone."""
+        with self.lock:
+            for q in self.live + self.following:
+                q.put(None)
+            self.live, self.following = [], []
+        assert until(lambda: not api.RECORDERS or self.code is not None)
         api.RECORDERS.clear()
 
 
@@ -108,14 +113,15 @@ class Opened:
 def container(monkeypatch):
     monkeypatch.setattr(api, "Opened", Opened)
     monkeypatch.setattr(api, "RECORDERS", {})
+    monkeypatch.setattr(api.Recorder, "SETTLED", 0.1, raising=False)
     return Container()
 
 
 class Reader:
     """An attachment read by a thread: `.text(which)`, `.said`, `.error`, `.over`."""
 
-    def __init__(self, docker, start=0):
-        self.a = api.Attachment(docker, CID, start, False)
+    def __init__(self, docker, out=0, err=0):
+        self.a = api.Attachment(docker, CID, {k: n for k, n in (("out", out), ("err", err)) if n}, False)  # one left out is 0
         self.said, self.error, self.over = [], None, threading.Event()
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -149,7 +155,7 @@ def test_a_prompt_without_a_newline_comes_at_once_whether_printed_before_or_afte
     assert until(lambda: first.text() == b"hello\nname? ")
     container.prints(b"again? ")
     assert until(lambda: first.text().endswith(b"again? "))
-    second = Reader(container, start=len(b"hello\nna"))
+    second = Reader(container, len(b"hello\nna"))
     assert until(lambda: second.text() == b"me? again? ")
     container.ends(3)
     assert first.over.wait(5) and second.over.wait(5) and first.said[-1] == second.said[-1] == {"exit": 3}
@@ -170,8 +176,7 @@ def test_what_is_older_than_what_is_kept_comes_from_the_log_and_a_piece_that_wai
         assert until(lambda: len(r.text()) >= len(whole) + 28 - start), len(r.text())
         assert r.text("out") == whole[start:] and r.text("err") == b"a prompt on the other output"
         r.a.close()
-    end = len(whole) + 28
-    late = Reader(container, end)
+    late = Reader(container, len(whole), 28)
     container.prints(b"!")
     assert until(lambda: late.text() == b"!")
 
@@ -180,7 +185,7 @@ def test_a_reader_that_falls_behind_what_is_kept_loses_and_doubles_nothing_of_ei
     """Regression: its place was one count for both, and the log has them in another order."""
     monkeypatch.setattr(api.Recorder, "KEPT", 256)
     started(container)
-    a = api.Attachment(container, CID, 0, False)
+    a = api.Attachment(container, CID, {"out": 0, "err": 0}, False)
     got, reading = {"out": b"", "err": b""}, iter(a)
     want = {"out": b"", "err": b""}
     for n in range(400):
@@ -215,6 +220,134 @@ def test_after_a_restart_an_attachment_has_the_log_then_all_of_it_from_the_first
     assert r.over.wait(5) and r.text("out") == b"one\npending line\nprompt? more" and r.text("err") == b"an error" and r.said[-1] == {"exit": 0}
 
 
+# A piece on one output that waits for its newline, the other output's line in between: Docker logs `E` before `ab`.
+BEHIND = [("out", b"a"), ("err", b"E\n"), ("out", b"b\n")]
+SINCE = ["nothing else", "more than is kept was printed", "its process was started again", "it ended and was let go of", "both",
+         "it was started again before the rest was printed"]
+
+
+@pytest.mark.parametrize("since", SINCE)
+@pytest.mark.parametrize("out, err", [(1, 0), (0, 0), (1, 1), (0, 2), (3, 1), (3, 2)])
+def test_an_attachment_resumed_behind_a_piece_that_waited_for_its_newline_has_the_rest_of_each_output(container, monkeypatch, since, out, err):
+    """Regression: its place was one count of both, taken in the order they were printed and applied to Docker's log, which has them in
+    another: one byte came twice and another never."""
+    monkeypatch.setattr(api.Recorder, "KEPT", 64)
+    started(container)
+    first = Reader(container)
+    container.prints(b"a")
+    assert until(lambda: first.text("out") == b"a")  # a service has it, and goes
+    first.a.close()
+    if since == SINCE[-1]:
+        container.restarted()
+    for which, data in BEHIND[1:]:
+        container.prints(data, which)
+    whole = {"out": b"ab\n", "err": b"E\n"}
+    if since == SINCE[1]:
+        for n in range(40):
+            container.prints(b"line %03d\n" % n)
+            whole["out"] += b"line %03d\n" % n
+    if api.RECORDERS:
+        assert until(lambda: next(iter(api.RECORDERS.values())).count == {k: len(v) for k, v in whole.items()})
+    if since in ("its process was started again", "both"):
+        container.restarted()
+    if since in ("it ended and was let go of", "both"):
+        container.ends(5)
+        until(lambda: all(r.over for r in api.RECORDERS.values()))
+        api.RECORDERS.clear()
+    r = Reader(container, out, err)
+    assert until(lambda: (r.text("out"), r.text("err")) == (whole["out"][out:], whole["err"][err:])), r.said
+    container.prints(b"x\n", "err") if container.code is None else None
+    assert r.over.wait(5) if container.code is not None else until(lambda: r.text("err").endswith(b"x\n"))
+    assert (r.text("out"), r.text("err").removesuffix(b"x\n")) == (whole["out"][out:], whole["err"][err:]), r.said
+
+
+def test_after_a_restart_a_prompt_comes_at_once_though_lines_were_printed_all_the_while(container):
+    """Regression: the live stream found its place only where nothing was logged as it was opened."""
+    started(container)
+    container.restarted()
+    stop, n = threading.Event(), [0]
+
+    def busy():
+        while not stop.is_set():
+            container.prints(b"the same line\n")
+            n[0] += 1
+            time.sleep(0.002)
+    printing = threading.Thread(target=busy)
+    printing.start()
+    r = Reader(container)
+    time.sleep(0.5)
+    stop.set()
+    printing.join()
+    container.prints(b"name? ")
+    whole = b"the same line\n" * n[0] + b"name? "
+    assert until(lambda: r.text() == whole, 3), (len(r.text()), len(whole), r.text()[-30:])
+    container.prints(b"again? ")
+    assert until(lambda: r.text() == whole + b"again? ", 1)
+
+
+def test_after_a_restart_dots_after_a_newline_come_as_they_are_printed(container):
+    started(container).prints(b"wait")
+    container.restarted()
+    r = Reader(container, 4)  # it had these
+    time.sleep(0.1)
+    container.prints(b"ing\n")
+    for _ in range(60):
+        container.prints(b".")
+        time.sleep(0.005)
+    assert until(lambda: r.text() == b"ing\n" + b"." * 60, 3), r.text()
+
+
+def test_a_log_that_lags_behind_the_live_stream_misplaces_nothing(container, monkeypatch):
+    """Docker's log follows later than usual: the last line it has is not the live stream's last."""
+    started(container)
+    container.restarted()
+    real = Container._logged
+    late: queue.Queue = queue.Queue()
+    monkeypatch.setattr(Container, "_logged", lambda self, which, data: late.put((time.monotonic() + 0.5, (which, data))))
+
+    def logs():
+        while True:
+            when, piece = late.get()
+            time.sleep(max(0.0, when - time.monotonic()))
+            with container.lock:
+                real(container, *piece)
+    threading.Thread(target=logs, daemon=True).start()
+    r = Reader(container)
+    time.sleep(0.1)
+    container.prints(b"one\n")
+    container.prints(b"two\nname? ")
+    assert until(lambda: r.text() == b"one\ntwo\nname? ", 5), r.text()
+
+
+def test_a_container_that_ends_as_it_is_attached_to_has_all_of_its_log_read(container, monkeypatch):
+    """Regression: the live stream refused, the log was not read either."""
+    started(container).prints(b"last words")
+    container.restarted()
+    real = Opened.answer
+
+    def answer(self):
+        if self.path.startswith("/attach"):
+            container.ends(4)
+            raise api.DockerFailed("container is not running")
+        return real(self)
+    monkeypatch.setattr(Opened, "answer", answer)
+    r = Reader(container)
+    assert r.over.wait(5) and r.text() == b"last words" and r.said[-1] == {"exit": 4}, (r.said, r.error)
+
+
+def test_a_count_beyond_what_was_printed_is_waited_for_and_holds_the_other_output_up_in_nothing(container):
+    started(container)
+    r = Reader(container, 3, 0)
+    container.prints(b"abc")
+    container.prints(b"E", "err")
+    assert until(lambda: r.text() == b"E")
+    container.prints(b"d")
+    assert until(lambda: r.text("out") == b"d")
+    container.ends()
+    past = Reader(container, 9, 9)
+    assert past.over.wait(5) and past.said == [{"exit": 0}]
+
+
 def test_an_ended_container_nobody_recorded_is_read_from_its_log(container):
     container.prints(b"all of it")
     container.ends(9)
@@ -232,7 +365,7 @@ def test_closing_ends_an_attachment_and_nothing_else(container):
 
 
 def test_what_it_is_sent_goes_to_the_container_and_what_is_none_is_refused_without_it(container):
-    a = api.Attachment(started(container), CID, 0, False)
+    a = api.Attachment(started(container), CID, {"out": 0, "err": 0}, False)
     a.send({"in": b"typed"})
     a.send({"size": [40, 120]})
     a.send({"signal": 10})

@@ -103,6 +103,13 @@ def _int(lo, hi, what):
     return check
 
 
+def _counts(v):
+    """How many of the first bytes of each output are left out (RTM-16)."""
+    if not isinstance(v, dict) or not set(v) <= {"out", "err"}:
+        raise Refused(f"start {v!r} (a count of bytes for each output: {{\"out\": n, \"err\": n}})")
+    return {which: _int(0, 1 << 62, f"start: {which}")(n) for which, n in v.items()}
+
+
 def _choice(allowed, what):
     def check(v):
         if v not in allowed:
@@ -227,7 +234,7 @@ OPS = {
                      "interactive": (_bool, False), "tty": (_bool, False)},
     "sandbox.list": {"name": (_optional(_str(NAME, "name")), None), "labels": (_labels, dict)},
     "sandbox.inspect": {"id": ID},
-    "sandbox.attach": {"id": ID, "start": (_int(0, 1 << 62, "start"), 0)},
+    "sandbox.attach": {"id": ID, "start": (_counts, dict)},
     "sandbox.watch": {"labels": (_labels, dict)},
     "sandbox.logs": {"id": ID, "follow": (_bool, False), "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
     # Nothing of a network but these is the caller's to say (SEC-105); neither outbound nor host_access: isolated.
@@ -743,12 +750,14 @@ class Recorder:
     which holds each output's bytes up to there but for a last piece without its newline, which `before` has.
 
     A container another process started (this one before it was restarted) has a late recorder: it follows the log, and goes
-    on with the live stream once it knows where in the output that begins: at the first newline after it was opened, which
-    is the first one logged since, for nothing was logged as it was opened."""
+    on with the live stream once it knows where in an output that began. It does as soon as that output has had a newline since
+    and no other for SETTLED seconds, as where the program waits at a prompt: the last newline that came live is then the last
+    one logged, and what stands before the one has to stand before the other. Until then the log has every line at once."""
 
     KEPT = 1 << 20
     BEFORE = 1 << 16  # bytes of each output kept from before those: more than Docker holds back
-    TRIES = 5
+    SETTLED = 1.0  # seconds without a newline on either side: far more than Docker takes to log one
+    LOOK = 0.1
 
     def __init__(self, docker, cid, tty, from_start):
         self.docker, self.cid, self.tty = docker, cid, tty
@@ -804,88 +813,103 @@ class Recorder:
     # --- a late one --------------------------------------------------------------------------------------
 
     def _counted(self):
+        """Each output's bytes that are logged."""
         found = {which: 0 for which in OUTPUTS}
         for which, data in logged(self.docker, self.cid, self.tty, False):
             found[which] += len(data)
         return found
 
     def _follow(self):
-        self.held = {which: b"" for which in OUTPUTS}  # what came live and has no place in the output yet
-        self.quiet = None  # each output's logged bytes as the live stream was opened
-        self.newline: dict = {}  # where in each the first newline logged after those is
+        self.held = {which: b"" for which in OUTPUTS}  # what came live last and has no place in the output yet
         self.place: dict = {}  # where in each the live stream goes on
+        self.logged = {which: 0 for which in OUTPUTS}  # each one's bytes that the log told of
+        self.line = {which: 0 for which in OUTPUTS}  # and where the last newline among them ends
+        self.moved = {which: 0.0 for which in OUTPUTS}  # when either side had one last
+        with contextlib.suppress(DockerFailed, NoSuchContainer):  # it is ending: the log has all of it
+            self.live = Opened(self.docker, self.cid, "POST", "/attach?stream=1&stdout=1&stderr=1", {"Upgrade": "tcp", "Connection": "Upgrade"})
+            self.live.answer()
+            threading.Thread(target=self._live, daemon=True).start()
+            threading.Thread(target=self._settle, daemon=True).start()
         with contextlib.suppress(DockerFailed, NoSuchContainer):
-            for _ in range(self.TRIES):
-                before = self._counted()
-                self.live = Opened(self.docker, self.cid, "POST", "/attach?stream=1&stdout=1&stderr=1", {"Upgrade": "tcp", "Connection": "Upgrade"})
-                self.live.answer()
-                if self._counted() == before:
-                    self.quiet = before
-                    threading.Thread(target=self._live, args=(self.live,), daemon=True).start()
-                    break
-                self.live.close()  # it prints lines all the while, which the log has at once
-                time.sleep(0.2)
-            seen = {which: 0 for which in OUTPUTS}
             for which, data in logged(self.docker, self.cid, self.tty, True):
                 with self.changed:
-                    if self.quiet and which not in self.newline:
-                        n = data.find(b"\n", max(0, self.quiet[which] - seen[which]))
-                        if n >= 0:
-                            self.newline[which] = seen[which] + n
-                    self._add(which, data[max(0, self.count[which] - seen[which]):])
-                    seen[which] += len(data)
-                    self._placed(which)
+                    if n := data.rfind(b"\n") + 1:
+                        self.line[which], self.moved[which] = self.logged[which] + n, time.monotonic()
+                    self._add(which, data[max(0, self.count[which] - self.logged[which]):])
+                    self.logged[which] += len(data)
         self._over()
 
-    def _live(self, live):
+    def _live(self):
         with contextlib.suppress(DockerFailed, NoSuchContainer):
-            for which, data in live.output(self.tty):
+            for which, data in self.live.output(self.tty):
                 with self.changed:
-                    if len(self.held[which]) <= self.KEPT:  # else no newline for long: the log's 16 KiB pieces have to do
-                        self.held[which] += data
-                    self._placed(which)
+                    if which in self.place:
+                        self._add(which, data[max(0, self.count[which] - self.place[which]):])
+                        self.place[which] += len(data)
+                        continue
+                    self.held[which] = (self.held[which] + data)[-self.KEPT:]  # more than Docker holds back
+                    if b"\n" in data:
+                        self.moved[which] = time.monotonic()
+
+    def _settled(self):
+        """Called with `changed` held: the outputs whose place is to be had now, and how much the log told of each."""
+        now = time.monotonic()
+        return {which: self.logged[which] for which in OUTPUTS
+                if which not in self.place and b"\n" in self.held[which] and now - self.moved[which] >= self.SETTLED}
+
+    def _settle(self):
+        while True:
+            with self.changed:
+                if self.over or len(self.place) == len(OUTPUTS):
+                    return
+                found = self._settled()
+            if found:
+                with contextlib.suppress(DockerFailed, NoSuchContainer):
+                    there = self._counted()  # nothing of the log is still on its way here
+                    with self.changed:
+                        for which, seen in self._settled().items():
+                            if found.get(which) == seen == there[which]:
+                                self._placed(which)
+            time.sleep(self.LOOK)
 
     def _placed(self, which):
-        """Called with `changed` held."""
-        if which not in self.place:
-            n = self.held[which].find(b"\n")
-            if n < 0 or which not in self.newline or len(self.held[which]) > self.KEPT:
-                return
-            self.place[which] = self.newline[which] - n
-        behind = self.count[which] - self.place[which]
-        if behind >= 0:  # else the log is still on its way there
-            self._add(which, self.held[which][behind:])
-            self.place[which] += len(self.held[which])
-            self.held[which] = b""
+        """Called with `changed` held: the live stream's bytes of the output put to their place, where they fit there."""
+        held, line = self.held[which], self.line[which]
+        n = held.rfind(b"\n") + 1
+        began = line - n
+        kept = self.before[which] + b"".join(data for w, data in self.events if w == which)
+        first = self.count[which] - len(kept)  # of the output's bytes, the first of `kept`
+        both = max(began, first)  # from there to the newline both have them
+        if began < 0 or both < line and kept[both - first:line - first] != held[both - began:n]:
+            self.moved[which] = time.monotonic()  # the log is later than it should be: looked at again
+            return
+        self._add(which, held[self.count[which] - began:])
+        self.place[which], self.held[which] = began + len(held), b""
 
     # --- what an attachment reads --------------------------------------------------------------------------
 
     def read(self, start, closed):
-        """The output from its byte `start` on, (which, bytes) each, until it is over or `closed()` (see wake). What Docker's
-        log has of it comes in the log's order, the rest as it was printed; a reader's place is one in each output, so that
-        nothing is lost or doubled where the one order goes over into the other, however far behind the reader is."""
-        skip, mine = start, {which: 0 for which in OUTPUTS}
+        """Each output from its byte `start[which]` on, (which, bytes) each, until it is over or `closed()` (see wake). What Docker's
+        log has of it comes in the log's order, the rest as it was printed: the log holds a piece back until its newline, and has
+        what the other output printed meanwhile before it. So a reader's place is one in each output, and nothing of either is lost
+        or doubled where the one order goes over into the other, however far behind the reader is."""
+        mine = dict(start)
         while True:
             with self.changed:
-                self.changed.wait_for(lambda: closed() or self.over or self.count != mine)
-                if closed() or self.count == mine:
+                self.changed.wait_for(lambda: closed() or self.over or any(self.count[which] > mine[which] for which in OUTPUTS))
+                if closed() or not any(self.count[which] > mine[which] for which in OUTPUTS):
                     return
-                if skip >= self.base and not any(mine.values()):  # all of what is before is left out: it need not be read
-                    skip, mine = skip - self.base, dict(self.at)
                 at, before = dict(self.at), dict(self.before)
                 events = list(self.events)
             older = self._older(at, before, dict(mine)) if any(mine[which] < at[which] for which in OUTPUTS) else ()
             for which, data in older:
                 mine[which] += len(data)
-                if skip < len(data):
-                    yield which, data[skip:]
-                skip = max(0, skip - len(data))
+                yield which, data
             for which, data in events:
                 data, at[which] = data[max(0, mine[which] - at[which]):], at[which] + len(data)
-                mine[which] += len(data)
-                if skip < len(data):
-                    yield which, data[skip:]
-                skip = max(0, skip - len(data))
+                if data:
+                    mine[which] += len(data)
+                    yield which, data
 
     def _older(self, counts, before, got):
         """Each output from its byte `got` to `counts`, where what is kept begins: what the log has of it, then what waited
@@ -902,7 +926,7 @@ class Recorder:
                 break
             time.sleep(0.05)  # Docker is about to log it
         for which in OUTPUTS:
-            if missing := counts[which] - got[which]:
+            if (missing := counts[which] - got[which]) > 0:  # a reader may be ahead of these
                 yield which, before[which][-missing:]
 
     def wake(self):
@@ -925,7 +949,7 @@ def record(docker, cid, tty, from_start):
 
 
 class Attachment:
-    """What the container `cid` printed from byte `start` on, both outputs counted together, then what comes, as it comes, and
+    """What the container `cid` printed, each output from its byte `start[which]` (0 where that is left out) on, then what comes, as it comes, and
     at its end {"exit": status}: iterated, {"out" | "err": bytes} each. send() hands it {"in": bytes}, {"size": [rows,
     columns]} and {"signal": number}, close() ends it from any thread; neither ends the container nor its input."""
 
@@ -933,7 +957,7 @@ class Attachment:
     KEYS = "%FF,%FF"
 
     def __init__(self, docker, cid, start, tty):
-        self.docker, self.cid, self.start, self.tty = docker, cid, start, tty
+        self.docker, self.cid, self.start, self.tty = docker, cid, {which: start.get(which, 0) for which in OUTPUTS}, tty
         self.closed = False
         self.typing = None  # the connection its input goes to, once there is any
         self.input = threading.Lock()  # one piece of input after the other
@@ -960,13 +984,13 @@ class Attachment:
         if self.recorder is not None:
             yield from self.recorder.read(self.start, lambda: self.closed)
             return
-        left = self.start  # it has ended: the log has all of it
+        left = dict(self.start)  # it has ended: the log has all of it
         for which, data in logged(self.docker, self.cid, self.tty, False):
             if self.closed:
                 return
-            if left < len(data):
-                yield which, data[left:]
-            left = max(0, left - len(data))
+            if left[which] < len(data):
+                yield which, data[left[which]:]
+            left[which] = max(0, left[which] - len(data))
 
     def __iter__(self):
         try:

@@ -685,7 +685,7 @@ class Adapter:
 
     def workload_attach(self, given: dict) -> Stream:
         with _errors():
-            return Stream(connect(self.env).lasting("sandbox.attach", {"id": given["name"], "start": given.get("start", 0)}))
+            return Stream(connect(self.env).lasting("sandbox.attach", {"id": given["name"], "start": given.get("start") or {}}))
 
     def workload_watch(self, given: dict) -> Stream:
         def said(one):

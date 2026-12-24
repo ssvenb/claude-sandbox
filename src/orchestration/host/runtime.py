@@ -7,7 +7,8 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
     runtime.ask(op, args)             the operation's answer; Refused, NotFound or Failed (RTM-04)
 
     workload.run      a workload's fields (WORKLOAD)     its name, once it is started (detached)
-    workload.attach   name, start                        a stream: what it printed from that byte on, {"out" | "err": bytes},
+    workload.attach   name, start: {out, err}            a stream: each output from its own byte of that count on (0 where it
+                                                         is left out; a terminal has `out` alone), {"out" | "err": bytes},
                                                          at its end {"exit": status}; .send() takes {"in": bytes},
                                                          {"size": [rows, columns]} and {"signal": number}; its end
                                                          ends neither the workload nor its input (RTM-16)
@@ -212,7 +213,8 @@ WORKLOAD = {
 }
 OPS = {
     "workload.run": WORKLOAD,
-    "workload.attach": {"name": NAMED, "start": (_number(0, 1 << 62), False)},
+    "workload.attach": {"name": NAMED, "start": (_record("a count of bytes for each output", {
+        "out": (_number(0, 1 << 62), False), "err": (_number(0, 1 << 62), False)}), False)},
     "workload.watch": {"labels": (_labels, False)},
     "workload.exec": {"name": NAMED, "command": (_each(_string("a word"), "words"), True),
                       "user": WORKLOAD["user"], "workdir": WORKLOAD["workdir"], "input": (_string("a text"), False)},

@@ -11,7 +11,7 @@ HOME; ADDRESSES is the services' addresses as the daemon has them (the process i
 
 It has the token of `holder@<session>` in its environment, which the process it holds does not get, and
 connects with it to the sandbox service (SBX-27), again and again where that goes: the op `hold_session`,
-a stream whose first answer {"from": N} says from which byte of the output on the service wants it. Then the
+a stream (it says with it where its output ends) whose first answer {"from": N} says from which byte of the output on the service wants it. Then the
 holder sends {"o": base64} as it comes and, once the process has ended, {"exit": code} (the record `exits` has
 the code too), and the service {"in": base64}, {"eof": true} (closes its stdin; nothing on a terminal, which is
 hung up instead), {"size": [rows, cols]} for a terminal that changed its size, and {"hangup": true}, which stops
@@ -147,7 +147,7 @@ class Holder:
                 time.sleep(AGAIN)
                 continue
             try:
-                conn.send("hold_session", {"session": self.session, "printed": self.printed})
+                conn.send("hold_session", {"session": self.session, "end": self.printed})
                 start = conn.answer("hold_session")["from"]
                 conn.sock.settimeout(None)
                 if self.attached(conn, start):

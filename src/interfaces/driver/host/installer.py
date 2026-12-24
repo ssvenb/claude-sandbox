@@ -17,6 +17,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import posixpath
@@ -24,6 +26,7 @@ import re
 import shlex
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import textwrap
@@ -324,21 +327,10 @@ def exec_start(command: str, args=()) -> str:
     return "ExecStart=" + " ".join(systemd_quote(w) for w in [command, *args])
 
 
-def job_command(root: Path) -> list[str]:
-    """The driver interface's job command in the checkout `root` (views.py job, as views.JOB names it in
-    a process of that checkout), run by the checkout's Python environment where it has one (the plugins'
-    packages), else by this Python: what a service runs its jobs with (SVC-41)."""
-    python = Path(root) / ".venv/bin/python"
-    return [str(python) if os.access(python, os.X_OK) else sys.executable, "-I",
-            str(Path(root) / "src/interfaces/driver/host/views.py"), "job"]
-
-
-def service_command(root: Path, name: str, data: dict) -> list[str]:
+def service_command(root: Path, name: str, data: dict) -> str:
     """The command the unit of service `name` (its folder in src/services/, its service.json `data`) runs in
-    the checkout `root` (SVC-03): its command, and where it runs jobs with no run to hand it their command
-    (`jobs`), the driver interface's job command after it (POLL-31: layer 5 names it, rule 35)."""
-    command = posixpath.normpath(f"{root}/src/services/{name}/{data['command']}")
-    return [command, *(job_command(root) if data.get("jobs") else [])]
+    the checkout `root` (SVC-03)."""
+    return posixpath.normpath(f"{root}/src/services/{name}/{data['command']}")
 
 
 def started_from(name: str, data: dict) -> list[str]:
@@ -351,22 +343,11 @@ def started_from(name: str, data: dict) -> list[str]:
             *(["src/broker"] if data.get("runtime") else []), *(["src/storage"] if data.get("storage") else [])]
 
 
-def unit_command(root: Path, name: str) -> list[str]:
-    """The command the unit of service `name` (its folder in src/services/) runs in the checkout `root`,
-    as install.sh registers it (SVC-03): what starts the service as its unit does."""
-    file = Path(root) / "src/services" / name / "service.json"
-    try:
-        data = json.loads(file.read_text())
-    except (OSError, ValueError) as e:
-        raise Refused(f"{file}: {e}") from None
-    return service_command(root, name, data)
-
-
-def user_unit(unit: dict, command: str, path: str, args=()) -> str:
-    """A user unit: the unit's command in this checkout (and its `args`), with install.sh's PATH (INST-69)."""
+def user_unit(unit: dict, command: str, path: str) -> str:
+    """A user unit: the unit's command in this checkout, with install.sh's PATH (INST-69)."""
     after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
     return (f"[Unit]\nDescription={unit['description'].replace('%', '%%')}\n{after}\n"
-            f"[Service]\n{exec_start(command, args)}\n{environment('PATH', path)}\n"
+            f"[Service]\n{exec_start(command)}\n{environment('PATH', path)}\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 
 
@@ -473,8 +454,30 @@ def write(path: Path, text: str) -> bool:
     return True
 
 
+EXECUTOR = {"name": "claude-sandbox-jobs.service", "after": [],  # JOB-03: the user's job executor, of no manifest
+            "description": "claude-sandbox job executor (the services' jobs without a run: plugin and agent code, a process each)"}
+EXECUTOR_COMMAND = "src/interfaces/driver/host/executor.py"
+EXECUTOR_FROM = ["src/interfaces/driver", "src/interfaces/service", "src/services/interface", "src/common"]  # what it loads (SVC-06)
 SWEEP_TIMER = "claude-sandbox-sweep-runs.timer"      # SVC-63
 SWEEP_SERVICE = "claude-sandbox-sweep-runs.service"
+
+
+def own_file(path: Path, data: bytes) -> None:
+    """`path` a file of the user's alone (0600) that holds `data`, replacing what is there in one step, a link never followed."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def holds(path: Path, data: bytes) -> bool:
+    """Whether `path` is a file of the user's alone that holds `data`."""
+    try:
+        st = path.lstat()
+        return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077 and path.read_bytes() == data
+    except OSError:
+        return False
 
 
 def flag_env(flag: str) -> str:
@@ -515,17 +518,30 @@ class Install:
 
     def service_key(self):
         """SVC-29: the user's service key, 32 random bytes for the user alone, where it is missing;
-        one that is there kept as it is."""
+        one that is there kept as it is. SEC-99: the driver's and the user's executor's tokens beside it."""
         state = Path(os.environ["HOME"]) / ".local/state/claude-sandbox"
         key = state / "service.key"
-        if key.exists() or key.is_symlink():
+        wrote = []
+        self.new_key = not (key.exists() or key.is_symlink())
+        if self.new_key:
+            state.mkdir(mode=0o700, parents=True, exist_ok=True)
+            own_file(key, secrets.token_bytes(32))
+            wrote.append(key)
+        try:
+            data = key.read_bytes()
+        except OSError as e:  # the services say what is wrong with it (SVC-30)
+            host.warn(COMPONENT, f"{key} cannot be read ({e.strerror}): no token is written, and no service will start")
             return
-        state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(secrets.token_bytes(32))
-        step("The services' key")
-        ok(str(key))
+        for identity in ("driver", "executor"):
+            file = state / f"{identity}.token"
+            token = f"{identity}.{hmac.new(data, identity.encode(), hashlib.sha256).hexdigest()}".encode()
+            if not holds(file, token):
+                own_file(file, token)
+                wrote.append(file)
+        if wrote:
+            step("The services' key and tokens")
+            for file in wrote:
+                ok(str(file))
 
     def lingering(self):
         """SVC-04: lingering on for this user, or the services' daemons would stop at its logout."""
@@ -547,12 +563,13 @@ class Install:
             except (OSError, ValueError) as e:
                 raise Refused(f"{file}: not JSON ({e})") from None
             path = str(file.relative_to(self.root))
-            # `jobs`: whether the service runs jobs without a run to hand it their command (the polling
-            # service's, POLL-31): its unit's command is then given the driver interface's (service_command).
+            # `port`: where it is, on loopback, unless CLAUDE_SANDBOX_SERVICES says otherwise (SVC-73).
             # `runtime`, `storage`: whether its daemon loads that port, whose update restarts it too (started_from).
-            _keys(path, "the manifest", data, {"name", "description", "command", "jobs", "runtime", "storage"},
-                  ("name", "description", "command"))
-            for key in ("jobs", "runtime", "storage"):
+            _keys(path, "the manifest", data, {"name", "description", "command", "port", "runtime", "storage"},
+                  ("name", "description", "command", "port"))
+            if isinstance(data["port"], bool) or not isinstance(data["port"], int) or not 1024 <= data["port"] <= 32767:
+                raise Refused(f"{path}: port is a number from 1024 to 32767, not {json.dumps(data['port'])}")
+            for key in ("runtime", "storage"):
                 if key in data and not isinstance(data[key], bool):
                     raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
             _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
@@ -563,21 +580,21 @@ class Install:
 
     def service_units(self, systemd: bool):
         """SVC-03: each service's unit, a user unit of this checkout, enabled and started, after the
-        drivers'; SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
+        drivers', and the user's job executor's (JOB-03); SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
         services = self.service_manifests()
         if not services:
             return
         step("The sandbox's services (systemd)")
         if not systemd:
             host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
-                 f"without them: {', '.join(d['name'] for _, d in services)} not registered.")
+                 f"without them: {', '.join([*(d['name'] for _, d in services), EXECUTOR['name']])} not registered.")
             return
-        for name, data in services:
-            unit = {"name": data["name"], "description": data["description"], "after": []}
-            command, *args = service_command(self.root, name, data)
+        units = [({"name": data["name"], "description": data["description"], "after": []},
+                  service_command(self.root, name, data), started_from(name, data)) for name, data in services]
+        for unit, command, loads in [*units, (EXECUTOR, str(self.root / EXECUTOR_COMMAND), EXECUTOR_FROM)]:
             file = self.units / unit["name"]
             was = file.is_file() and systemctl("--user", "is-active", "--quiet", unit["name"])
-            changed = write(file, user_unit(unit, command, os.environ.get("PATH", ""), args))
+            changed = write(file, user_unit(unit, command, os.environ.get("PATH", "")))
             if changed:
                 systemctl("--user", "daemon-reload")
             if changed or not was:
@@ -585,9 +602,9 @@ class Install:
                     raise Refused(f"{unit['name']} did not start: see journalctl --user -u {unit['name']}")
             if changed and was:  # another command than the one it runs (another checkout's, INST-70)
                 restart(unit["name"])
-            elif not changed and self.updated(name, data):
+            elif not changed and (self.new_key and was or self.updated(unit["name"], loads)):
                 restart(unit["name"])
-                ok(f"{unit['name']} (restarted: its files changed since it started)")
+                ok(f"{unit['name']} (restarted: {'the services have a new key' if self.new_key else 'its files changed since it started'})")
                 continue
             ok(f"{unit['name']} (user service)")
 
@@ -614,14 +631,14 @@ class Install:
                 raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
         ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
 
-    def updated(self, service: str, data: dict) -> bool:
-        """SVC-06: whether the service's daemon runs and a file it was started from (started_from)
+    def updated(self, unit: str, loads: list[str]) -> bool:
+        """SVC-06: whether the unit's daemon runs and a file of the folders it loads its code from (started_from)
         changed since it started."""
-        started = unit_started(data["name"])
+        started = unit_started(unit)
         if started is None:
             return False
         newest = 0.0
-        for folder in (self.root / f for f in started_from(service, data)):
+        for folder in (self.root / f for f in loads):
             for f in folder.rglob("*"):
                 if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
                     newest = max(newest, f.stat().st_mtime)

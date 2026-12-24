@@ -217,6 +217,7 @@ class Jobs:
                 me.told.put({"end": unknown})
             self.changed.notify_all()
         self.service.log.debug(f"{identity} is connected")
+        self.service.connected(identity)
         try:
             yield {}
             while not self.service.stopping.is_set() and not call.closed.is_set():
@@ -283,30 +284,14 @@ def value_of(job: Job, answers: bool = True):
         raise Error("failed", first_line(job.err) or "the job printed no answer") from None
 
 
-class Worker:
-    """A long-lived job: a polling source's job worker (POLL-10), which runs many calls of one source in turn. It reads a
-    call a line on its input and answers each with one JSON line on its output, {"ok": value} or {"error": why}, after a
-    first line {"ready": true} once it is ready (or {"error": why}, and its end, where it cannot be).
+class Talking:
+    """A job that lives for a while and answers by lines, each a JSON value (or, one that is none, a text): what it is sent
+    (`say`) and what it prints (`line`)."""
 
-        w = Worker(jobs, kind, args, caller, ready)   started; Error where it did not get ready in `ready` s
-        w.call(request, timeout)    its answer's value; Error where the call failed: past `timeout` (timeout) or 64 MiB
-                                    (too_large, SVC-43: its executor counts anew from each call) it is killed
-        w.stop()                    it and every process it started, killed
-
-    One call at a time; a call that fails other than by the call's own error ends the worker."""
-
-    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str, ready: float):
-        self.jobs, self.lock = jobs, threading.RLock()
+    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str):
+        self.jobs = jobs
         self.dead = False
         self.job = jobs.begin(kind, args, callers=[caller])
-        try:
-            said = self._answer(ready, f"get ready within {ready:g} s", CONNECT)
-        except Error:
-            self.stop()
-            raise
-        if said != {"ready": True}:
-            self.stop()
-            raise Error("failed", str(said.get("error")) if isinstance(said, dict) and "error" in said else "the job worker said no ready")
 
     @property
     def alive(self) -> bool:
@@ -321,9 +306,13 @@ class Worker:
     def err(self) -> bytes:
         return bytes(self.job.err)
 
-    def _answer(self, timeout: float, what: str, more: float = 0.0):
-        """Its next line's value within `timeout` s of its being handed out: Error otherwise (it killed)."""
-        job, deadline, looked = self.job, time.monotonic() + timeout + more, 0
+    def say(self, line: str) -> None:
+        self.job.err.clear()
+        self.jobs.say(self.job, line)
+
+    def line(self, timeout: float, what: str):
+        """Its next line's value, within `timeout` s of now, or of its being handed out: Error otherwise, it killed."""
+        job, asked, looked = self.job, time.monotonic(), 0
         with self.jobs.changed:
             while job.out.find(b"\n", looked) < 0:
                 looked = len(job.out)
@@ -331,36 +320,57 @@ class Worker:
                 if not job.handed and now >= job.since + CONNECT:
                     self.jobs._finish(job, self.jobs.absent(job.identity))
                 if job.done:
-                    raise job.error or Error("failed", first_line(job.err) or f"the job worker ended before it could {what}")
-                if now >= deadline or (more and job.handed and now >= job.since + timeout):
+                    raise job.error or Failed("failed", first_line(job.err) or f"it ended before it could {what}")
+                until = max(asked, job.since) + timeout if job.handed else job.since + CONNECT
+                if job.handed and now >= until:
                     self.stop()
-                    raise Error("timeout", f"the job worker did not {what}, and was killed")
-                self.jobs.changed.wait(min(deadline - now, 0.5))
+                    raise Error("timeout", f"it did not {what} within {timeout:g} s, and was killed")
+                self.jobs.changed.wait(until - now)
             line, _, rest = bytes(job.out).partition(b"\n")
             job.out[:] = rest
+        text = line.decode("utf-8", "replace")
         try:
-            return json.loads(line.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            self.stop()
-            raise Error("failed", "the job worker answered what is not JSON") from None
-
-    def call(self, request, timeout: float):
-        """One call: `request` sent as a line, its answer's value (see the class)."""
-        with self.lock:
-            if not self.alive:
-                raise Error("failed", "the job worker has ended")
-            self.job.err.clear()
-            self.jobs.say(self.job, json.dumps(request))
-            said = self._answer(timeout, f"answer within {timeout:g} s")
-            if isinstance(said, dict) and "ok" in said:
-                return said["ok"]
-            if isinstance(said, dict) and "error" in said:
-                raise Error("failed", str(said["error"]))
-            self.stop()
-            raise Error("failed", "the job worker answered no verdict")
+            return json.loads(text)
+        except ValueError:
+            return text
 
     def stop(self) -> None:
         """It and every process it started, killed by its executor."""
         if not self.job.done:
             self.dead = True
             self.jobs.end(self.job)
+
+
+class Worker(Talking):
+    """A long-lived job: a polling source's job worker (POLL-10), which runs many calls of one source in turn. It reads a
+    call a line on its input and answers each with one JSON line on its output, {"ok": value} or {"error": why}, after a
+    first line {"ready": true} once it is ready (or {"error": why}, and its end, where it cannot be).
+
+        w = Worker(jobs, kind, args, caller, ready)   started; Error where it did not get ready in `ready` s
+        w.call(request, timeout)    its answer's value; Error where the call failed: past `timeout` (timeout) or 64 MiB
+                                    (too_large, SVC-43: its executor counts anew from each call) it is killed
+        w.stop()                    it and every process it started, killed
+
+    One call at a time; a call that fails other than by the call's own error ends the worker."""
+
+    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str, ready: float):
+        super().__init__(jobs, kind, args, caller)
+        self.lock = threading.RLock()
+        said = self.line(ready, "get ready")
+        if said != {"ready": True}:
+            self.stop()
+            raise Error("failed", str(said.get("error")) if isinstance(said, dict) and "error" in said else "the job worker said no ready")
+
+    def call(self, request, timeout: float):
+        """One call: `request` sent as a line, its answer's value (see the class)."""
+        with self.lock:
+            if not self.alive:
+                raise Error("failed", "the job worker has ended")
+            self.say(json.dumps(request))
+            said = self.line(timeout, "answer")
+            if isinstance(said, dict) and "ok" in said:
+                return said["ok"]
+            if isinstance(said, dict) and "error" in said:
+                raise Error("failed", str(said["error"]))
+            self.stop()
+            raise Error("failed", "the job worker answered no verdict")

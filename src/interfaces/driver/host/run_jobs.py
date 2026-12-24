@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from common.host import Die
@@ -98,8 +99,9 @@ def _run_id() -> str:
     return os.environ.get("RUN_ID", "")
 
 
-def page_command(mirror: str, plugin: str, name: str, *arg: str) -> dict:
-    """{"ok": the JSON the command prints}, run in the run's mirror (MIR-07); {"not_found": why} where the plugin declared
+def page_command(plugin: str, name: str, *arg: str) -> dict:
+    """{"ok": the JSON the command prints}, run in the run's mirror (MIR-07), which this
+    job's input names ({"mirror": path}); {"not_found": why} where the plugin declared
     none of that name, or not with (or without) an argument (MIR-13). The mirror is the agent's: a command must not
     run git (or anything that reads its files as config) in it on this machine."""
     api, _ = _plugin(plugin)
@@ -109,7 +111,7 @@ def page_command(mirror: str, plugin: str, name: str, *arg: str) -> dict:
     takes = argv[-1:] == ["{arg}"]
     if takes != bool(arg):
         return {"not_found": f"the page command {name} of the plugin {plugin} takes {'an' if takes else 'no'} argument"}
-    done = subprocess.run([*(argv[:-1] if takes else argv), *arg], cwd=mirror, env={**os.environ, "WEB_RUN_ID": _run_id()},
+    done = subprocess.run([*(argv[:-1] if takes else argv), *arg], cwd=json.load(sys.stdin)["mirror"], env={**os.environ, "WEB_RUN_ID": _run_id()},
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
     if done.returncode:
         raise Die(done.stderr.strip() or f"the page command {name} exited with status {done.returncode}")
@@ -127,10 +129,11 @@ def _serve(plugin: str, env: dict):
     os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, **env})
 
 
-def page_server(plugin: str, socket: str, base: str):
-    """What a plugin serves may be a shell on your account (VS Code is): its socket is in a directory of 0700, and the only
+def page_server(plugin: str):
+    """The plugin's page server, on the socket this job's input names ({"socket": path}), its pages under WEB_BASE. What a plugin serves may be a shell on your account (VS Code is): its socket is in a directory of 0700, and the only
     way in for a browser is the web UI server's relay."""
-    _serve(plugin, {"WEB_RUN_ID": _run_id(), "WEB_SOCKET": socket, "WEB_BASE": base})
+    _serve(plugin, {"WEB_RUN_ID": _run_id(), "WEB_SOCKET": json.load(sys.stdin)["socket"],
+                    "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
 
 
 def page_forget(plugin: str, run_id: str):

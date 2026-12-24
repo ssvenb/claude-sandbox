@@ -18,8 +18,8 @@ that run alone (SVC-31):
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
     agent_login_put(path, key, value, entry?)   the user's login file `path` (the claude agent's
                                      .credentials.json) with `value` as its `key` (or `key`'s `entry`),
-                                     its other keys kept, under a lock on its directory, replaced in
-                                     one step (AGS-08): what the agent's provider refreshed (a job of
+                                     its other keys kept, replaced in one step, under the lock its
+                                     caller holds (AGS-08, AGS-13): what the agent's provider refreshed (a job of
                                      the credential proxy's, AGT-12, AGT-29)              (the agent's)
 
 and the driver's, each a job of the user's executor as `agent:<name>` (AGS-11), which knows the agents' manifests
@@ -43,7 +43,6 @@ The standard library alone.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -52,7 +51,6 @@ import shutil
 import stat
 import sys
 import threading
-import time
 from pathlib import Path
 
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
@@ -61,7 +59,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service  # noqa: E402
-from services.interface.server.jobs import Worker  # noqa: E402
+from services.interface.server.jobs import Talking  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
 HOMES = "homes"  # in its directory: homes/<agent>/<RUN_ID>, each run's home copy (AGS-02)
@@ -69,7 +67,6 @@ RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 HOOK = 60  # seconds an agent's command or hook may take
 SIGNED = 2 * HOOK + 10  # seconds a sign-in's code may take: its command, then its after-sign-in hooks
-LOCK_WAIT = 60  # seconds the login file's directory may stay locked by another before a write gives up
 
 
 def run_id_of(run) -> str:
@@ -133,8 +130,9 @@ class Agent(Service):
 
     def __init__(self):
         super().__init__(SERVICE, log=get_logger("agent service"), has_jobs=True)
-        self.signing: dict[str, Worker] = {}  # agent: its sign-in under way, waiting for its code
+        self.signing: dict[str, Talking] = {}  # agent: its sign-in under way, waiting for its code
         self.signing_lock = threading.Lock()
+        self.writing = threading.Lock()  # held as a login file is written (AGS-08)
         both, plugin, agent = ("plugin", "agent"), ("plugin",), ("agent",)
         self.op("agent_auth_provide", callers=plugin)(self.auth_provide)
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))
@@ -302,12 +300,11 @@ class Agent(Service):
             before = self.signing.pop(agent, None)
         if before is not None:
             before.stop()
-        signing = Worker(self.jobs, "agent-sign-in", [agent], caller, HOOK)
-        try:
-            link = signing.call({"link": True}, HOOK)
-        except Error:
+        signing = Talking(self.jobs, "agent-sign-in", [agent], caller)
+        link = signing.line(HOOK, "print the link to sign in at")
+        if not isinstance(link, str) or not link:
             signing.stop()
-            raise
+            raise Error("failed", f"agent {agent}'s sign-in gave no link")
         with self.signing_lock:
             another, self.signing[agent] = self.signing.pop(agent, None), signing
         if another is not None:  # asked for at once with this one
@@ -323,7 +320,8 @@ class Agent(Service):
         if signing is None or not signing.alive:
             raise Error("conflict", "no sign-in under way: start it again")
         try:
-            return str(signing.call({"code": code.strip()}, SIGNED))
+            signing.say(code.strip())
+            return str(signing.line(SIGNED, "sign in"))
         finally:
             signing.stop()
 
@@ -352,7 +350,8 @@ class Agent(Service):
     def login_put(self, call, path, key, value, entry=None):
         """The agent's refreshed login written into the user's login file `path` (`.credentials.json`
         in the claude agent's config directory): `value` as its `key` (or as `key`'s `entry`), its
-        other keys kept, under a lock on its directory, replacing the file in one step (mode 0600)."""
+        other keys kept, one write at a time, replacing the file in one step (mode 0600). The caller
+        holds the lock on the file's directory meanwhile (AGS-13): it is neither taken nor waited for here."""
         self._run(call)
         name = os.path.basename(path)
         if not os.path.isabs(path) or ".." in path.split("/") or not name or name in (".", "..") or not key:
@@ -364,24 +363,16 @@ class Agent(Service):
         try:
             if os.fstat(folder).st_uid != os.geteuid():
                 raise Error("refused", f"agent_login_put: {os.path.dirname(path)} is not yours")
-            deadline = time.monotonic() + LOCK_WAIT
-            while True:
-                try:
-                    fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise Error("timeout", f"agent_login_put: {os.path.dirname(path)} stayed locked {LOCK_WAIT} s") from None
-                    time.sleep(0.1)
-            data = _read_login(folder, name)
-            if entry is None:
-                data[key] = value
-            else:
-                kept = data.get(key) if isinstance(data.get(key), dict) else {}
-                data[key] = {**kept, entry: value}
-            _replace(folder, name, json.dumps(data, indent=2).encode())
+            with self.writing:
+                data = _read_login(folder, name)
+                if entry is None:
+                    data[key] = value
+                else:
+                    kept = data.get(key) if isinstance(data.get(key), dict) else {}
+                    data[key] = {**kept, entry: value}
+                _replace(folder, name, json.dumps(data, indent=2).encode())
         finally:
-            os.close(folder)  # its lock with it
+            os.close(folder)
         return None
 
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------

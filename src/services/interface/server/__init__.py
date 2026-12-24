@@ -146,6 +146,7 @@ class Call:
     said: object = None
     conn: object = None  # the request's connection (a long one may look whether its client hung up)
     closing: list = field(default_factory=list)  # what is called once its connection has ended (a want's end, POLL-07)
+    client: dict = field(default_factory=dict)  # what the service keeps of its connection from one request to the next
 
 
 def _type_of(value) -> str:
@@ -552,6 +553,8 @@ class Service:
                 if "error" in found:
                     raise ValueError(found["error"]["message"])
                 saved = found["value"]
+                if saved.get("closing"):  # the sandbox service's: it has closed, and its job is still ending
+                    continue
                 run = Run(saved["run"], saved["args"], self.run_dir(run_id), saved.get("state") or {}, lapse=until)
             except (ValueError, KeyError, TypeError, AttributeError) as e:
                 why = str(e) if isinstance(e, ValueError) else "its record is not one of an open run"
@@ -581,6 +584,9 @@ class Service:
                 self.look()
             except Exception as e:  # noqa: BLE001 - logged; it is looked at again
                 self.log.warning(f"looking after what it has open failed: {e}; it looks again")
+
+    def connected(self, identity: str) -> None:
+        """A job executor of that identity is connected (overridden)."""
 
     def look(self) -> None:
         """What a service looks at every WATCH seconds."""
@@ -653,6 +659,7 @@ class Service:
             threading.Thread(target=self._unknown, args=(conn, known), daemon=True).start()
         helloed = False
         closing: list = []  # what the ops asked to be called once the connection ends (Call.closing)
+        client: dict = {}
         try:
             while not self.stopping.is_set():
                 line = reader.readline(wire.MAX_LINE + 2)
@@ -670,7 +677,7 @@ class Service:
                     except (ValueError, UnicodeDecodeError):
                         raise Error("bad_request", "a request is one line of JSON in UTF-8") from None
                     op, call, args = self.handle(request, helloed, on_run, known.set)
-                    call.conn, call.closing = conn, closing
+                    call.conn, call.closing, call.client = conn, closing, client
                     if op.stream:
                         self._stream(conn, reader, op, call, args)
                         return

@@ -7,8 +7,9 @@ action, status command and suggestion is a job it names by its kind, which the u
 (POLL-31, SVC-41) with its own environment less the sandbox's settings (POLL-21), and a plugin's as that
 plugin (`plugin:<name>`, POLL-32):
 
-    paths                      {projects_dir, settings_dir}: this service's, resolved, asked as it starts until an
-                               executor has answered; a client's settings directory must be its (POLL-22)
+    paths                      {projects_dir, settings_dir}: this service's, resolved, asked as it starts; it serves
+                               meanwhile, and holds the requests that need them (POLL-46, POLL-47). A client's
+                               settings directory must be its (POLL-22)
     catalog P                  a job of its own (POLL-10): {agent, repo, checkout, notes, plugins: [{name,
                                declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
                                timeout}], files: {path: signature}}
@@ -81,7 +82,6 @@ RETRY = 60           # seconds before a catalog that failed is run again (sooner
 TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
 ARG = 1 << 16        # the longest action argument taken
 LOG = get_logger("polling service")  # its diagnostics (LOG-08): the service's own
-PATHS = 12           # seconds a request waits for the service to know its directories: an executor has 10 to come
 BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
@@ -206,7 +206,8 @@ class Poll(Service):
     def __init__(self):
         super().__init__("poll", log=LOG, has_jobs=True)
         self.projects_dir = self.settings_dir = ""
-        self.known: Error | bool = False  # whether they are, or why its last try to learn them failed
+        self.asking, self.unknown = False, None  # whether they are being asked for; why the last try failed
+        self.learning = Repeated(LOG, "learning its projects and settings directories")
         self.runner = compose.Runner()  # its composers' jq
         self.plock = threading.RLock()
         self.changed = threading.Condition(self.plock)  # a project's state changed: whoever waits looks again
@@ -228,36 +229,70 @@ class Poll(Service):
     # --- starting and stopping ---------------------------------------------------------------------
 
     def serve(self) -> None:
-        for work in (self._learn_paths, self._schedule):
-            threading.Thread(target=work, daemon=True, name=work.__name__).start()
+        threading.Thread(target=self._schedule, daemon=True, name="schedule").start()
+        self._ask_paths()
         super().serve()
 
-    def _learn_paths(self) -> None:
-        """Its directories (POLL-22), asked until an executor has answered: the service serves meanwhile, and a
-        request that needs them waits for them (_paths)."""
-        failing = Repeated(LOG, "learning which projects and settings directories are its own")
-        while not self.closing.is_set():
+    def _ask_paths(self) -> None:
+        """Its directories asked for (POLL-46), unless they are known, or being asked for."""
+        with self.plock:
+            if self.settings_dir or self.asking:
+                return
+            self.asking, self.unknown = True, None
+
+        def ask():
+            why = None
             try:
                 paths = self._job("paths", [], None)
-                with self.plock:
-                    self.projects_dir, self.settings_dir = str(paths["projects_dir"]), str(paths["settings_dir"])
-                    self.known = True
-                    self.changed.notify_all()
-                failing.succeeded("learnt")
-                return
+                found = str(paths["projects_dir"]), str(paths["settings_dir"])
+                self.learning.succeeded("they are known")
             except (Error, KeyError, TypeError) as e:
-                why = e if isinstance(e, Error) else Error("failed", f"its paths job answered no paths: {e}")
-                failing.failed(why.message, "it asks again")
-                with self.plock:
-                    self.known = why
-                    self.changed.notify_all()
-                self.closing.wait(1)
+                why = e if isinstance(e, Error) else Error("failed", f"the job answered no paths: {e}")
+                self.learning.failed(why.message, "it asks again with the next request that needs them, or once an executor connects")
+            with self.plock:
+                self.asking, self.unknown = False, why
+                if why is None:
+                    self.projects_dir, self.settings_dir = found
+                self.changed.notify_all()
+        threading.Thread(target=ask, daemon=True, name="paths").start()
 
-    def _paths(self) -> None:
-        """Once its directories are known; Error with why where they are not in time (JOB-06)."""
+    def connected(self, identity: str) -> None:
+        self._ask_paths()  # POLL-47
+
+    def held(self, call) -> None:
+        """A request that needs the service's directories, held until it knows them (POLL-46), or failed with why it does
+        not (POLL-47); refused, and its connection ended, where its client's settings directory is another (POLL-22)."""
+        self._ask_paths()
         with self.plock:
-            if not self.changed.wait_for(lambda: self.known is True or self.closing.is_set(), PATHS) or self.known is not True:
-                raise self.known or Error("failed", "the polling service does not know its projects directory yet")
+            self.changed.wait_for(lambda: self.settings_dir or not self.asking or self.closing.is_set())
+            if not self.settings_dir:
+                raise Error("failed", "the polling service does not know its projects and settings directories: "
+                                      f"{self.unknown.message if self.unknown else 'it is leaving'}")
+        self.same_settings(call.client.get("settings_dir"))
+
+    def same_settings(self, theirs) -> None:
+        if theirs is not None and theirs != self.settings_dir:
+            raise Ending("refused", f"Refused: this client's settings directory is {theirs}, the polling "
+                                    f"service's {self.settings_dir} (SANDBOX_SETTINGS_DIR)")
+
+    def op(self, name, args=None, callers=("driver",), stream=False):
+        """As the service interface's, but that a request which names a project, or whose client named a settings
+        directory, is held for the service's own."""
+        def register(fn):
+            if name in ("hello", "ping", "jobs", "job"):
+                return declare(fn)
+
+            def streamed(call, **given):
+                self.held(call)
+                yield from fn(call, **given)
+
+            def asked(call, **given):
+                if "project" in given or "settings_dir" in call.client:
+                    self.held(call)
+                return fn(call, **given)
+            return declare(streamed if stream else asked)
+        declare = super().op(name, args, callers, stream)
+        return register
 
     def stop(self, why: str = "asked to") -> None:
         """No more requests; every job worker ended with what it started (POLL-38), every stream
@@ -316,10 +351,9 @@ class Poll(Service):
 
     def _hello(self, call, identity=None, nonce=None, settings_dir=None, projects_dir=None):
         if settings_dir is not None:
-            self._paths()
-        if settings_dir is not None and settings_dir != self.settings_dir:
-            raise Ending("refused", f"Refused: this client's settings directory is {settings_dir}, the polling "
-                                    f"service's {self.settings_dir} (SANDBOX_SETTINGS_DIR)")
+            call.client["settings_dir"] = settings_dir
+            if self.settings_dir:
+                self.same_settings(settings_dir)
         return self.hello(identity, nonce)
 
     def ask(self, name) -> Project:
@@ -327,7 +361,6 @@ class Poll(Service):
         a name that is none of its files (POLL-25)."""
         if not isinstance(name, str) or not name or "/" in name or "\0" in name or name.startswith(".") or len(name) > 200:
             raise ValueError(f"not a project's name: {name!r}")
-        self._paths()
         if not (Path(self.projects_dir) / f"{name}.json").is_file():
             raise ValueError(f"no project '{name}' in {self.projects_dir}")
         with self.plock:

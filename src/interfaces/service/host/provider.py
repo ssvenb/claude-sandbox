@@ -68,8 +68,8 @@ def login_put(path: str, key: str, value: dict, entry: str | None = None) -> Non
     """For a provider that refreshed the user's login (AGT-12, AGT-29), its `core.put_login`: `value`
     written as `key` (or as `key`'s `entry`) of the login file `path`, its other keys kept, by the
     agent service (AGS-08, AGS-09), as the caller this job's token names (the agent of the run).
-    The service takes a lock on the file's directory as it writes: the provider holds none of its own
-    meanwhile. Raises the service's Error where it could not."""
+    The provider holds the lock on the file's directory until this returns (AGS-13): the service writes under it
+    and takes none itself. Raises the service's Error where it could not."""
     from interfaces.service.host.agent import AgentService  # noqa: PLC0415
     from interfaces.service.host.client import own_token  # noqa: PLC0415
 

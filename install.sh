@@ -172,7 +172,7 @@ fi
 # whatever was there (a link among them) is replaced, never written through.
 step "The host services' environment"
 # A line break in a value would add a line of its own to the file, PATH among them (INST-140).
-for name in PATH SANDBOX_SETTINGS_DIR; do
+for name in PATH SANDBOX_SETTINGS_DIR CLAUDE_SANDBOX_SERVICES; do
   case "${!name-}" in *$'\n'*|*$'\r'*) die "$name contains a line break: the host services' environment cannot hold it." ;; esac
 done
 envdir="$HOME/.config/claude-sandbox"
@@ -182,6 +182,7 @@ chmod 600 "$envtmp"
 {
   printf 'PATH=%s\n' "$PATH"
   if [ -n "${SANDBOX_SETTINGS_DIR+x}" ]; then printf 'SANDBOX_SETTINGS_DIR=%s\n' "$SANDBOX_SETTINGS_DIR"; fi
+  if [ -n "${CLAUDE_SANDBOX_SERVICES+x}" ]; then printf 'CLAUDE_SANDBOX_SERVICES=%s\n' "$CLAUDE_SANDBOX_SERVICES"; fi
   # Debug lines in the host services' diagnostics (LOG-12): `debug` alone turns them on.
   if [ "${CLAUDE_SANDBOX_LOG-}" = debug ]; then printf 'CLAUDE_SANDBOX_LOG=debug\n'; fi
 } >"$envtmp"

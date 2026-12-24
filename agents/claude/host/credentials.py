@@ -7,7 +7,7 @@ enters the container. agent.py declares the routes (host/routes.py) that name it
 source "token"   a claude-token authentication (`claude setup-token`), by name (`credential`):
                  sent as it is, read from your authentications on every request.
 source "login"   your Claude login, the `claudeAiOauth` of `credentials` (~/.claude/.credentials.json):
-                 its access token, refreshed HERE, under a lock on the file, when it is about to
+                 its access token, refreshed HERE, under a lock on its directory, when it is about to
                  lapse, and written back by the agent service (core.put_login: AGS-08, AGS-09; this
                  writes no file itself), so your own Claude Code on this machine goes on with it.
                  Where there is no agent service to write it through (the models list, the settings
@@ -57,8 +57,8 @@ def read_json(path: str) -> dict:
 
 
 def write_back(core, path: str, key: str, value: dict, entry: str | None) -> None:
-    """What was refreshed, written into the login file by the agent service (core.put_login, AGS-08), under its own
-    lock; where it cannot be, said, and the token used all the same."""
+    """What was refreshed, written into the login file by the agent service (core.put_login, AGS-08), under the lock
+    this holds meanwhile (AGS-13); where it cannot be, said, and the token used all the same."""
     try:
         core.put_login(path, key, value, entry=entry)
     except Exception as e:  # noqa: BLE001 - the request goes on with the new token
@@ -67,10 +67,10 @@ def write_back(core, path: str, key: str, value: dict, entry: str | None) -> Non
 
 @contextlib.contextmanager
 def locked(path: str):
-    """The login file locked (flock): one refresh at a time among the proxies of this machine. The file, not
-    its directory, which the agent service locks as it writes what this refreshed (AGS-08) while this lock is still
-    held. A refresh replaces the file: who waited for the lock of the one before reads the new one and finds it fresh."""
-    fd = os.open(path, os.O_RDONLY)
+    """The file's directory locked (flock): one refresh at a time among the providers of this machine, held until
+    what it refreshed is written (AGS-13); the agent service, which writes it, does not take it. The directory,
+    not the file, which a refresh replaces."""
+    fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield

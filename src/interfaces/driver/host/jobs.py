@@ -10,8 +10,8 @@ imports it (SVC-83).
         provide PLUGIN TYPE WHICH              a token from PLUGIN's provider of TYPE (CRED-11)
         gives PLUGIN TYPE                      whether that provider would answer, minting nothing
         credential-provider PATH OPTIONS       a credential proxy's route's provider (CPX-03)
-        page-command MIRROR PLUGIN NAME [ARG]  a page command (SBX-22)
-        page-server PLUGIN SOCKET BASE         a page server (SBX-23)
+        page-command PLUGIN NAME [ARG]         a page command, the run's mirror on its input (SBX-22)
+        page-server PLUGIN                     a page server, its socket's path on its input (SBX-23)
     without a run (the user's executor's environment)
         paths                                  its settings and projects directories, resolved (POLL-22)
         catalog P                              project P's plugins, sources, filters, declarations
@@ -39,6 +39,7 @@ import os
 import sys
 
 from common.host import SANDBOX, Die, as_job, say
+from interfaces.plugin.host.api import TIMEOUT, in_process
 from interfaces.service.host.client import Error
 
 from . import agent_jobs, run_jobs, stages, view_jobs
@@ -101,6 +102,11 @@ def verdict_job(fn) -> int:
     return 0
 
 
+def held(fn):
+    """`fn(*args)` as one call held to TIMEOUT by a supervisor of its own (in_process)."""
+    return lambda *args: in_process(lambda: fn(*args), TIMEOUT)
+
+
 def bare() -> None:
     """This process's environment less every setting of the sandbox's (POLL-21): a plugin's code reads os.environ too."""
     kept = without_settings(dict(os.environ), declared(os.environ))
@@ -119,8 +125,8 @@ JOBS = {
     "page-server": (None, run_jobs.page_server, False),
     "page-forget": (None, run_jobs.page_forget, False),
     "paths": (verdict_job, view_jobs.paths, False),
-    "catalog": (verdict_job, view_jobs.catalog, True),
-    "action": (verdict_job, view_jobs.action, True),
+    "catalog": (verdict_job, held(view_jobs.catalog), True),
+    "action": (verdict_job, held(view_jobs.action), True),
     "worker": (None, view_jobs.worker, True),
     "status": (None, view_jobs.status, True),
     "view-provide": (answer_job, view_jobs.view_provide, True),

@@ -65,7 +65,7 @@ class Held:
         self.client = client
         self.lock = threading.Lock()  # over its connections
         self.asking = threading.Lock()  # one want at a time
-        self.line = None  # the wants' connection, once there is one: one that asks nothing is not kept (SEC-102)
+        self.line = None  # the wants' connection, once there is one: with its first request (SVC-85)
         self.answers: queue.Queue = queue.Queue()
         self.pushes: queue.Queue = queue.Queue()
         self.conns: list = []
@@ -198,5 +198,5 @@ class Client(interface.Client):
         return self.call("suggest", plugin=plugin, group=group, value=json.dumps(value))
 
     def hold(self) -> Held:
-        self.connect().close()  # that it answers, and takes this client, is known at once
+        """It connects with its first want, or subscription (SVC-85)."""
         return Held(self)

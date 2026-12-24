@@ -2,18 +2,21 @@
 # The machine-wide setup that ./install.sh needs, for the user who will run it: root only.
 #
 #   sudo ./install-host.sh --user NAME [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
+#                          [--network-range CIDR]
 #
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #                         (running containers leave Sysbox as it is, and that is said)
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
+#   --network-range CIDR  where the containers' networks get their addresses: IPv4, /12 to /20, no route of this
+#                         host in it. Without it: the range an earlier run set, else 10.213.0.0/16
 #
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
-# NAME runs sandboxes through it rather than the docker group.
+# NAME runs sandboxes through it rather than the docker group. A Docker Engine older than 28.0 stops it.
 # It restarts Docker only right after finding no container running: with some, Sysbox and the build
 # cache are left as they are, and said.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
@@ -24,7 +27,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
@@ -34,6 +37,8 @@ while [ $# -gt 0 ]; do
       SYSBOX_VERSION=${2#v}; shift ;;
     --sysbox-sha256) [ $# -ge 2 ] || { echo "--sysbox-sha256 needs a hash." >&2; usage 1 >&2; }
       SYSBOX_SHA256=$2; shift ;;
+    --network-range) [ $# -ge 2 ] || { echo "--network-range needs a range (CIDR)." >&2; usage 1 >&2; }
+      NETWORK_RANGE=$2; shift ;;
     -h|--help) usage ;;
     *) echo "Unknown argument: $1" >&2; usage 1 >&2 ;;
   esac
@@ -87,6 +92,19 @@ else
   curl -fsSL https://get.docker.com | sh && have docker || die "Docker's install script failed: see the error above."
   ok "docker (installed)"
 fi
+# Nothing but packages is changed yet: what stops it here leaves the host as it was (INST-145, INST-146).
+engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || engine=
+if ! [[ "$engine" =~ ^[0-9]+ ]]; then
+  warn "Docker does not say its version, so whether it is Engine 28.0 or later, which the sandboxes need, is not checked: is it running (systemctl status docker)?"
+elif [ "${BASH_REMATCH[0]}" -lt 28 ]; then
+  die "Docker Engine $engine is too old: the sandboxes need 28.0 or later. Upgrade it (https://docs.docker.com/engine/install/) and run this again."
+else ok "Docker Engine $engine"
+fi
+
+step "The address range of the containers' networks"
+unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+range=$(python3 -I "$here/src/broker/network_range.py" "$unit_dir/claude-sandbox-broker.service" ${NETWORK_RANGE+"$NETWORK_RANGE"}) || exit 1
+ok "$range"
 
 # The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
 # daemon of its own. The same check as plugins/virtualization/plugin.py: the binary alone is not enough, Docker must list the runtime.
@@ -159,7 +177,10 @@ esac
 # Root's copy of it, never the checkout's, which NAME may write.
 step "Docker broker"
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
-unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+# Without a broker each user's own docker makes the networks, from the range their environment says.
+range_unset() {
+  [ -z "${NETWORK_RANGE+x}" ] || warn "--network-range is the broker's, and there is none here: set CLAUDE_SANDBOX_NETWORK_RANGE=$range in the environment sandboxes are started in."
+}
 in_docker_group() { id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; }
 # write_if_changed <file>: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
 write_if_changed() {
@@ -170,8 +191,10 @@ write_if_changed() {
 }
 if [ "$USER_NAME" = root ]; then
   ok "root runs Docker itself: no broker"
+  range_unset
 elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
   warn "No systemd here, so no Docker broker: $USER_NAME needs the docker group, which is root on this host."
+  range_unset
   if in_docker_group; then ok "$USER_NAME is in the docker group"
   else usermod -aG docker "$USER_NAME" && ok "$USER_NAME added to the docker group (it applies at their next login)"
   fi
@@ -203,7 +226,7 @@ Requires=claude-sandbox-broker.socket
 After=docker.service
 
 [Service]
-ExecStart=$(command -v python3) -I $broker_dir/broker.py --user $USER_NAME
+ExecStart=$(command -v python3) -I $broker_dir/broker.py --user $USER_NAME --network-range $range
 # A restart (new code) leaves the running sessions' docker clients be: they hold the sessions' stdio.
 KillMode=process
 UNIT

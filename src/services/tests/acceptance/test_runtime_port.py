@@ -276,7 +276,9 @@ NOT_IN_IT = {
     "value-outbound": ("network.create", {"name": "x", "outbound": "yes"}, "outbound"),
     "value-aliases": ("network.connect", {"network": "x", "name": "y", "aliases": "z"}, "aliases"),
     "value-two-sources": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "plugin/p/0a1b2c/x", "secret": "sandbox/x"}, "target": "/m"}]}, "mounts"),
-    "value-start": ("workload.attach", {"name": "sandbox-abc123", "start": -1}, "start"),
+    "value-start": ("workload.attach", {"name": "sandbox-abc123", "start": {"out": -1}}, "start"),
+    "value-start-a-number": ("workload.attach", {"name": "sandbox-abc123", "start": 7}, "start"),
+    "value-start-another-key": ("workload.attach", {"name": "sandbox-abc123", "start": {"out": 0, "both": 0}}, "start"),
     "value-command": ("workload.run", {**GOOD, "command": ["find"]}, "command"),
     "value-args": ("workload.run", {**GOOD, "args": "-delete"}, "args"),
     "value-mount-source": ("workload.run", {**GOOD, "mounts": [{"source": "/tmp", "target": "/m"}]}, "mounts"),
@@ -371,7 +373,7 @@ ON_NETWORKS = {
     "network.list": {"labels": {}},
     "network.remove": {"name": "x"},
 }
-STREAMS = {"workload.watch": {"labels": {}}, "workload.attach": {"name": "sandbox-abc123", "start": 0}}
+STREAMS = {"workload.watch": {"labels": {}}, "workload.attach": {"name": "sandbox-abc123", "start": {"out": 0}}}
 
 
 @pytest.mark.parametrize("who", ["plugin:p", "agent:mine"])

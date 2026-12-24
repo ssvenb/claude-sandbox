@@ -8,8 +8,9 @@ test: a Python module, `orchestration.host.runtime`.
     workload.watch                first the list of the workloads there are, each as workload.inspect answers it; then
                                   {"started": <workload>}, {"ended": <workload>} (whose `exit` is its status) and {"removed": <name>};
                                   a refusal raised where the backend goes away (`failed`)
-    workload.attach               {"out": <bytes>} and {"err": <bytes>}, last {"exit": <status>}; `.send(what)` takes {"in": <bytes>},
-                                  {"size": [rows, columns]} and {"signal": <number>}
+    workload.attach               `start` {"out": <count>, "err": <count>}, a key left out 0, a terminal's `out` alone; {"out": <bytes>} and
+                                  {"err": <bytes>}, each output from its own count on, last {"exit": <status>}; `.send(what)` takes
+                                  {"in": <bytes>}, {"size": [rows, columns]} and {"signal": <number>}
     workload.inspect              {id, name, image, state, exit, started, labels, networks, mounts}, and `ports` until stage 4's
                                   part 4.4; `exit` its status once it has ended, else None; `networks` {<network>: <address>}
     secret.put                    `data` bytes
@@ -21,8 +22,10 @@ from __future__ import annotations
 import contextlib
 import functools
 import importlib
+import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -64,6 +67,19 @@ class Docker:
 
     cut = None  # what makes the backend answer no more; this machine's Docker is others' too
 
+    def run_elsewhere(self, fields: dict) -> str:
+        """A workload whose starter `again()` takes away: here, started by a process of its own, which is gone as this returns."""
+        code = ("import importlib, json, sys\nsys.path.insert(0, sys.argv[1])\n"
+                "port = importlib.import_module('orchestration.host.runtime').Runtime.over(sys.argv[2])\n"
+                "print(port.ask('workload.run', json.loads(sys.argv[3])))")
+        done = subprocess.run([sys.executable, "-c", code, str(SRC), self.module, json.dumps(fields)], env=self.env,
+                              capture_output=True, text=True, timeout=60, check=False)
+        assert done.returncode == 0, f"workload.run in a process of its own: {done.stderr[-1000:]}"
+        return done.stdout.strip()
+
+    def again(self) -> None:
+        """The process that started the workloads of `run_elsewhere` is gone, and with it what it kept of their output."""
+
     def close(self) -> None:
         pass
 
@@ -77,16 +93,32 @@ class DockerThroughItsBroker(Docker):
         self.folder = Path(tempfile.mkdtemp(prefix="brk-", dir="/tmp"))
         self.path = self.folder / "broker.sock"
         self.env = {k: v for k, v in self.env.items() if k != RANGE} | {"CLAUDE_SANDBOX_BROKER": str(self.path)}
-        self.said = open(self.folder / "said", "w+")
+        self.cidr, self.said = cidr, open(self.folder / "said", "w+")
+        self.start()
+
+    def start(self) -> None:
         self.proc = subprocess.Popen([sys.executable, "-I", str(SRC / "broker/broker.py"), "--user", os.environ.get("USER") or user(), "--socket", str(self.path),
-                                      "--stage-dir", str(self.folder / "stage"), "--no-bind", "--network-range", cidr],
+                                      "--stage-dir", str(self.folder / "stage"), "--no-bind", "--network-range", self.cidr],
                                      stdout=self.said, stderr=subprocess.STDOUT)
-        up = until(lambda: self.path.exists() or self.proc.poll() is not None, 20) and self.proc.poll() is None
-        assert up, f"INST-144: the broker does not start with --network-range {cidr}:\n{(self.folder / 'said').read_text()[-1000:]}"
+        up = until(lambda: self.listens() or self.proc.poll() is not None, 20) and self.proc.poll() is None
+        assert up, f"INST-144: the broker does not start with --network-range {self.cidr}:\n{(self.folder / 'said').read_text()[-1000:]}"
+
+    def listens(self) -> bool:
+        """Its socket is there a moment before it can be connected to."""
+        with socket.socket(socket.AF_UNIX) as s:
+            return s.connect_ex(str(self.path)) == 0
 
     def cut(self) -> None:
         self.proc.kill()
         self.proc.wait(10)
+
+    run_elsewhere = None  # the broker starts every workload: Port.run asks it as for any other
+
+    def again(self) -> None:
+        """This test's own broker, started again: no other test's."""
+        self.cut()
+        self.path.unlink()  # so that the socket there is the new one's
+        self.start()
 
     def close(self) -> None:
         self.cut()
@@ -140,12 +172,14 @@ class Port:
     def named(self, what: str) -> str:
         return f"claude-sandbox-ct-{self.mark}-{what}"
 
-    def run(self, what: str, *args: str, **fields) -> str:
-        """A workload `what` of the image, running `python3 /peer.py ARGS` where `fields` name no command: its name."""
+    def run(self, what: str, *args: str, elsewhere: bool = False, **fields) -> str:
+        """A workload `what` of the image, running `python3 /peer.py ARGS` where `fields` name no command: its name. `elsewhere`:
+        one whose starter is another process than this one, which `.backend.again()` takes away or starts again."""
         name = self.named(what)
         self.made.append(("workload.remove", name))
         fields = {"image": self.backend.image, "labels": self.labels, "command": "python3", "args": ["/peer.py", *args], **fields}
-        assert self.ok("workload.run", name=name, **fields) == name
+        start = self.backend.run_elsewhere if elsewhere else None
+        assert (start({"name": name, **fields}) if start else self.ok("workload.run", name=name, **fields)) == name
         return name
 
     def serve(self, what: str, *networks, ports=("8000",), **fields) -> str:

@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › virtualization (VIRT-03, VIRT-06, VIRT-08, VIRT-09):
+"""Acceptance tests of REQUIREMENTS.md's Plugins › virtualization (VIRT-03, VIRT-06, VIRT-08, VIRT-09, VIRT-11):
 its host stage (what it refuses, what it hands the sandbox) with the host's Docker a fake one
 (tests/stubs/fake_docker.py), and its root and agent stages as the boot sources them, with dockerd,
 docker, sleep and the account tools (getent, groupadd, usermod, id) stand-ins of the test's on PATH
@@ -86,9 +86,8 @@ def test_VIRT_08_a_daemon_that_exits_or_does_not_answer_is_warned_of_and_the_boo
 
 
 def test_VIRT_08_a_daemon_that_answers_is_not_warned_of(sb, root_stage):
-    """VIRT-08: the daemon answers: no warning. (`ip` and `dnsmasq`, which the stage may start a resolver
-    with for VIRT-10, are stand-ins that succeed, as root's do in the sandbox. What the stage says where
-    they fail, no requirement says, and nothing here checks.)"""
+    """VIRT-08, VIRT-11: the daemon answers, and the resolver for its containers starts (`ip` and `dnsmasq` are
+    stand-ins that succeed, as root's do in the sandbox): no warning, of the one or the other."""
     sb.stub("ip", "exit 0\n")
     sb.stub("dnsmasq", "exit 0\n")
     sb.stub("sleep", "exit 0\n")
@@ -98,6 +97,29 @@ def test_VIRT_08_a_daemon_that_answers_is_not_warned_of(sb, root_stage):
     sb.stub("docker", "exit 0\n")
     run = root_stage(VIRTUALIZATION_DOCKER="1").ok()
     assert LOG not in run.err and "⚠️" not in run.err, run.err
+
+
+# --- VIRT-11 ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("fails", [{"ip": "exit 2"}, {"dnsmasq": "exit 2"}, {"dnsmasq": 'echo "dnsmasq: not found" >&2; exit 127'}],
+                         ids=["ip fails", "dnsmasq fails", "dnsmasq is missing"])
+def test_VIRT_11_a_resolver_that_does_not_start_is_warned_of_once_and_the_daemon_started_all_the_same(sb, root_stage, fails):
+    """VIRT-11, VIRT-02: docker on, `ip` or `dnsmasq` fails, or the shell finds no dnsmasq (status 127): exactly one
+    warning, that the containers of the sandbox's own Docker may not resolve the names the sandbox does; dockerd
+    started, and answering; the boot goes on. (`docker` answers once dockerd was started, and not before.)"""
+    real_sleep = next(p for p in ("/bin/sleep", "/usr/bin/sleep") if os.path.exists(p))
+    started = sb.tmp / "dockerd-started"
+    for tool in ("ip", "dnsmasq"):
+        sb.stub(tool, fails.get(tool, "exit 0") + "\n")
+    sb.stub("dockerd", f'echo started >>"{started}"\nexec {real_sleep} 5\n')
+    sb.stub("docker", f'for i in $(seq 200); do [ ! -e "{started}" ] || exit 0; {real_sleep} 0.05; done\nexit 1\n')
+    run = root_stage(VIRTUALIZATION_DOCKER="1").ok()
+    warnings = [line for line in run.err.splitlines() if "⚠️" in line]
+    assert len(warnings) == 1, f"VIRT-11: not one warning: {run.err}"
+    said = warnings[0].lower()
+    assert "containers" in said and "docker" in said and "names" in said, f"VIRT-11: it does not say what may not resolve: {warnings[0]}"
+    assert started.read_text() == "started\n", "VIRT-11: dockerd was not started once"
+    assert "did not start" not in run.err and run.out.splitlines()[-1] == "the boot goes on", run.out + run.err
 
 
 # --- VIRT-09 ---------------------------------------------------------------------------------------

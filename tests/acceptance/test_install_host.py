@@ -1,6 +1,7 @@
 """install-host.sh, through its command line (REQUIREMENTS.md › Installation and running ›
 install-host.sh; SECURITY.md › Installation and running › install-host.sh): run over a host of
 stand-ins (conftest.py), as root where `id -u` says 0."""
+import json
 import os
 import re
 import secrets
@@ -208,6 +209,55 @@ def test_INST_145_the_routes_of_the_sandboxs_own_networks_are_none_of_its_busine
     done = host.install_host("--network-range", cidr)
     assert done.returncode == 0, done.stdout + done.stderr
     assert network_range(host) == cidr
+
+
+IN_A_NETWORK_OF_ITS_OWN = """import json, os, subprocess, sys
+routes, uid, gid, argv, env, cwd = json.loads(sys.argv[1])
+subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+for to in routes:
+    subprocess.run(["ip", "route", "add", to, "dev", "lo"], check=True)
+os.chroot("/host")
+os.chdir(cwd)
+os.setgroups([])
+os.setgid(gid)
+os.setuid(uid)
+os.execvpe(argv[0], argv, env)
+"""
+
+
+def install_host_with_routes(host, routes, *args):
+    """host.install_host(*args) on a host with these routes and no other but loopback's: this machine's files, as this user, in the
+    network of a container without one, so that no route of the machine's is touched."""
+    real_docker.needed()
+    host.logfile.write_text("")
+    how = [routes, os.getuid(), os.getgid(), ["bash", str(REPO / "install-host.sh"), "--user", "svc", *args], host.env(), str(host.tmp)]
+    done = subprocess.run(["docker", "run", "--rm", "--network", "none", "--pid", "host", "--cap-add", "NET_ADMIN", "--volume", "/:/host",
+                           real_docker.image(), "python3", "-c", IN_A_NETWORK_OF_ITS_OWN, json.dumps(how)],
+                          capture_output=True, text=True, timeout=180, check=False, stdin=subprocess.DEVNULL)
+    done.log = host.logfile.read_text().splitlines()
+    return done
+
+
+HALVES = ["0.0.0.0/1", "128.0.0.0/1"]  # what a VPN takes all traffic by, the default route left as it is
+
+
+def test_INST_145_the_two_halves_a_vpn_routes_by_count_for_nothing(host):
+    """INST-145: a host with a default route and the routes 0.0.0.0/1 and 128.0.0.0/1: a range in either is taken."""
+    host.root()
+    for cidr in (DEFAULT, "172.16.0.0/16"):
+        done = install_host_with_routes(host, ["default", *HALVES], "--network-range", cidr)
+        assert done.returncode == 0, f"INST-145: {cidr}: {done.stdout}{done.stderr}"
+        assert network_range(host) == cidr
+
+
+def test_INST_145_beside_the_two_halves_a_narrower_route_stops_it_and_is_the_one_named(host):
+    """INST-145: the same host with a route 10.0.0.0/8 too, in which the range lies: the error message names the range and that
+    route, neither of the halves; exit status 1, nothing changed."""
+    before = to_change(host)
+    done = install_host_with_routes(host, ["default", *HALVES, "10.0.0.0/8"], "--network-range", DEFAULT, *EVERYTHING)
+    nothing_changed(host, before, done)
+    assert DEFAULT in done.stderr and "10.0.0.0/8" in done.stderr, f"INST-145: it names not the range and the route: {done.stderr}"
+    assert not [half for half in HALVES if half in done.stderr], f"INST-145: it names a half: {done.stderr}"
 
 
 @pytest.mark.parametrize("version", ["27.5.1", "20.10.24", "26.1.5+dfsg1", "19.03.15"])

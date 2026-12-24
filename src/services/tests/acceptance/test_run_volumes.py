@@ -111,8 +111,9 @@ def start(run):
 
 
 def test_PLG_70_files_a_hook_passes_are_in_the_container_read_only_as_they_were_given(looked):
-    """PLG-70: two calls, texts and bytes: files of those names in each `container_dir` of the run's container, and nothing beside them, byte for byte, mounted
-    read-only, readable by the user alone (RTM-14); the plugin wrote nothing itself."""
+    """PLG-70: two calls, texts and bytes: files of those names in each `container_dir` of the run's container, and
+    nothing beside them, byte for byte, mounted read-only, readable by the user alone (RTM-14); the plugin wrote
+    nothing itself."""
     looked.cred.plugin("filer", FILER)
     done = looked.cred.ok(looked("filer"))
     for target, files in {"/etc/probe": {"a.pem": b"a text\n", "raw_1-b": bytes(range(256))}, "/etc/other": {"a.pem": b"another"}}.items():
@@ -125,8 +126,8 @@ def test_PLG_70_files_a_hook_passes_are_in_the_container_read_only_as_they_were_
 
 
 def test_PLG_70_files_passed_with_sibling_pass_are_in_the_containers_beside_it(looked):
-    """PLG-70: `sibling_pass("pass_files", dir, files)`: in the container beside the sandbox that takes the plugin's spec (`plugin_spec`),
-    read-only, and none of what the plugin handed the sandbox alone."""
+    """PLG-70: `sibling_pass("pass_files", dir, files)`: in the container beside the sandbox that takes the plugin's
+    spec (`plugin_spec`), read-only, and none of what the plugin handed the sandbox alone."""
     looked.cred.plugin("filer", FILER, priority=10)
     looked.cred.plugin("beside", BESIDE, priority=60)
     done = looked.cred.ok(looked("filer", "beside"))
@@ -141,7 +142,8 @@ REFUSED = {"a name with a slash": '{"a/b": "x"}', "a hidden name": '{".hidden": 
 
 @pytest.mark.parametrize("which", REFUSED)
 def test_PLG_70_files_of_a_bad_name_or_too_large_stop_the_run_before_its_container(looked, which):
-    """PLG-70, CRED-04: a name that is none, and more than 640 KiB together: the hook's call fails and the run stops, naming the plugin."""
+    """PLG-70, CRED-04: a name that is none, and more than 640 KiB together: the hook's call fails and the run stops,
+    naming the plugin."""
     looked.cred.plugin("filer", f"def register(api):\n    api.on_start(lambda run: run.pass_files('/etc/probe', {REFUSED[which]}))\n")
     done = looked("filer")
     assert done.returncode != 0 and not done.created, f"PLG-70: the run went on with {which}:\n{done.said}"
@@ -173,9 +175,9 @@ def start(run):
 
 
 def test_SBX_37_PLG_71_RTM_13_a_plugins_volume_is_its_own_for_the_run_and_mounts_where_it_says(looked):
-    """SBX-37: `run.plugin_volume("data")` answers the plugin's volume of that name for the run, the same again, another for another name,
-    empty at first; RTM-13: at the place ARCHITECTURE.md gives; PLG-71: mounted at `container_dir` in the run's container, read-only where it says so; and in a
-    container the plugin registers."""
+    """SBX-37: `run.plugin_volume("data")` answers the plugin's volume of that name for the run, the same again,
+    another for another name, empty at first; RTM-13: at the place ARCHITECTURE.md gives; PLG-71: mounted at
+    `container_dir` in the run's container, read-only where it says so; and in a container the plugin registers."""
     looked.cred.plugin("keeper", KEEPER)
     done = looked.cred.ok(looked("keeper"))
     run_id, home = looked.sb.env["RUN_ID"], looked.sb.home
@@ -190,8 +192,8 @@ def test_SBX_37_PLG_71_RTM_13_a_plugins_volume_is_its_own_for_the_run_and_mounts
 
 
 def test_SBX_37_a_plugins_volume_is_kept_for_a_resumed_run_until_the_run_is_deleted_for_good(looked):
-    """SBX-37, SVC-36: what was written there is there in the run resumed; `forget_run`, the run deleted for good, removes every volume of its
-    plugins, and no other run's."""
+    """SBX-37, SVC-36: what was written there is there in the run resumed; `forget_run`, the run deleted for good,
+    removes every volume of its plugins, and no other run's."""
     looked.cred.plugin("keeper", KEEPER)
     run_id, home = looked.sb.env["RUN_ID"], looked.sb.home
     done = looked.cred.ok(looked("keeper"))
@@ -258,8 +260,8 @@ NOT_ITS_OWN = {"another plugin's": "f'plugin/keeper/{run_id}/data'", "another ru
 
 @pytest.mark.parametrize("whose", NOT_ITS_OWN)
 def test_PLG_71_a_volume_the_hook_was_not_handed_stops_it_naming_the_volume(looked, whose):
-    """PLG-71: pass_volume of another plugin's volume of this run, another run's, another project's data, one nobody made, and a path of
-    the host: the hook stops with an error message naming it, and the run before its container."""
+    """PLG-71: pass_volume of another plugin's volume of this run, another run's, another project's data, one nobody
+    made, and a path of the host: the hook stops with an error message naming it, and the run before its container."""
     home = looked.sb.home
     for place in (f"{PLUGINS}/taker/ffffff/data", ".local/state/claude-sandbox/agent/homes/claude/ffffff", ".local/share/claude-sandbox/data/other"):
         (home / place).mkdir(parents=True)
@@ -281,8 +283,8 @@ def start(run):
 
 
 def test_RTM_13_an_installations_files_are_used_where_they_lie(looked, mine):
-    """RTM-13, AGS-06: a home copy and a project's data directory as a sandbox before stage 4 left them: the run resumed mounts those directories,
-    with what is in them; nothing is moved, and nothing new is made beside them."""
+    """RTM-13, AGS-06: a home copy and a project's data directory as a sandbox before stage 4 left them: the run
+    resumed mounts those directories, with what is in them; nothing is moved, and nothing new is made beside them."""
     run_id, home = looked.sb.env["RUN_ID"], looked.sb.home
     old = home / f".local/state/claude-sandbox/agent/homes/mine/{run_id}"
     data = home / ".local/share/claude-sandbox/data/project"
@@ -303,8 +305,8 @@ def register(api):
 # --- MIR-04, MIR-11: the mirrors are the sandbox service's to remove -------------------------------------------------
 
 def test_MIR_11_opening_a_run_removes_the_mirrors_of_runs_with_no_session(sandbox):
-    """MIR-11: a run opened on the sandbox service, by the driver's open_run alone: the mirrors of runs that have no running session are
-    gone, what lies there beside them (no run's by its name) stays."""
+    """MIR-11: a run opened on the sandbox service, by the driver's open_run alone: the mirrors of runs that have no
+    running session are gone, what lies there beside them (no run's by its name) stays."""
     workspaces = sandbox.home / ".agent-workspaces"
     orphans = [workspaces / "widget-20200101-0f0f0f", workspaces / "repo-20200102-1e1e1e"]
     for place in (*orphans, workspaces / "the-users-own"):
@@ -317,8 +319,9 @@ def test_MIR_11_opening_a_run_removes_the_mirrors_of_runs_with_no_session(sandbo
 
 
 def test_MIR_04_the_mirror_goes_though_the_runs_process_and_its_job_were_killed(cred):
-    """MIR-04: the run's process, its executor and its job killed (SIGKILL) while its container ran, so that no hook of theirs is left to tidy: the sandbox
-    service, which sees that nothing holds the run any more, removes its mirror."""
+    """MIR-04: the run's process, its executor and its job killed (SIGKILL) while its container ran, so that no hook
+    of theirs is left to tidy: the sandbox service, which sees that nothing holds the run any more, removes its
+    mirror."""
     cred.plugin("mirrors", COMMON + "\ndef register(api):\n    api.on_start(lambda run: log(what='mirror', name=run.workspace_mirror(), pids=[os.getpid(), os.getppid()]))\n")
     hold = cred.sb.tmp / "hold"
     proc = cred("mirrors", popen=True, HOLD=str(hold))

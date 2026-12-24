@@ -367,16 +367,19 @@ SEALED: dict = {}  # (a checkout) whether its services do the handshake of SEC-9
 
 def unsealed(address, root: Path = REPO) -> bool:
     """Whether what listens at `address`, a service of the checkout `root`, answers plain JSON, as every service did before the
-    handshake: found out once, so that a test on such a checkout fails at once and not after each of its waits."""
-    if root not in SEALED:
-        try:
-            with socket.create_connection(tuple(address), 5) as sock:
+    handshake: found out once, so that a test on such a checkout fails at once and not after each of its waits; of one that is not up
+    yet, no."""
+    if SEALED.get(root):
+        return False
+    try:
+        with socket.create_connection(tuple(address), 5) as sock:
+            if root not in SEALED:
                 sock.sendall(b'{"v":1,"op":"hello","args":{}}\n')
                 SEALED[root] = not sock.recv(1).startswith(b"{")
-        except ConnectionRefusedError:
-            return False  # it is not up yet
-        except OSError:
-            SEALED[root] = True  # ended without an answer
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        SEALED.setdefault(root, True)  # ended without an answer
     return not SEALED[root]
 
 

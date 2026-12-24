@@ -69,7 +69,8 @@ def port(ports):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_RTM_07_two_workloads_on_one_network_reach_each_others_ports_by_name_and_alias(port, kind):
-    """RTM-07: on a network of each kind: each port the other listens on, at its name and at each alias it was attached with, both ways."""
+    """RTM-07: on a network of each kind: each port the other listens on, at its name and at each alias it was
+    attached with, both ways."""
     net = port.network("net", **KINDS[kind])
     one = port.serve("one", {"name": net, "aliases": ["credproxy", "second-name"]}, ports=("8000", "18000"))
     two = port.serve("two", net)
@@ -81,8 +82,9 @@ def test_RTM_07_two_workloads_on_one_network_reach_each_others_ports_by_name_and
 
 
 def test_RTM_07_a_workload_is_reached_once_it_is_connected_and_no_more_once_it_is_disconnected(port):
-    """RTM-07, RTM-01: a workload that names no network reaches nothing and nobody reaches it; `network.connect` with aliases puts it on one
-    while it runs, `network.disconnect` takes it off again; `network.list` names a network's members."""
+    """RTM-07, RTM-01: a workload that names no network reaches nothing and nobody reaches it; `network.connect` with
+    aliases puts it on one while it runs, `network.disconnect` takes it off again; `network.list` names a network's
+    members."""
     net = port.network("net")
     one, two = port.serve("one", net), port.serve("two")
     assert port.ok("workload.inspect", name=two)["networks"] == {}, "RTM-01: a workload that names no network is on one"
@@ -138,8 +140,8 @@ def test_RTM_08_a_network_leads_nowhere_outside_its_members_unless_asked(port):
 
 
 def test_RTM_08_the_members_of_an_outbound_network_reach_the_internet_and_this_machine_reaches_them(port):
-    """RTM-08: `outbound`: a member connects to an address beyond this machine and to this machine's own, and a process here to the member, at the
-    address workload.inspect gives."""
+    """RTM-08: `outbound`: a member connects to an address beyond this machine and to this machine's own, and a
+    process here to the member, at the address workload.inspect gives."""
     net = port.network("net", outbound=True)
     member = port.serve("member", net)
     with Outside() as here:
@@ -173,8 +175,9 @@ def test_RTM_08_this_machine_has_no_address_on_an_isolated_network(port):
 
 
 def test_RTM_08_whether_a_process_of_this_machine_reaches_an_isolated_network_is_said(port):
-    """RTM-08's last clause on this machine: a process here connects to a member of an isolated network. What decides it is the kernel's
-    and Docker's (ASM-25, inconclusive on stand-in hosts), so that nothing fails on it: skipped with what was found where it does."""
+    """RTM-08's last clause on this machine: a process here connects to a member of an isolated network. What decides
+    it is the kernel's and Docker's (ASM-25, inconclusive on stand-in hosts), so that nothing fails on it: skipped
+    with what was found where it does."""
     net = port.network("net")
     member = port.serve("member", net)
     if (told := reach(port.address(member, net), 8000)) is not None:
@@ -191,8 +194,8 @@ def test_RTM_08_a_network_of_two_kinds_is_none(port):
 # --- RTM-09: never more open than asked -----------------------------------------------------------------------------
 
 def test_RTM_09_a_network_there_is_no_address_block_for_is_failed_and_leaves_nothing(ports):
-    """RTM-09, NET-08: the range holds two blocks: a third network is `failed`, the message naming the range; there are the two still, and none
-    of the third's name; once one is removed, its block is there to be had again."""
+    """RTM-09, NET-08: the range holds two blocks: a third network is `failed`, the message naming the range; there
+    are the two still, and none of the third's name; once one is removed, its block is there to be had again."""
     port = ports(27)
     one = port.network("one")
     port.network("two", outbound=True)
@@ -205,8 +208,8 @@ def test_RTM_09_a_network_there_is_no_address_block_for_is_failed_and_leaves_not
 
 
 def test_RTM_09_a_name_that_is_there_already_is_kept_where_it_is_of_that_kind_and_refused_where_it_is_of_another(port):
-    """RTM-09, RTM-01: a network of that name and kind is kept, with its members; asked for as an isolated one while an open one has the name,
-    the port does not answer as if it were: an error, and the open one stays as it was."""
+    """RTM-09, RTM-01: a network of that name and kind is kept, with its members; asked for as an isolated one while
+    an open one has the name, the port does not answer as if it were: an error, and the open one stays as it was."""
     net = port.network("net", outbound=True)
     member = port.serve("member", net)
     port.ok("network.create", name=net, labels=port.labels, outbound=True)
@@ -240,7 +243,8 @@ def test_RTM_09_networks_asked_for_at_once_each_have_a_block_of_their_own(port):
 # --- RTM-10: removal ----------------------------------------------------------------------------------------------------
 
 def test_RTM_10_a_network_is_removed_with_workloads_on_it_which_run_on(port):
-    """RTM-10: `network.remove` of a network with a running workload on it: true; the workload runs on, off the network; again: false."""
+    """RTM-10: `network.remove` of a network with a running workload on it: true; the workload runs on, off the
+    network; again: false."""
     net, kept = port.network("net"), port.network("kept")
     member = port.serve("member", net, kept)
     assert port.ok("network.remove", name=net) is True
@@ -258,8 +262,9 @@ def mounted(volume: str, target: str = "/v", **more) -> dict:
 
 
 def test_RTM_11_what_a_workload_wrote_to_a_volume_is_there_for_every_other_and_after_it_ended(port):
-    """RTM-11: written by a workload that then ended and was removed: read by the next, whole and as a path in it; two that run at once see
-    what each other writes; a read-only mount writes nothing; `volume.path` is where this process sees it."""
+    """RTM-11: written by a workload that then ended and was removed: read by the next, whole and as a path in it; two
+    that run at once see what each other writes; a read-only mount writes nothing; `volume.path` is where this process
+    sees it."""
     vol = port.volume("kept")
     first = port.serve("first", mounts=[mounted(vol)], user=ME)
     port.sh(first, "mkdir -p /v/sub && echo from-the-first >/v/sub/file")
@@ -278,8 +283,8 @@ def test_RTM_11_what_a_workload_wrote_to_a_volume_is_there_for_every_other_and_a
 
 
 def test_RTM_11_a_volume_is_removed_whoever_wrote_in_it(port):
-    """RTM-11: files and folders of root and of a user this machine does not know, closed to everybody else, in a volume: `volume.remove`
-    removes it, all of it; again: false; made again, it is empty."""
+    """RTM-11: files and folders of root and of a user this machine does not know, closed to everybody else, in a
+    volume: `volume.remove` removes it, all of it; again: false; made again, it is empty."""
     vol = port.volume("theirs")
     writer = port.serve("writer", mounts=[mounted(vol)], user="0")
     port.sh(writer, "mkdir -p /v/a/b && echo x >/v/a/b/c && chmod 700 /v/a /v/a/b && chmod 600 /v/a/b/c "
@@ -422,8 +427,9 @@ def test_RTM_15_a_watch_answers_those_there_are_then_each_start_end_and_removal_
 
 
 def test_RTM_15_workloads_that_come_and_go_meanwhile_fail_no_list_and_end_no_watch(port):
-    """RTM-15, RTM-04: a dozen short workloads that remove themselves (`cleanup`), as other runs' come and go: each `workload.list` asked meanwhile is
-    answered (one that went between being found and being looked at is no failure), and the watch goes on and has told of each of them."""
+    """RTM-15, RTM-04: a dozen short workloads that remove themselves (`cleanup`), as other runs' come and go: each
+    `workload.list` asked meanwhile is answered (one that went between being found and being looked at is no failure),
+    and the watch goes on and has told of each of them."""
     watch = port.stream("workload.watch", labels=port.labels)
     assert until(lambda: watch.said, 10), f"RTM-15: no first answer ({watch.error})"
     names, errors = [f"short-{n}" for n in range(12)], []
@@ -450,8 +456,8 @@ def test_RTM_15_workloads_that_come_and_go_meanwhile_fail_no_list_and_end_no_wat
 
 @pytest.mark.parametrize("backend", [name for name, b in running.BACKENDS.items() if b.cut is not None], indirect=True)
 def test_RTM_15_a_watch_whose_backend_goes_away_ends_as_failed(port):
-    """RTM-15: the backend stops answering: the watch ends with the kind `failed`, and does not go on as if nothing changed. (On each backend a
-    test can take away: this machine's own Docker is not one.)"""
+    """RTM-15: the backend stops answering: the watch ends with the kind `failed`, and does not go on as if nothing
+    changed. (On each backend a test can take away: this machine's own Docker is not one.)"""
     watch = port.stream("workload.watch", labels=port.labels)
     assert until(lambda: watch.said, 10), f"RTM-15: no first answer ({watch.error})"
     port.backend.cut()
@@ -508,7 +514,8 @@ def test_RTM_16_a_signal_reaches_the_workload(port):
 
 
 def test_RTM_16_a_terminals_size_and_keys_reach_the_workload(port):
-    """RTM-16: a workload with a terminal: the size it is sent, a change of it, and what is typed; attached anew, all it printed again."""
+    """RTM-16: a workload with a terminal: the size it is sent, a change of it, and what is typed; attached anew, all
+    it printed again."""
     name = talking(port, terminal=True)
     s = port.stream("workload.attach", name=name)
     for size in ([40, 120], [24, 80]):
@@ -524,9 +531,10 @@ def test_RTM_16_a_terminals_size_and_keys_reach_the_workload(port):
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["pipes", "terminal"])
 def test_RTM_16_what_was_printed_comes_byte_for_byte_whatever_it_is(port, terminal):
-    """RTM-16: several hundred KiB without a line's end, of characters of two to four bytes, then bytes that are no text at all, printed
-    before anybody attached: every byte as it was printed, and from any byte on, also from within a character. (Docker's `json-file` log keeps
-    text alone, and spoils a character that lies across its 16 KiB pieces; its `local` log keeps the bytes: seen on Engine 29.10.2.)"""
+    """RTM-16: several hundred KiB without a line's end, of characters of two to four bytes, then bytes that are no
+    text at all, printed before anybody attached: every byte as it was printed, and from any byte on, also from within
+    a character. (Docker's `json-file` log keeps text alone, and spoils a character that lies across its 16 KiB
+    pieces; its `local` log keeps the bytes: seen on Engine 29.10.2.)"""
     name = port.run("prints", terminal=terminal, args=["-c", "import sys\nw = sys.stdout.buffer.write\nw(('a' + 'é€😀' * 40000).encode())\n"
                                                        "w(b'\\xff\\xfe\\x00\\x80 end')\nsys.stdout.flush()"])
     want = ("a" + "é€😀" * 40000).encode() + b"\xff\xfe\x00\x80 end"

@@ -83,8 +83,9 @@ OTHERWISE = {"not internal": (("isolated", "host_access"), drop("Internal")),
 
 @pytest.mark.parametrize("how, kind", [(how, kind) for how, (kinds, _) in OTHERWISE.items() for kind in kinds])
 def test_SEC_105_RTM_09_a_network_the_engine_made_otherwise_is_removed_and_an_error(brokers, how, kind):
-    """SEC-105, RTM-09: the engine takes the request and makes the network otherwise: more open, with IPv6, of nobody or with another block: the
-    broker reads it back, removes it, the one that has no owner too, and answers with an error."""
+    """SEC-105, RTM-09: the engine takes the request and makes the network otherwise: more open, with IPv6, of nobody
+    or with another block: the broker reads it back, removes it, the one that has no owner too, and answers with an
+    error."""
     with between.Between(change=OTHERWISE[how][1]) as engine:
         broker = brokers(engine)
         said = broker.ask("network.create", name=broker.name("net"), labels=broker.labels, **KINDS[kind])
@@ -95,7 +96,8 @@ def test_SEC_105_RTM_09_a_network_the_engine_made_otherwise_is_removed_and_an_er
 
 
 def test_SEC_105_a_caller_with_1024_networks_is_refused_another(brokers):
-    """SEC-105: with 1024 networks of the caller's there, another is refused; with 1023, and any number of another user's, it is made."""
+    """SEC-105: with 1024 networks of the caller's there, another is refused; with 1023, and any number of another
+    user's, it is made."""
     mine = [between.network(n, ME) for n in range(1, 1025)]
     theirs = [between.network(n, 4242) for n in range(2000, 2010)]
     with between.Between(beside=[*mine[1:], *theirs]) as engine:
@@ -131,8 +133,8 @@ def test_SEC_105_networks_asked_for_at_once_get_blocks_that_do_not_overlap(broke
 
 @pytest.fixture
 def strangers(broker):
-    """What is on this machine and not the caller's: networks of another owner under the names the broker gives the caller's, one without an owner, Docker's own; a container of
-    another owner and one of nobody: their names."""
+    """What is on this machine and not the caller's: networks of another owner under the names the broker gives the
+    caller's, one without an owner, Docker's own; a container of another owner and one of nobody: their names."""
     real_docker.image()
     names = {"another's": broker.name("another"), "nobody's": broker.name("nobody")}
     labels = {"another's": ["--label", f"{OWNER}=4242"], "nobody's": []}
@@ -165,7 +167,8 @@ def test_SEC_106_a_network_that_is_not_the_callers_is_as_if_there_were_none(brok
 
 @pytest.mark.parametrize("whose", ["another's", "nobody's"])
 def test_SEC_106_a_container_that_is_not_the_callers_is_put_on_none_of_their_networks(broker, strangers, whose):
-    """SEC-106: the caller's own network, and another's container: connecting and disconnecting it are answered as for a container that is not there."""
+    """SEC-106: the caller's own network, and another's container: connecting and disconnecting it are answered as for
+    a container that is not there."""
     net = broker.network("net")
     for op in ("network.connect", "network.disconnect"):
         assert broker.ask(op, network=net, id=strangers[whose]).get("missing") is True, f"SEC-106: {op}"
@@ -186,8 +189,8 @@ def test_SEC_106_the_callers_own_are_connected_disconnected_and_removed(broker):
 
 
 def test_SEC_105_NET_05_no_container_is_made_on_dockers_shared_bridge(broker):
-    """ARCHITECTURE.md › The Docker broker: `network` is a field no more, whatever it says; a container asked for without networks is on none, where Docker would put it
-    on the bridge every container shares."""
+    """ARCHITECTURE.md › The Docker broker: `network` is a field no more, whatever it says; a container asked for
+    without networks is on none, where Docker would put it on the bridge every container shares."""
     for value in ("bridge", "none", "host"):
         said = broker.ask("sandbox.create", name=broker.name("x"), image=real_docker.image(), network=value)
         assert said.get("refused") is True and "network" in said["error"], f"{value}: {said}"

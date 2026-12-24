@@ -103,8 +103,9 @@ def test_MIR_01_the_mirror_is_named_after_the_repo_the_day_and_the_run(run, url,
 
 
 def test_MIR_08_the_mirror_is_handed_as_a_volume_and_its_path_to_nobody(run):
-    """MIR-08: `run.workspace_mirror()` answers the plugin that asked, and every later hook that asks, the run's mirror, one volume,
-    `workspace/<RUN_ID>`; its path on this machine is in no hook's environment (there is no WORKSPACE_MIRROR), nor in the container's."""
+    """MIR-08: `run.workspace_mirror()` answers the plugin that asked, and every later hook that asks, the run's
+    mirror, one volume, `workspace/<RUN_ID>`; its path on this machine is in no hook's environment (there is no
+    WORKSPACE_MIRROR), nor in the container's."""
     run.sandbox.plugin("asker", ASKER, priority=40)
     run.sandbox.plugin("later", LATER, priority=60)
     done = run(enabled("asker", "later"), "--run-id", "a1b2c4")

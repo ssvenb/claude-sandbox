@@ -27,7 +27,8 @@ def docker(*args, **how) -> str:
 
 @pytest.fixture(scope="module")
 def nested():
-    """The sandbox, its own Docker daemon up, beside a container named `neighbour` on its network: `nested(*command)` runs one in it."""
+    """The sandbox, its own Docker daemon up, beside a container named `neighbour` on its network: `nested(*command)`
+    runs one in it."""
     mark = secrets.token_hex(3)
     net, sandbox, neighbour = f"vt-{mark}", f"vt-{mark}-sandbox", f"vt-{mark}-neighbour"
     held = real_docker.Range()
@@ -60,9 +61,9 @@ INNER = ("docker", "run", "--rm")
 
 @pytest.mark.parametrize("network", ["the default bridge", "a network of the agent's own"])
 def test_VIRT_10_a_container_of_the_sandboxs_own_docker_resolves_what_the_sandbox_resolves(nested, network):
-    """VIRT-10: the sandbox reaches its neighbour by name, which only the resolver of its own network knows, at a loopback address of the
-    sandbox's; so does a container its own Docker daemon starts, on Docker's default bridge and on a network the agent made; and a
-    name of the internet as well."""
+    """VIRT-10: the sandbox reaches its neighbour by name, which only the resolver of its own network knows, at a
+    loopback address of the sandbox's; so does a container its own Docker daemon starts, on Docker's default bridge
+    and on a network the agent made; and a name of the internet as well."""
     more = ()
     if network != "the default bridge":
         nested("docker", "network", "create", "agents-own")

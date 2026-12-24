@@ -116,8 +116,8 @@ def network_range(host) -> str | None:
 
 
 def test_INST_144_the_brokers_address_range_is_the_one_given_or_the_one_before_or_the_default(host):
-    """INST-144: with no --network-range the broker runs with 10.213.0.0/16; with one, with that; a later run without it keeps it, changing nothing; one
-    with another sets that, and the broker running is started again with it."""
+    """INST-144: with no --network-range the broker runs with 10.213.0.0/16; with one, with that; a later run without
+    it keeps it, changing nothing; one with another sets that, and the broker running is started again with it."""
     host.root()
     first = host.install_host()
     assert first.returncode == 0, first.stdout + first.stderr
@@ -142,8 +142,8 @@ def test_INST_144_a_range_of_a_12_to_a_20_is_taken(host, cidr):
 
 
 def nothing_changed(host, before, done) -> None:
-    """The run stopped having changed nothing but the packages it installs: no file of the host's written, no unit touched, Docker, Sysbox, its
-    build cache and the docker group as they were."""
+    """The run stopped having changed nothing but the packages it installs: no file of the host's written, no unit
+    touched, Docker, Sysbox, its build cache and the docker group as they were."""
     assert done.returncode == 1, f"exit {done.returncode}\n{done.stdout}{done.stderr}"
     assert changes(done) == [], f"it changed: {changes(done)}"
     assert file_hosts(host) == before, "it wrote a file"
@@ -164,8 +164,8 @@ def to_change(host):
 
 @pytest.mark.parametrize("cidr", ["10.0.0.0/11", "10.213.0.0/21", "10.213.0.0/28", "10.213.0.0", "2001:db8::/16", "10.300.0.0/16", "10.213.0.0/x"])
 def test_INST_145_a_range_that_is_none_stops_it_naming_it_before_it_changes_anything(host, cidr):
-    """INST-145, INST-12, INST-14, INST-39: wider than a /12, narrower than a /20, no prefix, IPv6, no address: an error message naming the range, exit
-    status 1, and nothing changed."""
+    """INST-145, INST-12, INST-14, INST-39: wider than a /12, narrower than a /20, no prefix, IPv6, no address: an
+    error message naming the range, exit status 1, and nothing changed."""
     before = to_change(host)
     done = host.install_host("--network-range", cidr, *EVERYTHING)
     nothing_changed(host, before, done)
@@ -174,8 +174,8 @@ def test_INST_145_a_range_that_is_none_stops_it_naming_it_before_it_changes_anyt
 
 @pytest.fixture
 def routed():
-    """`routed(*labels)`: a network of this machine's own Docker, outbound, its labels these, in a range nothing else has: (that range, a
-    /16 to /20 around the network's block, the block). This machine has a route to it."""
+    """`routed(*labels)`: a network of this machine's own Docker, outbound, its labels these, in a range nothing else
+    has: (that range, a /16 to /20 around the network's block, the block). This machine has a route to it."""
     real_docker.needed()
     held, name = real_docker.Range(), f"claude-sandbox-route-{secrets.token_hex(3)}"
 
@@ -188,8 +188,9 @@ def routed():
 
 
 def test_INST_145_a_range_that_overlaps_a_route_of_the_host_stops_it_naming_both(host, routed):
-    """INST-145: this machine has a route into the range (another program's Docker network lies there): an error message naming the range and
-    that route, exit status 1, nothing changed. The default route, which every range lies in, counts for nothing (the other tests' machine has one)."""
+    """INST-145: this machine has a route into the range (another program's Docker network lies there): an error
+    message naming the range and that route, exit status 1, nothing changed. The default route, which every range lies
+    in, counts for nothing (the other tests' machine has one)."""
     cidr, block = routed()
     before = to_change(host)
     host.docker(networks=shutil.which("docker"))
@@ -199,7 +200,8 @@ def test_INST_145_a_range_that_overlaps_a_route_of_the_host_stops_it_naming_both
 
 
 def test_INST_145_the_routes_of_the_sandboxs_own_networks_are_none_of_its_business(host, routed):
-    """INST-145: the route is that of a network of the sandbox's own (its owner's label, SEC-105), as on every second run while a sandbox runs: it goes on."""
+    """INST-145: the route is that of a network of the sandbox's own (its owner's label, SEC-105), as on every second
+    run while a sandbox runs: it goes on."""
     cidr, _ = routed("claude-sandbox.owner=1001")
     host.root()
     host.docker(networks=shutil.which("docker"))
@@ -210,7 +212,8 @@ def test_INST_145_the_routes_of_the_sandboxs_own_networks_are_none_of_its_busine
 
 @pytest.mark.parametrize("version", ["27.5.1", "20.10.24", "26.1.5+dfsg1", "19.03.15"])
 def test_INST_146_an_older_docker_engine_stops_it_naming_both_versions_before_it_changes_anything(host, version):
-    """INST-146, INST-12, INST-14, INST-39: Docker Engine older than 28.0: an error message naming its version and 28.0, exit status 1, and nothing changed."""
+    """INST-146, INST-12, INST-14, INST-39: Docker Engine older than 28.0: an error message naming its version and
+    28.0, exit status 1, and nothing changed."""
     before = to_change(host)
     host.docker(version=version)
     done = host.install_host(*EVERYTHING)
@@ -228,7 +231,8 @@ def test_INST_146_INST_08_a_docker_engine_from_28_0_on_is_taken(host, version):
 
 
 def test_INST_146_INST_59_a_broken_manifest_stops_it_before_docker_is_looked_at(host):
-    """INST-146, INST-145: after INST-59: a driver's manifest that is none is what it stops with, though Docker is too old and the range none."""
+    """INST-146, INST-145: after INST-59: a driver's manifest that is none is what it stops with, though Docker is too
+    old and the range none."""
     host.root()
     host.docker(version="20.10.24")
     copy = drivers(host, a="{", name="broken")

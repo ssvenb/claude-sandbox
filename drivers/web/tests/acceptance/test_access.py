@@ -617,7 +617,8 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     sources = {b.split(":")[0]: b for b in created["HostConfig"]["Binds"]}
     ours = {s: b for s, b in sources.items() if Path(s) == store or store in Path(s).parents}
     assert any(b.split(":")[1] == "/data" and not b.endswith(":ro") for b in ours.values()), f"SBX-37: /data is no volume of the plugin's: {sources}"
-    # The user's settings, which nothing in the container may write (WEB-142): a file, or its directory, mounted read-only from outside the volumes.
+    # The user's settings, which nothing in the container may write (WEB-142): a file, or its directory, mounted read-only
+    # from outside the plugin's volumes.
     settings = {s: b for s, b in sources.items() if b.split(":")[1] in ("/data/data/User/settings.json", "/data/data/User") and b.endswith(":ro")}
     assert len(settings) == 1 and not set(settings) & set(ours), f"SBX-37, PLG-70: {sources}"
     assert set(sources) - set(ours) - set(settings) == {str(mirror), sockets, str(opt)}, sources

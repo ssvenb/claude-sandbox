@@ -192,10 +192,11 @@ ROGUES = {"a certificate it made itself": with_certificate,
 
 @pytest.mark.parametrize("answer", ROGUES)
 def test_SEC_98_what_does_not_complete_the_handshake_is_sent_nothing_and_named_after_10_s(home, answer):
-    """SEC-98, SEC-97: what answers at the service's address with anything but the handshake, among it a certificate that this machine's
-    OpenSSL is told to trust, an older TLS with the right key, plain JSON, and nothing at all or a byte at a time: the client ends each connection 10 s
-    after its opening at the latest, having sent no request on it, sealed or not, tries again for the 10 s of SVC-08, never in another way,
-    then fails, naming the service and its address and saying that what answers there is not the user's service."""
+    """SEC-98, SEC-97: what answers at the service's address with anything but the handshake, among it a certificate
+    that this machine's OpenSSL is told to trust, an older TLS with the right key, plain JSON, and nothing at all or a
+    byte at a time: the client ends each connection 10 s after its opening at the latest, having sent no request on
+    it, sealed or not, tries again for the 10 s of SVC-08, never in another way, then fails, naming the service and
+    its address and saying that what answers there is not the user's service."""
     sealed.certificate(home)
     with sealed.Rogue(address_of(home, "poll"), lambda conn: ROGUES[answer](home, conn)) as theirs:
         said = ask(home, env=trusting(home))
@@ -297,7 +298,8 @@ def test_SEC_104_a_relay_to_the_real_service_reads_no_token_and_nothing_of_a_req
 
 
 def test_SEC_104_an_answer_a_relay_changes_is_not_taken_for_one(relayed):
-    """SEC-104, SVC-80: the service's records changed on their way back: the client takes none for an answer, and its call fails: never `ok`."""
+    """SEC-104, SVC-80: the service's records changed on their way back: the client takes none for an answer, and its
+    call fails: never `ok`."""
     between = relayed(change_back=lambda record, n: sealed.flipped(record))
     said = between.put("x")
     assert "ok" not in said and said.get("kind") == "failed", f"SEC-104: {said}"

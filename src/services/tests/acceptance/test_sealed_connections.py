@@ -335,8 +335,8 @@ def kept(home, key: str = "k"):
 
 def test_SEC_104_whoever_passes_a_connection_on_reads_no_token_no_key_no_request_and_no_answer(between, home):
     """SEC-104, SEC-97: a relay that passes everything on, as stage 3's attacker did: the call goes through, and what
-    crossed in either direction holds no token, no digits or key of one, no op and nothing of a request's args or of an answer: TLS records alone,
-    whose one word is the caller's identity."""
+    crossed in either direction holds no token, no digits or key of one, no op and nothing of a request's args or of
+    an answer: TLS records alone, whose one word is the caller's identity."""
     relay = between()
     with through(relay, home) as w:
         assert "ok" in w.call("hello")

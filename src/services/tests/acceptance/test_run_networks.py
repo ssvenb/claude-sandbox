@@ -163,8 +163,9 @@ def of(name: str) -> dict:
 # --- NET-04, NET-05 ---------------------------------------------------------------------------------------------------
 
 def test_NET_04_the_agent_and_a_container_that_asks_have_an_outbound_network_each_and_one_that_does_not_none(runs):
-    """NET-04: the agent's container and the one whose registration asks for it reach out over an outbound network of their own, which no other
-    container is on, the user's by its owner's label; the one that does not ask has no way out; none is on Docker's shared bridge."""
+    """NET-04: the agent's container and the one whose registration asks for it reach out over an outbound network of
+    their own, which no other container is on, the user's by its owner's label; the one that does not ask has no way
+    out; none is on Docker's shared bridge."""
     run = runs.start()
     assert sorted(run.containers()) == sorted([run.agent, run.demo, run.closed])
     with real_docker.Outside() as here:
@@ -182,9 +183,9 @@ def test_NET_04_the_agent_and_a_container_that_asks_have_an_outbound_network_eac
 
 
 def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
-    """NET-05 (PoC: lab/026): two runs of the user's at once: from the agent's container and the one beside it, no container of the other run is
-    reached at any address it has, nor by its name, either way; this machine's own processes reach each (they are outbound networks), so
-    each does listen."""
+    """NET-05 (PoC: lab/026): two runs of the user's at once: from the agent's container and the one beside it, no
+    container of the other run is reached at any address it has, nor by its name, either way; this machine's own
+    processes reach each (they are outbound networks), so each does listen."""
     one, two = runs.start(), runs.start()
     for mine, theirs in ((one, two), (two, one)):
         for to in (theirs.agent, theirs.demo):
@@ -196,7 +197,8 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
 
 
 def test_NET_04_a_registration_that_names_a_network_is_refused(runs):
-    """NET-04, NET-05: a plugin says that its container is to have a way out, not over which network: `networks` in a registration is `refused`, and nothing started."""
+    """NET-04, NET-05: a plugin says that its container is to have a way out, not over which network: `networks` in a
+    registration is `refused`, and nothing started."""
     runs.start(BESIDE="", NAMES_ONE="1")
     [said] = [e for e in runs.cred.log() if e["what"] == "names"]
     assert said.get("kind") == "refused" and "networks" in said["text"], f"NET-04: {said}"
@@ -219,8 +221,8 @@ def test_NET_07_a_runs_networks_go_once_it_is_over_and_another_runs_stay(runs):
 
 
 def test_NET_07_a_service_that_starts_removes_the_networks_of_a_run_that_is_not_open_and_leaves_an_open_ones(runs):
-    """NET-07: the sandbox service, the process and the containers of one run killed, and what the service kept of it as an open run gone: as the
-    service starts, that run's networks are removed; those of a run that goes on stay."""
+    """NET-07: the sandbox service, the process and the containers of one run killed, and what the service kept of it
+    as an open run gone: as the service starts, that run's networks are removed; those of a run that goes on stay."""
     lost, on = runs.start(), runs.start()
     left, kept = ({n for name in run.containers() for n in of(name)} for run in (lost, on))
     service = runs.cred.service.sandbox
@@ -238,8 +240,8 @@ def test_NET_07_a_service_that_starts_removes_the_networks_of_a_run_that_is_not_
 
 
 def test_NET_07_a_service_of_another_home_leaves_this_ones_networks(runs, tmp_path):
-    """NET-07, INST-141: a sandbox service of the same user in another HOME (a second installation, a test) starts while a run of this one is
-    open: the run is none of its, and none of the run's networks is removed."""
+    """NET-07, INST-141: a sandbox service of the same user in another HOME (a second installation, a test) starts
+    while a run of this one is open: the run is none of its, and none of the run's networks is removed."""
     from acceptance.services import SANDBOX, Daemon, drop_block, new_block, prepare
     run = runs.start()
     before = {n: set(of(n)) for n in run.containers()}
@@ -261,8 +263,9 @@ def test_NET_07_a_service_of_another_home_leaves_this_ones_networks(runs, tmp_pa
 
 @pytest.mark.parametrize("free", [0, 1])
 def test_NET_08_a_run_whose_network_cannot_be_made_stops_with_the_ports_message_and_leaves_none(runs, free):
-    """NET-08, RTM-09: the address range has no block left, or one where the run and the container beside it need two: the run stops with an
-    error message, the runtime port's (which names the range), before its agent's container starts; what it made is removed."""
+    """NET-08, RTM-09: the address range has no block left, or one where the run and the container beside it need two:
+    the run stops with an error message, the runtime port's (which names the range), before its agent's container
+    starts; what it made is removed."""
     runs.cred.sb.env[running.RANGE] = runs.held.first(28 - free)
     taken = f"nt-taken-{os.urandom(3).hex()}"
     real_docker.docker("network", "create", "--subnet", runs.held.first(28), taken)

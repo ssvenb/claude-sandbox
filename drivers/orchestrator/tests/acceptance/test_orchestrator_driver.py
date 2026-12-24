@@ -322,9 +322,8 @@ def test_ORC_302_the_requests_and_their_answers_are_ops_of_the_driver_alone(apar
 
 def test_ORC_302_a_request_is_the_runs_whose_socket_it_came_on_whatever_it_says(apart):
     """ORC-302, SVC-26: two orchestrator runs, of groups work and home. A request on the first's socket
-    is the first's: `group` answers work, and a session it
-    starts is the first run's (its parent); one that carries a token, the other run's, is none of the wire's (SVC-14, SVC-19)
-    and refused, never the other run's; an argument naming the other run is refused (ORC-159)."""
+    is the first's: `group` answers work, and a session it starts is the first run's (its parent); one that carries a token, the
+    other run's, is no request of the wire's (SVC-14, SVC-19), and is refused, never taken as the other run's; an argument naming the other run is refused (ORC-159)."""
     apart.service.start()
     apart.orchestrator.start()
     mine, theirs = apart.open(), apart.open(HOME, "home", "boss")

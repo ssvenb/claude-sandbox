@@ -79,8 +79,9 @@ def test_inst_20_install_sh_installs_nothing_machine_wide(host):
 
 
 def test_SVC_86_INST_08_the_environment_is_made_with_a_python_of_3_13_or_later(host):
-    """SVC-86, INST-08: whatever python3 the host has, install.sh has uv make the environment with a Python that has what the services' wire needs, 3.13 or
-    later, which uv fetches where the host has none: uv is told so in its call (`--python`) or by the project it syncs (requires-python, .python-version)."""
+    """SVC-86, INST-08: whatever python3 the host has, install.sh has uv make the environment with a Python that has
+    what the services' wire needs, 3.13 or later, which uv fetches where the host has none: uv is told so in its call
+    (`--python`) or by the project it syncs (requires-python, .python-version)."""
     ready(host)
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr

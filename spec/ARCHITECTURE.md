@@ -446,6 +446,14 @@ session. `volume.remove` takes what a user of the agent's own containers wrote t
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
 | `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23) |
 
+<a id="what-a-plugin-may-ask"></a>
+**What a plugin may ask of the runtime port** (SBX-11, SBX-40). `runtime` passes on the operations on workloads and images and
+`runtime.info`. It refuses those on networks and the two streams, and it and `register_container` refuse a workload that
+names `networks`. The request's fields are checked first (RTM-03), so a wrong field is named as such. A plugin says of its container only
+that it is to have a way out (`register_container({…, "outbound": True})`); the sandbox service makes the network, for that container
+alone (NET-04), so no plugin puts a container on another run's network (NET-05) or makes one of its own. In place of a
+stream a plugin asks `workload.inspect` and `workload.log` again, and has its input taken by `workload.exec`.
+
 **Containers tied to a session** (SBX-13..SBX-16, SBX-38): VS Code's, dev-server's demo and gcp-vm's broker. A plugin registers one with
 `register_container(spec)`, from a hook or from a page command or server of the run (SVC-67), or starts a program of its own in one with `start_process`;
 the service starts it, keeps its name with the run, and removes it when the session ends, or as it starts again where
@@ -522,8 +530,12 @@ from 3.13 on (`set_psk_client_callback`, `set_psk_server_callback`), so there is
 | | |
 |---|---|
 | the key's identity | the caller's: `driver`, `plugin:gcp-vm@<run>`, … It crosses in the clear, and is no secret |
-| the key | HMAC-SHA256, keyed with the 64 hex digits that end the identity's token (as text), of the service's name. The service works it out from its service key; a client from its token. Another service's key is another key, so a connection passed on to the wrong service fails |
+| the key | HMAC-SHA256, keyed with the 64 hex digits that end the identity's token (as text), of the service's name: its 32 raw bytes, not their hex digits. The service works it out from its service key; a client from its token. Another service's key is another key, so a connection passed on to the wrong service fails |
 | both halves | TLS 1.3 alone. The client takes no certificate: it asks for one to be verified (`CERT_REQUIRED`) and trusts no authority. Without that, a server with any certificate and no key is accepted: tried, and it was sent the request |
+
+A request is `{"v":2,"op","args"}` and nothing else: a `token` in it is a field like any other the wire does not have, and is refused
+as `bad_request` (SVC-19). Until part 4.4 a run's container still reaches the credential proxy and the delegation service over its run
+socket. That speaks the same version 2 with no handshake: the socket itself says whose container it is (SVC-26, SVC-39).
 
 It replaces stage 3's `proof` over a nonce, which could be passed on: whoever took a service's port while the service restarted handed a
 client's `hello` to the real one, its proof back, and was sent the token. Two smaller changes were weighed. Binding the proof to
@@ -599,7 +611,8 @@ flowchart LR
 ```
 
 Each is made for the run and removed with it (NET-01..NET-08). "Isolated" is a network with neither `outbound` nor `host_access`: the
-host has no address on it (RTM-08).
+host has no address on it (RTM-08). The sandbox service labels each with its run and with its own `HOME`, so that a service that starts removes the
+networks of its own runs that are not open (NET-07) and none of another installation's.
 
 | Network | Kind | Members | Who on it, or on the way, could take a service's address or pass a connection on | What that gains |
 |---|---|---|---|---|
@@ -767,7 +780,7 @@ ops of the driver alone, beside the runs' four:
 
 | Service | Helpers |
 |---|---|
-| sandbox | `pass_env`, `pass_value`, `pass_files(container_dir, files)` (PLG-70), `pass_volume(volume, container_dir, read_only)` (a volume a service handed it, PLG-71), `pass_data_dir` (the project's data directory, a volume the sandbox service names, makes where missing and mounts, SBX-09), `pass_feature`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror` (the mirror, a volume), `plugin_volume(name)` (a volume of the plugin's for the run, SBX-37), `runtime(op, args)` (an operation of the [runtime port](#the-runtime-port), SBX-11, SBX-12), `register_container(spec)` (a container tied to the run's session, SBX-13, SBX-14), `start_process(name, command, serves=port)` (a program of the plugin's that outlives the hook, in a container of its own, which the agent reaches at the plugin's name with the secret under `/run/claude-sandbox`, SBX-38, SBX-39) |
+| sandbox | `pass_env`, `pass_value`, `pass_files(container_dir, files)` (PLG-70), `pass_volume(volume, container_dir, read_only=False)` (a volume a service handed it, by its name, a text such as `plugin/<plugin>/<RUN_ID>/<name>`, PLG-71), `pass_data_dir` (the project's data directory, a volume the sandbox service names, makes where missing and mounts, SBX-09), `pass_feature`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror` (the mirror, a volume), `plugin_volume(name)` (a volume of the plugin's for the run, SBX-37), `runtime(op, args)` (an operation of the [runtime port](#the-runtime-port), but [none on networks and no stream](#what-a-plugin-may-ask), SBX-11, SBX-12, SBX-40), `register_container(spec)` (a container tied to the run's session, `outbound: True` in it for a way out, SBX-13, SBX-14), `start_process(name, command, serves=port)` (a program of the plugin's that outlives the hook, in a container of its own, which the agent reaches at the plugin's name with the secret under `/run/claude-sandbox`, SBX-38, SBX-39) |
 | credentials | `put_credential(name, data)`, `remove_credential(name)` (CRED-02, CRED-03), `token`, `has_token` |
 | plugin data | `data.put`, `data.get`, `data.list`, `data.remove`, `data.append` (DATA-02, DATA-03), `data.runs` (which of the plugin's runs are open, DATA-13) |
 | agent | `agent_home_spec`, `agent_auth_provide` |
@@ -991,20 +1004,20 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | Operation | Takes → answers | On Docker (the broker) | On Kubernetes, later |
 |---|---|---|---|
 | `workload.run` | a workload → its name, once it is started; attached to the caller's input, output and terminal where the caller asks (install.sh's builds and tests) → its exit status | `sandbox.create`, `sandbox.start` | create a pod |
-| `workload.attach` | name, `start` (a byte of what it printed, by default 0) → a stream both ways: `out` and `err` from that byte on; `in`, `eof`, `size`, `signal` to it; at its end `{exit}`. The workload does not notice an attachment's end (RTM-16) | `sandbox.attach` | attach, and the log for what came before |
-| `workload.watch` | `labels` → the workloads there are, then each change: `started`, `ended` with its exit status, `removed` (RTM-15) | `sandbox.watch` | watch |
+| `workload.attach` | name, `start` (a byte of what it printed, both outputs counted together in the order they are kept, by default 0) → a stream both ways: `{"out": <bytes>}` and `{"err": <bytes>}` from that byte on, last `{"exit": <status>}`; to it `{"in": <bytes>}`, `{"size": [rows, columns]}`, `{"signal": <number>}`; [no end of input](#no-end-of-input). The workload does not notice an attachment's end (RTM-16) | `sandbox.attach` | attach, and the log for what came before |
+| `workload.watch` | `labels` → a stream: first the list of the workloads there are, each as `workload.inspect` answers it, then `{"started": <workload>}`, `{"ended": <workload>}` (its `exit` the status) and `{"removed": <name>}` (RTM-15) | `sandbox.watch` | watch |
 | `workload.exec` | name, `command` (a list: the whole argv), `user`, `workdir`, `input` → `{exit, stdout, stderr}` | `sandbox.exec` | exec, `user` and `workdir` set by a wrapping command |
-| `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, exit, started, labels, networks, mounts}`, `state` one of `waiting`, `running`, `ended`, `networks` `{<network>: <address>}` | `sandbox.list`, `sandbox.inspect` | list, get |
+| `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, exit, started, labels, networks, mounts}`, and `ports` until part 4.4; `exit` the status once it has ended, else none; `state` one of `waiting`, `running`, `ended`, `networks` `{<network>: <address>}` | `sandbox.list`, `sandbox.inspect` | list, get |
 | `workload.log` | name, `tail` → its output, a text | `sandbox.logs` | log |
 | `workload.remove` | name; ended first where it runs → `true`, or `false` where there was none | `sandbox.remove` | delete |
 | `image.build` | `name`, `context` (a context directory) or `recipe` (a recipe's text: a Dockerfile), `args`, `labels`, `newest_bases` → `{exit, output}`, also when the build fails | `image.build` | a builder and a registry |
 | `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; the list of the ids removed | `image.list`, `image.remove` | the registry |
-| `network.create` | `name`, `labels`, `outbound`, `host_access` → nothing; one of that name and kind that is there already is kept | `network.create` | a NetworkPolicy that lets in the pods with the network's label alone, and out only where `outbound`; names through a headless Service |
-| `network.connect`, `network.disconnect` | `network`, `name`, `aliases` → nothing | the same | the network's label on the pod, or off it |
+| `network.create` | `name`, `labels`, `outbound`, `host_access` → nothing; `outbound` and `host_access` together are refused; one of that name and kind that is there already is kept, one of another kind an error | `network.create` | a NetworkPolicy that lets in the pods with the network's label alone, and out only where `outbound`; names through a headless Service |
+| `network.connect`, `network.disconnect` | `network`, `name`, and to connect `aliases` → nothing | the same, the workload as `id` | the network's label on the pod, or off it |
 | `network.list`, `network.remove` | `labels` → `[{name, labels, outbound, host_access, members}]`; `name` → `true` or `false` | the same | list, delete |
-| `volume.create`, `volume.list`, `volume.remove` | `name`, `labels`; `labels`; `name` → `true` or `false` | the adapter's own: a directory ([below](#volumes-and-secrets-on-docker)); what another uid wrote is removed by a throwaway workload | a PersistentVolumeClaim |
+| `volume.create`, `volume.list`, `volume.remove` | `name`, `labels` → nothing, one that is there kept as it is; `labels` → `[{name, labels}]`; `name` → `true` or `false` | the adapter's own: a directory ([below](#volumes-and-secrets-on-docker)); what another uid wrote is removed by [a throwaway container](#removing-a-volume) | a PersistentVolumeClaim |
 | `volume.path` | `name` → where the calling process sees it | the directory | where the caller's own pod mounts it |
-| `secret.put`, `secret.remove` | `name`, `key`, `data` (at most 640 KiB); `name`, and `key` or none for all of it | the adapter's own: a file | a Secret, patched |
+| `secret.put`, `secret.remove` | `name`, `key`, `data` (bytes, at most 640 KiB); `name`, and `key` or none for all of it | the adapter's own: a file | a Secret, patched |
 | `runtime.info` | → `{nested_containers, tun, kvm}`: `true` or `false`, `kvm` the ID of the device's group or `false` (RTM-05) | `host.info` | the cluster's runtime classes and device plugins |
 
 | A workload's field | Means | On Docker |
@@ -1013,14 +1026,35 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `command`, `args` | the program in place of the image's own, a string (one program; `workload.exec`'s `command` is a list, the whole argv); its arguments, a list | `entrypoint`, `command` |
 | `env` | its environment, every value a secret (SEC-92) | `env`, in the API's body |
 | `user`, `workdir` | whom it runs as (always a string: a name, a uid or `uid:gid`), where it starts | the same |
-| `mounts` | a list of `{source, target, readonly}`; `source` is `{volume, path?}` (whole, or a path in it, RTM-12) or `{secret, keys?}`, always read-only | `mounts` |
+| `mounts` | a list of `{source, target, readonly}`; `source` is `{volume, path?}` (whole, or a path in it, RTM-12) or `{secret, keys?}`, always read-only; until part 4.4 also `{host_path}` | `mounts` |
 | `features` | more than a plain workload has, a list of names: `tun`, `net_admin`, `kvm`, `nested_containers` (container engines of its own inside) | `tun`, `net_admin`, `kvm`, `sysbox` |
-| `networks` | the networks it is on from its start, a list of `{name, aliases}`; none: it reaches nothing and nobody reaches it | `networks` |
-| `terminal`, `input` | it has a terminal; its input stays open for the caller | `tty`, `interactive` |
+| `networks` | the networks it is on from its start, a list of `{name, aliases}`; none: it reaches nothing and nobody reaches it. There is no field `network` | `networks` |
+| `ports` | until part 4.4 alone: ports published on the host, a list of `{port, host_ip, host_port}` | `ports` |
+| `terminal`, `input` | it has a terminal; its input stays open for the caller | `tty`, `interactive`; of a workload started detached the input outlasts an attachment (`StdinOnce` false) |
 | `unprivileged` | no capability, and no way to gain one | `drop_capabilities` |
 | `reaper` | an init process as its PID 1 (AGT-89) | `init` |
 | `cleanup` | gone by itself once it has ended; without it, kept with its exit status and output until it is removed (RTM-17) | `remove` |
 | `host_services` | the host's own services answer at `host.docker.internal` | `host_gateway` |
+
+**How a service uses it**: `Runtime(env)` is the port over the backend RTM-02 chooses, and `.ask(op, args)` carries out one operation. A stream
+operation answers an object that is iterated, gives each item as it comes and is ended by `.close()`, from any thread; an attachment's
+has `.send({…})` too. A watch whose backend goes away raises `failed`. `Runtime.over(backend, env)` is the port over the class
+`Adapter` of `src/orchestration/host/<backend>.py`: for the contract test alone (RTM-18), never for a service.
+
+<a id="no-end-of-input"></a>
+**No end of input.** The port cannot tell an attached workload that its input is over. Docker closes a container's input only with
+its first attachment (`StdinOnce`), and RTM-16 wants the input to outlast each. So `eof` is no part of `workload.attach`. A caller that
+needs an end of input has these:
+
+| Needs | Does |
+|---|---|
+| a program that reads its input to the end | `workload.exec` with `input`, which ends after it; or `workload.run` attached to the caller, whose own end of input is passed on |
+| a program that is to read nothing | starts it without `input`: it finds the end at once |
+| to end a program on a terminal's input | sends the terminal's end-of-file character (`{"in": b"\x04"}`) |
+| to end a workload that runs | an agreed last line, `{"signal": …}` or `workload.remove` |
+
+A session does not need it: the holder's `eof` closes the input of the run's process, which from part 4.2 on has nothing to pass on for it;
+the hang-up that comes with it is sent on as a signal (SBX-10), and the container is removed.
 
 An operation that does not succeed answers one of the kinds `refused`, `not_found` and `failed` (RTM-04), which are kinds of
 the service interface's too, so the sandbox service hands them on as they are.
@@ -1035,10 +1069,32 @@ files can still be put into a project's data by hand (RTM-13). The table is the 
 | Name | Is | Place |
 |---|---|---|
 | volume `home/<agent>/<RUN_ID>` | a run's copy of the agent's home (agent service) | `~/.local/state/claude-sandbox/agent/homes/<agent>/<RUN_ID>` |
-| volume `workspace/<RUN_ID>` | a run's mirror (sandbox service) | `~/.agent-workspaces/<repo>-<date>-<RUN_ID>` |
+| volume `workspace/<RUN_ID>` | a run's mirror (sandbox service) | `~/.agent-workspaces/<repo>-<date>-<RUN_ID>`, [found by its end](#a-mirrors-place) |
 | volume `data/<project>` | a project's data (sandbox service) | `~/.local/share/claude-sandbox/data/<project>` |
 | volume `plugin/<plugin>/<RUN_ID>/<name>` | a plugin's own (sandbox service, SBX-37) | `~/.local/share/claude-sandbox/plugins/<plugin>/<RUN_ID>/<name>` |
 | secret `<service>/<name>` | a run's credentials (credentials service); tokens, plans and `pass_files` (sandbox service) | `~/.local/state/claude-sandbox/<the service's directory>/secrets/<name>/<key>`, 0600 in 0700, put by a rename; a run's credentials where they were, `credentials/runs/<run>/credentials/` |
+
+A volume's labels lie beside the state, in `~/.local/state/claude-sandbox/volumes/<name>.json`, a `/` of the name as `+`. A directory without
+such a file, one from before stage 4, is a volume without labels. `volume.list` without `labels` answers every directory at these places.
+
+<a id="a-mirrors-place"></a>
+**A mirror's place.** The name says the run alone, so the sandbox service gives the rest as labels of `volume.create`: `claude-sandbox.repo` and
+`claude-sandbox.date`, MIR-01's `<repo>` and `<date>`, from the run's environment. The adapter
+
+- takes the directory whose name ends in `-<RUN_ID>` where there is one (the first by name), whatever the labels say, else makes
+  `<repo>-<date>-<RUN_ID>`: `repo` and today (UTC) for a label left out, `refused` for one that holds a `/`, a `:` or a NUL;
+- reads the two labels of a mirror off its directory's name, so that `volume.list` gives them for a mirror of any age;
+- removes with `volume.remove` every directory of that end, and takes one of another form (`the-users-own`) for no volume.
+
+So a mirror left behind is found and removed (MIR-04, MIR-11). To reuse one emptied (MIR-03) the service removes it and
+makes it again with the labels it had, which gives the same directory. The place is no state of the storage port (STO-12).
+
+<a id="removing-a-volume"></a>
+**Removing a volume.** The adapter first removes the directory as the user. Where something is left, what a container wrote as another user, it runs
+a throwaway container: root, no network, that volume alone mounted, `find <mount> -mindepth 1 -delete`, for 50 s at most. Then it
+removes the directory. Its image is the newest the sandbox's run built that is the user's (`image.list` with `built`: the
+label `claude-sandbox.inputs`); the caller names none, and it pulls none. With no such image, or where something is still left, the
+answer is `failed`, naming the directory, which MIR-05's and MIR-10's messages take from it; what is left stays a volume, to be removed another time.
 
 A mount of a secret is the directory, so that a value put later shows (RTM-14); on Kubernetes a changed Secret reaches a pod after up to a minute, so
 that adapter would have to do more to keep the 10 s.
@@ -1063,13 +1119,30 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 |---|---|---|
 | `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` (SEC-107, SEC-110). **Gone**: `ports`, and `network` with Docker's shared `bridge` |
 | `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before |
-| `sandbox.attach` | id, `start` | your own. Docker's log from its first byte, the first `start` left out, then what comes; the containers it is for are made with the `json-file` log driver and no size limit, whatever the host's default |
+| `sandbox.attach` | id, `start` | your own. Docker's log from its first byte, the first `start` left out, then what comes, read through Docker's API, whose frames keep the order of the two outputs ([the log](#the-containers-log)). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
-| `network.create` | name, labels, `outbound`, `host_access` | everything else is the broker's: the owner's label, Docker's name `cs-<uid>-<name>`, a `/28` from its range (INST-144), `EnableIPv6: false`; isolated: `Internal`, both gateway modes `isolated`; `host_access`: `Internal`. Read back before it answers: these options, and no address of the host's on an isolated bridge. Never by the recorded gateway, which some engines leave empty for an open network too (lab/030). At most 1024 networks for a user (SEC-105) |
-| `network.connect`, `network.disconnect`, `network.remove`, `network.list` | network, id, aliases | both the caller's by their owner's label, which the compose file gives the services' containers too (SEC-106). `remove` disconnects first |
+| `network.create` | name, labels, `outbound`, `host_access` (not both) | everything else is the broker's: the owner's label, Docker's name `cs-<uid>-<name>`, a `/28` from its range (INST-144), `EnableIPv6: false`; isolated: `Internal`, both gateway modes `isolated`; `host_access`: `Internal`. Read back before it answers: these options, and no address of the host's on an isolated bridge. Never by the recorded gateway, which some engines leave empty for an open network too (lab/030). At most 1024 networks for a user (SEC-105) |
+| `network.connect`, `network.disconnect`, `network.remove`, `network.list` | `{network, id, aliases}`, `{network, id}`, `{network}`, `{labels}` | both the caller's by their owner's label, which the compose file gives the services' containers too (SEC-106). `remove` disconnects first |
 | `stack.up`, `stack.restart`, `stack.status` | `restart`: a service's name | root's compose file alone, the name one of its services (SEC-108); the sources opened as a mount's (SEC-109). `status` gives the file's template version and Docker's too |
 | `image.build` | tag, build_args, labels, target; the build context as a tar | as before |
-| `image.list`, `image.remove`, `host.info` | — | `host.info` also says which of the devices for `tun` and `kvm` there are |
+| `image.list`, `image.remove`, `host.info` | — | `host.info` answers `{runtimes, version, tun, kvm}`: `tun` `true` or `false`, `kvm` the ID of the device's group or `false` |
+
+**The networks' range** (INST-144). install-host.sh writes `--network-range CIDR` into the command of the broker's unit. Without a broker the
+adapter makes the networks with the user's own `docker` by the same rules, from the range `CLAUDE_SANDBOX_NETWORK_RANGE` gives in the same form, by
+default `10.213.0.0/16` too. For INST-145 install-host.sh compares the range with the host's routes, leaving out the default route, in
+which every range lies, and those of networks with the owner's label. For INST-146 it reads Docker's version with
+`docker version --format '{{.Server.Version}}'`.
+
+<a id="the-containers-log"></a>
+**A container's log.** Each container is made with Docker's `local` log driver, whatever the host's default, and
+`max-size=8000000t`, `max-file=1`, `compress=false`, `mode=blocking`; without a broker too. `json-file` cannot meet RTM-16: it keeps text, so it spoils bytes
+that are none and a character that lies across two of its 16 KiB pieces. `local` keeps every byte. (Both measured on Engine 29.10.2.)
+
+- **Size.** The options are needed: by default `local` keeps five files of 20 MB and drops the oldest, which would lose a byte an attachment
+  asks for (of 150 MB printed, 87 MB were left). It takes no "unlimited", so the size is one no disk has. The log grows with what the
+  container prints and goes with the container, as `json-file` without a limit did; a limit in the host's `daemon.json` does not hold for it.
+- **By hand.** `docker logs [--follow] <name>` works as before. The file under Docker's directory
+  (`local-logs/container.log`) is binary: `cat`, `jq` or a log collector that reads `*-json.log` finds nothing of these containers.
 
 The broker never sets `DOCKER_IGNORE_BR_NETFILTER_ERROR` and runs no firewall command. It answers whoever may open its socket: the user, and with the user's uid the
 sandbox service's container, the only one that has it mounted (SEC-111).
@@ -1184,7 +1257,7 @@ key's part is a `+` in a file's name.
 
 | What | Where | Why | Goes |
 |---|---|---|---|
-| volumes and secrets: home copies, mirrors, projects' data, plugins' volumes, credentials, tokens, plans | [above](#volumes-and-secrets-on-docker) | file trees and files a container mounts: the runtime port's | stage 5 may move them into volumes of the stack |
+| volumes, their labels, and secrets: home copies, mirrors, projects' data, plugins' volumes, credentials, tokens, plans | [above](#volumes-and-secrets-on-docker) | file trees and files a container mounts: the runtime port's | stage 5 may move them into volumes of the stack |
 | the user's agent login file, the settings, `auth.json` and `auth-files/` | `~/.claude/.credentials.json`, `~/.config/claude-sandbox/` | the user's own; read and written by the drivers and the user's executor alone (USR-01) | stays; stage 5: mounted in the executor's container |
 | the environment file, the service key, the driver's and the user's executor's token, the units | `~/.config/…`, `service.key`, `driver.token`, `executor.token` | install.sh's | stage 5 (secrets of the stack) |
 

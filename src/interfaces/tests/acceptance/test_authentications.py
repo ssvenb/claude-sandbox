@@ -8,7 +8,8 @@ runs plugin code only from the checkout it runs from: SEC-28). The settings dire
 own (`SANDBOX_SETTINGS_DIR`, where the run's other files are too); `~/.config/claude-sandbox`, the
 default one, is a link to it, so that only the tests of where the file is read from (AUTH-01,
 AUTH-02, AUTH-24) depend on the variable. A plugin of the test's records the environment of its host
-stage (`.seen`), so what an authentication setting filled is read there."""
+stage (`.seen`), so what an authentication setting filled is read there, with what the files it names hold (HELD) and the entries of the
+authentication file it is handed (ENTRIES): both are at paths of the run's plan (USR-03), which is gone once the run is over."""
 import json
 import os
 import shutil
@@ -39,9 +40,19 @@ def register(api):
     api.on_start(start)
     api.source("seen", 60, seen)
 
+def held(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
 def start(run):
+    env = dict(run.env)
+    env["HELD"] = {n: held(v) for n, v in env.items() if n.startswith("WIDGET_") and n.endswith("_FILE")}  # what the entry's files hold
+    env["ENTRIES"] = json.loads(held(os.path.join(env.get("SANDBOX_SETTINGS_DIR", ""), "auth.json")) or "null")
     with open(run.env["LOG"], "a") as f:
-        f.write(json.dumps({"plugin": os.path.basename(run.env.get("PLUGIN_DIR", "")), "env": dict(run.env)}) + "\\n")
+        f.write(json.dumps({"plugin": os.path.basename(run.env.get("PLUGIN_DIR", "")), "env": env}) + "\\n")
 
 def seen(view):
     return {"notes": ["seen " + json.dumps({k: v for k, v in view.env.items() if k.startswith("LIST_")})]}
@@ -198,10 +209,11 @@ def test_AUTH_02_SANDBOX_AUTH_FILE_names_no_authentication_file(sb, authed):
     naming another file is not honoured."""
     authed.widget()
     authed.auth({"w1": {"type": "widget-key", "key": "from-the-settings-dir"}})
+    authed.file("w1", "key", "of-the-settings-dir")
     decoy = authed.auth({"w1": {"type": "widget-key", "key": "from-SANDBOX_AUTH_FILE"}}, at=sb.tmp / "elsewhere/auth.json")
     done = authed.run(on("widget", auth="w1"), SANDBOX_AUTH_FILE=str(decoy)).ok()
     assert done.seen["widget"].get("WIDGET_KEY") == "from-the-settings-dir"
-    assert same(done.seen["widget"].get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key")
+    assert done.seen["widget"]["HELD"]["WIDGET_KEY_FILE"] == "of-the-settings-dir"
 
 
 def test_AUTH_02_XDG_CONFIG_HOME_names_no_authentication_file(sb, authed):
@@ -221,20 +233,19 @@ def test_AUTH_03_a_File_field_is_its_own_file_beside_the_authentication_file_nev
     holds under keyFile."""
     authed.widget()
     authed.auth({"w1": {"type": "widget-key", "key": "k", "keyFile": "/etc/elsewhere", "certFile": "/etc/cert"}})
-    authed.file("w1", "key")
-    authed.file("w1", "cert")
+    authed.file("w1", "key", "the key")
+    authed.file("w1", "cert", "the cert")
     env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
-    assert same(env.get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key"), env.get("WIDGET_KEY_FILE")
-    assert same(env.get("WIDGET_CERT_FILE"), authed.dir / "auth-files/w1/cert"), env.get("WIDGET_CERT_FILE")
+    assert env["HELD"] == {"WIDGET_KEY_FILE": "the key", "WIDGET_CERT_FILE": "the cert"}, (env["HELD"], env.get("WIDGET_KEY_FILE"))
 
 
 def test_AUTH_04_an_optional_File_field_fills_its_variable_where_its_file_is_in_place(authed):
-    """AUTH-04: certFile (optional) in place: WIDGET_CERT_FILE is its path."""
+    """AUTH-04: certFile (optional) in place: WIDGET_CERT_FILE is the path of a file that holds it."""
     authed.widget()
     authed.auth({"w1": {"type": "widget-key", "key": "k"}})
-    authed.file("w1", "cert")
+    authed.file("w1", "cert", "the cert")
     env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
-    assert same(env.get("WIDGET_CERT_FILE"), authed.dir / "auth-files/w1/cert")
+    assert env["HELD"].get("WIDGET_CERT_FILE") == "the cert", env.get("WIDGET_CERT_FILE")
 
 
 def test_AUTH_04_an_optional_File_field_leaves_its_variable_unset_where_its_file_is_not(authed):
@@ -251,7 +262,7 @@ def test_AUTH_25_a_required_File_field_fills_its_variable_whether_its_file_is_in
     authed.widget()
     authed.auth({"w1": {"type": "widget-key", "key": "k"}})
     env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
-    assert same(env.get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key")
+    assert (env.get("WIDGET_KEY_FILE") or "").endswith("auth-files/w1/key"), env.get("WIDGET_KEY_FILE")
     assert not (authed.dir / "auth-files/w1/key").exists()
 
 
@@ -471,32 +482,31 @@ def test_AUTH_19_AUTH_02_the_vpn_plugin_reads_its_entry_from_the_authentication_
 
 # --- what the host stages are handed (AUTH-24) --------------------------------------------------------
 
-def test_AUTH_24_every_host_stage_is_handed_the_settings_directory(authed):
-    """AUTH-24: a run a session starts hands each plugin's host stage SANDBOX_SETTINGS_DIR, the
-    absolute path of the settings directory."""
+def test_AUTH_24_USR_03_every_host_stage_is_handed_a_settings_directory_with_the_runs_entries(authed):
+    """AUTH-24, USR-03: a run a session starts hands each plugin's host stage SANDBOX_SETTINGS_DIR, the absolute path of a settings directory whose
+    auth.json holds the entries its configuration names, as they are, and no other; it is the plan's, not the user's own."""
     authed.widget()
     authed.plugin("other")
-    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    entries = {"w1": {"type": "widget-key", "key": "k1", "host": "h1"}}
+    authed.auth({**entries, "w2": {"type": "widget-key", "key": "k2"}})
     done = authed.run({"plugins": {"widget": {"enabled": True, "auth": "w1"}, "other": {"enabled": True}}}).ok()
     for plugin in ("widget", "other"):
-        assert done.seen[plugin].get("SANDBOX_SETTINGS_DIR") == str(authed.dir), (plugin, done.seen[plugin].get("SANDBOX_SETTINGS_DIR"))
+        handed = done.seen[plugin].get("SANDBOX_SETTINGS_DIR") or ""
+        assert os.path.isabs(handed), (plugin, handed)
+        assert done.seen[plugin]["ENTRIES"] == {**TOK, **entries}, f"USR-03: {plugin} finds the entries {sorted(done.seen[plugin]['ENTRIES'] or {})}"
+        assert not same(handed, authed.dir), f"USR-03: {plugin} is handed the user's own settings directory"
 
 
-def test_AUTH_24_without_SANDBOX_SETTINGS_DIR_the_host_stages_are_handed_the_default_directory(sb, authed):
+@pytest.mark.parametrize("where", ["unset", "relative"])
+def test_AUTH_24_the_entries_are_those_of_the_settings_directory_however_it_is_named(sb, authed, where):
+    """AUTH-24, AUTH-02: SANDBOX_SETTINGS_DIR unset (the default directory), or relative to the project's directory: the host stages are handed an
+    absolute path, and find there the entries of that directory's authentication file."""
     authed.widget()
     authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
-    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=None).ok()
-    assert done.seen["widget"].get("SANDBOX_SETTINGS_DIR") == str(sb.home / ".config/claude-sandbox")
-
-
-def test_AUTH_24_a_relative_settings_directory_is_handed_on_as_an_absolute_path(sb, authed):
-    """AUTH-24: SANDBOX_SETTINGS_DIR=.. from the project's directory: the host stages are handed its
-    absolute path."""
-    authed.widget()
-    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
-    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=os.path.relpath(authed.dir, sb.cwd)).ok()
-    handed = done.seen["widget"].get("SANDBOX_SETTINGS_DIR")
-    assert handed and os.path.isabs(handed) and same(handed, authed.dir), handed
+    more = {"SANDBOX_SETTINGS_DIR": None if where == "unset" else os.path.relpath(authed.dir, sb.cwd)}
+    seen = authed.run(on("widget", auth="w1"), **more).ok().seen["widget"]
+    assert os.path.isabs(seen.get("SANDBOX_SETTINGS_DIR") or ""), seen.get("SANDBOX_SETTINGS_DIR")
+    assert (seen["ENTRIES"] or {}).get("w1") == {"type": "widget-key", "key": "k1"}, seen["ENTRIES"]
 
 
 # --- what a plugin's `suggest` program is handed (AUTH-24) --------------------------------------------

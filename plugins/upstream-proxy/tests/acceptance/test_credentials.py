@@ -193,7 +193,7 @@ def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy
 
 
 def test_upx_29_a_changed_api_key_takes_effect_with_the_next_request(proxy_sb, upx, net):
-    """UPX-29: the credential is read from the file anew for each request."""
+    """UPX-29: the credential is taken from the authentication file as it is then, for each request."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "old"}})
 
     def rotate(stage):
@@ -230,30 +230,27 @@ def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(p
     assert net.to("upstream.test") == []
 
 
-def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environment(proxy_sb, upx, net, google):
-    """UPX-07: the proxy reads the credential itself and keeps it, and every token it mints, in its own
-    host process: none of them in what the container is handed, in the run's environment, or in
-    the proxy's command line."""
+def test_upx_07_no_credential_or_token_enters_the_container_or_the_runs_environment(proxy_sb, upx, net, google, credentials_service):
+    """UPX-07: the proxy takes each credential from the user's executor and keeps it, and every token it mints, in its own memory: none of them in what the
+    container is handed, in the run's environment, on a command line or in an environment of any process, or in what the proxy and the user's executor say."""
+    from acceptance.services import Processes, holds
+    key, client = (f"secret-{os.urandom(12).hex()}" for _ in range(2))
     TokenUrl(net)
-    proxy_sb.auth({"k": {"type": "api-key", "key": "sk-secret-key"}, "o": oauth_entry(),
+    proxy_sb.auth({"k": {"type": "api-key", "key": key}, "o": {**oauth_entry(), "clientSecret": client},
                    "g": {"type": "gcp-service-account", "serviceAccount": SA}})
-    seen_env, cmdlines = {}, []
-
-    def during(stage):
-        seen_env.update(stage.env)
-        import glob
-        for pid_file in glob.glob(f"{proxy_sb.env['TMPDIR']}/credential-proxy-*/proxy.pid"):
-            with open(f"/proc/{int(open(pid_file).read())}/cmdline", "rb") as fh:
-                cmdlines.append(fh.read().decode(errors="replace"))
-    run, answers = upx.serve(proxy_sb, upx.route(auth={"credential": "k"}),
-                             upx.route(name="oauth", port=18081, auth={"credential": "o"}, credentialEnv=["O_KEY"]),
-                             upx.route(name="gcs", port=18082, auth={"credential": "g"}, credentialEnv=["G_KEY"]),
-                             asks=[{"route": r, "target": "/v1"} for r in ("api", "oauth", "gcs")], during=during)
+    seen_env = {}
+    with Processes() as seen:
+        run, answers = upx.serve(proxy_sb, upx.route(auth={"credential": "k"}),
+                                 upx.route(name="oauth", port=18081, auth={"credential": "o"}, credentialEnv=["O_KEY"]),
+                                 upx.route(name="gcs", port=18082, auth={"credential": "g"}, credentialEnv=["G_KEY"]),
+                                 asks=[{"route": r, "target": "/v1"} for r in ("api", "oauth", "gcs")], during=lambda stage: seen_env.update(stage.env))
     run.ok()
     assert [a.status for a in answers] == [200, 200, 200]
-    secrets = ["sk-secret-key", "csecret", "tok-1", "ya29."]
-    handed = json.dumps([run.spec, repr(run.files), run.out, seen_env, cmdlines])
-    assert not [s for s in secrets if s in handed]
+    handed = json.dumps([run.spec, repr(run.files), run.out, seen_env])
+    assert not [s for s in (key, client, "tok-1", "ya29.") if s in handed]
+    said = "".join(p.said() for p in credentials_service.processes)
+    everywhere = "\n".join([*seen.lines, *seen.environs, said])
+    assert not [s for s in (key, client) if holds(everywhere, s)] and "ya29." not in said and "tok-1" not in said
     assert run.env.get("O_KEY") == run.env.get("G_KEY") == "proxied-on-the-host"
 
 

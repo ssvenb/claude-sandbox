@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08; SBX-10..SBX-16 in
-test_container_program.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
+test_run_container.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
 and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
 service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
@@ -357,7 +357,7 @@ def test_SBX_02_each_hook_reaches_the_services_as_its_plugin_or_the_agent_of_the
 def test_SBX_03_what_the_jobs_hooks_pass_reaches_the_container_built_after_the_after_host_stages(cred, mine):
     """SBX-03: what the hooks pass in the run's job (pass_value) is in the run's container; the image is
     built once the after_host_stages functions have returned (who builds and starts it:
-    test_container_program.py)."""
+    test_run_container.py)."""
     from support.harness import FakeDocker
     mine(AGENT)
     cred.plugin("first", LOGGER, priority=10)

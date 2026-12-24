@@ -40,12 +40,16 @@ JOBS = (
 )
 # The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
 # core: a part's `components`, shell patterns, and, where its tests share no state within a file, `dist`: how pytest-xdist deals
-# them out ("load": test by test, else file by file). plugins: a part's `take`, folders or files, each run
+# them out ("load": test by test, else file by file); of two parts with the same components, each has a `take` too. plugins: a part's `take`, folders or files, each run
 # where the job's folders hold it; the part whose take is empty runs the rest, less what others take.
 PARTS = {
     "core": [
         {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
-        {"part": "services", "components": "src/services"},  # their limits of 10 and 30 s, waited out: a part of its own
+        # The services', which wait out limits of 10 and 30 s, in two parts of about the same length: the runs end to end and their containers
+        # (a real Docker's among them), the holders and the user's executor's copies; and the rest.
+        {"part": "services", "components": "src/services", "take": ""},
+        {"part": "services' runs and jobs", "components": "src/services", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
+            "run_container", "run_networks", "run_jobs", "session_holders", "user_files_jobs"))},
         # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
         # one file, each test with names and an address range of its own.
         {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
@@ -217,9 +221,10 @@ def share(job_: str, part: dict, acceptance, root: Path = Path(".")) -> list:
     integration and acceptance folders of the job's components."""
     if job_ == "core":
         comps = expand(part["components"].split(), root)
-        if acceptance:
-            return [f for f in acceptance if any(within(f, c) for c in comps)]
-        return folders(["integration", "acceptance"], comps, root)
+        found = [f for f in acceptance if any(within(f, c) for c in comps)] if acceptance else folders(["integration", "acceptance"], comps, root)
+        if "take" not in part:
+            return found
+        return take_share(part["take"], " ".join(p["take"] for p in PARTS["core"] if p["components"] == part["components"]), found, root)
     found = list(acceptance) or folders(["integration", "acceptance"], expand(ROOTS[job_], root), root)
     return take_share(part["take"], " ".join(p["take"] for p in PARTS[job_]), found, root)
 

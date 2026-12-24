@@ -1,9 +1,16 @@
 """Acceptance tests of REQUIREMENTS.md › Installation and running › Sessions, through run.sh itself:
 in a terminal (a pty of the test's own) or from a script, its output and its exit status, and what
 `run.sh --list` says the session daemon holds."""
+import contextlib
 import json
+import os
+import signal
+import subprocess
 import sys
+import threading
 import time
+
+from support.harness import REPO
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 
@@ -165,12 +172,71 @@ def test_INST_110_list_prints_every_session_whoever_started_it_a_line_each(cli):
     assert by_run["0a1b2c"][-3:] == ["Fix", "the", "board"]
 
 
-def test_INST_111_chat_runs_the_run_in_its_own_process_without_a_terminal_with_its_status(cli):
-    """INST-111: no session of the daemon; the run's exit status is run.sh's."""
-    done = cli.script("--run-id", "0a1b2c", "--chat", input="bye\n")
-    assert done.returncode == 5, done.stderr
-    assert "agent up" in done.stdout
-    assert cli.listed() == []
+HELD = 'while [ ! -e "$HOLD" ]; do sleep 0.05; done; exit 5\n'  # the agent's container: until the test lets it go
+
+
+def chat_started(cli, proc, run_id="0a1b2c") -> str:
+    """The id run.sh printed, among what it says as it starts the run, of the one session there is of that run: a chat, which runs."""
+    printed = []
+    for line in proc.stdout:
+        printed += line.split()
+        rows = [r for r in cli.listed() if r[2] == run_id]
+        if rows and rows[0][0] in printed:
+            found = cli.held.get(rows[0][0])
+            assert found["ui"] == "chat" and found["exit"] is None, f"INST-111: not a running chat session: {found}"
+            return rows[0][0]
+    raise AssertionError(f"INST-111: run.sh ended without having printed the id of a session of the run: {printed}")
+
+
+def test_INST_111_chat_from_a_script_starts_a_chat_session_prints_its_id_and_exits_with_the_runs_status(cli, sb):
+    """INST-111: without a terminal: the run is a chat session of the session daemon, whose id run.sh prints as it is started; run.sh goes on while the session
+    does, and exits with the run's exit status once it has ended."""
+    (cli.docker.dir / "on-start").write_text(HELD)
+    hold = sb.tmp / "hold"
+    proc = subprocess.Popen([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(HOLD=str(hold)), cwd=cli.cwd, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+    def killed():
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+    stuck = threading.Timer(30, killed)  # nothing printed, nothing ended: the test is to say so
+    stuck.start()
+    try:
+        sid = chat_started(cli, proc)
+        stuck.cancel()
+        end = time.monotonic() + 60
+        while cli.starts() == 0 and time.monotonic() < end:
+            time.sleep(0.1)
+        assert cli.starts() == 1 and proc.poll() is None, f"INST-111: run.sh ended ({proc.poll()}) while the session runs"
+        hold.touch()
+        out, err = proc.communicate(timeout=60)
+        assert proc.returncode == 5, f"INST-111: exit {proc.returncode}, the run's 5:\n{out}\n{err}"
+        left = [s for s in cli.held.list() if s["id"] == sid]
+        assert not left or left[0]["exit"] == 5, left
+    finally:
+        stuck.cancel()
+        hold.touch()
+        killed()
+        proc.communicate()
+
+
+def test_INST_111_chat_in_a_terminal_does_the_same(cli, sb):
+    """INST-111: in a terminal, too: a chat session, which the terminal is not attached to; its id printed; the run's exit status."""
+    (cli.docker.dir / "on-start").write_text(HELD)
+    hold = sb.tmp / "hold"
+    t = cli.terminal("--run-id", "0a1b2c", "--chat", HOLD=str(hold))
+    try:
+        end = time.monotonic() + 60
+        while not cli.listed() and t.proc.poll() is None and time.monotonic() < end:
+            time.sleep(0.1)
+        rows = cli.listed()
+        assert rows, f"INST-111: no session of the run is listed:\n{t.shown}"
+        t.until(rows[0][0])
+        assert cli.held.get(rows[0][0])["ui"] == "chat"
+        hold.touch()
+        assert t.ended(60) == 5, f"INST-111: exit {t.proc.returncode}, the run's 5:\n{t.shown}"
+    finally:
+        hold.touch()
 
 
 def test_INST_07_a_run_without_a_terminal_is_refused_with_status_1(cli):

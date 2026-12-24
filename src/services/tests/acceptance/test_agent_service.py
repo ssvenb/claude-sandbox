@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-06, AGS-08), SECURITY.md's
+"""Acceptance tests of REQUIREMENTS.md › Services › The agent service (AGS-01..AGS-06, AGS-08, AGS-13), SECURITY.md's
 AGS-10, and the service-wide requirements as they hold of the agent service (SVC-02, SVC-10, SVC-15,
 SVC-27, SVC-31, SVC-36, SVC-37).
 
@@ -7,18 +7,24 @@ Its daemon started as its unit starts it (src/services/agent/service.json's comm
 end (conftest.py's `cred`) whose agent (`mine`, conftest.py's) asks for the run's home copy through the
 agent interface's helpers (`run.agent_home()`, `agent_home_copy`, `agent_home_put`,
 `agent_home_remove`, `agent_home_prune`) and logs what each answered; the copy is then looked at where
-AGS-02 puts it, `$HOME/.local/state/claude-sandbox/agent/homes/mine/<RUN_ID>`."""
+AGS-02 puts it, `$HOME/.local/state/claude-sandbox/agent/homes/mine/<RUN_ID>`.
+
+What the service needs of the user's own files it asks of the user's executor (USR-04): the test plays it where it is to be seen that the service
+opens none of them itself (services.py's Executor, whose jobs it has run after all: Carried), else the real one runs. The lock of the user's login file is
+the stream op `login_lock {path}` (ARCHITECTURE.md, The credential proxy), the write `agent_login_put`."""
 import fcntl
 import json
 import os
 import shutil
 import stat
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from acceptance.services import AGENT, STATE, ask, manifest, manifest_file, open_run
+from acceptance.services import (AGENT, EXECUTOR_UNIT, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
+                                 manifest, manifest_file, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -339,63 +345,346 @@ def test_AGS_01_what_a_plugin_says_for_the_agent_and_the_agents_home_are_answere
     assert logged(done, "agent")["provided"] == {"ok": False}, "AGS-01: another run's word was answered"
 
 
-# --- AGS-08: the user's login file -------------------------------------------------------------------------
+# --- AGS-03, USR-04: a path of the user's, read by the user's executor --------------------------------------------
 
-def login_file(agent_service, **keys) -> Path:
-    """The user's login file with `keys`, in a run open on the service (as whose agent it is written)."""
+MINE = f"agent:claude@{OPEN}"
+
+
+@pytest.fixture
+def opened(agent_service):
+    """The agent service with the run OPEN open on it: its home."""
     ok(open_run(up(agent_service).home, OPEN, {"HOME": str(agent_service.home), "RUN_ID": OPEN[:6]}, AGENT[1]), "open_run")
-    file = agent_service.home / ".claude/.credentials.json"
-    file.parent.mkdir()
-    file.write_text(json.dumps(keys))
-    file.chmod(0o600)
-    return file
+    return agent_service.home
 
 
-class Put(threading.Thread):
-    """`agent_login_put` as the run's agent: `.said` its answer, None while there is none."""
+@pytest.fixture
+def executor(home):
+    """The user's executor, the real one, in `home`."""
+    ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
+    yield ex
+    ex.stop()
 
-    def __init__(self, home, **args):
+
+class Asking(threading.Thread):
+    """An op of the agent service as the run's agent, answered meanwhile: `.said`, None while there is no answer."""
+
+    def __init__(self, home, op, identity=MINE, **args):
         super().__init__(daemon=True)
-        self.home, self.args, self.said = home, args, None
+        self.asked, self.said = (home, op, args, identity, AGENT[1]), None
         self.start()
 
     def run(self):
         try:
-            self.said = ask(self.home, "agent_login_put", self.args, f"agent:claude@{OPEN}", AGENT[1])
+            self.said = ask(*self.asked)
         except OSError as e:
             self.said = f"no answer: {e}"
 
+    def answer(self, within: float = 40):
+        self.join(within)
+        assert self.said is not None, f"{self.asked[1]}: no answer within {within:g} s"
+        return self.said
 
-def test_AGS_08_the_login_is_written_at_once_while_the_provider_holds_its_directorys_lock(agent_service):
-    """AGS-08: the login file's directory locked (flock), as the provider that asks for the write holds it (AGS-13): the
-    agent service writes all the same, waiting for no lock: the file replaced, its other keys kept."""
-    file = login_file(agent_service, claudeAiOauth={"accessToken": "old"}, other={"a": 1})
-    before = file.stat().st_ino
-    fd = os.open(file.parent, os.O_RDONLY)
+
+def made_source(src: Path) -> Path:
+    (src / "sub").mkdir(parents=True)
+    (src / "file.txt").write_text("the user's file")
+    (src / "file.txt").chmod(0o640)
+    os.utime(src / "file.txt", (1_600_000_000, 1_600_000_000))
+    (src / "sub/deep.txt").write_text("deep")
+    (src / "sub").chmod(0o750)
+    (src / "link").symlink_to("file.txt")
+    (src / ".credentials.json").write_text("left out")
+    return src
+
+
+def test_AGS_03_USR_04_the_service_has_the_users_executor_read_the_path_and_opens_nothing_itself(opened, tmp_path):
+    """AGS-03, USR-04, SVC-41: the agent asks for a copy of a directory that is not there: the service has the user's executor do a job
+    `user-tree` for it, with the path and the names to leave out, no token and no environment; the directory is made only for that job, and gone before its
+    answer is told: it is in the run's home copy all the same, a link as a link, with its modes and times, in place of what the target held, which stayed
+    until then."""
+    src = tmp_path / "claude home"
+    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    ok(ask(opened, "agent_home_put", {"path": "cfg/old.txt", "data": "old"}, MINE, AGENT[1]))
+    with Executor(opened, AGENT[1]) as played:
+        asking = Asking(opened, "agent_home_copy", source=str(src), target="cfg", exclude=[".credentials.json"])
+        assert until(lambda: played.events.qsize() or asking.said, 20, 0.05)
+        assert asking.said is None, f"USR-04: answered without a job of the user's executor: {asking.said}"
+        job = played.job()
+        assert (job["kind"], job["args"]) == ("user-tree", [str(src), ".credentials.json"]), f"AGS-03: {job['kind']} {job['args']}"
+        assert job["tokens"] == {} and job.get("env") is None and job.get("timeout") == 600, job
+        made_source(src)
+        assert (copy / "cfg/old.txt").read_text() == "old", "AGS-03: what the target held went before the copy was there"
+        carried = Carried(played, job)
+        assert carried.over() == 0
+        shutil.rmtree(src)
+        ok(asking.answer(), "AGS-03: agent_home_copy")
+    cfg = copy / "cfg"
+    assert sorted(p.name for p in cfg.iterdir()) == ["file.txt", "link", "sub"], sorted(cfg.iterdir())
+    assert cfg.joinpath("file.txt").read_text() == "the user's file" and stat.S_IMODE((cfg / "file.txt").stat().st_mode) == 0o640
+    assert int((cfg / "file.txt").stat().st_mtime) == 1_600_000_000 and stat.S_IMODE((cfg / "sub").stat().st_mode) == 0o750
+    assert os.readlink(cfg / "link") == "file.txt" and (cfg / "sub/deep.txt").read_text() == "deep"
+    assert sorted(p.name for p in copy.iterdir()) == ["cfg"], f"AGS-03: something is left beside the copy: {sorted(copy.iterdir())}"
+
+
+@pytest.mark.parametrize("how, kind", [("fails", "failed"), ("too-large", "too_large"), ("goes", "failed")])
+def test_AGS_03_a_copy_that_does_not_come_whole_leaves_the_target_as_it_was(opened, tmp_path, how, kind):
+    """AGS-03, SVC-43, SVC-46, JOB-07: the job ends without the whole directory (it fails half way; it is killed as too large; its executor goes): the
+    agent is told so, with that kind, and the run's home copy holds what it held, and nothing of the half."""
+    src = made_source(tmp_path / "src")
+    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    ok(ask(opened, "agent_home_put", {"path": "cfg/old.txt", "data": "old"}, MINE, AGENT[1]))
+    played = Executor(opened, AGENT[1]).ok()
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        put = Put(agent_service.home, path=str(file), key="claudeAiOauth", value={"accessToken": "new"})
-        put.join(20)
-        assert put.said is not None, "AGS-08: the agent service waits for the lock its caller holds"
-        ok(put.said, "agent_login_put")
-        assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "new"}, "other": {"a": 1}}, file.read_text()
-        assert file.stat().st_ino != before and stat.S_IMODE(file.stat().st_mode) == 0o600, "AGS-08: not replaced atomically"
-        with pytest.raises(BlockingIOError):  # still its caller's: the service let go of nothing
-            other = os.open(file.parent, os.O_RDONLY)
-            try:
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            finally:
-                os.close(other)
+        asking = Asking(opened, "agent_home_copy", source=str(src), target="cfg", exclude=[])
+        assert until(lambda: played.events.qsize() or asking.said, 20, 0.05) and asking.said is None, f"USR-04: {asking.said}"
+        job = played.job()
+        import base64
+        import subprocess
+        from acceptance.services import job_command
+        whole = subprocess.run([*job_command(), job["kind"], *job["args"]], env={"PATH": os.environ["PATH"], "HOME": str(opened)}, capture_output=True).stdout
+        played.tell(job, out=base64.b64encode(whole[:len(whole) // 3]).decode())
+        if how == "fails":
+            played.tell(job, err=base64.b64encode(b"the disk is gone\n").decode())
+            played.tell(job, exit=1, last=True)
+        elif how == "too-large":
+            played.tell(job, error={"kind": "too_large", "message": "the job answered more than 4 GiB, and was killed"}, last=True)
+        else:
+            played.close()
+        err = error(asking.answer(), kind)
+        assert how != "fails" or "the disk is gone" in err["message"], err
+    finally:
+        played.close()
+    assert (copy / "cfg/old.txt").read_text() == "old" and sorted(p.name for p in (copy / "cfg").iterdir()) == ["old.txt"], list((copy / "cfg").iterdir())
+    assert sorted(p.name for p in copy.iterdir()) == ["cfg"], f"AGS-03: something of the half is left: {sorted(copy.iterdir())}"
+
+
+def test_AGS_03_a_file_and_a_link_are_copied_as_they_are_and_nothing_without_the_users_executor(opened, executor, tmp_path):
+    """AGS-03: with the user's executor there, a path that is a file, and one that is a link (to a directory), are copied as `cp -a` copies them; USR-04,
+    JOB-06: with none, a file the service's user could read is not copied: `failed`, naming the executor's unit."""
+    src = made_source(tmp_path / "src")
+    (tmp_path / "to-src").symlink_to(src)
+    copy = opened / STATE / "agent/homes/claude" / OPEN[:6]
+    for source, target in ((src / "file.txt", "one.txt"), (tmp_path / "to-src", "a-link")):
+        ok(ask(opened, "agent_home_copy", {"source": str(source), "target": target, "exclude": []}, MINE, AGENT[1]), f"AGS-03: {source.name}")
+    assert (copy / "one.txt").read_text() == "the user's file" and stat.S_IMODE((copy / "one.txt").stat().st_mode) == 0o640
+    assert int((copy / "one.txt").stat().st_mtime) == 1_600_000_000, "AGS-03: the file's time"
+    assert (copy / "a-link").is_symlink() and os.readlink(copy / "a-link") == str(src), "AGS-03: a link is not copied as a link"
+    executor.stop()
+    said = Asking(opened, "agent_home_copy", source=str(src / "file.txt"), target="two.txt", exclude=[]).answer()
+    assert EXECUTOR_UNIT in error(said, "failed")["message"], said
+    assert not (copy / "two.txt").exists(), "USR-04: the service read the user's file itself"
+
+
+# --- AGS-08, AGS-13: the user's login file ----------------------------------------------------------------------------
+
+def login_file(home, **keys) -> Path:
+    """The user's login file with `keys`."""
+    file = Path(home) / ".claude/.credentials.json"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps(keys, indent=2))
+    file.chmod(0o600)
+    return file
+
+
+def free(folder: Path) -> bool:
+    """Whether nobody holds the lock (flock) on the directory."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
     finally:
         os.close(fd)
 
 
-def test_AGS_08_writes_at_the_same_moment_are_made_one_at_a_time_and_none_is_lost(agent_service):
-    """AGS-08: twelve entries of the login file written at once, each keeping what the others wrote: all are there."""
-    file = login_file(agent_service, claudeAiOauth={"accessToken": "kept"})
-    puts = [Put(agent_service.home, path=str(file), key="mcpOAuth", entry=f"docs|{n}", value={"accessToken": f"t-{n}"}) for n in range(12)]
-    for put in puts:
-        put.join(40)
-        ok(put.said, "agent_login_put")
+class Lock(threading.Thread):
+    """`login_lock {path}` as the agent of a run: a stream, held until `.let_go()`: `.first` its answer, None while there is none; `.file` that answer
+    as a text, in which what the file held is found."""
+
+    def __init__(self, home, file, identity=MINE):
+        super().__init__(daemon=True)
+        self.first = None
+        self.wire = greeted(address_of(home, AGENT[1]), token(home, identity), 60)
+        self.wire.send(self.wire.request("login_lock", {"path": str(file)}))
+        self.start()
+
+    def run(self):
+        try:
+            self.first = self.wire.recv()
+        except (OSError, ValueError, AssertionError) as e:
+            self.first = {"lost": str(e)}
+
+    def got(self, within: float = 30) -> "Lock":
+        assert until(lambda: self.first is not None, within, 0.02), "AGS-13: no answer to login_lock"
+        assert "ok" in self.first, f"AGS-13: login_lock answered {self.first}"
+        return self
+
+    @property
+    def file(self) -> str:
+        return json.dumps(self.first)
+
+    def let_go(self) -> None:
+        self.wire.close()
+
+
+def put(home, file, key, value, entry=None, identity=MINE):
+    """`agent_login_put` as the agent of a run; the file named where the op takes it."""
+    with greeted(address_of(home, AGENT[1]), token(home, identity)) as w:
+        takes = w.call("hello")["ok"]["ops"]["agent_login_put"]["args"]
+        given = {"path": str(file), "key": key, "value": value, "entry": entry}
+        return w.call("agent_login_put", {n: v for n, v in given.items() if v is not None and n in takes})
+
+
+def test_AGS_13_the_lock_is_a_stream_an_agent_of_a_run_may_ask_for(agent_service):
+    """AGS-13, SVC-27: `login_lock`, a stream with the file's `path`, is for the agent of a run alone, as the write is (AGS-08)."""
+    ops = hello(agent_service)["ops"]
+    assert "login_lock" in ops, f"AGS-13: the agent service has no op login_lock: {sorted(ops)}"
+    assert ops["login_lock"]["stream"] is True and ops["login_lock"]["args"] == {"path": {"type": "string", "required": True}}, ops["login_lock"]
+    assert ops["login_lock"]["callers"] == ops["agent_login_put"]["callers"] == ["agent"]
+
+
+def test_AGS_13_one_provider_at_a_time_has_the_lock_and_the_next_the_file_as_it_is_then(opened, executor):
+    """AGS-13: the first of two runs' providers is answered with the login file, its directory locked (flock) for everyone; the second, and the user's own
+    CLI, wait as long as the first holds its stream; it writes the refreshed login, which leaves the lock with it, and lets go: the second is
+    answered with the refreshed login, and has the lock; it lets go: nobody has."""
+    file = login_file(opened, claudeAiOauth={"accessToken": "the-lapsed-login"}, other={"a": 1})
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1]))
+    first = Lock(opened, file).got()
+    assert "the-lapsed-login" in first.file, f"AGS-13: the file as read under the lock is not the answer: {first.first}"
+    assert not free(file.parent), "AGS-13: answered without the lock on the file's directory"
+    second = Lock(opened, file, "agent:claude@0d1e2f-5e6f7a8b")
+    time.sleep(1.5)
+    assert second.first is None, "AGS-13: two providers have the lock at once"
+    ok(put(opened, file, "claudeAiOauth", {"accessToken": "the-fresh-login"}), "AGS-08: agent_login_put")
+    assert not free(file.parent) and second.first is None, "AGS-13: the lock went with the write, before its stream ended"
+    first.let_go()
+    second.got()
+    assert "the-fresh-login" in second.file and "the-lapsed-login" not in second.file, f"AGS-13: not the file as it is now: {second.first}"
+    assert not free(file.parent)
+    second.let_go()
+    assert until(lambda: free(file.parent), 10, 0.05), "AGS-13: the lock outlives its stream"
+
+
+def test_AGS_13_the_lock_is_waited_for_while_the_users_own_cli_has_it_and_a_provider_that_went_leaves_none(opened, executor):
+    """AGS-13: the user's own CLI holds the lock (flock) on the directory: a provider's `login_lock` is not answered meanwhile; that provider killed (its
+    connection gone) as it waits, another waits on; the lock let go, the second has it, with what the CLI wrote, and once it is done nothing holds the lock:
+    the one that went took none."""
+    file = login_file(opened, claudeAiOauth={"accessToken": "the-lapsed-login"})
+    theirs = os.open(file.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(theirs, fcntl.LOCK_EX)
+        gone, waits = Lock(opened, file), Lock(opened, file)
+        time.sleep(1.5)
+        assert gone.first is None and waits.first is None, f"AGS-13: answered while another holds the lock: {gone.first} {waits.first}"
+        gone.let_go()
+        login_file(opened, claudeAiOauth={"accessToken": "refreshed-by-the-cli"})
+    finally:
+        os.close(theirs)
+    waits.got()
+    assert "refreshed-by-the-cli" in waits.file, waits.first
+    waits.let_go()
+    assert until(lambda: free(file.parent), 10, 0.05), "AGS-13: a provider that went while it waited holds the lock"
+    time.sleep(1)
+    assert free(file.parent), "AGS-13: a provider that went while it waited got the lock after all"
+
+
+@pytest.mark.parametrize("ends", ["the-run-closes", "the-service-is-killed"])
+def test_AGS_13_however_the_stream_ends_the_lock_goes(opened, executor, agent_service, ends):
+    """AGS-13: the run closes, or the agent service is killed, while a provider holds the lock: it is free within seconds."""
+    file = login_file(opened, claudeAiOauth={"accessToken": "a-login"})
+    Lock(opened, file).got()
+    assert not free(file.parent)
+    if ends == "the-run-closes":
+        ok(close_run(opened, OPEN, AGENT[1]))
+    else:
+        agent_service.kill()
+    assert until(lambda: free(file.parent), 15, 0.05), f"AGS-13: {ends.replace('-', ' ')}, and the lock is still held"
+
+
+def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_and_only_under_the_lock(opened, executor):
+    """AGS-08: under the lock its provider holds, the login is written: whoever reads the file meanwhile finds it whole, the one before or the new one (another
+    inode, renamed over it), readable by the user alone, its other keys and an entry's neighbours kept, nothing left beside it. AGS-13: of a provider that
+    does not hold the lock, or while another run's does, nothing is written."""
+    ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1]))
+    file = login_file(opened, claudeAiOauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
+    before, whole = file.read_text(), file.stat().st_ino
+    assert "error" in put(opened, file, "claudeAiOauth", {"accessToken": "without"}), "AGS-08: written without the lock"
+    lock = Lock(opened, file).got()
+    said = put(opened, file, "claudeAiOauth", {"accessToken": "theirs"}, identity="agent:claude@0d1e2f-5e6f7a8b")
+    assert "error" in said and file.read_text() == before, "AGS-08: written by a provider that does not hold the lock"
+    torn, over = [], threading.Event()
+
+    def read():
+        while not over.is_set():
+            try:
+                json.loads(file.read_text())
+            except (OSError, ValueError) as e:
+                torn.append(repr(e))
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    for n in range(10):
+        ok(put(opened, file, "claudeAiOauth", {"accessToken": f"new-{n}" * 2000}), "AGS-08: agent_login_put")
+    ok(put(opened, file, "mcpOAuth", {"accessToken": "refreshed"}, entry="docs|2"), "AGS-08: agent_login_put of an entry")
+    over.set()
+    reader.join(10)
+    lock.let_go()
+    assert not torn, f"AGS-08: a reader found the file torn or gone: {torn[:3]}"
+    assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "new-9" * 2000}, "other": {"a": 1}, "mcpOAuth": {
+        "docs|1": {"accessToken": "kept"}, "docs|2": {"accessToken": "refreshed"}}}, file.read_text()[-500:]
+    assert file.stat().st_ino != whole and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert os.listdir(file.parent) == [file.name], f"AGS-08: left beside it: {os.listdir(file.parent)}"
+
+
+def test_AGS_08_AGS_13_providers_that_write_at_the_same_moment_do_so_one_after_the_other_and_none_is_lost(opened, executor):
+    """AGS-08, AGS-13: eight providers at once, each taking the lock, writing an entry of its own and letting go: all eight are in the file."""
+    file = login_file(opened, claudeAiOauth={"accessToken": "kept"})
+    failed = []
+
+    def provider(n):
+        try:
+            lock = Lock(opened, file).got(60)
+            ok(put(opened, file, "mcpOAuth", {"accessToken": f"t-{n}"}, entry=f"docs|{n}"), f"agent_login_put {n}")
+            lock.let_go()
+        except (OSError, AssertionError) as e:
+            failed.append(repr(e))
+    providers = [threading.Thread(target=provider, args=(n,), daemon=True) for n in range(8)]
+    for p in providers:
+        p.start()
+    for p in providers:
+        p.join(90)
+    assert not failed, failed
     assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "kept"},
-                                            "mcpOAuth": {f"docs|{n}": {"accessToken": f"t-{n}"} for n in range(12)}}, file.read_text()
+                                            "mcpOAuth": {f"docs|{n}": {"accessToken": f"t-{n}"} for n in range(8)}}, file.read_text()
+
+
+def test_AGS_08_AGS_13_the_login_is_on_no_command_line_in_no_environment_and_in_no_log_or_error(opened, executor, agent_service):
+    """AGS-08, AGS-13: a login read under the lock and one written: no process's command line or environment has either, nor what the service or the
+    executor says; a file that is no JSON object, or a link, is left as it is, and the error says nothing of what it holds."""
+    old, new, broken = (f"secret-{os.urandom(12).hex()}" for _ in range(3))
+    file = login_file(opened, claudeAiOauth={"accessToken": old})
+    errors = []
+    with Processes() as seen:
+        lock = Lock(opened, file).got()
+        assert old in lock.file
+        ok(put(opened, file, "claudeAiOauth", {"accessToken": new}))
+        lock.let_go()
+        assert until(lambda: free(file.parent), 10, 0.05)
+        assert new in file.read_text()
+        for how in ("no-json", "a-link"):
+            elsewhere = opened / "elsewhere.json"
+            elsewhere.write_text(json.dumps({"claudeAiOauth": {"accessToken": broken}}))
+            file.unlink()
+            file.symlink_to(elsewhere) if how == "a-link" else file.write_text(f"no JSON {broken}")
+            before = file.read_text()
+            lock = Lock(opened, file)
+            assert until(lambda: lock.first is not None, 30), f"AGS-13: {how}: no answer"
+            errors.append(json.dumps(put(opened, file, "claudeAiOauth", {"accessToken": new})))
+            assert "error" in errors[-1] and file.read_text() == before, f"AGS-08: {how}: written all the same: {errors[-1]}"
+            if "error" in lock.first:
+                errors.append(json.dumps(lock.first))
+            lock.let_go()
+            assert until(lambda: free(file.parent), 10, 0.05)
+    everywhere = "\n".join([*seen.lines, *seen.environs, agent_service.said(), executor.said(), *errors])
+    for secret in (old, new, broken):
+        assert not holds(everywhere, secret), "AGS-13: a login is on a command line, in an environment, a log or an error"

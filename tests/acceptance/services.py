@@ -645,6 +645,45 @@ def drop_holds() -> None:
         HOLDS.popitem()[1].let_go()
 
 
+# --- where a secret must not be --------------------------------------------------------------------------------
+
+def holds(text: str, secret: str) -> bool:
+    """Whether `text` holds `secret`, as it is or in base64, wherever in the encoded text it begins."""
+    if secret in text:
+        return True
+    raw = secret.encode()
+    return any(base64.b64encode(b"x" * n + raw)[(n * 8 + 5) // 6:-4].decode() in text for n in range(3))
+
+
+class Processes(threading.Thread):
+    """Each process of this user's there is while this runs: `.lines` its command lines, `.environs` its environments."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lines, self.environs, self.over = set(), set(), threading.Event()
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.over.set()
+        self.join(10)
+
+    def run(self):
+        me = str(os.getpid())
+        while not self.over.is_set():
+            for proc in Path("/proc").glob("[0-9]*"):
+                if proc.name == me:
+                    continue
+                for file, into in (("cmdline", self.lines), ("environ", self.environs)):
+                    try:
+                        into.add((proc / file).read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+                    except OSError:
+                        pass
+            time.sleep(0.01)
+
+
 # --- something else in a service's place ---------------------------------------------------------------
 
 class StandIn:
@@ -741,12 +780,69 @@ class StandIn:
 
 # --- a job executor -------------------------------------------------------------------------------------
 
+class UserFiles:
+    """The worker `user-files` of the user's executor (ARCHITECTURE.md, the table of jobs), played for the Executor `executor`: it
+    is `ready` at once and says nothing by itself. `.starts` each `start` of one, `.watched` every path a service asked it to watch
+    (`{"watch": [path, …]}`), `.gets` each name it was asked for (`{"get": name}`), `.asked` every line it was sent;
+    `.changed(path)` tells the service so (`{"changed": path}`); `.gives(name)`, where a test sets it, what a `get` is answered
+    with: the line, a dict."""
+
+    def __init__(self, executor):
+        self.executor, self.starts, self.asked, self.over = executor, [], [], set()
+        self.gives = None
+
+    def took(self, event) -> bool:
+        """Whether the event is this worker's: then it is dealt with."""
+        if not isinstance(event, dict):
+            return False
+        [(what, of)] = event.items() if len(event) == 1 else [(None, None)]
+        if what == "start" and isinstance(of, dict) and of.get("kind") == "user-files":
+            self.starts.append(of)
+            self.print(of["id"], {"ready": True})
+            return True
+        mine = {s["id"] for s in self.starts}
+        if what == "end" and of in mine:
+            self.over.add(of)
+            return True
+        if what == "say" and of["id"] in mine:
+            said = json.loads(of["line"])
+            self.asked.append(said)
+            if self.gives is not None and "get" in said:
+                self.print(of["id"], self.gives(said["get"]))
+            return True
+        return False
+
+    def print(self, job: str, line: dict) -> None:
+        with contextlib.suppress(OSError):  # the service, or the test, is gone
+            self.executor.tell(job, out=base64.b64encode(json.dumps(line).encode() + b"\n").decode())
+
+    @property
+    def watched(self) -> set:
+        return {path for said in list(self.asked) for path in said.get("watch") or []}
+
+    @property
+    def gets(self) -> list:
+        return [said["get"] for said in list(self.asked) if "get" in said]
+
+    def watching(self, *paths, within: float = 30) -> None:
+        """Until the service has asked for each of `paths` to be watched."""
+        assert until(lambda: {str(p) for p in paths} <= self.watched, within, 0.05), \
+            f"USR-04, USR-05: the service did not ask the user's executor to watch {[str(p) for p in paths]}: it asked {self.asked}"
+
+    def changed(self, path) -> None:
+        assert self.starts, "USR-04: the service started no worker user-files"
+        for start in self.starts:
+            if start["id"] not in self.over:
+                self.print(start["id"], {"changed": str(path)})
+
+
 class Executor:
     """A job executor of the test's own (JOB-05): connected to the service `name` of `home` as `identity`
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
     event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
-    a second connection."""
+    a second connection. What comes of a `user-files` worker (USR-04, USR-05), which a service may want at any moment, is none
+    of these: `.files` (UserFiles) is that worker."""
 
     def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None):
         self.home, self.name, self.identity = home, name, identity
@@ -757,6 +853,8 @@ class Executor:
         self.events: queue.Queue = queue.Queue()
         self.ended = threading.Event()
         self.back: Wire | None = None  # the connection of its `job` requests, once there is one
+        self.telling = threading.Lock()  # that connection's: the test's thread and the one that reads both answer
+        self.files = UserFiles(self)
         threading.Thread(target=self._read, daemon=True).start()
 
     def ok(self) -> "Executor":
@@ -766,7 +864,9 @@ class Executor:
     def _read(self) -> None:
         try:
             while (said := self.wire.recv()) is not None:
-                self.events.put(said["event"] if isinstance(said, dict) and "event" in said else said)
+                said = said["event"] if isinstance(said, dict) and "event" in said else said
+                if not self.files.took(said):
+                    self.events.put(said)
         except (OSError, ValueError, AssertionError):
             pass
         self.ended.set()
@@ -787,9 +887,10 @@ class Executor:
 
     def tell(self, job: dict | str, **what):
         """One `job` request about `job`: its answer."""
-        if self.back is None:
-            self.back = greeted(address_of(self.home, self.name), self.tok)
-        return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
+        with self.telling:
+            if self.back is None:
+                self.back = greeted(address_of(self.home, self.name), self.tok)
+            return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
 
     def answer(self, job: dict, value, exit: int = 0, err: str = "") -> None:
         """The job printed `value` as JSON (a str: as it is) and `err`, and ended with the status `exit`."""
@@ -810,6 +911,53 @@ class Executor:
 
     def __exit__(self, *_) -> None:
         self.close()
+
+
+class Carried:
+    """The job `job`, which the test's Executor `executor` was handed, run after all, as the real executor would start it (`views.py job KIND
+    ARG…` of the checkout `root`, with `env`), when the test has it so: what it prints and how it ends go to the service as it comes. `.say(line)` a line
+    to its standard input; `.over(within)` its exit status once it has ended and that is told; `.end()` it is killed."""
+
+    def __init__(self, executor: Executor, job: dict, env: dict | None = None, root: Path = REPO):
+        self.executor, self.job = executor, job
+        env = {"PATH": os.environ["PATH"], "HOME": str(executor.home), **(env or {})}
+        self.proc = subprocess.Popen([*job_command(root), job["kind"], *job["args"]], env=env, cwd="/", stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.readers = [threading.Thread(target=self._read, args=(which, stream), daemon=True)
+                        for which, stream in (("out", self.proc.stdout), ("err", self.proc.stderr))]
+        for reader in self.readers:
+            reader.start()
+        self.waiting = threading.Thread(target=self._wait, daemon=True)
+        self.waiting.start()
+
+    def _tell(self, **what) -> None:
+        with contextlib.suppress(OSError):  # the service is gone
+            self.executor.tell(self.job, **what)
+
+    def _read(self, which: str, stream) -> None:
+        with stream:
+            while data := stream.read1(1 << 18):
+                self._tell(**{which: base64.b64encode(data).decode()})
+
+    def _wait(self) -> None:
+        for reader in self.readers:
+            reader.join()
+        self._tell(exit=self.proc.wait(), last=True)
+
+    def say(self, line: str) -> None:
+        self.proc.stdin.write(line.encode() + b"\n")
+        self.proc.stdin.flush()
+
+    def over(self, within: float = 60) -> int:
+        self.waiting.join(within)
+        assert not self.waiting.is_alive(), f"the job {self.job['kind']} goes on after {within:g} s"
+        return self.proc.returncode
+
+    def end(self) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        self.waiting.join(10)
+        self.proc.stdin.close()
 
 
 RUNNING: list = []  # the user's executors this process started

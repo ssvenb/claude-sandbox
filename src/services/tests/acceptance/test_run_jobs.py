@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, alive, token, until
+from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, alive, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -427,6 +427,7 @@ def test_SVC_76_SVC_78_a_run_takes_hold_again_and_goes_on_with_a_warning_where_a
 def test_SEC_101_a_run_and_its_jobs_need_no_service_key(cred):
     """SEC-101: the service key gone from HOME once the daemons have read it: a run starts, runs its hooks with their tokens and
     ends: neither its process, nor its executor nor its job reads the key."""
+    needs_services()
     cred.plugin("data", DATA)
     cred.service.start(wait=True)
     (cred.sb.home / KEY).unlink()
@@ -441,6 +442,7 @@ def test_SVC_38_the_runs_executor_is_in_a_systemd_scope_of_its_own(cred):
     from support.harness import load
     helpers = load("src/services/tests/acceptance/test_sandbox_service.py")
     helpers.needs_user_manager()
+    needs_services()
     cred.service.extra.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     cred.service.sandbox.stop()
     cred.service.sandbox = Daemon(cred.sb.home, cred.sb._env(cred.service.extra), name=SANDBOX[1], folder=SANDBOX[0], root=cred.copy.root).start()

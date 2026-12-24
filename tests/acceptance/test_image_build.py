@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from acceptance.services import needs_services
 from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
@@ -133,6 +134,7 @@ class Session:
         return done
 
     def start(self, *args, out: Path, **env):
+        needs_services()
         return subprocess.Popen(self.argv(args), cwd=self.sb.cwd, env=self.sb._env(env), stdout=open(out, "w"),
                                 stderr=subprocess.STDOUT)
 

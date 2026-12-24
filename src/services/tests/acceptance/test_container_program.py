@@ -17,7 +17,7 @@ import time
 import pytest
 from support.harness import FakeDocker
 
-from acceptance.services import alive, until
+from acceptance.services import alive, needs_services, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -81,6 +81,7 @@ class Runs:
         self.hold, self.proc = self.tmp / "hold", None
 
     def start(self, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **env):
+        needs_services()
         self.cred.sb.config({**CONFIG, "plugins": {"passes": {"enabled": True}}})
         env = self.cred.sb._env({"PROBE": str(self.tmp / "probe"), **env})
         self.proc = subprocess.Popen([*self.cred.copy.command, "--run-id", env["RUN_ID"]], cwd=self.cred.sb.cwd, env=env,

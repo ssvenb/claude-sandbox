@@ -145,7 +145,7 @@ class Jobs:
             if not job.kept:
                 self._finish(job, Error("failed", "the job was ended"))
 
-    def over(self, job: Job, within: float) -> bool:
+    def ended_within(self, job: Job, within: float) -> bool:
         """Whether the job is over within that many seconds."""
         with self.changed:
             return self.changed.wait_for(lambda: job.done, within)

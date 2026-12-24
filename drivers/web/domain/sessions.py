@@ -233,10 +233,24 @@ log = get_logger("web UI server")
 following = threading.Event()  # set: follow() ends (a server that goes just goes; its tests say so)
 
 
+LOST_WITHIN = 45  # seconds from this server's start on in which a chat it found running may turn out to have been lost before:
+# the daemon, started with it, waits 30 s for the session's holder (SBX-28)
+
+
 def follow(pause=0.5):
     """Keeps state.sessions current for as long as this server runs: every change the daemon
-    says, and all of it again whenever the daemon was away (an update of its own, a restart)."""
+    says, and all of it again whenever the daemon was away (an update of its own, a restart). A chat that runs as
+    this server starts, and that the daemon then says went with the machine, is resumed (revive(), WEB-37)."""
     watching = Repeated(log, "following the session daemon")  # LOG-34..LOG-36
+    found = until = None  # the ids of the chats that ran as the daemon first said, and until when they may prove lost
+
+    def lost_with_the_machine():
+        """Those the daemon says now are lost. Caller holds `lock`."""
+        if not found or time.monotonic() > until:
+            return []
+        lost = [s for i in found if (s := state.sessions.get(i)) is not None and s.lost]
+        found.difference_update(s.id for s in lost)
+        return lost
     while not following.is_set():
         try:
             for message in daemon.ask("watch"):
@@ -249,14 +263,18 @@ def follow(pause=0.5):
                             went.append(state.sessions.pop(gone))
                         for summary in message["ok"]:
                             take(summary)
+                        if found is None:
+                            found, until = {i for i, s in state.sessions.items() if s.exit is None and s.ui == "chat"}, time.monotonic() + LOST_WITHIN
                     elif "session" in message:
                         take(message["session"])
                     elif "gone" in message:
                         dropped.discard(message["gone"])
                         went.append(state.sessions.pop(message["gone"], None))
-                    ended = last_of_runs(went)
+                    ended, lost = last_of_runs(went), lost_with_the_machine()
                 if ended:
                     threading.Thread(target=end_servers, args=(ended,), daemon=True).start()
+                if lost:
+                    threading.Thread(target=revive, args=(lost,), daemon=True).start()
         except (held.Failed, OSError) as e:
             if not following.is_set():
                 watching.failed(f"the session daemon does not answer: {e}", f"asked again in {pause} s")

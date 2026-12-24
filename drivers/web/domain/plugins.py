@@ -337,7 +337,7 @@ def plugin_server(plugin, run_id):
     try:
         path = pages.server(run_id, plugin)
     except pages.Failed as e:
-        raise ValueError(f"{plugin}'s server: {e}") from None
+        raise ValueError(str(e)) from None
     with servers_lock:
         servers[(plugin, run_id)] = path, time.monotonic()
     return path

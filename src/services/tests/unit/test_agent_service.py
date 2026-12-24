@@ -7,8 +7,11 @@ import subprocess
 import pytest
 from support.harness import REPO
 
+from acceptance.services import token
 from interfaces.service.host import agent as service
+from interfaces.service.host.client import TOKEN_VARIABLE
 from interfaces.service.host.helpers import Helpers, HookSpec as Spec
+from services.agent.host import daemon
 
 SERVICE = REPO / "src/services/agent/container/agent-service.sh"
 
@@ -92,36 +95,19 @@ def test_sourcing_it_twice_keeps_what_was_said(tmp_path):
 # --- the host's half -----------------------------------------------------------------------------
 
 @pytest.fixture
-def served():
-    """The agent service's daemon in this process, in a HOME of its own (a short path) as install.sh
-    leaves it: `served.env`; `served.open(run)` opens a run on it as the driver."""
-    import os
-    import shutil
-    import tempfile
-    import threading
-    from pathlib import Path
-
-    from acceptance.services import prepare
-    from services.agent.host import daemon
-    from interfaces.service.host.agent import AgentService
-    home = Path(tempfile.mkdtemp(prefix="ag-", dir="/tmp"))
-    prepare(home, {"PATH": os.environ["PATH"]})
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    d = daemon.Agent()
-    d.start(dict(env))
-    threading.Thread(target=d.serve, daemon=True).start()
+def served(env, serve):
+    """The agent service's daemon in this process: `served.env`; `served.open(run)` opens a run on it as the driver."""
+    d = serve(daemon.Agent())
     d.env = env
-    d.open = lambda run: AgentService(None, env).open_run(run, os.getpid(), {**env, "RUN_ID": run[:6]})
-    yield d
-    d.stop()
-    shutil.rmtree(home, ignore_errors=True)
+    d.open = lambda run: service.AgentService(None, env).open_run(run, {**env, "RUN_ID": run[:6]})
+    return d
 
 
 class Hook(Helpers):
     """A hook's helpers, as `identity` (plugin:<name>@<run>, agent:<name>@<run>)."""
 
     def __init__(self, identity, env):
-        super().__init__(Spec(), "Plugin 'demo'", env)
+        super().__init__(Spec(), "Plugin 'demo'", {**env, TOKEN_VARIABLE: token(env["HOME"], identity)})
         self.who_am_i = identity
 
     def identity(self):
@@ -164,7 +150,7 @@ def test_a_plugin_may_bring_the_agents_credentials(served):
     assert service.agent_auth_provided(Hook(f"agent:a@{OTHER}", {**served.env, "AGENT_AUTH_PROVIDED": "1"}))  # or the stage's environment says so
 
 
-def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, tmp_path):
+def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, play, tmp_path):
     """AGS-02..AGS-05, AGS-10, over the daemon's ops."""
     import os
     from interfaces.service.host.agent import AgentService, Error
@@ -185,7 +171,8 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     assert os.listdir(copy) == ["d"]
     AgentService(None, served.env).close_run(RUN)
     assert os.path.isdir(copy)  # kept past the run (AGS-06)
-    AgentService(None, served.env).forget_run(RUN)
+    play("agent", lambda job: [])  # no agent has a forget-run hook
+    assert AgentService(None, served.env).forget_run(RUN) == []
     assert not os.path.exists(copy)  # AGS-05
 
 

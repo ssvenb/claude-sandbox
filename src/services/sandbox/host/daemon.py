@@ -77,6 +77,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -106,6 +107,7 @@ PAGE_SERVER = 900  # seconds a page server has to listen: its first start may bu
 PAGE_FORGET = 120  # seconds one has to remove what it kept of a run (SBX-25)
 KEPT = 1 << 20  # bytes of what a run's job printed that are kept while no connection holds the run (SBX-20)
 TOLD = 5.0  # seconds close_run waits for what the job printed last to be told
+UNIX_PATH = 107  # bytes a unix socket's address has room for
 SOCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DRAIN = 2.0  # seconds a daemon that stops waits, at most, for what its streams' clients sent before
 OUTPUT = 64 << 20  # bytes a command's two outputs may hold together (SBX-12)
@@ -146,7 +148,7 @@ class Printed:
         self.size = 0
         self.to = None  # the connection it goes to
         self.telling = False  # a part is on its way there
-        self.over = False  # nothing more will come
+        self.last = False  # nothing more will come
 
     def add(self, which: str, data: bytes) -> None:
         with self.changed:
@@ -165,7 +167,7 @@ class Printed:
 
     def end(self) -> None:
         with self.changed:
-            self.over = True
+            self.last = True
             self.changed.notify_all()
 
     def told(self, within: float) -> None:
@@ -185,8 +187,8 @@ class Printed:
                 with self.changed:
                     part, self.telling = None, False
                     self.changed.notify_all()
-                    self.changed.wait_for(lambda: self.parts or self.over or self.to is not me, LIVE / 4)
-                    if self.to is not me or (self.over and not self.parts):
+                    self.changed.wait_for(lambda: self.parts or self.last or self.to is not me, LIVE / 4)
+                    if self.to is not me or (self.last and not self.parts):
                         return
                     if not self.parts:
                         continue
@@ -500,8 +502,8 @@ class Sandbox(Service):
         if restored:
             if run.state.get("job"):
                 self.stages[run.id] = self.jobs.expect(run.state["job"], "stage", run, self.printed[run.id].add)
-            for plugin, job in (run.state.get("pages") or {}).items():
-                self.pages[(run.id, plugin)] = self.jobs.expect(job, "page-server", run, self._page_log(run, plugin))
+            for plugin, page in (run.state.get("pages") or {}).items():
+                self.pages[(run.id, plugin)] = self.jobs.expect(page["job"], "page-server", run, self._page_log(run, plugin))
         before = self.ended.get(run.id)
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
             before = self._ending_again(run, run.state["before"])
@@ -575,6 +577,8 @@ class Sandbox(Service):
         job, printed = self.stages.pop(run.id, None), self.printed.pop(run.id)
         for key in [k for k in self.pages if k[0] == run.id]:
             del self.pages[key]
+        for page in (run.state.get("pages") or {}).values():
+            drop_directory(page.get("short"))
         if job is None and run.id in self.ending:  # it waited for the job before it, which is still ending (SBX-26)
             printed.end()
             self._untie(run.id, run.args.get("env"), run.untied)
@@ -591,7 +595,7 @@ class Sandbox(Service):
             if job is not None:
                 run.untied.wait(UNTIE)
                 self.jobs.end(job)
-                if not self.jobs.over(job, EXIT_HOOKS + LEFT):
+                if not self.jobs.ended_within(job, EXIT_HOOKS + LEFT):
                     self.log.warning(f"run {run.id}: its executor does not say that its job has ended; it is taken as ended")
                 self.jobs.close(run)
             printed.end()
@@ -673,19 +677,22 @@ class Sandbox(Service):
             job = self.pages.get((run, plugin))
             if job is None or job.done:
                 shutil.rmtree(folder, ignore_errors=True)
-                (folder / "socket").mkdir(mode=0o700, parents=True)
+                drop_directory((found.state.get("pages") or {}).get(plugin, {}).get("short"))
+                folder.mkdir(mode=0o700, parents=True)
+                short = socket_directory(path.parent)
                 with found.lock:
                     if found.closed.is_set():
+                        drop_directory(short)
                         raise Error("not_found", f"page_server: run {run} is not open on the sandbox service")
                     job = self.jobs.begin("page-server", [plugin], callers=[f"plugin:{plugin}@{run}"], run=found, kept=True,
-                                          input=json.dumps({"socket": str(path)}), sink=self._page_log(found, plugin))
+                                          input=json.dumps({"socket": f"{short or path.parent}/socket"}), sink=self._page_log(found, plugin))
                     self.pages[(run, plugin)] = job
-                    found.state.setdefault("pages", {})[plugin] = job.id
+                    found.state.setdefault("pages", {})[plugin] = {"job": job.id, "short": short}
                     self.save(found)
             until = time.monotonic() + PAGE_SERVER
             while not path.exists():
-                if self.jobs.over(job, 0.05):
-                    raise Error("failed", f"{plugin}'s server ended before it listened: {self._last_line(folder / 'log') or job.error or f'exit status {job.exit}'}")
+                if self.jobs.ended_within(job, 0.05):
+                    raise Error("failed", f"{plugin}'s server exited before it listened: {self._last_line(folder / 'log') or job.error or f'exit status {job.exit}'}")
                 if time.monotonic() >= until or hung_up(call.conn):
                     raise Error("timeout", f"{plugin}'s server did not start listening")
         return {"unix": str(path)}
@@ -1055,6 +1062,23 @@ class Sandbox(Service):
                 run.state["mirror"] = path
                 self._keep(run, spec)
             return run.state.get("mirror") or ""
+
+
+def socket_directory(folder: Path) -> str | None:
+    """`folder`, the directory (0700) of a socket a page server is to make as `socket`. Where its address would be longer than an
+    AF_UNIX one may be (107 bytes: a long HOME), a link to a short one of the user's alone in /tmp: its path, for the server to
+    use (the broker mounts no link) and for drop_directory() once the server is over; None where there is no need."""
+    if len(os.fsencode(folder / "socket")) <= UNIX_PATH:
+        folder.mkdir(mode=0o700)
+        return None
+    short = tempfile.mkdtemp(prefix="sandbox-page-", dir="/tmp")
+    folder.symlink_to(short)
+    return short
+
+
+def drop_directory(short: str | None) -> None:
+    if short:
+        shutil.rmtree(short, ignore_errors=True)
 
 
 def make_data_dir(home: Path, name: str) -> str:

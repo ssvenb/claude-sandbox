@@ -616,8 +616,8 @@ class Sandbox(Service):
         self._untie(run.id, run.args.get("env"), run.untied)  # SBX-14
 
         def end():
+            run.untied.wait(UNTIE)
             if job is not None:
-                run.untied.wait(UNTIE)
                 self.jobs.end(job)
                 if not self.jobs.ended_within(job, EXIT_HOOKS + LEFT):
                     self.log.warning(f"run {run.id}: its executor does not say that its job has ended; it is taken as ended")

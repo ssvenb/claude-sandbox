@@ -78,6 +78,7 @@ class Supervisor:
         self.control, self.grace = control, grace
         self.job = None
         self.said = b""
+        self.gone = False  # the executor: it asks nothing more
 
     def reap(self) -> None:
         """What ended below this process, taken note of: the job's own status told."""
@@ -96,9 +97,9 @@ class Supervisor:
                     pass
 
     def asked(self, within: float) -> str:
-        """What the executor asks next, `kill` where it went; "" where nothing within that many seconds."""
+        """What the executor asks next, `gone` (once) where it went; "" where nothing within that many seconds."""
         if b"\n" not in self.said:
-            ready, _, _ = select.select([self.control, WOKEN], [], [], within)
+            ready, _, _ = select.select([WOKEN] if self.gone else [self.control, WOKEN], [], [], within)
             if WOKEN in ready:
                 os.read(WOKEN, 1 << 10)
             if self.control in ready:
@@ -107,6 +108,7 @@ class Supervisor:
                 except OSError:
                     data = b""
                 if not data:
+                    self.gone = True
                     return "gone"
                 self.said += data
         if b"\n" not in self.said:

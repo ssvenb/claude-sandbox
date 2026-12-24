@@ -415,10 +415,11 @@ def _services(rec: dict) -> list[str]:
 def keep_service_run(env: dict, run_id: str, service_run: str) -> None:
     """Keeps the run's id on the services beside what it started with (its record), once it opened
     there, for the drivers' delete path to tell each service the run is deleted for good with that
-    very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there."""
+    very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there.
+    The one opened last is the last of them."""
     def change(rec):
         ids = _services(rec or {})
-        return None if service_run in ids else {**(rec or {}), "services": [*ids, service_run]}
+        return None if ids[-1:] == [service_run] else {**(rec or {}), "services": [*(i for i in ids if i != service_run), service_run]}
     kept.change_run(env, run_id, change)
 
 

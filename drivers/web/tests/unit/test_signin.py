@@ -1,4 +1,4 @@
-"""drivers/web/domain/signin.py: the agent's hooks are the driver interface's to run
+"""drivers/web/domain/signin.py: the agent's hooks are the driver interface's to ask for
 (src/interfaces/tests/unit/test_driver_agents.py); what comes of them, as the server answers it."""
 import pytest
 from domain import errors, signin
@@ -23,14 +23,3 @@ def test_a_refusal_is_a_conflict_or_a_bad_request(monkeypatch, raised, answered)
     monkeypatch.setattr(agents, "sign_in_code", refuse)
     with pytest.raises(answered, match=str(raised)):
         signin.sign_in_code("a", "c")
-
-
-def test_the_server_runs_the_hooks_of_the_agents_the_interface_finds(signing_agent, tmp_path, monkeypatch):
-    """Integration: the real interface, with the agents a test put where it looks (AGENT_ROOT)."""
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(agents, "_signing_in", {})
-    assert signin.sign_in("a") == "https://claude.com/x?a=1"
-    with pytest.raises(ValueError, match="Bad code"):
-        signin.sign_in_code("a", "bad")
-    with pytest.raises(errors.Conflict, match="no sign-in under way"):
-        signin.sign_in_code("a", "good")

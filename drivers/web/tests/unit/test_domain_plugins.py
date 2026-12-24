@@ -1,13 +1,8 @@
-"""drivers/web/domain/plugins.py: what a project's plugins show (its view, the polling service's),
-start, publish and are told."""
-import json
-import os
-import shutil
+"""drivers/web/domain/plugins.py: what a project's plugins show (its view, the polling service's), publish and are
+told, and what the page asks of them for a run: a command, a server (the sandbox service's to have run: SBX-22, SBX-23)."""
 import socket
-import subprocess
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -29,7 +24,7 @@ class Polling:
     answers each (a value, or an exception raised)."""
 
     def __init__(self, refresh=None, action=None):
-        self.asked, self.answers = [], {"refresh": refresh, "action": action or {"done": True, "message": ""}}
+        self.asked, self.answers = [], {"refresh": refresh, "action": action or {"done": True, "message": ""}, "status": None}
 
     def _answer(self, op, *args):
         self.asked.append((op, *args))
@@ -44,6 +39,9 @@ class Polling:
     def action(self, project, plugin, name, arg=""):
         return self._answer("action", project, plugin, name, arg)
 
+    def status(self, project, run_id, session, url, status, before):
+        return self._answer("status", project, run_id, session, url, status, before)
+
 
 @pytest.fixture
 def polling(monkeypatch):
@@ -52,17 +50,24 @@ def polling(monkeypatch):
     return p
 
 
-def ran(monkeypatch, returncode=0, stdout="", stderr="", raises=None):
-    """subprocess.run stood in for: what it was asked to run, each time."""
-    calls = []
+@pytest.fixture
+def asked(monkeypatch):
+    """The driver interface's pages stood in for: each call, in `asked`; what a command, a server (its path, else a path of
+    its run and plugin) and a run's end answer, in `.command`, `.server`, `.forget`, an exception raised."""
+    class Asked(list):
+        command, server, forget = None, None, []
+    asked = Asked()
 
-    def run(command, **kw):
-        calls.append(command)
-        if raises:
-            raise raises
-        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
-    monkeypatch.setattr(plugins.subprocess, "run", run)
-    return calls
+    def answer(op, said, *args):
+        asked.append((op, *args))
+        if isinstance(said, Exception):
+            raise said
+        return said
+    monkeypatch.setattr(plugins.pages, "command", lambda *args: answer("command", asked.command, *args))
+    monkeypatch.setattr(plugins.pages, "server", lambda run_id, plugin: answer("server", asked.server or f"/s/{run_id}/{plugin}/socket", run_id, plugin))
+    monkeypatch.setattr(plugins.pages, "forget", lambda *args: answer("forget", asked.forget, *args))
+    monkeypatch.setattr(plugins, "servers", {})
+    return asked
 
 
 class Now:
@@ -181,40 +186,37 @@ def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_pa
     assert state.watch.closed and state.watch.error == "its directory went"
 
 
-def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
-    """Each change of a session's status, as its dot shows it, runs the project's status
-    commands with the change on stdin; a session first seen is not a change, nor one that went."""
-    told = []
+def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch, polling):
+    """POLL-44: each change of a session's status, as its dot shows it, told the polling service, which has the project's
+    status commands run; a session first seen is not a change, nor one that went; nor is it told of a project without any."""
     monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
-    monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run))
     monkeypatch.setattr(state, "page_origin", "http://box:8787")
     status = ["starting"]
     s = NS(id="a", project="/p", run_id="0a1b2c", role="", shown=lambda: status[0])
-    other = NS(id="b", project="/q", run_id="ffffff", role="", shown=lambda: status[0])  # its plugins say nothing
+    other = NS(id="b", project="/q", run_id="ffffff", role="", shown=lambda: status[0])  # its plugins have no status command
     state.sessions.update(a=s, b=other)
-    state.described.update({"/p": {"on_status": {"agent-status": ["record"], "bad": "not a command"}}, "/q": {"on_status": []}})
+    state.described.update({"/p": {"on_status": {"agent-status": ["record"]}}, "/q": {"on_status": {}}})
     last = {}
     plugins.on_status(last)
     status[0] = "idle"
     plugins.on_status(last)
     plugins.on_status(last)  # once per change
-    assert told == [("agent-status", ["record"], json.dumps({
-        "project": "/p", "run_id": "0a1b2c", "session": "a", "url": "http://box:8787/chat#a", "status": "idle", "before": "starting"}))]
-    del state.sessions["a"]
+    assert polling.asked == [("status", "/p", "0a1b2c", "a", "http://box:8787/chat#a", "idle", "starting")]
+    status[0] = None  # it ended
     monkeypatch.setattr(state, "page_origin", None)
+    plugins.on_status(last)
+    assert polling.asked[1:] == [("status", "/p", "0a1b2c", "a", "", None, "idle")]
+    del state.sessions["a"]
     status[0] = "working"
     plugins.on_status(last)
-    assert last == {"b": "working"} and len(told) == 1
+    assert last == {"b": "working"} and len(polling.asked) == 2
 
 
-def test_a_session_of_any_role_is_told_by_its_projects_plugins(monkeypatch):
+def test_a_session_of_any_role_is_told_of_to_its_projects_plugins(monkeypatch, polling):
     """A role assigns only authentication methods: whatever role a session runs as, its project's
     view says what is told, and nothing is asked again for the role."""
-    told = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
-    monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run[:2]))
     state.described["p"] = {"on_status": {"agent-status": ["hook"]}}
-    calls = ran(monkeypatch, stdout="{}")
     status = ["starting"]
     state.sessions.update(a=NS(id="a", project="p", run_id="1", role="coder", shown=lambda: status[0]),
                           b=NS(id="b", project="p", run_id="2", role="reviewer", shown=lambda: status[0]))
@@ -222,29 +224,17 @@ def test_a_session_of_any_role_is_told_by_its_projects_plugins(monkeypatch):
     plugins.on_status(last)
     status[0] = "idle"
     plugins.on_status(last)
-    assert told == [("agent-status", ["hook"])] * 2 and calls == []
+    assert [a[:4] for a in polling.asked] == [("status", "p", "1", "a"), ("status", "p", "2", "b")]
 
 
-def test_a_status_command_is_given_the_change_on_stdin(monkeypatch):
-    given = []
-    monkeypatch.setattr(plugins.subprocess, "run", lambda command, **kw: (
-        given.append((command, kw["input"])), subprocess.CompletedProcess(command, 0, "", ""))[1])
-    plugins.run_on_status("agent-status", ["record"], '{"status": "idle"}')
-    assert given == [(["record"], '{"status": "idle"}')]
-
-
-def test_a_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
-    ran(monkeypatch, returncode=3, stderr="oops")
-    plugins.run_on_status("agent-status", ["record"], "{}")
-    err = capsys.readouterr().err  # LOG-24: the command, its exit status, its last lines of stderr
-    assert "WARNING web UI server: plugin agent-status: its status command record failed (exit 3):" in err
-    assert "WARNING web UI server: oops" in err
-    ran(monkeypatch, raises=OSError("no record"))
-    plugins.run_on_status("agent-status", ["record"], "{}")
-    assert "plugin agent-status: its status command failed: no record" in capsys.readouterr().err
-    ran(monkeypatch)
-    plugins.run_on_status("agent-status", ["record"], "{}")
-    assert capsys.readouterr().err == ""
+@pytest.mark.parametrize("error", [plugins.views.Failed("no polling service answers"), plugins.views.Refused("client refused"),
+                                   ValueError("no project 'p'")])
+def test_a_change_of_status_the_polling_service_does_not_take_is_said_in_the_log(polling, capsys, error):
+    """What a status command itself fails with is the polling service's to log (POLL-44)."""
+    polling.answers["status"] = error
+    plugins.tell_status("p", "1", "a", "", "idle", "working")
+    err = capsys.readouterr().err
+    assert f"WARNING web UI server: project p: its plugins could not be told of a session's change of status: {error}" in err
 
 
 def test_the_status_watcher_tells_the_changes_every_second(monkeypatch):
@@ -402,40 +392,33 @@ def test_a_runs_checkout_is_found_where_a_plugin_says_it_is(tmp_path):
     assert plugins.checkout("/other", "0a1b2c") is None  # no plugin of that project keeps one
 
 
-def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
-    run = tmp_path / "proj-20261112-0a1b2c"
-    run.mkdir()
+def test_a_plugins_command_is_asked_for_by_name_for_a_run_with_a_checkout(tmp_path, asked):
+    """SBX-22, SVC-83, MIR-09, MIR-12: the plugin's and the command's names alone, never what the view says it is: no server
+    runs it. None, and nothing asked, where the view has no such command or the run no checkout here; None where it failed."""
+    (tmp_path / "proj-20261112-0a1b2c").mkdir()
     state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"list": ["cat", "said"]}}}
-    asked = []
-
-    def run_it(command, cwd, env, **kw):
-        asked.append((command, cwd, env["WEB_RUN_ID"]))
-        return subprocess.CompletedProcess(command, 0, '[{"path": "a.py"}]')
-    monkeypatch.setattr(plugins.subprocess, "run", run_it)
+    asked.command = [{"path": "a.py"}]
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
-    assert asked == [(["cat", "said"], str(run), "0a1b2c")]
-    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list", "--diff") is None  # no {arg}: takes none
-    assert len(asked) == 1  # refused, not run
+    assert asked == [("command", "0a1b2c", "p", "list", None)]
     assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
     assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
-    ran(monkeypatch, stdout="not json")
-    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
-    ran(monkeypatch, raises=subprocess.TimeoutExpired("cat", 20))
-    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
+    assert len(asked) == 1
+    asked.command = plugins.pages.Failed("the page command list printed no JSON")
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None and len(asked) == 2
 
 
-def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(tmp_path, monkeypatch):
-    """The arg is data: one argument in place of the command's last, {arg}; a command without one is
+def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(tmp_path, asked):
+    """MIR-13: the arg is data: one argument in place of the command's last, {arg}; a command without one is
     refused it, and one with it is not run without it."""
     (tmp_path / "proj-20261112-0a1b2c").mkdir()
-    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"diff": ["show", "--x", "{arg}"]}}}
-    asked = []
-    monkeypatch.setattr(plugins.subprocess, "run",
-                        lambda command, **kw: asked.append(command) or subprocess.CompletedProcess(command, 0, "1"))
+    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"diff": ["show", "--x", "{arg}"], "list": ["ls"]}}}
+    asked.command = 1
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff", "-rf x") == 1
-    assert asked == [["show", "--x", "-rf x"]]
-    assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff") is None and len(asked) == 1
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff", "") == 1  # an empty one is one
+    assert asked == [("command", "0a1b2c", "p", "diff", "-rf x"), ("command", "0a1b2c", "p", "diff", "")]
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff") is None
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list", "--diff") is None and len(asked) == 2
 
 
 def runs(**projects):
@@ -452,73 +435,42 @@ def test_a_plugin_no_project_of_the_run_serves_has_no_server():
         plugins.plugin_server("p", "ffffff")  # no such run listed
 
 
-def test_WEB_252_a_run_whose_sessions_have_all_ended_gets_no_server(monkeypatch):
-    """WEB-252: nothing started for it, whether or not one runs still; one of its sessions running is enough."""
+def test_WEB_252_a_run_whose_sessions_have_all_ended_gets_no_server(asked):
+    """WEB-252: nothing asked for it, whether or not one runs still; one of its sessions running is enough."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
-    monkeypatch.setattr(plugins, "servers", {("p", "a0a0a0"): (NS(poll=lambda: None), "/x/socket/socket")})
-    monkeypatch.setattr(plugins.os.path, "exists", lambda path: True)
+    plugins.servers[("p", "a0a0a0")] = "/x/socket/socket", time.monotonic()
     state.sessions.update(old=NS(project="/p", run_id="a0a0a0", exit=0), older=NS(project="/p", run_id="a0a0a0", exit=1))
     with pytest.raises(ValueError, match="the session of run a0a0a0 has ended"):
         plugins.plugin_server("p", "a0a0a0")
     state.sessions["now"] = NS(project="/p", run_id="a0a0a0", exit=None)
-    assert plugins.plugin_server("p", "a0a0a0") == "/x/socket/socket"
+    assert plugins.plugin_server("p", "a0a0a0") == "/x/socket/socket" and asked == []
 
 
-def test_SVC_67_a_page_command_and_a_server_are_handed_the_token_of_their_plugin_of_the_run(monkeypatch):
-    """In the environment, the run's id on the services in it; what it is, the driver interface says."""
-    monkeypatch.setattr(plugins.plugin_data, "handed", lambda env, plugin, run_id: {"SANDBOX_SERVICE_TOKEN": f"{plugin}@{run_id}"})
-    env = plugins.run_env("p", "a0a0a0")
-    assert env["SANDBOX_SERVICE_TOKEN"] == "p@a0a0a0" and env["WEB_RUN_ID"] == "a0a0a0" and env["PATH"] == os.environ["PATH"]
-
-
-@pytest.fixture
-def spawn(monkeypatch):
-    """subprocess.Popen stood in for: a server that listens (makes its socket) unless told to exit with a code and a word."""
-    started = []
-
-    def popen(command, env, stdout, **kw):
-        exits, said = (command + [None, ""])[1:3]
-        if exits is None:
-            Path(env["WEB_SOCKET"]).touch()
-        else:
-            stdout.write(said.encode())
-        proc = NS(command=command, env=env, kw=kw, returncode=exits, poll=lambda: exits)
-        started.append(proc)
-        return proc
-    monkeypatch.setattr(plugins.subprocess, "Popen", popen)
-    monkeypatch.setattr(plugins, "servers", {})
-    yield started
-    for proc in started:
-        shutil.rmtree(os.path.dirname(os.path.dirname(proc.env["WEB_SOCKET"])), ignore_errors=True)
-
-
-def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own_for_each_run(spawn):
+def test_a_plugins_server_is_asked_for_each_run_and_taken_for_a_while(asked, monkeypatch):
+    """SBX-23: the service starts it where none runs, and says where it listens; a page's hundreds of requests ask once in ASKED
+    seconds, after which one that ended is started again, on whatever path it then has."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
     runs(a0a0a0="/p", b1b1b1="/p")
-    path = plugins.plugin_server("p", "a0a0a0")
-    [proc] = spawn
-    assert path == proc.env["WEB_SOCKET"] and path.endswith("/socket/socket")
-    assert proc.env["WEB_BASE"] == "/plugins/p/a0a0a0" and proc.env["WEB_RUN_ID"] == "a0a0a0"
-    assert os.stat(os.path.dirname(os.path.dirname(path))).st_mode & 0o777 == 0o700 and proc.kw["start_new_session"]
-    assert plugins.plugin_server("p", "a0a0a0") == path and len(spawn) == 1  # the same server again
-    other = plugins.plugin_server("p", "b1b1b1")  # another run: a server, socket and directory of its own
-    assert len(spawn) == 2 and os.path.dirname(other) != os.path.dirname(path)
-    assert spawn[1].env["WEB_BASE"] == "/plugins/p/b1b1b1"
+    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/socket" == plugins.plugin_server("p", "a0a0a0")
+    assert plugins.plugin_server("p", "b1b1b1") == "/s/b1b1b1/p/socket"
+    assert asked == [("server", "a0a0a0", "p"), ("server", "b1b1b1", "p")]
+    monkeypatch.setattr(plugins, "ASKED", 0)
+    asked.server = "/s/a0a0a0/p/another"
+    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/another" and len(asked) == 3
 
 
-def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(spawn):
+def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(asked):
     """#277 review: the page's VS Code button is there before vs-code's source answered (its server
-    is declared by it); the request waits for the declaration, then starts the server."""
+    is declared by it); the request waits for the declaration, then asks for the server."""
     state.described["/p"] = {"plugins": ["git-workspace", "p"], "described": True}
     runs(a0a0a0="/p")
     threading.Timer(0.3, lambda: state.described.update({"/p": {**state.described["/p"], "servers": {"p": ["serve"]}}})).start()
     started = time.monotonic()
-    path = plugins.plugin_server("p", "a0a0a0")
-    assert path == spawn[0].env["WEB_SOCKET"] and 0.2 < time.monotonic() - started < 5
+    assert plugins.plugin_server("p", "a0a0a0") == "/s/a0a0a0/p/socket" and time.monotonic() - started > 0.2
 
 
 @pytest.mark.parametrize("said", [None, {"lists": [], "described": False}, {"plugins": ["p"], "described": True}])
-def test_a_server_not_declared_in_time_is_not_ready_saying_to_try_again(spawn, monkeypatch, said):
+def test_a_server_not_declared_in_time_is_not_ready_saying_to_try_again(asked, monkeypatch, said):
     """No view yet, one not described yet, or one without the plugin's part yet: NotReady (503)."""
     monkeypatch.setattr(plugins, "SERVER_WAIT", 0.2)
     if said is not None:
@@ -526,77 +478,39 @@ def test_a_server_not_declared_in_time_is_not_ready_saying_to_try_again(spawn, m
     runs(a0a0a0="/p")
     with pytest.raises(plugins.NotReady, match="p's part of project /p's view has not come yet: try again in a moment"):
         plugins.plugin_server("p", "a0a0a0")
-    assert spawn == []
+    assert asked == []
 
 
-def test_a_running_server_is_reused_whatever_the_view_says_meanwhile(spawn, monkeypatch):
+def test_a_running_server_is_reused_whatever_the_view_says_meanwhile(asked, monkeypatch):
     """#277 review: a view without its declaration (a polling service started anew, its sources not
     in yet) stops no VS Code that runs: its tab's requests still reach it."""
     monkeypatch.setattr(plugins, "SERVER_WAIT", 0)
+    monkeypatch.setattr(plugins, "ASKED", 0)  # asked for each time
     state.described["/p"] = {"servers": {"p": ["serve"]}, "plugins": ["p"]}
     runs(a0a0a0="/p")
     path = plugins.plugin_server("p", "a0a0a0")
     state.described["/p"] = {"plugins": ["p"], "lists": []}
-    assert plugins.plugin_server("p", "a0a0a0") == path and len(spawn) == 1
+    assert plugins.plugin_server("p", "a0a0a0") == path and len(asked) == 2
 
 
-def test_a_plugins_server_that_will_not_start_says_what_it_printed(spawn):
-    state.described["/p"] = {"servers": {"p": ["serve", 2, "starting\nerror: no such option\n"], "q": ["serve", 1, ""]}}
-    runs(a0a0a0="/p")
-    with pytest.raises(ValueError, match=r"^p's server exited with 2: error: no such option$"):
-        plugins.plugin_server("p", "a0a0a0")
-    run_dir = os.path.dirname(os.path.dirname(plugins.servers[("p", "a0a0a0")][1]))
-    with pytest.raises(ValueError):  # a second try starts afresh, and clears the failed one away
-        plugins.plugin_server("p", "a0a0a0")
-    assert not os.path.exists(run_dir) and len(spawn) == 2
-    with pytest.raises(ValueError, match=r"^q's server exited with 1$"):
-        plugins.plugin_server("q", "a0a0a0")
-
-
-def test_a_plugins_server_that_never_listens_is_given_up(spawn, monkeypatch):
-    monkeypatch.setattr(plugins, "time", NS(sleep=lambda _: None))
+def test_a_plugins_server_that_will_not_start_says_why_and_is_asked_for_again(asked):
+    """What the service says of it, its last line printed or that it never listened."""
     state.described["/p"] = {"servers": {"p": ["serve"]}}
-    monkeypatch.setattr(plugins.Path, "touch", lambda self: None)
     runs(a0a0a0="/p")
-    with pytest.raises(ValueError, match="p's server did not start listening"):
-        plugins.plugin_server("p", "a0a0a0")
+    asked.server = plugins.pages.Failed("p's server exited before it listened: error: no such option")
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^p's server exited before it listened: error: no such option$"):
+            plugins.plugin_server("p", "a0a0a0")
+    assert len(asked) == 2 and plugins.servers == {}
 
 
-def test_a_runs_end_stops_its_servers_and_has_each_remove_what_it_kept(monkeypatch, tmp_path):
-    """end_servers(): the run's running servers' process groups stopped and their sockets gone, other
-    runs' left running; then each of the project's servers run with WEB_DELETE=1, started or not."""
-    state.described["/p"] = {"servers": {"p": ["serve", "a"], "q": ["serve", "b"]}}
-    killed, dirs = [], {}
-    for key in [("p", "a0a0a0"), ("q", "a0a0a0"), ("p", "b1b1b1")]:
-        (tmp_path / "-".join(key) / "socket").mkdir(parents=True)
-        dirs[key] = tmp_path / "-".join(key)
-    procs = {key: NS(pid=n, wait=lambda timeout=None: 0) for n, key in enumerate(dirs, 100)}
-    monkeypatch.setattr(plugins, "servers", {key: (procs[key], f"{dirs[key]}/socket/socket") for key in dirs})
-    monkeypatch.setattr(plugins.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
-    asked = []
-
-    def run(command, env, **kw):
-        asked.append((command, env["WEB_RUN_ID"], env["WEB_DELETE"]))
-        return subprocess.CompletedProcess(command, 1 if command[-1] == "b" else 0, "", "busy\nstill busy\n")
-    monkeypatch.setattr(plugins.subprocess, "run", run)
+def test_a_runs_end_has_each_server_remove_what_it_kept(asked):
+    """end_servers(): the run's servers ended with it on the sandbox service (SBX-24); each of the project's plugins that has one is
+    named, started or not (SBX-25); what failed is its answer. Another run's servers are known still."""
+    state.described["/p"] = {"servers": {"q": ["serve", "b"], "p": ["serve", "a"]}}
+    for key in (("p", "a0a0a0"), ("q", "a0a0a0"), ("p", "b1b1b1")):
+        plugins.servers[key] = "/x", time.monotonic()
+    asked.forget = ["q: still busy"]
     assert plugins.end_servers("/p", "a0a0a0") == ["q: still busy"]
-    assert killed == [(100, plugins.signal.SIGTERM), (101, plugins.signal.SIGTERM)]
-    assert list(plugins.servers) == [("p", "b1b1b1")] and dirs[("p", "b1b1b1")].exists()
-    assert not dirs[("p", "a0a0a0")].exists() and not dirs[("q", "a0a0a0")].exists()
-    assert asked == [(["serve", "a"], "a0a0a0", "1"), (["serve", "b"], "a0a0a0", "1")]
-    asked.clear()
-    assert plugins.end_servers("/p", "c2c2c2") == ["q: still busy"]  # none running: each still removes its own
-    assert [a[1] for a in asked] == ["c2c2c2", "c2c2c2"]
-
-
-def test_a_runs_server_that_will_not_stop_is_killed(monkeypatch, tmp_path):
-    (tmp_path / "socket").mkdir()
-    signals = []
-
-    def wait(timeout=None):
-        if timeout:
-            raise subprocess.TimeoutExpired("serve", timeout)
-    monkeypatch.setattr(plugins, "servers", {("p", "a0a0a0"): (NS(pid=7, wait=wait), f"{tmp_path}/socket/socket")})
-    monkeypatch.setattr(plugins.os, "killpg", lambda pid, sig: signals.append(sig))
-    assert plugins.end_servers("/gone", "a0a0a0") == []  # a project no longer described: nothing more to run
-    assert signals == [plugins.signal.SIGTERM, plugins.signal.SIGKILL] and not tmp_path.exists()
+    assert asked == [("forget", "a0a0a0", ["p", "q"])] and list(plugins.servers) == [("p", "b1b1b1")]
+    assert plugins.end_servers("/gone", "a0a0a0") == [] and len(asked) == 1  # a project no longer described: none to name

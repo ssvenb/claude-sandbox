@@ -13,11 +13,12 @@ import time
 
 import pytest
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import SANDBOX, service_daemon
-from support.harness import REPO, host_environment, load
+from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
+from support.harness import REPO, load
 from support.poll import Served
 
 from interfaces.driver.host import delegation, sessions
+from interfaces.driver.host.holds import Hold
 
 main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
@@ -39,7 +40,6 @@ def world(tmp_path, short_tmp, monkeypatch):
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
-    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     home = short_tmp / "h"  # short: the run's socket is under it
     monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -47,6 +47,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
     daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    agents = service_daemon(home, AGENT, dict(os.environ))  # which a session deleted for good is forgotten by (AGS-12)
     held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
@@ -57,7 +58,8 @@ def world(tmp_path, short_tmp, monkeypatch):
     serving = threading.Thread(target=connection.serve, daemon=True)
     serving.start()
     driver = delegation.Delegation(None, dict(os.environ))
-    driver.open_run("abc123", os.getpid(), {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
+    driver.open_run("abc123", {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
+    hold = Hold(driver.client, "abc123")  # as the run's process holds it (SVC-76)
     opened = driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
@@ -92,19 +94,16 @@ def world(tmp_path, short_tmp, monkeypatch):
     mcp.stdin.close()
     mcp.wait(10)
     driver.close_run("abc123")
+    hold.finish()
     connection.stop()
     serving.join(10)
     service.stop()
     try:
-        for s in held.list():
+        for s in held.list():  # what of them still runs then goes with the test's block of ports (acceptance/services.py)
             held.remove(s["id"])
-        for _ in range(250):
-            if not any(held.dir.glob("*/pid")):
-                break
-            time.sleep(0.02)
     finally:
-        if daemon is not None:
-            daemon.stop()
+        for d in (agents, daemon):
+            d.stop()
 
 
 def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stops_and_resumes_it(world):

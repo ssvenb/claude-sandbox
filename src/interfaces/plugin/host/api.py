@@ -673,7 +673,10 @@ class JobRun:
         self.who = f"{kind.capitalize()} '{name}'"
 
     def _credentials(self) -> Credentials:
-        return Credentials(own_token(), self.env)  # the job's, of the plugin (or the agent) of this run (SVC-45)
+        own = own_token()  # the job's, of the plugin (or the agent) of this run (SVC-45)
+        if own is None:  # else the driver's would be taken
+            raise TokenError(self.name, "this process was handed no token")
+        return Credentials(own, self.env)
 
     def token(self, kind: str, which: str = "repo") -> str | None:
         """As Run.token: the token, None where no provider answers; TokenError where it failed."""

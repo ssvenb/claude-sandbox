@@ -202,6 +202,26 @@ def test_SBX_05_an_executor_that_was_away_as_its_run_closed_is_told_so_once_it_i
     assert said == {"end": job}
 
 
+def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are_gone(sb, monkeypatch):
+    """Regression: close_run answered at once, and a daemon that stopped then never asked for their removal."""
+    going, gone = threading.Event(), threading.Event()
+
+    def ask(env, op, args, **how):
+        going.set()
+        assert gone.wait(10)
+    monkeypatch.setattr(sb.svc, "_ask", ask)
+    monkeypatch.setattr(sandbox_daemon, "UNTIE", 10)
+    sb.open(executor=None)
+    sb.svc._tie(RUN, {"web": "plugin:p"})
+    asking = closing(sb)
+    assert going.wait(10)
+    asking.join(0.3)
+    assert asking.is_alive()
+    gone.set()
+    asking.join(10)
+    assert not asking.is_alive() and sb.svc._tied(RUN) == {}
+
+
 @pytest.mark.parametrize("restarted", [False, True], ids=["the same daemon", "the next one"])
 def test_SBX_26_a_run_opened_again_has_its_job_once_the_one_before_has_ended(sb, restarted):
     sb.open()

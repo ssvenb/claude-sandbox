@@ -1,5 +1,6 @@
 """agents/claude/host/credentials.py: the provider the credential proxy loads for Claude's routes — a
 claude-token, your login refreshed on the host, a remote MCP server's headers and OAuth token."""
+import fcntl
 import io
 import json
 import os

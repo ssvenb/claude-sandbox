@@ -120,9 +120,9 @@ def test_a_runs_ids_on_the_services_are_kept_with_its_record_each_once(tmp_path)
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-22222222")
     config.keep_service_run(env, "0a1b2c", "0a1b2c-11111111")
-    assert config.service_runs(env, "0a1b2c") == ["0a1b2c-11111111", "0a1b2c-22222222"]
+    assert config.service_runs(env, "0a1b2c") == ["0a1b2c-22222222", "0a1b2c-11111111"]  # the one opened last, last (pages.py)
     config.pin({**env, "RUN_DATE": "20261217"}, "0a1b2c", config.Project("", config={}, agent="claude", profile=""))
-    assert config.service_runs(env, "0a1b2c") == ["0a1b2c-11111111", "0a1b2c-22222222"]  # a new pin keeps them
+    assert config.service_runs(env, "0a1b2c") == ["0a1b2c-22222222", "0a1b2c-11111111"]  # a new pin keeps them
     keep(env, "0a1b2c", {"services": ["ok-1", 3]})
     assert config.service_runs(env, "0a1b2c") == ["ok-1"]
 

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+from acceptance.services import until
 from domain import errors, sessions, state
 from support.locks import Watched
 from support.records import keep
@@ -74,7 +75,7 @@ def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer
         {"type": "model", "id": "opus"}, {"type": "effort", "level": "high"}]
     assert (real.info["model"], real.info["effort"]) == ("opus", "high")
     # The model it last ran with, no longer offered by the time it is resumed.
-    held.config.pick({"HOME": str(chat.daemon.home)}, s.run_id, "model", "fable-old")
+    held.config.pick(dict(os.environ), s.run_id, "model", "fable-old")
     again.stop()
     chat.until(again, lambda r: r.exit is not None)
     third = chat("resume", s.run_id)
@@ -91,7 +92,7 @@ def test_a_resumed_chat_whose_start_model_is_no_longer_offered_warns_and_runs_on
     chat.until(s, lambda r: r.ready)
     s.stop()
     chat.until(s, lambda r: r.exit is not None)
-    keep({"HOME": str(chat.daemon.home)}, s.run_id, {"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""})
+    keep(dict(os.environ), s.run_id, {"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""})
     again = chat("resume", s.run_id)
     real = chat.until(again, lambda r: any(e["type"] == "notice" and "claude-old-1" in e["text"] for e in r.events))
     chat.until(again, lambda r: r.info.get("model") == "fable")
@@ -99,34 +100,39 @@ def test_a_resumed_chat_whose_start_model_is_no_longer_offered_warns_and_runs_on
         "The model claude-old-1 is no longer offered: this session runs on fable."]
 
 
-def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat):
-    s = chat(task="long")
-    real = chat.until(s, lambda r: r.status() == "working")
-    with chat.daemon.all.lock:  # a reboot: the daemon, the holder and the sandbox go at once, without a word
-        real._data = real._end = real.save = real.close = lambda *_: None
-        real.sock.shutdown(service.socket.SHUT_RDWR)
-        holder = int(Path(f"/proc/{real.pid}/stat").read_text().rsplit(")", 1)[1].split()[1])  # its child's parent
-        os.kill(holder, signal.SIGKILL)  # first, so it cannot say how its child ended
-        os.killpg(real.pid, signal.SIGKILL)  # the sandbox: a group of its own
-    for _ in range(100):
+def holder_of(sid: str) -> int:
+    """The process that holds the session (holder.py HOME ADDRESSES SESSION …)."""
+    for file in Path("/proc").glob("[0-9]*/cmdline"):
         try:
-            os.kill(real.pid, 0)
-            time.sleep(0.02)
-        except ProcessLookupError:
-            break
-    assert not (real.dir / "exit").exists()
-    after = service.Sessions(chat.daemon.dir)  # the daemon that comes up with the machine
+            argv = file.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if sid.encode() in argv and any(a.endswith(b"holder.py") for a in argv):
+            return int(file.parent.name)
+    raise AssertionError(f"session {sid} has no holder")
+
+
+def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat, monkeypatch):
+    """WEB-37, SBX-28: the daemon that comes up with the machine shows the chat as running until it has waited for its holder;
+    the server that came up with it resumes the chat once the daemon says that it is lost."""
+    s = chat(task="long")
+    chat.until(s, lambda r: r.status() == "working")
+    holder = holder_of(s.id)
+    [child] = map(int, Path(f"/proc/{holder}/task/{holder}/children").read_text().split())
+    os.kill(holder, signal.SIGKILL)  # a reboot: first the holder, so it cannot say how its child ended
+    os.killpg(child, signal.SIGKILL)  # the sandbox: a group of its own
+    monkeypatch.setattr(service, "RESTARTED", 1.0)
+    after = service.Sessions(chat.daemon.dir, home=chat.daemon.home, sign=chat.daemon.sign)  # the daemon that comes up with the machine
     after.restore()
     chat.daemon.sessions = chat.daemon.all = after
-    assert [(x["exit"], x["lost"]) for x in after.list()] == [(-1, True)]
     state.sessions.clear()
-    sessions.restore()  # and the server after it: it resumes what was lost
-    for _ in range(250):
+    sessions.restore()  # and the server with it
+    assert state.sessions[s.id].exit is None  # not known to be lost yet
+
+    def resumed():
         with state.lock:
-            back = next((b for b in state.sessions.values() if b.run_id == s.run_id and b.exit is None), None)
-        if back:
-            break
-        time.sleep(0.02)
+            return next((b for b in state.sessions.values() if b.run_id == s.run_id and b.id != s.id and b.exit is None), None)
+    back = until(resumed, 20, 0.02)
     assert back is not None and back.kind == "resume" and len(state.sessions) == 1  # it took the ended one's place
     chat.until(back, lambda r: len(sent_prompts(chat)) == 2)
     assert "while you were working on your turn" in sent_prompts(chat)[1]
@@ -270,7 +276,7 @@ def test_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(dem
 
     def other():
         try:
-            results["other"] = held.connect(demos.daemon.dir).run("app", "run", "fedcba", role="coder", branch="fix/x", task="me too")
+            results["other"] = held.connect().run("app", "run", "fedcba", role="coder", branch="fix/x", task="me too")
         except held.Conflict as e:
             results["other"] = e
         arrived.set()

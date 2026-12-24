@@ -10,6 +10,7 @@ import pytest
 
 from common.host import Die
 from interfaces.driver.host import run_jobs
+from interfaces.plugin.host import api
 
 PROVIDER = """
 def mint(request):
@@ -64,6 +65,14 @@ def test_the_provide_and_gives_jobs_run_the_providers_code_in_the_runs_configura
         run_jobs.provide("provider", "z", "repo")
     with pytest.raises(Die, match="Plugin 'nope' has no plugin.py in this checkout"):
         run_jobs.provide("nope", "x", "repo")
+
+
+def test_a_mint_handed_no_token_asks_for_none_as_the_driver(sb, tmp_path, monkeypatch):
+    monkeypatch.delenv("SANDBOX_SERVICE_TOKEN", raising=False)
+    run = api.JobRun("provider", tmp_path, sb._env({}))
+    for ask in (run.token, run.has_token):
+        with pytest.raises(api.TokenError, match="handed no token"):
+            ask("github")
 
 
 def test_the_mint_job_runs_a_timed_credentials_mint_of_a_plugin_or_the_agent(job_env, sb):

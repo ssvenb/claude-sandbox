@@ -555,6 +555,19 @@ def test_what_is_deaf_to_sigterm_is_killed_once_the_grace_is_over(supervised):
     assert it.said() == "exit 5\n" and all_gone(it) and it.termed("left") and time.monotonic() - began >= 1
 
 
+def test_a_supervisor_whose_executor_went_waits_out_the_grace_without_spinning(monkeypatch):
+    """Regression: each look answered at once that the executor is gone, a processor kept busy for the whole grace."""
+    ours, theirs = socket.socketpair()
+    reads, wake = os.pipe()
+    monkeypatch.setattr(executor, "WOKEN", reads)
+    it = executor.Supervisor(theirs, 5.0)
+    ours.close()
+    assert it.asked(20.0) == "gone"
+    began = time.monotonic()
+    assert it.asked(0.2) == "" and time.monotonic() - began >= 0.2
+    theirs.close(), os.close(reads), os.close(wake)
+
+
 @pytest.mark.parametrize("grace, asked", [(0, False), (20.0, True)])
 def test_an_executor_that_goes_takes_the_job_along(supervised, grace, asked):
     """JOB-11: its connection's end; a run's job's leavings (the job among them) have their grace, any other's are killed."""

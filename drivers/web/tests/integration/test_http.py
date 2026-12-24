@@ -24,14 +24,12 @@ from domain import (
 
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
-from interfaces.service.host import sandbox as session_client
-from acceptance.services import SANDBOX, service_daemon
-from support.harness import REPO, host_environment
+from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
+from support.harness import REPO, checkout
 from support.harness import load
 from support.records import put_beside
 from support.web import FAKE_DOCKER, UI, api_server, configured, vscode_engine
 
-from acceptance.services import until
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 
@@ -103,7 +101,8 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     # none of the other services answers here to be told of the run (SVC-36).
     put_beside(ui.tmp, "0a1b2c", None)
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
-    assert until(lambda: Path(f"{docker}.gone").exists(), 15)  # once the service saw the session's end (SVC-34)
+    assert "ok" in close_run(ui.tmp, run.service_run, "sandbox")  # as the run's process does, which ends with its session
+    assert until(lambda: Path(f"{docker}.gone").exists(), 15)
     assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert ui(vscode).status == 502  # nor is it started again
 
@@ -141,12 +140,11 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
 
 
 def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
-    """WEB-232, WEB-233: the server wants the project from the polling service (started by it,
-    through the environment file), which runs the project's plugins' sources; the page gets its view."""
+    """WEB-232, WEB-233: the server wants the project from the polling service, which has the project's plugins'
+    sources run; the page gets its view."""
     said = ui.viewed()
     # No plugin of this bare directory has anything to list, but the view is the polling service's own.
     assert said["lists"] == [] and said["agent"] == "claude" and "git-workspace" in said["plugins"]
-    assert (ui.tmp / ".local/state/claude-sandbox/poll/daemon.sock").exists()
     assert ui("/api/projects/etc").status == ui("/api/projects/%2Fetc").status == 404  # not a configured project
 
 
@@ -353,6 +351,7 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     listing = configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(session_daemon.home))  # whose sandbox service keeps the runs' records
+    agents = service_daemon(session_daemon.home, AGENT)  # which a run deleted for good is forgotten by (AGS-12)
     server = main.serve(0, listing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -382,6 +381,7 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
         stopped.stop()
         deleted.stop()
         server.shutdown()
+        agents.stop()
         state.sessions.clear()
 
 
@@ -452,7 +452,7 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         server.shutdown()
 
 
-def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path, request):
+def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path, request, own_services):
     # A stand-in oauth2-proxy: says how it was started, then answers until killed.
     stub = tmp_path / "bin/oauth2-proxy"
     stub.parent.mkdir()
@@ -502,9 +502,12 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path,
         p.kill()
 
 
-def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch):
+def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch, request):
+    """AGS-11: the agent service of this HOME has the user's job executor run it, from a checkout whose agents are the test's."""
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     call = api_server(tmp_path, monkeypatch)
+    made = checkout(tmp_path / "checkout", agents_dir=tmp_path / "agents")
+    request.addfinalizer(service_daemon(os.environ["HOME"], AGENT, root=made.root).stop)
     try:
         assert call("GET", "/api/agents/a/sign-in")[0] == 405  # no GET starts one: an <img> could
         assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://claude.com/x?a=1"})
@@ -518,15 +521,14 @@ def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(sign
         call.server.shutdown()
 
 
-def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_connectors(tmp_path, monkeypatch):
-    """The claude agent's own `suggest` (host/routes.py --suggest), run by the server with its
+def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_connectors(tmp_path, monkeypatch, request):
+    """The claude agent's own `suggest` (host/routes.py --suggest), which the agent service has run with its
     system settings: the Claude config directory one names, which holds no login here."""
     call = api_server(tmp_path, monkeypatch)
-    monkeypatch.setenv("AGENT_ROOT", str(REPO / "agents"))
+    request.addfinalizer(service_daemon(os.environ["HOME"], AGENT).stop)
     claude_dir = tmp_path / "claude-config"
     claude_dir.mkdir()
     (claude_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://x"}, "fs": {"command": "x"}}}))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
     (tmp_path / "settings.json").write_text(json.dumps({"agents": {"claude": {"homeDir": str(claude_dir)}}}))
     try:
         status, got, _ = call("GET", "/api/agents/claude/suggestions")
@@ -537,11 +539,12 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
         call.server.shutdown()
 
 
-def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
+def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path, own_services, request):
     cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects", "--bind", "0.0.0.0"]
     env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
+    request.addfinalizer(service_daemon(tmp_path, SANDBOX, env).stop)  # its sessions are asked for as it starts
     assert done.returncode == 2 and "serve-oauth.py" in done.stderr and "--insecure-no-login" in done.stderr
     proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env=env)
     try:
@@ -572,7 +575,7 @@ def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(t
     assert f" ERROR web UI server: cannot start: {file}" in done.stderr and "./install.sh" in done.stderr  # LOG-17
 
 
-def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path):
+def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path, own_services):
     """WEB-04, WEB-235 (POLL-22): --projects another directory than the environment file's: no
     dashboard without views, but a refusal at the start; the same directory, by another path, is it."""
     (tmp_path / "theirs/projects").mkdir(parents=True)
@@ -580,6 +583,7 @@ def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_se
     (tmp_path / "link").symlink_to(tmp_path / "theirs/projects")
     env = {**os.environ, "HOME": str(tmp_path)}
     host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path / "theirs")})
+    sandbox = service_daemon(tmp_path, SANDBOX, env)  # its sessions are asked for as it starts
     done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "mine"],
                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     assert done.returncode == 2 and done.stdout == ""
@@ -592,10 +596,10 @@ def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_se
     finally:
         proc.terminate()
         proc.wait(10)
-        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+        sandbox.stop()
 
 
-def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path):
+def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path, own_services):
     """INST-90 with SET-31: the environment file's SANDBOX_SETTINGS_DIR over the inherited one; an
     inherited SANDBOX_PROJECTS_DIR is not honoured."""
     for name in ("theirs", "inherited", "projects-dir"):

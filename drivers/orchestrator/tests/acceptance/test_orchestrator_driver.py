@@ -12,10 +12,10 @@ import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, load
 
 from acceptance.delegation_service import (DRIVER_UNIT, Delegating, OrchestratorDriver, needs_split, run_env, split)
-from acceptance.services import SANDBOX, Wire, prepare, service_daemon
+from acceptance.services import ADDRESSES, SANDBOX, Wire, host_environment, prepare, service_daemon
 from acceptance.services import until as waiting
 from interfaces.driver.host import sessions
 
@@ -208,7 +208,7 @@ def test_ORC_299_a_second_driver_stops_with_status_1_leaving_the_first(apart):
     apart.orchestrator.start()
     directory = apart.open()
     assert "ok" in Asked(directory, "group").answer()  # the first is connected
-    second = OrchestratorDriver(apart.driver.socket.parents[4], apart.orchestrator.env)
+    second = OrchestratorDriver(apart.driver.home, apart.orchestrator.env)
     second.start()
     try:
         assert second.ended() == 1, f"ORC-299: the second driver's exit status is {second.proc.poll()}:\n{second.said()}"
@@ -224,10 +224,10 @@ def test_ORC_299_a_second_driver_stops_with_status_1_leaving_the_first(apart):
 def test_ORC_76_ORC_300_a_driver_started_first_serves_no_socket_and_connects_once_the_service_answers(apart):
     """ORC-300: started while no delegation service answers, the driver goes on trying (past the 10 s a
     client gives a service, SVC-08) and is connected within about 2 s of the service's start; ORC-76: it
-    serves the delegation service's socket itself at no time."""
+    serves the delegation service's address itself at no time."""
     apart.orchestrator.start()
     assert not waiting(lambda: apart.driver.answers() or not apart.orchestrator.running(), 13, 0.5), \
-        f"ORC-76, ORC-300: the driver stopped, or serves {apart.driver.socket} itself:\n{apart.orchestrator.said()}"
+        f"ORC-76, ORC-300: the driver stopped, or serves the delegation service's address itself:\n{apart.orchestrator.said()}"
     apart.service.start()
     asked = Asked(apart.open(), "group")
     assert asked.answer(15).get("ok", {}).get("group") == "work", f"ORC-300: {asked.said}"
@@ -287,7 +287,7 @@ def test_ORC_301_INST_90_the_driver_takes_its_settings_directory_from_the_enviro
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "roles.json").write_text(json.dumps({"coder": {"triggers": [triggering.trig(triggering.PASSED, message)]}}))
     if not named:
-        (default / "environment").write_text(f"PATH={os.environ['PATH']}\n")
+        (default / "environment").write_text(f"PATH={os.environ['PATH']}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
     hub.service.orchestrator.stop()
     hub.service.orchestrator.start(SANDBOX_SETTINGS_DIR=str(inherited))
     hub.start("a1a1a1")

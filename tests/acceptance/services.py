@@ -64,7 +64,7 @@ import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
 ENVIRONMENT = ".config/claude-sandbox/environment"  # INST-88
@@ -342,6 +342,7 @@ class Daemon:
         for k in ("INVOCATION_ID", "XDG_CONFIG_HOME"):  # not in a unit; HOME's own config directory
             self.env.pop(k, None)
         self.proc: subprocess.Popen | None = None
+        self.beside: Daemon | None = None  # what stops with it: the user's executor service_daemon() started
         fd, out = tempfile.mkstemp(prefix="daemon-", suffix=".log")
         os.close(fd)  # its path alone: a descriptor kept per daemon would pile up over a test run
         self.out = Path(out)
@@ -396,6 +397,9 @@ class Daemon:
             self.proc.wait(10)
 
     def stop(self) -> None:
+        if self.beside is not None:
+            self.beside.stop()
+            self.beside = None
         if self.proc is None:
             return
         if self.proc.poll() is None:
@@ -700,6 +704,9 @@ class Executor:
         self.close()
 
 
+RUNNING: list = []  # the user's executors this process started
+
+
 class UsersExecutor(Daemon):
     """The user's job executor (JOB-01), a process of its own in HOME `home`, as its systemd user unit starts it
     (executor_command, JOB-03); its `answers`: it runs (it listens nowhere, JOB-05: ask a service that has a
@@ -708,8 +715,21 @@ class UsersExecutor(Daemon):
     def __init__(self, home, env: dict | None = None, root: Path = REPO):
         super().__init__(home, env, name="executor", root=root)
 
+        RUNNING.append(self)
+
     def argv(self) -> list[str]:
         return executor_command(self.root)
+
+    def stop(self) -> None:
+        super().stop()
+        if self in RUNNING:
+            RUNNING.remove(self)
+
+    def start(self, wait: bool = True, **extra) -> "UsersExecutor":
+        super().start(wait, **extra)
+        if self not in RUNNING:
+            RUNNING.append(self)
+        return self
 
     def answers(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -774,6 +794,15 @@ class Pending:
     def stop(self) -> None:
         for d in self.processes:
             d.stop()
+
+    def polling_again(self, env: dict) -> None:
+        """The polling service and the user's job executor, which runs its jobs with its own environment (POLL-21), stopped
+        and started again with `env`: a GITHUB_API_URL a test has set since, say."""
+        for old in (self.poll, self.executor):
+            if old is not None:
+                old.stop()
+        self.poll = Daemon(env["HOME"], env, name=POLL[1], root=self.root, folder=POLL[0]).start()
+        self.executor = UsersExecutor(env["HOME"], env, root=self.root).start() if has_executor(self.root) else None
 
     def restart(self, **extra) -> None:
         """The daemon stopped and started again, `extra` added to its environment (libfaketime's, say);
@@ -883,7 +912,8 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
 def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REPO) -> Daemon | None:
     """The service `which` (SANDBOX, AGENT, POLL or CREDPROXY: its folder in src/services/, its directory) started in
     `home` (prepared as install.sh leaves it), where none answers there yet and the checkout has it:
-    the Daemon to stop, or None."""
+    the Daemon to stop, or None. Beside a service whose jobs are the user's (the polling service's, the agent service's)
+    the user's job executor (JOB-03) is started too, where none of this process's runs in `home`, and stopped with it."""
     folder, name = which
     if manifest(folder, root) is None:
         return None
@@ -895,7 +925,23 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
         pass
     env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
     prepare(home, env)
-    return Daemon(home, env, name=name, root=root, folder=folder).start()
+    d = Daemon(home, env, name=name, root=root, folder=folder).start()
+    if which in (POLL, AGENT) and has_executor(root) and not executors_of(home):
+        d.beside = UsersExecutor(home, env, root=root).start()
+    return d
+
+
+def executors_of(home) -> list[UsersExecutor]:
+    """The user's job executors this process started in `home` that run."""
+    return [e for e in RUNNING if e.home == Path(home) and e.answers()]
+
+
+def host_environment(home, env) -> Path:
+    """The shared harness's, and what install.sh leaves beside the environment file it writes (prepare()): the services'
+    addresses in it, the driver's and the user's executor's tokens."""
+    file = harness_environment(home, env)
+    prepare(home, dict(env))
+    return file
 
 
 def user_executor(home, env: dict | None = None, root: Path = REPO) -> UsersExecutor:

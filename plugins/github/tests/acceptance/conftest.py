@@ -344,7 +344,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
-    from support.harness import host_environment
+    from acceptance.services import host_environment
     host_environment(home, os.environ)
     daemon = request.getfixturevalue("credentials_service")
     if daemon is not None:

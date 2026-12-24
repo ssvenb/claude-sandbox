@@ -4,7 +4,8 @@ else the one the driver interface's client starts, views.connect()) and the proj
 import json
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
+from acceptance.services import host_environment
 
 from interfaces.driver.host import views
 
@@ -47,19 +48,10 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
         for name, value in sb._env({}).items():
             monkeypatch.setenv(name, value)
         host_environment(sb.home, sb._env({}))
-        c = views.connect() if as_unit() else views.connect(short_tmp / "poll")
+        c = views.connect()
         started.append(c)
         return c
     yield start
-    if as_unit():
-        return  # HOME's daemon, stopped with the test by the services' autouse fixture
-    for c in started:
-        c.spawn = False
-        try:
-            c.shutdown()
-            break
-        except (views.Failed, views.Refused):
-            pass
 
 
 @pytest.mark.parametrize("bad", [

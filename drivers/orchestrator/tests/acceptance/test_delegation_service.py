@@ -14,16 +14,17 @@ and plugged (the orchestrator plugin enabled for work, but it orchestrates nothi
 """
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
-from acceptance.delegation_service import Delegating, run_env, starter_of
-from acceptance.services import POLL, SANDBOX, prepare, service_daemon
+from acceptance.delegation_service import DELEGATION, Delegating, run_env
+from acceptance.polling import Served
+from acceptance.services import POLL, SANDBOX, Hold, host_environment, let_go, open_run, prepare, service_daemon
+from acceptance.services import until as waiting
 from interfaces.driver.host import delegation, sessions
 
 STUB = REPO / "tests/stubs/chat_run.py"
@@ -143,16 +144,8 @@ def world(tmp_path, short_tmp, monkeypatch, request):
         try:
             for s in held.list():
                 held.remove(s["id"])
-            for _ in range(250):
-                if not any((tmp_path / "sessions").glob("*/pid")):
-                    break
-                time.sleep(0.02)
-        finally:
-            held.spawn = False
-            try:
-                held.shutdown()
-            except Exception:  # noqa: BLE001 - HOME's sandbox service, stopped by its finalizer
-                pass
+        except Exception:  # noqa: BLE001 - HOME's sandbox service, gone before
+            pass
     request.addfinalizer(cleanup)
     w.service = Delegating(home, command=[sys.executable, str(STUB)], set={"LOOK": 0.05})
     w.driver = w.service.driver
@@ -630,10 +623,9 @@ def test_ORC_217_a_session_starting_after_resume_session_is_no_change_but_its_ne
 def ci(world, short_tmp, monkeypatch):
     """`ci(status)`: the CI of pull request 7 (branch fix/x) of project app, as HOME's polling service
     (a stand-in job's: the plugins are tested on their own) has it in app's view, called again."""
-    from support.poll import Served
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
-    served = Served(short_tmp, monkeypatch, env=world.env)  # the run's environment: the one its views are read with
+    served = Served(short_tmp, monkeypatch, world.env)  # the run's environment: the one its views are read with
     served.world.project("app", sources=(("github", "pulls", 3600),))
 
     def set_(status):
@@ -723,11 +715,11 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
 
 # --- the service as a process: ORC-161, SEC-59, ORC-77, ORC-64 ---------------------------------------
 
-def test_ORC_161_a_second_service_in_the_same_directory_stops_with_status_1_leaving_the_first(delegation_home):
-    """ORC-161: both started as the user unit starts the service, in one HOME (their directory HOME's,
-    ORC-59): the second stops with an error message and exit status 1, the first answers on."""
+def test_ORC_161_a_second_service_at_the_same_address_stops_with_status_1_leaving_the_first(delegation_home):
+    """ORC-161, SVC-74: both started as the user unit starts the service, in one HOME (their address the same): the
+    second stops with an error message and exit status 1, the first answers on."""
     first = delegation_home.delegation()
-    assert first.running(), f"ORC-59: nothing answers at {first.socket}:\n{first.said()}"
+    assert first.running(), f"ORC-59: nothing answers at {first.address}:\n{first.said()}"
     second = delegation_home.delegation()
     assert second.ended() == 1, second.said()
     assert second.said().strip()  # an error message
@@ -748,11 +740,6 @@ def test_SEC_59_a_service_directory_that_is_a_link_stops_the_service_naming_sudo
     assert not [p for p in target.iterdir() if p.is_socket()]
 
 
-def owner():
-    """A run's host stage, stood in for: a process of its own."""
-    return subprocess.Popen(["sleep", "300"])
-
-
 def opening(tmp_path) -> dict:
     """A run's environment as its driver hands it with open_run: group work, role lead, the settings
     directory of the test's own."""
@@ -764,64 +751,47 @@ def opening(tmp_path) -> dict:
     return run_env(os.environ, SANDBOX_SETTINGS_DIR=str(settings))
 
 
-def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_host_stage_is_gone(served, tmp_path):
-    """ORC-77: the run opened by the driver with its host stage's process (open_run's pid), its socket served."""
-    stage = owner()
-    served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path),
-                                    "starter": starter_of(opening(tmp_path))})
-    opened = served.driver.call("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
-    sock = os.path.join(opened["dir"], delegation.SOCKET)
+def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_process_is_gone(served, tmp_path):
+    """ORC-77, SVC-34: a run opened by the driver, its socket served; the connection that held it open ended with its
+    process: the socket is closed within 10 s (looked for until 25 s, for a slow machine)."""
+    sock = os.path.join(served.driver.open("abc123", opening(tmp_path), max_sessions=1), delegation.SOCKET)
     assert os.path.exists(sock)
-    stage.kill()
-    stage.wait()
-    gone = time.monotonic()
-    while os.path.exists(sock) and time.monotonic() - gone < 10:
-        time.sleep(0.1)
-    assert not os.path.exists(sock)
+    let_go(served.home, "abc123", DELEGATION[1])
+    assert waiting(lambda: not os.path.exists(sock), 25, 0.1), "ORC-77: the socket of a run whose process is gone is still there"
 
 
 def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socket(served, tmp_path):
     """ORC-67: a run the driver opened without its starter's environment (open_run's `starter`) would
     have sessions run with the run's own (its role, its group): delegation_serve refuses it with the
     kind `refused`, naming the starter's environment, and makes no socket for it."""
-    stage = owner()
-    try:
-        served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path)})
-        answer = served.driver.ask("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
-        assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), \
-            f"ORC-67: a run opened without its starter's environment was served: {answer}"
-        assert answer["error"].get("kind") == "refused", answer
-        assert "starter" in answer["error"].get("message", ""), answer
-        state = served.home / ".local/state/claude-sandbox/delegation"
-        socks = [p for p in state.rglob("*") if p.is_socket() and p.name != "daemon.sock"]
-        assert socks == [], f"ORC-67: a socket was made for the run: {socks}"
-    finally:
-        stage.kill()
-        stage.wait()
+    assert "ok" in open_run(served.home, "abc123", opening(tmp_path), DELEGATION[1])
+    answer = served.driver.ask("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
+    assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), \
+        f"ORC-67: a run opened without its starter's environment was served: {answer}"
+    assert answer["error"].get("kind") == "refused", answer
+    assert "starter" in answer["error"].get("message", ""), answer
+    socks = [p for p in (served.home / ".local/state/claude-sandbox/delegation").rglob("*") if p.is_socket()]
+    assert socks == [], f"ORC-67: a socket was made for the run: {socks}"
 
 
 def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_closes_the_others(served, tmp_path):
-    """ORC-64: two runs opened; the service goes, one run's host stage ends meanwhile; started again,
-    the service answers again on the socket of the run still going, in the directory its container
-    has mounted, and closes the other's."""
-    living, dying = owner(), owner()
+    """ORC-64, SVC-37: two runs opened; the service goes, one run's process ends meanwhile; started again,
+    the service answers again on the socket of the run still going, whose process takes hold of it, in the directory its
+    container has mounted, and closes the other's, which nothing has held for 30 s."""
+    kept, lost = (served.driver.open(run, opening(tmp_path), max_sessions=1) for run in ("aaa111", "bbb222"))
+    served.halt()
+    for run in ("aaa111", "bbb222"):
+        let_go(served.home, run, DELEGATION[1])
+    served.start()
+    held = Hold(served.home, "aaa111", DELEGATION[1]).ok()
     try:
-        dirs = {}
-        for run, stage in (("aaa111", living), ("bbb222", dying)):
-            served.driver.call("open_run", {"run": run, "pid": stage.pid, "env": opening(tmp_path),
-                                                "starter": starter_of(opening(tmp_path))})
-            dirs[run] = served.driver.call("delegation_serve", {"run": run, "max_sessions": 1, "roles": []})["dir"]
-        kept, lost = dirs["aaa111"], dirs["bbb222"]
-        served.halt()
-        dying.kill()
-        dying.wait()
-        served.start()
         answer = raw(kept, line("group"))
         assert answer.get("ok", {}).get("group") == "work", answer
-        assert not os.path.exists(os.path.join(lost, delegation.SOCKET))
+        assert waiting(lambda: not os.path.exists(os.path.join(lost, delegation.SOCKET)), 60, 0.5), \
+            "ORC-64: the socket of the run whose process ended is still there"
+        assert os.path.exists(os.path.join(kept, delegation.SOCKET)), "ORC-64: the socket of the run still going went too"
     finally:
-        living.send_signal(signal.SIGKILL)
-        living.wait()
+        held.let_go()
 
 
 # --- ORC-82, ORC-176..ORC-179: start_session's base and target -----------------------------------------

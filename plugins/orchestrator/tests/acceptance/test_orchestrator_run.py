@@ -4,6 +4,7 @@ group's run with the orchestrator plugin (`--group test`, as the session daemon 
 driver running (as their user units start them, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container finds on its
 socket (ORC-216); and the agent's stage, which registers its MCP server."""
 import json
+import re
 import os
 import socket
 import subprocess
@@ -12,9 +13,11 @@ import time
 from pathlib import Path
 
 import pytest
-from support.harness import FakeDocker, host_environment
+from support.harness import FakeDocker
+from acceptance.services import host_environment
 
 from acceptance.delegation_service import DRIVER_UNIT, SERVICE_UNIT, Delegating, needs_split
+from acceptance.services import StandIn, shown
 
 from interfaces.driver.host import runs
 
@@ -55,6 +58,7 @@ def run_sh(sb, short_tmp):
     return run
 
 
+DELEGATION_SERVICE = "delegation"
 DELEGATION = ".local/state/claude-sandbox/delegation"  # ORC-59: the delegation service's directory in HOME
 
 
@@ -93,19 +97,19 @@ def test_ORC_61_ORC_59_a_group_run_has_the_service_open_its_socket_in_HOMEs_dire
 def test_ORC_160_ORC_61_bad_limits_stop_the_run_before_its_container_and_open_no_socket(run_sh, service, settings):
     """ORC-160: maxSessions no whole number from 1 on, or roles no list: an error message, the run
     stopped before its container starts; ORC-61: no socket asked for (no socket in the service's
-    directory but its own)."""
+    directory)."""
     done = run_sh("--group", "test", config=orchestrator(**settings))
     assert done.returncode != 0
     assert done.stderr.strip()
     assert done.created == []
     sockets = [p for p in service.root.rglob("*") if p.is_socket()] if service.root.is_dir() else []
-    assert [p for p in sockets if p != service.root / "daemon.sock"] == []
+    assert sockets == []
 
 
-def test_ORC_63_without_the_service_the_run_stops_naming_its_user_unit_and_install_sh(run_sh, short_tmp):
+def test_ORC_63_without_the_service_the_run_stops_naming_its_user_unit_and_install_sh(run_sh):
     """ORC-63: the service does not answer: an error naming the systemd user unit
     claude-sandbox-delegation.service and `./install.sh`, before the container starts."""
-    done = run_sh("--group", "test", config=orchestrator(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    done = run_sh("--group", "test", config=orchestrator())
     assert done.returncode != 0
     assert SERVICE_UNIT in done.stderr, f"ORC-63: the message names no {SERVICE_UNIT}:\n{done.stderr}"
     assert "./install.sh" in done.stderr, done.stderr
@@ -151,58 +155,24 @@ def test_ORC_296_a_driver_that_connects_within_10_s_lets_the_run_go_on(run_sh, r
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
 
 
-class Planted:
-    """A socket listening in `folder` as daemon.sock, counting the connections it is offered."""
-
-    def __init__(self, folder: Path, short: Path):
-        self.server = socket.socket(socket.AF_UNIX)
-        (link := short / "planted").symlink_to(folder)  # AF_UNIX paths are capped near 108 bytes
-        self.server.bind(str(link / "daemon.sock"))
-        self.server.listen(8)
-        self.server.settimeout(0.2)
-        self.connections = 0
-        self.stopped = threading.Event()
-        self.thread = threading.Thread(target=self._accept, daemon=True)
-        self.thread.start()
-
-    def _accept(self):
-        while not self.stopped.is_set():
-            try:
-                conn, _ = self.server.accept()
-            except (socket.timeout, OSError):
-                continue
-            self.connections += 1
-            conn.close()
-
-    def close(self):
-        self.stopped.set()
-        self.thread.join(5)
-        self.server.close()
-
-
-@pytest.mark.parametrize("how", ["a link", "open to others"])
-def test_ORC_87_an_unsafe_delegation_directory_refuses_the_run_without_connecting(run_sh, sb, short_tmp, how):
-    """ORC-87 (SECURITY.md): the delegation service's directory in HOME (ORC-59) a link, or open to
-    other users, with something listening there: the run is refused, naming the directory, before
-    its container starts, and nothing connects to what listens there."""
-    root = sb.home / DELEGATION
-    root.parent.mkdir(parents=True, exist_ok=True)
-    if how == "a link":
-        (real := sb.tmp / "real-delegation").mkdir(mode=0o700)
-        root.symlink_to(real)
-        planted = Planted(real, short_tmp)
-    else:
-        root.mkdir()
-        root.chmod(0o777)
-        planted = Planted(root, short_tmp)
-    try:
+@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
+def test_ORC_87_SEC_98_what_is_not_the_users_delegation_service_stops_the_run_and_is_sent_nothing(run_sh, sb, proof):
+    """ORC-87, SEC-98 (SECURITY.md): what answers at the delegation service's address gives no proof that it is the
+    user's, a wrong one, or one of another nonce: the run stops with an error message that names the service and its
+    address and says that what answers there is not the user's service, before its container starts, having sent it
+    neither a token nor anything of the run's environment: `hello` alone, with the caller's identity and a nonce."""
+    host_environment(sb.home, {"PATH": os.environ["PATH"]})
+    sb.env["OF_THE_RUN"] = "a-secret-of-the-runs-environment"
+    with StandIn(sb.home, DELEGATION_SERVICE, {"open_run": {"args": {}, "stream": False, "callers": ["driver"]}}, proof=proof) as theirs:
         done = run_sh("--group", "test", config=orchestrator())
-    finally:
-        planted.close()
-    assert done.returncode != 0
-    assert done.created == []
-    assert planted.connections == 0, "ORC-87: the run connected to what listens in an unsafe directory"
-    assert str(root) in done.stderr, f"ORC-87: the refusal names no {root}:\n{done.stderr}"
+        heard = list(theirs.heard)
+    assert done.returncode != 0 and done.created == [], f"ORC-87: the run went on:\n{done.stderr}"
+    assert shown(theirs.address) in done.stderr and "delegation" in done.stderr, f"SEC-98: {done.stderr}"
+    assert re.search(r"not (the user's|your)", done.stderr), f"SEC-98: not said that it is not the user's service:\n{done.stderr}"
+    assert heard, "the run never asked the delegation service"
+    for request in heard:
+        assert request.get("op") == "hello" and set(request.get("args") or {}) <= {"identity", "nonce"}, f"SEC-98: sent {request}"
+        assert "token" not in request and "a-secret" not in json.dumps(request), f"SEC-98: sent {request}"
 
 
 # What the run's container does with its socket (SVC-26, ORC-216), stood in for as the container starts:
@@ -336,13 +306,13 @@ def test_ORC_223_a_run_not_orchestrating_asks_the_service_for_nothing_and_has_no
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
     assert not [b for b in binds(done) if b.split(":")[1:2] == ["/run/delegation"]], binds(done)
     sockets = [p for p in service.root.rglob("*") if p.is_socket()] if service.root.is_dir() else []
-    assert [p for p in sockets if p != service.root / "daemon.sock"] == [], sockets
+    assert sockets == [], sockets
 
 
-def test_ORC_223_a_run_not_orchestrating_is_not_stopped_without_the_service(run_sh, short_tmp):
+def test_ORC_223_a_run_not_orchestrating_is_not_stopped_without_the_service(run_sh):
     """ORC-223: the orchestrator plugin enabled, the role not orchestrating, and no delegation service
     answering: the run is not stopped (no ORC-63 refusal), its container started."""
-    done = run_sh("--group", "test", config=plugin_only(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    done = run_sh("--group", "test", config=plugin_only())
     assert done.returncode == 0, done.stderr
     assert SERVICE_UNIT not in done.stderr and DRIVER_UNIT not in done.stderr, done.stderr
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
@@ -352,7 +322,7 @@ def test_ORC_224_ORC_50_a_role_orchestrating_without_the_plugin_runs_the_groups_
     """ORC-224, ORC-50: the role orchestrates the group, the orchestrator plugin not enabled for it,
     no delegation service answering: the group's run starts all the same (nothing refused), its
     container with no /run/delegation, the agent with no orchestrator MCP server."""
-    done = run_sh("--group", "test", config=orchestrates_only(), SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    done = run_sh("--group", "test", config=orchestrates_only())
     assert done.returncode == 0, done.stderr
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
     assert not [b for b in binds(done) if b.split(":")[1:2] == ["/run/delegation"]], binds(done)

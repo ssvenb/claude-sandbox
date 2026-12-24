@@ -44,6 +44,10 @@ class Driver:
     def address(self) -> tuple[str, int]:
         return address_of(self.home, DELEGATION[1])
 
+    def wire(self) -> Wire:
+        """A connection of the driver's, hello said."""
+        return greeted(self.address, token(self.home, "driver"))
+
     def call(self, op: str, args: dict):
         """The op's answer's `ok`, asserted to be one."""
         answer = self.ask(op, args)

@@ -19,13 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, checkout, host_environment, load
+from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, manifest, service_daemon,
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
+                                 host_environment, manifest, new_block, open_run, service_daemon,
                                  until)
-from interfaces.driver.host import sessions as held_sessions, views
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 DOCKER, Running, listed = vscode_run.DOCKER, vscode_run.Running, vscode_run.listed
@@ -39,14 +39,13 @@ POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may sta
 
 
 def polling_from(home: Path, root: Path) -> None:
-    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    """HOME's polling daemon, and the user's job executor beside it, started again from the checkout `root`, as their units
+    would run them there:
     its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
-    from acceptance.services import Daemon, manifest
     old = POLLING.pop(home, None)
     if old is not None:
         old.stop()
-    if manifest(POLL[0], root) is not None:
-        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+    POLLING[home] = service_daemon(home, POLL, {**os.environ, "HOME": str(home)}, root=root)
 
 
 @pytest.fixture
@@ -54,6 +53,7 @@ def home():
     """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
     default settings directory, and the host services' environment file. The services the server
     started are stopped at the end."""
+    block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     settings = path / ".config/claude-sandbox"
     (settings / "projects").mkdir(parents=True)
@@ -69,13 +69,7 @@ def home():
     for d in (sandbox, POLLING.pop(path, None)):
         if d is not None:
             d.stop()
-    state = path / ".local/state/claude-sandbox"
-    for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
-                 lambda: held_sessions.connect(state / "sessions").shutdown()):
-        try:
-            stop()
-        except Exception:  # noqa: BLE001 - none started, or gone already
-            pass
+    drop_block(block)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -444,7 +438,7 @@ def demo(home):
     port = served.server_address[1]
     run = "0a1b2c-00000000"
     try:
-        opened = ask_service(home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(home), "PATH": os.environ["PATH"]}})
+        opened = open_run(home, run, {"HOME": str(home), "PATH": os.environ["PATH"]}, DATA)
         assert "ok" in opened, f"open_run: {opened}"
         put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
             "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,

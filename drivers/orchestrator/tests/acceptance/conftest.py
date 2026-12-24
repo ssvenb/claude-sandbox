@@ -49,13 +49,13 @@ import http.server
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, load
 
-from acceptance.services import SANDBOX, Daemon, prepare, service_daemon
+from acceptance.services import (SANDBOX, Daemon, drop_block, drop_holds, host_environment, new_block, prepare,
+                                 service_daemon, shown)
 from acceptance.services import until as waiting
 from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, run_env, split
 
-from interfaces.driver.host import sessions
 
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
 
@@ -355,7 +355,6 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
 
     # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
     # service's, which the autouse fixture starts in this HOME where the checkout declares it.
-    held = sessions.connect()
     service = Delegating(home)
     w.service = service
     # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
@@ -415,12 +414,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
 
     def restart_polling():
         """HOME's polling daemon started again, as its unit starts it, with the environment the test
-        has made by now (a GITHUB_API_URL it set, say): its actions run with the daemon's (POLL-21)."""
-        from acceptance.services import POLL, Daemon
-        if daemon is None or daemon.poll is None:
-            return
-        daemon.poll.stop()
-        daemon.poll = Daemon(home, dict(os.environ), name=POLL[1], root=daemon.root, folder=POLL[0]).start()
+        has made by now (a GITHUB_API_URL it set, say), and the user's job executor, with whose its actions run (POLL-21)."""
+        if daemon is not None and daemon.poll is not None:
+            daemon.polling_again(dict(os.environ))
     w.restart_polling = restart_polling
     w.dir = opened["dir"]
     w.env = env
@@ -429,11 +425,6 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     proc.wait(10)
     service.stop()
     leave(dict(os.environ))
-    held.spawn = False
-    try:
-        held.shutdown()
-    except Exception:
-        pass
     gh.close()
 
 
@@ -449,8 +440,8 @@ class Delegation:
         self.it = Daemon(home, env, name=DELEGATION[1], folder=DELEGATION[0]) if split() else OrchestratorDriver(home, env)
 
     @property
-    def socket(self) -> Path:
-        return self.driver.socket
+    def address(self) -> str:
+        return shown(self.driver.address)
 
     @property
     def proc(self):
@@ -472,7 +463,7 @@ class Delegation:
         return self.proc.poll()
 
     def running(self, within: float = 20) -> bool:
-        """Whether it answers at HOME's socket within `within` s (False at once once it ended)."""
+        """Whether it answers at its address within `within` s (False at once once it ended)."""
         waiting(lambda: self.proc.poll() is not None or self.answers(), within, 0.2)
         return self.answers()
 
@@ -485,6 +476,7 @@ def delegation_home():
     """A HOME with a short path, as install.sh leaves it for the services (the environment file, the
     service key), its session daemon (the sandbox service's) answering; everything started in it
     stopped at the end."""
+    block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbd-", dir="/tmp"))
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR")}
     env.update(HOME=str(path), CLAUDE_SANDBOX_BROKER="")
@@ -501,6 +493,8 @@ def delegation_home():
         d.stop()
     if sandbox is not None:
         sandbox.stop()
+    drop_holds()
+    drop_block(block)
     shutil.rmtree(path, ignore_errors=True)
 
 

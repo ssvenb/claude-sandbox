@@ -16,12 +16,12 @@ import json
 import os
 import shutil
 import socket
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
+from acceptance.services import address_of, host_environment, token
 
 from interfaces.driver.host import views
 
@@ -147,21 +147,17 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             return Poll.project_file()
 
         @staticmethod
-        def start(plugins=(), folder=None, **config):
+        def start(plugins=(), **config):
             Poll.configure(plugins, **config)
             for name, value in sb._env({}).items():
                 monkeypatch.setenv(name, value)
             host_environment(sb.home, sb._env({}))
-            if as_unit() and credentials_service is not None:
-                # HOME's polling daemon started again now, as its unit starts it: with the environment
-                # the test made by now (os.environ, as a client starting it gave it before) and the
-                # environment file just written, whose settings directory it serves (INST-90, POLL-22).
-                from acceptance.services import POLL, Daemon
-                if credentials_service.poll is not None:
-                    credentials_service.poll.stop()
-                credentials_service.poll = Daemon(sb.home, dict(os.environ), name=POLL[1], root=credentials_service.root,
-                                                  folder=POLL[0]).start()
-            c = views.connect() if as_unit() else views.connect(folder or Poll.folder)
+            if credentials_service is not None:
+                # HOME's polling daemon and the user's job executor started again now, as their units start them: with
+                # the environment the test made by now and the environment file just written, whose settings directory
+                # they go by (INST-90, POLL-22), and with whose, the executor's, the jobs run (POLL-21).
+                credentials_service.polling_again(dict(os.environ))
+            c = views.connect()
             started.append(c)
             return c
 
@@ -179,17 +175,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             return [line.split()[2] for line in Poll.log() if line.startswith(f"call {plugin} ")]
 
     Poll.marks, Poll.root, Poll.sb = marks, root, sb
-    if as_unit():  # HOME's daemon's directory, whatever XDG_STATE_HOME says (POLL-23)
-        Poll.folder = sb.home / ".local/state/claude-sandbox/poll"
-    yield Poll
-    if as_unit():
-        return  # HOME's daemon, stopped with the test by the services' autouse fixture
-    for c in started:
-        c.spawn = False
-        try:
-            c.shutdown()
-        except (views.Failed, views.Refused, OSError):
-            pass
+    yield Poll  # HOME's daemon, stopped with the test by the services' autouse fixture
 
 
 def gone(pid: int) -> bool:
@@ -602,24 +588,15 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     c.get(poll.project)
     other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(theirs)}
     with pytest.raises(views.Refused) as refused:
-        views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+        views.connect(env=other_env).get(poll.project)
     assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
     # The connection ends with the refusal: a request after it is answered by no one.
-    conn = socket.socket(socket.AF_UNIX)
-    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
-    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-    link.symlink_to(poll.folder)
-    try:
-        conn.connect(str(link / "daemon.sock"))
-    finally:
-        link.unlink()
-        link.parent.rmdir()
-    conn.settimeout(10)
-    reader = conn.makefile("rb")
+    conn = socket.create_connection(address_of(sb.home, "poll"), timeout=10)
+    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
     assert b"Refused" in reader.readline()
     try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
     except OSError:
         pass
     assert ended(reader)
@@ -638,7 +615,7 @@ def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_serv
     c = poll.start(["a"])
     c.get(poll.project)
     other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings-link")}
-    view = views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+    view = views.connect(env=other_env).get(poll.project)
     assert isinstance(view, dict)
 
 
@@ -801,20 +778,11 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     poll.lister("a")
     c = poll.start(["a"])
     c.get(poll.project)
-    conn = socket.socket(socket.AF_UNIX)
-    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
-    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-    link.symlink_to(poll.folder)
-    try:
-        conn.connect(str(link / "daemon.sock"))
-    finally:
-        link.unlink()
-        link.parent.rmdir()
-    conn.settimeout(20)
-    reader = conn.makefile("rb")
+    conn = socket.create_connection(address_of(poll.sb.home, "poll"), timeout=20)
+    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
     assert b'"ok"' in reader.readline()
-    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}}).encode() + b"\n"
+    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}, "token": tok}).encode() + b"\n"
     try:
         conn.sendall(big)
     except OSError:
@@ -822,7 +790,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     answer = reader.readline()
     assert b"error" in answer and b'"ok"' not in answer, answer[:200]
     try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
     except OSError:
         pass
     assert ended(reader)

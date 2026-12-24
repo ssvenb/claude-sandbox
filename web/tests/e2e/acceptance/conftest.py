@@ -22,10 +22,10 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from support.harness import REPO, host_environment
+from support.harness import REPO
 from support.poll import leave
 
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import host_environment, SANDBOX, service_daemon
 
 sync_api = pytest.importorskip("playwright.sync_api")
 

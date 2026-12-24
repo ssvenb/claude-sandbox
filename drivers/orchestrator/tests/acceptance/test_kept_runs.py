@@ -9,7 +9,7 @@ stands them up (its `world` fixture), with two differences:
   record (~/.local/state/claude-sandbox/runs/<RUN_ID>.json) is what the sandbox itself keeps of it
   (SET-82, SET-83: its project, the branch it works on, its role, its parent); the run stops there
   (no credentials service answers) and tests/stubs/chat_run.py goes on as the session's agent;
-- HOME's polling service is one of the test's own (support.poll.Served), whose view of project app
+- HOME's polling service is one of the test's own (acceptance/polling.py's Served), whose view of project app
   lists an open pull request (status `pending`, not `done`) on branch fix/x, the branch the coder's
   session is started on: deleting that session's last session keeps its run (SVC-54).
 """
@@ -20,6 +20,8 @@ import time
 
 import pytest
 from support.harness import REPO, load
+
+from acceptance.polling import Served
 
 delegation_tests = load("drivers/orchestrator/tests/acceptance/test_delegation_service.py")
 world = delegation_tests.world  # the fixture, by name
@@ -60,7 +62,6 @@ def early(tmp_path, monkeypatch):
 def kept(early, world, short_tmp, monkeypatch):
     """`world` (test_delegation_service.py's) with real runs keeping their records, and a polling
     service of the test's own listing an open pull request on fix/x in project app's view."""
-    from support.poll import Served
     tmp = world.tmp
     (tmp / "settings.json").write_text(json.dumps(SYSTEM))
     for g in ("work", "home"):
@@ -72,7 +73,7 @@ def kept(early, world, short_tmp, monkeypatch):
     world.service.orchestrator.command([sys.executable, str(wrapper)])
     if world.polling is not None:
         world.polling.stop()  # the test's own in its place
-    served = Served(short_tmp, monkeypatch, env=world.env)
+    served = Served(short_tmp, monkeypatch, world.env)
     served.world.project("app", sources=(("github", "pulls", 3600),))
     served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
         {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": BRANCH, "status": "pending"}]}]})

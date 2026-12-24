@@ -12,11 +12,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 from acceptance.delegation_service import DELEGATION, OrchestratorDriver, needs_split
 from acceptance.installers import drivers
-from acceptance.services import (ADDRESSES, EXECUTOR, KEY, POLL, PORTS, SANDBOX, Daemon, StandIn, UsersExecutor, addresses,
+from acceptance.services import (host_environment, ADDRESSES, EXECUTOR, KEY, POLL, PORTS, SANDBOX, Daemon, StandIn, UsersExecutor, addresses,
                                  drop_block, has_executor, new_block, service_name, shown, until, write_tokens)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")

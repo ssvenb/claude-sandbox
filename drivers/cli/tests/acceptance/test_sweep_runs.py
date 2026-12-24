@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import SANDBOX, Wire, manifest
+from acceptance.services import ENVIRONMENT, SANDBOX, Wire, drop_block, manifest, new_block, shown
 from support.harness import FakeDocker
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
@@ -333,19 +333,26 @@ def test_SVC_60_a_kept_run_resumed_while_the_sweep_runs_is_not_deleted(machine):
 
 @contextlib.contextmanager
 def held_at_forget_run(service):
-    """While it lasts, `service` (a Daemon) is reached through a socket of the test's own, which passes every request
-    on but forget_run: that one it never answers. Yields the event set once a forget_run has come."""
-    path, real = service.socket, service.socket.with_name("real.sock")
+    """While it lasts, a relay of the test's own listens at the address of `service` (a Daemon) and passes every request
+    on to it, moved to another port, but forget_run: that one it never answers. Yields the event set once a forget_run has
+    come."""
     told, over = threading.Event(), threading.Event()
+    home, where = service.home, service.address
+    own, spare = (home / ENVIRONMENT).read_text(), new_block()
+    real = ("127.0.0.1", spare.ports[service.service])
 
     def serve(conn):
-        with conn, conn.makefile("rb") as lines, Wire(real) as onward:
+        with contextlib.suppress(OSError), conn, conn.makefile("rb") as lines, Wire(real, timeout=None) as onward:
             for line in lines:
                 if json.loads(line)["op"] == "forget_run":
                     told.set()
                     over.wait()
                     return
                 onward.send(line)
+                if json.loads(line)["op"] == "hold_run":  # a stream: whatever comes, until either end goes
+                    while (said := onward.recv_raw()):
+                        conn.sendall(said)
+                    return
                 conn.sendall(onward.recv_raw())
 
     def accept():
@@ -353,19 +360,22 @@ def held_at_forget_run(service):
             while True:
                 threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
 
-    listener = socket.socket(socket.AF_UNIX)
-    path.rename(real)
-    folder = os.open(path.parent, os.O_PATH | os.O_DIRECTORY)  # a path in an AF_UNIX address is at most 108 bytes
+    service.stop()
+    (home / ENVIRONMENT).write_text(own.replace(f"{service.service}={shown(where)}", f"{service.service}={shown(real)}"))
+    service.start()  # its environment file's address, which it alone reads now (INST-90)
+    listener = socket.create_server(where)
     try:
-        listener.bind(f"/proc/self/fd/{folder}/{path.name}")
-        listener.listen()
         threading.Thread(target=accept, daemon=True).start()
         yield told
     finally:
         over.set()
+        with contextlib.suppress(OSError):
+            listener.shutdown(socket.SHUT_RDWR)
         listener.close()
-        os.close(folder)
-        real.replace(path)
+        service.stop()
+        (home / ENVIRONMENT).write_text(own)
+        service.start()
+        drop_block(spare)
 
 
 def test_SVC_70_a_run_the_sweep_is_deleting_for_good_is_not_resumed(machine, credentials_service):

@@ -17,7 +17,7 @@ import shutil
 import time
 
 import pytest
-from support.harness import host_environment
+from acceptance.services import host_environment
 from support.web import STUB
 
 from acceptance.checkout import checkout

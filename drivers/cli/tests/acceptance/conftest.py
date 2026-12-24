@@ -11,7 +11,7 @@ import termios
 import time
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 from interfaces.driver.host import sessions
 
@@ -73,13 +73,11 @@ def state(sb, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
     host_environment(tmp_path / "daemon-home", os.environ)
     yield sb.home / ".local/state"
-    quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
-    quiet.spawn = False
+    quiet = sessions.connect(env=sb._env({}))
     try:
-        for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
+        for s in quiet.list():
             quiet.remove(s["id"])
-        quiet.shutdown()  # a session daemon a client started (before INST-142); the sandbox service's unit is the autouse fixture's
-    except Exception:  # noqa: BLE001 - nothing to stop
+    except Exception:  # noqa: BLE001 - nothing to remove
         pass
 
 
@@ -97,7 +95,7 @@ def cli(sb, state):
     opened = []
 
     class Cli:
-        held = sessions.connect(state / "claude-sandbox/sessions")
+        held = sessions.connect(env=sb._env({}))
         docker = fake
         cwd = sb.cwd
 
@@ -131,4 +129,4 @@ def cli(sb, state):
         if t.ours is not None:
             os.close(t.ours)
 
-from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+from acceptance.services import host_environment, credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

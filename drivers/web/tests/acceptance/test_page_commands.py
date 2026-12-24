@@ -3,9 +3,9 @@ MIR-12, MIR-13): a plugin's page commands (api.command), as its page asks for th
 server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=…]).
 
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
-runs only from the checkout the server runs from) with a plugin of the test's own ("pages") beside
-the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" resumes run 0a1b2c (run.sh fails, the session keeps its run id),
-whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
+runs only from the checkout the server and the executors run from) with a plugin of the test's own ("pages") beside
+the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
+run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
 ran."""
 import json
 import os
@@ -18,10 +18,10 @@ import urllib.parse
 import urllib.request
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, load
 
 from acceptance.checkout import checkout
-from acceptance.services import POLL, SANDBOX, service_daemon, token
+from acceptance.services import host_environment, POLL, SANDBOX, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -114,8 +114,6 @@ def pages(tmp_path, ui_dist):
     # And its polling service's, which makes the project's catalog the page commands come from (POLL-01:
     # no client starts one), of the server's checkout, whose plugins it runs (SEC-28).
     polling = service_daemon(tmp_path, POLL, env, root=own.root)
-    mirror = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c"
-    mirror.mkdir(parents=True)
     proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
@@ -127,12 +125,14 @@ def pages(tmp_path, ui_dist):
         except urllib.error.HTTPError as e:
             return e
 
-    sessions = {}
+    running = {}
 
     def session(run):
-        if run not in sessions:
-            sessions[run] = json.load(call("/api/sessions", json.dumps({"project": "proj", "kind": "resume", "run_id": run}).encode()))
-        return sessions[run]["id"]
+        """The session of the run `run`, which runs, open on the sandbox service (SBX-22): run ffffff has no mirror here."""
+        if run not in running:
+            running[run] = vscode_run.Running(tmp_path, env, run_id=run, root=own.root, mirror=run != "ffffff",
+                                              wait=lambda sid: vscode_run.listed(lambda path: json.load(call(path)), sid))
+        return running[run].id
 
     class Pages:
         pass
@@ -151,7 +151,8 @@ def pages(tmp_path, ui_dist):
         if "pages" in (said.get("plugins") or []):
             break
         time.sleep(0.1)
-    Pages.ask, Pages.log, Pages.mirror, Pages.tmp = staticmethod(ask), staticmethod(ran), mirror, tmp_path
+    Pages.ask, Pages.log, Pages.tmp = staticmethod(ask), staticmethod(ran), tmp_path
+    Pages.mirror, Pages.running = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c", running
     Pages.call, Pages.env = staticmethod(call), env
     yield Pages
     for s in json.load(call("/api/state"))["sessions"]:
@@ -227,11 +228,11 @@ def test_MIR_12_a_command_running_longer_than_20_s_answers_no_result(pages):
 
 @pytest.mark.parametrize("how", ["command", "server"])
 def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their_plugin_of_the_run(pages, how):
-    """SVC-67: run for a run whose session runs, a plugin's page command (api.command) and its server
+    """SVC-67, SVC-45: run by the run's executor for a run whose session runs, a plugin's page command (api.command) and its server
     (api.server) have the token of plugin:pages@<run> (SVC-25, SVC-29: the run's id on the services); SVC-32:
     in SANDBOX_SERVICE_TOKEN or on a descriptor it inherits, never on its command line."""
-    run = vscode_run.Running(pages.tmp, pages.env,
-                             wait=lambda sid: vscode_run.listed(lambda path: json.load(pages.call(path)), sid))
+    pages.ask("where")  # its session runs
+    run = pages.running["0a1b2c"]
     if how == "command":
         status, said = pages.ask("who")
         said = said.get("result")

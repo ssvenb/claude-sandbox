@@ -243,7 +243,7 @@ def read(store, shape, collection, key):
 @pytest.mark.parametrize("where", PLACES)
 def test_STO_12_an_item_an_installation_already_has_is_read_where_it_lies(home, opens, where):
     """STO-12: a file as the services kept it before there was a port, at the place ARCHITECTURE.md gives for its
-    collection, beside what is no item there (a socket's name, a lock, a run's other files): read, listed alone,
+    collection, beside what is no item there (the socket an older service left, a lock, a run's other files): read, listed alone,
     and put again there."""
     service, collection, shape, key, place = PLACES[where]
     field, value, data = item(where)

@@ -9,7 +9,6 @@ hostTokens entry minting HOST_TOKEN); the base asked about: lead/20261210-abc123
 import os
 import re
 import socket
-from pathlib import Path
 
 import pytest
 
@@ -278,11 +277,8 @@ def test_GH_32_github_not_answering_fails_saying_so_in_one_line(forge, monkeypat
     closed.close()
     monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{port}")
     daemon = request.getfixturevalue("credentials_service")
-    if daemon is not None and daemon.poll is not None:  # HOME's polling service started again with it
-        from acceptance.services import POLL, Daemon
-        daemon.poll.stop()
-        daemon.poll = Daemon(Path(os.environ["HOME"]), dict(os.environ), name=POLL[1], root=daemon.root,
-                             folder=POLL[0]).start()
+    if daemon is not None and daemon.poll is not None:  # HOME's polling service and executor started again with it
+        daemon.polling_again(dict(os.environ))
     answer, error = f.provided(op, arg)
     assert error is not None, answer
     assert error.strip() and "\n" not in error.strip(), error

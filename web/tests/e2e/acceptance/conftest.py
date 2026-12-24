@@ -25,7 +25,7 @@ from cryptography.x509.oid import NameOID
 from support.harness import REPO
 from support.poll import leave
 
-from acceptance.services import host_environment, SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, host_environment, service_daemon
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -198,6 +198,9 @@ def settings(tmp_path, browser, ui_dist, github):
     host_environment(tmp_path, env)
     # The sandbox service, as systemd has it answer: the server reads the runs' records from it (SBX-17).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
+    # And the polling service with the user's job executor beside it, which run what a plugin suggests for a setting
+    # (POLL-45, JOB-01): token-auth's, of what the stand-in GitHub says of the App.
+    polling = service_daemon(tmp_path, POLL, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", projects],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -247,8 +250,9 @@ def settings(tmp_path, browser, ui_dist, github):
     context.close()
     proc.terminate()
     proc.wait(10)
-    if sandbox is not None:
-        sandbox.stop()
+    for daemon in (polling, sandbox):
+        if daemon is not None:
+            daemon.stop()
     leave(env)
 
 

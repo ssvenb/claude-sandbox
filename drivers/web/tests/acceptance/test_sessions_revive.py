@@ -29,7 +29,7 @@ DOCKER_LATE = '#!/bin/sh\n[ "$1" != info ] && exit 0\n[ -e "{ready}" ] || exit 1
 SERVER = """
 import runpy, sys
 main, stub = sys.argv[1:3]
-sys.path[0:0] = [sys.argv[3]]
+sys.path[0:0] = [main.rpartition("/")[0], sys.argv[3]]  # main.py's own folder first, as running it puts it
 from interfaces.driver.host import runs
 runs.command = lambda: [stub]
 sys.argv = [main, "--port", "0"]

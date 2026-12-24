@@ -155,6 +155,10 @@ def pages(tmp_path, ui_dist):
     Pages.mirror, Pages.running = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c", running
     Pages.call, Pages.env = staticmethod(call), env
     yield Pages
+    # The runs' records go, so that their sessions' delete tells no other service of them (SVC-36): none answers here, and each
+    # would be waited for (SVC-08).
+    for record in (tmp_path / ".local/state/claude-sandbox/runs").glob("*.json"):
+        record.unlink()
     for s in json.load(call("/api/state"))["sessions"]:
         call(f"/api/sessions/{s['id']}", method="DELETE")
     proc.terminate()
@@ -240,9 +244,6 @@ def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their
         got = pages.call("/plugins/pages/0a1b2c/")
         status, body = got.status, got.read()
         said = json.loads(body)
-    # Asked: its record goes, so that its session's delete with the test tells no other service of the run
-    # (SVC-36), where none answers here.
-    (pages.tmp / ".local/state/claude-sandbox/runs/0a1b2c.json").unlink()
     assert status == 200 and said, (status, said)
     mine = token(pages.tmp, f"plugin:pages@{run.service_run}")
     assert said["tokens"] == [mine], f"SVC-67: the tokens the {how} was handed: {[t.rsplit('.', 1)[0] for t in said['tokens']]}"

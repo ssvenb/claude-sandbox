@@ -65,7 +65,7 @@ class Held:
         self.client = client
         self.lock = threading.Lock()  # over its connections
         self.asking = threading.Lock()  # one want at a time
-        self.line = None  # the wants' connection, once there is one: with its first request (SVC-85)
+        self.line = None  # the wants' connection, once something is wanted
         self.answers: queue.Queue = queue.Queue()
         self.pushes: queue.Queue = queue.Queue()
         self.conns: list = []
@@ -204,5 +204,5 @@ class Client(interface.Client):
         return self.call("suggest", plugin=plugin, group=group, value=json.dumps(value))
 
     def hold(self) -> Held:
-        """It connects with its first want, or subscription (SVC-85)."""
+        """It connects with its first want, or subscription."""
         return Held(self)

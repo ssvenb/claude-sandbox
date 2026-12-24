@@ -15,13 +15,14 @@ What it does for every service:
   - starts only where the host services' environment file (SVC-07), its directory and the state
     directory above it (SVC-11) and the user's service key (SVC-30) are safe, and listens on its
     address alone (SVC-71, SVC-12), a loopback one (SEC-96) that nothing else uses (SVC-74);
-  - answers a connection's requests in their order, hello first (SVC-14, SVC-15), with the proof that it
-    holds the service key where one is asked for (SEC-97), ping (SVC-16), a request that is not of the
-    wire's form (SVC-19), an op it has not (SVC-20) or a line longer than 1 MiB (SVC-22) with the error's kind;
-  - takes a request as the caller its token names (SVC-24, SVC-25, SVC-29), whatever address it comes from
-    (SEC-103), and refuses one without a token (SVC-75), a token that is not valid (SVC-28), a caller its op
-    does not declare (SVC-27) and a run's or a session's caller that asks about another, or whose run is not
-    open (SVC-31); a connection that brings no valid token within 10 s is ended (SEC-102);
+  - does each connection's handshake with the key of the caller it names (SEC-97, sealed.py), and ends one that does none
+    within 10 s (SEC-102), begins none (SVC-75) or has a key that is not that caller's (SVC-28), unanswered;
+  - answers a connection's requests in their order, hello first (SVC-14, SVC-15), ping (SVC-16), a request that
+    is not of the wire's form (SVC-19), an op it has not (SVC-20) or a line longer than 1 MiB (SVC-22) with
+    the error's kind;
+  - takes each as the caller the connection was made as (SVC-24, SVC-25), whatever address it comes from
+    (SEC-103), and refuses a caller its op does not declare (SVC-27) and a run's or a session's caller that asks
+    about another, or whose run is not open (SVC-31);
   - keeps the runs the driver opens (open_run, hold_run, close_run, forget_run: SVC-34..SVC-37), each a record
     `runs` of the service's namespace of the storage port (`namespace`, which the service opens itself,
     naming its own collections), closing one that no connection holds open any more, and taking back, when it
@@ -48,20 +49,19 @@ from pathlib import Path
 
 from common.host import SANDBOX, get_logger
 
-from .. import wire
+from .. import sealed, wire
 from ..wire import Error
 from .jobs import Jobs
 
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
 ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", wire.ADDRESSES, "CLAUDE_SANDBOX_LOG")
-CALLERS = ("driver", "plugin", "agent", "poll", "container", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
+CALLERS = ("driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
 WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
 RESTARTED = 30.0  # seconds it does after the daemon started (SVC-37)
-KNOWN = 10.0  # seconds a connection has to bring a request with a valid token (SEC-102)
+KNOWN = 10.0  # seconds a connection has to do its handshake (SEC-102)
 IN_USE = 5.0  # seconds an address that is in use is tried for (SVC-74)
 LOOK = 0.2  # seconds between two looks of a stream at whether its client or its run is gone
-HELLO = {"identity": ("string", False), "nonce": ("string", False)}  # what hello takes: a proof asked for (SEC-97)
 RUNS = {"runs": ("record", 1)}  # the open runs, by id, in the namespace of each service that keeps something (SVC-37)
 
 
@@ -95,7 +95,7 @@ DRIVER = Caller("driver", "the driver")
 
 
 def caller_of(identity: str) -> Caller:
-    """The caller a valid token's identity names (SVC-25)."""
+    """The caller an identity names (SVC-25)."""
     m = wire.IDENTITY.fullmatch(identity)
     if m["driver"]:
         return DRIVER
@@ -103,7 +103,8 @@ def caller_of(identity: str) -> Caller:
         return Caller(m["code"] if m["of"] else "poll", identity, m["name"], m["of"])
     if m["session"]:
         return Caller("holder", identity, session=m["session"])
-    return Caller("container" if m["container"] else "executor", identity, run=m["container"] or m["ran"])
+    kind = "container" if m["container"] else "sibling" if m["sibling"] else "executor"
+    return Caller(kind, identity, run=m["container"] or m["sibling"] or m["ran"])
 
 
 @dataclass
@@ -178,7 +179,9 @@ def check_args(op: Op, args: dict) -> None:
 
 def hung_up(conn) -> bool:
     """Whether the other end of a request's connection closed it: it sends nothing more before
-    its answer (what a long op looks at, to end what it does for it)."""
+    its answer (what a long op looks at, to end what it does for it). A run socket's is a plain one."""
+    if isinstance(conn, sealed.Sealed):
+        return conn.hung_up()
     try:
         return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
     except BlockingIOError:
@@ -325,7 +328,7 @@ class Service:
         self.server: socket.socket | None = None
         self.stopping = threading.Event()
         self.why = "asked to"  # why it stops (LOG-20)
-        self.op("hello", args=HELLO, callers=CALLERS)(lambda call, **asked: self.hello(**asked))
+        self.op("hello", callers=CALLERS)(lambda call: self.hello())
         self.op("ping", callers=CALLERS)(lambda call: "pong")
         self.op("open_run", args={"run": "string", "env": "object", **(run_args or {})}, callers=("driver",))(self._open_run)
         self.op("hold_run", args={"run": "string"}, callers=("driver",), stream=True)(self._hold_run)
@@ -352,14 +355,9 @@ class Service:
             return fn
         return register
 
-    def hello(self, identity: str | None = None, nonce: str | None = None) -> dict:
-        """What the service says of itself (SVC-15), with the proof a client asked for (SEC-97)."""
-        said = {"service": self.name, "v": wire.VERSION, "ops": {n: op.describe() for n, op in self.ops.items()}}
-        if identity is None and nonce is None:
-            return said
-        if identity is None or not wire.IDENTITY.fullmatch(identity) or nonce is None or not wire.NONCE.fullmatch(nonce):
-            raise Error("bad_request", "hello: a proof is asked for with a caller's identity and a nonce of 64 lowercase hexadecimal digits")
-        return {**said, "proof": wire.proof(self.sign(identity), self.name, nonce)}
+    def hello(self) -> dict:
+        """What the service says of itself (SVC-15)."""
+        return {"service": self.name, "v": wire.VERSION, "ops": {n: op.describe() for n, op in self.ops.items()}}
 
     def sign(self, identity: str) -> str:
         """The token of a caller it hands one: a job's (SVC-45), an executor's (JOB-02), a holder's (SBX-27)."""
@@ -604,21 +602,14 @@ class Service:
 
     # --- a request ------------------------------------------------------------------------------
 
-    def caller(self, request: dict) -> Caller:
-        token, op = request.get("token"), request.get("op")
-        if token is None:  # SVC-75
-            raise Error("refused", f"{op}: the request has no token, so it names no caller")
-        identity = wire.verify(token, self.key)
-        if identity is None:
-            raise Error("refused", f"{op}: the token is not valid")
-        return caller_of(identity)
+    def key_of(self, identity: str) -> bytes | None:
+        """The key a caller of that identity makes its connection with (SEC-97); None for what is no caller's (SVC-28)."""
+        return wire.key(self.sign(identity), self.name) if wire.IDENTITY.fullmatch(identity) else None
 
-    def handle(self, request, helloed: bool, on_run: str | None = None, known=lambda: None):
-        """One request's op, its call and its args, or the Error it is answered with. `on_run`: the run whose
-        run socket it came on (SVC-26: its caller is that run's container, whatever token it carries);
-        `known`, called once the request has shown a valid token."""
+    def handle(self, request, helloed: bool, caller: Caller):
+        """One request of `caller`'s connection: its op, its call and its args, or the Error it is answered with."""
         if not isinstance(request, dict):
-            raise Error("bad_request", "a request is one JSON object: {\"v\":1,\"op\":…,\"args\":{…}}")
+            raise Error("bad_request", "a request is one JSON object: {\"v\":2,\"op\":…,\"args\":{…}}")
         if request.get("v") != wire.VERSION or isinstance(request.get("v"), bool):
             raise Error("bad_request", f"the wire's version is {wire.VERSION}, not {json.dumps(request.get('v'))}")
         op_name, args = request.get("op"), request.get("args", {})
@@ -626,9 +617,7 @@ class Service:
             raise Error("bad_request", "a request names its op (\"op\": a string)")
         if not isinstance(args, dict):
             raise Error("bad_request", f"{op_name}: args is an object, not {_type_of(args)}")
-        if "token" in request and not isinstance(request["token"], str):
-            raise Error("bad_request", f"{op_name}: a token is a string")
-        unknown = set(request) - {"v", "op", "args", "token"}
+        unknown = set(request) - {"v", "op", "args"}
         if unknown:
             raise Error("bad_request", f"{op_name}: a request has no {', '.join(sorted(unknown))}")
         if not helloed and op_name != "hello":
@@ -636,14 +625,9 @@ class Service:
         op = self.ops.get(op_name)
         if op is None:
             raise Error("unknown_op", f"the {self.name} service has no op '{op_name}'")
-        if op_name in ("hello", "ping"):  # whoever asks: no caller of its own to be (SVC-15, SVC-16)
+        if op_name in ("hello", "ping"):  # whoever asks, its run open or not (SVC-15, SVC-16)
             check_args(op, args)
-            return op, Call(self, DRIVER, op_name), args
-        if on_run is not None:
-            caller = Caller("container", f"container@{on_run}", None, on_run)
-        else:
-            caller = self.caller(request)
-            known()
+            return op, Call(self, caller, op_name), args
         if caller.kind not in op.callers:
             raise Error("refused", f"{caller.identity} may not call {op_name}")
         check_args(op, args)
@@ -658,14 +642,22 @@ class Service:
                 raise Error("refused", f"{caller.identity} may not call {op_name}: its run is not open on the {self.name} service")
         return op, Call(self, caller, op_name, run), args
 
-    def connection(self, conn: socket.socket, on_run: str | None = None) -> None:
-        """A connection's requests, answered one at a time, in their order (SVC-14); on a run socket
-        (`on_run`: its run's id), each as that run's container's (SVC-26). One at the service's address that has
-        brought no valid token by KNOWN seconds is ended (SEC-102)."""
+    def accepted(self, conn: socket.socket) -> None:
+        """A connection to the service's address: its handshake done (SEC-97), then its requests. One that does none, or with
+        a key that is not the caller's it names, is ended unanswered (SVC-28, SVC-75, SEC-102), and said at debug alone."""
+        try:
+            tls, identity = sealed.server(conn, self.key_of, time.monotonic() + KNOWN)
+        except OSError as e:
+            named = getattr(e, "identity", None)
+            self.log.debug(f"the {self.name} service: a connection as {ascii(named[:200])} is ended: its handshake failed, its key is not valid ({e})"
+                           if named else f"the {self.name} service: a connection that did no handshake is ended ({e})")
+            conn.close()
+            return
+        self.connection(tls, caller_of(identity))
+
+    def connection(self, conn, caller: Caller) -> None:
+        """A connection's requests, each `caller`'s, answered one at a time, in their order (SVC-14)."""
         reader = wire.Lines(conn)
-        known = threading.Event()
-        if on_run is None:
-            threading.Thread(target=self._unknown, args=(conn, known), daemon=True).start()
         helloed = False
         closing: list = []  # what the ops asked to be called once the connection ends (Call.closing)
         client: dict = {}
@@ -685,7 +677,7 @@ class Service:
                         request = wire.decode(line)
                     except (ValueError, UnicodeDecodeError):
                         raise Error("bad_request", "a request is one line of JSON in UTF-8") from None
-                    op, call, args = self.handle(request, helloed, on_run, known.set)
+                    op, call, args = self.handle(request, helloed, caller)
                     call.conn, call.closing, call.client = conn, closing, client
                     if op.stream:
                         self._stream(conn, reader, op, call, args)
@@ -705,7 +697,6 @@ class Service:
         except OSError:
             return
         finally:
-            known.set()  # nobody waits for its token any more
             for fn in closing:
                 try:
                     fn()
@@ -716,14 +707,6 @@ class Service:
             except OSError:
                 pass
             conn.close()
-
-    @staticmethod
-    def _unknown(conn, known: threading.Event) -> None:
-        if not known.wait(KNOWN):
-            try:
-                conn.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
 
     def _stream(self, conn, reader, op: Op, call: Call, args: dict) -> None:
         """SVC-17, SVC-21: {"ok": snapshot}, an {"event"} a change, {"end": true}; the client gone,
@@ -786,7 +769,7 @@ class Service:
     # --- a run's sockets (SVC-26, SVC-39) ------------------------------------------------------------
 
     def listen(self, run: Run, folder: Path, name: str) -> Path:
-        """A run socket: `name` (0600) in `folder`, a directory of the run's own in the service's (made
+        """A run socket (no handshake there, until stage 4's part 4.4): `name` (0600) in `folder`, a directory of the run's own in the service's (made
         0700 where missing), whose every request is taken as the run's container's (container@<run>,
         SVC-26), until unlisten() or the run's close (SVC-35). One of that name there before (a
         restart's) is replaced. Its path."""
@@ -822,7 +805,7 @@ class Service:
                     conn, _ = server.accept()
                 except OSError:
                     return  # closed: unlisten()
-                threading.Thread(target=self.connection, args=(conn, run.id), daemon=True).start()
+                threading.Thread(target=self.connection, args=(conn, caller_of(f"container@{run.id}")), daemon=True).start()
         threading.Thread(target=accept, daemon=True, name=f"run {run.id}").start()
         return path
 
@@ -900,7 +883,7 @@ class Service:
                     break
                 time.sleep(0.05)
                 continue
-            threading.Thread(target=self.connection, args=(conn,), daemon=True).start()
+            threading.Thread(target=self.accepted, args=(conn,), daemon=True).start()
 
     def stop(self, why: str = "asked to"):
         if not self.stopping.is_set():

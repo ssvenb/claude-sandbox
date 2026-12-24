@@ -70,7 +70,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, failed_command, get_logger  # noqa: E402
-from services.interface.server import CALLERS, HELLO, Ending, Error, Service  # noqa: E402
+from services.interface.server import CALLERS, Ending, Error, Service  # noqa: E402
 from services.interface.server.jobs import Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 
@@ -215,7 +215,7 @@ class Poll(Service):
         self.workers: set = set()  # every job worker it started that runs
         self.closing = threading.Event()
         optional = ("string", False)
-        self.op("hello", args={**HELLO, "settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
+        self.op("hello", args={"settings_dir": optional, "projects_dir": optional}, callers=CALLERS)(self._hello)
         self.op("get", args={"project": "string"})(bad(self.get))
         self.op("subscribe", args={"project": "string"}, stream=True)(self.subscribe)
         self.op("want", args={"project": "string", "plugin": optional, "source": optional,
@@ -352,12 +352,12 @@ class Poll(Service):
 
     # --- the ops -----------------------------------------------------------------------------------
 
-    def _hello(self, call, identity=None, nonce=None, settings_dir=None, projects_dir=None):
+    def _hello(self, call, settings_dir=None, projects_dir=None):
         if settings_dir is not None:
             call.client["settings_dir"] = settings_dir
             if self.settings_dir:
                 self.same_settings(settings_dir)
-        return self.hello(identity, nonce)
+        return self.hello()
 
     def ask(self, name) -> Project:
         """Project `name` of the projects directory, polled from now on (POLL-03). ValueError for

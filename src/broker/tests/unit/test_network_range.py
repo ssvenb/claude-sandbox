@@ -83,11 +83,13 @@ def route(prefix, *attributes):
     return message(network_range.NEWROUTE, body)
 
 
-def test_the_kernels_answer_is_read_route_by_route_without_the_default_one():
+def test_the_kernels_answer_is_read_route_by_route_without_those_of_half_the_address_space_or_more():
     out = struct.pack("=I", 3)
-    answer = (route(0, (5, socket.inet_aton("192.168.1.1")), (4, out)) + route(9, (15, out), (1, socket.inet_aton("10.128.0.0")), (4, out))
+    halves = [route(1, (1, socket.inet_aton(half)), (4, out)) for half in ("0.0.0.0", "128.0.0.0")]  # a VPN's, for the default route
+    answer = (b"".join(halves) + route(0, (5, socket.inet_aton("192.168.1.1")), (4, out)) + route(9, (15, out), (1, socket.inet_aton("10.128.0.0")), (4, out))
               + route(32, (1, socket.inet_aton("10.9.9.9"))))
-    found = [(ip_network("10.128.0.0/9"), 3), (ip_network("10.9.9.9/32"), 0)]
+    answer = route(2, (1, socket.inet_aton("0.0.0.0")), (4, out)) + answer
+    found = [(ip_network("0.0.0.0/2"), 3), (ip_network("10.128.0.0/9"), 3), (ip_network("10.9.9.9/32"), 0)]
     assert network_range.routes_in(answer) == (found, False)
     assert network_range.routes_in(answer + message(network_range.DONE, b"\0" * 4)) == (found, True)
     with pytest.raises(OSError):

@@ -2,8 +2,8 @@
 anything (INST-145): `network_range.py UNIT [CIDR]`, as root, says it on standard output.
 
 It is CIDR, install-host.sh's `--network-range`; else the one an earlier run wrote into the command of the broker's
-unit, UNIT; else the default. One that is none, or in which a route of this host lies (but the default route, in which
-everything lies, and those of the sandbox's own networks), is refused, and named with that route.
+unit, UNIT; else the default. One that is none, or in which a route of this host lies (but one of half the address
+space or more, the default route or a VPN's two halves in its place, and those of the sandbox's own networks), is refused, and named with that route.
 
 Standard library only, run with the system's python3 (`-I`) from root's copy of the checkout. The routes are asked of the
 kernel (rtnetlink), those of every routing table, a VPN's own among them: `ip` is none of the programs the host needs (INST-08).
@@ -52,7 +52,7 @@ def set_before(unit: Path) -> str | None:
 
 def routes_in(answer: bytes) -> tuple[list[tuple[ipaddress.IPv4Network, int]], bool]:
     """The routes of one of the kernel's answers, each as where it goes and the number of its interface (0: none), and
-    whether it was the last answer. The default route is left out."""
+    whether it was the last answer. Those of half the address space or more (/0, /1) are left out."""
     found = []
     while len(answer) >= 16:
         size, kind = struct.unpack_from("=IH", answer)
@@ -61,7 +61,7 @@ def routes_in(answer: bytes) -> tuple[list[tuple[ipaddress.IPv4Network, int]], b
         if kind == ERROR:
             code, = struct.unpack_from("=i", answer, 16)
             raise OSError(-code, "the kernel does not say its routes")
-        if kind == NEWROUTE and answer[17]:  # its destination's prefix: 0 for the default route
+        if kind == NEWROUTE and answer[17] > 1:  # its destination's prefix
             given, at = {}, 28
             while at + 4 <= size:
                 length, name = struct.unpack_from("=HH", answer, at)
@@ -73,7 +73,7 @@ def routes_in(answer: bytes) -> tuple[list[tuple[ipaddress.IPv4Network, int]], b
 
 
 def routes() -> list[tuple[ipaddress.IPv4Network, int]]:
-    """Every IPv4 route of this host, of all its routing tables, but the default route."""
+    """Every IPv4 route of this host, of all its routing tables, but those of half the address space or more."""
     found, last = [], False
     with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as kernel:
         kernel.settimeout(10)

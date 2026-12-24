@@ -121,8 +121,8 @@ def home(run):
     got = {"home": tried(lambda: run.agent_home())}
     got["again"] = tried(lambda: run.agent_home())
     if "ok" in got["home"]:
-        run.pass_mount(str(got["home"]["ok"]), "/home/node/.mine")
-        path = str(got["home"]["ok"])
+        run.pass_volume(got["home"]["ok"], "/home/node/.mine")
+        path = os.path.join(os.environ["HOME"], ".local/state/claude-sandbox/agent/homes/mine", run.env["RUN_ID"])  # RTM-13
         got["kept_before"] = sorted(os.listdir(path)) if os.path.isdir(path) else None
         old = os.path.join(path, "notes/a.txt")
         got["note_before"] = open(old).read() if os.path.isfile(old) else None
@@ -181,8 +181,8 @@ def service_run(sb):
 
 
 def test_AGS_02_AGS_03_AGS_04_the_agents_home_copy_is_made_copied_into_put_removed_and_pruned(cred, mine):
-    """AGS-02: run.agent_home() makes the run's copy at agent/homes/mine/<RUN_ID> (0700) and answers its
-    path (the same again), which the agent mounts; AGS-03: agent_home_copy copies a path of the user's
+    """AGS-02: run.agent_home() makes the run's copy, a volume of the runtime port, `home/mine/<RUN_ID>` (the same again), at
+    agent/homes/mine/<RUN_ID> (0700, RTM-13), which the agent mounts with pass_volume (PLG-71); AGS-03: agent_home_copy copies a path of the user's
     as cp -a does (a link as a link, a directory with all it holds, modes and times kept), leaving out
     the names `exclude` lists and replacing what the target held; AGS-04: agent_home_put puts a file,
     agent_home_remove removes one (one never put: nothing changes), agent_home_prune keeps only the
@@ -192,8 +192,9 @@ def test_AGS_02_AGS_03_AGS_04_the_agents_home_copy_is_made_copied_into_put_remov
     done = cred.ok(cred(config=mine.config, USER_SRC=str(src)))
     got = logged(done)
     copy = home_copy(cred.sb)
-    assert Path(answered(got, "home")) == copy, f"AGS-02: the home copy is at {got['home']}, not {copy}"
-    assert Path(answered(got, "again")) == copy
+    volume = f"home/mine/{cred.sb.env['RUN_ID']}"
+    assert answered(got, "home") == volume, f"AGS-02: the home copy is {got['home']}, not the volume {volume}"
+    assert answered(got, "again") == volume
     assert copy.is_dir() and stat.S_IMODE(copy.stat().st_mode) == 0o700, f"AGS-02: {copy}"
     assert f"{copy}:/home/node/.mine" in " ".join(done.seen.get("binds", [])), done.seen.get("binds")
     for what in ("put_old", "copy", "put", "put_drop", "put_b", "remove", "remove_none", "prune"):
@@ -227,7 +228,7 @@ def home(run):
     got["through_remove"] = tried(lambda: run.agent_home_remove("linked/out/victim.txt"))
     got["copy_dotdot"] = tried(lambda: run.agent_home_copy(os.environ["USER_SRC"], "../escaped", []))
     if "ok" in got["home"]:  # the link as agent_home_copy left it, before the put below replaces it
-        link = os.path.join(str(got["home"]["ok"]), "linked/out")
+        link = os.path.join(os.environ["HOME"], ".local/state/claude-sandbox/agent/homes/mine", run.env["RUN_ID"], "linked/out")
         got["linked_is_link"] = os.path.islink(link)
         got["linked_target"] = os.readlink(link) if os.path.islink(link) else None
     got["replace_link"] = tried(lambda: run.agent_home_put("linked/out", "now a file"))
@@ -294,7 +295,7 @@ def test_AGS_06_a_runs_home_copy_outlasts_its_close_and_the_daemons_restart_and_
     cred.service.agent.start()
     done = cred.ok(cred(config=mine.config, USER_SRC=str(src), ONLY_LOOK="1"))
     got = logged(done)
-    assert Path(answered(got, "home")) == home_copy(cred.sb)
+    assert answered(got, "home") == f"home/mine/{cred.sb.env['RUN_ID']}"
     assert got["note_before"] == "note a", f"AGS-06: the copy's files went: {got.get('kept_before')}"
 
 
@@ -316,7 +317,7 @@ def register(api):
 def home(run):
     got = tried(lambda: run.agent_home())
     if "ok" in got:
-        run.pass_mount(str(got["ok"]), "/home/node/.mine")
+        run.pass_volume(got["ok"], "/home/node/.mine")
     log(what="home", home=got)
 '''
 
@@ -331,7 +332,7 @@ def test_AGS_01_what_a_plugin_says_for_the_agent_and_the_agents_home_are_answere
     home = answered(logged(done, "home"), "home")
     assert logged(done, "agent")["provided"] == {"ok": True}, logged(done, "agent")
     spec = logged(done, "plugin")["spec"]
-    assert "ok" in spec and any(str(home) in e and "/home/node/.mine" in e for e in spec["ok"]), \
+    assert "ok" in spec and any(home in e and "/home/node/.mine" in e for e in spec["ok"]), \
         f"AGS-01: the agent's home as handed is not what agent_home_spec answers: {spec}"
     cred.sb.env["RUN_ID"] = "0d1e2f"
     done = cred.ok(cred("giver", config=mine.config))

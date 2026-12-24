@@ -5,14 +5,15 @@ service's `runtime` and `register_container`, spoken to on the service's socket 
     runtime {"op": <operation>, "args": {<field>: …}}     its answers, on the wire:
         workload.run      "name"             (detached: the wire has no terminal)
         workload.exec     {"exit": 0, "stdout": "…", "stderr": "…"}   text (UTF-8, U+FFFD for what is not)
-        workload.list     [{id, name, image, state, started, labels, ports, mounts}, …]
-        workload.inspect  {id, name, image, state, started, labels, ports, mounts}
+        workload.list     [{id, name, image, state, exit, started, labels, networks, ports, mounts}, …]
+        workload.inspect  {id, name, image, state, exit, started, labels, networks, ports, mounts}   (`ports` until
+                          stage 4's part 4.4, which publishes none any more)
         workload.log      "text"
         workload.remove   true | false
         image.build       {"exit": 0, "output": "…"}
         image.list        [{id, names, labels, created}, …]
         image.remove      ["id", …]
-        runtime.info      {"nested_containers": true | false}
+        runtime.info      {"nested_containers": true | false, "tun": true | false, "kvm": <a group's id> | false}
     register_container {"spec": <a workload>}              "name"
 
 What runs behind it is the port's one backend, stood in for: the user's own docker
@@ -63,7 +64,7 @@ class Broker:
     """A stand-in for the Docker broker (layer 1): a unix socket that keeps each operation asked on it
     (`.asked`) and answers the few these tests need."""
 
-    ANSWERS = {"sandbox.list": [], "image.list": [], "host.info": {"runtimes": ["runc", "sysbox-runc"], "version": "27.0"}}
+    ANSWERS = {"sandbox.list": [], "image.list": [], "host.info": {"runtimes": ["runc", "sysbox-runc"], "version": "28.0.4", "tun": False, "kvm": 4242}}
 
     def __init__(self):
         self.folder = Path(tempfile.mkdtemp(prefix="br-", dir="/tmp"))

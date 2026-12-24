@@ -4,6 +4,7 @@ vocabulary (ARCHITECTURE.md › The runtime port), asked as a plugin of a run as
 sandbox service's `runtime`), over a stand-in docker or a stand-in Docker broker, whose side of each
 operation the tests read back."""
 import os
+import stat
 import time
 
 import pytest
@@ -17,7 +18,7 @@ rt = load("src/services/tests/acceptance/runtime.py")
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 IMAGE = "claude-sandbox-probe"  # an image's name the sandbox may use
-WORKLOAD = {"id", "name", "image", "state", "started", "labels", "ports", "mounts"}
+WORKLOAD = {"id", "name", "image", "state", "exit", "started", "labels", "networks", "ports", "mounts"}  # `ports`: until stage 4's part 4.4
 BUILT = {"claude-sandbox.inputs": "d1"}  # what an image the sandbox's run built carries
 
 
@@ -65,8 +66,7 @@ FIELDS = {
     "features-net_admin": (["net_admin"], lambda b: "NET_ADMIN" in host(b).get("CapAdd", [])),
     "features-kvm": (["kvm"], lambda b: "/dev/kvm" in [d["PathOnHost"] for d in host(b).get("Devices", [])]),
     "features-nested_containers": (["nested_containers"], lambda b: host(b).get("Runtime") == "sysbox-runc"),
-    "network-none": ("none", lambda b: host(b)["NetworkMode"] == "none"),
-    "network-outbound": ("outbound", lambda b: host(b)["NetworkMode"] == "bridge"),
+    "networks-none": ([], lambda b: host(b)["NetworkMode"] == "none"),
     "ports": ([{"port": 5173, "host_ip": "127.0.0.1", "host_port": 49200}],
               lambda b: host(b)["PortBindings"] == {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49200"}]}),
     "unprivileged": (True, lambda b: host(b).get("CapDrop") == ["ALL"] and host(b).get("SecurityOpt") == ["no-new-privileges"]),
@@ -90,13 +90,16 @@ def test_RTM_01_SBX_11_a_workloads_field_reaches_its_container(port, field):
 
 @pytest.mark.parametrize("status, state", [("created", "waiting"), ("running", "running"), ("exited", "ended"), ("dead", "ended")])
 def test_RTM_01_inspect_answers_a_workload_in_the_ports_terms(port, status, state):
-    """RTM-01: workload.inspect answers exactly {id, name, image, state, started, labels, ports, mounts},
-    its state one of waiting, running and ended, its ports as a workload's field gives them."""
+    """RTM-01: workload.inspect answers exactly {id, name, image, state, exit, started, labels, networks,
+    ports, mounts}, its state one of waiting, running and ended, `exit` its exit status once it has ended, its ports as a workload's field gives them."""
     port.add("sandbox-abc123", status, {"claude-sandbox.probe": "x"},
+             State={"Status": status, "Running": status == "running", "StartedAt": "2026-12-23T10:00:00Z", "ExitCode": 7 if state == "ended" else 0},
              NetworkSettings={"Ports": {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49200"}]}})
     said = port.ok("workload.inspect", name="sandbox-abc123")
     assert isinstance(said, dict) and set(said) == WORKLOAD, f"RTM-01: {said}"
     assert (said["name"], said["state"]) == ("sandbox-abc123", state), said
+    assert said["exit"] == (7 if state == "ended" else None), f"RTM-01: {said}"
+    assert said["networks"] == {}, said
     assert said["labels"].get("claude-sandbox.probe") == "x", said
     assert said["ports"] == [{"port": 5173, "host_ip": "127.0.0.1", "host_port": 49200}], said
 
@@ -232,7 +235,7 @@ def test_RTM_02_with_a_brokers_socket_the_port_asks_the_broker_alone(make, broke
     """RTM-02: CLAUDE_SANDBOX_BROKER names a socket: the broker is asked, the user's own docker not."""
     port = make(environ={"CLAUDE_SANDBOX_BROKER": str(broker.path)})
     assert port.ok("workload.list") == []
-    assert port.ok("runtime.info") == {"nested_containers": True}  # what the broker's host lists
+    assert port.ok("runtime.info") == {"nested_containers": True, "tun": False, "kvm": 4242}  # what the broker says of its host
     assert broker.asked, "RTM-02: the broker was not asked"
     assert port.docker.calls() == [], f"RTM-02: the user's own docker was asked: {port.docker.calls()}"
 
@@ -255,16 +258,25 @@ NOT_IN_IT = {
     "op-sandbox.create": ("sandbox.create", GOOD, "sandbox.create"),
     "op-workload.start": ("workload.start", {"name": "x"}, "workload.start"),
     "op-host.info": ("host.info", {}, "host.info"),
-    "op-network.create": ("network.create", {"name": "x"}, "network.create"),
+    "op-network.inspect": ("network.inspect", {"name": "x"}, "network.inspect"),
     # a field the operation has not: Docker's names for one it has, and one of another operation
     "field-entrypoint": ("workload.run", {**GOOD, "entrypoint": "find"}, "entrypoint"),
     "field-tty": ("workload.run", {**GOOD, "tty": True}, "tty"),
     "field-privileged": ("workload.run", {**GOOD, "privileged": True}, "privileged"),
     "field-dockerfile": ("image.build", {"name": IMAGE, "dockerfile": "FROM scratch"}, "dockerfile"),
+    "field-network": ("workload.run", {**GOOD, "network": "outbound"}, "network"),  # `networks` in its place
+    "field-subnet": ("network.create", {"name": "x", "subnet": "10.0.0.0/8"}, "subnet"),
+    "field-internal": ("network.create", {"name": "x", "internal": False}, "internal"),
+    "field-driver": ("volume.create", {"name": "plugin/p/0a1b2c/x", "driver": "local"}, "driver"),
+    "field-mode": ("secret.put", {"name": "credentials/x", "key": "k", "data": "x", "mode": 420}, "mode"),
     "field-id": ("workload.inspect", {"id": "sandbox-abc123"}, "id"),
     # a value a field does not allow
     "value-feature": ("workload.run", {**GOOD, "features": ["sysbox"]}, "features"),
-    "value-network": ("workload.run", {**GOOD, "network": "bridge"}, "network"),
+    "value-networks": ("workload.run", {**GOOD, "networks": ["bridge"]}, "networks"),
+    "value-outbound": ("network.create", {"name": "x", "outbound": "yes"}, "outbound"),
+    "value-aliases": ("network.connect", {"network": "x", "name": "y", "aliases": "z"}, "aliases"),
+    "value-two-sources": ("workload.run", {**GOOD, "mounts": [{"source": {"volume": "plugin/p/0a1b2c/x", "secret": "sandbox/x"}, "target": "/m"}]}, "mounts"),
+    "value-start": ("workload.attach", {"name": "sandbox-abc123", "start": -1}, "start"),
     "value-command": ("workload.run", {**GOOD, "command": ["find"]}, "command"),
     "value-args": ("workload.run", {**GOOD, "args": "-delete"}, "args"),
     "value-mount-source": ("workload.run", {**GOOD, "mounts": [{"source": "/tmp", "target": "/m"}]}, "mounts"),
@@ -311,9 +323,16 @@ def test_RTM_04_what_the_backend_does_not_allow_is_refused_with_its_message(make
 # --- RTM-05: what the runtime offers ------------------------------------------------------------------------
 
 @pytest.mark.parametrize("runtimes, there", [("runc", False), ("runc sysbox-runc", True), ("runc sysbox", False)])
-def test_RTM_05_nested_containers_is_whether_docker_lists_sysbox_runc(make, runtimes, there):
-    """RTM-05: runtime.info answers {nested_containers}: whether docker's runtimes have `sysbox-runc`."""
-    assert make(runtimes=runtimes).ok("runtime.info") == {"nested_containers": there}
+def test_RTM_05_runtime_info_says_nested_containers_tun_and_kvm(make, runtimes, there):
+    """RTM-05: runtime.info answers exactly {nested_containers, tun, kvm}: whether docker's runtimes have `sysbox-runc`; whether the host has
+    the device /dev/net/tun; and the ID of the group /dev/kvm, a character device, belongs to, or false where there is none."""
+    def device(path):
+        try:
+            return stat.S_ISCHR(os.stat(path).st_mode)
+        except OSError:
+            return False
+    said = make(runtimes=runtimes).ok("runtime.info")
+    assert said == {"nested_containers": there, "tun": device("/dev/net/tun"), "kvm": os.stat("/dev/kvm").st_gid if device("/dev/kvm") else False}, f"RTM-05: {said}"
 
 
 # --- SEC-92: a workload's environment is secret ---------------------------------------------------------------

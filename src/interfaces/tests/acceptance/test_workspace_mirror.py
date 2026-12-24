@@ -19,22 +19,32 @@ from acceptance.services import host_environment
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
-# Asks for the mirror in its turn, and says what it and its later hooks saw.
-ASKER = '''
+# Asks for the mirror in its turn, and says what it and its later hooks saw: the volume it is answered (MIR-08), where that is on this
+# machine (`at()`: MIR-01's place, which no hook is told: the test's own knowledge), and whether its environment names that place.
+AT = '''
+import glob, os
+def at(run):
+    [found] = glob.glob(os.path.expanduser("~/.agent-workspaces/*-" + run.env["RUN_ID"]))
+    return found
+def told(run):
+    return str([k for env in (run.env, os.environ) for k, v in env.items() if "/.agent-workspaces/" in str(v)])
+'''
+ASKER = AT + '''
 def start(run):
-    print("SAW mirror " + run.workspace_mirror(), flush=True)
-    run.after_host_stages(lambda: print("SAW after " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
-    run.on_exit(lambda: print("SAW exit-asker " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
+    print("SAW volume " + str(run.workspace_mirror()), flush=True)
+    print("SAW mirror " + at(run), flush=True)
+    run.after_host_stages(lambda: print("SAW after " + str(run.workspace_mirror()), flush=True))
+    run.on_exit(lambda: print("SAW exit-asker " + told(run), flush=True))
 def register(api):
     api.on_start(start)
 '''
 
 # A plugin after the asker: what it is handed.
-LATER = '''
-import os
+LATER = AT + '''
 def start(run):
-    print("SAW later " + str(run.env.get("WORKSPACE_MIRROR")), flush=True)
-    run.on_exit(lambda: print("SAW exit-later " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
+    print("SAW later " + str(run.workspace_mirror()), flush=True)
+    print("SAW told " + told(run), flush=True)
+    run.on_exit(lambda: print("SAW exit-later " + told(run), flush=True))
 def register(api):
     api.on_start(start)
 '''
@@ -92,16 +102,18 @@ def test_MIR_01_the_mirror_is_named_after_the_repo_the_day_and_the_run(run, url,
     assert any(b.startswith(f"{expected}:/workspace") for b in binds), binds
 
 
-def test_MIR_08_the_mirrors_path_is_handed_to_the_asker_and_every_later_hook(run):
-    """MIR-08: WORKSPACE_MIRROR is the mirror's path for the plugin that asked (its later hooks) and
-    a later plugin's on_start and on_exit hooks."""
+def test_MIR_08_the_mirror_is_handed_as_a_volume_and_its_path_to_nobody(run):
+    """MIR-08: `run.workspace_mirror()` answers the plugin that asked, and every later hook that asks, the run's mirror, one volume,
+    `workspace/<RUN_ID>`; its path on this machine is in no hook's environment (there is no WORKSPACE_MIRROR), nor in the container's."""
     run.sandbox.plugin("asker", ASKER, priority=40)
     run.sandbox.plugin("later", LATER, priority=60)
     done = run(enabled("asker", "later"), "--run-id", "a1b2c4")
-    mirror = done.saw.get("mirror")
-    assert mirror and mirror.endswith("-a1b2c4"), done.stdout + done.stderr
-    for what in ("later", "after", "exit-asker", "exit-later"):
-        assert done.saw.get(what) == mirror, (what, done.saw, done.stderr[-2000:])
+    assert done.saw.get("volume") == "workspace/a1b2c4", done.stdout + done.stderr
+    assert done.saw.get("after") == done.saw.get("later") == "workspace/a1b2c4", (done.saw, done.stderr[-2000:])
+    for what in ("told", "exit-asker", "exit-later"):
+        assert done.saw.get(what) == "[]", f"MIR-08: {what}: the path is in {done.saw.get(what)}"
+    [body] = [b for b in FakeDocker(run.sb.tmp / "fake-docker").created() if b["name"] == "sandbox-a1b2c4"]
+    assert not [e for e in body["Env"] if ".agent-workspaces" in e or e.startswith("WORKSPACE_MIRROR")], "MIR-08: the container is told its path"
 
 
 # --- MIR-04, MIR-05 ---------------------------------------------------------------------------------
@@ -109,8 +121,8 @@ def test_MIR_08_the_mirrors_path_is_handed_to_the_asker_and_every_later_hook(run
 def test_MIR_04_the_mirror_is_removed_once_the_container_is_gone(run):
     """MIR-04: after the run, its mirror is gone, with what was written into it."""
     run.sandbox.plugin("asker", ASKER.replace(
-        'print("SAW mirror " + run.workspace_mirror(), flush=True)',
-        'm = run.workspace_mirror(); print("SAW mirror " + m, flush=True)\n'
+        'print("SAW mirror " + at(run), flush=True)',
+        'm = at(run); print("SAW mirror " + m, flush=True)\n'
         '    import pathlib; (pathlib.Path(m) / "sub").mkdir(); (pathlib.Path(m) / "sub/file").write_text("x")'))
     done = run(enabled("asker"), "--run-id", "a1b2c5")
     mirror = done.saw.get("mirror")
@@ -123,8 +135,8 @@ def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remo
     permission, and no image of the sandbox's to remove it as root): the run names the directory on
     its standard error and says `sudo rm -rf '<dir>'`."""
     run.sandbox.plugin("asker", ASKER.replace(
-        'print("SAW mirror " + run.workspace_mirror(), flush=True)',
-        'm = run.workspace_mirror(); print("SAW mirror " + m, flush=True)\n'
+        'print("SAW mirror " + at(run), flush=True)',
+        'm = at(run); print("SAW mirror " + m, flush=True)\n'
         '    import pathlib; d = pathlib.Path(m) / "locked"; d.mkdir(); (d / "f").write_text("x"); d.chmod(0o500)'))
     done = run(enabled("asker"), "--run-id", "a1b2c6")
     mirror = done.saw.get("mirror")
@@ -141,10 +153,11 @@ def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remo
 def test_MIR_03_a_resumed_run_reuses_the_directory_of_its_run_id_emptied(run):
     """MIR-03: --resume of run a1b2c7 (created before, SET-81), whose directory (of another day) holds
     a file: the mirror is that directory, emptied, not a new one."""
-    run.sandbox.plugin("asker", '''
-import json, os
+    run.sandbox.plugin("asker", AT + '''
+import json
 def start(run):
-    m = run.workspace_mirror()
+    run.workspace_mirror()
+    m = at(run)
     print("SAW mirror " + m, flush=True)
     print("SAW content " + json.dumps(sorted(os.listdir(m))), flush=True)
 def register(api):

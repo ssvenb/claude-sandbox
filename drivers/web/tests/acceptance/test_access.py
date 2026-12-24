@@ -610,17 +610,20 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     created = json.loads(Path(f"{docker}.create").read_text())
     assert created["name"] == CONTAINER
     assert created["Image"] == "claude-sandbox-vscode"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37, RTM-13)
     sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
     sockets = os.path.dirname(sock)
     opt = REPO / "plugins/vs-code/host"
     sources = {b.split(":")[0]: b for b in created["HostConfig"]["Binds"]}
-    assert set(sources) - {str(mirror), sockets, str(opt)} <= {
-        str(store / p) for p in ("data", "data/data", "data/data/User", "settings.json")}, sources
+    ours = {s: b for s, b in sources.items() if Path(s) == store or store in Path(s).parents}
+    assert any(b.split(":")[1] == "/data" and not b.endswith(":ro") for b in ours.values()), f"SBX-37: /data is no volume of the plugin's: {sources}"
+    # The user's settings, which nothing in the container may write (WEB-142): a file, or its directory, mounted read-only from outside the volumes.
+    settings = {s: b for s, b in sources.items() if b.split(":")[1] in ("/data/data/User/settings.json", "/data/data/User") and b.endswith(":ro")}
+    assert len(settings) == 1 and not set(settings) & set(ours), f"SBX-37, PLG-70: {sources}"
+    assert set(sources) - set(ours) - set(settings) == {str(mirror), sockets, str(opt)}, sources
     assert sources[str(mirror)] == f"{mirror}:{mirror}:rw"
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
     assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
-    assert f"{store}/settings.json:/data/data/User/settings.json:ro" in sources.values()
     # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
     assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
@@ -723,9 +726,9 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_direct
     assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
     under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
     assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
-    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
-    assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"
+    assert [Path(b.split(":")[0]).parent for b in at_data] == [store], f"WEB-142: /data is not the container's own data directory: {binds}"
 
 
 def test_WEB_252_vs_code_for_no_run_or_a_run_of_no_session_is_answered_502_with_the_reason(ui):

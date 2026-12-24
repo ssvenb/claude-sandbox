@@ -229,8 +229,9 @@ def test_AGS_12_AGT_79_a_run_deleted_for_good_has_every_agents_forget_run_hooks_
         if broken:
             Path(f"{agents.log_file}.broken").touch()
         assert "ok" in open_run(agents.home, RUN, {"HOME": str(agents.home), "RUN_ID": RUN_ID, "AGENT": "mine"}, AGENT[1])
-        copy = Path(ask(agents.home, "agent_home", {}, f"agent:mine@{RUN}", AGENT[1])["ok"])
-        assert copy.is_dir() and agents.home / STATE in copy.parents
+        assert ask(agents.home, "agent_home", {}, f"agent:mine@{RUN}", AGENT[1]) == {"ok": f"home/mine/{RUN_ID}"}, "AGS-02"
+        copy = agents.home / STATE / "agent/homes/mine" / RUN_ID  # RTM-13
+        assert copy.is_dir()
         assert "ok" in close_run(agents.home, RUN, AGENT[1])
         failed = agents.ok("forget_run", run=RUN)
         assert not copy.exists(), "AGS-05: the run's home copy is still there"

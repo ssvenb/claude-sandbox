@@ -62,7 +62,7 @@ def read_only_of(call) -> bool:
 def test_DM_01_DM_02_data_mounts_asks_the_sandbox_service_for_data_with_pass_data_dir(tmp_path, settings, read_only):
     """DM-01, DM-02, SBX-09: data-mounts' hook calls run.pass_data_dir("/data", read_only) once, read_only
     true where readOnly is true, and calls nothing else of the plugin API that hands the sandbox a mount
-    (no pass_mount, no sibling_pass: the sandbox service mounts it, in the siblings too)."""
+    (no pass_mount, no pass_volume, no sibling_pass: the sandbox service mounts it, in the siblings too)."""
     run = started(tmp_path, settings)
     asked = [c for c in run.made() if c[0] == "pass_data_dir"]
     assert len(asked) == 1, f"DM-01: data-mounts did not call run.pass_data_dir once: {run.made()}"
@@ -70,7 +70,7 @@ def test_DM_01_DM_02_data_mounts_asks_the_sandbox_service_for_data_with_pass_dat
     target = kwargs.get("container_dir", args[0] if args else None)
     assert target == "/data", f"DM-01: pass_data_dir at {target!r}, not /data"
     assert read_only_of(asked[0]) is read_only, f"DM-02: readOnly {settings}: read_only {read_only_of(asked[0])!r}"
-    others = [c for c in run.made() if c[0] in ("pass_mount", "sibling_pass")]
+    others = [c for c in run.made() if c[0] in ("pass_mount", "pass_volume", "sibling_pass")]
     assert others == [], f"DM-01: data-mounts mounts something itself: {others}"
 
 

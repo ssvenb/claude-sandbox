@@ -8,15 +8,18 @@ lay there while the run's container ran.
                                                             (ARCHITECTURE.md › Volumes and secrets on Docker)
     run.plugin_volume(name)                                 → `plugin/<plugin>/<RUN_ID>/<name>`"""
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import signal
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
-from acceptance.services import SANDBOX, ask
+from acceptance.services import SANDBOX, ask, open_run, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -295,3 +298,53 @@ def register(api):
     [own], [bind] = done.at("/home/node/.mine"), done.at("/data")
     assert (own["source"], bind["source"]) == (str(old), str(data)), f"RTM-13: {own}, {bind}"
     assert text(own) == text(bind) == {"from-before": b"kept"}
+
+
+# --- MIR-04, MIR-11: the mirrors are the sandbox service's to remove -------------------------------------------------
+
+def test_MIR_11_opening_a_run_removes_the_mirrors_of_runs_with_no_session(sandbox):
+    """MIR-11: a run opened on the sandbox service, by the driver's open_run alone: the mirrors of runs that have no running session are
+    gone, what lies there beside them (no run's by its name) stays."""
+    workspaces = sandbox.home / ".agent-workspaces"
+    orphans = [workspaces / "widget-20200101-0f0f0f", workspaces / "repo-20200102-1e1e1e"]
+    for place in (*orphans, workspaces / "the-users-own"):
+        (place / "src").mkdir(parents=True)
+        (place / "src/file").write_text("x")
+    assert "ok" in open_run(sandbox.home, "0a1b2c-1a2b3c4d", {"HOME": str(sandbox.home), "RUN_ID": "0a1b2c", "PATH": os.environ["PATH"]}, SANDBOX[1],
+                            agent="mine", plugins=[])
+    assert until(lambda: not [o for o in orphans if o.exists()], 10), f"MIR-11: left: {[o for o in orphans if o.exists()]}"
+    assert (workspaces / "the-users-own/src/file").exists(), "MIR-11: what is no run's mirror was removed"
+
+
+def test_MIR_04_the_mirror_goes_though_the_runs_process_and_its_job_were_killed(cred):
+    """MIR-04: the run's process, its executor and its job killed (SIGKILL) while its container ran, so that no hook of theirs is left to tidy: the sandbox
+    service, which sees that nothing holds the run any more, removes its mirror."""
+    cred.plugin("mirrors", COMMON + "\ndef register(api):\n    api.on_start(lambda run: log(what='mirror', name=run.workspace_mirror(), pids=[os.getpid(), os.getppid()]))\n")
+    hold = cred.sb.tmp / "hold"
+    proc = cred("mirrors", popen=True, HOLD=str(hold))
+    run_id = cred.sb.env["RUN_ID"]
+    try:
+        assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90) and proc.poll() is None, "the run never started"
+        [mirror] = (cred.sb.home / ".agent-workspaces").glob(f"*-{run_id}")
+        (mirror / "left").write_text("not pushed")
+        [job] = [e["pids"] for e in cred.log() if e["what"] == "mirror"]
+        mine = {proc.pid, *of_the_run(service_run(cred.sb)), *job}  # the job's supervisor among them, or the executor itself
+        for pid in mine:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        assert until(lambda: not mirror.exists(), 90), "MIR-04: the mirror of a run whose processes were killed is left"
+    finally:
+        hold.touch()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate(timeout=30)
+
+
+def of_the_run(run: str) -> list[int]:
+    """The processes that were handed a token of a caller of the run (its executor, its job and what they started)."""
+    found = []
+    for file in Path("/proc").glob("[0-9]*/environ"):
+        with contextlib.suppress(OSError):
+            if f"@{run}.".encode() in file.read_bytes():
+                found.append(int(file.parent.name))
+    return found

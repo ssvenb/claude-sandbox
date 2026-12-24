@@ -9,6 +9,7 @@ import contextlib
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
@@ -135,16 +136,30 @@ class Opened:
 
     def __init__(self, service, run: str, env: dict):
         self.service, self.run, self.env, self.opened, self.hold = service, run, env, None, None
+        self.plugins = None  # as open_run takes them, for a stage whose spec is the service's (support/plugins.py's hosted)
 
     def open(self):
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env, agent=self.env.get("AGENT"))
+                self.opened = self.service.open_run(self.run, self.env, agent=self.env.get("AGENT"), plugins=self.plugins)
                 self.relay = Relay()  # what the service says of its mirror, as a run's process hands it on (SBX-20)
                 self.hold = Hold(self.service.client, self.run, self.relay.heard)
+                self._ready()
             except Error as e:
                 raise Die(e.message) from None
         return self.opened
+
+    def _ready(self, within: float = 20.0) -> None:
+        """Once a run of its id from before has ended with all it had, until when no hook of this one's runs (SBX-26)."""
+        job, end = RunSandbox(signed(f"agent:{self.env.get('AGENT') or 'claude'}@{self.run}", self.env), self.env), time.monotonic() + within
+        while True:
+            try:
+                job.client.call("go_wait", wait=0)
+                return
+            except Error as e:
+                if e.kind != "refused" or time.monotonic() > end:
+                    raise
+            time.sleep(0.05)
 
     def close(self):
         if self.opened is not None:

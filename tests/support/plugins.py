@@ -23,6 +23,8 @@ from support.harness import REPO, host_config
 from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages as driver_stages, views
 from interfaces.plugin.host import api, plugins as plugin_interface
+from interfaces.service.host import helpers
+from interfaces.service.host.helpers import RemoteSpec
 from services.poll.host import daemon
 from support import stages as support_stages
 
@@ -256,10 +258,16 @@ def hosted(sb):
         stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-        s = Hosted(stage_env)
+        # A demo mounts what the plugins before it handed over, which it is to have been answered by the service (SBX-42): the spec
+        # is the service's too then, as a run's is; the others' stages open the run there only where a hook needs it.
+        demo = stage_env.get("SANDBOX_DEMO") == "1"
+        s = Hosted(stage_env, RemoteSpec(lambda identity: s.spec.state[helpers.SANDBOX](
+            identity or f"agent:{stage_env.get('AGENT') or 'claude'}@{credentials.run}"))) if demo else Hosted(stage_env)
         real = agents.resolve_agent(env) if agent_home else None
         agent_api = agents.load(real) if agent_home else None
         credentials = s.credentials = support_stages.on_the_service(s, agent_api, loaded)
+        if demo:
+            credentials.sandbox.plugins = [{"name": p.name, "sibling": p.sibling} for p in enabled]
         stages.append((s, credentials))
         try:
             if agent_home:

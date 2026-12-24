@@ -17,13 +17,17 @@ With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the ag
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
 """
+import base64
 import hashlib
 import hmac
 import json
 import os
 import queue
+import shutil
 import socket
+import ssl
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -61,8 +65,6 @@ if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from acceptance import sealed
     STATE = Path.home() / ".local/state/claude-sandbox"
     where = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
     RUN = f"{run_id}-{os.getpid():08x}"  # another each time, as a run's process makes its own
@@ -72,7 +74,12 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
         """The service's answer, and the connection it came on, left open."""
         key = (STATE / "service.key").read_bytes()
         token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
-        service = sealed.client(socket.create_connection((where[0], int(where[1]))), token, "sandbox")
+        # Sealed with the key the token gives there (SEC-97), by the standard library alone: this file is copied to where nothing of the tests' is.
+        psk = hmac.new(token.rpartition(".")[2].encode(), b"sandbox", hashlib.sha256).digest()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version, context.check_hostname = ssl.TLSVersion.TLSv1_3, False
+        context.set_psk_client_callback(lambda hint: (identity, psk))
+        service = context.wrap_socket(socket.create_connection((where[0], int(where[1]))))
         answers = service.makefile("rb")
         for request in ({"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": op, "args": asked}):
             service.sendall(json.dumps(request).encode() + b"\n")
@@ -84,8 +91,15 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
                      "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
                      **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})})
     holding = ask("hold_run", {"run": RUN})  # for as long as this process runs
-    if any((Path.home() / ".agent-workspaces").glob(f"*-{run_id}")):
-        ask("workspace_mirror", {}, f"plugin:git-workspace@{RUN}")
+    for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):  # emptied for the run (MIR-03), whose clone then fills it
+        with tempfile.TemporaryDirectory() as clone:
+            shutil.copytree(mirror, clone, symlinks=True, dirs_exist_ok=True)
+            ask("workspace_mirror", {}, f"plugin:git-workspace@{RUN}")
+            shutil.copytree(clone, mirror, symlinks=True, dirs_exist_ok=True)
+    # What vs-code's hook hands its container (plugins/vs-code/plugin.py), which starts with nothing it was not handed (SBX-42).
+    ask("turn", {"owner": "vs-code"}, f"agent:claude@{RUN}")
+    ask("sibling_pass", {"helper": "pass_files", "args": ["/data/data/User", {"settings.json": base64.b64encode(b"{}").decode()}]}, f"plugin:vs-code@{RUN}")
+    ask("turn", {}, f"agent:claude@{RUN}")
     at = {"collection": "run-records", "key": [run_id]}
     record, _ = ask("records", {"op": "record.get", "args": at})
     if record:  # its id on the services, kept with the run's record as run.sh keeps it

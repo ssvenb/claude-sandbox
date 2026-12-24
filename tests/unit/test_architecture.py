@@ -65,8 +65,8 @@ COMMON = "common"
 SERVICE_INTERFACE = "services/interface"
 SERVICE_CLIENT = "interfaces/service"
 # The service interface's parts, in place of a component's host/ and container/ sides: the server
-# half, the wire and a greeted connection (its client half is SERVICE_CLIENT).
-INTERFACE_PARTS = {"server", "wire.py", "connection.py", "__init__.py"}
+# half, the wire, the sealed connection and a greeted one (its client half is SERVICE_CLIENT).
+INTERFACE_PARTS = {"server", "wire.py", "sealed.py", "connection.py", "__init__.py"}
 # What a service declares of its unit beside its sides (SVC-02).
 SERVICE_MANIFEST = "service.json"
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
@@ -432,7 +432,7 @@ def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, line
 # …) are not anybody's: nothing in plugins/ or agents/ declares them.
 STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
-    REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
+    REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO PLUGIN_NAME PLUGIN_DIR AGENT_DIR
     SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
@@ -1128,8 +1128,8 @@ def test_SVC_51_a_write_of_the_web_uis_items_is_reported_naming_file_and_line(pa
 # --- SVC-51 (part 5): no host code writes in a place another owns ---------------------------------------
 #
 # A plugin or an agent writes no file on the host itself (SVC-50): every write in its plugin.py,
-# agent.py, host/ modules and the programs it ships there is one in another's place, but the vs-code
-# plugin's in its per-run data directory (VSCODE_OWN). A service writes its own directory alone: a
+# agent.py, host/ modules and the programs it ships there is one in another's place, but what of those runs in a
+# container alone (WRITES_IN_A_CONTAINER). A service writes its own directory alone: a
 # write of a service's module (or an interface's) that names another service's place is one. A write
 # is what Python does to the file system (WRITE_CALLS, WRITE_METHODS, an open to write) and each
 # file-writing command the code starts (WRITING_COMMANDS: through subprocess, os.system, os.popen,
@@ -1153,7 +1153,7 @@ STARTS = {f"subprocess.{f}" for f in ("run", "call", "check_call", "check_output
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
 WRAPPERS = {"sudo", "env", "nohup", "nice", "timeout", "exec", "command", "xargs"}  # what starts the command after it
 # Each service's place (SVC-10: its directory under ~/.local/state/claude-sandbox, the sandbox service's
-# the projects' data directories too, SBX-09) and what else SVC-50 gives it (the agent service: the
+# the projects' data and the plugins' volumes too, SBX-09, SBX-37) and what else SVC-50 gives it (the agent service: the
 # user's agent login file), by the folder of its modules.
 SERVICE_PLACES = {
     "src/services/agent/": r"claude-sandbox/agent\b|\.claude/\.credentials\.json",
@@ -1162,12 +1162,11 @@ SERVICE_PLACES = {
     "src/services/delegation/": r"claude-sandbox/delegation\b",
     "src/services/plugin_data/": r"claude-sandbox/plugin-data\b",
     "src/services/poll/": r"claude-sandbox/poll\b",
-    "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b",
+    "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b|claude-sandbox/plugins\b",
 }
-# The one named exception (SVC-50, DATA-10): the vs-code plugin's per-run data directory
-# (~/.local/share/claude-sandbox/vscode/<RUN_ID>): in vscode.py, what `data` (in the container, its
-# /data) and `mount_point` write under it, and each write that names it (`store`).
-VSCODE_OWN = {"plugins/vs-code/host/vscode.py": ({"data", "mount_point"}, re.compile(r"\bstore\b"))}
+# A function of a host/ program that writes no file on the host, for it runs in a container alone, by file: vscode.py is mounted into
+# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37).
+WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}}
 
 
 def is_host_program(path: str) -> bool:
@@ -1328,8 +1327,7 @@ def foreign_writes(path: str, text: str) -> list[str]:
     found = []
     for line, source, function in host_writes(path, text):
         if parts[0] in ("plugins", "agents"):  # a plugin or an agent: no file on the host is its own
-            own = VSCODE_OWN.get(path)
-            if own and (function in own[0] or own[1].search(source)):
+            if function in WRITES_IN_A_CONTAINER.get(path, ()):
                 continue
             found.append(f"{path}:{line}")
             continue
@@ -1340,8 +1338,7 @@ def foreign_writes(path: str, text: str) -> list[str]:
 
 
 def test_SVC_50_SVC_51_no_host_code_writes_in_a_place_another_owns():
-    """SVC-50, SVC-51: a plugin or an agent writes no file on the host itself (but the vs-code
-    plugin's per-run data directory), nor starts a command that does; a service writes in no other
+    """SVC-50, SVC-51: a plugin or an agent writes no file on the host itself, nor starts a command that does; a service writes in no other
     service's place. Each write found is named by its file and line."""
     wrong = [w for path in tracked() if is_host_program(path) for w in foreign_writes(path, (REPO / path).read_text())]
     assert not wrong, "written on the host by another than the place's owner (SVC-50): " + " ".join(wrong)

@@ -111,7 +111,7 @@ def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provide
     s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, REPO_URL="https://github.com/o/r")
     assert credentials_of(s) == {"github-token": "ghs-review", "github-token-all": "ghs --all-review",
                                  "github-permissions": "ghs --granted-review"}
-    assert not any("secret" in e or str(github.key) in e for e in s.spec.entries)  # TOK-59
+    assert not any("secret" in e.partition(":")[2] or str(github.key) in e for e in s.spec.entries)  # TOK-59
     assert "env:GITHUB_HOST=github.com" in s.spec.entries
 
 

@@ -1,0 +1,307 @@
+"""src/services/sandbox/host/own.py and the daemon's ops on it: what a run has of the runtime port beside its containers. Volumes and
+secrets are the port's own (its Docker adapter's folders, in this test's HOME); networks and containers a stand-in's."""
+import os
+import threading
+import time
+
+import pytest
+
+from acceptance.services import token
+from interfaces.service.host.client import Error
+from interfaces.service.host.sandbox import RunSandbox
+from orchestration.host import Failed, docker, runtime as port
+from services.sandbox.host import daemon as sandbox_daemon
+
+RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
+
+
+class Docker:
+    """Networks and containers the port was asked for; `.fails` {operation: its error}."""
+
+    def __init__(self):
+        self.networks, self.ran, self.fails = {}, [], {}
+
+    def __call__(self, env=None):
+        return Port(self, env)
+
+
+class Port:
+    def __init__(self, of, env):
+        self.of, self.real = of, port.Runtime(env)
+
+    def ask(self, op, args=None, **how):
+        given, of = port.check(op, args or {}), self.of
+        if op in of.fails:
+            raise of.fails[op]
+        if op == "network.create":
+            of.networks[given["name"]] = given
+        elif op == "network.list":
+            return [{**n, "members": []} for n in of.networks.values() if given["labels"].items() <= n["labels"].items()]
+        elif op == "network.remove":
+            return of.networks.pop(given["name"], None) is not None
+        elif op == "workload.run":
+            of.ran.append(given)
+            return given["name"]
+        elif op == "workload.remove":
+            return True
+        elif op.startswith(("volume.", "secret.")):
+            return self.real.ask(op, args)
+
+
+@pytest.fixture
+def world(home, env, serve, monkeypatch):
+    fake = Docker()
+    monkeypatch.setattr(sandbox_daemon, "Runtime", fake)
+    monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.2)
+    monkeypatch.setattr(docker.Adapter, "_cleared", lambda self, folder: (_ for _ in ()).throw(Failed("there is no image")))
+    return World(home, env, serve, fake)
+
+
+class World:
+    def __init__(self, home, env, serve, docker_):
+        self.home, self.env, self.serve, self.docker = home, env, serve, docker_
+        self.driver = RunSandbox(None, env)
+        self.start()
+
+    def start(self):
+        self.svc = self.serve(sandbox_daemon.Sandbox())
+
+    def open(self, run=RUN, **more):
+        env = {**self.env, "RUN_ID": run.partition("-")[0], "RUN_DATE": "20260102", "REPO_URL": "https://x/widget.git", **more}
+        self.driver.open_run(run, env, plugins=[{"name": "p", "sibling": True}, {"name": "q", "sibling": False}], agent="a")
+        assert self.svc.swept[run].wait(10)
+        return self.of(f"plugin:p@{run}")
+
+    def of(self, identity):
+        return RunSandbox(token(self.home, identity), self.env)
+
+    def mirror(self, name):
+        folder = self.home / ".agent-workspaces" / name
+        folder.mkdir(parents=True)
+        (folder / "f").write_text("x")
+        return folder
+
+
+def refused(fn, *args, **named) -> str:
+    with pytest.raises(Error) as e:
+        fn(*args, **named)
+    assert e.value.kind == "refused", e.value
+    return e.value.message
+
+
+def until(test, within=10):
+    end = time.monotonic() + within
+    while not test():
+        assert time.monotonic() < end, "it did not come to that"
+        time.sleep(0.01)
+
+
+# --- the mirror ---------------------------------------------------------------------------------------------------
+
+def test_the_runs_mirror_is_one_for_all_who_ask_and_goes_with_the_run(world):
+    p, q = world.open(), world.of(f"plugin:q@{RUN}")
+    assert p.workspace_mirror() == q.workspace_mirror() == p.workspace_mirror() == f"workspace/{RID}"
+    folder = world.home / ".agent-workspaces/widget-20260102-0a1b2c"
+    assert folder.is_dir() and world.svc.specs[RUN].entries == [f"volume:rw:/workspace:workspace/{RID}"]
+    (folder / "f").write_text("not pushed")
+    world.driver.close_run(RUN)
+    assert not folder.exists()
+
+
+def test_MIR_03_one_there_is_emptied_where_it_is_and_MIR_10_stops_the_run_where_it_cannot(world):
+    folder = world.mirror("old-20200101-0a1b2c")
+    p = world.open()
+    assert p.workspace_mirror() == f"workspace/{RID}" and os.listdir(folder.parent) == [folder.name] and os.listdir(folder) == []
+    world.driver.close_run(RUN)
+    folder = world.mirror("old-20200101-0a1b2c")
+    folder.chmod(0o500)
+    p = world.open()
+    try:
+        with pytest.raises(Error, match=f"{folder} has to be empty for the run to start.*sudo rm -rf '{folder}'"):
+            p.workspace_mirror()
+        assert world.svc.specs[RUN].entries == []
+    finally:
+        folder.chmod(0o700)
+
+
+def test_MIR_11_opening_a_run_removes_the_mirrors_of_those_that_are_over_and_no_others(world, monkeypatch):
+    world.open("111111-00000000")
+    monkeypatch.setattr(world.svc.sessions, "list", lambda: [{"run_id": "222222", "exit": None}, {"run_id": "333333", "exit": 0}])
+    folders = {n: world.mirror(f"w-20200101-{n}") for n in ("111111", "222222", "333333", "444444", RID)}
+    theirs = world.mirror("the-users-own")
+    world.open()
+    assert {n for n, f in folders.items() if f.exists()} == {"111111", "222222", RID} and theirs.exists()
+
+
+def test_the_jobs_hooks_wait_for_the_mirrors_of_before_to_be_gone(world, monkeypatch):
+    go, sweep = threading.Event(), world.svc.own.sweep
+    monkeypatch.setattr(world.svc.own, "sweep", lambda *args: (go.wait(10), sweep(*args)))
+    world.driver.open_run(RUN, {**world.env, "RUN_ID": RID}, plugins=[], agent="a")
+    agent = world.of(f"agent:a@{RUN}")
+    world.driver.go(RUN)
+    assert agent.go_wait(0) is False
+    go.set()
+    assert agent.go_wait(10) is True
+
+
+def test_a_mirror_a_run_that_was_ending_left_is_removed_by_the_next_daemon(world, monkeypatch):
+    p = world.open()
+    p.workspace_mirror()
+    p.pass_files("/x", {"k": "dg=="})
+    [folder] = (world.home / ".agent-workspaces").iterdir()
+    [secret] = (world.home / ".local/state/claude-sandbox/sessions/secrets").iterdir()
+    monkeypatch.setattr(world.svc.own, "clear", lambda run, said: time.sleep(60))  # it is killed there
+    threading.Thread(target=world.driver.close_run, args=(RUN,), daemon=True).start()
+    until(lambda: RUN in world.svc.ending and not world.svc.runs)
+    world.svc.stop()
+    assert folder.exists() and secret.exists()
+    world.start()
+    until(lambda: not folder.exists() and not secret.exists() and not world.svc.ending)
+    assert world.svc.store.ask("record.list", {"collection": "runs"}) == []
+
+
+# --- volumes: whose (PLG-71, SBX-37, SBX-42) -----------------------------------------------------------------------------
+
+def test_a_volume_is_passed_by_who_was_handed_it_alone(world):
+    p, q, agent = world.open(), world.of(f"plugin:q@{RUN}"), world.of(f"agent:a@{RUN}")
+    own = p.plugin_volume("data")
+    assert own == f"plugin/p/{RID}/data"
+    p.pass_volume(own, "/d", True)
+    for who, volume in ((q, own), (p, f"plugin/p/{RID}/none"), (p, f"workspace/{RID}"), (p, f"home/a/{RID}"), (agent, f"home/a/{RID}"),
+                        (agent, "home/a/ffffff"), (p, "/etc"), (p, "data/x")):
+        assert f"'{volume}' is no volume it was handed" in refused(who.pass_volume, volume, "/x")
+    (world.home / f".local/state/claude-sandbox/agent/homes/a/{RID}").mkdir(parents=True)  # the agent service made it
+    agent.pass_volume(f"home/a/{RID}", "/home/node/.a")
+    assert world.svc.specs[RUN].entries == [f"volume:ro:/d:{own}", f"volume:rw:/home/node/.a:home/a/{RID}"]
+
+
+def test_a_container_of_a_plugins_mounts_what_it_was_handed_writable_only_where_it_is_there(world):
+    p, q, agent = world.open(), world.of(f"plugin:q@{RUN}"), world.of(f"agent:a@{RUN}")
+
+    def runs(who, *mounts, **more):
+        spec = {"name": "sandbox-x", "image": "claude-agent:x", "mounts": [
+            {"source": {kind: name}, "target": f"/m{n}", "readonly": ro} for n, (kind, name, ro) in enumerate(mounts)], **more}
+        return who.register_container(spec)
+    agent.turn("p", "Plugin 'p'")
+    q_own = q.plugin_volume("d")
+    p.pass_data_dir("/data")
+    secret = p.sibling_pass("pass_files", ["/s", {"k": "dg=="}])
+    agent.turn()
+    data = "data/widget"
+    for mount in (("secret", secret, True), ("volume", data, True), ("volume", q_own, False), ("volume", f"workspace/{RID}", False)):
+        assert "mounts" in refused(runs, p, mount) and mount[1] in refused(runs, p, mount)  # nothing of it was answered it yet
+    assert q.plugin_spec(["p"]) == [f"secret:/s:{secret}", f"volume:ro:/data:{data}"]
+    runs(q, ("secret", secret, False), ("volume", data, True), ("volume", q_own, False), ("volume", f"home/a/{RID}", False))
+    assert "to write to" in refused(runs, q, ("volume", data, False))
+    for volume in (f"plugin/p/{RID}/d", "home/a/ffffff", f"home/b/{RID}", "data/other"):
+        assert f"was not handed '{volume}'" in refused(runs, q, ("volume", volume, True))
+    assert f"credentials/{RUN}" in refused(runs, q, ("secret", f"credentials/{RUN}", True))
+    assert len(world.docker.ran) == 1  # of those refused none
+    world.svc.stop()
+    world.start()  # what was handed whom is kept with the run
+    runs(q, ("secret", secret, True), ("volume", q_own, False))
+
+
+def test_SBX_40_SBX_41_a_plugin_asks_the_port_for_no_network_volume_secret_or_stream(world):
+    p = world.open()
+    for op, args in (("network.create", {"name": "n"}), ("network.list", {}), ("volume.path", {"name": f"workspace/{RID}"}), ("volume.remove", {"name": "data/x"}),
+                     ("secret.remove", {"name": "sandbox/x"}), ("workload.watch", {}), ("workload.attach", {"name": "x"})):
+        assert f"may not call runtime for {op}" in refused(p.runtime, op, args)
+    assert "no field 'subnet'" in refused(p.runtime, "network.create", {"name": "n", "subnet": "x"})  # what is wrong with it first (RTM-03)
+    for ask in (lambda **s: p.runtime("workload.run", s), lambda **s: p.register_container(s)):
+        assert "networks" in refused(ask, name="x", image="claude-agent:x", networks=[{"name": "n"}])
+    assert world.docker.ran == []
+
+
+def test_SBX_37_a_plugins_volumes_go_as_the_run_is_forgotten_and_no_other_runs(world):
+    p = world.open()
+    theirs = world.open("ffffff-00000000", RUN_ID="ffffff")
+    folder = world.home / ".local/share/claude-sandbox/plugins/p"
+    for who in (p, theirs):
+        who.plugin_volume("a")
+        who.plugin_volume("b")
+    world.driver.close_run(RUN)
+    assert sorted(os.listdir(folder / RID)) == ["a", "b"]
+    (folder / RID / "a/locked").mkdir()
+    (folder / RID / "a/locked/f").write_text("x")
+    (folder / RID / "a/locked").chmod(0o500)
+    with pytest.raises(Error, match="could not remove everything"):
+        world.driver.forget_run(RUN)
+    assert os.listdir(folder / RID) == ["a"]  # the other went
+    (folder / RID / "a/locked").chmod(0o700)
+    world.driver.forget_run(RUN)
+    assert os.listdir(folder) == ["ffffff"] and sorted(os.listdir(folder / "ffffff")) == ["a", "b"]
+
+
+# --- files ------------------------------------------------------------------------------------------------------------------
+
+def test_PLG_70_files_are_a_secret_of_their_own_which_goes_with_the_run(world):
+    p = world.open()
+    one, two = p.pass_files("/x", {"k": "dg=="}), p.pass_files("/x2", {"k": "dzI="})
+    folder = world.home / ".local/state/claude-sandbox/sessions/secrets"
+    assert one != two and {(folder / s.partition("/")[2] / "k").read_bytes() for s in (one, two)} == {b"v", b"w2"}
+    assert world.svc.specs[RUN].entries == [f"secret:/x:{one}", f"secret:/x2:{two}"]
+    for files in ({"../k": "dg=="}, {"k": "not base64!"}, {"k": 1}, {}):
+        with pytest.raises(Error) as e:
+            p.pass_files("/x", files)
+        assert e.value.kind == "bad_request"
+    world.driver.close_run(RUN)
+    assert os.listdir(folder) == []
+
+
+# --- networks ---------------------------------------------------------------------------------------------------------------------
+
+def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_each_and_NET_07_they_go(world):
+    p, agent = world.open(), world.of(f"agent:a@{RUN}")
+    for name, more in (("sandbox-demo", {"outbound": True}), ("sandbox-shut", {}), ("sandbox-too", {"outbound": False})):
+        p.register_container({"name": name, "image": "claude-agent:x", **more})
+    agent.staged()
+    [mine] = world.driver.container(RUN)["networks"]
+    assert world.driver.container(RUN)["networks"] == [mine]  # asked again, the same
+    demo, shut, too = world.docker.ran
+    [its] = demo["networks"]
+    assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {mine["name"], its["name"]}
+    assert all(n["outbound"] is True and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
+    world.driver.close_run(RUN)
+    assert world.docker.networks == {}
+
+
+def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
+    p, agent = world.open(), world.of(f"agent:a@{RUN}")
+    world.docker.fails["network.create"] = Failed("the address range 10.0.0.0/27 has no free /28 left")
+    agent.staged()
+    with pytest.raises(Error, match="no free /28 left"):
+        p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
+    with pytest.raises(Error, match="no free /28 left"):
+        world.driver.container(RUN)
+    assert world.docker.ran == [] and world.svc._tied(RUN) == {}
+
+
+def test_a_container_that_does_not_start_leaves_no_network(world):
+    p = world.open()
+    world.docker.fails["workload.run"] = Failed("no such image")
+    with pytest.raises(Error, match="no such image"):
+        p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
+    assert world.docker.networks == {}
+
+
+def test_outbound_is_true_or_false(world):
+    p = world.open()
+    assert "outbound" in refused(p.register_container, {"name": "x", "image": "claude-agent:x", "outbound": "yes"})
+
+
+def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_are_over_alone(world):
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    [open_] = world.driver.container(RUN)["networks"]
+    labels = world.docker.networks[open_["name"]]["labels"]
+    world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.run": "ffffff-0"}, "outbound": True}
+    world.docker.networks["theirs"] = {"name": "theirs", "labels": {**labels, "claude-sandbox.run": "ffffff-0", "claude-sandbox.home": "other"}, "outbound": True}
+    world.svc.stop()
+    world.docker.fails["network.list"] = Failed("Cannot connect to the Docker daemon")  # the machine boots
+    world.start()
+    time.sleep(0.3)
+    assert "over" in world.docker.networks
+    del world.docker.fails["network.list"]
+    until(lambda: "over" not in world.docker.networks)
+    assert set(world.docker.networks) == {open_["name"], "theirs"}

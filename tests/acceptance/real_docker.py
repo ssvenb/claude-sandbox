@@ -91,7 +91,8 @@ else:
 
 def docker(*args: str, check: bool = True, input: str | None = None, timeout: int = 300) -> str:
     done = subprocess.run(["docker", *args], capture_output=True, text=True, input=input, timeout=timeout,
-                          env={k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")})
+                          # The engine's own builder, whatever one CI's image job made: what it builds is there to run.
+                          env={**{k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")}, "BUILDX_BUILDER": "default"})
     assert not check or done.returncode == 0, f"docker {' '.join(args)}: {done.stderr}"
     return done.stdout
 

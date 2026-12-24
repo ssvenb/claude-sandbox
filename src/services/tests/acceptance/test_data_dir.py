@@ -228,6 +228,15 @@ def test_SEC_18_the_runs_container_gets_the_projects_own_data_directory_and_noth
         f"SEC-18: the run's container gets more of data/ than the project's own directory: {under}"
 
 
+def test_SEC_19_without_data_mounts_nothing_of_data_is_mounted(cred):
+    """SEC-19: data-mounts not switched on, the project's data directory there from an earlier run: nothing under
+    ~/.local/share/claude-sandbox/data is in the run's container."""
+    (cred.sb.home / DATA / "project").mkdir(parents=True)
+    done = cred.ok(cred())
+    binds = (the_runs_container(cred, done).get("HostConfig") or {}).get("Binds") or []
+    assert not [b for b in binds if b.startswith(str(cred.sb.home / DATA))], f"SEC-19: {binds}"
+
+
 # --- DM-04: a project's name that is no directory of its own -------------------------------------------
 
 @pytest.mark.parametrize("file, name", [(".json", ""), ("..json", "."), ("...json", "..")])

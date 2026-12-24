@@ -621,6 +621,7 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     settings = {s: b for s, b in sources.items() if b.split(":")[1] in ("/data/data/User/settings.json", "/data/data/User") and b.endswith(":ro")}
     assert len(settings) == 1 and not set(settings) & set(ours), f"SBX-37, PLG-70: {sources}"
     assert set(sources) - set(ours) - set(settings) == {str(mirror), sockets, str(opt)}, sources
+    assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
     assert sources[str(mirror)] == f"{mirror}:{mirror}:rw"
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
     assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"

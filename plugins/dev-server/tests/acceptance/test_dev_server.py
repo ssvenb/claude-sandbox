@@ -432,6 +432,19 @@ def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_sa
     assert at_data == [f"{data}:/data:ro"], binds
 
 
+def test_NET_04_NET_05_the_demo_asks_for_a_network_of_its_own_and_is_on_no_shared_bridge(sb, hosted, docker):
+    """NET-04, NET-05: the demo, whose code may fetch what it needs, is registered with a way out (`outbound`), which the sandbox service gives it as
+    a network of its own: not Docker's shared bridge, where every container of every run reached it, and not none. (What such a network
+    lets through: src/services/tests/acceptance/test_run_networks.py, on a real Docker.)"""
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}}})
+    stage = hosted("dev-server", SANDBOX_DEMO="1")
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    [created] = docker.created()
+    mode = created["HostConfig"].get("NetworkMode")
+    assert mode not in (None, "", "default", "bridge", "host", "none"), f"NET-04: the demo's network is {mode!r}"
+
+
 PASSES_DATA = """
 def register(api):
     api.on_start(lambda run: run.pass_data_dir("/elsewhere", False))

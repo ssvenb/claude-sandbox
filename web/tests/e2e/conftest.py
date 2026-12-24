@@ -127,7 +127,7 @@ def board(tmp_path, browser, ui_dist):
     # (a pull request opened by hand: Continue on this branch, WEB-316).
     record(tmp_path, RUN, branch=OWN, project="proj", works_on=OWN)
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
-           "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_DIR": str(sandbox),
+           "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)

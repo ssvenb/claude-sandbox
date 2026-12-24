@@ -658,9 +658,273 @@ def word(what):
     raise Refused(f"an attached container takes one of in (bytes), size ([rows, columns]) and signal (of {', '.join(map(str, sorted(SIGNALS)))})")
 
 
+OUTPUTS = ("out", "err")
+RECORDERS: dict = {}  # (Docker's socket, a container's id): the Recorder this process has of it
+recording = threading.Lock()
+
+
+class Opened:
+    """A request to Docker's API whose answer goes on, about the container `cid`: made at once, answered as it is read."""
+
+    def __init__(self, docker, cid, method, path, headers=None):
+        self.conn = _UnixHTTP(docker.engine_socket(), None)
+        self.resp = None
+        try:
+            self.conn.request(method, f"{ENGINE}/containers/{cid}{path}", headers=headers or {})
+        except (OSError, http.client.HTTPException) as e:
+            self.conn.close()
+            raise DockerFailed(f"Docker's API does not answer: {e}") from None
+
+    def answer(self):
+        """The response; Docker's word where it refuses it."""
+        if self.resp is None:
+            try:
+                self.resp = self.conn.getresponse()
+                said = None if self.resp.status in (101, 200) else json.loads(self.resp.read() or b"{}")
+            except (OSError, ValueError, http.client.HTTPException) as e:
+                raise DockerFailed(f"Docker's API does not answer: {e}") from None
+            if said is not None:
+                if self.resp.status == 404:
+                    raise NoSuchContainer(said.get("message") or "no such container")
+                raise said_no("docker attach", self.resp.status, said)
+        return self.resp
+
+    def _read(self, size):
+        """At most `size` bytes, once some came: b"" at the end. What an upgraded connection carries is past its response."""
+        return self.resp.fp.read1(size) if self.resp.status == 101 else self.resp.read1(size)
+
+    def output(self, tty):
+        """What it carries of a container's output, (which, bytes) each: raw of a terminal, else in Docker's frames (a header
+        of 8 bytes: which, size)."""
+        self.answer()
+        try:
+            while tty:
+                data = self._read(1 << 16)
+                if not data:
+                    return
+                yield "out", data
+            while True:
+                head = b""
+                while len(head) < 8:
+                    more = self._read(8 - len(head))
+                    if not more:
+                        return
+                    head += more
+                size = int.from_bytes(head[4:8], "big")
+                while size:
+                    data = self._read(min(size, 1 << 16))
+                    if not data:
+                        return
+                    size -= len(data)
+                    yield "err" if head[0] == 2 else "out", data
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise DockerFailed(f"docker stopped answering: {e}") from None
+
+    def close(self):
+        self.conn.hang_up()
+
+
+def logged(docker, cid, tty, follow):
+    """What Docker's log has of a container's output, from its first byte, in the order it was logged."""
+    log = Opened(docker, cid, "GET", f"/logs?follow={int(follow)}&stdout=1&stderr=1")
+    try:
+        yield from log.output(tty)
+    finally:
+        log.close()
+
+
+class Recorder:
+    """The latest output of a container, as it is printed, for its attachments (RTM-16). Docker logs a piece only at its
+    newline, at 16 KiB or at the program's end, and shows it at once only to who is attached already: what waits for its
+    newline when an attachment begins is to be had of neither. So this process attaches before it starts a container
+    (`from_start`), and keeps the last KEPT bytes in the order they came; what was printed before those is Docker's log's,
+    which holds each output's bytes up to there but for a last piece without its newline, which `before` has.
+
+    A container another process started (this one before it was restarted) has a late recorder: it follows the log, and goes
+    on with the live stream once it knows where in the output that begins: at the first newline after it was opened, which
+    is the first one logged since, for nothing was logged as it was opened."""
+
+    KEPT = 1 << 20
+    BEFORE = 1 << 16  # bytes of each output kept from before those: more than Docker holds back
+    TRIES = 5
+
+    def __init__(self, docker, cid, tty, from_start):
+        self.docker, self.cid, self.tty = docker, cid, tty
+        self.changed = threading.Condition()  # over what follows
+        self.events: list = []  # (which, bytes) from byte `base` of the whole output on
+        self.base, self.total = 0, 0
+        self.at = {which: 0 for which in OUTPUTS}  # each output's bytes before `base`
+        self.count = {which: 0 for which in OUTPUTS}  # and all of them
+        self.before = {which: b"" for which in OUTPUTS}
+        self.over, self.ended = False, 0.0
+        self.live = Opened(docker, cid, "POST", "/attach?stream=1&stdout=1&stderr=1", {"Upgrade": "tcp", "Connection": "Upgrade"}) if from_start else None
+        if self.live is not None:
+            self.live.answer()  # attached from here on
+        threading.Thread(target=self._record if from_start else self._follow, daemon=True).start()
+
+    # --- what is recorded -----------------------------------------------------------------------------
+
+    def _add(self, which, data):
+        """Called with `changed` held."""
+        if not data:
+            return
+        self.events.append((which, data))
+        self.count[which] += len(data)
+        self.total += len(data)
+        while self.total - self.base > self.KEPT and len(self.events) > 1:
+            old, gone = self.events.pop(0)
+            self.base += len(gone)
+            self.at[old] += len(gone)
+            self.before[old] = (self.before[old] + gone)[-self.BEFORE:]
+        self.changed.notify_all()
+
+    def _record(self):
+        with contextlib.suppress(DockerFailed, NoSuchContainer):
+            for which, data in self.live.output(self.tty):
+                with self.changed:
+                    self._add(which, data)
+        self._over()
+
+    def _over(self):
+        if self.live is not None:
+            self.live.close()
+        with self.changed:
+            self.over, self.ended = True, time.monotonic()
+            self.changed.notify_all()
+        running = True
+        with contextlib.suppress(DockerFailed, NoSuchContainer, ValueError, LookupError):
+            running = bool(self.docker.docker_inspect(self.cid)["State"]["Running"])
+        if running:  # it was Docker that went, or the container is gone: whoever attaches next begins anew
+            with recording:
+                if RECORDERS.get((self.docker.engine_socket(), self.cid)) is self:
+                    del RECORDERS[(self.docker.engine_socket(), self.cid)]
+
+    # --- a late one --------------------------------------------------------------------------------------
+
+    def _counted(self):
+        found = {which: 0 for which in OUTPUTS}
+        for which, data in logged(self.docker, self.cid, self.tty, False):
+            found[which] += len(data)
+        return found
+
+    def _follow(self):
+        self.held = {which: b"" for which in OUTPUTS}  # what came live and has no place in the output yet
+        self.quiet = None  # each output's logged bytes as the live stream was opened
+        self.newline: dict = {}  # where in each the first newline logged after those is
+        self.place: dict = {}  # where in each the live stream goes on
+        with contextlib.suppress(DockerFailed, NoSuchContainer):
+            for _ in range(self.TRIES):
+                before = self._counted()
+                self.live = Opened(self.docker, self.cid, "POST", "/attach?stream=1&stdout=1&stderr=1", {"Upgrade": "tcp", "Connection": "Upgrade"})
+                self.live.answer()
+                if self._counted() == before:
+                    self.quiet = before
+                    threading.Thread(target=self._live, args=(self.live,), daemon=True).start()
+                    break
+                self.live.close()  # it prints lines all the while, which the log has at once
+                time.sleep(0.2)
+            seen = {which: 0 for which in OUTPUTS}
+            for which, data in logged(self.docker, self.cid, self.tty, True):
+                with self.changed:
+                    if self.quiet and which not in self.newline:
+                        n = data.find(b"\n", max(0, self.quiet[which] - seen[which]))
+                        if n >= 0:
+                            self.newline[which] = seen[which] + n
+                    self._add(which, data[max(0, self.count[which] - seen[which]):])
+                    seen[which] += len(data)
+                    self._placed(which)
+        self._over()
+
+    def _live(self, live):
+        with contextlib.suppress(DockerFailed, NoSuchContainer):
+            for which, data in live.output(self.tty):
+                with self.changed:
+                    if len(self.held[which]) <= self.KEPT:  # else no newline for long: the log's 16 KiB pieces have to do
+                        self.held[which] += data
+                    self._placed(which)
+
+    def _placed(self, which):
+        """Called with `changed` held."""
+        if which not in self.place:
+            n = self.held[which].find(b"\n")
+            if n < 0 or which not in self.newline or len(self.held[which]) > self.KEPT:
+                return
+            self.place[which] = self.newline[which] - n
+        behind = self.count[which] - self.place[which]
+        if behind >= 0:  # else the log is still on its way there
+            self._add(which, self.held[which][behind:])
+            self.place[which] += len(self.held[which])
+            self.held[which] = b""
+
+    # --- what an attachment reads --------------------------------------------------------------------------
+
+    def read(self, start, closed):
+        """The output from its byte `start` on, (which, bytes) each, until it is over or `closed()` (see wake). What Docker's
+        log has of it comes in the log's order, the rest as it was printed; a reader's place is one in each output, so that
+        nothing is lost or doubled where the one order goes over into the other, however far behind the reader is."""
+        skip, mine = start, {which: 0 for which in OUTPUTS}
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: closed() or self.over or self.count != mine)
+                if closed() or self.count == mine:
+                    return
+                if skip >= self.base and not any(mine.values()):  # all of what is before is left out: it need not be read
+                    skip, mine = skip - self.base, dict(self.at)
+                at, before = dict(self.at), dict(self.before)
+                events = list(self.events)
+            older = self._older(at, before, dict(mine)) if any(mine[which] < at[which] for which in OUTPUTS) else ()
+            for which, data in older:
+                mine[which] += len(data)
+                if skip < len(data):
+                    yield which, data[skip:]
+                skip = max(0, skip - len(data))
+            for which, data in events:
+                data, at[which] = data[max(0, mine[which] - at[which]):], at[which] + len(data)
+                mine[which] += len(data)
+                if skip < len(data):
+                    yield which, data[skip:]
+                skip = max(0, skip - len(data))
+
+    def _older(self, counts, before, got):
+        """Each output from its byte `got` to `counts`, where what is kept begins: what the log has of it, then what waited
+        for its newline there."""
+        while True:
+            seen = {which: 0 for which in OUTPUTS}
+            for which, data in logged(self.docker, self.cid, self.tty, False):
+                new = data[max(0, got[which] - seen[which]):max(0, counts[which] - seen[which])]
+                seen[which] += len(data)
+                if new:
+                    got[which] += len(new)
+                    yield which, new
+            if all(counts[which] - got[which] <= len(before[which]) for which in OUTPUTS):
+                break
+            time.sleep(0.05)  # Docker is about to log it
+        for which in OUTPUTS:
+            if missing := counts[which] - got[which]:
+                yield which, before[which][-missing:]
+
+    def wake(self):
+        with self.changed:
+            self.changed.notify_all()
+
+
+def record(docker, cid, tty, from_start):
+    """This process's recorder of the container, begun where there is none, or as it is started (again); those of containers
+    long over let go of."""
+    key = (docker.engine_socket(), cid)
+    with recording:
+        if from_start:
+            RECORDERS.pop(key, None)
+        for old in [k for k, r in RECORDERS.items() if r.over and time.monotonic() - r.ended > 60]:
+            del RECORDERS[old]
+        if key not in RECORDERS:
+            RECORDERS[key] = Recorder(docker, cid, tty, from_start)
+        return RECORDERS[key]
+
+
 class Attachment:
-    """What the container `cid` printed from byte `start` on, in the order it printed it, then what comes, and at its
-    end {"exit": status}: iterated, {"out" | "err": bytes} each. send() hands it {"in": bytes}, {"size": [rows,
+    """What the container `cid` printed from byte `start` on, both outputs counted together, then what comes, as it comes, and
+    at its end {"exit": status}: iterated, {"out" | "err": bytes} each. send() hands it {"in": bytes}, {"size": [rows,
     columns]} and {"signal": number}, close() ends it from any thread; neither ends the container nor its input."""
 
     # What ends an attachment by its keys on Docker: a byte that no text in UTF-8 holds, so that none of the caller's does.
@@ -668,61 +932,43 @@ class Attachment:
 
     def __init__(self, docker, cid, start, tty):
         self.docker, self.cid, self.start, self.tty = docker, cid, start, tty
-        self.lock = threading.Lock()  # over what follows
-        self.conns: list = []
         self.closed = False
         self.typing = None  # the connection its input goes to, once there is any
         self.input = threading.Lock()  # one piece of input after the other
         self.ended: queue.Queue = queue.Queue()
+        self.waiting = Opened(docker, cid, "POST", "/wait?condition=not-running")  # before its output is read: it may be gone after
         try:
-            self.waiting = self._open("POST", "/wait?condition=not-running")  # before its output is read: it may be gone after
-            self.log = self._open("GET", "/logs?follow=1&stdout=1&stderr=1")
-        except DockerFailed:
-            self.close()
+            running = bool((docker.docker_inspect(cid).get("State") or {}).get("Running"))
+            with recording:
+                self.recorder = RECORDERS.get((docker.engine_socket(), cid))
+            if self.recorder is None and running:
+                self.recorder = record(docker, cid, tty, False)
+        except BaseException:
+            self.waiting.close()
             raise
         threading.Thread(target=self._wait, daemon=True).start()
 
-    def _open(self, method, path, headers=None):
-        conn = _UnixHTTP(self.docker.engine_socket(), None)
-        try:
-            conn.request(method, f"{ENGINE}/containers/{self.cid}{path}", headers=headers or {})
-            with self.lock:
-                if self.closed:
-                    raise DockerFailed("the attachment was closed")
-                self.conns.append(conn)
-        except (OSError, http.client.HTTPException) as e:
-            conn.close()
-            raise DockerFailed(f"Docker's API does not answer: {e}") from None
-        return conn
-
-    @staticmethod
-    def _answer(conn):
-        """The response of a request made; Docker's word where it refuses it."""
-        try:
-            resp = conn.getresponse()
-            if resp.status in (101, 200):
-                return resp
-            answer = json.loads(resp.read() or b"{}")
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            raise DockerFailed(f"Docker's API does not answer: {e}") from None
-        if resp.status == 404:
-            raise NoSuchContainer(answer.get("message") or "no such container")
-        raise said_no("docker attach", resp.status, answer)
-
     def _wait(self):
         try:
-            self.ended.put(json.loads(self._answer(self.waiting).read())["StatusCode"])
+            self.ended.put(json.loads(self.waiting.answer().read())["StatusCode"])
         except Exception as e:  # noqa: BLE001 - said by whoever reads the output to its end
             self.ended.put(e if isinstance(e, DockerFailed) else DockerFailed(f"docker does not say how the container ended: {e}"))
 
+    def _output(self):
+        if self.recorder is not None:
+            yield from self.recorder.read(self.start, lambda: self.closed)
+            return
+        left = self.start  # it has ended: the log has all of it
+        for which, data in logged(self.docker, self.cid, self.tty, False):
+            if self.closed:
+                return
+            if left < len(data):
+                yield which, data[left:]
+            left = max(0, left - len(data))
+
     def __iter__(self):
         try:
-            left = self.start
             for which, data in self._output():
-                if left >= len(data):
-                    left -= len(data)
-                    continue
-                data, left = data[left:], 0
                 yield {which: data}
             code = self.ended.get()
             if self.closed:
@@ -730,41 +976,11 @@ class Attachment:
             if isinstance(code, Exception):
                 raise code
             yield {"exit": code}
-        except (OSError, ValueError, http.client.HTTPException) as e:
-            if not self.closed:
-                raise DockerFailed(f"docker stopped answering: {e}") from None
         except DockerFailed:
             if not self.closed:
                 raise
         finally:
             self.close()
-
-    def _output(self):
-        """Its output, each piece with where it was printed: raw of a terminal, else in Docker's frames (a header of 8 bytes: which, size)."""
-        resp = self._answer(self.log)
-        while self.tty:
-            data = resp.read1(1 << 16)
-            if not data:
-                return
-            yield "out", data
-        while head := self._exactly(resp, 8):
-            size = int.from_bytes(head[4:8], "big")
-            while size:
-                data = resp.read1(min(size, 1 << 16))
-                if not data:
-                    return
-                size -= len(data)
-                yield "err" if head[0] == 2 else "out", data
-
-    @staticmethod
-    def _exactly(resp, size):
-        data = b""
-        while len(data) < size:
-            more = resp.read1(size - len(data))
-            if not more:
-                return b""
-            data += more
-        return data
 
     def send(self, what):
         """One word(); what comes too late, once the container has ended, goes nowhere."""
@@ -779,19 +995,23 @@ class Attachment:
 
     def _type(self, data):
         with self.input:
+            if self.closed:
+                return
             if self.typing is None:
-                conn = self._open("POST", f"/attach?stream=1&stdin=1&detachKeys={self.KEYS}", {"Upgrade": "tcp", "Connection": "Upgrade"})
-                self._answer(conn)
-                self.typing = conn
+                typing = Opened(self.docker, self.cid, "POST", f"/attach?stream=1&stdin=1&detachKeys={self.KEYS}",
+                                {"Upgrade": "tcp", "Connection": "Upgrade"})
+                typing.answer()
+                self.typing = typing
             with contextlib.suppress(OSError):
-                self.typing.raw.sendall(data)
+                self.typing.conn.raw.sendall(data)
 
     def close(self):
-        with self.lock:
-            self.closed = True
-            conns, self.conns = self.conns, []
-        for conn in conns:
-            conn.hang_up()
+        self.closed = True
+        self.waiting.close()
+        if self.typing is not None:
+            self.typing.close()
+        if self.recorder is not None:
+            self.recorder.wake()
         self.ended.put(None)
 
 
@@ -1084,6 +1304,9 @@ class Executor:
         if op == "sandbox.start":
             cid = self.resolve(a["id"])
             if not a["attach"]:
+                tty = bool((self.docker_inspect(cid).get("Config") or {}).get("Tty"))
+                with contextlib.suppress(DockerFailed, NoSuchContainer):  # attached to later all the same (a late recorder)
+                    record(self, cid, tty, True)
                 self.run(start_argv(a, cid))
                 self.started(cid)
                 return {}

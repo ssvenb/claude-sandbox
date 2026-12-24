@@ -271,7 +271,7 @@ Two ops of each service that has jobs, the executors' alone:
 
 | Op | Takes → answers |
 |---|---|
-| `jobs` | `running?`: the ids of the jobs it kept while the service was away (JOB-08), left out where there are none → a stream, whose events are `{"start": {id, kind, args, input?, env?, tokens, timeout?}}`, `{"say": {id, line}}` and `{"end": <id>}`; `conflict` where one of its identity is connected (JOB-10) |
+| `jobs` | `running?`: the ids of the jobs it kept while the service was away (JOB-08), left out where there are none → a stream, whose events are `{"start": {id, kind, args, input?, env?, tokens, timeout?}}`, `{"say": {id, line}}` and `{"end": <id>}`; `refused` where they name a run's job the service has given up (JOB-14); `conflict` where one of its identity is connected (JOB-10) |
 | `job` | `id`, and any of `out`, `err` (a part of what it printed, in base64), `exit` (its status, an integer; -N: killed by signal N) or `error` (`{kind, message}`: killed at its timeout, `timeout`; past 64 MiB, `too_large`; not started, `bad_request`), and `last` (`true`: the job is over) → nothing |
 
 `args` is a list of texts and `input` a text, the job's standard input; `tokens` is `{identity: token}`; `env` is there for a
@@ -313,6 +313,21 @@ service knows of a page's job (the run's mirror, the socket a server is to liste
   its processes 5 s after a SIGTERM (JOB-11), in which the gcp-vm broker sends its VM's deletion.
 - **A service that restarts** loses its calls in flight and their jobs (JOB-07, JOB-08); the polling service starts its workers
   anew. The run's job and the page servers go on. A run's executor that stays away counts as gone, and its job with it (JOB-12).
+- **Refused for good, or merely away** (JOB-13, JOB-14). Only the sandbox service's answer to a run's executor's `jobs` tells them apart:
+
+  | What the executor meets | Means | It |
+  |---|---|---|
+  | the kind `refused`, from a sandbox service that has proven itself | its job was taken as ended (JOB-12), or the service lost its state | stops trying, kills its jobs and what they started, exits with status 1, saying why |
+  | no answer, a connection that ends, no proof or a wrong one, `conflict` (JOB-10) or another kind | the service is away, or not the user's | keeps the run's job and page servers, tries again every second (JOB-08) |
+  | `refused` from another service | the run is not open there yet, or no more | tries again every second (JOB-05) |
+
+  So the sandbox service has the run open before it starts the run's executor, and a daemon that starts takes back its open and
+  closing runs before it listens: else it would refuse an executor whose run goes on. A resumed run has the ID it had, so an
+  executor given up before may come back to a run that is open anew. The run's job it names in `running` gives it away: the
+  service looks at that before it looks for another executor (`conflict`), and refuses. For the same reason the job is killed
+  without its `on_exit` hooks, which would tidy away what the resumed run now uses; what the job started still gets its
+  SIGTERM, and 5 s (JOB-11). A run's process that still runs is told by its own hold (SVC-78). The user's executor has no run,
+  and is never refused for good.
 - **No boundary yet.** The executors run as the user until stage 4, so a job can still read the user's files, the
   service key among them (SVC-33). Its environment and its memory hold no driver token.
 

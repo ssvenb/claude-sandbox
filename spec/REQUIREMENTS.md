@@ -1025,6 +1025,8 @@ what it moved; part 5 extends them to all host code and removes the last excepti
 - **JOB-10** If a job executor connects to a service while another of the same identity is connected there, then the service shall refuse it with the kind `conflict`, and the executor shall take no job from that service while the other is connected.
 - **JOB-11** When a run's job has ended, the run's executor shall send SIGTERM to every process the job started that still runs, and SIGKILL to each that runs 5 s later.
 - **JOB-12** If a run's executor holds no connection to the sandbox service for 10 s, or for the first 30 s after the sandbox service's daemon started, then the sandbox service shall take the run's job as ended (SBX-04) and, where its host stages are not done yet, have the run stop with an error message saying that its job ended, before its container starts.
+- **JOB-13** If the sandbox service, having proven itself (SEC-97), refuses the `jobs` of a run's executor with the kind `refused` (SVC-31, JOB-14: it has taken the run's job as ended, JOB-12, or no longer keeps the run), then the executor shall connect to no service again, kill each job it still runs, the run's job without running its `on_exit` hooks, end every process these started as JOB-11 says, and exit with status 1 and an error message naming the run and giving the service's reason; anything else (no answer, a connection that ends, no proof or a wrong one, an error of another kind, a refusal by another service) it shall take as a service that is away, and go on as JOB-05 and JOB-08 say.
+- **JOB-14** If the `jobs` of a run's executor names, among the jobs it kept running (JOB-08), a run's job that the sandbox service does not keep or has taken as ended (JOB-12), then the sandbox service shall refuse it with the kind `refused`, naming the run and saying that its job has been taken as ended, also where the run has been opened anew since and whether or not its new executor is connected (JOB-10).
 
 ### The client half
 
@@ -1284,7 +1286,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
   process the run's executor runs the run's hooks in: there is no bash stage beside it. They run when the run
   ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP; PLG-41, PLG-42), and also when the run's process is
   killed with SIGKILL, which the sandbox service notices within 10 s (SVC-34, SBX-04). They do not run when the
-  run's job itself is killed (SBX-05, or by hand): then the run's container may keep running (the Docker client
+  run's job itself is killed (SBX-05, JOB-13, or by hand): then the run's container may keep running (the Docker client
   only detaches) until the session is stopped (the session daemon removes it) or it is removed by hand. An exit
   hook is therefore best-effort: a plugin or agent shall leave only bounded or self-expiring leftovers where it
   does not run (the vpn plugin's NetBird service NB-05; gcp-vm's broker watches the run's job too, VM-81).

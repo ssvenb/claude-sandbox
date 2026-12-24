@@ -67,9 +67,9 @@ RANGE_VARIABLE = "CLAUDE_SANDBOX_NETWORK_RANGE"  # the range, where there is no 
 BLOCK = 28  # a network's prefix: 13 addresses for containers
 NETWORKS = 1024
 GATEWAY_MODES = tuple(f"com.docker.network.bridge.gateway_mode_ipv{v}" for v in (4, 6))
-# A container's log keeps every byte as it was printed (json-file's keeps text alone), and all of it (RTM-16): `local`
-# without the limits it has by default.
-LOG = {"Type": "local", "Config": {"max-size": "1024p", "max-file": "1", "compress": "false"}}
+# A container's log keeps every byte as it was printed (json-file's keeps text alone), and all of it (RTM-16): `local`, which
+# knows no "unlimited", with a size no disk has.
+LOG = {"Type": "local", "Config": {"max-size": "8000000t", "max-file": "1", "compress": "false", "mode": "blocking"}}
 # Docker's Engine API, as it is spoken here (20.10 and later: host-gateway).
 ENGINE = "/v1.41"
 DOCKER_SOCKET = "/var/run/docker.sock"

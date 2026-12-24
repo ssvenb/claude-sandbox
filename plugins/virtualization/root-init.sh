@@ -5,7 +5,19 @@
 # Docker: start the sandbox's own daemon. Root here is an unprivileged user on the host (Sysbox maps
 # it), and Sysbox gives /var/lib/docker a volume of its own, so dockerd runs as usual.
 if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ] && [ -x /usr/bin/dockerd ]; then
-  dockerd >/var/log/dockerd.log 2>&1 &
+  # The sandbox's resolver is a loopback address on its network, which the daemon would leave out of its containers'
+  # resolv.conf (VIRT-10). So a dnsmasq of the sandbox's own hands their questions on to it, and to whatever /etc/resolv.conf
+  # names later (a VPN's), at an address that is the sandbox's in every network of the daemon's (one kept for
+  # documentation, RFC 5737). The option takes the place of those of that file: with its `ndots:0` the daemon would keep
+  # names without a dot to itself.
+  _virt_dns=192.0.2.53
+  if ip address replace "$_virt_dns/32" dev lo && dnsmasq --conf-file=/dev/null --pid-file=/run/dnsmasq-virtualization.pid \
+       --listen-address="$_virt_dns" --bind-interfaces --cache-size=0 >>/var/log/dockerd.log 2>&1 </dev/null; then
+    dockerd --dns "$_virt_dns" --dns-opt timeout:5 >>/var/log/dockerd.log 2>&1 &
+  else
+    warn "virtualization: no resolver for the containers of the sandbox's own Docker: they may not find the names the sandbox does; see /var/log/dockerd.log"
+    dockerd >>/var/log/dockerd.log 2>&1 &
+  fi
   _virt_dockerd=$! _virt_i=0
   # Up to 30s; a daemon that exits (no Sysbox under it) ends the wait at once.
   until docker info >/dev/null 2>&1; do
@@ -18,7 +30,7 @@ if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ] && [ -x /usr/bin/dockerd ]; then
     sleep 1
   done
   [ -z "$_virt_dockerd" ] || echo "🐳 Docker daemon running, this sandbox's own"
-  unset _virt_dockerd _virt_i
+  unset _virt_dockerd _virt_i _virt_dns
 fi
 
 # KVM: make /dev/kvm usable by the agent user. Many distros ship it 0660 root:kvm, and the host's

@@ -12,7 +12,9 @@ following a link, but for what lies above the sandbox's own (~/.local/share may 
 workloads' to write, so a path in one is looked at a folder at a time too (RTM-12); without a broker, which opens each
 source once more itself, nothing holds it so until Docker has mounted it.
 
-Labels a volume was made with lie beside it (`.<its folder>.labels`), out of its workloads' reach; the services give none.
+The labels a volume was made with lie in ~/.local/state/claude-sandbox/volumes, out of its workloads' reach; a folder without
+such a file, one from before there were volumes, is a volume without labels. A run's mirror is found by the end of its
+folder's name, its RUN_ID; the rest of that name (MIR-01) comes from two labels, and is read back off it.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ import secrets
 import shutil
 import stat
 import threading
+import time
 from pathlib import Path
 
 from . import Failed, NotFound, Refused
@@ -46,6 +49,7 @@ OF_A_RUN = re.compile(rf".+-({RUN_ID})")  # a mirror's folder: <repo>-<date>-<RU
 REPO, DATE = "claude-sandbox.repo", "claude-sandbox.date"  # the labels a mirror's folder is named after, and read back off it
 # A service's folder for the secrets it names, in the state directory; a run's credentials lie where they always did.
 SERVICES = {"sandbox": "sessions", "agent": "agent", "plugin-data": "plugin-data", "credproxy": "credproxy", "delegation": "delegation"}
+LABELS = ("claude-sandbox", "volumes")  # under STATE: <the volume's name, a `/` as `+`>.json
 SECRET = re.compile(r"([a-z-]+)/([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})")
 changing = threading.Lock()  # a secret's values are the one service's whose it is, which is one process
 
@@ -123,15 +127,20 @@ class Volumes:
         m = MIRROR.fullmatch(name)
         if m is None:
             raise Refused(f"'{name}' is no volume's name")
-        there = sorted(p.name for p in self._folders(self.home / MIRRORS) if (of := OF_A_RUN.fullmatch(p.name)) and of[1] == m[1])
+        there = self._mirrors(m[1])
         if there:
             return self.home, (MIRRORS, there[0])
         if labels is None:
             return None
-        folder = f"{labels.get(REPO) or 'repo'}-{labels.get(DATE) or 'undated'}-{m[1]}"
-        if not re.fullmatch(r"[^/\0]{1,255}", folder):
-            raise Refused(f"the volume {name}: '{folder}' is no folder's name")
-        return self.home, (MIRRORS, folder)
+        repo, date = labels.get(REPO) or "repo", labels.get(DATE) or time.strftime("%Y%m%d", time.gmtime())
+        for label, value in ((REPO, repo), (DATE, date)):
+            if re.search(r"[/:\0]", value):
+                raise Refused(f"the volume {name}: its label {label} is part of a folder's name, without '/', ':' and NUL, not {value!r}")
+        return self.home, (MIRRORS, f"{repo}-{date}-{m[1]}")
+
+    def _mirrors(self, run_id: str) -> list[str]:
+        """The folders of that run's mirror, by name: one, but where something went wrong before."""
+        return sorted(p.name for p in self._folders(self.home / MIRRORS) if (of := OF_A_RUN.fullmatch(p.name)) and of[1] == run_id)
 
     @staticmethod
     def _folders(at: Path) -> list[Path]:
@@ -148,21 +157,20 @@ class Volumes:
         yield from (f"data/{p.name}" for p in self._folders(share / "data"))
         yield from (f"plugin/{p.name}/{r.name}/{v.name}" for p in self._folders(share / "plugins") for r in self._folders(p) for v in self._folders(r))
 
-    @staticmethod
-    def _labels_of(place) -> str:
-        return f".{place[1][-1]}.labels"
+    def _file(self, name: str) -> str:
+        return name.replace("/", "+") + ".json"
 
     def create(self, name: str, labels: dict) -> None:
         place = self._place(name, labels)
         if MIRROR.fullmatch(name):
             labels = {k: v for k, v in labels.items() if k not in (REPO, DATE)}
         with _said(f"the volume {name} cannot be made"):
+            there = os.path.lexists(place[0].joinpath(*place[1]))
             os.close(entered(*place, make=True))
-            if labels:
-                folder = entered(place[0], place[1][:-1], make=False)
+            if labels and not there:
+                folder = entered(self.home / STATE, LABELS, make=True)
                 try:
-                    if not os.path.lexists(place[0].joinpath(*place[1][:-1], self._labels_of(place))):
-                        put(folder, self._labels_of(place), json.dumps(labels).encode())
+                    put(folder, self._file(name), json.dumps(labels).encode())
                 finally:
                     os.close(folder)
 
@@ -171,12 +179,12 @@ class Volumes:
         for name in sorted(set(self._names())):
             try:
                 place = self._place(name)
-                file = place[0].joinpath(*place[1][:-1], self._labels_of(place))
+                file = self.home.joinpath(STATE, *LABELS, self._file(name))
                 its = json.loads(file.read_text()) if file.is_file() else {}
+                if MIRROR.fullmatch(name):
+                    its[REPO], its[DATE] = place[1][-1].rsplit("-", 2)[:2]
             except (Refused, OSError, ValueError, TypeError):
                 continue  # a folder that is no volume, or went meanwhile
-            if MIRROR.fullmatch(name) and len(of := place[1][-1].rsplit("-", 2)) == 3:
-                its = {**its, REPO: of[0], DATE: of[1]}
             if labels.items() <= its.items():
                 found.append({"name": name, "labels": its})
         return found
@@ -222,24 +230,30 @@ class Volumes:
             where = Path(self.within(name))
         except NotFound:
             return False
-        shutil.rmtree(where, ignore_errors=True)
-        if os.path.lexists(where):
-            why = ""
-            try:
-                self.cleared(str(where))
-            except (Failed, Refused, NotFound) as e:
-                why = f" ({e})"
-            shutil.rmtree(where, ignore_errors=True)
-            if os.path.lexists(where):
-                raise Failed(f"not everything in the volume {name} could be removed{why}: files of another user are left in {where}; "
-                             f"remove it with: sudo rm -rf '{where}'")
-        with contextlib.suppress(OSError):
-            (where.parent / f".{where.name}.labels").unlink()
+        m = MIRROR.fullmatch(name)
+        for folder in [where.parent / other for other in self._mirrors(m[1])] if m else [where]:
+            self._cleared(name, folder)
+        with contextlib.suppress(FileNotFoundError), _said(f"the volume {name}: its labels"):
+            self.home.joinpath(STATE, *LABELS, self._file(name)).unlink(missing_ok=True)
         if name.startswith("plugin/"):  # its run's folder and its plugin's, once they are empty
             with contextlib.suppress(OSError):
                 where.parent.rmdir()
                 where.parent.parent.rmdir()
         return True
+
+    def _cleared(self, name: str, folder: Path) -> None:
+        """The folder gone; Failed, naming it and how to remove it (MIR-05), where something of it is left."""
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.lexists(folder):
+            return
+        why = ""
+        try:
+            self.cleared(str(folder))
+        except (Failed, Refused, NotFound) as e:
+            why = f" ({e})"
+        shutil.rmtree(folder, ignore_errors=True)
+        if os.path.lexists(folder):
+            raise Failed(f"could not remove everything in {folder}, the volume {name}{why}; remove it with: sudo rm -rf '{folder}'")
 
 
 class Secrets:

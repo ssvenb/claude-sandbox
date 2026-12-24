@@ -139,7 +139,6 @@ class Sandbox:
             "RUN_DATE": "20260102",
             "RESUME": "0",
             "AGENT": "claude",
-            "WORKSPACE_MIRRORS": plugins.workspace_mirrors({"HOME": str(self.home)}),  # the driver interface's
         }
 
     def config(self, data: dict, role: str = "test") -> Path:
@@ -230,7 +229,7 @@ class Sandbox:
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
-        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
+        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body), fake.dir)
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
         return fake
 

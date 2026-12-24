@@ -91,7 +91,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 
 from services.interface import wire  # noqa: E402
 from common.host import Die, get_logger  # noqa: E402
-from orchestration.host.runtime import OPS, Overflow, PortError, Runtime, check  # noqa: E402
+from orchestration.host.runtime import Overflow, PortError, Runtime, check  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import sandbox, scope  # noqa: E402
@@ -116,7 +116,7 @@ SOCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DRAIN = 2.0  # seconds a daemon that stops waits, at most, for what its streams' clients sent before
 OUTPUT = 64 << 20  # bytes a command's two outputs may hold together (SBX-12)
 DRIVERS = {"run-records": ("record", 1), "offers": ("record", 1)}  # what it keeps for the driver interface (SBX-17)
-# The port's operations a run's plugins and agent may ask for: those on containers and images (SBX-11). Networks, volumes and
+# The port's operations a run's plugins and agent may ask for: those on containers and images (SBX-11, SBX-40). Networks, volumes and
 # secrets are the service's to make, and to hand by name; a stream has no end a call could wait for.
 PORT = ("workload.run", "workload.exec", "workload.list", "workload.inspect", "workload.log", "workload.remove", "image.build", "image.list",
         "image.remove", "runtime.info")
@@ -922,9 +922,13 @@ class Sandbox(Service):
     def runtime(self, call, op, args=None):
         if call.run is None:
             raise Error("refused", f"{call.caller.identity} may not call runtime: it is no run's")
-        if op in OPS and op not in PORT:
+        try:  # what is wrong with the request is said first (RTM-03)
+            check(op, {} if args is None else args)
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+        if op not in PORT:  # SBX-40
             raise Error("refused", f"{call.caller.identity} may not call runtime for {op}: a plugin or an agent has {', '.join(PORT)}")
-        if op == "workload.run" and args:
+        if op == "workload.run":
             self._its_own(call, "runtime: workload.run", args)
         how = {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
         return self._ask(call.run.args["env"], op, args, **how)
@@ -948,14 +952,13 @@ class Sandbox(Service):
                                    "with register_container's outbound")
         run, spec = call.run, self.specs.get(call.run.id)
         of_run = {source.get("volume") for source in spec.sources()} if spec is not None else set()
-        for mount in workload.get("mounts") if isinstance(workload.get("mounts"), list) else []:
-            source = mount.get("source") if isinstance(mount, dict) else None
-            volume, secret = (source.get("volume"), source.get("secret")) if isinstance(source, dict) else (None, None)
-            if isinstance(secret, str) and secret not in (run.state.get("files") or []):
+        for mount in workload.get("mounts") or []:
+            volume, secret = mount["source"].get("volume"), mount["source"].get("secret")
+            if secret is not None and secret not in (run.state.get("files") or []):
                 raise Error("refused", f"{what}: mounts: {who(call)} was handed no secret '{secret}'")
-            if isinstance(volume, str) and volume not in of_run and not self.own.holds(run, call.caller, volume):
+            if volume is not None and volume not in of_run and not self.own.holds(run, call.caller, volume):
                 raise Error("refused", f"{what}: mounts: {who(call)} was handed no volume '{volume}'")
-            if isinstance(volume, str) and volume.startswith("data/") and mount.get("readonly") is not True:
+            if volume is not None and volume.startswith("data/") and mount.get("readonly") is not True:
                 raise Error("refused", f"{what}: mounts: a project's data is read-only in a container beside the sandbox (SBX-09)")
 
     def register_container(self, call, spec):
@@ -970,11 +973,11 @@ class Sandbox(Service):
         spec = {k: v for k, v in spec.items() if k != "outbound"}
         if not isinstance(outbound, bool):
             raise Error("refused", "register_container: outbound: true or false")
-        self._its_own(call, "register_container", spec)
         try:
             name = check("workload.run", spec)["name"]
         except PortError as e:
             raise Error(e.kind, f"register_container: {e.message}") from None
+        self._its_own(call, "register_container", spec)
         env, over = run.args["env"], Error("refused", f"{who_} may not register a container: its run's session has ended")
         with run.lock:
             if run.closed.is_set():
@@ -1149,16 +1152,19 @@ class Sandbox(Service):
     def pass_files(self, call, container_dir, files):
         """PLG-70: the files in a secret of their own, mounted in the run's container: the secret's name."""
         run, spec = self._run(call, "pass_files")
+        with run.lock:
+            secret = self._files(call, run, container_dir, files)
+            spec.add(secret_entry(secret, container_dir))
+            self._keep(run, spec)
+        return secret
+
+    def _files(self, call, run, container_dir: str, files: dict) -> str:
         try:
             found = unpacked(files)
         except ValueError as e:
             raise Error("bad_request", f"{who(call)}: pass_files: {e}") from None
-        with run.lock:
-            entry = self._directory(call, container_dir)
-            secret = self.own.files(run, found)
-            spec.add(secret_entry(secret, entry))
-            self._keep(run, spec)
-        return secret
+        self._directory(call, container_dir)
+        return self.own.files(run, found)
 
     def plugin_volume(self, call, name):
         run, spec = self._run(call, "plugin_volume")
@@ -1172,16 +1178,19 @@ class Sandbox(Service):
 
     def sibling_pass(self, call, helper=None, args=()):
         """What the helper would hand the sandbox, handed a container beside it; of a volume or files as those ops do, whose
-        answer it is."""
+        answer it is. Files a plugin's page server passes so, outside any host stage, are nobody's but the container's it
+        then registers with that secret."""
         ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files}
         if helper not in ops:
             return self._helper(lambda h: h.sibling_pass(helper, *args))(call)
         run, spec = self._run(call, "sibling_pass")
+        named = {a: v for a, v in zip(self.ops[helper].args, args)}
+        check_args(self.ops[helper], named)
         with run.lock:
+            if spec.owner is None and helper == "pass_files":
+                return self._files(call, run, **named)
             if spec.owner is None or not spec.owner.siblings:
                 raise Error("bad_request", "sibling_pass is for a plugin's host stage.")
-            named = {a: v for a, v in zip(self.ops[helper].args, args)}
-            check_args(self.ops[helper], named)
             spec._sibling_own.add(spec.owner.key)
             with spec.for_siblings():
                 return ops[helper](call, **named)

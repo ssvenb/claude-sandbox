@@ -2,11 +2,12 @@
 networks behind a TLS-intercepting proxy (the image ships only Debian's bundle, so every HTTPS call
 from inside fails with "self-signed certificate in certificate chain"). Public certs, mounted ro.
 
-    on_start    the certificates directory (CA_CERTS_DIR, else the system store) mounted read-only
-                at /opt/ca-certs, for root-init.sh (CA-02), and its certificates as one PEM bundle
-                for the build (EXTRA_CA_CERTS)
+    on_start    the certificates of the directory (CA_CERTS_DIR, else the system store), PEM, as files at
+                /opt/ca-certs (pass_files), for root-init.sh (CA-02), and as one PEM bundle for the build
+                (EXTRA_CA_CERTS)
 """
 import os
+import re
 import subprocess
 
 from common.host import warn
@@ -26,7 +27,7 @@ def start(run):
     # The build needs them as well (curl/apt/npm/pip during `docker build`), as one PEM bundle;
     # DER files are converted here for the same reason root-init.sh does, and anything else is
     # skipped as it is there.
-    bundle = ""
+    bundle, handed = "", {}
     files = [p for p in sorted(os.path.join(directory, f) for f in os.listdir(directory) if not f.startswith("."))
              if os.path.isfile(p)]
     skipped = []
@@ -36,12 +37,24 @@ def start(run):
             skipped.append(path)
             continue
         bundle += cert + "\n"
+        handed[named(os.path.basename(path), handed)] = cert + "\n"
     if skipped:  # one line for them all (LOG-27), the run going on without them (LOG-05, CA-05)
         warn("ca-certs", skipped_line(skipped, len(files)))
     if not bundle:
         run.die(f"No certificates in {directory} — nothing for the ca-certs plugin to install.")
-    run.pass_mount(directory, "/opt/ca-certs", "ro")
+    run.pass_files("/opt/ca-certs", handed)
     run.pass_build_arg("EXTRA_CA_CERTS", bundle)
+
+
+def named(file: str, taken) -> str:
+    """A name pass_files takes for the certificate `file`, close to its own and another than each of `taken`: root-init.sh
+    installs each under its name without the extension."""
+    stem = re.sub(r"[^A-Za-z0-9_-]", "_", file.rsplit(".", 1)[0]).lstrip("-")[:50] or "certificate"
+    name, n = f"{stem}.pem", 1
+    while name in taken:
+        n += 1
+        name = f"{stem}-{n}.pem"
+    return name
 
 
 def skipped_line(skipped: list, total: int) -> str:

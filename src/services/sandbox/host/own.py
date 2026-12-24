@@ -85,7 +85,7 @@ class Own:
         if made:
             with self.mirrors:
                 env = run.args.get("env") or {}
-                labels = {REPO: repo_name(env), DATE: env.get("RUN_DATE") or "undated"}
+                labels = {REPO: repo_name(env), **({DATE: env["RUN_DATE"]} if env.get("RUN_DATE") else {})}
                 there = next((v for v in self.ask(run, "volume.list", {}) if v["name"] == volume), None)
                 if there is not None and os.listdir(path := self.ask(run, "volume.path", {"name": volume})):
                     # A clone refuses a target that is not empty: all that is lost is what the container before never pushed.

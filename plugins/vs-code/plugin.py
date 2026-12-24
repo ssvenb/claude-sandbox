@@ -13,8 +13,7 @@ from interfaces.plugin.host.plugins import workspace_mirrors
 
 def register(api):
     api.on_start(start)
-    # Where every run's mirror is (the core's, as the stages have it in WORKSPACE_MIRRORS): host/vscode.py
-    # finds the run's own there.
+    # Where every run's mirror is: the page opens the run's own by that path (`?folder=`), which its container has it at too.
     api.server(["host/vscode.py", workspace_mirrors(dict(os.environ))])
 
 

@@ -493,7 +493,7 @@ FEATURES = {"nested_containers": "sysbox"}  # the port's name: the sandbox API's
 STATES = {"created": "waiting", "exited": "ended", "dead": "ended", "removing": "ended"}  # else running
 SYSBOX = "sysbox-runc"  # the runtime a workload of nested_containers has (RTM-05)
 KEPT = 64 << 20  # bytes of a workload's log, or of the end of a build's output, answered at most
-CLEARING = 300  # seconds a throwaway container has to clear a volume
+CLEARING = 50  # seconds a throwaway container has to clear a volume
 MARK = "CLAUDE_SANDBOX_EXEC"  # in the environment of a command run in a container, to end it by
 
 
@@ -764,8 +764,11 @@ class Adapter:
 
     def _cleared(self, folder: str) -> None:
         """RTM-11: what other users of a workload wrote in the directory `folder` of the user's, removed by root in a
-        throwaway container of one of the sandbox's own images, without a network and with nothing else mounted."""
-        images = sorted(self._op("image.list", {"reference": None, "built": True}), key=lambda i: not i["tags"])  # one with a tag first
+        throwaway container of the newest of the user's images the sandbox's run built, without a network and with nothing
+        else mounted. It has a tag: the broker runs no other (allow_image)."""
+        mine = str(os.getuid())
+        images = sorted((i for i in self._op("image.list", {"reference": None, "built": True})
+                         if i["tags"] and i["labels"].get(api.OWNER, mine) == mine), key=lambda i: i["created"], reverse=True)
         if not images:
             raise Failed("there is no image of the sandbox's to remove what another user wrote in it with")
         cid = self._op("sandbox.create", {

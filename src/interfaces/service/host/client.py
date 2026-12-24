@@ -22,7 +22,8 @@ import os
 
 from services.interface import wire
 from services.interface.connection import WAIT, Connection, Gone, Unreachable, greet, result, unit  # noqa: F401  what a caller tells one that does not answer by
-from services.interface.wire import RUN_ID, TOKEN_VARIABLE, Error  # noqa: F401  what a caller checks a run's id with, and finds its token in
+from services.interface.wire import ADDRESSES, RUN_ID, TOKEN_VARIABLE, Error  # noqa: F401  the variable the services' addresses are in, what a
+# caller checks a run's id with, and what it finds its token in
 
 TIMEOUT = 600.0  # seconds a call's answer may take, at most (SVC-81)
 _held: dict[str, str] = {}  # the tokens this process was handed, by their identities (hold)

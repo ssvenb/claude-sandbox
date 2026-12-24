@@ -27,9 +27,10 @@ from pathlib import Path
 if __name__ == "__main__":  # run as a script: src, for common.host
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from common.host import get_logger, say  # noqa: E402
+from interfaces.service.host.client import ADDRESSES  # noqa: E402
 
 FILE = ".config/claude-sandbox/environment"
-NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
+NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", ADDRESSES, "CLAUDE_SANDBOX_LOG")
 # What the file lacks of these is unset; PATH, which install.sh always writes, is kept.
 UNSET = NAMES[1:]
 

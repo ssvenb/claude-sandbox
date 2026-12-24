@@ -9,7 +9,7 @@ sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
-(stages.py, in the run's job of the sandbox service: SBX-01), and the image and container (the
+(stages.py, in the run's job, which the run's job executor starts for the sandbox service: SBX-01), and the image and container (the
 container program of the sandbox service's, which this process runs: container.py).
 
 A driver uses it in one of two ways:
@@ -20,7 +20,7 @@ A driver uses it in one of two ways:
 
 and, without starting anything: remove a run's container (remove), ask whether Docker answers
 (docker_ready), ask whether a run would have a demo (demo). What a project's plugins show (its
-view) is the polling service's, through views.py, which loads a plugin.py with view_plugin.
+view) is the polling service's, through views.py. Nothing here loads a plugin.py or an agent.py (SVC-83).
 """
 from __future__ import annotations
 
@@ -38,13 +38,12 @@ from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, refuse, say
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 
-from . import BRANCH, RUN_ID, stages
+from . import BRANCH, RUN_ID, run_job
 from .container import Container
 from .credentials import RunCredentials, service_run
 from . import plugin_data, records
@@ -173,7 +172,7 @@ def parse(argv: list[str]) -> dict:
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     """The stages' environment: everything resolved so far, for the host stages to read. What the
-    stages alone are handed is left out of what the run goes on with (stages.stage_env_after). What
+    stages alone are handed is left out of what the run goes on with (run_job.stage_env_after). What
     it says itself is its own alone: whatever `env` held under those names (a shell's
     WORKSPACE_MIRRORS) is dropped first, never merged (MIR-06)."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
@@ -230,13 +229,6 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     except Die:
         return False, role
     return configured.demo and gives_demo(enabled, configured), configured.role
-
-
-def view_plugin(plugin, root: Path):
-    """A plugin.py of the project's view loaded (its register(api); what fails raises): what the
-    polling service's jobs (views.py) call one with. Its tokens are the credentials service's, which
-    learns the view's providers from the catalog job (CRED-13)."""
-    return load(plugin, root)
 
 
 def run(opts: dict) -> int:
@@ -395,19 +387,19 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])
-        plugin_data.ready(stage.env, run, views.JOB)  # each service it needs answers (SVC-09), the credentials service's first
+        plugin_data.ready(stage.env, run)  # each service it needs answers (SVC-09), the credentials service's first
         # A group's run on a project: its branch made on the project's forge first (ORC-236..ORC-238).
         if env.get("SANDBOX_PROJECT"):
             create_branch(env, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call.
-        staged = stages.RunJob(stage.env, run, enabled, agent, views.JOB)
+        staged = run_job.RunJob(stage.env, run, enabled, agent)
         staged.open()
         declared = staged.declarations()
         # The run on the credentials service, its /run/credentials (CRED-01); its timed credentials
         # minted once every host stage is done, before the image is built (TOK-09).
-        credentials = RunCredentials(stage, None, {}, views.JOB, run, declared=declared)
+        credentials = RunCredentials(stage, None, {}, run, declared=declared)
         credentials.open()
         keep_service_run(env, env["RUN_ID"], run)
         # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
@@ -417,17 +409,15 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         agent_service = RunAgent(stage, run)
         agent_service.open()
         # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
-        proxy_service = RunCredentialProxy(stage, run, views.JOB)
+        proxy_service = RunCredentialProxy(stage, run)
         proxy_service.open()
         # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
         delegating = RunDelegation(stage.env, run)
         delegating.open()
-        # The mirrors of runs that are over, before any hook (MIR-11); then the run's hooks, in its job.
-        stages.sweep(stage.env, f"agent:{agent.name}@{run}")
-        staged.go()
+        staged.go()  # its hooks, in its job, which first removes the mirrors of runs that are over (MIR-11)
         spec = staged.container()
         credentials.mint()
-        env = stages.stage_env_after(stage.env)
+        env = run_job.stage_env_after(stage.env)
         say(f"🤖 Agent: {agent.name}")
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
 

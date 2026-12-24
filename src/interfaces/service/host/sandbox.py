@@ -219,9 +219,9 @@ class RunSandbox:
         """What the run's job's plugins and agent declare once loaded ({credentials, providers}), None until then."""
         return self.client.call("declarations", run=run, wait=wait)
 
-    def go(self, run: str) -> None:
-        """The run's job's hooks may run now."""
-        self.client.call("go", run=run)
+    def go(self, run: str, running: list | None = None) -> None:
+        """The run's job's hooks may run now; `running`: the RUN_IDs that still have a session (MIR-11)."""
+        self.client.call("go", run=run, running=running)
 
     def container(self, run: str, wait: int = 30) -> dict | None:
         """Asked for the run's container (SBX-03), once its job's host stages are done: the command that
@@ -306,8 +306,8 @@ class RunSandbox:
     def declared(self, credentials: list | None = None, providers: list | None = None, error: str | None = None) -> None:
         self.client.call("declared", credentials=credentials, providers=providers, error=error)
 
-    def go_wait(self, wait: int = 30) -> bool:
-        return bool(self.client.call("go_wait", wait=wait))
+    def go_wait(self, wait: int = 30) -> dict | None:
+        return self.client.call("go_wait", wait=wait)
 
     def staged(self, error: str | None = None) -> None:
         self.client.call("staged", error=error)

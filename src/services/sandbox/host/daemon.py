@@ -274,7 +274,7 @@ class Sandbox(Service):
         self.op("staged", args={"error": ("string", False)}, callers=("agent",))(self.done_staging)
         self.op("exit_wait", args={"wait": "integer"}, callers=("agent",))(self.exit_wait)
         self.op("declarations", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.declarations)
-        self.op("go", args={"run": "string"}, callers=("driver",))(self.go)
+        self.op("go", args={"run": "string", "running": ("array", False)}, callers=("driver",))(self.go)
         self.op("page_command", args={"run": "string", "plugin": "string", "name": "string", "arg": ("string", False)},
                 callers=("driver",))(self.page_command)
         self.op("page_server", args={"run": "string", "plugin": "string"}, callers=("driver",))(self.page_server)
@@ -471,7 +471,7 @@ class Sandbox(Service):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
             self.specs[run.id] = Spec()
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror="", declared=None,
-                             go=False)
+                             go=None)
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
         self.going[run.id] = threading.Event()
@@ -703,10 +703,12 @@ class Sandbox(Service):
         return None
 
     def go_wait(self, call, wait):
-        """Whether the run's process said the job's hooks may run (the run open on the services they
-        call), after `wait` s at most."""
+        """Once the run's process said that the job's hooks may run (the run open on the services they
+        call): what it said with it, {running}: the runs that still have a session (MIR-11), or None; None until
+        then, after `wait` s at most."""
         run, _ = self._run(call, "go_wait")
-        return self.going[run.id].wait(max(0, min(wait, WAIT)))
+        going = self.going[run.id]
+        return {"running": run.state["go"].get("running")} if going.wait(max(0, min(wait, WAIT))) else None
 
     def declarations(self, call, run, wait):
         """What the run's job's plugins and agent declare, once it has loaded them ({credentials,
@@ -719,11 +721,11 @@ class Sandbox(Service):
             raise Error("failed", said["error"])
         return said
 
-    def go(self, call, run):
-        """The run's process: the job's hooks may run now (SBX-01)."""
+    def go(self, call, run, running=None):
+        """The run's process: the job's hooks may run now (SBX-01); `running`: the RUN_IDs that have a session."""
         found = self._open(run, "go")
         with found.lock:
-            found.state["go"] = True
+            found.state["go"] = {"running": running}
             self.save(found)
         self.going[run].set()
         return None

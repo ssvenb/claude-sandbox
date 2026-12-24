@@ -41,6 +41,7 @@ stateDiagram-v2
     Checks --> Stopped : docker without Sysbox (VIRT-03), kvm without /dev/kvm (VIRT-06)
     Checks --> Boot : a non-certificate file skipped with a warning (CA-05), key minted (NB-03), logged in (AC-03)
     Boot --> Boot : own Docker daemon fails, warned (VIRT-08)
+    Boot --> Boot : resolver of its containers does not start, warned once, daemon started all the same (VIRT-11)
     Boot --> Mesh : enrolled, briefed on its peer name (NB-02, NB-13)
     Boot --> NoMesh : enrolment fails, briefed, run goes on (NB-12)
     Mesh --> Tunnel : connected on the session (AC-01)

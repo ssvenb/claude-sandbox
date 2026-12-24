@@ -98,6 +98,8 @@
 (declare-const dockerd-fails Bool)   ; the sandbox's own Docker daemon exits, or does not answer within 30 s
 
 (assert (=> dockerd-fails docker))
+(declare-const resolver-fails Bool)  ; the resolver of the containers of the sandbox's own Docker does not start (VIRT-10, VIRT-11)
+(assert (=> resolver-fails docker))
 
 ; --- the run --------------------------------------------------------------------------------------------------
 
@@ -121,6 +123,7 @@
 (define-fun ac-full () Bool (and (not ac-split) (not ac-routes)))     ; nothing to route but a full tunnel (AC-13)
 (assert (=> logout-fails (and ac up run-ends)))
 (assert (=> dockerd-fails up))
+(assert (=> resolver-fails up))
 (assert (=> (not up) (and (= hook h-none) (= change sc-none))))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -------------------------------------------------------------
@@ -171,6 +174,7 @@
 
 (outcome docker-daemon (own-under-sysbox) false)         ; the Docker the agent gets
 (outcome dockerd-failure (warn-go-on) false)             ; a daemon that does not come up
+(outcome resolver-warning (once-go-on none) (and docker up))  ; what the boot says of the resolver of that Docker's containers
 (outcome kvm-device (passed) false)                      ; /dev/kvm in the container
 (outcome qemu (shipped) false)                           ; QEMU in the image
 (outcome kvm-access (agent-opens-briefed) false)         ; the agent user's access to /dev/kvm, and its briefing
@@ -260,6 +264,8 @@
 (clause VIRT-02@ffa4832d8ddd (and docker up) (docker-daemon own-under-sysbox))
 (clause VIRT-03@6701fedf94ca (and docker (not sysbox)) (startup stops))
 (not-modelled VIRT-10@c8a9be1af06f "what names a container inside the sandbox resolves: a standalone fact, no outcome of a start")
+(clause VIRT-11@0f18a3b8bfc7 resolver-fails (resolver-warning once-go-on) (docker-daemon own-under-sysbox))
+(clause VIRT-11@0f18a3b8bfc7 (and docker up (not resolver-fails)) (resolver-warning none))
 (clause VIRT-08@cc34a2567b54 dockerd-fails (dockerd-failure warn-go-on))
 (clause VIRT-05@cc4779acc77d (and kvm up) (kvm-device passed))
 (clause VIRT-07@9e5da23f4bab (and kvm up) (qemu shipped))

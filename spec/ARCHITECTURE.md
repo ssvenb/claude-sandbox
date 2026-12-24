@@ -392,7 +392,7 @@ server says where it listens with a line `{"host", "port"}`, since VS Code's lis
       ▼  once after_host_stages are done, it asks for the run's container (SBX-03)
  sandbox service ── builds the image, starts the agent's container with the run's spec, detached, its input open
       │             (workload.run), and carries its terminal or pipes to the run's process and back, from the byte that
-      ▼             process has reached (workload.attach, SBX-10)
+      ▼             process has reached in each output (workload.attach, SBX-10)
  the agent's container; once it is gone or the run's process ends, the session's tied containers are removed (SBX-14),
  then the run's job runs the on_exit hooks and ends (SBX-04), then the run's containers, secrets and networks go (SBX-33, NET-07)
 ```
@@ -402,7 +402,7 @@ There are two kinds of session: a *chat* (on pipes, conversation understood) and
 **Why the run's process asks, and does not start the container itself.** Whoever starts a container needs the runtime's door, the
 broker's socket. So the sandbox service alone does it (SEC-111). A restart of the service still ends no session: the agent's
 container runs on, its input stays open, the runtime keeps what it prints, and the run's process asks again and goes on
-from its byte (SBX-10, RTM-16). A build that was cut short is asked for again, and Docker's build cache makes that cheap (SBX-31).
+from the byte it had reached in each output (SBX-10, RTM-16). A build that was cut short is asked for again, and Docker's build cache makes that cheap (SBX-31).
 Images are built one at a time by the one daemon, so there is no lock file. Which projects and project groups there still are, which
 decides what images are old (INST-136), the driver says with each start.
 
@@ -1043,7 +1043,7 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | Operation | Takes → answers | On Docker (the broker) | On Kubernetes, later |
 |---|---|---|---|
 | `workload.run` | a workload → its name, once it is started; attached to the caller's input, output and terminal where the caller asks (install.sh's builds and tests) → its exit status | `sandbox.create`, `sandbox.start` | create a pod |
-| `workload.attach` | name, `start` (a byte of what it printed, both outputs counted together in the order they are kept, by default 0) → a stream both ways: `{"out": <bytes>}` and `{"err": <bytes>}` from that byte on, last `{"exit": <status>}`; to it `{"in": <bytes>}`, `{"size": [rows, columns]}`, `{"signal": <number>}`; [no end of input](#no-end-of-input). The workload does not notice an attachment's end (RTM-16) | `sandbox.attach` | attach, and the log for what came before |
+| `workload.attach` | name, `start` (`{out, err}`: for each output how many of its first bytes to leave out, a whole number from 0 on, by default 0) → a stream both ways: `{"out": <bytes>}` and `{"err": <bytes>}`, each output [from its own count on](#what-an-attachment-gives), last `{"exit": <status>}`; to it `{"in": <bytes>}`, `{"size": [rows, columns]}`, `{"signal": <number>}`; [no end of input](#no-end-of-input). The workload does not notice an attachment's end (RTM-16) | `sandbox.attach` | attach, and the log for what came before, joined by each output's count |
 | `workload.watch` | `labels` → a stream: first the list of the workloads there are, each as `workload.inspect` answers it, then `{"started": <workload>}`, `{"ended": <workload>}` (its `exit` the status) and `{"removed": <name>}` (RTM-15) | `sandbox.watch` | watch |
 | `workload.exec` | name, `command` (a list: the whole argv), `user`, `workdir`, `input` → `{exit, stdout, stderr}` | `sandbox.exec` | exec, `user` and `workdir` set by a wrapping command |
 | `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, exit, started, labels, networks, mounts}`, and `ports` until part 4.4; `exit` the status once it has ended, else none; `state` one of `waiting`, `running`, `ended`, `networks` `{<network>: <address>}` | `sandbox.list`, `sandbox.inspect` | list, get |
@@ -1079,6 +1079,23 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 operation answers an object that is iterated, gives each item as it comes and is ended by `.close()`, from any thread; an attachment's
 has `.send({…})` too. A watch whose backend goes away raises `failed`. `Runtime.over(backend, env)` is the port over the class
 `Adapter` of `src/orchestration/host/<backend>.py`: for the contract test alone (RTM-18), never for a service.
+
+<a id="what-an-attachment-gives"></a>
+**What an attachment gives** (RTM-16). Each output is counted on its own. A workload with a terminal has one output, `out`.
+
+- **`start`** has this one form, for a terminal too (`{"out": 4096}`), so that the port can check it without asking what the workload
+  is. A key left out is 0, and `start` left out is both. A plain number, a negative count or any other key is `refused` (RTM-03).
+- **A client's counts.** An event holds bytes of one output and no position. A client's count of an output is the count it
+  attached with plus the length of every piece of that output it has got since; it attaches again with those two counts.
+- **Order.** Each output's bytes come once each, in their own order. Between the two outputs none is promised: a piece is passed on
+  as the backend hands it over, so what comes live comes about as it was printed, and what was kept may come in another order,
+  and in another one the next time. No backend can say how two outputs lie to each other where a piece is not whole yet.
+- **Output without a newline** (a prompt, a terminal's redraw) reaches whoever is attached as it is printed within 5 s; it does not wait
+  for its newline. The one exception is a backend that did not see the workload start (it was itself started again since): it may hold
+  such output back, but never lose or double a byte of it, until it knows where in the output it is again. On Docker that is
+  [the next newline](#an-attachment-on-docker).
+- **A count beyond what the backend has kept so far** is no error: a client may have got a piece live that is not in the log yet.
+  That output goes on once it has passed the count.
 
 <a id="no-end-of-input"></a>
 **No end of input.** The port cannot tell an attached workload that its input is over. Docker closes a container's input only with
@@ -1158,7 +1175,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 |---|---|---|
 | `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` (SEC-107, SEC-110). **Gone**: `ports`, and `network` with Docker's shared `bridge` |
 | `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before |
-| `sandbox.attach` | id, `start` | your own. Docker's log from its first byte, the first `start` left out, then what comes, read through Docker's API, whose frames keep the order of the two outputs ([the log](#the-containers-log)). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
+| `sandbox.attach` | id, `start` | `start` as the port's, `{out, err}`; your own. Docker's log and its live attach stream, both read through Docker's API, whose frames say which output a piece is of, [joined for each output by its count](#an-attachment-on-docker). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
 | `network.create` | name, labels, `outbound`, `host_access` (not both) | everything else is the broker's: the owner's label, Docker's name `cs-<uid>-<name>`, a `/28` from its range (INST-144), `EnableIPv6: false`; isolated: `Internal`, both gateway modes `isolated`; `host_access`: `Internal`. Read back before it answers: these options, and no address of the host's on an isolated bridge. Never by the recorded gateway, which some engines leave empty for an open network too (lab/030). At most 1024 networks for a user (SEC-105) |
 | `network.connect`, `network.disconnect`, `network.remove`, `network.list` | `{network, id, aliases}`, `{network, id}`, `{network}`, `{labels}` | both the caller's by their owner's label, which the compose file gives the services' containers too (SEC-106). `remove` disconnects first |
@@ -1168,9 +1185,33 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 **The networks' range** (INST-144). install-host.sh writes `--network-range CIDR` into the command of the broker's unit. Without a broker the
 adapter makes the networks with the user's own `docker` by the same rules, from the range `CLAUDE_SANDBOX_NETWORK_RANGE` gives in the same form, by
-default `10.213.0.0/16` too. For INST-145 install-host.sh compares the range with the host's routes, leaving out the default route, in
-which every range lies, and those of networks with the owner's label. For INST-146 it reads Docker's version with
+default `10.213.0.0/16` too. For INST-145 install-host.sh compares the range with the host's routes, leaving out those with a prefix
+of /0 or /1, and those of networks with the owner's label. In the default route every range lies, and in one of the two halves
+`0.0.0.0/1` and `128.0.0.0/1` too, by which a VPN takes all traffic without replacing the default route.
+For INST-146 it reads Docker's version with
 `docker version --format '{{.Server.Version}}'`.
+
+<a id="an-attachment-on-docker"></a>
+**An attachment on Docker** (RTM-16). Neither of Docker's two sources is enough. Its log has every byte from the first one on, but
+gets a piece only at its newline, at 16 KiB or at the program's end. Its live attach stream has a piece at once, but only from the
+moment it was opened, and does not say where in the output that is. The two outputs lie in another order in the log than
+they were printed in (printed: out `a`, err `E\n`, out `b\n`; in the log: err `E\n`, out `ab\n`; measured on Engine 29.10.2). Within
+one output both have the same bytes in the same order, so byte *n* of an output is the same byte in both, and they are joined by
+each output's count, never by a count of both.
+
+So the process that starts a container (the broker; without one, the process the adapter runs in) opens the live stream before it
+starts it, reads it until the container ends, whoever is attached, and keeps at least what the log does not have yet. An
+attachment takes what is older from the log and the rest from there. How much more is kept is that process's own matter.
+
+| Output without a newline | Comes |
+|---|---|
+| printed while someone is attached | within 5 s, from the live stream |
+| printed before anyone attached, or between two attachments | to the next attachment, without waiting for its newline: it was kept |
+| after a restart of the process that started the container (or to an attachment through another process, without a broker) | with its newline, at 16 KiB or at the program's end, from the log: what was kept is gone, and a live stream opened now begins at a place nobody knows. The first newline printed after it was opened gives that place, in each output on its own; from there on the live stream counts again, and the 5 s hold |
+| the container has ended | at once, from the log alone, which then has every byte of both outputs; so for an attachment from any count |
+
+A restart of the broker ends the attachments over it. Their clients attach again with their counts, which may include bytes
+the log does not have yet: the log's bytes up to the count are left out, in that output alone.
 
 <a id="the-containers-log"></a>
 **A container's log.** Each container is made with Docker's `local` log driver, whatever the host's default, and

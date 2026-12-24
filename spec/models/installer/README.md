@@ -20,7 +20,7 @@ stateDiagram-v2
     Checks --> Range: checks pass, tools present
     Packages2 --> Range: packages installed (INST-11)
     Range --> [*]: Docker Engine older than 28.0 / status 1, no more changed (INST-146)
-    Range --> [*]: range not allowed or over a route of the host, not its default one / status 1, no more changed (INST-145)
+    Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
     Sysbox --> DockerGroup: Sysbox missing, no containers: install, pinned with --sysbox-version (INST-11, INST-12) · containers running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)

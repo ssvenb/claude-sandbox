@@ -50,7 +50,7 @@
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
 (declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
-(declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but its default one and the sandbox's own networks' (INST-145)
+(declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but those of a prefix of /0 or /1 (its default one, a VPN's two halves) and the sandbox's own networks' (INST-145)
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
 ; install.sh's.
@@ -201,7 +201,7 @@
   (docker-restart no) (ih-changes none))
 
 (clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
-(clause INST-145@37a51ef5bf31 (and ih-manifests-pass range-bad)
+(clause INST-145@4ab083d2138a (and ih-manifests-pass range-bad)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
 (clause INST-146@44609fabf9d1 (and ih-manifests-pass engine-old)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))

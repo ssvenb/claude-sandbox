@@ -355,6 +355,24 @@ def until(test, within: float, every: float = 0.1):
     return test()
 
 
+SEALED: dict = {}  # (a checkout) whether its services do the handshake of SEC-97, once a service of it was asked
+
+
+def unsealed(address, root: Path = REPO) -> bool:
+    """Whether what listens at `address`, a service of the checkout `root`, answers plain JSON, as every service did before the
+    handshake: found out once, so that a test on such a checkout fails at once and not after each of its waits."""
+    if root not in SEALED:
+        try:
+            with socket.create_connection(tuple(address), 5) as sock:
+                sock.sendall(b'{"v":1,"op":"hello","args":{}}\n')
+                SEALED[root] = not sock.recv(1).startswith(b"{")
+        except ConnectionRefusedError:
+            return False  # it is not up yet
+        except OSError:
+            SEALED[root] = True  # ended without an answer
+    return not SEALED[root]
+
+
 class Daemon:
     """A service's daemon, started as its unit would start it, in HOME `home`, with `env` (else this
     process's environment with HOME `home`): `name` its directory's (SVC-10), `folder` its folder's in
@@ -402,14 +420,19 @@ class Daemon:
                                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
         if wait:
-            assert until(self.answers, 20, 0.2), f"the {self.name} service did not answer at {shown(self.address)}:\n{self.said()}"
+            up = until(lambda: self.unsealed() or self.answers(), 20, 0.2)
+            assert not self.unsealed(), f"SVC-75, SEC-97: the {self.name} service answers plain JSON at {shown(self.address)}: it does no handshake"
+            assert up, f"the {self.name} service did not answer at {shown(self.address)}:\n{self.said()}"
         return self
 
     def said(self) -> str:
         return self.out.read_text(errors="replace") if self.out.exists() else ""
 
+    def unsealed(self) -> bool:
+        return self.name != "executor" and unsealed(self.address, self.root)
+
     def answers(self) -> bool:
-        if self.proc is not None and self.proc.poll() is not None:
+        if self.proc is not None and self.proc.poll() is not None or self.unsealed():
             return False
         try:
             with self.wire() as w:
@@ -468,6 +491,8 @@ class Wire:
             self.sock, to = socket.socket(), tuple(where)
         self.sock.settimeout(timeout)
         try:
+            if not unix and SEALED.get(REPO) is False:
+                raise ConnectionError(f"SVC-75, SEC-97: the {where.service} service answers plain JSON: it does no handshake")
             self.sock.connect(to)
             if not unix:
                 self.sock = sealed.client(self.sock, tok, where.service)
@@ -936,7 +961,7 @@ def pytest_runtest_call(item):
         # Answering before the body runs, which may rearrange HOME (its environment file among it):
         # a daemon that does not start is the test's to find, not this hook's.
         for d in pending.daemons:
-            until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
+            until(lambda: d.proc.poll() is not None or d.unsealed() or d.answers(), 20, 0.1)
     yield
 
 

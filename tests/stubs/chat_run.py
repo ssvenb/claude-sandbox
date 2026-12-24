@@ -81,8 +81,8 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
     ask("open_run", {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
                      "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
                      **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})})
-    held = ask("hold_run", {"run": RUN})  # for as long as this process runs
-    for mirror in (Path.home() / "mirrors").glob(f"*-{run_id}"):
+    holding = ask("hold_run", {"run": RUN})  # for as long as this process runs
+    for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):
         ask("workspace_mirror", {"path": str(mirror)}, f"plugin:git-workspace@{RUN}")
     at = {"collection": "run-records", "key": [run_id]}
     record, _ = ask("records", {"op": "record.get", "args": at})

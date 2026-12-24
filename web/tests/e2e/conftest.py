@@ -117,7 +117,7 @@ def board(tmp_path, browser, ui_dist):
     tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
     project = tmp_path / "proj"
     project.mkdir()
-    checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
+    checkout = tmp_path / f".agent-workspaces/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}}}))
@@ -145,11 +145,11 @@ def board(tmp_path, browser, ui_dist):
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
-    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
+    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/.agent-workspaces/*-{{run_id}}",
         "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
-        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
+        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / ".agent-workspaces")]},
         "live": [],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
         "run_items": [
@@ -181,7 +181,8 @@ def board(tmp_path, browser, ui_dist):
     # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
     page.expose_function("__answerQuestion", answer)
     page.add_init_script(f"({_ANSWER})()")
-    page.goto(base)
+    with page.expect_response("**/sign-in-status"):  # asked as it loads: before a test puts a `claude` there
+        page.goto(base)
     page.wait_for_selector("a .num")
     for service in services:
         assert until(service.answers, 20, 0.2), f"the {service.name} service did not answer:\n{service.said()}"

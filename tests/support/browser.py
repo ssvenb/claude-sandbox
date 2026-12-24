@@ -16,7 +16,7 @@ case $1 in
   inspect) [ -z "$run" ] || { echo '[{"Id": "sandbox-'"$run"'", "Name": "/sandbox-'"$run"'", "Image": "i", "Config": {"Tty": false, "Labels":' \
              '{"claude-sandbox.owner": "'"$(id -u)"'"}}, "State": {"Status": "running", "Running": true}}]'; exit 0; } ;;
   exec) [ "$3" != 0 ] || { echo "$(id -u):$(id -g)"; exit 0; }
-        cd "$HOME"/mirrors/*-"$run" || exit 1
+        cd "$HOME"/.agent-workspaces/*-"$run" || exit 1
         while [ "$1" != python3 ]; do shift; done
         exec "$@" ;;
 esac

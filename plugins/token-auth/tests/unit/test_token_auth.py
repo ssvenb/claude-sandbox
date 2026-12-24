@@ -8,7 +8,7 @@ import shutil
 import pytest
 from support.harness import REPO, stage
 
-from interfaces.driver.host import credentials
+from interfaces.driver.host import run_jobs
 from interfaces.plugin.host import api, plugins
 from services.credentials.host.tokens import TokenError, answer
 from common.host import Die
@@ -220,7 +220,7 @@ def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
     assert capfd.readouterr().err.count("⚠️  token-auth: lacks checks: read\n") == 1  # the job's stderr: the service passes it on
 
 
-def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, sb):
+def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(run_executor, hosted, root, sb):
     """TOK-11: the run stops with all the minter wrote to its standard error, its first line the
     credentials service's answer (SVC-46)."""
     (root / "token-auth/gcp-service-account/mint.py").write_text(
@@ -256,14 +256,14 @@ class Provided:
         self.api, self.root, self.env, self.without_role, self.reuse = loaded, root, env, without_role, None
 
     def request(self, kind, which):
-        return credentials.request("token-auth", self.root / "token-auth", kind, which, self.env, self.without_role)
+        return run_jobs.request("token-auth", self.root / "token-auth", kind, which, self.env, self.without_role)
 
     def token(self, kind, which="repo"):
         for k, mint, _, answers in self.api.providers:
             if k != kind or which not in answers:
                 continue
             try:
-                said = credentials.provided(mint(self.request(kind, which)))
+                said = run_jobs.provided(mint(self.request(kind, which)))
             except Exception as e:  # noqa: BLE001 - the job's failure, its message the service's
                 raise TokenError("Plugin 'token-auth'", str(e)) from e
             token, self.reuse = answer("Plugin 'token-auth'", kind, which, said)

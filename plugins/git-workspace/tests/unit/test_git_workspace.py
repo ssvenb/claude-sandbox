@@ -135,7 +135,8 @@ def test_git_workspace_hands_no_branch_prefix_of_its_own(sb, passed):
     assert "BRANCH_PREFIX" not in passed(BRANCH_PREFIX="from-the-core")
 
 
-def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path):
+def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path, monkeypatch):
+    monkeypatch.delenv("BASE_BRANCH", raising=False)  # this process's own, where the tests run in a sandbox
     git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
                                     check=True, capture_output=True)
     git("init", "-q", "-b", "main")
@@ -161,7 +162,8 @@ def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path
     assert changes("main") == changes()  # the base named, as BASE_BRANCH does
 
 
-def test_git_workspace_gives_a_changed_files_diff_since_the_same_base(tmp_path):
+def test_git_workspace_gives_a_changed_files_diff_since_the_same_base(tmp_path, monkeypatch):
+    monkeypatch.delenv("BASE_BRANCH", raising=False)
     git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
                                     check=True, capture_output=True)
     git("init", "-q", "-b", "main")
@@ -228,18 +230,17 @@ def test_git_workspace_says_when_git_fails_rather_than_list_no_changes(tmp_path)
 @pytest.fixture
 def in_run(sb):
     """`in_run(**docker)`: the run abc123 open on a sandbox service in the test's HOME, over a stand-in docker so
-    made: (that docker, `changes(*args)`: changes.py as the web UI server runs it, SVC-67)."""
-    from interfaces.service.host.client import sign
-    from interfaces.service.host.sandbox import RunSandbox
-    from support.stages import ensure_daemon
+    made: (that docker, `changes(*args)`: changes.py as the run's page command's job runs it, SBX-22, SVC-67)."""
+    from acceptance.services import open_run
+    from support.stages import ensure_daemon, signed
     started = []
 
     def go(**how):
         docker = sb.docker(**how)
         env = sb._env({"WEB_RUN_ID": "abc123"})
         started.append(ensure_daemon(env, "sandbox"))
-        RunSandbox(None, env).open_run("abc123-0f0f0f0f", os.getpid(), env)
-        env["SANDBOX_SERVICE_TOKEN"] = sign("plugin:git-workspace@abc123-0f0f0f0f", env)
+        assert "ok" in open_run(sb.home, "abc123-0f0f0f0f", env, name="sandbox")
+        env["SANDBOX_SERVICE_TOKEN"] = signed("plugin:git-workspace@abc123-0f0f0f0f", env)
         return docker, lambda *args, cwd: subprocess.run([REPO / "plugins/git-workspace/host/changes.py", *args], cwd=cwd,
                                                          env=env, capture_output=True, text=True)
     yield go

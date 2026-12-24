@@ -58,6 +58,7 @@ class Job:
         self.id, self.identity, self.start, self.kept, self.sink = start["id"], identity, start, kept, sink
         self.at: Connected | None = None  # the executor's connection that has it
         self.handed = False
+        self.unwanted = False  # told to end: its executor is told again as it connects anew
         self.since = time.monotonic()
         self.out, self.err = bytearray(), bytearray()
         self.exit: int | None = None
@@ -139,8 +140,10 @@ class Jobs:
             self._tell(job, {"say": {"id": job.id, "line": line}})
 
     def end(self, job: Job) -> None:
-        """The job no longer wanted: its executor kills it; nobody hears of its end unless it is kept."""
+        """The job no longer wanted: its executor kills it; nobody hears of its end unless it is kept. An executor that
+        is away is told as it is back."""
         with self.changed:
+            job.unwanted = True
             self._tell(job, {"end": job.id})
             if not job.kept:
                 self._finish(job, Error("failed", "the job was ended"))
@@ -180,6 +183,8 @@ class Jobs:
     def _hand(self, job: Job, to: Connected) -> None:
         job.at, job.handed, job.since = to, True, time.monotonic()
         to.told.put({"start": job.start})
+        if job.unwanted:
+            to.told.put({"end": job.id})
 
     @staticmethod
     def _tell(job: Job, what: dict) -> None:
@@ -213,6 +218,8 @@ class Jobs:
                 elif job.id in running:
                     job.at = me
                     running.discard(job.id)
+                    if job.unwanted:
+                        me.told.put({"end": job.id})
                 else:
                     self._finish(job, Error("failed", "the job ended while its executor was away"))
             for unknown in running:

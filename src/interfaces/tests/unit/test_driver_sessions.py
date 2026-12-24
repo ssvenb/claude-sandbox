@@ -38,8 +38,8 @@ def asked(monkeypatch, tmp_path):
 
 def test_a_run_is_started_with_this_drivers_environment_and_what_makes_it_one_run(asked, monkeypatch, tmp_path):
     monkeypatch.setenv("SANDBOX_WEB_BIND", "127.0.0.1")
-    held = sessions.connect(tmp_path)
-    assert isinstance(held, client.Client) and held.dir == tmp_path
+    held = sessions.connect({"HOME": str(tmp_path)})
+    assert isinstance(held, client.Client) and held.env == {"HOME": str(tmp_path)}
     told = held.run("app", "resume", "0a1b2c", role="reviewer", branch="fix/x", info={"model": "fable"})
     assert told == {"session": {"id": "x"}, "new": True}
     [(op, args)] = asked
@@ -52,7 +52,7 @@ def test_a_run_is_started_with_this_drivers_environment_and_what_makes_it_one_ru
 
 
 def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_names_it(asked, tmp_path):
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("", "run", "0a1b2c", role="lead", group="work")
     held.run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", env={"HOME": "/h"})
     [(_, lead), (_, child)] = asked
@@ -67,14 +67,14 @@ def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_name
 
 def test_a_run_at_an_effort_is_started_at_it_and_keeps_it_in_its_meta(asked, tmp_path):
     """ORC-84, ORC-86: whoever resumes it finds the effort it was started at."""
-    sessions.connect(tmp_path).run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", effort="high")
+    sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", effort="high")
     [(_, args)] = asked
     assert args["effort"] == "high" and args["meta"]["effort"] == "high"
 
 
 def test_a_run_given_a_base_is_started_with_it_and_keeps_it_in_its_meta(asked, tmp_path):
     """GW-40: a resumed run that never pushed is cut from it again."""
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "abcdef", role="coder", base="fix/by-hand")
     [(_, args)] = asked
     assert args["argv"][-2:] == ["--base", "fix/by-hand"] and args["meta"]["base"] == "fix/by-hand"
@@ -87,7 +87,7 @@ def test_a_run_given_a_base_is_started_with_it_and_keeps_it_in_its_meta(asked, t
 
 def test_a_run_given_a_target_is_started_with_it_and_keeps_it_in_its_meta(asked, tmp_path):
     """SET-76, ORC-179: whoever resumes it gives it the target again."""
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "abcdef", role="coder", branch="fix/x", target="lead/x")
     [(_, args)] = asked
     assert args["argv"][-2:] == ["--target", "lead/x"] and args["meta"]["target"] == "lead/x"
@@ -103,7 +103,7 @@ def test_a_run_given_a_target_is_started_with_it_and_keeps_it_in_its_meta(asked,
 ])
 def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, group, branch, parent, error):
     with pytest.raises(ValueError, match=error):
-        sessions.connect(tmp_path).run(project, "run", "0a1b2c", branch=branch, group=group, parent=parent)
+        sessions.connect({"HOME": str(tmp_path)}).run(project, "run", "0a1b2c", branch=branch, group=group, parent=parent)
     assert asked == []
 
 
@@ -111,14 +111,14 @@ def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, g
 def test_a_group_run_takes_no_base(asked, tmp_path, project):
     """ORC-239: a project group's run, on a project or not, is given no base."""
     with pytest.raises(ValueError, match="no base"):
-        sessions.connect(tmp_path).run(project, "run", "0a1b2c", group="work", base="dev")
+        sessions.connect({"HOME": str(tmp_path)}).run(project, "run", "0a1b2c", group="work", base="dev")
     assert asked == []
 
 
 def test_a_group_run_on_a_project_runs_with_both_and_its_branch(asked, tmp_path):
     """ORC-231, ORC-74: a project group's run on a project: run.sh's --group and --project, the branch
     picked, kept in its meta with both; still its group's run (ORC-232)."""
-    sessions.connect(tmp_path).run("app", "run", "0a1b2c", role="lead", branch="fix/x", group="work")
+    sessions.connect({"HOME": str(tmp_path)}).run("app", "run", "0a1b2c", role="lead", branch="fix/x", group="work")
     [(_, args)] = asked
     assert args["argv"][2:6] == ["--group", "work", "--project", "app"]
     assert args["argv"][args["argv"].index("--branch") + 1] == "fix/x"
@@ -127,7 +127,7 @@ def test_a_group_run_on_a_project_runs_with_both_and_its_branch(asked, tmp_path)
 
 
 def test_a_new_runs_task_and_pictures_are_its_first_message(asked, tmp_path):
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "0a1b2c", task="fix it")
     held.run("app", "run", "0a1b2c", images=[{"type": "image/png", "data": "aGk="}])
     assert [args["prompt"] for _, args in asked] == [{"text": "fix it", "images": None},
@@ -141,7 +141,7 @@ def test_a_new_runs_task_and_pictures_are_its_first_message(asked, tmp_path):
 ])
 def test_a_run_that_is_none_is_refused_before_the_daemon_is_asked(asked, tmp_path, kind, run_id, branch, error):
     with pytest.raises(ValueError, match=error):
-        sessions.connect(tmp_path).run("app", kind, run_id, branch=branch)
+        sessions.connect({"HOME": str(tmp_path)}).run("app", kind, run_id, branch=branch)
     assert asked == []
 
 
@@ -155,7 +155,7 @@ def test_a_driver_hears_a_refusal_as_the_interfaces_own():
 def test_a_run_in_a_terminal_starts_where_this_process_is_with_its_arguments_and_environment(asked, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TERM", "xterm")
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.terminal(["--project", "app", "--task", "fix it", "--run-id", "0a1b2c"], project="app", run_id="0a1b2c", role="coder",
                   title="fix it", size=[30, 100])
     held.terminal(["--resume", "ffffff"], kind="resume", run_id="ffffff")  # no project: the directory it is run in
@@ -176,7 +176,7 @@ def test_a_run_in_a_terminal_takes_its_shells_environment_never_the_host_service
     monkeypatch.setenv("HOME", str(tmp_path))
     host_environment(tmp_path, {"PATH": "/from/the/file", "SANDBOX_SETTINGS_DIR": "/file/settings"})
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", "/shell/settings")
-    sessions.connect(tmp_path).terminal(["--run-id", "0a1b2c"], run_id="0a1b2c")
+    sessions.connect({"HOME": str(tmp_path)}).terminal(["--run-id", "0a1b2c"], run_id="0a1b2c")
     [(_, started)] = asked
     assert started["env"] == dict(os.environ) and started["env"]["SANDBOX_SETTINGS_DIR"] == "/shell/settings"
     assert os.environ["PATH"] != "/from/the/file"  # nor did asking the daemon take the file into this process
@@ -215,7 +215,7 @@ def demo(monkeypatch):
 
 def test_a_session_with_a_demo_says_so_and_holds_its_branchs_demo_lock(asked, demo, tmp_path):
     """DEV-81: a new run's branch, a resumed one's; whichever driver starts it, the daemon is asked with its locks."""
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "0a1b2c", role="coder", branch="fix/x")
     held.run("app", "resume", "ffffff", role="coder", env={"HOME": "/h"})
     demo.has = False
@@ -230,7 +230,7 @@ def test_a_session_with_a_demo_says_so_and_holds_its_branchs_demo_lock(asked, de
 
 def test_a_run_in_a_terminal_with_a_demo_holds_its_branchs_lock_under_its_projects_name(asked, demo, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.terminal(["--project", "app", "--branch", "fix/x", "--run-id", "0a1b2c"], project="app", run_id="0a1b2c", branch="fix/x",
                   sets={"A": "1"})
     monkeypatch.setenv("PROJECT_CONFIG_FILE", str(tmp_path / "web.json"))
@@ -245,7 +245,7 @@ def test_a_session_is_found_by_its_id_or_its_runs_the_live_one_first(monkeypatch
     listed = [{"id": "ended000", "run_id": "0a1b2c", "exit": 0}, {"id": "live0000", "run_id": "0a1b2c", "exit": None},
               {"id": "other000", "run_id": "ffffff", "exit": None}]
     monkeypatch.setattr(client.Client, "call", lambda self, op, **args: listed)
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     assert held.find("0a1b2c")["id"] == "live0000" and held.find("ended000")["id"] == "ended000" and held.find("ffffff")["id"] == "other000"
     with pytest.raises(sessions.NotFound, match="no session 'nope'"):
         held.find("nope")
@@ -258,7 +258,7 @@ def test_a_resumed_run_is_started_on_the_model_and_effort_last_picked_in_its_com
     starter's effort; a new run takes none of it."""
     from interfaces.driver.host import config
     env = {"HOME": str(tmp_path)}
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "resume", "0a1b2c", env=env, effort="high")
     config.pick(env, "0a1b2c", "model", "sonnet")
     held.run("app", "resume", "0a1b2c", env=env, effort="high")
@@ -272,7 +272,7 @@ def test_a_resumed_run_is_started_on_the_model_and_effort_last_picked_in_its_com
 def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(asked, tmp_path):
     """SET-75, WEB-219: so its agent warns of one it no longer offers; started on its default: none."""
     env = {"HOME": str(tmp_path)}
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     keep(env, "0a1b2c", {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": ""})
     held.run("app", "resume", "0a1b2c", env=env)
     keep(env, "0a1b2c", {"agent": "claude", "profile": "", "model": "", "effort": ""})
@@ -280,23 +280,18 @@ def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(ask
     assert [a.get("model") for _, a in asked] == ["claude-fable-5-2", None]
 
 
-# --- the session daemon's start: the host services' environment file (INST-90, INST-91, INST-94) ---
+# --- the sandbox service, which no driver starts ---------------------------------------------------
 
-def daemon_environment(pid):
-    return dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
-
-
-def test_a_driver_starts_no_session_daemon_and_hears_which_unit_does_not_answer(tmp_path, monkeypatch):
+def test_a_driver_starts_no_session_daemon_and_hears_which_unit_does_not_answer(services_home):
     """INST-142, SVC-08: no sandbox service answers for HOME: the driver's sessions fail naming its
-    unit (systemctl --user status), and no daemon is started."""
-    home = tmp_path / "home"
-    monkeypatch.setenv("HOME", str(home))
-    host_environment(home, os.environ)
-    held = sessions.connect()
-    held.service.wait = 0.5
-    with pytest.raises(sessions.Failed, match=r"systemctl --user status claude-sandbox-sandbox\.service"):
+    address and its unit (systemctl --user status), and no daemon is started."""
+    from acceptance.services import address_of, free
+    held = sessions.connect(services_home.env)
+    held.service.wait = 0
+    host, port = address_of(services_home.path, "sandbox")
+    with pytest.raises(sessions.Failed, match=rf"{host}:{port}.*systemctl --user status claude-sandbox-sandbox\.service"):
         held.list()
-    assert not (home / ".local/state/claude-sandbox/sessions/daemon.sock").exists()
+    assert free(port)
 
 
 def test_a_runs_plugins_are_its_open_runs_under_its_id_on_the_services_else_its_run_id(monkeypatch, tmp_path):
@@ -304,7 +299,7 @@ def test_a_runs_plugins_are_its_open_runs_under_its_id_on_the_services_else_its_
     from interfaces.driver.host.credentials import service_run
     kept = {service_run("0a1b2c", "app"): ["mermaid"], service_run("0a1b2c", "@work"): ["orchestrator"], "ffffff": ["vs-code"]}
     monkeypatch.setattr(client.Client, "run_plugins", lambda self, run: kept.get(run))
-    held = sessions.connect(tmp_path)
+    held = sessions.connect({"HOME": str(tmp_path)})
     assert held.plugins_of("app", "0a1b2c") == ["mermaid"]
     assert held.plugins_of("", "0a1b2c", "work") == ["orchestrator"]
     assert held.plugins_of("app", "ffffff") == ["vs-code"]  # under its RUN_ID alone

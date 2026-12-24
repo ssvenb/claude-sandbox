@@ -1,17 +1,22 @@
-"""src/interfaces/driver/host/stages.py: the host stages of a run, in the run's own process, over
-stand-in plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
-import json
+"""src/interfaces/driver/host/stages.py: the host stages of a run, in the run's job, over stand-in
+plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
 import os
+import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from acceptance.services import AGENT, DATA, Daemon, data_folder, token, until
 from common.host import Die
 from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins as plugin_interface
+from interfaces.service.host import agent as agent_service, helpers
+from interfaces.service.host.client import Error, Unreachable
+from interfaces.service.host.sandbox import RunSandbox
 from interfaces.driver.host.stage import Stage
 from support import stages as support_stages
 
@@ -31,12 +36,6 @@ def test_the_environ_says_where_the_mirrors_are_whatever_the_shell_exports(tmp_p
                        enabled=[], resume="0")
     assert (env["WORKSPACE_MIRRORS"], env["RESUME"]) == ("/h/.agent-workspaces", "0")
     assert env["WORKSPACE_MIRRORS"] == runs.workspace_mirrors({"HOME": "/h"})
-
-
-def test_what_the_run_goes_on_with_is_the_stages_environment_but_what_the_stages_alone_are_handed():
-    env = {"RUN_ID": "abc123", "PATH": "/bin", "PROJECT_CONFIG_JSON": "{}", "AGENT_DIR": "/a", "ENABLED_PLUGINS": "x",
-           "RESUME": "0", "WORKSPACE_MIRRORS": "/m"}
-    assert stages.stage_env_after(env) == {"RUN_ID": "abc123", "PATH": "/bin"}
 
 
 @pytest.fixture
@@ -142,9 +141,9 @@ def register(api):
 """
     provider = "def register(api):\n    api.on_start(lambda run: run.agent_auth_provide())\n"
     staged(agent_py, FROM_ENV="e")
-    staged(agent_py, {"brings": provider}, enabled="brings")
+    staged(agent_py, {"brings": provider}, enabled="brings", RUN_ID="abc124")
     assert log.read_text().splitlines()[0::3] == ["False", "True"]
-    stage = staged(agent_py, FROM_ENV="e")
+    stage = staged(agent_py, FROM_ENV="e", RUN_ID="abc125")
     assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", f"mount:ro:/h:{sb.home}", "port:80::127.0.0.1"]
     assert stage.spec.build == ["--build-arg", "A=2"]
     assert log.read_text().splitlines()[1:3] == ["[]", f"a {sb.tmp / 'agents/a'} Agent 'a'"]
@@ -216,72 +215,69 @@ def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     assert len(pids) == 9 and set(pids) == {str(os.getpid())}
 
 
-def held(folder, sid, run_id, *, exit_file=False, saved=None):
-    """A session folder as the session daemon keeps it (its meta.json, its state.json, its exit file)."""
-    (folder / sid).mkdir(parents=True)
-    (folder / sid / "meta.json").write_text(json.dumps({"id": sid, "ui": "chat", "run_id": run_id, "key": "k",
-                                                        "started": 0, "meta": {}, "locks": {}}))
-    if saved is not None:
-        (folder / sid / "state.json").write_text(json.dumps(saved))
-    if exit_file:
-        (folder / sid / "exit").write_text("0")
-
-
-def test_the_running_runs_are_unknown_where_no_session_daemon_answers_and_no_mirror_is_swept(sb, tmp_path, monkeypatch):
-    """MIR-11, fail safe: a session's process runs on under its holder while no daemon answers, and which do only
-    that service says."""
-    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
-    assert stages.running_runs(tmp_path) is None
-    mirror = sb.home / ".agent-workspaces/widget-20200101-1e1e1e"
-    mirror.mkdir(parents=True)
-    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), "agent:a@abc123")
-    assert mirror.exists()
-
-
-def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):
-    """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
-    import socket
-    from interfaces.service.host import sandbox as client
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(str(tmp_path / "daemon.sock"))
-    server.listen()
-    monkeypatch.setattr(client.Client, "list", lambda self: [{"run_id": "0a0a0a", "exit": None}, {"run_id": "1b1b1b", "exit": 0}])
-    assert stages.running_runs(tmp_path) == {"0a0a0a"}
-
-    def failing(self):
-        raise client.Failed("no answer")
-    monkeypatch.setattr(client.Client, "list", failing)
-    assert stages.running_runs(tmp_path) is None
-    server.close()
-
-
-def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb, monkeypatch):
-    """MIR-11: a mirror of a run with no running session is gone; the run's own stays."""
-    monkeypatch.setattr(stages, "running_runs", lambda env=None: set())
-    left, own = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-abc123"
-    for d in (left, own):
+def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb):
+    """MIR-11: a mirror of a run with no running session is gone; a running one's and the run's own stay."""
+    left, running, own = (sb.home / f".agent-workspaces/widget-20200101-{run}" for run in ("0f0f0f", "1a1a1a", "abc123"))
+    for d in (left, running, own):
         d.mkdir(parents=True)
-    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), "agent:a@abc123")
-    assert not left.exists() and own.exists()
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}), None, ["1a1a1a"])
+    assert not left.exists() and running.exists() and own.exists()
 
 
-# --- the run's job and the run's process's side of it (SBX-01, SBX-04) -------------------------------
+@pytest.mark.parametrize("going, swept", [({"running": ["1a1a1a"]}, [["1a1a1a"]]), ({"running": []}, [[]]),
+                                          ({"running": None}, []), (None, [])])
+def test_the_runs_job_sweeps_the_mirrors_only_where_it_is_told_which_runs_have_a_session(sb, staged, monkeypatch, going, swept):
+    """MIR-11, fail safe: a session's process runs on under its holder while no daemon answers, and which do only
+    that service says: told of none (None, not an empty list), the run's job sweeps nothing. A run over before its
+    hooks may run has none run."""
+    staged(None)  # the agent "a"
+    said, ran = [], []
 
-def test_what_the_runs_job_prints_is_relayed_to_the_runs_output_until_the_run_is_over(tmp_path):
-    """The job writes into a pipe of the run's process (not its output itself: what a hook started
-    would hold that open past the run), whose every byte reaches the run's output before close."""
-    out = os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT, 0o600)
-    relay = stages.Relay(out)
-    writer = os.dup(relay.write)
-    relay.started()
-    os.write(writer, b"from a hook\n")
-    held_open = os.dup(writer)  # a process a hook started, holding the pipe past the run
-    os.close(writer)
-    relay.stop()
-    assert (tmp_path / "out").read_text() == "from a hook\n" and not relay.thread.is_alive()
-    os.close(held_open)
-    os.close(out)
+    class Own:
+        def __init__(self, token, env):
+            assert token == "its token"
 
+        def declared(self, credentials=None, providers=None, error=None):
+            said.append(("declared", credentials, error))
+
+        def staged(self, error=None):
+            said.append(("staged", error))
+    monkeypatch.setattr(stages, "RunSandbox", Own)
+    monkeypatch.setattr(stages, "taken_tokens", lambda: {"agent:a@abc123-0": "its token"})
+    monkeypatch.setattr(stages, "_told_to_end", lambda own: None)
+    monkeypatch.setattr(stages, "_wait_to_go", lambda own: going)
+    monkeypatch.setattr(stages, "sweep", lambda env, own, running: ran.append(running))
+
+    def refusing(*_):
+        raise Die("no more")  # the job would wait for the run's end
+    monkeypatch.setattr(stages, "host_stages", refusing)
+    for name, value in sb._env({"AGENT": "a", "ENABLED_PLUGINS": ""}).items():
+        monkeypatch.setenv(name, value)
+    for stream in ("stdout", "stderr"):
+        monkeypatch.setattr(sys, stream, getattr(sys, stream))  # which the job makes its own
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert stages.job("abc123-0") == 1
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    assert ran == swept
+    assert said == [("declared", [], None), *([("staged", "no more")] if going is not None else [])]
+
+
+def test_the_runs_job_takes_its_tokens_from_its_descriptor_and_leaves_no_trace_of_it(monkeypatch):
+    """SVC-32, SVC-45: the tokens read, the descriptor closed and its name gone from the environment, before any hook."""
+    r, w = os.pipe()
+    os.write(w, b'{"plugin:p@r": "t"}')
+    os.close(w)
+    monkeypatch.setenv(stages.TOKENS_FD, str(r))
+    assert stages.taken_tokens() == {"plugin:p@r": "t"}
+    assert stages.TOKENS_FD not in os.environ
+    with pytest.raises(OSError):
+        os.fstat(r)
+
+
+# --- the run's job (SBX-01, SBX-04) --------------------------------------------------------------------
 
 def test_the_jobs_output_whose_reader_went_goes_nowhere_rather_than_failing_a_hook(tmp_path):
     r, w = os.pipe()
@@ -294,12 +290,11 @@ def test_the_jobs_output_whose_reader_went_goes_nowhere_rather_than_failing_a_ho
     os.close(w)
 
 
-def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypatch):
-    """SBX-04: exit_wait answering true, the run no longer open (refused), or the service away and the
-    run's process gone: a SIGTERM to the job, which runs its exit hooks."""
-    from interfaces.service.host.client import Error
+def test_the_job_is_told_to_end_when_the_run_closes_and_goes_on_while_the_service_is_away(monkeypatch):
+    """SBX-04, SBX-21: exit_wait answering true, or that the run is no longer open (refused, not_found): a SIGTERM to
+    the job, which runs its exit hooks. A service that does not answer, or fails, is asked again: it alone knows."""
     sent = []
-    monkeypatch.setattr(stages.os, "kill", lambda pid, sig: sent.append(sig))
+    monkeypatch.setattr(stages.os, "kill", lambda pid, sig: sent.append((pid, sig)))
     monkeypatch.setattr(stages.time, "sleep", lambda s: None)
 
     class Own:
@@ -311,113 +306,69 @@ def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypa
             if isinstance(said, Exception):
                 raise said
             return said
-    stages._told_to_end(Own(False, False, True), os.getpid())
-    stages._told_to_end(Own(Error("refused", "its run is not open")), os.getpid())
-    stages._told_to_end(Own(Error("failed", "does not answer"), Error("failed", "does not answer")), 2 ** 22 + 1)
-    assert sent == [stages.signal.SIGTERM] * 3
+    for said in ((False, False, True), (Error("refused", "its run is not open"),), (Error("not_found", "no such run"),),
+                 (Unreachable("failed", "does not answer"),) * 3 + (True,), (Error("failed", "a slip"), False, True)):
+        own = Own(*said)
+        stages._told_to_end(own)
+        assert own.said == [], "it ended before it was told to"
+    assert sent == [(os.getpid(), signal.SIGTERM)] * 5
 
 
-# --- SVC-38: a restart of the sandbox service's unit while the run or its job waits on it --------------
+def test_the_jobs_word_is_said_again_to_a_service_that_restarts_and_given_up_where_it_refuses(monkeypatch):
+    """SVC-38: what the job tells the service (declared, staged) reaches the next daemon; a run that is over takes no
+    word; a service gone for good is given up after AWAY seconds."""
+    monkeypatch.setattr(stages.time, "sleep", lambda s: None)
+    said = []
 
-@pytest.fixture
-def sandbox_home():
-    """A HOME of its own (a short path) as install.sh leaves it, and `.daemon`: the sandbox service's
-    daemon there, a process of its own as its unit runs it (stop() and start(): a restart of the unit,
-    its runs taken back)."""
-    import shutil
-    import tempfile
-    from acceptance.services import SANDBOX, Daemon, prepare
-    home = Path(tempfile.mkdtemp(prefix="rs-", dir="/tmp"))
-    prepare(home, {"PATH": os.environ["PATH"]})
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    d = Daemon(home, {**os.environ, **env}, name=SANDBOX[1], folder=SANDBOX[0]).start()
-    d.env_of_runs = env
-    yield d
-    d.stop()
-    shutil.rmtree(home, ignore_errors=True)
+    def op(*answers):
+        left = list(answers)
+
+        def tell(**args):
+            said.append(args)
+            answer = left.pop(0) if left else None
+            if answer is not None:
+                raise answer
+        return tell
+    away = Unreachable("failed", "does not answer")
+    stages._tell(op(away, away), error="why")
+    assert said == [{"error": "why"}] * 3
+    said.clear()
+    stages._tell(op(Error("refused", "its run is not open")), error=None)
+    assert len(said) == 1
+    monkeypatch.setattr(stages, "AWAY", -1)
+    said.clear()
+    stages._tell(op(*[away] * 9), error=None)
+    assert len(said) == 1
 
 
-def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_no_run(sandbox_home, monkeypatch):
-    """SVC-38: the run's process waits for its spec (container, held open by the daemon) as the unit is
-    restarted: the call hung up on is asked again of the next daemon, which took the run back (SVC-37)."""
-    import threading
-    from interfaces.service.host.client import sign
-    monkeypatch.setattr(stages, "WAIT", 2)
-    env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
-    job = stages.RunJob(env, run, [], type("Agent", (), {"name": "a"})(), [])
-    job.service.open_run(run, os.getpid(), env)
-    job.opened = {}
-    got = {}
-    waiting = threading.Thread(target=lambda: got.update(spec=job.container()), daemon=True)
-    waiting.start()
-    time.sleep(0.5)  # the run's process in its stage call
-    sandbox_home.stop()  # the unit restarted
-    sandbox_home.start()
-    from interfaces.service.host.sandbox import RunSandbox
-    RunSandbox(sign(f"agent:a@{run}", env), env).staged(None)  # its job, which ran on, says its host stages are done
-    waiting.join(30)
-    assert got["spec"].pop("command")[-1].endswith("/sandbox.py") and got == {"spec": {"entries": [], "build": []}}
-
+# --- SVC-38: a restart of the sandbox service's unit while the run's job waits on it -------------------
 
 def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
     """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
-    daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
-    import threading
-    from interfaces.service.host.client import sign
-    from interfaces.service.host.sandbox import RunSandbox
+    daemon, and goes once the run's process says so, told which runs have a session; a run no longer open
+    ends the wait (None)."""
     monkeypatch.setattr(stages, "WAIT", 2)
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
     driver = RunSandbox(None, env)
-    driver.open_run(run, os.getpid(), env)
-    own = RunSandbox(sign(f"agent:a@{run}", env), env)
-    got = {}
-    waiting = threading.Thread(target=lambda: got.update(go=stages._wait_to_go(own, os.getpid())), daemon=True)
+    driver.open_run(run, env)
+    own = RunSandbox(token(env["HOME"], f"agent:a@{run}"), env)
+    asked, got, real = threading.Event(), {}, own.go_wait
+    own.go_wait = lambda wait: asked.set() or real(wait)
+    waiting = threading.Thread(target=lambda: got.update(go=stages._wait_to_go(own)), daemon=True)
     waiting.start()
-    time.sleep(0.5)  # the job in its go_wait call
+    assert asked.wait(30)
     sandbox_home.stop()  # the unit restarted
     sandbox_home.start()
-    driver.go(run)
+    driver.go(run, ["1a1a1a"])
     waiting.join(30)
-    assert got == {"go": True}
+    assert got == {"go": {"running": ["1a1a1a"]}}
     driver.close_run(run)
-    assert stages._wait_to_go(own, os.getpid()) is False  # its run closed: no hook to run
-
-
-def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_path, monkeypatch):
-    """The relays of what a run's job prints, and the service's calls: none left open once the run's
-    process closed the run, nor where its open failed (the service away), whether it closes it or not."""
-    from interfaces.service.host.client import Client
-    monkeypatch.setattr(Client, "__init__", lambda self, service, token=None, env=None, wait=0.2, timeout=600.0, _real=Client.__init__:
-                        _real(self, service, token, env, wait, timeout))
-    agent = type("Agent", (), {"name": "a"})()
-
-    def fds():
-        time.sleep(0.3)
-        return len(os.listdir("/proc/self/fd"))
-    env = sandbox_home.env_of_runs
-    before = fds()
-    for i in range(5):
-        job = stages.RunJob(env, f"0a1b2c-0000000{i}", [], agent, [sys.executable, "-c", "print('a job')"])
-        job.open()
-        job.close()
-    assert fds() <= before
-    away = {**env, "HOME": str(tmp_path)}  # no service answers there
-    for i in range(5):
-        job = stages.RunJob(away, f"0a1b2c-1000000{i}", [], agent, [sys.executable, "-c", "pass"])
-        with pytest.raises(Die):
-            job.open()
-        if i % 2:
-            job.close()
-    assert fds() <= before
+    assert stages._wait_to_go(own) is None  # its run closed: no hook to run
 
 
 def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_home):
     """tests/support/stages.py: a stage opened on every service (its openers) and closed, run after run,
     with the services' daemons answering (started once): no descriptor left open per run."""
-    from acceptance.services import AGENT, DATA, Daemon, data_folder
-    from interfaces.plugin.host import api as plugin_api
-    from interfaces.service.host import agent as agent_service
-    from interfaces.service.host import helpers as spec_module
     env = sandbox_home.env_of_runs
     started = [Daemon(env["HOME"], {**os.environ, **env}, name=n, folder=f).start()
                for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]
@@ -425,17 +376,17 @@ def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_ho
         def once(i):
             stage = Stage({**env, "RUN_ID": f"0a1b2{i}"})
             services = support_stages.on_the_service(stage, None, {})
-            for key in (plugin_api.OPEN, plugin_api.DATA_OPEN, agent_service.OPEN):
+            for key in (api.OPEN, api.DATA_OPEN, agent_service.OPEN):
                 stage.spec.state[key]()
-            stage.spec.state[spec_module.SANDBOX](f"plugin:p@{services.run}")
+            stage.spec.state[helpers.SANDBOX](f"plugin:p@{services.run}")
             support_stages.finished(stage, services)
+        def fds():
+            return len(os.listdir("/proc/self/fd"))
         once(0)
-        time.sleep(0.3)
-        before = len(os.listdir("/proc/self/fd"))
-        for i in range(1, 6):
+        before = fds()
+        for i in range(1, 3):
             once(i)
-        time.sleep(0.3)
-        assert len(os.listdir("/proc/self/fd")) <= before
+        assert until(lambda: fds() <= before, 10), f"{fds()} descriptors open, {before} after the first run"
     finally:
         for d in started:
             d.stop()
@@ -446,8 +397,9 @@ def test_the_staged_fixture_ends_its_stages_the_last_first_on_the_daemons_the_fi
     the second's close would wait SVC-08's 10 s on a daemon stopped already."""
     fixture = staged.__wrapped__(sb)
     run = next(fixture)
-    for _ in range(2):
-        run(plugins={"p": "def register(api):\n    api.on_start(lambda run: run.pass_socket('s', '/run/s'))\n"}, enabled="p")
+    for run_id in ("abc123", "abc124"):
+        run(plugins={"p": "import os\ndef register(api):\n    api.on_start(lambda run: os.close(run.pass_socket('s', '/run/s')))\n"},
+            enabled="p", RUN_ID=run_id)
     began = time.monotonic()
     next(fixture, None)
     assert time.monotonic() - began < 5

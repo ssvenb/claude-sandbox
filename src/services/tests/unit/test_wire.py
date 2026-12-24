@@ -70,8 +70,7 @@ def _folder(file):
 
 @pytest.mark.parametrize("make, why", [
     (os.unlink, "is missing"), (_link, "is a link"),
-    pytest.param(_folder, "is not a regular file", marks=pytest.mark.xfail(
-        strict=True, raises=IsADirectoryError, reason="os.fdopen() raises on a directory before its shape is looked at (wire.py, secret)")),
+    (_folder, "is not a regular file"),
     (lambda f: f.chmod(0o640), r"is open to its group or others \(mode 0640\)"),
     (lambda f: f.chmod(0o604), r"is open to its group or others \(mode 0604\)"), (lambda f: f.write_bytes(b""), "is empty"),
     (lambda f: f.unlink() or os.mkfifo(f, 0o600), "is not a regular file")],

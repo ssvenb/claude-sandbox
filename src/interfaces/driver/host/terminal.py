@@ -8,6 +8,7 @@ session is the session daemon's, not this terminal's: closing the terminal, or d
 from __future__ import annotations
 
 import base64
+import collections
 import os
 import select
 import signal
@@ -17,6 +18,7 @@ import time
 import tty
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
+TYPED = 1000  # of the last things typed, those kept for the next daemon until the one there has taken them
 AGAIN = 20  # times a session is attached to anew when the daemon went meanwhile (an update of it)
 
 
@@ -76,9 +78,9 @@ def attach(held, sid, stdin=0, stdout=1, most=None, redraw=False):
 def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     """One attachment: how it ended, None when the daemon went (to attach anew, from the byte
     this terminal was shown last: what the session printed meanwhile is its holder's to keep).
-    What was typed and did not go (to a daemon that went as it was typed: its stream had not
-    ended yet) is in `keys`, to send first next time; so is a Ctrl-P held back. What did not go
-    because the session ended is not typed anywhere: it ended."""
+    What was typed and did not get there (a daemon that stops says as the last event how many of the
+    lines sent it `taken`) is in `keys`, to send first next time; so is a Ctrl-P held back. What did
+    not go because the session ended is not typed anywhere: it ended."""
     stream = held.attach(sid, **({"since": seen["offset"]} if "offset" in seen else {"most": most}))
     messages = iter(stream)
     first = next(messages)["ok"]
@@ -87,7 +89,8 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
         raise held.Conflict("this session is a chat, not a terminal: open it in the web UI")
     os.write(stdout, base64.b64decode(first["printed"]))
     seen["offset"] = first["offset"]
-    ended = {}
+    ended, taken = {}, []
+    sent, typed_last = 0, collections.deque(maxlen=TYPED)  # the lines sent, and of the last ones typed (number, bytes)
     wake, woken = os.pipe()  # the thread that prints says so here when there is nothing more to print
 
     def printing():
@@ -100,6 +103,8 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
                     except OSError:  # the terminal is gone: the loop below hears of it too
                         break
                     seen["offset"] += len(data)
+                elif "taken" in message:
+                    taken.append(message["taken"])
                 elif message.get("event", {}).get("type") == "exit":
                     ended["code"] = message["event"]["code"]
                 elif "end" in message:
@@ -111,32 +116,43 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     printer = threading.Thread(target=printing, daemon=True)
     printer.start()
 
-    def over():  # once the stream has ended: how the session did, None when the daemon went
-        os.read(wake, 1)
+    def over(sending=b"", detach=False):  # once the stream has ended: how the session did, None when the daemon went,
+        os.read(wake, 1)  # `sending`, and what was sent before it that the daemon did not take, kept for the next one
         printer.join()
-        return ("ended", ended["code"]) if "code" in ended else None
+        if "code" in ended:
+            return "ended", ended["code"]
+        keys["sending"] = b"".join(data for number, data in typed_last if taken and number > taken[0]) + sending
+        keys["detach"] = detach
+        return None
+
+    def send(line):  # its number, 0 where it did not go
+        nonlocal sent
+        sent += 1
+        number = sent  # its own: a resize may come in between (SIGWINCH)
+        return number if stream.send(line) else 0
 
     def resized(*_):
         size = size_of(stdout)
         if size:
-            stream.send({"size": size})
+            send({"size": size})
     before = None
     if threading.current_thread() is threading.main_thread():
         before = signal.signal(signal.SIGWINCH, resized)
     size = size_of(stdout)
     if size and redraw:  # a size it is not, then the one it is: what runs there hears of both
-        stream.send({"size": [size[0], max(1, size[1] - 1)]})
+        send({"size": [size[0], max(1, size[1] - 1)]})
     resized()
     try:
         sending, detach = keys.pop("sending", b""), keys.pop("detach", False)
         if first["session"]["exit"] is not None:  # it ended meanwhile: nothing to type to
             sending, detach = b"", False
         while True:
-            if sending and not stream.send({"in": base64.b64encode(sending).decode()}):
-                how = over()  # it hung up, as the session ended (then what was typed is for no one)
-                if how is None:  # or as the daemon went: for the next one
-                    keys["sending"], keys["detach"] = sending, detach
-                return how
+            if sending:
+                number = send({"in": base64.b64encode(sending).decode()})
+                if not number:
+                    return over(sending, detach)  # it hung up: as the session ended, or as the daemon went
+                typed_last.append((number, sending))
+                sending = b""
             if detach:
                 return "detached", None
             ready, _, _ = select.select([stdin, wake], [], [])

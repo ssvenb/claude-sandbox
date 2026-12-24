@@ -428,6 +428,7 @@ def test_POLL_11_a_worker_past_a_calls_timeout_is_killed_and_takes_no_more(worke
 
 def test_SVC_43_a_worker_its_executor_killed_fails_the_call_with_the_kind_it_says(worker, later):
     asked = later(worker.w.call, {}, 10)
+    worker.e.said()
     worker.e.tell(worker.job, error={"kind": "too_large", "message": "it answered more than 64 MiB"}, last=True)
     assert failure(asked).kind == "too_large" and not worker.w.alive and worker.w.exited is None
 

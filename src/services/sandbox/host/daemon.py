@@ -225,6 +225,8 @@ class Sandbox(Service):
         self.paging: dict = {}  # (run, plugin): held as its page server is looked for, or started
         self.ending: dict = {}  # a run that closed, until its job has ended: its exit hooks still ask the runtime
         self.streams: dict = {}  # the calls of the streams being served: drained as the daemon stops
+        self.typists: dict = {}  # of those whose client typed something: its queue, and an event set once it is over
+        self.draining = False  # stop() reads what was sent, and no more
         self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         session = dict(callers=("driver",))
         self.op("start", args={"argv": "array", "cwd": "string", "env": ("object", False), "ui": ("string", False),
@@ -342,7 +344,8 @@ class Sandbox(Service):
     def stop(self, why: str = "asked to"):
         """No more requests; the sessions run on, what is known of them saved for the next daemon. What
         a stream's client already sent is read and handed on first (keys typed as it goes, #316), and
-        it can send nothing more: that fails, for it to send it to the next daemon (terminal.py)."""
+        nothing more: attach() says how much it took, for the client to send the rest to the next daemon (terminal.py)."""
+        self.draining = True
         with self.lock:
             streams = list(self.streams.values())
         for call in streams:
@@ -353,6 +356,12 @@ class Sandbox(Service):
         deadline = time.monotonic() + DRAIN
         for call in streams:
             call.closed.wait(max(0.0, deadline - time.monotonic()))
+        with self.lock:
+            typists = list(self.typists.values())
+        for q, _ in typists:
+            q.put(b"")  # wakes it
+        for _, over in typists:
+            over.wait(max(0.5, deadline - time.monotonic()))
         super().stop(why)
         if self.sessions is not None:
             self.sessions.save()
@@ -395,14 +404,21 @@ class Sandbox(Service):
         return {}
 
     def attach(self, call, id, most=held.TAIL, since=None):
-        """A session's conversation and what follows (a stream); a terminal's takes what is typed."""
+        """A session's conversation and what follows (a stream); a terminal's takes what is typed, and as this daemon
+        stops its last event is {"taken": how many of its client's lines were}: a line sent after that went nowhere."""
         try:
             s = self.sessions.get(id)
         except held.NotFound as e:
             raise Error("not_found", str(e) or "no such session") from None
         first, q = self.sessions.listen(s, None if most is not None and most < 0 else most, since)
 
+        taken, over = 0, threading.Event()
+
         def said(message):  # of a terminal session: what was typed, and the size of the terminal it is shown in
+            nonlocal taken
+            with self.lock:
+                self.typists[builtins.id(call)] = (q, over)
+            taken += 1
             if not isinstance(message, dict):
                 return
             if "in" in message:
@@ -426,9 +442,17 @@ class Sandbox(Service):
                 else:
                     yield {"event": event}
         finally:
-            with self.lock:
-                self.streams.pop(builtins.id(call), None)
-            self.sessions.unlisten(s, q)
+            try:
+                if self.draining and taken and call.closed.is_set():  # nothing more is read of it
+                    self._send(call.conn, {"event": {"taken": taken}})
+            except OSError:
+                pass  # its client is gone
+            finally:
+                over.set()
+                with self.lock:
+                    self.streams.pop(builtins.id(call), None)
+                    self.typists.pop(builtins.id(call), None)
+                self.sessions.unlisten(s, q)
 
     def hold_session(self, call, session, end):
         """A session's holder connected (SBX-27): told from which byte on its output is wanted, then what its process is
@@ -483,6 +507,7 @@ class Sandbox(Service):
 
     def opened(self, run, restored: bool):
         self.printed[run.id] = Printed()
+        run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14); first: closing() needs it
         if restored:
             self.specs[run.id] = Spec.load(run.state["spec"]) if run.state.get("spec") else Spec()
         else:
@@ -495,7 +520,6 @@ class Sandbox(Service):
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
         self.going[run.id] = threading.Event()
-        run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14)
         for flag, events in (("staged", self.staged), ("declared", self.loaded), ("go", self.going)):
             if run.state.get(flag):
                 events[run.id].set()

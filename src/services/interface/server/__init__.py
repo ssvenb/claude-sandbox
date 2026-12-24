@@ -705,9 +705,10 @@ class Service:
                 except Exception as e:  # noqa: BLE001 - logged; the others are called all the same
                     self.log.warning(f"what a connection's end calls failed: {e}; the others are called all the same")
             try:
-                conn.close()
+                conn.shutdown(socket.SHUT_WR)  # seen at once: a stream's hangup() may still read from it, which keeps it open
             except OSError:
                 pass
+            conn.close()
 
     @staticmethod
     def _unknown(conn, known: threading.Event) -> None:
@@ -852,6 +853,8 @@ class Service:
                 except OSError as e:
                     server.close()
                     why = e
+                    if e.errno == errno.EADDRINUSE:  # not to be had on its other address: a client may reach this one first
+                        break
             if why.errno != errno.EADDRINUSE:
                 raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {why.strerror}")
             if time.monotonic() >= until:

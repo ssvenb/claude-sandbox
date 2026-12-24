@@ -168,6 +168,11 @@ class Unsafe(Exception):
     """Why a file that holds a secret of the user's is not taken: it names the file and ./install.sh."""
 
 
+def _read(fd: int) -> bytes:
+    with open(fd, "rb", closefd=False) as f:
+        return f.read()
+
+
 def secret(file: Path) -> bytes:
     """What `file`, a secret install.sh writes, holds: Unsafe where it is missing, a link, not the user's own
     or open to its group or others (SVC-30, SEC-100), or empty."""
@@ -179,12 +184,14 @@ def secret(file: Path) -> bytes:
         if e.errno == errno.ELOOP:
             raise Unsafe(f"{file} is a link: remove it and run ./install.sh") from None
         raise Unsafe(f"{file}: {e.strerror}: run ./install.sh") from None
-    with os.fdopen(fd, "rb") as f:
+    try:
         st = os.fstat(fd)
         why = "is not a regular file" if not stat.S_ISREG(st.st_mode) \
             else f"is not yours (owner uid {st.st_uid})" if st.st_uid != os.geteuid() \
             else f"is open to its group or others (mode {stat.S_IMODE(st.st_mode):04o})" if st.st_mode & 0o077 else None
-        found = b"" if why else f.read()
+        found = b"" if why else _read(fd)
+    finally:
+        os.close(fd)
     if not found:
         raise Unsafe(f"{file} {why or 'is empty'}: remove it and run ./install.sh")
     return found

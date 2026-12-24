@@ -63,7 +63,7 @@ if os.environ.get("STUB_BOOT_FAILS"):
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
     STATE = Path.home() / ".local/state/claude-sandbox"
     where = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
-    RUN = f"{run_id}-stub"
+    RUN = f"{run_id}-{os.getpid():08x}"  # another each time, as a run's process makes its own
     PLUGINS = ["git-workspace", "vs-code"]
 
     def ask(op, asked, identity="driver"):

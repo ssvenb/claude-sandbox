@@ -1,6 +1,6 @@
 """A plugin.py's part of the project's view (src/interfaces/plugin/host/api.py): its sources, actions,
 map filters (no tie: PLG-67) and declarations, as register(api) registers them; and what the polling
-service's jobs (driver/host/views.py, tested in test_views.py) call a source with: the view's
+service's jobs (driver/host/view_jobs.py, tested in test_view_jobs.py) call a source with: the view's
 context (view_env), a process of its own (in_process), its part of the view (part) (PLG-23..PLG-28,
 PLG-32, CFG-14, SEC-30)."""
 import builtins
@@ -566,15 +566,15 @@ def test_prctl_is_nothing_where_there_is_none(fake_libc, missing):
 
 class FakeCredentials:
     """The credentials service as a view's token request reaches it: what it was asked ({token,
-    kind, which, project, job}) and what it answers (`answers`: kind → its answer, or an Error)."""
+    kind, which, project}) and what it answers (`answers`: kind → its answer, or an Error)."""
     asked: list = []
     answers: dict = {}
 
     def __init__(self, token, env):
         self.token_ = token
 
-    def answer(self, kind, which="repo", project=None, job=None):
-        FakeCredentials.asked.append({"token": self.token_, "kind": kind, "which": which, "project": project, "job": job})
+    def answer(self, kind, which="repo", project=None):
+        FakeCredentials.asked.append({"token": self.token_, "kind": kind, "which": which, "project": project})
         said = FakeCredentials.answers.get(kind)
         if isinstance(said, Exception):
             raise said
@@ -585,19 +585,18 @@ class FakeCredentials:
 def service(monkeypatch):
     FakeCredentials.asked, FakeCredentials.answers = [], {}
     monkeypatch.setattr(api, "Credentials", FakeCredentials)
-    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    monkeypatch.setattr(api, "token_of", lambda identity, env=None: identity + ".mac")
     return FakeCredentials
 
 
 def test_a_sources_view_token_is_asked_of_the_credentials_service_as_the_plugins_polling_job(loaded, service):
     """PLG-33, CRED-11: a source asks the credentials service, as `plugin:<name>` (SVC-25), naming its
-    project and the driver interface's job command; none: None, and a note says why (PLG-35)."""
+    project; none: None, and a note says why (PLG-35)."""
     p = loaded("def register(api): pass\n", name="p")
     service.answers["x"] = {"token": "tok-x", "why": None}
-    view = api.view_env(p, env(), "proj", ["python", "views.py", "job"])
+    view = api.view_env(p, env(), "proj")
     assert [view.token("x"), view.token("x", "granted"), view.token("y")] == ["tok-x", "tok-x", None]
-    assert service.asked[0] == {"token": "plugin:p.mac", "kind": "x", "which": "repo", "project": "proj",
-                                "job": ["python", "views.py", "job"]}
+    assert service.asked[0] == {"token": "plugin:p.mac", "kind": "x", "which": "repo", "project": "proj"}
     assert service.asked[1]["which"] == "granted"
     assert view.notes == ["Plugin 'p': no y token for the project: no plugin enabled for the project without a role provides y tokens"]
     with pytest.raises(ValueError):
@@ -608,6 +607,6 @@ def test_a_view_token_whose_provider_fails_is_none_with_its_first_line_as_the_no
     """PLG-36: the source goes on without; the note says why, the provider's first line."""
     p = loaded("def register(api): pass\n", name="p")
     service.answers["x"] = Error("failed", "HTTP 401 Bad credentials\nhint")
-    view = api.view_env(p, env(), "proj", ["job"])
+    view = api.view_env(p, env(), "proj")
     assert [view.token("x"), view.token("x", note=False)] == [None, None]
     assert view.notes == ["Plugin 'p': no x token for the project: HTTP 401 Bad credentials"]

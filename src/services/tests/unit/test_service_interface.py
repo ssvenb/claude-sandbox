@@ -210,6 +210,21 @@ def test_SVC_74_an_address_in_use_is_tried_for_a_while_then_the_daemon_refuses_t
     assert lines(serve(Probe()), HELLO)[0]["ok"]["service"] == NAME
 
 
+def test_SVC_74_a_host_of_two_addresses_is_in_use_where_one_of_them_is(home, env, monkeypatch):
+    """A client may reach the other program first."""
+    monkeypatch.setattr(server, "IN_USE", 0.2)
+    host, port = address_of(home, NAME)
+    monkeypatch.setattr(server, "loopback", lambda address: ["127.0.0.2", host])
+    with socket.create_server(("127.0.0.2", port)):
+        with pytest.raises(Refused, match="is in use"):
+            Probe().start(env)
+    service = Probe()
+    monkeypatch.setattr(server, "loopback", lambda address: ["192.0.2.1", host])  # one this machine does not have
+    service.start(env)
+    assert service.server.getsockname() == (host, port)
+    service.stop()
+
+
 def test_a_daemon_listens_where_the_environment_file_says_whatever_its_own_environment_does(home, env, serve):
     """SVC-07, SVC-71."""
     other = new_block()
@@ -284,6 +299,16 @@ def test_a_stream_answers_its_snapshot_then_each_event_then_its_end(served):
     with driver(served) as w:
         w.send(w.request("count", {"to": 2}))
         assert [w.recv() for _ in range(4)] == [{"ok": 0}, {"event": 1}, {"event": 2}, {"end": True}]
+
+
+def test_a_streams_connection_ends_with_the_stream_though_its_client_does_not_hang_up(served):
+    with socket.create_connection(served.address, timeout=5) as sock:
+        mine = wire.sign("driver", served.key)
+        sock.sendall(wire.request("hello", {}, mine) + wire.request("count", {"to": 0}, mine))
+        said = b""
+        while data := sock.recv(4096):  # a timeout where it stays open
+            said += data
+    assert json.loads(said.splitlines()[-1]) == {"end": True}
 
 
 # --- runs (SVC-34..SVC-37) ---------------------------------------------------------------------------
@@ -391,10 +416,11 @@ def test_no_call_or_stream_leaves_a_descriptor_open_in_the_client(served):
     """Calls, streams read to their end, dropped
     half-read or never read, and refused calls: the client holds no descriptor of theirs after."""
     import gc
+    others = set(served_connections())  # of a test before this one, where any are left
     client = Client(NAME, None, served.env)
     client.call("ping")
     gc.collect()
-    until(lambda: not served_connections())
+    until(lambda: not set(served_connections()) - others)
     before = fds_open()
     for _ in range(20):
         client.call("ping")

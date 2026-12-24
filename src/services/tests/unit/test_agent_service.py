@@ -1,17 +1,22 @@
 """src/services/agent: how plugins and the agent reach each other without knowing each other. The
 container's half (the briefing, the managed policy, the launch command, who the agent is) is
 sourced by `sh`; the host's (the agent's home, credentials a plugin brings) is host/service.py."""
+import base64
+import concurrent.futures
 import json
 import subprocess
+import types
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
 
-from acceptance.services import token
+from acceptance.services import Executor, token
 from interfaces.service.host import agent as service
-from interfaces.service.host.client import TOKEN_VARIABLE
+from interfaces.service.host.client import TOKEN_VARIABLE, Error
 from interfaces.service.host.helpers import Helpers, HookSpec as Spec
 from services.agent.host import daemon
+from services.interface.server import jobs
 
 SERVICE = REPO / "src/services/agent/container/agent-service.sh"
 
@@ -153,7 +158,7 @@ def test_a_plugin_may_bring_the_agents_credentials(served):
 def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, play, tmp_path):
     """AGS-02..AGS-05, AGS-10, over the daemon's ops."""
     import os
-    from interfaces.service.host.agent import AgentService, Error
+    from interfaces.service.host.agent import AgentService
     served.open(RUN)
     agent = service.service(Hook(f"agent:a@{RUN}", served.env))
     copy = agent.agent_home()
@@ -174,6 +179,89 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     play("agent", lambda job: [])  # no agent has a forget-run hook
     assert AgentService(None, served.env).forget_run(RUN) == []
     assert not os.path.exists(copy)  # AGS-05
+
+
+# --- the agents' commands on this machine, jobs of the user's executor (AGS-11, AGS-12) --------------------------------
+
+def test_AGS_11_an_agents_command_is_a_job_of_the_users_executor_as_that_agent(served, play):
+    executor = play("agent", lambda job: {"agent-signed-in": True, "agent-suggest": {"model": ["m"]}, "agent-models": {"m": 1}}[job["kind"]])
+    driver = service.AgentService(None, served.env)
+    assert driver.signed_in("claude") is True and driver.suggest("claude") == {"model": ["m"]} and driver.models("claude", "work") == {"m": 1}
+    assert [(job["kind"], job["args"], set(job["tokens"]), job["timeout"]) for job in executor.started] == [
+        ("agent-signed-in", ["claude"], {"agent:claude"}, 60), ("agent-suggest", ["claude"], {"agent:claude"}, 60),
+        ("agent-models", ["claude", "work"], {"agent:claude"}, 60)]
+    for no_agent in ("../x", "", "A"):
+        with pytest.raises(Error, match="there is no agent") as e:
+            driver.signed_in(no_agent)
+        assert e.value.kind == "not_found"
+    assert len(executor.started) == 3
+
+
+def test_AGS_12_what_failed_of_the_agents_forget_hooks_is_answered_each_agents_named(served, play):
+    """The home copy is gone whatever they do (AGS-05); no agents to ask is said too."""
+    def answer(job):
+        if job["kind"] == "agents":
+            return ["claude", "copilot", "../x"]
+        if job["args"][0] == "copilot":
+            raise SystemExit("the forge is away")
+    executor = play("agent", answer)
+    driver = service.AgentService(None, served.env)
+    assert driver.forget_run(RUN) == ["copilot: the forge is away"]
+    assert sorted(job["args"] for job in executor.started if job["kind"] == "agent-forget") == [["claude", "0a1b2c"], ["copilot", "0a1b2c"]]
+
+
+def test_without_an_executor_a_run_is_forgotten_all_the_same_and_the_hooks_that_did_not_run_are_said(served, monkeypatch):
+    monkeypatch.setattr(jobs, "CONNECT", 0.2)
+    served.open(RUN)
+    copy = service.service(Hook(f"agent:a@{RUN}", served.env)).agent_home()
+    [said] = service.AgentService(None, served.env).forget_run(RUN)
+    assert "forget-run hooks" in said and "claude-sandbox-jobs.service" in said and not Path(copy).exists()
+
+
+@pytest.fixture
+def signing(served):
+    """The user's executor, the test's: `.driver`, `.e` the executor, `.link(text)` the next sign-in's job, its link printed."""
+    e = Executor(served.home, "agent").ok()
+
+    def link(text):
+        job = e.job()
+        assert (job["kind"], set(job["tokens"])) == ("agent-sign-in", {"agent:claude"})
+        e.tell(job, out=base64.b64encode(json.dumps(text).encode() + b"\n").decode())
+        return job
+    pool = concurrent.futures.ThreadPoolExecutor(4)
+    yield types.SimpleNamespace(driver=service.AgentService(None, served.env), e=e, link=link, later=pool.submit)
+    e.close()
+    pool.shutdown(wait=False)
+
+
+def test_AGS_11_a_sign_in_answers_its_link_and_waits_for_its_code(signing):
+    asked = signing.later(signing.driver.sign_in, "claude")
+    job = signing.link("https://x/1")
+    assert asked.result(10) == "https://x/1"
+    asked = signing.later(signing.driver.sign_in_code, "claude", " good \n")
+    assert signing.e.said() == {"say": {"id": job["id"], "line": "good"}}
+    signing.e.tell(job, out=base64.b64encode(b'"its hook failed"\n').decode(), exit=0, last=True)
+    assert asked.result(10) == "its hook failed"
+    with pytest.raises(Error, match="no sign-in under way") as e:
+        signing.driver.sign_in_code("claude", "again")
+    assert e.value.kind == "conflict"
+
+
+def test_another_sign_in_of_an_agent_ends_the_one_before_and_a_wrong_code_says_why(signing):
+    asked = signing.later(signing.driver.sign_in, "claude")
+    first = signing.link("https://x/1")
+    asked.result(10)
+    asked = signing.later(signing.driver.sign_in, "claude")
+    assert signing.e.said() == {"end": first["id"]}
+    second = signing.link("https://x/2")
+    assert asked.result(10) == "https://x/2"
+    with pytest.raises(Error, match="no code"):
+        signing.driver.sign_in_code("claude", "  ")
+    asked = signing.later(signing.driver.sign_in_code, "claude", "bad")
+    assert "say" in signing.e.said()
+    signing.e.tell(second, err=base64.b64encode(b"Bad code\n").decode(), exit=1, last=True)
+    with pytest.raises(Error, match="Bad code"):
+        asked.result(10)
 
 
 # --- the tools it is given -----------------------------------------------------------------------

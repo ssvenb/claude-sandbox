@@ -252,30 +252,41 @@ def test_a_daemon_that_closes_hands_on_the_keys_its_client_already_sent(served, 
     threading.Timer(0.2, go.set).start()
     served.stop()
     assert s.ctl == [key(b"a"), key(b"b"), {"size": [40, 120]}, key(b"c")]  # all of it, in order, once, before it closed
-    assert list(messages) == []  # and its client is hung up on, to attach to the next daemon
+    assert list(messages) == [{"taken": 4}]  # and its client is told so and hung up on, to attach to the next daemon
 
 
-@pytest.mark.xfail(strict=True, reason="over TCP a send to a daemon that reads no more goes, and what was typed is lost (sandbox daemon.py, Sandbox.stop)")
-def test_what_a_client_sends_once_the_daemon_is_closing_fails_to_be_sent_again(served, monkeypatch):
-    """A key sent as the daemon drains its streams either went, and is typed, or fails, for the
-    client to send it to the next daemon (terminal.py): never both, never neither."""
+def test_what_a_client_sends_once_the_daemon_is_closing_is_said_not_to_be_taken(served, monkeypatch):
+    """Regression (#316): over TCP a key goes to a daemon that reads no more, and was lost. Its last event says
+    how many of the lines its client sent it took, for the client to send the rest to the next daemon
+    (terminal.py): each is typed by exactly one."""
     go, typing = gated(monkeypatch)
     _, s = started(served, ui="terminal")
     stream = served.client.attach(s.id)
-    next(iter(stream))
+    messages = iter(stream)
+    next(messages)
     [call] = served.streams.values()
-    assert stream.send(key(b"a"))
+    sent = [key(b"a"), key(b"b"), key(b"c"), key(b"d")]
+    assert stream.send(sent[0])
     assert typing.wait(5)
     closing = threading.Thread(target=served.stop)
     closing.start()
-    went = [k for k in (key(b"b"), key(b"c")) if stream.send(k)]  # while it still drains what it has
+    for k in sent[1:3]:  # while it still drains what it has
+        stream.send(k)
     go.set()
     until(call.closed.is_set)
-    went += [k for k in [key(b"d")] if stream.send(k)]  # and once it reads no more
+    stream.send(sent[3])  # and once it reads no more
+    [last] = list(messages)
     closing.join(10)
     assert not closing.is_alive()
-    stream.close()
-    assert s.ctl == [key(b"a"), *went]
+    assert s.ctl == sent[:last["taken"]] and 1 <= last["taken"] <= 3
+
+
+def test_a_client_that_typed_nothing_is_told_nothing_as_the_daemon_closes(served):
+    _, s = started(served, ui="terminal")
+    messages = iter(served.client.attach(s.id))
+    next(messages)
+    served.stop()
+    assert list(messages) == []
 
 
 def test_an_open_runs_plugins_are_what_its_open_run_was_told_till_it_closes(served):

@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from acceptance.services import ADDRESSES, prepare
 from interfaces.driver.host import sessions, terminal
 from services.sandbox.host import daemon as session_daemon
 
@@ -41,14 +42,6 @@ def test_a_size_is_rows_and_columns_and_none_without_a_terminal(tmp_path):
     os.close(ours), os.close(theirs)
 
 
-def serve(home):
-    """The sandbox service's daemon in this process, in `home`; its sessions taken back from its folder."""
-    served = session_daemon.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
-    threading.Thread(target=served.serve, daemon=True).start()
-    return served
-
-
 @pytest.fixture
 def held(monkeypatch):
     """The sandbox service's daemon (the session daemon) in this process and its client, in a HOME
@@ -56,13 +49,14 @@ def held(monkeypatch):
     import shutil
     import tempfile
     from pathlib import Path
-    from acceptance.services import prepare
     monkeypatch.setattr(session_daemon, "SETTLE", 0.01)
     home = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
-    served = serve(home)
+    served = session_daemon.Sandbox()
+    served.start({"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]})
+    threading.Thread(target=served.serve, daemon=True).start()
     held = sessions.Sessions(env={**os.environ, "HOME": str(home)})
-    held.served, held.home = served, home
+    held.served = served
     yield held
     for s in held.served.sessions.live():
         s.stop()
@@ -172,15 +166,17 @@ def test_attaching_to_one_that_ended_shows_how_and_all_it_printed(held):
     assert mine.ended() == ("ended", 3) and "all of it" in mine.until("all of it")
 
 
-def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(held, tmp_path):
-    """An update of the daemon is nothing to someone at their terminal."""
+def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(sandbox_home):
+    """An update of the daemon is nothing to someone at their terminal. (A daemon of a process of its own: its connections end
+    with it.)"""
+    held = sessions.Sessions(env=sandbox_home.env_of_runs)
     s = start(held)
     mine = Mine().attach(held, s["id"])
     mine.until("up in")
-    held.served.stop()  # it leaves (a restart of its unit); the session is its holder's
-    held.served = serve(held.home)
+    sandbox_home.stop()  # it leaves (a restart of its unit); the session is its holder's
+    sandbox_home.start()
     os.write(mine.ours, b"still here\r")
-    mine.until("said: still here")
+    mine.until("said: still here", 30)
     os.write(mine.ours, b"and now\r")
     mine.until("said: and now")
     # Nothing shown twice and nothing missing, whichever daemon it was printed under.
@@ -267,6 +263,27 @@ def test_what_is_typed_as_the_daemon_goes_is_typed_once_attached_anew():
     assert first.typed == second.typed == b""
     os.write(mine.ours, b"\x10\x11")
     assert mine.ended() == ("detached", None)
+
+
+@pytest.mark.parametrize("taken, again", [(1, b"ab"), (2, b"b"), (3, b""), (None, b"")])
+def test_what_went_to_a_daemon_that_took_no_more_is_typed_once_attached_anew(taken, again):
+    """Regression (#316): over TCP what is typed goes to a daemon that reads it no more. It says how many of the lines
+    it took (here the terminal's size, `a` and `b`); one that ends without a word is taken to have had them all."""
+    daemons = Daemons()
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    os.write(mine.ours, b"a")
+    first.until(b"a")
+    os.write(mine.ours, b"b")
+    assert first.until(b"ab") == b"ab"
+    if taken is not None:
+        first.printed.put({"taken": taken})
+    first.close()
+    second = daemons.next()
+    os.write(mine.ours, b"c")
+    assert second.until(again + b"c") == again + b"c"
+    os.write(mine.ours, b"\x10\x11")
+    assert mine.ended() == ("detached", None) and second.typed == again + b"c"
 
 
 def test_what_is_typed_as_the_session_ends_is_not_typed_and_it_ended():

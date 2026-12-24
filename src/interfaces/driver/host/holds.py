@@ -2,6 +2,7 @@
 service, SVC-76): a connection to the service that lasts as long as the process, made again where it ends.
 
     hold = Hold("agent", client, run)     held from here on; `heard(event)` is told what comes on it
+    hold.closing()                        the run is to close there: from here on, the hold's end is no loss
     hold.finish()                         the run closed there: what the service still had to say heard, then let go
 
 A service that answers that the run is not open there has lost it: the run's user is warned, and the run goes on
@@ -51,7 +52,10 @@ class Hold:
                                         "what it did for the run has ended; the run goes on")
                         return
 
-    def finish(self) -> None:
+    def closing(self) -> None:
         self.finishing.set()
+
+    def finish(self) -> None:
+        self.closing()
         self.thread.join(LAST)
         self.stream.close()

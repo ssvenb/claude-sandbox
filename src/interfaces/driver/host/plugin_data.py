@@ -58,6 +58,8 @@ class RunPluginData:
         once nothing holds it any more (SVC-34)."""
         if self.opened is None:
             return
+        if self.hold is not None:
+            self.hold.closing()
         try:
             self.service.close_run(self.run)
         except Error as e:

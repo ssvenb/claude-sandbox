@@ -121,6 +121,8 @@ class RunJob:
         if self.opened is None:
             return
         with signals_deferred():  # a signal meanwhile (a stop after a hang-up) waits for the exit hooks (PLG-42)
+            if self.hold is not None:
+                self.hold.closing()
             try:
                 self.service.close_run(self.run, why)
             except Error as e:

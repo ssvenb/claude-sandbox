@@ -124,6 +124,8 @@ class RunDelegation:
         nothing holds it any more (SVC-34)."""
         if self.opened is None:
             return
+        if self.hold is not None:
+            self.hold.closing()
         try:
             Delegation(None, self.env, wait=1.0).close_run(self.run)
         except Error:

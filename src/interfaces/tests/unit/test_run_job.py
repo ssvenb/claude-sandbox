@@ -213,7 +213,7 @@ def test_a_close_the_service_does_not_take_is_said_and_the_run_let_go_all_the_sa
     job.service = types.SimpleNamespace(close_run=failing)
     job.close()
     assert done == []
-    job.opened, job.hold, job.relay = {}, types.SimpleNamespace(finish=lambda: done.append("let go")), run_job.Relay()
+    job.opened, job.hold, job.relay = {}, types.SimpleNamespace(closing=lambda: done.append("closing"), finish=lambda: done.append("let go")), run_job.Relay()
     job.close(why="no key")
-    assert done == [("0a1b2c-0", "no key"), "let go"] and not job.relay.thread.is_alive()
+    assert done == ["closing", ("0a1b2c-0", "no key"), "let go"] and not job.relay.thread.is_alive()
     assert "went before it answered close_run" in capfd.readouterr().err

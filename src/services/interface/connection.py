@@ -57,8 +57,8 @@ class Connection:
         self.service, self.token, self.sock, self.hello, self.lines, self.timeout = service, token, sock, hello, lines, timeout
 
     def send(self, op: str, args: dict) -> None:
-        self.sock.settimeout(self.timeout)
         try:
+            self.sock.settimeout(self.timeout)
             self.sock.sendall(wire.request(op, args, None if op in ("hello", "ping") else self.token))
         except socket.timeout:
             raise self.late(op) from None

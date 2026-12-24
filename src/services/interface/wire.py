@@ -28,6 +28,7 @@ import os
 import re
 import socket
 import stat
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -200,18 +201,33 @@ def secret(file: Path) -> bytes:
 # --- what goes over a connection -------------------------------------------------------------------------
 
 def encode(value) -> bytes:
-    """One value as one line of the wire."""
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    """One value as one line of the wire; a text that is no UTF-8 (a lone surrogate, as a file's name of odd bytes has)
+    with its escapes."""
+    try:
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    except UnicodeEncodeError:
+        return json.dumps(value, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 def decode(line: bytes):
-    """One line of the wire as its value: ValueError where it is not JSON in UTF-8."""
-    return json.loads(line.decode("utf-8"))
+    """One line of the wire as its value: ValueError where it is not JSON in UTF-8, or nested too deep to read."""
+    try:
+        return json.loads(line.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("nested too deep") from None
 
 
 def request(op: str, args: dict, token: str | None = None) -> bytes:
     """A request's line."""
     return encode({"v": VERSION, "op": op, "args": args, **({"token": token} if token is not None else {})})
+
+
+def left(until: float) -> float:
+    """The seconds left until then (time.monotonic()): TimeoutError where there are none."""
+    seconds = until - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("timed out")
+    return seconds
 
 
 class Lines:
@@ -221,14 +237,17 @@ class Lines:
         self.conn = conn
         self.buffer = bytearray()
 
-    def readline(self, limit: int = -1) -> bytes:
-        """The next line (its newline kept; at most `limit` bytes where given, as a file's readline; b"" at the end)."""
+    def readline(self, limit: int = -1, until: float | None = None) -> bytes:
+        """The next line (its newline kept; at most `limit` bytes where given, as a file's readline; b"" at the end).
+        `until`: when (time.monotonic()) it is to be there: TimeoutError then, however much of it has come."""
         looked = 0
         while True:
             end = self.buffer.find(b"\n", looked)
             looked = len(self.buffer)
             if end >= 0 or 0 <= limit <= len(self.buffer):
                 return self._take(min(limit, end + 1) if 0 <= limit and end >= 0 else end + 1 if end >= 0 else limit)
+            if until is not None:
+                self.conn.settimeout(left(until))
             data = self.conn.recv(1 << 16)
             if not data:
                 return self._take(len(self.buffer))

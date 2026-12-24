@@ -88,6 +88,23 @@ def test_SEC_100_a_secret_of_another_user_is_not_taken(secret, monkeypatch):
         wire.secret(secret)
 
 
+# --- what goes over it --------------------------------------------------------------------------------
+
+def test_a_line_that_is_no_value_is_a_ValueError_however_it_fails():
+    """Regression: one nested too deep was a RecursionError, which nobody who reads a line catches."""
+    for line in (b"[" * 200_000, b"{", b"\xff", b"1" * 10_000):
+        with pytest.raises(ValueError):
+            wire.decode(line)
+
+
+def test_a_text_that_is_no_UTF_8_goes_over_as_it_is():
+    """A file's name of odd bytes, say, in an error's message: it raised in whoever answered."""
+    value = {"message": "caf\udce9 é"}
+    line = wire.encode(value)
+    assert line.endswith(b"\n") and wire.decode(line) == value
+    assert wire.encode({"a": "é"}) == '{"a":"é"}\n'.encode()
+
+
 # --- where a service is -------------------------------------------------------------------------------
 
 def test_SVC_71_an_address_is_its_entry_else_the_manifests_port_on_loopback():

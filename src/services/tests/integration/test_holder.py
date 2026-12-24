@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO
+from support.imposter import ODD, Imposter
 from support.poll import until
 
 from acceptance.services import ADDRESSES, StandIn, prepare, token
@@ -116,6 +117,20 @@ def test_a_process_on_a_terminal_has_one_of_the_size_asked_for_which_follows_wha
     shown = h.until("got:hello")
     assert "10 20" in shown and h.ended() == 4
     assert b"30 100" in (h.folder / "out").read_bytes()  # kept, as a chat's output is
+
+
+@pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
+def test_SEC_98_what_answers_in_its_place_meanwhile_ends_no_session(holder, tmp_path, answer):
+    """Regression: the holder's process ended, and with it its session."""
+    h = holder("sh", "-c", "echo up; read line; echo got:$line")
+    h.until("up")
+    h.there.__exit__()
+    with Imposter(tmp_path, "sandbox", answer) as other:
+        until(lambda: len(other.met) >= 3)
+    h.there.__enter__()
+    until(lambda: len(h.asked) == 2)
+    h.send(typed(b"hello\n"))
+    assert "got:hello" in h.until("got:hello") and h.ended() == 0
 
 
 # The holder's process, made to end before the holder has its handle on it back: each process

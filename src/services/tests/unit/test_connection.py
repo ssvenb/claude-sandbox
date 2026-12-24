@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from support.imposter import ODD, Imposter
 from support.poll import until
 
 from acceptance.services import StandIn, Wire, address_of, drop_block, new_block, proof, token
@@ -104,6 +105,40 @@ def test_what_hangs_up_or_is_no_service_at_all_is_unreachable(client, home, monk
         monkeypatch.setattr(other, "_serve", lambda conn: conn.close())
         with pytest.raises(Unreachable, match="does not answer at"):
             client.call("put", name="x")
+
+
+@pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
+def test_whatever_answers_hello_with_what_is_no_answer_is_unreachable(client, home, answer):
+    """Regression: some of these raised what no caller that connects again catches. Its message is text a terminal and a log
+    take as it is."""
+    with Imposter(home, NAME, answer):
+        with pytest.raises(Unreachable) as e:
+            client.call("put", name="x")
+    assert e.value.message.isprintable() and e.value.message.encode() and shown(home) in e.value.message
+
+
+def test_SVC_08_a_hello_whose_answer_never_ends_is_given_up_in_time(client, home, monkeypatch):
+    """Regression: each byte gave it another STEP seconds."""
+    monkeypatch.setattr(connection, "STEP", 0.5)
+    began = time.monotonic()
+    with Imposter(home, NAME) as other:
+        with pytest.raises(Unreachable, match="does not answer at"):
+            client.call("put", name="x")
+        assert 0.5 <= time.monotonic() - began < 10 and len(other.met) == 1
+        client.wait, began = 1.2, time.monotonic()  # tries after the first have what is left of the wait
+        with pytest.raises(Unreachable):
+            client.call("put", name="x")
+        assert 1.2 <= time.monotonic() - began < 10 and len(other.met) >= 3
+
+
+def test_what_a_connection_waits_for_its_answers_is_not_what_was_left_for_its_hello(client, home, monkeypatch):
+    monkeypatch.setattr(connection, "STEP", 0.5)
+
+    def answer(request):
+        time.sleep(1)
+        return {"ok": 7}
+    with StandIn(home, NAME, OPS, answer=answer):
+        assert client.call("put", name="x") == 7
 
 
 def test_SVC_80_one_that_goes_before_it_answers_may_have_done_it_and_is_not_asked_again(client, home):

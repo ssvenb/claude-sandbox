@@ -11,16 +11,18 @@ import sys
 import tempfile
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import stages, views
+from interfaces.driver.host import stages
 from interfaces.driver.host.credentials import RunCredentials, service_run
+from interfaces.driver.host.holds import Hold
 from interfaces.driver.host.plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
 from interfaces.driver.host.stage import Stage
 from interfaces.service.host import agent as agent_service, credproxy, helpers
-from interfaces.service.host.client import Error, sign
+from interfaces.service.host.client import Error, hold
 from interfaces.service.host.plugin_data import SERVICE as DATA
 from interfaces.service.host.sandbox import RunSandbox
+from services.interface import wire
 
 
 def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
@@ -73,7 +75,7 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     test's), one is started there for the stage, as install.sh and systemd would have it answer
     (acceptance/services.py), and stopped with it."""
     run = service_run(stage.env["RUN_ID"], stage.env.get("PROJECT_CONFIG_FILE") or os.getcwd())
-    credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
+    credentials = RunCredentials(stage, agent_api, loaded, run)
     credentials.daemon = None
     data = credentials.data = RunPluginData(stage, run)
     data.daemon = None
@@ -81,14 +83,17 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     agent.daemon = None
     sandbox = credentials.sandbox = Opened(RunSandbox(None, stage.env), run, stage.env)
     sandbox.daemon = None
-    proxy = credentials.credproxy = RunCredentialProxy(stage, run, views.JOB)
+    proxy = credentials.credproxy = RunCredentialProxy(stage, run)
     proxy.daemon = None
+
+    names = [f"plugin:{name}@{run}" for name in loaded] + [f"agent:{stage.env.get('AGENT') or 'claude'}@{run}"]
 
     def opening(service, name):
         def opener():
             if service.opened is None and service.daemon is None:
                 service.daemon = ensure_daemon(stage.env, name)
             service.open()
+            hold({who: signed(who, stage.env) for who in names})  # as the run's executor hands them its job (SVC-45)
         return opener
     stage.spec.state[api.OPEN] = opening(credentials, "credentials")
     stage.spec.state[api.DATA_OPEN] = opening(data, DATA)
@@ -98,9 +103,14 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
 
     def sandbox_client(identity):
         open_sandbox()
-        return RunSandbox(sign(identity, stage.env), stage.env)
+        return RunSandbox(signed(identity, stage.env), stage.env)
     stage.spec.state[helpers.SANDBOX] = sandbox_client
     return credentials
+
+
+def signed(identity: str, env: dict) -> str:
+    """The token the services hand a caller (SVC-29), made with the test's service key."""
+    return wire.sign(identity, wire.key_file(env).read_bytes())
 
 
 class Opened:
@@ -108,12 +118,13 @@ class Opened:
     the run's job): what pass_socket, runtime and register_container ask the service for."""
 
     def __init__(self, service, run: str, env: dict):
-        self.service, self.run, self.env, self.opened = service, run, env, None
+        self.service, self.run, self.env, self.opened, self.hold = service, run, env, None, None
 
     def open(self):
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, os.getpid(), self.env)
+                self.opened = self.service.open_run(self.run, self.env)
+                self.hold = Hold(self.service.client, self.run)
             except Error as e:
                 raise Die(e.message) from None
         return self.opened
@@ -124,6 +135,7 @@ class Opened:
                 self.service.close_run(self.run)
             except Error:
                 pass
+            self.hold.finish()
 
 
 # Each service: (its name on the wire, its directory, its folder in src/services).

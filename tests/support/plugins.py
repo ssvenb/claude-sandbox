@@ -117,13 +117,21 @@ def github(sb, request):
     server.shutdown()
 
 
+def as_plugin(env: dict, plugin: str) -> dict:
+    """`env` with the token a job of the plugin's is handed (SVC-45), where its HOME has a service key."""
+    try:
+        return {**env, "SANDBOX_SERVICE_TOKEN": support_stages.signed(f"plugin:{plugin}", env)}
+    except OSError:
+        return env
+
+
 def job(env: dict, *argv: str) -> dict:
     """A job of the driver interface's, as the polling service runs it: a process of its own, with
     `env`; its one line, {"ok": …} or {"error": why}. `source P PLUGIN NAME SECONDS` is one call of
     that source's job worker (POLL-10: worker_call)."""
     if argv[:1] == ("source",) and len(argv) == 5:
         return worker_call(env, *argv[1:4], float(argv[4]))
-    done = subprocess.run([*views.JOB, *argv], env=env, capture_output=True, text=True, timeout=180)
+    done = subprocess.run([*views.JOB, *argv], env=as_plugin(env, argv[2]) if argv[0] == "action" else env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
@@ -134,7 +142,7 @@ def worker_call(env: dict, project: str, plugin: str, source: str, timeout: floa
     service sends it: its answer, {"ok": its part of the view} or {"error": why}; the worker's own
     error where it could not load the plugin or its source; {"error": "timed out after N s"} where
     the call took longer than `timeout`, the worker and what it started killed then (POLL-11)."""
-    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=env, stdin=subprocess.PIPE,
+    proc = subprocess.Popen([*views.JOB, "worker", project, plugin, source], env=as_plugin(env, plugin), stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     lines = selectors.DefaultSelector()
     lines.register(proc.stdout, selectors.EVENT_READ)

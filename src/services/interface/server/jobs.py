@@ -9,7 +9,7 @@ ended (JOB-05).
                                               the JSON value the job printed; Error where it failed
     worker = Worker(jobs, kind, args, caller, ready)
                                               a job that answers many calls, a line each (POLL-10)
-    job = jobs.begin(…, kept=True); jobs.expect(id, run)
+    job = jobs.begin(…, kept=True); jobs.expect(id, kind, run)
                                               one that outlives the executor's connection (JOB-08): the run's
                                               job, a page server; and one from before the daemon started again
 
@@ -101,9 +101,9 @@ class Jobs:
                 self.away[job.identity] = time.monotonic() + CONNECT
         return job
 
-    def expect(self, job_id: str, run, sink=None) -> Job:
+    def expect(self, job_id: str, kind: str, run, sink=None) -> Job:
         """A kept job of the run handed out before the daemon started again: its executor says whether it still runs."""
-        job = Job(f"{USERS}@{run.id}", {"id": job_id}, True, sink)
+        job = Job(f"{USERS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
         job.handed = True
         with self.changed:
             self.jobs[job.id] = job
@@ -199,12 +199,14 @@ class Jobs:
         """JOB-05: the jobs of the caller, one executor of an identity at a time (JOB-10); `running`: the kept ones it
         still runs from a connection before (JOB-08)."""
         me, identity = Connected(), call.caller.identity
+        running = {j for j in running if isinstance(j, str)}
         with self.changed:
+            if call.run is not None:
+                self._still_kept(call, identity, running)
             if identity in self.executors:
                 raise Error("conflict", f"another {identity} is connected to the {self.service.name} service already")
             self.executors[identity] = me
             self.away.pop(identity, None)
-            running = set(filter(lambda j: isinstance(j, str), running))
             for job in [j for j in self.jobs.values() if j.identity == identity]:
                 if not job.handed:
                     self._hand(job, me)
@@ -238,6 +240,15 @@ class Jobs:
                     else:  # JOB-07
                         self._finish(job, Error("failed", f"{identity} went before the job {job.start['kind']} ended: it may have been carried out"))
                 self.changed.notify_all()
+
+    def _still_kept(self, call, identity: str, running: set) -> None:
+        """JOB-14: a run's executor keeps the run's job, and with it the run's page servers, over the service's going. Where
+        it names jobs there are none of here, the run's job not among those there are, the run's job is one that this service
+        does not keep, or took as ended."""
+        kept = {j.id: j for j in self.jobs.values() if j.identity == identity and j.kept}
+        if running - set(kept) and not any(i in running and j.start["kind"] == "stage" for i, j in kept.items()):
+            raise Error("refused", f"{identity} may not call jobs: the job of the run {call.run.id} that it still runs has been taken as ended: the "
+                                   f"{self.service.name} service keeps it no more")
 
     def _told(self, call, id, out=None, err=None, exit=None, error=None, last=False):
         """What a job of the caller's printed, a part at a time, and how it ended."""

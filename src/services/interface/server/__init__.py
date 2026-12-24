@@ -410,9 +410,9 @@ class Service:
         with self.lock:
             return self.turns.setdefault(run_id, threading.RLock())
 
-    def run_dir(self, run_id: str) -> Path:
-        """The directory of the run's working files in the service's."""
-        return self.dir / "runs" / run_id
+    def run_dir(self, run_id: str) -> Path | None:
+        """The directory of the run's working files in the service's; None for a service that has none."""
+        return self.dir and self.dir / "runs" / run_id
 
     def save(self, run: Run) -> None:
         """What the service keeps of an open run, put where a restarted daemon finds it (SVC-37)."""
@@ -436,8 +436,9 @@ class Service:
             if open_ is not None:
                 self.close(open_)
             directory = self.run_dir(run)
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
+            if directory is not None:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.chmod(directory, 0o700)
             opened = Run(run, {"env": env, **args}, directory, lapse=float("inf"))
             with self.lock:
                 self.runs[run] = opened
@@ -449,7 +450,7 @@ class Service:
                 raise
             opened.lapse = time.monotonic() + UNHELD
         self.log.info(f"run {run}: opened")  # LOG-21
-        return {"dir": str(directory), **said}
+        return {**({"dir": str(directory)} if directory is not None else {}), **said}
 
     def _hold_run(self, call, run):
         """SVC-76: the run held open for as long as the connection lasts; what it is told meanwhile: holding()."""
@@ -514,7 +515,8 @@ class Service:
         if self.store is not None:
             self.kept("record.remove", collection="runs", key=[run_id])
         try:
-            self.run_dir(run_id).rmdir()
+            if self.dir is not None:
+                self.run_dir(run_id).rmdir()
         except OSError:
             pass  # gone already, or something of the run is kept until it is deleted for good
 
@@ -835,8 +837,8 @@ class Service:
     # --- the daemon -------------------------------------------------------------------------------
 
     def bind(self) -> None:
-        """SVC-12, SVC-74: listening on the service's address alone, tried for IN_USE seconds where something
-        else does."""
+        """SVC-12, SVC-74: the service's address alone taken, tried for IN_USE seconds where something else listens
+        there; nobody is answered there before listen()."""
         until = time.monotonic() + IN_USE
         hosts = loopback(self.address)
         while True:
@@ -845,7 +847,6 @@ class Service:
                 try:
                     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # what a daemon before it left closing is no use of it
                     server.bind((host, self.address.port))
-                    server.listen(128)
                     self.server = server
                     return
                 except OSError as e:
@@ -868,7 +869,11 @@ class Service:
         loopback(self.address)
         self.store = self.namespace({"HOME": str(self.home)})
         self.bind()
-        self.restore()
+        self.restore()  # before anybody is answered: a run's process or executor finds the run there (JOB-13)
+        try:
+            self.server.listen(128)
+        except OSError as e:
+            raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {e.strerror}") from None
 
     def serve(self) -> None:
         """Until stop(): a thread per connection, and the runs watched."""

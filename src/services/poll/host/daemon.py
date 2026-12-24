@@ -282,13 +282,16 @@ class Poll(Service):
             if name in ("hello", "ping", "jobs", "job"):
                 return declare(fn)
 
+            def hold(call, given):
+                if "project" in given or "settings_dir" in call.client:
+                    self.held(call)
+
             def streamed(call, **given):
-                self.held(call)
+                hold(call, given)
                 yield from fn(call, **given)
 
             def asked(call, **given):
-                if "project" in given or "settings_dir" in call.client:
-                    self.held(call)
+                hold(call, given)
                 return fn(call, **given)
             return declare(streamed if stream else asked)
         declare = super().op(name, args, callers, stream)

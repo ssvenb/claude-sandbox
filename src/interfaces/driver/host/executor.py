@@ -17,7 +17,8 @@ kept for it (its last 1 MiB), until it is back (JOB-08); one that is away is tri
                          own that starts the job and is a child subreaper, so that a process the job started, though it
                          left its parent, its process group and its session, is handed to this one by the kernel, which
                          finds it and ends it (SVC-42, JOB-11). CONTROL: a socket's descriptor: `kill` ends the job and all
-                         it started, `term` sends the job a SIGTERM; its end (the executor went) ends them too; it is told
+                         it started, `drop` too, but gives what it started LEAVES seconds after a SIGTERM (JOB-13), `term`
+                         sends the job a SIGTERM; its end (the executor went) ends them too; it is told
                          `exit N` once the job itself has ended. GRACE: seconds what the job left has after a SIGTERM,
                          before its SIGKILL, once the job has ended (JOB-11: a run's job); 0: killed at once. FDS: the
                          descriptors the job inherits besides its standard ones, separated by commas. It ends once nothing of
@@ -37,6 +38,7 @@ import time
 # --- a job's supervisor (loaded first, and alone, where this program is one) ---------------------------------------
 
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # Linux's prctl(2)
+LEAVES = 5.0  # seconds what a run's job left has after a SIGTERM (JOB-11)
 STUCK = 10.0  # seconds a process that does not die of a SIGKILL (another user's, one in the kernel) is waited for
 LOOK = 0.02  # seconds between two looks at what is left
 WOKEN = -1  # a descriptor that says that a child ended
@@ -121,6 +123,10 @@ class Supervisor:
             word = self.asked(60.0)
             if word == "term":
                 self.job.send_signal(signal.SIGTERM)
+            elif word == "drop":
+                self.job.send_signal(signal.SIGKILL)
+                self.grace = LEAVES
+                return True
             elif word:
                 return word == "gone" and self.grace > 0
 
@@ -198,7 +204,6 @@ LIMIT = 64 << 20  # bytes a job may write to its standard output, or error (SVC-
 PART = 512 << 10  # bytes of it sent at once: a request's line is at most 1 MiB (SVC-22), base64 included
 AWAY = 1 << 20  # bytes of a kept job's output kept while its service is away (SBX-20)
 EXIT_HOOKS = 60.0  # seconds a run's job has for its exit hooks once the run is over (SBX-05)
-LEAVES = 5.0  # seconds what a run's job left has after a SIGTERM (JOB-11)
 AGAIN = 0.5  # seconds between two tries to reach a service (JOB-05: at least one a second)
 SAY_SO = 60.0  # seconds a run's executor goes on trying to say how its job ended
 
@@ -291,10 +296,10 @@ class Job:
         self._ask(b"term\n")
         self.end()
 
-    def kill(self, why: Error) -> None:
+    def kill(self, why: Error, how: bytes = b"kill\n") -> None:
         if self.why is None:
             self.why = why
-            self._ask(b"kill\n")
+            self._ask(how)
 
     def _ask(self, what: bytes) -> None:
         try:
@@ -446,12 +451,12 @@ class Link(threading.Thread):
 
     def run(self) -> None:
         failing = Repeated(log, f"taking the {self.name} service's jobs")
-        while not self.executor.ending.is_set():
+        while not self.executor.ending.is_set() and not self.executor.done():
             try:
                 stream = jobs.jobs(self.client, [j.id for j in self.running() if j.how.kept])
             except Error as e:
                 if e.kind == "refused" and self.executor.run is not None and self.name == "sandbox":
-                    self.executor.run_over()  # the run is open there no more
+                    self.executor.refused(e.message)
                 elif e.kind != "refused":  # a run's, before it is open on a service or once it has closed there
                     failing.failed(e.message, "it tries again")
             else:
@@ -521,15 +526,23 @@ class Executor:
         self.token, self.environ = token, environ
         self.run = token.rpartition(".")[0].partition("@")[2] or None
         self.ending = threading.Event()
+        self.status = 0
         self.stage: Job | None = None  # the run's job
         self.links = [Link(self, name) for name in (RUNS if self.run else USERS)]
 
-    def run_over(self) -> None:
-        """The run is open on the sandbox service no more: its job ends as it would be told to (SBX-04), with it this."""
-        if self.stage is None:
-            self.ending.set()
-        else:
-            self.stage.terminate()
+    def done(self) -> bool:
+        """Whether the run's job has ended, and its service knows: nothing more is asked of any."""
+        return self.stage is not None and self.stage.told.is_set()
+
+    def refused(self, why: str) -> None:
+        """JOB-13: the sandbox service has the run, or its job, no more: no service is asked again, each job is killed (the
+        run's without its exit hooks), and what they started ended as JOB-11 says."""
+        if self.done() or self.ending.is_set():
+            return
+        self.status = 1
+        log.error(f"the run {self.run}: the sandbox service refuses its job executor: {why}; its jobs are ended")
+        self.ending.set()
+        self._end_all(b"drop\n")
 
     def serve(self) -> None:
         """Until it is told to end; a run's, until the run's job has ended, with everything it left (JOB-02)."""
@@ -544,10 +557,13 @@ class Executor:
     def stop(self) -> None:
         """Every job that still runs ended, with everything it started."""
         self.ending.set()
+        self._end_all(b"kill\n")
+
+    def _end_all(self, how: bytes) -> None:
         left = [job for link in self.links for job in link.running()]
         for job in left:
-            job.kill(Error("failed", "its job executor ended"))
-        until = time.monotonic() + 10
+            job.kill(Error("failed", "its job executor ended"), how)
+        until = time.monotonic() + LEAVES + STUCK
         for job in left:
             job.gone.wait(max(0.0, until - time.monotonic()))
 
@@ -573,7 +589,7 @@ def main() -> int:
         signal.signal(sig, told)
     executor.serve()
     executor.stop()
-    return 0
+    return executor.status
 
 
 if __name__ == "__main__":

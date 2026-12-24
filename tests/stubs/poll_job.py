@@ -3,14 +3,17 @@
 tests: the project's view is web.json from next to it, as one source of one plugin ("github",
 every second), the other plugins of its `plugins` declaring what it says of them (commands,
 servers), its catalog made again each time web.json changes (POLL-05), its source's calls in a job
-worker (POLL-10); an action is logged to `actions` next to it and done."""
+worker (POLL-10); an action is logged to `actions` next to it and done. Any other kind of job (a page command, say) is the
+driver interface's own, of the checkout it lies in."""
 import json
 import os
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-kind, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+_, kind, *args = sys.argv[1:] if sys.argv[1:2] == ["job"] else ["job", *sys.argv[1:]]
+if kind not in ("paths", "catalog", "worker", "action"):
+    os.execv(sys.executable, [sys.executable, "-I", str(HERE / "src/interfaces/driver/host/views.py"), "job", kind, *args])
 home = Path(os.environ.get("HOME") or Path.home())
 WEB = HERE / "web.json"
 

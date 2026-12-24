@@ -152,9 +152,6 @@ def job(run_id: str) -> int:
         except Die as e:
             _staged(own, str(e))
             return 1
-        except BaseException:
-            _staged(own, "the run's host stages were stopped")
-            raise
         _staged(own, None)
         threading.Event().wait()  # until the run is over: a signal (SIGTERM, from _told_to_end) ends the wait
         return 0

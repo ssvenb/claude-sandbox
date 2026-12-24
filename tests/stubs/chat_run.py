@@ -17,6 +17,8 @@ With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the ag
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
 """
+import hashlib
+import hmac
 import json
 import os
 import queue
@@ -58,23 +60,34 @@ while (HERE / "hold").exists():  # a test holds the boot here, to act while the 
 if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
-if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens it: its plugins then reach it
-    with socket.socket(socket.AF_UNIX) as service, service.makefile("rb") as answers:
-        folder = os.open(Path.home() / ".local/state/claude-sandbox/sessions", os.O_PATH)  # a socket's path is at most 108 bytes
-        service.connect(f"/proc/self/fd/{folder}/daemon.sock")
-        os.close(folder)
+if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
+    STATE = Path.home() / ".local/state/claude-sandbox"
+    where = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
+    RUN = f"{run_id}-stub"
+    PLUGINS = ["git-workspace", "vs-code"]
 
-        def ask(op, /, **asked):
-            service.sendall(json.dumps({"v": 1, "op": op, "args": asked}).encode() + b"\n")
+    def ask(op, asked, identity="driver"):
+        """The service's answer, and the connection it came on, left open."""
+        key = (STATE / "service.key").read_bytes()
+        token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
+        service = socket.create_connection((where[0], int(where[1])))
+        answers = service.makefile("rb")
+        for request in ({"v": 1, "op": "hello", "args": {}}, {"v": 1, "op": op, "args": asked, "token": token}):
+            service.sendall(json.dumps(request).encode() + b"\n")
             said = json.loads(answers.readline())
             assert "ok" in said, said
-            return said["ok"]
-        ask("hello")
-        ask("open_run", run=f"{run_id}-stub", pid=os.getpid(), env=dict(os.environ), agent="claude", plugins=[{"name": "vs-code", "sibling": False}])
-        at = {"collection": "run-records", "key": [run_id]}
-        record = ask("records", op="record.get", args=at)
-        if record:  # its id on the services, kept with the run's record as run.sh keeps it
-            ask("records", op="record.put", args={**at, "value": {**record["value"], "services": [f"{run_id}-stub"]}, "expect": record["version"]})
+        return said["ok"], service
+    executor = HERE / "src/interfaces/driver/host/executor.py"
+    ask("open_run", {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
+                     "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
+                     **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})})
+    held = ask("hold_run", {"run": RUN})  # for as long as this process runs
+    for mirror in (Path.home() / "mirrors").glob(f"*-{run_id}"):
+        ask("workspace_mirror", {"path": str(mirror)}, f"plugin:git-workspace@{RUN}")
+    at = {"collection": "run-records", "key": [run_id]}
+    record, _ = ask("records", {"op": "record.get", "args": at})
+    if record:  # its id on the services, kept with the run's record as run.sh keeps it
+        ask("records", {"op": "record.put", "args": {**at, "value": {**record["value"], "services": [RUN]}, "expect": record["version"]}})
 emit(type="hello", agent="claude")
 time.sleep(BOOT)
 if resumed:

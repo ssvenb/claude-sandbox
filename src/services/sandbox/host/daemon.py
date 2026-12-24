@@ -297,17 +297,12 @@ class Sandbox(Service):
     def working(self, run_id):
         return [SOCKETS, PAGES]
 
-    def start(self, environ=None) -> None:
-        super().start(environ)
-        self.sessions = held.Sessions(self.dir, self.store, self.home, self.sign)
-        self.sessions.restore()
-
     def _ending_again(self, run, job: str) -> threading.Event:
         """A run that had closed as the daemon before this one went, its job `job` not ended yet: still closing (SBX-04)."""
         closing = Run(run.id, run.args, run.dir, {"job": job})
         closing.closed.set()
         closing.untied = threading.Event()
-        self._end(closing, self.jobs.expect(job, run, lambda which, data: None), Printed())
+        self._end(closing, self.jobs.expect(job, "stage", run, lambda which, data: None), Printed())
         return self.ended[run.id]
 
     def restore(self) -> None:
@@ -327,6 +322,8 @@ class Sandbox(Service):
             else:
                 open_.add(found["key"][0])
         super().restore()
+        self.sessions = held.Sessions(self.dir, self.store, self.home, self.sign)
+        self.sessions.restore()
         for run_id in sorted(tied - open_):
             self._untie(run_id, dict(os.environ), threading.Event())
 
@@ -502,9 +499,9 @@ class Sandbox(Service):
                 events[run.id].set()
         if restored:
             if run.state.get("job"):
-                self.stages[run.id] = self.jobs.expect(run.state["job"], run, self.printed[run.id].add)
+                self.stages[run.id] = self.jobs.expect(run.state["job"], "stage", run, self.printed[run.id].add)
             for plugin, job in (run.state.get("pages") or {}).items():
-                self.pages[(run.id, plugin)] = self.jobs.expect(job, run, self._page_log(run, plugin))
+                self.pages[(run.id, plugin)] = self.jobs.expect(job, "page-server", run, self._page_log(run, plugin))
         before = self.ended.get(run.id)
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
             before = self._ending_again(run, run.state["before"])

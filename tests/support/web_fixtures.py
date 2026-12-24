@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
@@ -20,7 +20,7 @@ from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import POLL, SANDBOX, prepare, service_daemon
+from acceptance.services import ADDRESSES, POLL, SANDBOX, host_environment, prepare, service_daemon
 
 
 @pytest.fixture(scope="session")
@@ -97,7 +97,7 @@ def session_daemon(monkeypatch):
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
     served = session_daemon_.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    served.start({"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]})
     monkeypatch.setenv("HOME", str(home))
     served.all = served.sessions
     served.of = lambda s: served.all.get(s.id)

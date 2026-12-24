@@ -83,8 +83,8 @@ stateDiagram-v2
 
 A catalog and an action each run in a job of their own that ends when it returns; a source's calls
 run one at a time in that source's long-lived job worker (POLL-10), each a job of the user's executor
-(POLL-31). The executor reads its process table for what was left behind only when a job or worker ends
-or is killed (POLL-36), and every worker ends when the service's daemon exits (POLL-38).
+(POLL-31). The executor looks for what was left behind, among the job's own descendants, only when a job or
+worker ends or is killed (POLL-36), and every worker ends when the service's daemon exits (POLL-38).
 
 A project with no source is described once its catalog is in (POLL-15). A map filter that fails leaves
 its items as they were, with a note (PLG-51). A status command declared with `api.on_status` wins
@@ -95,6 +95,7 @@ The third diagram shows one client's connection and its requests.
 ```mermaid
 stateDiagram-v2
     state "Connected, hello due" as Hello
+    state "Request held, directories not known yet" as Held
     state "Served" as Served
     state "Refused, connection ended" as Ended
     state "Request refused, naming which" as Refused
@@ -103,6 +104,10 @@ stateDiagram-v2
     [*] --> Hello : a client connects to the user's one service, its systemd unit (POLL-01)
     Hello --> Ended : its settings directory is another (POLL-22)
     Hello --> Served : the same paths
+    Hello --> Held : a request before the service knows its directories (POLL-46)
+    Held --> Served : paths answered, the request answered as if it had come then (POLL-46)
+    Held --> Ended : paths answered, the client's settings directory is another (POLL-22, POLL-46)
+    Held --> Refused : paths failed or no executor for 10 s, answered failed with why (POLL-47)
     Served --> Ended : a request line over 1 MiB (SEC-44)
     Served --> Refused : a project not of its directory, a plugin not enabled, a source or action not registered (POLL-19, POLL-25)
     Served --> Refused : an action's argument over 64 KiB (SEC-45)

@@ -289,7 +289,9 @@
 (clause POLL-11@632da723e600 (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
 (clause POLL-11@632da723e600 (and in-call call-long) (other-workers untouched))
 (clause POLL-35@18144f73509b (and in-call (or worker-dies call-long call-big)) (next-call fresh-worker))
-(not-modelled POLL-36@6398a43115cc "when the host's process table is read for what a job or worker left behind: no outcome of the model's events")
+(not-modelled POLL-36@01e7facc31f3 "when a job's supervisor looks for what the job or worker left behind, and among which processes: no outcome of the model's events")
+(not-modelled POLL-46@8085787e8293 "requests held until the service knows its directories: they are then answered as if they had come then, which is where the model's requests start")
+(not-modelled POLL-47@068d65378a32 "a paths job that fails or finds no executor: the service's start, before the model's requests")
 ; A schedule with no open want naming the source: its worker ends once its running call has returned.
 (clause POLL-37@1d58fc78dc1f (and in-sched (not (and want-made conn-open))) (worker-end ended))
 (clause POLL-38@94084166ab1e (= ev e-gone) (worker-end ended))

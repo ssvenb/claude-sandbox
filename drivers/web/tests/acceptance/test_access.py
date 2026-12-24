@@ -640,6 +640,40 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
 
 
+def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(home, server):
+    """WEB-110, PLG-32, SBX-23: VS Code open for a run; the web UI server stopped (an update): the run's VS Code server and its
+    container run on, for they are the sandbox service's; the server started again reaches the same one on the first
+    request for it: no image built and no container started a second time."""
+    docker = home / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text(DOCKER)
+    docker.chmod(0o755)
+    (home / ".config/claude-sandbox/projects/proj.json").write_text(
+        json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+
+    def state(started):
+        return lambda path: json.loads(ask(started.port, path)[1])
+    first = server("--port", 0, env=env)
+    assert first.port, first.said
+    run = Running(home, env, wait=lambda sid: listed(state(first), sid))
+    try:
+        assert until(lambda: ask(first.port, "/plugins/vs-code/0a1b2c/")[0] == 200, 60, 1), ask(first.port, "/plugins/vs-code/0a1b2c/")
+        serving = Path(f"{docker}.pid").read_text()
+        first.proc.terminate()
+        first.proc.wait(20)
+        again = server("--port", 0, env=env)
+        assert again.port, again.said
+        assert until(lambda: listed(state(again), run.id), 20), "the server started again does not list the session"
+        status, said, _ = ask(again.port, "/plugins/vs-code/0a1b2c/")
+        assert status == 200, f"WEB-110: {status} {said}"
+        assert Path(f"{docker}.pid").read_text() == serving, "WEB-110: the run's VS Code container is another one"
+        asked = [json.loads(line)[0] for line in lines(f"{docker}.log")]
+        assert asked.count("create") <= 1 and asked.count("start") == 1, f"WEB-110: started again: {asked}"
+    finally:
+        run.stop()
+
+
 def test_WEB_110_WEB_252_WEB_112_a_run_whose_session_has_ended_gets_no_vs_code(ui):
     """WEB-252, WEB-110: a request for the VS Code of a run whose sessions have all ended, its mirror still
     there and the plugin enabled, is answered 502 with the reason; no image is built and no container

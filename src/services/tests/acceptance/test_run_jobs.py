@@ -352,6 +352,29 @@ def test_SBX_26_a_run_started_again_waits_for_the_job_of_before_to_have_ended(cr
         over(first)
 
 
+# --- SBX-21 ----------------------------------------------------------------------------------------------------------
+
+def test_SBX_21_JOB_08_while_the_sandbox_service_is_down_the_job_goes_on_and_its_exit_hooks_wait_for_it(cred):
+    """SBX-21, JOB-08: the sandbox service killed, then the run's process: the run's job goes on, its on_exit hooks not run
+    while the service is down; the service back, which nothing holds the run open on any more, it closes the run (30 s,
+    SVC-37), and the same job runs its hooks and ends."""
+    cred.plugin("slowly", SLOWLY)
+    proc = started(cred, "slowly")
+    try:
+        [start] = entries(cred, "start")
+        cred.service.sandbox.kill()
+        os.killpg(proc.pid, signal.SIGKILL)
+        time.sleep(15)  # past every wait of 10 s
+        assert alive(start["pid"]), "JOB-08: the run's job ended with the service"
+        assert not entries(cred, "exit"), "SBX-21: the on_exit hooks ran while the service could not say that the run is over"
+        cred.service.sandbox.start()
+        assert until(lambda: entries(cred, "exited"), 60), "SBX-21: the on_exit hooks never ran"
+        assert entries(cred, "exited")[0]["pid"] == start["pid"], "SBX-04: run in another process than the run's job"
+        assert until(lambda: not alive(start["pid"]), 20), "SBX-04: the job lives on"
+    finally:
+        over(proc)
+
+
 # --- SVC-76, SVC-78, SVC-38 ------------------------------------------------------------------------------------------
 
 DATA = COMMON + '''

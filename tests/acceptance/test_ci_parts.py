@@ -38,12 +38,21 @@ def tree(tmp_path, *files):
 
 def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_components(tmp_path):
     root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/integration/test_b.py",
-                "drivers/orchestrator/tests/acceptance/test_c.py")
-    driver, layers = ci.PARTS["core"]
-    assert [p["components"] for p in ci.PARTS["core"]] == list(ci.ROOTS["core"])
+                "src/services/tests/acceptance/test_d.py", "drivers/orchestrator/tests/acceptance/test_c.py")
+    driver, services, layers = ci.PARTS["core"]
     assert ci.share("core", driver, [], root) == ["drivers/orchestrator/tests/acceptance"]
+    assert ci.share("core", services, [], root) == ["src/services/tests/acceptance"]
     assert ci.share("core", layers, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
     assert ci.share("core", driver, ["src/broker/tests/acceptance"], root) == []
+
+
+def test_every_component_of_the_core_job_is_in_one_of_its_parts_and_in_no_other():
+    """Each src/<layer> there is and the orchestrator driver: a layer that comes next is named in no part until ci.py
+    names it, and would run nowhere."""
+    from pathlib import Path
+    for component in ci.expand(ci.ROOTS["core"], REPO):
+        taking = [p["part"] for p in ci.PARTS["core"] if component in ci.expand(p["components"].split(), Path(REPO))]
+        assert len(taking) == 1, f"{component} is in the parts {taking}"
 
 
 def test_the_plugins_parts_run_each_test_once(tmp_path):

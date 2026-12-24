@@ -20,7 +20,7 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.services import SANDBOX, STATE, ask, executor_command, let_go, open_run, until
+from acceptance.services import SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, until
 from interfaces.driver.host import sessions
 
 RUN = "0a1b2c"
@@ -150,6 +150,7 @@ class Running:
     def stop(self) -> None:
         self.held.stop(self.id)
         assert until(lambda: self.held.get(self.id)["exit"] is not None, 20), "the session did not end"
+        assert "ok" in close_run(self.home, self.service_run, SANDBOX[1])  # as the run's process does as it ends
 
     def remove(self) -> None:
         self.held.remove(self.id)

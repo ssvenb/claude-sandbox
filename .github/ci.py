@@ -44,7 +44,8 @@ JOBS = (
 PARTS = {
     "core": [
         {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
-        {"part": "broker, storage, orchestration, services, interfaces", "components": "src/*"},
+        {"part": "services", "components": "src/services"},  # their limits of 10 and 30 s, waited out: a part of its own
+        {"part": "the other layers", "components": "src/broker src/common src/interfaces src/orchestration src/storage"},
     ],
     "plugins": [
         {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},

@@ -18,9 +18,21 @@ that run alone (SVC-31):
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
     agent_login_put(path, key, value, entry?)   the user's login file `path` (the claude agent's
                                      .credentials.json) with `value` as its `key` (or `key`'s `entry`),
-                                     its other keys kept, under a lock on its directory, replaced in
-                                     one step (AGS-08): what the agent's provider refreshed (a job of
+                                     its other keys kept, replaced in one step, under the lock its
+                                     caller holds (AGS-08, AGS-13): what the agent's provider refreshed (a job of
                                      the credential proxy's, AGT-12, AGT-29)              (the agent's)
+
+and the driver's, each a job of the user's executor as `agent:<name>` (AGS-11), which knows the agents' manifests
+and hooks (the driver interface's jobs):
+
+    signed_in(agent)                 whether the agent's CLI on this machine is signed in
+    sign_in(agent)                   the link its sign-in prints; the sign-in then waits for its code, and
+                                     one of the agent's under way before is ended
+    sign_in_code(agent, code)        the code that page ended on: signed in, what failed of the agent's
+                                     after-sign-in hooks ("": nothing); conflict where none is under way
+    suggest(agent), models(agent, group)   what the agent's commands of that name answer
+    forget_run(run)                  besides the home copy, every agent's forget-run hooks run (AGS-12): what
+                                     failed, "<agent>: why" each
 
 A path in the copy is relative, holds no `..` and leads through no link in it (bad_request, nothing
 written); what it names is replaced, never written through (AGS-10). A run's home copy is kept when the
@@ -31,7 +43,6 @@ The standard library alone.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -39,7 +50,7 @@ import secrets
 import shutil
 import stat
 import sys
-import time
+import threading
 from pathlib import Path
 
 if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
@@ -48,12 +59,14 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Service  # noqa: E402
+from services.interface.server.jobs import Talking  # noqa: E402
 
 SERVICE = "agent"  # its name, and its directory's (SVC-10)
 HOMES = "homes"  # in its directory: homes/<agent>/<RUN_ID>, each run's home copy (AGS-02)
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-LOCK_WAIT = 60  # seconds the login file's directory may stay locked by another before a write gives up
+HOOK = 60  # seconds an agent's command or hook may take
+SIGNED = 2 * HOOK + 10  # seconds a sign-in's code may take: its command, then its after-sign-in hooks
 
 
 def run_id_of(run) -> str:
@@ -116,7 +129,10 @@ class Agent(Service):
     """The agent service."""
 
     def __init__(self):
-        super().__init__(SERVICE, log=get_logger("agent service"))
+        super().__init__(SERVICE, log=get_logger("agent service"), has_jobs=True)
+        self.signing: dict[str, Talking] = {}  # agent: its sign-in under way, waiting for its code
+        self.signing_lock = threading.Lock()
+        self.writing = threading.Lock()  # held as a login file is written (AGS-08)
         both, plugin, agent = ("plugin", "agent"), ("plugin",), ("agent",)
         self.op("agent_auth_provide", callers=plugin)(self.auth_provide)
         self.op("agent_auth_provided", callers=both)(lambda call: bool(self._run(call).state.get("auth")))
@@ -130,6 +146,12 @@ class Agent(Service):
         self.op("agent_home_prune", args={"keep": "array"}, callers=agent)(self.home_prune)
         self.op("agent_login_put", args={"path": "string", "key": "string", "value": "object", "entry": ("string", False)},
                 callers=agent)(self.login_put)
+        named = {"agent": "string"}
+        self.op("signed_in", args=named)(lambda call, agent: self.command("agent-signed-in", agent))
+        self.op("sign_in", args=named)(self.sign_in)
+        self.op("sign_in_code", args={**named, "code": "string"})(self.sign_in_code)
+        self.op("suggest", args=named)(lambda call, agent: self.command("agent-suggest", agent))
+        self.op("models", args={**named, "group": "string"})(lambda call, agent, group: self.command("agent-models", agent, group))
 
     def namespace(self, env):
         """Its open runs, and `homes`, by run: whose home copy is the run's ({agent, run_id}), kept until forget_run."""
@@ -260,13 +282,76 @@ class Agent(Service):
             os.close(fd)
         return None
 
+    # --- the agents' commands on this machine (AGS-11, AGS-12) --------------------------------------------
+
+    @staticmethod
+    def _named(agent: str) -> str:
+        """The identity the agent's code runs as; what is no agent's name is no agent."""
+        if not NAME.fullmatch(agent):
+            raise Error("not_found", f"there is no agent {agent!r}")
+        return f"agent:{agent}"
+
+    def command(self, kind: str, agent: str, *args: str):
+        return self.jobs.run(kind, [agent, *args], caller=self._named(agent), timeout=HOOK)
+
+    def sign_in(self, call, agent):
+        caller = self._named(agent)
+        with self.signing_lock:
+            before = self.signing.pop(agent, None)
+        if before is not None:
+            before.stop()
+        signing = Talking(self.jobs, "agent-sign-in", [agent], caller)
+        link = signing.line(HOOK, "print the link to sign in at")
+        if not isinstance(link, str) or not link:
+            signing.stop()
+            raise Error("failed", f"agent {agent}'s sign-in gave no link")
+        with self.signing_lock:
+            another, self.signing[agent] = self.signing.pop(agent, None), signing
+        if another is not None:  # asked for at once with this one
+            another.stop()
+        return link
+
+    def sign_in_code(self, call, agent, code):
+        self._named(agent)
+        if not code.strip():
+            raise Error("failed", "no code")
+        with self.signing_lock:
+            signing = self.signing.pop(agent, None)
+        if signing is None or not signing.alive:
+            raise Error("conflict", "no sign-in under way: start it again")
+        try:
+            signing.say(code.strip())
+            return str(signing.line(SIGNED, "sign in"))
+        finally:
+            signing.stop()
+
+    def forget_hooks(self, run_id: str) -> list[str]:
+        """AGS-12, AGT-81: what failed of the agents' forget-run hooks for the run."""
+        failed: dict = {}
+
+        def forget(agent):
+            try:
+                self.command("agent-forget", agent, run_id)
+            except Error as e:
+                failed[agent] = f"{agent}: {e.message}"
+        try:
+            agents = [a for a in self.jobs.run("agents", [], timeout=HOOK) if NAME.fullmatch(str(a))]
+        except Error as e:
+            return [f"the agents' forget-run hooks: {e.message}"]
+        side_by_side = [threading.Thread(target=forget, args=(a,), daemon=True) for a in agents]
+        for t in side_by_side:
+            t.start()
+        for t in side_by_side:
+            t.join()
+        return [failed[a] for a in agents if a in failed]
+
     # --- the user's agent login file (AGS-08) ----------------------------------------------------------
 
     def login_put(self, call, path, key, value, entry=None):
         """The agent's refreshed login written into the user's login file `path` (`.credentials.json`
         in the claude agent's config directory): `value` as its `key` (or as `key`'s `entry`), its
-        other keys kept, under a lock on its directory (that held by the descriptor handed with the
-        request, where one came: the provider's own), replacing the file in one step (mode 0600)."""
+        other keys kept, one write at a time, replacing the file in one step (mode 0600). The caller
+        holds the lock on the file's directory meanwhile (AGS-13): it is neither taken nor waited for here."""
         self._run(call)
         name = os.path.basename(path)
         if not os.path.isabs(path) or ".." in path.split("/") or not name or name in (".", "..") or not key:
@@ -275,39 +360,30 @@ class Agent(Service):
             folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
         except OSError as e:
             raise Error("not_found", f"agent_login_put: {os.path.dirname(path)}: {e.strerror}") from None
-        lock = folder
         try:
-            handed = call.fds[0] if call.fds else None
-            if handed is not None:
-                mine, theirs = os.fstat(folder), os.fstat(handed)
-                if (mine.st_dev, mine.st_ino) != (theirs.st_dev, theirs.st_ino):
-                    raise Error("bad_request", f"agent_login_put: the descriptor handed is not {os.path.dirname(path)}'s")
-                lock = handed  # its lock, the provider's own: taken already
             if os.fstat(folder).st_uid != os.geteuid():
                 raise Error("refused", f"agent_login_put: {os.path.dirname(path)} is not yours")
-            deadline = time.monotonic() + LOCK_WAIT
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise Error("timeout", f"agent_login_put: {os.path.dirname(path)} stayed locked {LOCK_WAIT} s") from None
-                    time.sleep(0.1)
-            data = _read_login(folder, name)
-            if entry is None:
-                data[key] = value
-            else:
-                kept = data.get(key) if isinstance(data.get(key), dict) else {}
-                data[key] = {**kept, entry: value}
-            _replace(folder, name, json.dumps(data, indent=2).encode())
+            with self.writing:
+                data = _read_login(folder, name)
+                if entry is None:
+                    data[key] = value
+                else:
+                    kept = data.get(key) if isinstance(data.get(key), dict) else {}
+                    data[key] = {**kept, entry: value}
+                _replace(folder, name, json.dumps(data, indent=2).encode())
         finally:
-            os.close(folder)  # its lock with it, where it took one of its own
+            os.close(folder)
         return None
 
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 
-    def forgetting(self, run_id: str) -> None:
+    def forgetting(self, run_id: str) -> list[str]:
+        """Its home copy gone, then the agents' own hooks run (AGS-12): what failed of them."""
+        self.forget_home(run_id)
+        plain = run_id.split("-", 1)[0]
+        return self.forget_hooks(plain) if RUN_ID.fullmatch(plain) else []
+
+    def forget_home(self, run_id: str) -> None:
         found = self.kept("record.get", collection="homes", key=[run_id])
         if found is None:
             return

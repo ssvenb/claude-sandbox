@@ -101,7 +101,7 @@ def test_without_a_github_token_gh_and_git_get_nothing_and_the_agent_is_told_not
 
 # --- the run: its tokens, asked of the token interface (plugin.py) -------------------------------------
 
-def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provides_them(sb, hosted, github):
+def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provides_them(run_executor, sb, hosted, github):
     """GH-03, TOK-21, TOK-33, TOK-60: registered by github, minted by token-auth (the role's entry),
     each the token alone."""
     github.mint.write_text('#!/bin/sh\necho "ghs${*:+ $*}-$GH_ACCESS"\n')
@@ -115,7 +115,7 @@ def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provide
     assert "env:GITHUB_HOST=github.com" in s.spec.entries
 
 
-def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_are_for(sb, hosted, github, relocated, creds):
+def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_are_for(run_executor, sb, hosted, github, relocated, creds):
     """#274 review: a project group's run has no repo to tell the host; its tokens' host is the one."""
     sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, GH_HOST="ghe.example.com")
@@ -132,14 +132,14 @@ def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_
     # GH-22, TOK-55: a group's tokens without a role are never a run's
     ("token-auth github", {"github": {"enabled": True}, "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}),
 ])
-def test_a_run_without_a_github_token_registers_none_and_goes_on(sb, hosted, github, plugins_, config):
+def test_a_run_without_a_github_token_registers_none_and_goes_on(run_executor, sb, hosted, github, plugins_, config):
     """GH-11, PLG-35."""
     sb.config({"plugins": config})
     s = hosted(plugins_, GCP_SERVICE_ACCOUNT="sa@p.iam.gserviceaccount.com", REPO_URL="https://github.com/o/r")
     assert not {"github-token", "github-token-all", "github-permissions"} & set(credentials_of(s))
 
 
-def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_minter_said(sb, hosted, github, capfd):
+def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_minter_said(run_executor, sb, hosted, github, capfd):
     """TOK-11, PLG-36: all the provider's minter wrote to its standard error, its first line first."""
     from common.host import Die
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\necho "check the App ID" >&2\nexit 1\n')

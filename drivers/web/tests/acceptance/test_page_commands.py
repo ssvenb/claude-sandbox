@@ -3,9 +3,9 @@ MIR-12, MIR-13): a plugin's page commands (api.command), as its page asks for th
 server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=…]).
 
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
-runs only from the checkout the server runs from) with a plugin of the test's own ("pages") beside
-the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" resumes run 0a1b2c (run.sh fails, the session keeps its run id),
-whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
+runs only from the checkout the server and the executors run from) with a plugin of the test's own ("pages") beside
+the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
+run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
 ran."""
 import json
 import os
@@ -18,10 +18,10 @@ import urllib.parse
 import urllib.request
 
 import pytest
-from support.harness import REPO, host_environment, load
+from support.harness import REPO, load
 
 from acceptance.checkout import checkout
-from acceptance.services import POLL, SANDBOX, service_daemon, token
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, service_daemon, token
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -81,6 +81,7 @@ def pages(tmp_path, ui_dist):
     """The server, project "proj" with plugin "pages" enabled, and a session resuming run 0a1b2c:
     `pages.ask(name, arg=None, run="0a1b2c")` the page command's answer (status, JSON);
     `pages.log()` what the commands logged; `pages.mirror` the run's mirror."""
+    needs_services()
     own = checkout(tmp_path / "checkout")
     shutil.copytree(REPO / "drivers/web", own.root / "drivers/web",
                     ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
@@ -114,8 +115,6 @@ def pages(tmp_path, ui_dist):
     # And its polling service's, which makes the project's catalog the page commands come from (POLL-01:
     # no client starts one), of the server's checkout, whose plugins it runs (SEC-28).
     polling = service_daemon(tmp_path, POLL, env, root=own.root)
-    mirror = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c"
-    mirror.mkdir(parents=True)
     proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
@@ -127,12 +126,14 @@ def pages(tmp_path, ui_dist):
         except urllib.error.HTTPError as e:
             return e
 
-    sessions = {}
+    running = {}
 
     def session(run):
-        if run not in sessions:
-            sessions[run] = json.load(call("/api/sessions", json.dumps({"project": "proj", "kind": "resume", "run_id": run}).encode()))
-        return sessions[run]["id"]
+        """The session of the run `run`, which runs, open on the sandbox service (SBX-22): run ffffff has no mirror here."""
+        if run not in running:
+            running[run] = vscode_run.Running(tmp_path, env, run_id=run, root=own.root, mirror=run != "ffffff",
+                                              wait=lambda sid: vscode_run.listed(lambda path: json.load(call(path)), sid))
+        return running[run].id
 
     class Pages:
         pass
@@ -151,9 +152,14 @@ def pages(tmp_path, ui_dist):
         if "pages" in (said.get("plugins") or []):
             break
         time.sleep(0.1)
-    Pages.ask, Pages.log, Pages.mirror, Pages.tmp = staticmethod(ask), staticmethod(ran), mirror, tmp_path
+    Pages.ask, Pages.log, Pages.tmp = staticmethod(ask), staticmethod(ran), tmp_path
+    Pages.mirror, Pages.running = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c", running
     Pages.call, Pages.env = staticmethod(call), env
     yield Pages
+    # The runs' records go, so that their sessions' delete tells no other service of them (SVC-36): none answers here, and each
+    # would be waited for (SVC-08).
+    for record in (tmp_path / ".local/state/claude-sandbox/runs").glob("*.json"):
+        record.unlink()
     for s in json.load(call("/api/state"))["sessions"]:
         call(f"/api/sessions/{s['id']}", method="DELETE")
     proc.terminate()
@@ -227,11 +233,11 @@ def test_MIR_12_a_command_running_longer_than_20_s_answers_no_result(pages):
 
 @pytest.mark.parametrize("how", ["command", "server"])
 def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their_plugin_of_the_run(pages, how):
-    """SVC-67: run for a run whose session runs, a plugin's page command (api.command) and its server
+    """SVC-67, SVC-45: run by the run's executor for a run whose session runs, a plugin's page command (api.command) and its server
     (api.server) have the token of plugin:pages@<run> (SVC-25, SVC-29: the run's id on the services); SVC-32:
     in SANDBOX_SERVICE_TOKEN or on a descriptor it inherits, never on its command line."""
-    run = vscode_run.Running(pages.tmp, pages.env,
-                             wait=lambda sid: vscode_run.listed(lambda path: json.load(pages.call(path)), sid))
+    pages.ask("where")  # its session runs
+    run = pages.running["0a1b2c"]
     if how == "command":
         status, said = pages.ask("who")
         said = said.get("result")
@@ -239,9 +245,6 @@ def test_SVC_67_SVC_32_a_page_command_and_a_server_are_handed_the_token_of_their
         got = pages.call("/plugins/pages/0a1b2c/")
         status, body = got.status, got.read()
         said = json.loads(body)
-    # Asked: its record goes, so that its session's delete with the test tells no other service of the run
-    # (SVC-36), where none answers here.
-    (pages.tmp / ".local/state/claude-sandbox/runs/0a1b2c.json").unlink()
     assert status == 200 and said, (status, said)
     mine = token(pages.tmp, f"plugin:pages@{run.service_run}")
     assert said["tokens"] == [mine], f"SVC-67: the tokens the {how} was handed: {[t.rsplit('.', 1)[0] for t in said['tokens']]}"

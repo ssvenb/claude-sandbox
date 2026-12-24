@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import STATE, run_entries
+from acceptance.services import DATA, STATE, close_run, needs_services, run_entries
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -39,7 +39,6 @@ MCP_SERVER = REPO / "plugins/gcp-vm/bin/mcp-server"
 SA = "vms@p.iam.gserviceaccount.com"
 VM_SA = "reader@p.iam.gserviceaccount.com"
 NAME = "sandbox-vm-abc123"
-BROKER_ENTRY = "broker.json"  # the run's entry of gcp-vm naming its broker's process: {"pid", "start"}
 SESSIONS = f"{STATE}/sessions"  # the sandbox service's directory, under HOME (SVC-10)
 
 CLOCK = '''
@@ -78,7 +77,7 @@ def gone(pid: int) -> bool:
 def running(run_id: str) -> list[int]:
     """The brokers of the run that run, by their command line (host/broker.py … --run-id <run_id>): for
     a run whose stage opened it on no plugin data service (test_lifetime.py's run process of its own),
-    where no entry broker.json names its broker."""
+    where none is of this HOME."""
     found = []
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
@@ -202,6 +201,33 @@ class Gce(fake.GceState):
         return [p for m, p in self.calls if m == "DELETE"]
 
 
+RUN = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import config, runs
+from interfaces.plugin.host import api, plugins
+env = dict(os.environ)
+project = config.load_project(env)
+config.apply_settings(env, project)
+root = plugins.plugin_root()
+enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
+stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
+loaded = {p.name: api.load(p, root) for p in enabled}
+# The run opened on the services gcp-vm's start needs, as the tests' in-process stage opens it
+# (support/stages.py): the credentials service (its agent key), the plugin data service (its keys,
+# broker.json, broker.log: SEC-73, DATA-10) and the sandbox service (its socket: SEC-82, SBX-06),
+# this process being the run's job, whose end the broker notices (VM-81).
+sys.path.insert(0, sys.argv[3])
+from support.stages import Stage, on_the_service
+stage = Stage(stage_env)
+on_the_service(stage, None, loaded)
+api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
+stage.after_host_stages()
+print("staged", flush=True)
+time.sleep(600)
+"""
+
+
 class Gcp:
     def __init__(self, sb, hosted, short_tmp, gce, port, sshd):
         self.sb, self.hosted, self.gce, self.port, self.sshd = sb, hosted, gce, port, sshd
@@ -210,7 +236,7 @@ class Gcp:
         self.offset = 0.0
         self.tmp = Path(short_tmp)
         self.stages: dict = {}  # each run id's latest stage start() returned
-        self.pids: set[int] = set()  # each broker's process learnt from its entry broker.json
+        self.pids: set[int] = set()  # each broker's process
         self.links = Path(tempfile.mkdtemp(prefix="gv-", dir="/tmp"))  # short links to long socket directories
         self.agent_home = sb.tmp / "agent-home"
         self.agent_home.mkdir()
@@ -257,6 +283,10 @@ class Gcp:
     def start(self, **env):
         """The run's host stage. A broker of before that it stops is reaped here, as its run's process
         (this one: the stage ran in it) would be: no zombie for the new start to wait 10 s on."""
+        before = self.stages.get(env.get("RUN_ID") or "abc123")
+        if before is not None and getattr(before, "credentials", None) is not None:  # its process gone: the run is held no more
+            for name in ("sessions", "credentials", DATA):
+                close_run(self.sb.home, before.credentials.run, name)
         earlier = list(self.pids | set(self._announced().values()))
         done = threading.Event()
 
@@ -278,22 +308,32 @@ class Gcp:
             reaper.join()
         run_id = stage.env.get("RUN_ID") or "abc123"
         self.stages[run_id] = stage
-        self.pids.update(pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-"))
+        self.pids.update(pid for run, pid in self._announced().items() if run == run_id)
         return stage
 
+    def job(self) -> subprocess.Popen:
+        """gcp-vm's host stage run in a process of its own (RUN), as in the run's job, its broker started: that process."""
+        script, agent = self.sb.tmp / "run.py", self.sb.tmp / "agent-dir"
+        script.write_text(RUN)
+        agent.mkdir(exist_ok=True)
+        run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent), str(REPO / "tests")],
+                               stdout=subprocess.PIPE, text=True, env=self.sb._env(self.settings()))
+        assert next((line for line in run.stdout if line.startswith("staged")), None), "the run's host stage failed"
+        return run
+
     def _announced(self) -> dict:
-        """Each run's broker as gcp-vm's run entry broker.json names it: {run on the services: pid}."""
-        try:
-            found = run_entries(self.sb.home, "gcp-vm")
-        except Exception:  # noqa: BLE001 - no plugin data service answering: no broker it names
-            return {}
+        """Each run's broker of this HOME that runs, as the machine lists it: {the RUN_ID its command line names: pid}. No
+        entry or answer of gcp-vm's names a process (SVC-82)."""
         pids = {}
-        for (run, key), data in found.items():
+        for proc in Path("/proc").glob("[0-9]*"):
             try:
-                if key == BROKER_ENTRY:
-                    pids[run] = int(json.loads(data)["pid"])
-            except (TypeError, ValueError, KeyError):
-                pass
+                argv = (proc / "cmdline").read_bytes().split(b"\0")
+                if f"HOME={self.sb.home}".encode() not in (proc / "environ").read_bytes().split(b"\0"):
+                    continue
+            except OSError:
+                continue
+            if any(a.endswith(b"gcp-vm/host/broker.py") for a in argv) and b"--run-id" in argv:
+                pids[argv[argv.index(b"--run-id") + 1].decode()] = int(proc.name)
         return pids
 
     def vm_env(self, run_id="abc123", **env):
@@ -339,9 +379,9 @@ class Gcp:
             path.unlink(missing_ok=True)
 
     def broker_pid(self, run_id="abc123") -> int:
-        """The run's broker's process, as gcp-vm's run entry broker.json names it."""
-        found = [pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-")] or running(run_id)
-        assert found, f"no entry {BROKER_ENTRY} of run {run_id} names its broker: {sorted(run_entries(self.sb.home, 'gcp-vm'))}"
+        """The run's broker's process, as the machine lists it."""
+        found = [pid for run, pid in self._announced().items() if run == run_id] or running(run_id)
+        assert found, f"no broker of run {run_id} runs"
         self.pids.add(found[0])
         return found[0]
 
@@ -383,6 +423,7 @@ class Gcp:
 
 @pytest.fixture
 def gcp(sb, hosted, short_tmp):
+    needs_services()
     gce = Gce()
     server = fake.Server(gce)
     server.handle_error = lambda *args: None  # a call dropped on purpose (Gce.unreachable) is not news

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
-through the broker"): asked as a plugin of a run asks it, on the socket of the user's sandbox service, which
+through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build, a container with and without a
-mount, and what is refused. The standard library alone; the wire is the service interface's (SVC-14).
+mount, and what is refused; before it, that every service install.sh started answers at its address and the user's job
+executor runs. The standard library alone; the wire is the service interface's (SVC-14).
 
     runtime_check.py CONTEXT     a build context whose Dockerfile makes an image with /seen, a file holding
                                  "hello" as CONTEXT/seen does; exit status 1 and why where something is wrong
@@ -11,29 +12,63 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 STATE = Path.home() / ".local/state/claude-sandbox"
+SERVICES = Path(__file__).resolve().parents[1] / "src/services"
 RUN, IMAGE = "c1c1c1-00000000", "claude-sandbox-ci"
 
 
-def ask(op, args, identity=None):
-    """The sandbox service's answer to one op, as the driver or as `identity`."""
-    request = {"v": 1, "op": op, "args": args}
-    if identity:
-        key = (STATE / "service.key").read_bytes()
-        request["token"] = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(600)
-        s.connect(str(STATE / "sessions/daemon.sock"))
-        with s.makefile("rb") as answers:
-            for line in ({"v": 1, "op": "hello", "args": {}}, request):
-                s.sendall(json.dumps(line).encode() + b"\n")
-                said = json.loads(answers.readline())
+def address(service):
+    """Where the service answers (SVC-71): as install.sh left it, at 127.0.0.1 and its manifest's port."""
+    return "127.0.0.1", json.loads((SERVICES / service / "service.json").read_text())["port"]
+
+
+def token(identity):
+    """A caller's token (SVC-29): the driver's as install.sh wrote it (SEC-99), another's signed here with the key."""
+    if identity == "driver":
+        return (STATE / "driver.token").read_text().strip()
+    key = (STATE / "service.key").read_bytes()
+    return f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
+
+
+def connected(service, identity="driver"):
+    """A connection to the service, which proved itself (SEC-97), and its answers' reader."""
+    s = socket.create_connection(address(service), timeout=600)
+    answers, nonce = s.makefile("rb"), secrets.token_hex(32)
+    s.sendall(json.dumps({"v": 1, "op": "hello", "args": {"identity": identity, "nonce": nonce}}).encode() + b"\n")
+    said = json.loads(answers.readline())["ok"]
+    under = token(identity).rpartition(".")[2].encode()
+    assert said.get("proof") == hmac.new(under, f"{said['service']}.{nonce}".encode(), hashlib.sha256).hexdigest(), \
+        f"what answers at {address(service)} is not the {service} service install.sh started"
+    return s, answers
+
+
+def ask(op, args, identity="driver", keep=False):
+    """The sandbox service's answer to one op, as the driver or as `identity`; with `keep`, the connection too, open."""
+    s, answers = connected("sandbox", identity)
+    s.sendall(json.dumps({"v": 1, "op": op, "args": args, "token": token(identity)}).encode() + b"\n")
+    said = json.loads(answers.readline())
+    if keep:
+        return said, s
+    s.close()
     return said
+
+
+def installed():
+    """What install.sh registered runs: each service answers at its address with its proof, and so does the user's job
+    executor's unit (JOB-03), which listens nowhere."""
+    for manifest in sorted(SERVICES.glob("*/service.json")):
+        connected(manifest.parent.name)[0].close()
+        print(f"{manifest.parent.name}: answers at {address(manifest.parent.name)}", flush=True)
+    unit = subprocess.run(["systemctl", "--user", "is-active", "claude-sandbox-jobs.service"], capture_output=True, text=True,
+                          env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
+    assert unit.stdout.strip() == "active", f"claude-sandbox-jobs.service is {unit.stdout.strip()}{unit.stderr}"
 
 
 def runtime(op, **args):
@@ -60,9 +95,11 @@ def printed(name, *command, **more):
 
 
 def main(context: str) -> None:
-    said = ask("open_run", {"run": RUN, "pid": os.getpid(), "env": dict(os.environ), "agent": "ci",
-                            "plugins": [{"name": "ci", "sibling": False}]})
+    installed()
+    said = ask("open_run", {"run": RUN, "env": dict(os.environ), "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
     assert "ok" in said, f"open_run: {said}"
+    held, connection = ask("hold_run", {"run": RUN}, keep=True)  # as a run's process does (SVC-76)
+    assert "ok" in held, f"hold_run: {held}"
     try:
         built = ok("image.build", name=IMAGE, context=context)
         assert built["exit"] == 0, built["output"]
@@ -77,6 +114,7 @@ def main(context: str) -> None:
         assert ok("workload.list") == [], "a container is left"
     finally:
         ask("close_run", {"run": RUN})
+        connection.close()
 
 
 if __name__ == "__main__":

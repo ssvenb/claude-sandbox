@@ -8,7 +8,7 @@ test_run_records.py has its wire)."""
 import json
 import stat
 
-from acceptance.services import SANDBOX, STATE, ask, until
+from acceptance.services import SANDBOX, STATE, ask, at_an_address, until
 from domain import state
 
 
@@ -23,6 +23,7 @@ def test_SBX_17_what_a_projects_agent_offers_is_a_record_of_the_sandbox_service_
     """SBX-17, SVC-10: a chat's agent says it is ready, on its model: the sandbox service's record `offers` has that
     model for the project, in offers.json (0600), which no other process wrote; the project's next chat has it
     before its own agent is ready."""
+    at_an_address(SANDBOX[0])
     home = chat.daemon.home
     monkeypatch.setenv("HOME", str(home))
     first = chat()

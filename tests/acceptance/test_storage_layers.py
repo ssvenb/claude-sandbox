@@ -54,18 +54,20 @@ STAND_INS = {
     "service-renames": ("src/services/plugin_data/host/stand_in_b.py", f"os.replace({HOME % 'plugin-data/plugins/keeper/a'}, {HOME % 'plugin-data/plugins/keeper/b'})",
                         f"os.replace({HOME % 'plugin-data/files/keeper/a'}, {HOME % 'plugin-data/files/keeper/b'})"),
     "service-removes": ("src/services/sandbox/host/stand_in_d.py", f"os.unlink({HOME % 'sessions/runs/a/tied.json'})",
-                        f"os.unlink({HOME % 'sessions/0a1b2c3d/sock'})"),
+                        f"os.unlink({HOME % 'sessions/runs/a/pages/x/socket'})"),
     "service-reads-by-its-directory": ("src/services/credproxy/host/stand_in_a.py",
                                        WIRE + '(wire.directory("credproxy") / "runs" / "a" / "run.json").read_text()',
                                        WIRE + '(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").read_text()'),
-    # a driver, the driver interface, a plugin or an agent that names a place there; in its place, a socket or the key
-    "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", PLACE % "service.key"),
-    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "offers.json", PLACE % "sessions/daemon.sock"),
+    # a driver, the driver interface, a plugin or an agent that names a place there; in its place, a token of
+    # the driver's or the user's executor's (SEC-99), or nothing there
+    "driver-interface-names-the-records": ("src/interfaces/driver/host/stand_in_c.py", PLACE % "runs/0a1b2c.json", PLACE % "driver.token"),
+    "driver-interface-names-the-key": ("src/interfaces/driver/host/stand_in_d.py", PLACE % "service.key", PLACE % "executor.token"),
+    "driver-names-the-offers": ("drivers/web/infra/stand_in_b.py", PLACE % "offers.json", PLACE % "driver.token"),
     "driver-names-a-session": ("drivers/orchestrator/stand_in_a.py", f"print({HOME % 'sessions/0a1b2c3d/state.json'})",
-                               f"print({HOME % 'delegation/daemon.sock'})"),
+                               HARMLESS),
     "plugin-names-its-entries": ("plugins/sto14-b/host/reach.py", f"print({HOME % 'plugin-data/plugins/sto14-b/key'})",
-                                 f"print({HOME % 'plugin-data/daemon.sock'})"),
-    "agent-names-an-open-run": ("agents/sto14-agent/host/reach_b.py", PLACE % "agent/runs/a/run.json", PLACE % "agent/daemon.sock"),
+                                 HARMLESS),
+    "agent-names-an-open-run": ("agents/sto14-agent/host/reach_b.py", PLACE % "agent/runs/a/run.json", HARMLESS),
 }
 
 # What STO-14 does not check: comments, docstrings, test code.
@@ -113,9 +115,9 @@ def breaking(tmp_path_factory):
     return build(root, breaking=True), arch.run_check(root)
 
 
-def test_STO_14_the_check_passes_on_a_services_own_namespace_its_working_files_sockets_and_the_key(allowed):
-    """STO-14: a service that opens its own namespace and reaches its working files, a driver, a plugin and an agent
-    that name a service's socket or the service key, and comments, docstrings and test code that name all the
+def test_STO_14_the_check_passes_on_a_services_own_namespace_its_working_files_and_the_drivers_token(allowed):
+    """STO-14: a service that opens its own namespace and reaches its working files, a driver and the driver interface
+    that name the driver's or the user's executor's token, and comments, docstrings and test code that name all the
     rest, pass the check."""
     _, verdict = allowed
     assert verdict.code == 0, verdict.out[-6000:]
@@ -125,8 +127,8 @@ def test_STO_14_the_check_passes_on_a_services_own_namespace_its_working_files_s
 def test_STO_14_host_code_that_reaches_state_past_the_port_fails_the_check_naming_the_file_and_the_line(key, breaking):
     """STO-14: host code outside layer 3 that uses the port, outside the port that uses its backend; a service that
     opens another's namespace, or reads, lists, writes, renames or removes a file under claude-sandbox that is no
-    working file of its own; a driver, the driver interface, a plugin or an agent that names a place there but a
-    socket and the key: the check fails, naming the file and the line."""
+    working file of its own; a driver, the driver interface, a plugin or an agent that names a place there but the
+    driver's and the user's executor's tokens (the service key among them): the check fails, naming the file and the line."""
     placed, verdict = breaking
     where, line = placed[key], STAND_INS[key][1]
     assert verdict.code != 0, f"STO-14: the check passes, though {where.path}:{where.line} has `{line}`"

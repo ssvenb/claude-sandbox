@@ -161,7 +161,6 @@ class Sessions(_client.Client):
         raise NotFound(f"no session {name!r}: `--list` says which there are")
 
 
-def connect(folder=None) -> Sessions:
-    """The session daemon of this user: its sessions under ~/.local/state/claude-sandbox/sessions
-    (or `folder`)."""
-    return Sessions(folder)
+def connect(env=None) -> Sessions:
+    """The session daemon of this user, at its address in `env` (this process's: SVC-71)."""
+    return Sessions(env)

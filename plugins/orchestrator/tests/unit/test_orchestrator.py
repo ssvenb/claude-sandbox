@@ -26,7 +26,7 @@ def served(sb, short_tmp, monkeypatch):
             (short_tmp / "run-abc123").mkdir(exist_ok=True)
             return {} if args.get("close") else {"dir": str(short_tmp / "run-abc123")}
     monkeypatch.setattr(client, "Delegation", Delegation)
-    monkeypatch.setattr(client, "sign", lambda identity, env=None: identity)
+    monkeypatch.setattr(client, "token_of", lambda identity, env=None: identity)
     sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1",  # the role orchestrates the group (ORC-222)
                   SANDBOX_SETTINGS_DIR=str(sb.tmp))  # where sb.config writes roles.json (SET-31)
     yield sb
@@ -71,9 +71,9 @@ def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothin
 def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monkeypatch):
     """ORC-63: the delegation service's user unit, which ./install.sh registers."""
     from interfaces.service.host import delegation as client
-    from support.harness import host_environment
-    host_environment(sb.home, {"PATH": "/bin"})  # the service key, which install.sh writes
-    monkeypatch.setattr(client.Client, "_dial", lambda self: (_ for _ in ()).throw(client.Unreachable("failed", "no")))
+    real = client.Delegation
+    monkeypatch.setattr(client, "Delegation", lambda token, env: real(token, env, wait=0))
+    monkeypatch.setattr(client, "token_of", lambda identity, env=None: f"{identity}.{'0' * 64}")
     sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
     run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")

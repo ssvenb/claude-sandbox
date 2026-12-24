@@ -20,8 +20,8 @@ from services.sandbox.host import sessions as service
 def holds(monkeypatch, session_daemon):
     """Sessions held by no holder: what the daemon would start is noted, what it tells it kept (`ctl`)."""
     holds = type("Holds", (list,), {})()
-    monkeypatch.setattr(service, "hold", lambda home, folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
-    monkeypatch.setattr(service.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
+    monkeypatch.setattr(service, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(state, "described", {})
     holds.real = session_daemon.of
@@ -270,7 +270,7 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
 
 def run_opened(daemon, run, plugins):
     """The run `run` (its id on the services) open on the sandbox service, started with `plugins`."""
-    RunSandbox(None, {"HOME": str(daemon.home)}).open_run(run, os.getpid(), {"ENABLED_PLUGINS": " ".join(plugins)}, agent="claude", plugins=[])
+    RunSandbox(None, {**os.environ, "HOME": str(daemon.home)}).open_run(run, {"ENABLED_PLUGINS": " ".join(plugins)}, plugins=[], agent="claude")
 
 
 def test_a_sessions_plugins_are_those_its_run_started_with_its_roles_included(holds, session_daemon):
@@ -398,12 +398,10 @@ def test_a_sessions_events_are_its_snapshot_as_this_server_shows_it_then_what_fo
 
 
 def test_a_stopped_session_stays_listed_and_a_deleted_one_goes(holds, monkeypatch):
-    killed = []
-    monkeypatch.setattr(service.os, "killpg", lambda pid, sig: killed.append(pid))
     monkeypatch.setattr(service, "remove_container", lambda run_id: None)
     s, other = start("resume", "0a1b2c"), start("resume", "ffffff")
     s.stop()
-    assert killed == [4242] and holds.real(s).stopped_in == "starting" and state.sessions.keys() == {s.id, other.id}
+    assert {"hangup": True} in holds.real(s).ctl and holds.real(s).stopped_in == "starting" and state.sessions.keys() == {s.id, other.id}
     with state.lock:
         sessions.drop(s)
     sessions.remove(other)
@@ -468,6 +466,31 @@ def test_a_daemon_that_does_not_answer_is_said_and_asked_again(monkeypatch, caps
     assert capsys.readouterr().err.count("the session daemon does not answer: no daemon") == 2  # not as it goes
 
 
+@pytest.mark.parametrize("within, revived", [(45, [["0a1b2c"]]), (-1, [])])
+def test_WEB_37_a_chat_that_ran_as_the_server_started_and_proves_lost_with_the_machine_is_resumed(holds, monkeypatch, within, revived):
+    """The daemon that started with this server shows a chat as running until it has waited for its holder (SBX-28): the chat it
+    then says is lost is resumed, once; not one that is lost later on, nor one started since, nor what runs in a terminal."""
+    chat, later = start("resume", "0a1b2c"), start("resume", "ffffff")
+    real, in_terminal = terminal(holds, run_id="abcdef", key="k")
+    said = {s.id: holds.all.summary(s.id) for s in (chat, later, in_terminal)}
+    lost = {i: {**summary, "exit": -1, "lost": True} for i, summary in said.items()}
+    state.sessions.clear()
+
+    def ask(op):
+        yield {"ok": [said[chat.id], said[in_terminal.id]]}
+        yield {"session": said[later.id]}
+        for s in (later, in_terminal, chat, chat):
+            yield {"session": lost[s.id]}
+        sessions.following.set()
+    monkeypatch.setattr(sessions, "LOST_WITHIN", within)
+    monkeypatch.setattr(sessions.daemon, "ask", ask)
+    asked = []
+    monkeypatch.setattr(sessions, "revive", lambda these: asked.append([s.run_id for s in these]))
+    monkeypatch.setattr(sessions, "threading", NS(Thread=lambda target, args=(), daemon=None: NS(start=lambda: target(*args))))
+    sessions.follow(pause=0)
+    assert asked == revived
+
+
 def test_forgetting_a_run_says_what_failed_and_a_refusal_too(monkeypatch):
     """forget_run(): the driver interface's records.delete_run (SVC-53), with the session's project for
     a record that keeps none; a refusal (a Die) one more failure."""
@@ -515,8 +538,6 @@ def test_a_terminal_sessions_page_says_where_it_runs_and_hears_of_its_end(holds)
 
 
 def test_a_terminal_session_takes_no_messages_from_the_page_but_is_stopped_and_deleted_there(holds, monkeypatch):
-    killed = []
-    monkeypatch.setattr(service.os, "killpg", lambda pid, sig: killed.append(pid))
     monkeypatch.setattr(service, "remove_container", lambda run_id: None)
     real, s = terminal(holds)
     with pytest.raises(errors.Conflict, match="runs in a terminal"):  # 409
@@ -524,7 +545,7 @@ def test_a_terminal_session_takes_no_messages_from_the_page_but_is_stopped_and_d
     with pytest.raises(errors.Conflict, match="runs in a terminal"):
         s.tell({"type": "interrupt"})
     s.stop()
-    assert killed == [4242]
+    assert real.ctl[-1] == {"hangup": True}  # its holder's to do: the process and its group are that one's
     sessions.remove(s)
     assert state.sessions == {} and holds.all.sessions == {}
 

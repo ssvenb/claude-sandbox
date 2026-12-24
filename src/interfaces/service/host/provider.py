@@ -6,7 +6,7 @@ never in the proxy's daemon. `core` is this module:
 
     credential(name, usable, required)   an entry of the authentications file (AUTH_FILE)
     AUTH_FILE, credential_file(name), log(text), TIMEOUT, open(request, timeout=…)   (no redirect followed)
-    put_login(path, key, value, entry, lock)   a login it refreshed, written by the agent service (AGS-08),
+    put_login(path, key, value, entry)   a login it refreshed, written by the agent service (AGS-08),
                                          as the caller this job's token names: there in a job alone (CPX-03)
 
     provider.py [--auth-file FILE] --check <routes.json>    the routes taken as the proxy would take them,
@@ -64,16 +64,16 @@ def provide(path: str, options: dict) -> dict:
     return answer
 
 
-def login_put(path: str, key: str, value: dict, entry: str | None = None, lock: int | None = None) -> None:
+def login_put(path: str, key: str, value: dict, entry: str | None = None) -> None:
     """For a provider that refreshed the user's login (AGT-12, AGT-29), its `core.put_login`: `value`
     written as `key` (or as `key`'s `entry`) of the login file `path`, its other keys kept, by the
     agent service (AGS-08, AGS-09), as the caller this job's token names (the agent of the run).
-    `lock`: the descriptor of the file's directory whose lock the provider holds, handed over so that
-    the service writes under that same lock. Raises the service's Error where it could not."""
+    The provider holds the lock on the file's directory until this returns (AGS-13): the service writes under it
+    and takes none itself. Raises the service's Error where it could not."""
     from interfaces.service.host.agent import AgentService  # noqa: PLC0415
     from interfaces.service.host.client import own_token  # noqa: PLC0415
 
-    AgentService(own_token(), dict(os.environ)).agent_login_put(path, key, value, entry, lock)
+    AgentService(own_token(), dict(os.environ)).agent_login_put(path, key, value, entry)
 
 
 def main() -> int:

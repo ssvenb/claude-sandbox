@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
@@ -20,7 +20,7 @@ from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import POLL, SANDBOX, prepare, service_daemon
+from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon
 
 
 @pytest.fixture(scope="session")
@@ -49,6 +49,8 @@ def ui(tmp_path, ui_dist):
     sandbox = service_daemon(tmp_path, SANDBOX, env)
     # And its polling service, as its unit has it answer (POLL-01: no client starts one).
     polling = service_daemon(tmp_path, POLL, env)
+    # And the agent service, which has the agents' commands run (AGS-11).
+    agents = service_daemon(tmp_path, AGENT, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -80,24 +82,29 @@ def ui(tmp_path, ui_dist):
     proc.terminate()
     proc.wait(5)
     # The session daemon and the polling service outlive the server, as they should: this test's go with the test.
-    for daemon in (sandbox, polling):
+    for daemon in (sandbox, agents, polling):
         if daemon is not None:
             daemon.stop()
 
 
 @pytest.fixture
-def session_daemon(monkeypatch):
+def session_daemon(monkeypatch, request):
     """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
     path), which is the server's too: it asks that one (never yours) for its sessions and the runs' records.
     `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
     import os
     import tempfile
     from pathlib import Path
+    block = None
+    if "credentials_service" in request.fixturenames:  # an acceptance test's: its ports first
+        request.getfixturevalue("credentials_service")
+    else:
+        block = new_block()
     home = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
     served = session_daemon_.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    served.start({"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]})
     monkeypatch.setenv("HOME", str(home))
     served.all = served.sessions
     served.of = lambda s: served.all.get(s.id)
@@ -111,6 +118,8 @@ def session_daemon(monkeypatch):
     sessions.following.set()  # a server that followed it (restore()) stops
     served.stop()
     shutil.rmtree(home, ignore_errors=True)
+    if block is not None:
+        drop_block(block)
 
 
 @pytest.fixture

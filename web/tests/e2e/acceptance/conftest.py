@@ -22,12 +22,20 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from support.harness import REPO, host_environment
+from support.harness import REPO
 from support.poll import leave
 
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, host_environment, needs_services, own_block, service_daemon  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
+
+
+@pytest.fixture(autouse=True)
+def _ports_of_its_own(own_block):  # noqa: F811  the fixture, by name
+    """Each test's machine has a block of ports of its own, before any other fixture starts a service: on one the
+    tests share, a run's executor that outlives its test would come to the next test's services (JOB-05). What a
+    test leaves running with its block ends with it."""
+
 
 ACCEPTED = {  # what the App's installation on each repo of the group has accepted
     "acme/widgets": {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read",
@@ -171,6 +179,7 @@ def settings(tmp_path, browser, ui_dist, github):
     """The page, its server serving this test's home: `settings.role(entry)` writes role coder's
     github-app token entry for group work, `settings.group(entry)` the group's hostTokens entry;
     `settings.open_role()` / `settings.open_group()` open its sheet with the entry unfolded."""
+    needs_services()
     home = tmp_path / ".config/claude-sandbox"
     (home / "groups").mkdir(parents=True)
     (home / "settings.json").write_text(json.dumps({"groups": ["work"]}))
@@ -198,6 +207,9 @@ def settings(tmp_path, browser, ui_dist, github):
     host_environment(tmp_path, env)
     # The sandbox service, as systemd has it answer: the server reads the runs' records from it (SBX-17).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
+    # And the polling service with the user's job executor beside it, which run what a plugin suggests for a setting
+    # (POLL-45, JOB-01): token-auth's, of what the stand-in GitHub says of the App.
+    polling = service_daemon(tmp_path, POLL, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", projects],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -247,8 +259,9 @@ def settings(tmp_path, browser, ui_dist, github):
     context.close()
     proc.terminate()
     proc.wait(10)
-    if sandbox is not None:
-        sandbox.stop()
+    for daemon in (polling, sandbox):
+        if daemon is not None:
+            daemon.stop()
     leave(env)
 
 
@@ -270,7 +283,8 @@ def recorded(tmp_path, short_tmp):
     left it, unless `keep` is false (a run whose record this machine does not keep). The board's
     settings get the same roles, and project other once a run of it is recorded. `recorded.drop(run_id)` takes a record off the board's
     machine."""
-    from acceptance.services import Pending
+    needs_services()
+    from acceptance.services import ADDRESSES, Block, Pending, end_strays
     from support.harness import Sandbox
 
     from interfaces.driver.host import runs
@@ -282,6 +296,8 @@ def recorded(tmp_path, short_tmp):
     for name in ("RUN_ID", "RUN_DATE", "RESUME"):
         machine.env.pop(name, None)
     machine.env["TMPDIR"] = str(short_tmp)
+    block = Block()  # its services' ports: the board's answer at the test's own, on a key of their own (SVC-71, SEC-97)
+    machine.env[ADDRESSES] = block.value
     own = machine.home / ".config/claude-sandbox"
     (own / "groups").mkdir(parents=True)
     (own / "projects").mkdir()
@@ -327,3 +343,5 @@ def recorded(tmp_path, short_tmp):
     yield record
     services.stop()
     machine.close()
+    end_strays(block.value)  # its runs' executors, say
+    block.release()

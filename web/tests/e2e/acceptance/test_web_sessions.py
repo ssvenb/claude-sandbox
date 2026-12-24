@@ -7,6 +7,7 @@ run.sh and the stand-in polling job (web.json).
 Sessions the dashboard lists that the fixture cannot start (ended ones of a given start time, an
 orchestrator's runs) are added to the server's answer of /api/state as the page reads it (`listed`)."""
 import json
+import os
 import subprocess
 import urllib.request
 
@@ -269,7 +270,7 @@ def test_WEB_272_a_session_started_in_a_terminal_shows_how_to_attach_and_its_sto
     from support.harness import REPO
     sys.path.insert(0, str(REPO / "src"))
     from interfaces.driver.host import sessions
-    held = sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions")
+    held = sessions.connect(env={**os.environ, "HOME": str(tmp_path)})
     started = held.start(argv=["sleep", "600"], cwd=tmp_path, ui="terminal", run_id="fe0030", key=f"{board.project}:fe0030",
                          meta={"project": "proj", "kind": "run", "role": "", "branch": "", "cwd": str(tmp_path)}, size=[24, 80])
     sid = (started.get("session") or started)["id"]

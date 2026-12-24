@@ -13,10 +13,10 @@ import urllib.request
 
 import pytest
 from support.browser import DOCKER, RUN, tool
-from acceptance.services import AGENT, CREDPROXY, DATA, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
+from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.records import put_beside
 from support.harness import REPO, host_environment
-from support.poll import Daemon, write_whole
+from support.poll import write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
@@ -107,17 +107,17 @@ def board(tmp_path, browser, ui_dist):
     shutil.copy(REPO / ".claude-sandbox.example.json", sandbox)
     # A run as a process of its own (runs.command()) is the stand-in, which keeps its files in the checkout.
     tool(sandbox / "src/interfaces/driver/host/__main__.py", STUB.read_text())
-    # The polling service's jobs (views.JOB) are the stand-in's, which answers from web.json beside it.
+    # The polling service's jobs are the stand-in's, which answers from web.json beside it: the job executors' command.
     tool(sandbox / "poll_job.py", (REPO / "tests/stubs/poll_job.py").read_text())
-    views_py = sandbox / "src/interfaces/driver/host/views.py"
-    job = 'JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]'
-    assert job in views_py.read_text()
-    views_py.write_text(views_py.read_text().replace(job, f'JOB = [sys.executable, "-I", {str(sandbox / "poll_job.py")!r}]'))
+    executor = sandbox / "src/interfaces/driver/host/executor.py"
+    job = 'str(HERE / "views.py"), "job"]'
+    assert job in executor.read_text()
+    executor.write_text(executor.read_text().replace(job, f'{str(sandbox / "poll_job.py")!r}]'))
     tool(tmp_path / "bin/docker", DOCKER)
     tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
     project = tmp_path / "proj"
     project.mkdir()
-    checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
+    checkout = tmp_path / f".agent-workspaces/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}}}))
@@ -138,18 +138,18 @@ def board(tmp_path, browser, ui_dist):
     # (SVC-08). Started side by side, waited for once the page is up (issue #510).
     services = [ServiceDaemon(tmp_path, env, name=name, root=sandbox, folder=folder).start(wait=False)
                 for folder, name in (("credentials", "credentials"), (data_folder(sandbox), DATA), AGENT, CREDPROXY)]
-    # HOME's polling service, as its unit has it answer (POLL-01), its jobs the stand-in's.
-    polling = Daemon(tmp_path, env, job=[sys.executable, "-I", str(sandbox / "poll_job.py")], root=sandbox).start()
+    # HOME's polling service, as its unit has it answer (POLL-01), and beside it the user's job executor.
+    polling = service_daemon(tmp_path, POLL, env, root=sandbox)
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
-    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
+    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/.agent-workspaces/*-{{run_id}}",
         "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
-        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
+        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / ".agent-workspaces")]},
         "live": [],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
         "run_items": [
@@ -181,7 +181,8 @@ def board(tmp_path, browser, ui_dist):
     # with its .yes or .no. On this page alone: the tabs it opens answer for themselves.
     page.expose_function("__answerQuestion", answer)
     page.add_init_script(f"({_ANSWER})()")
-    page.goto(base)
+    with page.expect_response("**/sign-in-status"):  # asked as it loads: before a test puts a `claude` there
+        page.goto(base)
     page.wait_for_selector("a .num")
     for service in services:
         assert until(service.answers, 20, 0.2), f"the {service.name} service did not answer:\n{service.said()}"

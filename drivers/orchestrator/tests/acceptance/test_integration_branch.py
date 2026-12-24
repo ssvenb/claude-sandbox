@@ -17,6 +17,8 @@ import pytest
 
 from interfaces.driver.host import delegation
 
+from acceptance.services import EXECUTOR
+
 PR = 5
 CREATE, MERGE = "forge.create-branch", "forge.merge"
 
@@ -87,10 +89,10 @@ def test_ORC_180_ORC_186_merge_pull_request_asks_the_provider_and_answers_its_me
 
 # --- ORC-183: through the driver interface, no plugin code of its own ---------------------------------
 
-def test_ORC_183_the_provider_runs_in_a_job_of_the_polling_service_not_the_orchestrator_driver(orchestrator):
-    """ORC-183: create_branch and merge_pull_request: the provider's function runs in a job of the
-    polling service (its daemon among the process's ancestors), never in a process of the orchestrator
-    driver's or the delegation service's, nor in one they started."""
+def test_ORC_183_JOB_01_the_provider_runs_in_a_job_of_the_users_executor_not_the_orchestrator_driver(orchestrator):
+    """ORC-183, JOB-01, SEC-30: create_branch and merge_pull_request: the provider's function runs in a job the polling
+    service has the user's job executor run (the executor among the process's ancestors, no service's daemon), never in
+    a process of the orchestrator driver's or the delegation service's, nor in one they started."""
     o = orchestrator
     o.provider("forger")
     o.agent.tool("create_branch", project="app")
@@ -100,8 +102,8 @@ def test_ORC_183_the_provider_runs_in_a_job_of_the_polling_service_not_the_orche
     for c in calls:
         pids = [pid for pid, _ in c["lineage"]]
         assert not o.service.pids & set(pids), f"{c['op']}: run by the orchestrator driver or the delegation service: {c['lineage']}"
-        assert any("services/poll/host/daemon.py" in cmd for _, cmd in c["lineage"]), \
-            f"{c['op']}: not run by a job of the polling service: {c['lineage']}"
+        assert any(EXECUTOR in cmd for _, cmd in c["lineage"]), f"{c['op']}: not run by the job executor: {c['lineage']}"
+        assert not any("/daemon.py" in cmd for _, cmd in c["lineage"]), f"{c['op']}: started by a service: {c['lineage']}"
 
 
 # --- ORC-184: what makes a project refused -----------------------------------------------------------

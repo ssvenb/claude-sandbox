@@ -1,15 +1,19 @@
 """src/services/delegation: the contract between an orchestrator's container and what serves it on the
 host (host/contract.py), and the service client's side of it (src/interfaces/service): the stage helper
 that asks for a run's socket (host/delegation.py) and the container's client (container/delegation.py)."""
+import functools
 import json
 import socket
 import threading
 
 import pytest
 from support.harness import REPO, load
+from support.poll import until
 
+from acceptance.services import StandIn, token
 from interfaces.service.host import delegation as client
 from services.delegation.host import contract
+from interfaces.service.host.client import TOKEN_VARIABLE
 from interfaces.service.host.helpers import Helpers, Refused
 from interfaces.driver.host.stage import Stage
 
@@ -226,33 +230,6 @@ def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatc
     assert e.value.kind == "unreachable"
 
 
-# --- where the service is, and whether its directory may be connected to (ORC-59, ORC-87) --------------
-
-def test_the_service_is_in_homes_directory_whatever_else_the_environment_names(tmp_path):
-    env = {"HOME": str(tmp_path), "XDG_STATE_HOME": "/x", "SANDBOX_DELEGATION_DIR": "/y", "TMPDIR": "/z"}
-    assert client.directory(env) == tmp_path / ".local/state/claude-sandbox/delegation"
-
-
-@pytest.mark.parametrize("shape, said", [("missing", None), ("yours alone", None), ("open to others", "is open to other users"),
-                                         ("a link", "is a link"), ("a file", "is not a directory")])
-def test_a_directory_that_is_a_link_or_open_to_others_is_unsafe(tmp_path, shape, said):
-    """ORC-87: named, with what is wrong with it."""
-    folder = tmp_path / ".local/state/claude-sandbox/delegation"
-    folder.parent.mkdir(parents=True)
-    if shape == "yours alone":
-        folder.mkdir(mode=0o700)
-    elif shape == "open to others":
-        folder.mkdir()
-        folder.chmod(0o777)
-    elif shape == "a link":
-        (tmp_path / "real").mkdir(mode=0o700)
-        folder.symlink_to(tmp_path / "real")
-    elif shape == "a file":
-        folder.write_text("")
-    why = client.unsafe({"HOME": str(tmp_path)})
-    assert (why is None) if said is None else (said in why and str(folder) in why)
-
-
 # --- the stage helper ------------------------------------------------------------------------------
 
 class Service:
@@ -282,7 +259,7 @@ class Service:
 def service(tmp_path, monkeypatch):
     found = Service(tmp_path)
     monkeypatch.setattr(client, "Delegation", found.Delegation)
-    monkeypatch.setattr(client, "sign", lambda identity, env=None: f"{identity}.sig")
+    monkeypatch.setattr(client, "token_of", lambda identity, env=None: f"{identity}.sig")
     return found
 
 
@@ -332,22 +309,6 @@ def test_delegation_serve_refuses_without_a_group_or_with_limits_that_are_none(s
     assert service.asked == []
 
 
-@pytest.mark.parametrize("shape", ["a link", "open to others"])
-def test_an_unsafe_directory_refuses_the_run_without_asking_the_service(service, tmp_path, shape):
-    """ORC-87: named; nothing asked."""
-    folder = tmp_path / ".local/state/claude-sandbox/delegation"
-    folder.parent.mkdir(parents=True)
-    if shape == "a link":
-        (tmp_path / "real").mkdir(mode=0o700)
-        folder.symlink_to(tmp_path / "real")
-    else:
-        folder.mkdir()
-        folder.chmod(0o777)
-    with pytest.raises(Refused, match=f"delegation: the delegation service's directory {folder}"):
-        serving({"HOME": str(tmp_path)})
-    assert service.asked == []
-
-
 def test_a_run_opens_its_socket_once(service, tmp_path):
     stage = Stage({"RUN_ID": "abc123", "SANDBOX_GROUP": "work", "HOME": str(tmp_path)})
     h = Hooks(stage.spec, "Plugin 'demo'", stage.env)
@@ -362,16 +323,29 @@ def test_a_run_opens_its_socket_once(service, tmp_path):
 
 def test_without_the_service_the_run_is_refused_naming_its_unit_and_install_sh(service, tmp_path):
     """ORC-63: it does not answer (SVC-08), or the run was not opened on it (it did not answer then)."""
-    service.answer = lambda args: client.Unreachable("failed", "the delegation service does not answer")
-    with pytest.raises(Refused, match="does not answer at .*daemon.sock: start the delegation service's systemd user unit, "
+    service.answer = lambda args: client.Unreachable("failed", "the delegation service does not answer at 127.0.0.1:1")
+    with pytest.raises(Refused, match="does not answer at 127.0.0.1:1: start the delegation service's systemd user unit, "
                                       "which ./install.sh registers$"):
         serving({"HOME": str(tmp_path)})
-    with pytest.raises(Refused, match="does not answer at .*: start it: run serve.sh$"):
+    with pytest.raises(Refused, match="does not answer at 127.0.0.1:1: start it: run serve.sh$"):
         serving({"HOME": str(tmp_path)}, how_to_start="start it: run serve.sh")
     service.answer = lambda args: client.Error("refused", "plugin:x@abc123 may not call delegation_serve: its run is not "
                                                           "open on the delegation service")
     with pytest.raises(Refused, match="did not answer when the run started: start the delegation service's systemd user unit"):
         serving({"HOME": str(tmp_path)})
+
+
+@pytest.mark.parametrize("proof", ["none", "wrong", "replayed"])
+def test_ORC_87_what_does_not_prove_that_it_is_the_users_service_stops_the_run_told_nothing(home, env, monkeypatch, proof):
+    """SEC-98: neither a token nor anything of the run's environment sent it."""
+    monkeypatch.setattr(client, "Delegation", functools.partial(client.Delegation, wait=0))
+    who = "plugin:orchestrator@abc123"
+    with StandIn(home, "delegation", {"delegation_serve": {"args": {}, "stream": False, "callers": ["plugin"]}}, proof=proof) as other:
+        with pytest.raises(Refused, match="is not the user's delegation service: it gave no proof"):
+            serving({**env, TOKEN_VARIABLE: token(home, who)})
+        until(lambda: other.heard)
+    assert [r["op"] for r in other.heard] == ["hello"] and set(other.heard[0]["args"]) == {"identity", "nonce"}
+    assert token(home, who).rpartition(".")[2] not in json.dumps(other.heard)
 
 
 def test_what_the_service_refuses_refuses_the_run(service, tmp_path):

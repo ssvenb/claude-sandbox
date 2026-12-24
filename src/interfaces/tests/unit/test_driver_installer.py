@@ -2,7 +2,10 @@
 install-host.sh take them, install.sh's arguments against the flags they declare, and the units the
 core writes for them (ARCHITECTURE.md, "Anatomy of a driver"). install.sh and install-host.sh running
 it over a host of stand-ins are tests/test_install.py's."""
+import hashlib
+import hmac
 import json
+import subprocess
 import sys
 
 import pytest
@@ -262,44 +265,37 @@ def install_of(tmp_path, monkeypatch, services):
     return installer.Install(tmp_path, [], installer.parse([], []))
 
 
+SERVICE = {"name": "c.service", "description": "d", "command": "host/daemon.py", "port": 17812}
+
+
 def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
-    """SVC-02: {name, description, command}, the command a path in the service's folder."""
-    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "host/daemon.py"}})
-    assert i.service_manifests() == [("credentials", {"name": "c.service", "description": "d", "command": "host/daemon.py"})]
-    for bad in ({"name": "c", "description": "d", "command": "x"}, {"name": "c.service", "command": "x"},
-                {"name": "c.service", "description": "d", "command": "../x"}, {"name": "c.service", "description": "d", "command": "x", "more": 1}):
+    """SVC-02, SVC-73: {name, description, command, port}, the command a path in the service's folder, the port one an
+    unprivileged user has and the kernel gives no outgoing connection; `runtime` and `storage` true or false. A service names no
+    job command, and does not say that it has jobs (SVC-41)."""
+    good = {**SERVICE, "runtime": True, "storage": False}
+    i = install_of(tmp_path, monkeypatch, {"credentials": good})
+    assert i.service_manifests() == [("credentials", good)]
+    without = lambda key: {k: v for k, v in SERVICE.items() if k != key}  # noqa: E731
+    for bad, says in ((({**SERVICE, "name": "c"}), "name is not a unit's name"), (without("description"), "lacks description"),
+                      (without("port"), "lacks port"), ({**SERVICE, "command": "../x"}, "command is not a path inside"),
+                      ({**SERVICE, "more": 1}, "has no key more"), ({**SERVICE, "jobs": True}, "has no key jobs"),
+                      ({**SERVICE, "runtime": 1}, "runtime is true or false, not 1"),
+                      *(({**SERVICE, "port": port}, "port is a number from 1024 to 32767") for port in (80, 32768, "17812", True, 17812.0))):
         (tmp_path / "src/services/credentials/service.json").write_text(json.dumps(bad))
-        with pytest.raises(installer.Refused, match="service.json"):
+        with pytest.raises(installer.Refused, match="service.json") as e:
             i.service_manifests()
+        assert says in str(e.value)
 
 
-def test_a_services_manifest_may_say_it_runs_jobs_and_names_no_job_command(tmp_path, monkeypatch):
-    """POLL-31, rule 7: `jobs` (true or false) says a service runs jobs with no run to hand it their
-    command; a path (the old `job`) is no key of a service's manifest."""
-    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "jobs": True}
-    i = install_of(tmp_path, monkeypatch, {"poll": poll})
-    assert i.service_manifests() == [("poll", poll)]
-    for bad in ({**poll, "jobs": "yes"}, {**poll, "runtime": 1}, {**poll, "job": "src/interfaces/driver/host/views.py job"}):
-        (tmp_path / "src/services/poll/service.json").write_text(json.dumps(bad))
-        with pytest.raises(installer.Refused, match="service.json"):
-            i.service_manifests()
+def test_a_services_unit_runs_its_command_and_nothing_after_it(tmp_path):
+    """SVC-03, SVC-41: no job command is handed a service: its jobs are its executor's to start."""
+    command = installer.service_command(tmp_path, "poll", SERVICE)
+    assert command == str(tmp_path / "src/services/poll/host/daemon.py")
+    assert f"ExecStart={command}\n" in installer.user_unit({**SERVICE, "after": []}, command, "/bin")
 
 
-def test_a_service_that_runs_jobs_is_given_the_driver_interfaces_job_command_on_its_units_command_line(tmp_path):
-    """POLL-31, SVC-41, rule 35: layer 5 names the job command: the unit's command, then the checkout's
-    views.py job, run by the checkout's Python environment where it has one, else by this Python."""
-    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "jobs": True}
-    job = [sys.executable, "-I", str(tmp_path / "src/interfaces/driver/host/views.py"), "job"]
-    assert installer.service_command(tmp_path, "poll", poll) == [str(tmp_path / "src/services/poll/host/daemon.py"), *job]
-    assert installer.service_command(tmp_path, "data", {**poll, "jobs": False}) == [str(tmp_path / "src/services/data/host/daemon.py")]
-    (tmp_path / ".venv/bin").mkdir(parents=True)
-    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
-    assert installer.job_command(tmp_path)[0] == str(tmp_path / ".venv/bin/python")
-    (tmp_path / "src/services/poll").mkdir(parents=True)
-    (tmp_path / "src/services/poll/service.json").write_text(json.dumps(poll))
-    assert installer.unit_command(tmp_path, "poll")[-2:] == [str(tmp_path / "src/interfaces/driver/host/views.py"), "job"]
-    unit = installer.user_unit({**poll, "after": []}, "/c/daemon.py", "/bin", ["/py", "-I", "/c/views.py", "job"])
-    assert "ExecStart=/c/daemon.py /py -I /c/views.py job\n" in unit
+def token(identity, key):
+    return f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
 
 
 def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):
@@ -308,9 +304,111 @@ def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path
     i.service_key()
     key = tmp_path / "home/.local/state/claude-sandbox/service.key"
     first = key.read_bytes()
-    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600"
+    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600" and i.new_key
     i.service_key()
-    assert key.read_bytes() == first
+    assert key.read_bytes() == first and not i.new_key
+
+
+def test_SEC_99_the_drivers_and_the_executors_tokens_lie_beside_the_key_each_the_users_alone(tmp_path, monkeypatch, capsys):
+    """SEC-99, SEC-100: written with a new key, kept as they are by the next install; one that is another key's, a link, or
+    open to others is written anew, the link's target untouched."""
+    i = install_of(tmp_path, monkeypatch, {})
+    i.service_key()
+    state = tmp_path / "home/.local/state/claude-sandbox"
+    files = {name: state / f"{name}.token" for name in ("driver", "executor")}
+    right = {name: token(name, (state / "service.key").read_bytes()) for name in files}
+    assert {name: f.read_text() for name, f in files.items()} == right
+    assert {oct(f.stat().st_mode)[-3:] for f in files.values()} == {"600"}
+    said = capsys.readouterr().out
+    assert all(str(f) in said for f in (state / "service.key", *files.values()))
+    inodes = {name: f.stat().st_ino for name, f in files.items()}
+    i.service_key()
+    assert {name: f.stat().st_ino for name, f in files.items()} == inodes and capsys.readouterr().out == ""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text(right["driver"])
+    elsewhere.chmod(0o600)
+    files["driver"].unlink()
+    files["driver"].symlink_to(elsewhere)
+    files["executor"].chmod(0o640)
+    i.service_key()
+    assert not files["driver"].is_symlink() and elsewhere.read_text() == right["driver"]
+    assert {name: f.read_text() for name, f in files.items()} == right and oct(files["executor"].stat().st_mode)[-3:] == "600"
+    (state / "service.key").write_bytes(b"k" * 32)  # another key: no token of the one before holds
+    i.service_key()
+    assert {name: f.read_text() for name, f in files.items()} == {name: token(name, b"k" * 32) for name in files}
+    assert not list(state.glob(".*"))  # nothing of the writing left
+
+
+def test_a_key_that_cannot_be_read_is_warned_of_and_no_token_is_written(tmp_path, monkeypatch, capsys):
+    """SVC-30: the services say what is wrong with it; the install goes on."""
+    i = install_of(tmp_path, monkeypatch, {})
+    state = tmp_path / "home/.local/state/claude-sandbox"
+    state.mkdir(parents=True)
+    (state / "service.key").symlink_to(state / "nowhere")
+    i.service_key()
+    assert "service.key cannot be read" in capsys.readouterr().err and not list(state.glob("*.token"))
+
+
+# --- the services' units, and the user's job executor's (SVC-03, SVC-05, SVC-06, JOB-03) -------------------
+
+@pytest.fixture
+def units(tmp_path, monkeypatch):
+    """An install over one service, systemctl stood in for: `.calls`, `.active` the units that run, `.updated` those a
+    file of which changed."""
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # the units in the test's HOME, never a shared one
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    i = install_of(tmp_path, monkeypatch, {"credentials": SERVICE})
+    i.calls, i.active, i.changed, i.new_key = [], set(), set(), False
+
+    def systemctl(*a):
+        i.calls.append(a[1:])
+        if a[1] == "enable":
+            i.active.add(a[-1])
+        return a[-1] in i.active if a[1] == "is-active" else True
+    monkeypatch.setattr(installer, "systemctl", systemctl)
+    monkeypatch.setattr(installer, "restart", lambda unit, *_: i.calls.append(("restart", unit)))
+    monkeypatch.setattr(installer.Install, "updated", lambda self, unit, loads: unit in i.changed)
+    return i
+
+
+JOBS = "claude-sandbox-jobs.service"
+
+
+def restarted(i) -> list:
+    return [c[-1] for c in i.calls if c[0] == "restart"]
+
+
+def test_JOB_03_the_users_job_executor_has_a_unit_beside_the_services(units, tmp_path):
+    """JOB-03, SVC-03: each enabled and started; written once: the next install changes nothing and restarts none."""
+    units.service_units(True)
+    text = (units.units / JOBS).read_text()
+    assert f"ExecStart={tmp_path}/src/interfaces/driver/host/executor.py\n" in text and "Restart=on-failure" in text
+    assert 'Environment="PATH=/usr/bin:/bin"' in text and "TOKEN" not in text  # its token its own file's (SEC-99)
+    assert (units.units / "c.service").is_file() and units.active == {"c.service", JOBS} and restarted(units) == []
+    units.calls.clear()
+    units.service_units(True)
+    assert {c[0] for c in units.calls} == {"is-active"}
+
+
+def test_SVC_06_the_executor_is_restarted_as_a_service_is_where_its_files_changed_or_the_key_is_new(units, capsys):
+    """SVC-06, SEC-99: a daemon that runs with the key before would take no token, and an executor's would hold no more."""
+    units.service_units(True)
+    units.changed = {JOBS}
+    units.service_units(True)
+    assert restarted(units) == [JOBS] and f"{JOBS} (restarted: its files changed since it started)" in capsys.readouterr().out
+    units.calls.clear()
+    units.changed, units.new_key = set(), True
+    units.service_units(True)
+    assert restarted(units) == ["c.service", JOBS] and "restarted: the services have a new key" in capsys.readouterr().out
+    units.calls.clear()
+    units.active.clear()  # none runs: each is started, and needs no restart
+    units.service_units(True)
+    assert restarted(units) == [] and units.active == {"c.service", JOBS}
+
+
+def test_SVC_05_without_systemd_no_unit_is_written_and_the_executors_is_named_with_the_services(units, capsys):
+    units.service_units(False)
+    assert units.calls == [] and not units.units.exists() and f"c.service, {JOBS} not registered" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("said, on", [("Linger=yes\n", True), ("Linger=no\n", False), ("", False)])
@@ -341,20 +439,20 @@ def test_SVC_06_a_running_daemon_is_updated_when_a_file_it_was_started_from_is_n
     """SVC-06: its own files, the service interface's, the common ones, and of a service whose manifest
     says `runtime` or `storage` that port's and its backend's, which its daemon loads too."""
     import os
-    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "x",
-                                                           **dict.fromkeys(ports, True)}})
+    i = install_of(tmp_path, monkeypatch, {"credentials": {**SERVICE, **dict.fromkeys(ports, True)}})
     [(name, data)] = i.service_manifests()
+    unit, loads = data["name"], installer.started_from(name, data)
     code = tmp_path / changed
     code.parent.mkdir(parents=True, exist_ok=True)
     code.write_text("")
     for f in (tmp_path / "src").rglob("*"):
         os.utime(f, (1000, 1000))
     monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
-    assert not i.updated(name, data)
+    assert not i.updated(unit, loads)
     os.utime(code, (3000, 3000))
-    assert i.updated(name, data) is restarts
+    assert i.updated(unit, loads) is restarts
     monkeypatch.setattr(installer, "unit_started", lambda unit: None)
-    assert not i.updated(name, data)
+    assert not i.updated(unit, loads)
 
 
 LOADED = """
@@ -362,7 +460,7 @@ import importlib, json, sys
 from pathlib import Path
 src = Path(sys.argv[1])
 sys.path.insert(0, str(src))
-importlib.import_module(f"services.{sys.argv[2]}.host.daemon")
+importlib.import_module(sys.argv[2])
 print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in list(sys.modules.values())
                          if getattr(m, "__file__", None) and Path(m.__file__).is_relative_to(src)})))
 """
@@ -371,16 +469,26 @@ print(json.dumps(sorted({str(Path(m.__file__).relative_to(src.parent)) for m in 
 @pytest.mark.parametrize("service", sorted(p.parent.name for p in (REPO / "src/services").glob("*/service.json")))
 def test_SVC_06_what_a_services_daemon_loads_is_what_an_update_restarts_it_for(service):
     """The manifests held to the daemons: a layer one starts to load is one its manifest says."""
-    import subprocess
-    import sys
     data = json.loads((REPO / "src/services" / service / "service.json").read_text())
-    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), service], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), f"services.{service}.host.daemon"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     folders = installer.started_from(service, data)
     left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2) and not any(f.startswith(folder + "/") for folder in folders)]
     assert not left, f"{service}'s daemon loads files no update restarts it for: {left}"
     for key, port in (("runtime", "src/orchestration/host/runtime.py"), ("storage", "src/orchestration/host/storage.py")):
         assert data.get(key, False) is (port in json.loads(done.stdout)), key
+
+
+def test_SVC_06_what_the_job_executor_loads_is_what_an_update_restarts_it_for():
+    """JOB-03: its unit's restart after an update is told by the folders it loads its own code from (not its jobs': each is a
+    process that loads what is there as it starts)."""
+    done = subprocess.run([sys.executable, "-I", "-c", LOADED, str(REPO / "src"), "interfaces.driver.host.executor"], capture_output=True,
+                          text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    left = [f for f in json.loads(done.stdout) if not (f.endswith("/__init__.py") and f.count("/") == 2)
+            and not any(f.startswith(folder + "/") for folder in installer.EXECUTOR_FROM)]
+    assert not left, f"the executor loads files no update restarts it for: {left}"
+    assert (REPO / installer.EXECUTOR_COMMAND).stat().st_mode & 0o100, "its unit runs it as it is"
 
 
 def test_systemctl_reaches_the_users_manager_from_a_system_service(tmp_path, monkeypatch):

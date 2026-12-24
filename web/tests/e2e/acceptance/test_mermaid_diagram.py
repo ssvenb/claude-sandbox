@@ -8,7 +8,6 @@ own show-mermaid printed for that diagram (MMD-03), as an agent running it would
 
 A diagram reaches the page only through the session's conversation, as it does in a run."""
 import json
-import os
 import re
 import subprocess
 import time
@@ -366,14 +365,16 @@ def test_SEC_84_SEC_85_the_diagram_tab_loads_nothing_from_another_address(mm):
 
 def run_started_with(mm, plugins, role=""):
     """The session's run started with `plugins`: its environment on the sandbox service, where it is open
-    (open_run, SVC-34: ENABLED_PLUGINS), and its boot line (🔌 Plugins: …) say so."""
-    from acceptance.services import SANDBOX, ask as ask_service
+    (open_run, SVC-34: ENABLED_PLUGINS), and its boot line (🔌 Plugins: …) say so. One the fixture opened before is
+    closed first: a run held open is not opened again (SVC-77)."""
+    from acceptance.services import SANDBOX, close_run, open_run
     from support.browser import RUN
     home = mm.web_json.parent.parent
     env = {"ENABLED_PLUGINS": " ".join(plugins), "PROJECT": "proj", "PROJECT_GROUP": "work"}
     if role:
         env["ROLE"] = role
-    said = ask_service(home, "open_run", {"run": RUN, "pid": os.getpid(), "env": env, "agent": "claude", "plugins": []}, name=SANDBOX[1])
+    close_run(home, RUN, SANDBOX[1])
+    said = open_run(home, RUN, env, SANDBOX[1], agent="claude", plugins=[])
     assert "ok" in said, f"open_run: {said}"
     stub = mm.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()

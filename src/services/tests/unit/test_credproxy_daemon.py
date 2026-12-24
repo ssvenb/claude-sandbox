@@ -10,19 +10,19 @@ import socket
 import tempfile
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from interfaces.driver.host import installer
+from acceptance.services import prepare, token
+from interfaces.driver.host import views
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from interfaces.service.host.credproxy import CredentialProxy, Error
-from services.interface import wire
 from services.interface.server import jobs
 
-KEY = b"k" * 32
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
 
 
@@ -66,48 +66,41 @@ def upstream():
 
 
 @pytest.fixture
-def svc(monkeypatch):
-    """The daemon in a HOME so deep that its sockets' paths are past AF_UNIX's 108 bytes: every one
-    of them is bound and reached through its directory's descriptor."""
+def home():
+    """A HOME so deep that the daemon's sockets' paths are past AF_UNIX's 108 bytes: every one of them is
+    bound and reached through its directory's descriptor."""
     top = Path(tempfile.mkdtemp(prefix="cp-", dir="/tmp"))
-    home = top / ("deep-" + "d" * 100)
-    (home / ".config/claude-sandbox").mkdir(parents=True)
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={os.environ['PATH']}\n")
-    (home / ".config/claude-sandbox/environment").chmod(0o600)
-    (home / wire.STATE).mkdir(parents=True, mode=0o700)
-    (home / wire.STATE / wire.KEY).write_bytes(KEY)
-    (home / wire.STATE / wire.KEY).chmod(0o600)
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    jobs = []  # each provider job asked: (argv, env, token)
+    deep = top / ("deep-" + "d" * 100)
+    prepare(deep, {"PATH": os.environ["PATH"]})
+    yield deep
+    shutil.rmtree(top, ignore_errors=True)
 
-    def job(argv, job_env, token, timeout, **_):
-        jobs.append((argv, job_env, token, timeout))
-        answer = svc.answer(argv) if callable(svc.answer) else svc.answer
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-    monkeypatch.setattr(proxy_daemon.jobs, "run", job)
 
-    class Svc:
-        pass
-    svc = Svc()
-    svc.answer = {"headers": {"Authorization": "Bearer p"}}
-    svc.jobs, svc.home, svc.env = jobs, home, env
+@pytest.fixture
+def svc(home, env, serve, play):
+    """The daemon and its callers; `svc.jobs`, each provider job its runs' executors were handed; `svc.answer`, what such a
+    job answers (or a function of it), or raises."""
+    svc = types.SimpleNamespace(home=home, env=env, jobs=[], answer={"headers": {"Authorization": "Bearer p"}})
 
-    def start(job=("unit-job",)):
-        svc.service = proxy_daemon.CredentialProxy(list(job))  # the job command its unit's command line gives
-        svc.service.start(env)
-        threading.Thread(target=svc.service.serve, daemon=True).start()
-    svc.start = start
+    def job(start):
+        svc.jobs.append(start)
+        if isinstance(svc.answer, BaseException):
+            raise svc.answer
+        return svc.answer
+
+    def open_run(run=RUN):
+        svc.driver.open_run(run, {**env, "RUN_ENV": run})
+        play("credproxy", job, f"executor@{run}")
+
+    def start():
+        svc.service = serve(proxy_daemon.CredentialProxy())
     start()
+    svc.start, svc.open = start, open_run
     svc.driver = CredentialProxy(None, env)
-    svc.as_ = lambda identity: CredentialProxy(wire.sign(identity, KEY), env)
-    svc.open = lambda run=RUN, job=None: svc.driver.open_run(run, os.getpid(), {**env, "RUN_ENV": run}, job)
+    svc.as_ = lambda identity: CredentialProxy(token(home, identity), env)
     yield svc
-    svc.service.stop()
     for run in list(svc.service.runs.values()):
         svc.service.closing(run)  # its route sets' servers closed: none left per test
-    shutil.rmtree(top, ignore_errors=True)
 
 
 def get(sock: str, path: str = "/x", timeout: float = 10):
@@ -306,42 +299,32 @@ def test_an_upstreams_variables_expand_from_the_environment_named(value, expecte
 
 # --- CPX-03..CPX-05: a provider, as a job of the run's --------------------------------------------------
 
-def provided(svc, upstream, identity=f"agent:mine@{RUN}", job=None):
-    svc.open(job=job)
+def provided(svc, upstream, identity=f"agent:mine@{RUN}"):
+    svc.open()
     auth = {"provider": "/checkout/agents/mine/provider.py", "options": {"a": 1}}
     said = svc.as_(identity).serve("mine", [route(upstream.url, auth=auth)], svc.env)
     return said["sandbox"] + "/api.sock"
 
 
 def test_a_providers_headers_come_from_a_job_of_the_run_as_the_caller_that_served_it(svc, upstream):
-    sock = provided(svc, upstream, job=["run-job"])
+    sock = provided(svc, upstream)
     assert get(sock)[0] == 200
     assert upstream.seen[-1][2]["authorization"] == "Bearer p"
-    [(argv, env, token, timeout)] = svc.jobs
-    assert argv == ["run-job", "credential-provider", "/checkout/agents/mine/provider.py", '{"a": 1}']
-    assert env["RUN_ENV"] == RUN  # the run's environment, as open_run handed it (SVC-44)
-    assert wire.verify(token, KEY) == f"agent:mine@{RUN}" and timeout == 30
+    [job] = svc.jobs
+    assert (job["kind"], job["args"]) == ("credential-provider", ["/checkout/agents/mine/provider.py", '{"a": 1}'])
+    assert job["env"]["RUN_ENV"] == RUN  # the run's environment, as open_run handed it (SVC-44)
+    assert job["tokens"] == {f"agent:mine@{RUN}": token(svc.home, f"agent:mine@{RUN}")} and job["timeout"] == 30
 
 
-def test_without_open_runs_job_command_the_one_its_unit_gives_runs_it(svc, upstream):
-    """SVC-41, rule 35: the job command open_run handed, else the one its unit's command line gives
-    (the installer's, layer 5's: service.json's `jobs`); the service names none itself."""
-    sock = provided(svc, upstream)
-    get(sock)
-    assert svc.jobs[0][0] == ["unit-job", "credential-provider", "/checkout/agents/mine/provider.py", '{"a": 1}']
-
-
-def test_a_provider_route_with_no_job_command_at_all_is_refused(svc, upstream):
-    """With neither open_run's job command nor its unit's, a provider route is refused at serve,
-    and nothing is served."""
-    svc.service.stop()
-    svc.start(job=())
-    svc.open()
-    auth = {"provider": "/checkout/agents/mine/provider.py", "options": {"a": 1}}
-    with pytest.raises(Error) as refused:
-        svc.as_(f"agent:mine@{RUN}").serve("mine", [route(upstream.url, auth=auth)], svc.env)
-    assert refused.value.kind == "bad_request" and "job command" in refused.value.message
-    assert svc.jobs == []
+def test_a_provider_whose_runs_executor_is_not_there_answers_502_relaying_nothing(svc, upstream, monkeypatch):
+    """JOB-06, CPX-04: nothing else runs the provider: not this daemon, not another run's executor."""
+    monkeypatch.setattr(jobs, "CONNECT", 0.2)
+    svc.open(OTHER)
+    svc.driver.open_run(RUN, svc.env)
+    auth = {"provider": "/checkout/agents/mine/provider.py"}
+    said = svc.as_(f"agent:mine@{RUN}").serve("mine", [route(upstream.url, auth=auth)], svc.env)
+    assert get(said["sandbox"] + "/api.sock")[0] == 502
+    assert upstream.seen == [] and svc.jobs == []
 
 
 def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
@@ -386,7 +369,7 @@ def test_a_provider_that_fails_answers_502_relaying_nothing_and_runs_again_next_
 
 def test_a_provider_failing_with_a_message_answers_502_with_that_message(svc, upstream):
     """CPX-06: the job's own message is the 502's error; the generic one where the job said none."""
-    svc.answer = jobs.Failed("failed", "sign in again")
+    svc.answer = SystemExit("sign in again")
     sock = provided(svc, upstream)
     status, body = get(sock)[:2]
     assert status == 502 and json.loads(body) == {"error": "sign in again"}
@@ -404,7 +387,7 @@ def test_no_provider_is_loaded_in_the_daemons_process(svc, upstream, monkeypatch
 def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch, tmp_path):
     """The driver interface's job (views.py job credential-provider PATH OPTIONS): the provider loaded
     there, with the run's authentications file, its headers and its reuse()."""
-    from interfaces.driver.host import credentials as job
+    from interfaces.driver.host import jobs as kinds, run_jobs as job
     from support.harness import REPO
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
@@ -413,7 +396,7 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
     said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"),
                                    json.dumps({"source": "token", "credential": "max"}))
     assert said == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": [str(auth)]}
-    assert job.RUN_JOBS["credential-provider"] == (job.credential_provider, 2)
+    assert kinds.JOBS["credential-provider"][1] is job.credential_provider
     with pytest.raises(ValueError, match="is not a provider"):
         job.credential_provider("/etc/passwd", "{}")
 
@@ -426,7 +409,7 @@ def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_pa
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
     auth.chmod(0o600)
     env = {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": str(tmp_path)}
-    command = [*installer.job_command(REPO), "credential-provider"]
+    command = [*views.JOB, "credential-provider"]
     done = subprocess.run([*command, str(REPO / "agents/claude/host/credentials.py"),
                            json.dumps({"source": "token", "credential": "max"})], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

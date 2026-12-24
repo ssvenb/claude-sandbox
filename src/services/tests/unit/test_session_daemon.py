@@ -1,54 +1,27 @@
-"""src/services/sandbox/host/daemon.py and client.py: the sandbox service's sessions (SBX-07) served on
-its socket and asked over it, the daemon in this process and its sessions held by no holder."""
+"""src/services/sandbox/host/daemon.py and client.py: the sandbox service's sessions (SBX-07) served at
+its address and asked over it, the daemon in this process and its sessions held by no holder."""
 import base64
 import json
-import os
-import shutil
-import socket
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from acceptance.services import prepare
-from services.interface import wire
+from acceptance.services import Wire, address_of, token
 from interfaces.service.host import sandbox as client
 from services.sandbox.host import daemon, sessions
 
 
 @pytest.fixture
-def home():
-    """A HOME (a short path: a socket's is at most 108 bytes) as install.sh leaves it for the services:
-    the environment file and the service key."""
-    path = Path(tempfile.mkdtemp(prefix="sd-", dir="/tmp"))
-    prepare(path, {"PATH": os.environ["PATH"]})
-    yield path
-    shutil.rmtree(path, ignore_errors=True)
-
-
-def serve(home):
-    """The sandbox service's daemon in this process, in `home`: `.all` its sessions, `.client` the driver's."""
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    served = daemon.Sandbox()
-    served.start(dict(env))
-    threading.Thread(target=served.serve, daemon=True).start()
+def served(monkeypatch, env, serve):
+    """A daemon in this process over sessions of no holder: `served.all`, and `served.client`, the driver's."""
+    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
+    monkeypatch.setattr(daemon, "SETTLE", 0.01)
+    served = serve(daemon.Sandbox())
     served.all, served.client = served.sessions, client.Client(env=env)
     served.client.service.wait = 0.5
     return served
-
-
-@pytest.fixture
-def served(monkeypatch, home):
-    """A daemon in this process over sessions of no holder: `served.all`, and `served.client`."""
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, argv, cwd, env=None, size=None: None)
-    monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
-    monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
-    monkeypatch.setattr(daemon, "SETTLE", 0.01)
-    served = serve(home)
-    yield served
-    served.stop()
 
 
 def say(s, *events):
@@ -61,7 +34,7 @@ def started(served, **kw):
     return told, served.all.get(told["session"]["id"])
 
 
-def test_a_session_is_started_listed_and_told_over_the_socket(served):
+def test_a_session_is_started_listed_and_told_over_the_wire(served):
     assert served.client.list() == []
     told, s = started(served, meta={"project": "/p"}, info={"model": "fable"})
     assert told["new"] and told["session"] == s.summary() and told["session"]["meta"] == {"project": "/p"}
@@ -102,7 +75,7 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
         served.client.start(argv=["x"], cwd="/")
 
 
-def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the_socket(served):
+def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the_wire(served):
     """DEV-83, DEV-84: whichever driver asks, the daemon refuses it, naming the holder."""
     locks = {"demo app branch fix/x": "The demo of branch fix/x of app"}
     _, holder = started(served, meta={"project": "app", "role": "coder"}, locks=locks)
@@ -111,28 +84,14 @@ def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the
     assert [s["id"] for s in served.client.list()] == [holder.id]
 
 
-def raw(served, *lines):
-    """The answers to `lines` on one connection to the daemon's socket."""
-    conn = socket.socket(socket.AF_UNIX)
-    fd = os.open(served.dir, os.O_PATH)
-    conn.connect(f"/proc/self/fd/{fd}/{wire.SOCKET}")
-    os.close(fd)
-    with conn, conn.makefile("rb") as f:
-        out = []
-        for line in lines:
-            conn.sendall(line + b"\n")
-            out.append(json.loads(f.readline()))
-        return out
-
-
 def test_the_sessions_ops_are_the_drivers_alone(served, home):
     """SBX-07, SVC-27: a run's plugin (a valid token) calling list is refused, naming it and the op."""
-    hello = b'{"v": 1, "op": "hello", "args": {}}'
-    token = wire.sign("plugin:p@0a1b2c-00000000", (home / wire.STATE / wire.KEY).read_bytes())
-    said = raw(served, hello, json.dumps({"v": 1, "op": "list", "args": {}, "token": token}).encode())[1]
-    assert said["error"]["kind"] == "refused" and "plugin:p@0a1b2c-00000000 may not call list" in said["error"]["message"]
-    assert raw(served, hello, b'{"v": 1, "op": "list"}')[1] == {"ok": []}
-    assert raw(served, b'{"v": 1, "op": "list"}')[0]["error"]["kind"] == "bad_request"  # hello first (SVC-15)
+    who = "plugin:p@0a1b2c-00000000"
+    for tok, asked in ((token(home, who), {"error": {"kind": "refused", "message": f"{who} may not call list"}}),
+                       (token(home, "driver"), {"ok": []})):
+        with Wire(address_of(home, "sandbox"), tok) as w:
+            assert w.call("list")["error"]["kind"] == "bad_request"  # hello first (SVC-15)
+            assert "ok" in w.call("hello") and w.call("list") == asked
 
 
 def test_an_attached_client_gets_the_conversation_then_each_event_until_it_ends(served):
@@ -191,12 +150,12 @@ def test_a_watcher_gets_every_summary_then_each_change_gathered_and_what_went(se
 
 
 def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served, monkeypatch):
-    killed = []
-    monkeypatch.setattr(sessions.os, "killpg", lambda pid, sig: killed.append(pid))
-    monkeypatch.setattr(sessions, "remove_container", lambda run_id: killed.append(run_id))
+    removed = []
+    monkeypatch.setattr(sessions, "remove_container", removed.append)
     _, s = started(served)
     assert served.client.stop(s.id)["id"] == s.id
-    until(lambda: killed == [4242, "0a1b2c"] or killed == ["0a1b2c", 4242])
+    until(lambda: removed == ["0a1b2c"])
+    assert s.ctl == [{"eof": True}, {"hangup": True}]
     s._end(0)
     assert served.client.remove(s.id) == {} and served.client.list() == [] and not s.dir.exists()
 
@@ -214,20 +173,6 @@ def test_a_daemon_saves_what_it_knows_as_it_stops(served):
     with pytest.raises(client.Failed, match="systemctl --user status claude-sandbox-sandbox.service"):
         served.client.list()
     served.stop()  # twice is once
-
-
-def test_a_daemon_takes_the_place_of_a_socket_one_left_behind(home):
-    folder = home / wire.STATE / "sessions"
-    folder.mkdir(mode=0o700)
-    stale = socket.socket(socket.AF_UNIX)
-    stale.bind(str(folder / wire.SOCKET))
-    stale.close()  # its file stays, nobody listens
-    d = serve(home)
-    try:
-        assert d.client.list() == []
-        assert (folder / wire.SOCKET).stat().st_mode & 0o777 == 0o600  # yours alone
-    finally:
-        d.stop()
 
 
 def test_a_terminal_session_is_attached_to_both_ways(served):
@@ -307,29 +252,41 @@ def test_a_daemon_that_closes_hands_on_the_keys_its_client_already_sent(served, 
     threading.Timer(0.2, go.set).start()
     served.stop()
     assert s.ctl == [key(b"a"), key(b"b"), {"size": [40, 120]}, key(b"c")]  # all of it, in order, once, before it closed
-    assert list(messages) == []  # and its client is hung up on, to attach to the next daemon
+    assert list(messages) == [{"taken": 4}]  # and its client is told so and hung up on, to attach to the next daemon
 
 
-def test_what_a_client_sends_once_the_daemon_is_closing_fails_to_be_sent_again(served, monkeypatch):
-    """A key sent as the daemon drains its streams either went, and is typed, or fails, for the
-    client to send it to the next daemon (terminal.py): never both, never neither."""
+def test_what_a_client_sends_once_the_daemon_is_closing_is_said_not_to_be_taken(served, monkeypatch):
+    """Regression (#316): over TCP a key goes to a daemon that reads no more, and was lost. Its last event says
+    how many of the lines its client sent it took, for the client to send the rest to the next daemon
+    (terminal.py): each is typed by exactly one."""
     go, typing = gated(monkeypatch)
     _, s = started(served, ui="terminal")
     stream = served.client.attach(s.id)
-    next(iter(stream))
-    assert stream.send(key(b"a"))
+    messages = iter(stream)
+    next(messages)
+    [call] = served.streams.values()
+    sent = [key(b"a"), key(b"b"), key(b"c"), key(b"d")]
+    assert stream.send(sent[0])
     assert typing.wait(5)
     closing = threading.Thread(target=served.stop)
     closing.start()
-    went = 0
-    while stream.send(key(b"z")):  # until the daemon takes no more, while it still drains what it has
-        went += 1
-        assert went < 10000 and closing.is_alive()
-    assert closing.is_alive()  # it failed while the connection was still open
+    for k in sent[1:3]:  # while it still drains what it has
+        stream.send(k)
     go.set()
-    closing.join(5)
-    assert s.ctl == [key(b"a")] + [key(b"z")] * went
-    stream.close()
+    until(call.closed.is_set)
+    stream.send(sent[3])  # and once it reads no more
+    [last] = list(messages)
+    closing.join(10)
+    assert not closing.is_alive()
+    assert s.ctl == sent[:last["taken"]] and 1 <= last["taken"] <= 3
+
+
+def test_a_client_that_typed_nothing_is_told_nothing_as_the_daemon_closes(served):
+    _, s = started(served, ui="terminal")
+    messages = iter(served.client.attach(s.id))
+    next(messages)
+    served.stop()
+    assert list(messages) == []
 
 
 def test_an_open_runs_plugins_are_what_its_open_run_was_told_till_it_closes(served):
@@ -337,7 +294,7 @@ def test_an_open_runs_plugins_are_what_its_open_run_was_told_till_it_closes(serv
     run = client.RunSandbox(None, served.client.env)
     run.client.wait = 0.5
     assert served.client.run_plugins("0a1b2c-12345678") is None  # not open
-    run.open_run("0a1b2c-12345678", os.getpid(), {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": "0a1b2c"})
+    run.open_run("0a1b2c-12345678", {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": "0a1b2c"})
     assert served.client.run_plugins("0a1b2c-12345678") == ["git-workspace", "mermaid"]
     assert served.client.run_plugins("../0a1b2c-12345678") is None  # no path, only a run's id
     run.client.call("close_run", run="0a1b2c-12345678")

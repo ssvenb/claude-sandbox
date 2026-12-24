@@ -1,36 +1,24 @@
 """Layer 5, the driver interface's side of the credentials service (REQUIREMENTS.md › Services › The
-credentials service): a run opened on it, and the jobs it runs plugin and agent code in.
+credentials service): a run opened on it, and held open there. The jobs it has for the run are run_jobs.py's.
 
-    service = RunCredentials(stage, agent_api, loaded, job)     (or declared={credentials, providers}:
+    service = RunCredentials(stage, agent_api, loaded)     (or declared={credentials, providers}:
                             what the run's job learnt of them, the run's process loading none)
     service.open()          the run opened on the service (open_run): the timed credentials its plugins
                             and agent declare and its token providers (CRED-13); its credentials
                             directory, which the run's container gets at /run/credentials (CRED-01)
     service.mint()          once every host stage is done: the first mints (TOK-09, TOK-11)
     service.close()         the run over (close_run, SVC-35)
-
-The jobs, which the credentials service runs as `views.py job KIND ARG…` (views.JOB, SVC-41), each a
-process of its own with the run's environment and the caller's token (SVC-44, SVC-45), printing its
-answer as one JSON value, or its complaint on stderr and exiting 1 (SVC-46):
-
-    mint KIND NAME CREDENTIAL       a timed credential's mint(run) of plugin (KIND "plugin") or agent NAME
-    provide PLUGIN TYPE WHICH       a run's token from PLUGIN's provider of TYPE (CRED-11)
-    gives PLUGIN TYPE               whether that provider would answer, minting nothing
 """
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import sys
-from pathlib import Path
 
 from common.host import Die, say, warn
-from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api
-from interfaces.plugin.host.plugins import discover, plugin_root
-from interfaces.service.host import provider
-from interfaces.service.host.credentials import Credentials, Error, Request
+from interfaces.service.host.credentials import Credentials, Error
+
+from .holds import Hold
 
 TARGET = "/run/credentials"
 JOURNAL = "journalctl --user -u claude-sandbox-credentials.service"  # where its refreshes are logged (TOK-17, TOK-74)
@@ -71,11 +59,10 @@ def service_run(run_id: str, key: str) -> str:
 
 class RunCredentials:
     """The run (its stage's environment `stage.env`: RUN_ID) on the credentials service, as the
-    driver: what its plugins (`loaded`) and agent (`agent_api`) declare, its token providers, and the
-    driver interface's job command `job` the service runs their code with. `run`: the run's id on
-    the service (service_run), its RUN_ID where none is given; its hooks' identities name it."""
+    driver: what its plugins (`loaded`) and agent (`agent_api`) declare, and its token providers. `run`:
+    the run's id on the service (service_run), its RUN_ID where none is given; its hooks' identities name it."""
 
-    def __init__(self, stage, agent_api, loaded: dict, job: list[str], run: str | None = None, declared=None):
+    def __init__(self, stage, agent_api, loaded: dict, run: str | None = None, declared=None):
         self.stage, self.env = stage, dict(stage.env)
         self.run = run or self.env["RUN_ID"]
         stage.spec.state[plugin_api.SERVICE_RUN] = self.run
@@ -85,15 +72,16 @@ class RunCredentials:
             self.declared = declarations(agent_api, loaded)
             self.providers = plugin_api.providers_of(loaded)
         check_declarations(self.declared)
-        self.job = list(job)
         self.opened: dict | None = None
+        self.hold: Hold | None = None
         self.service = Credentials(None, self.env)
 
     def open(self) -> dict:
-        """open_run, once (SVC-34, CRED-01): {"credentials": the run's directory}."""
+        """open_run, once (SVC-34, CRED-01): {"credentials": the run's directory}; the run held from then on (SVC-76)."""
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, os.getpid(), self.env, self.job, self.declared, self.providers)
+                self.opened = self.service.open_run(self.run, self.env, self.declared, self.providers)
+                self.hold = Hold(self.service.client, self.run)
             except Error as e:
                 raise Die(e.message) from None
         return self.opened
@@ -118,130 +106,15 @@ class RunCredentials:
             say(f"🔑 Credentials: {' '.join(done['credentials'])} (refreshes logged: {JOURNAL})")
 
     def close(self) -> None:
-        """close_run (SVC-35): its credentials gone; where the service cannot be reached, it notices
-        the run's process ending itself (SVC-34)."""
+        """close_run (SVC-35): its credentials gone; where the service cannot be reached, it closes the run
+        once nothing holds it any more (SVC-34)."""
         if self.opened is None:
             return
+        if self.hold is not None:
+            self.hold.closing()
         try:
             self.service.close_run(self.run)
         except Error as e:
             warn("credentials", f"closing run {self.run} failed: {e.message}; the service closes it once the run's process ends")
-
-
-# --- the jobs --------------------------------------------------------------------------------------
-
-def _plugin(name: str):
-    root = plugin_root()
-    found = next((p for p in discover(root) if p.name == name and p.python), None)
-    if found is None:
-        raise Die(f"Plugin '{name}' has no plugin.py in this checkout.")
-    return plugin_api.load(found, root), root / name
-
-
-def _provider(name: str, kind: str):
-    api, directory = _plugin(name)
-    found = next(((mint, gives) for k, mint, gives, _ in api.providers if k == kind), None)
-    if found is None:
-        raise Die(f"Plugin '{name}' provides no {kind} tokens.")
-    return found, directory
-
-
-def request(name: str, directory: Path, kind: str, which: str, env: dict, without_role: bool) -> Request:
-    """What a provider's mint is handed: the request in its configuration (`env`), the plugin's own
-    environment and section of it."""
-    own = {**env, "PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)}
-
-    def config(filter=".", default=None):
-        try:
-            return plugin_api.plugin_config(own, name, filter, default)
-        except ValueError as e:
-            raise Die(str(e)) from None
-    return Request(kind, which, own, without_role, config)
-
-
-def provided(answer):
-    """A provider's answer as the credentials service takes it: {"token", "reuse"}, or None."""
-    if answer is None or isinstance(answer, dict):
-        return answer
-    if isinstance(answer, bytes):
-        answer = answer.decode(errors="replace")
-    return {"token": answer if isinstance(answer, str) else str(answer)}
-
-
-def mint(kind: str, name: str, credential: str):
-    """A timed credential's mint for the run whose environment this job has (CRED-06): its text, or None."""
-    env = dict(os.environ)
-    if kind == "agent":
-        agent = agents.resolve_agent({"AGENT": name})
-        api, directory = agents.load(agent), agent.dir
-    elif kind == "plugin":
-        api, directory = _plugin(name)
-    else:
-        raise Die(f"no such owner of a credential: {kind}")
-    fn = next((fn for n, _, fn, _ in api.credentials if n == credential), None)
-    if fn is None:
-        raise Die(f"{kind.capitalize()} '{name}' declares no timed credential '{credential}'.")
-    value = fn(plugin_api.JobRun(name, directory, env, kind))
-    if isinstance(value, bytes):
-        value = value.decode()
-    if value is not None and not isinstance(value, str):
-        raise Die(f"{kind.capitalize()} '{name}': timed credential '{credential}' minted {type(value).__name__}, not text.")
-    return value
-
-
-def provide(plugin: str, kind: str, which: str):
-    (fn, _), directory = _provider(plugin, kind)
-    return provided(fn(request(plugin, directory, kind, which, dict(os.environ), without_role=False)))
-
-
-def gives(plugin: str, kind: str) -> bool:
-    (_, fn), directory = _provider(plugin, kind)
-    return True if fn is None else bool(fn(request(plugin, directory, kind, "repo", dict(os.environ), without_role=False)))
-
-
-def credential_provider(path: str, options: str) -> dict:
-    """A route's provider (an agent's or a plugin's code), for the credential proxy (CPX-03): run in
-    this job, with the run's environment and the caller's token (provider.provide: its headers and how
-    long they hold); what it refreshed written back through the agent service (its core.put_login)."""
-    return provider.provide(path, json.loads(options))
-
-
-RUN_JOBS = {"mint": (mint, 3), "provide": (provide, 3), "gives": (gives, 2), "credential-provider": (credential_provider, 2)}
-
-
-def answer_job(fn) -> int:
-    """`fn()`'s value printed as the job's answer, one JSON value; what it raised on stderr, exit
-    status 1 (SVC-46). What the plugin's code prints goes to stderr: stdout is the answer's alone."""
-    sys.stdout.flush()
-    answer_fd, stdout = os.dup(1), sys.stdout
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    try:
-        value = fn()
-        text = json.dumps(value)
-    except BaseException as e:  # noqa: BLE001 - whatever it was, its first line is what the service says
-        sys.stdout.flush()
-        sys.stdout = stdout
-        os.dup2(answer_fd, 1)
-        os.close(answer_fd)
-        message = str(e) or type(e).__name__
-        if isinstance(e, Error):
-            message = e.message
-        say(message.rstrip("\n"), file=sys.stderr)  # the job's answer: its first line the reason (SVC-46)
-        return 1
-    sys.stdout.flush()
-    sys.stdout = stdout
-    os.dup2(answer_fd, 1)
-    os.close(answer_fd)
-    stdout.write(text + "\n")
-    stdout.flush()
-    return 0
-
-
-def run_job(argv: list[str]) -> int:
-    kind, args = (argv[0], argv[1:]) if argv else ("", [])
-    found = RUN_JOBS.get(kind)
-    if found is None or len(args) != found[1]:
-        say(f"no such job: {kind!r} with {len(args)} arguments", file=sys.stderr)
-        return 2
-    return answer_job(lambda: found[0](*args))
+        if self.hold is not None:
+            self.hold.finish()

@@ -14,32 +14,32 @@ What it does for every service:
 
   - starts only where the host services' environment file (SVC-07), its directory and the state
     directory above it (SVC-11) and the user's service key (SVC-30) are safe, and listens on its
-    socket, 0600 in its 0700 directory (SVC-10, SVC-12);
-  - answers a connection's requests in their order, hello first (SVC-14, SVC-15), ping (SVC-16),
-    a request that is not of the wire's form (SVC-19), an op it has not (SVC-20) or a line longer
-    than 1 MiB (SVC-22) with the error's kind;
-  - takes a request without a token from a process of its own user as the driver's (SVC-24), one
-    with a valid token as the caller it names (SVC-25, SVC-29), and refuses a token that is not valid
-    (SVC-28), a caller its op does not declare (SVC-27) and a run's caller whose run is not open or
-    who asks about another run (SVC-31);
-  - keeps the runs the driver opens (open_run, close_run, forget_run: SVC-34..SVC-37), each a record
+    address alone (SVC-71, SVC-12), a loopback one (SEC-96) that nothing else uses (SVC-74);
+  - answers a connection's requests in their order, hello first (SVC-14, SVC-15), with the proof that it
+    holds the service key where one is asked for (SEC-97), ping (SVC-16), a request that is not of the
+    wire's form (SVC-19), an op it has not (SVC-20) or a line longer than 1 MiB (SVC-22) with the error's kind;
+  - takes a request as the caller its token names (SVC-24, SVC-25, SVC-29), whatever address it comes from
+    (SEC-103), and refuses one without a token (SVC-75), a token that is not valid (SVC-28), a caller its op
+    does not declare (SVC-27) and a run's or a session's caller that asks about another, or whose run is not
+    open (SVC-31); a connection that brings no valid token within 10 s is ended (SEC-102);
+  - keeps the runs the driver opens (open_run, hold_run, close_run, forget_run: SVC-34..SVC-37), each a record
     `runs` of the service's namespace of the storage port (`namespace`, which the service opens itself,
-    naming its own collections), closing one whose process has ended within 10 s and taking back, when it
-    starts again, those whose process still runs. The working files it has of a run (`working`) are in a
+    naming its own collections), closing one that no connection holds open any more, and taking back, when it
+    starts again, those a run's process takes hold of again. The working files it has of a run (`working`) are in a
     directory of the run's own (runs/<id>), and go as it closes.
 
-Its job runner (jobs.py) runs plugin or agent code for it, a process each (SVC-41..SVC-46).
+Plugin or agent code it starts none of: jobs.py hands each such call to a job executor (SVC-41..SVC-46).
 """
 from __future__ import annotations
 
 import errno
+import ipaddress
 import json
 import os
 import shutil
 import signal
 import socket
 import stat
-import struct
 import sys
 import threading
 import time
@@ -50,11 +50,18 @@ from common.host import SANDBOX, get_logger
 
 from .. import wire
 from ..wire import Error
+from .jobs import Jobs
 
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
-ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
-CALLERS = ("driver", "plugin", "agent", "poll", "container")
-WATCH = 2.0  # seconds between two looks at whether each open run's process still runs (SVC-34: within 10 s)
+ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", wire.ADDRESSES, "CLAUDE_SANDBOX_LOG")
+CALLERS = ("driver", "plugin", "agent", "poll", "container", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
+WATCH = 0.25  # seconds between two looks at whether each open run is still held
+UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
+RESTARTED = 30.0  # seconds it does after the daemon started (SVC-37)
+KNOWN = 10.0  # seconds a connection has to bring a request with a valid token (SEC-102)
+IN_USE = 5.0  # seconds an address that is in use is tried for (SVC-74)
+LOOK = 0.2  # seconds between two looks of a stream at whether its client or its run is gone
+HELLO = {"identity": ("string", False), "nonce": ("string", False)}  # what hello takes: a proof asked for (SEC-97)
 RUNS = {"runs": ("record", 1)}  # the open runs, by id, in the namespace of each service that keeps something (SVC-37)
 
 
@@ -69,12 +76,19 @@ class Ending(Error):
 
 @dataclass
 class Caller:
-    """Who sends a request (SVC-24..SVC-26): its kind (of CALLERS), its identity as a refusal names
-    it, and for a plugin's or the agent's code its name and, for a run's, the run."""
+    """Who sends a request (SVC-25, SVC-26): its kind (of CALLERS), its identity as a refusal names
+    it, and for a plugin's or an agent's code its name, for a run's caller the run, for a holder its session."""
     kind: str
     identity: str
     name: str | None = None
     run: str | None = None
+    session: str | None = None
+
+
+    def plugin_only(self, op: str) -> None:
+        """Refused where it is an agent's code: what `poll` (code without a run) may ask of a plugin's alone."""
+        if not self.identity.startswith("plugin:"):
+            raise Error("refused", f"{self.identity} may not call {op}: it is a plugin's")
 
 
 DRIVER = Caller("driver", "the driver")
@@ -83,10 +97,13 @@ DRIVER = Caller("driver", "the driver")
 def caller_of(identity: str) -> Caller:
     """The caller a valid token's identity names (SVC-25)."""
     m = wire.IDENTITY.fullmatch(identity)
-    kind, name, run = m["kind"], m["name"], m["run"]
-    if run is None:
-        return Caller("poll", identity, name, None) if kind == "plugin" else Caller("agent", identity, name, None)
-    return Caller(kind, identity, name, run)
+    if m["driver"]:
+        return DRIVER
+    if m["code"]:
+        return Caller(m["code"] if m["of"] else "poll", identity, m["name"], m["of"])
+    if m["session"]:
+        return Caller("holder", identity, session=m["session"])
+    return Caller("container" if m["container"] else "executor", identity, run=m["container"] or m["ran"])
 
 
 @dataclass
@@ -104,34 +121,32 @@ class Op:
 
 @dataclass
 class Run:
-    """A run open on the service (SVC-34): its id, its process (pid and when it started), what
-    open_run handed (`args`), what the service keeps of it (`state`), and its directory."""
+    """A run open on the service (SVC-34): its id, what open_run handed (`args`), what the service keeps
+    of it (`state`), its directory, and who holds it open: `holders` connections, or none until `lapse`."""
     id: str
-    pid: int
-    start: str
     args: dict
     dir: Path
     state: dict = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock)
     closed: threading.Event = field(default_factory=threading.Event)
     sockets: dict = field(default_factory=dict)  # its run sockets (SVC-39): path: listening socket
+    holders: int = 0
+    lapse: float = field(default_factory=lambda: time.monotonic() + UNHELD)
 
 
 @dataclass
 class Call:
-    """One request, as an op is handed it: the descriptors that came with it (`fds`: an op that keeps
-    one takes it out of the list; those left are closed once it has answered), and of a stream its
-    client's going (`closed`) and, where the op sets `said`, what its client sends after the request,
-    each line's value handed to it (a terminal's keys)."""
+    """One request, as an op is handed it, and of a stream its client's going (`closed`) and, where the op
+    sets `said`, what its client sends after the request, each line's value handed to it (a terminal's keys)."""
     service: "Service"
     caller: Caller
     op: str
     run: Run | None = None
     closed: threading.Event | None = None  # a stream's: set once its client is gone (SVC-21)
-    fds: list = field(default_factory=list)
     said: object = None
     conn: object = None  # the request's connection (a long one may look whether its client hung up)
     closing: list = field(default_factory=list)  # what is called once its connection has ended (a want's end, POLL-07)
+    client: dict = field(default_factory=dict)  # what the service keeps of its connection from one request to the next
 
 
 def _type_of(value) -> str:
@@ -159,20 +174,6 @@ def check_args(op: Op, args: dict) -> None:
             continue
         if not _typed(args[name], kind):
             raise Error("bad_request", f"{op.name}'s arg '{name}' is {kind}, not {_type_of(args[name])}")
-
-
-# --- the process: alive, and since when --------------------------------------------------------------
-
-def started(pid: int) -> str | None:
-    """When process `pid` started (its stat's starttime), None where it does not run (a zombie
-    does not): a pid taken again by another process is not the run's."""
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-    except (OSError, IndexError):
-        return None
-    if fields[0] in ("Z", "X"):
-        return None
-    return fields[19]
 
 
 def hung_up(conn) -> bool:
@@ -260,17 +261,19 @@ def _safe_directory(path: Path, own: bool) -> None:
         raise Refused(f"{path} is open to its group or others (mode {stat.S_IMODE(st.st_mode):04o}): chmod 700 it")
 
 
-def prepare_directories(home: Path, name: str) -> Path:
+def prepare_directories(home: Path, name: str) -> Path | None:
     """The state directory and the service's own in it (SVC-10), made where missing, then held to
-    SVC-11: the service's directory."""
+    SVC-11: the service's directory, None for one that keeps nothing."""
     top = home / wire.STATE
+    if name not in wire.DIRECTORIES:
+        return None
     for parent in (home / ".local", home / ".local/state"):
         if not parent.is_symlink() and not parent.exists():
             parent.mkdir(mode=0o700, exist_ok=True)
     if not top.is_symlink() and not top.exists():
         top.mkdir(mode=0o700)
     _safe_directory(top, own=False)
-    own = top / wire.DIRECTORIES.get(name, name)
+    own = top / wire.DIRECTORIES[name]
     if not own.is_symlink() and not own.exists():
         own.mkdir(mode=0o700)
     _safe_directory(own, own=True)
@@ -278,33 +281,22 @@ def prepare_directories(home: Path, name: str) -> Path:
 
 
 def read_key(home: Path) -> bytes:
-    """SVC-30: the user's service key, which install.sh writes; Refused where it is missing, a link,
-    not the user's own or open to its group or others."""
-    file = home / wire.STATE / wire.KEY
+    """SVC-30: the user's service key, which install.sh writes."""
     try:
-        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except FileNotFoundError:
-        raise Refused(f"{file} is missing: run ./install.sh to write it") from None
+        return wire.secret(home / wire.STATE / wire.KEY)
+    except wire.Unsafe as e:
+        raise Refused(str(e)) from None
+
+
+def loopback(address: wire.Address) -> list[str]:
+    """SEC-96: what the address's host is or resolves to, loopback addresses alone; Refused otherwise."""
+    try:
+        found = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(address.host, address.port, type=socket.SOCK_STREAM)))
     except OSError as e:
-        if e.errno == errno.ELOOP:
-            raise Refused(f"{file} is a link: remove it and run ./install.sh") from None
-        raise Refused(f"{file}: {e.strerror}: run ./install.sh") from None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise Refused(f"{file} is not a regular file: remove it and run ./install.sh")
-        if st.st_uid != os.geteuid():
-            raise Refused(f"{file} is not yours (owner uid {st.st_uid}): remove it and run ./install.sh")
-        if st.st_mode & 0o077:
-            raise Refused(f"{file} is open to its group or others (mode {stat.S_IMODE(st.st_mode):04o}): "
-                          "remove it and run ./install.sh")
-        with os.fdopen(os.dup(fd), "rb") as f:
-            key = f.read()
-    finally:
-        os.close(fd)
-    if not key:
-        raise Refused(f"{file} is empty: remove it and run ./install.sh")
-    return key
+        raise Refused(f"{address} ({wire.ADDRESSES}) is no address of this machine: {e.strerror or e}") from None
+    if not all(ipaddress.ip_address(ip.partition("%")[0]).is_loopback for ip in found):
+        raise Refused(f"{address} ({wire.ADDRESSES}) is no loopback address: a service listens on this machine's own alone")
+    return found
 
 
 # --- the service ---------------------------------------------------------------------------------------
@@ -312,31 +304,34 @@ def read_key(home: Path) -> bytes:
 class Service:
     """A service daemon: its name (its directory's, SVC-10), its ops and its runs.
 
-    `run_args` are what its open_run takes besides the run's id, its process and its environment
-    (and the driver interface's job command); a service subclasses it, or sets `opened`, `closing`
-    and `forgetting`, to act on a run's opening (or its taking back after a restart: `restored`),
-    its closing (SVC-35) and its deletion for good (SVC-36). What it keeps it keeps in its `namespace`,
-    asked through `kept`."""
+    `run_args` are what its open_run takes besides the run's id and its environment; a service
+    subclasses it, or sets `opened`, `closing` and `forgetting`, to act on a run's opening (or its taking
+    back after a restart: `restored`), its closing (SVC-35) and its deletion for good (SVC-36). What it keeps
+    it keeps in its `namespace`, asked through `kept`; one with `has_jobs` has a job executor run them (`jobs`)."""
 
-    def __init__(self, name: str, run_args: dict | None = None, log=None):
+    def __init__(self, name: str, run_args: dict | None = None, log=None, has_jobs: bool = False):
         self.name = name
         self.log = log or get_logger("service")  # its diagnostics, named as the user knows it (LOG-08)
         self.ops: dict[str, Op] = {}
         self.runs: dict[str, Run] = {}
         self.lock = threading.RLock()
+        self.leaving: dict[str, Run] = {}  # the runs nobody holds any more, until they are closed
+        self.turns: dict[str, threading.RLock] = {}  # by run: held as it is opened, closed or forgotten, one after the other
         self.key = b""
         self.home = wire.home()
         self.dir: Path | None = None
+        self.address: wire.Address | None = None
         self.store = None  # its namespace of the storage port, once it starts (namespace)
         self.server: socket.socket | None = None
         self.stopping = threading.Event()
         self.why = "asked to"  # why it stops (LOG-20)
-        base = {"run": "string", "pid": "integer", "env": "object", "job": ("array", False)}
-        self.op("hello", callers=CALLERS)(lambda call: self.hello())
+        self.op("hello", args=HELLO, callers=CALLERS)(lambda call, **asked: self.hello(**asked))
         self.op("ping", callers=CALLERS)(lambda call: "pong")
-        self.op("open_run", args={**base, **(run_args or {})}, callers=("driver",))(self._open_run)
+        self.op("open_run", args={"run": "string", "env": "object", **(run_args or {})}, callers=("driver",))(self._open_run)
+        self.op("hold_run", args={"run": "string"}, callers=("driver",), stream=True)(self._hold_run)
         self.op("close_run", args={"run": "string", "why": ("string", False)}, callers=("driver",))(self._close_run)
         self.op("forget_run", args={"run": "string"}, callers=("driver",))(self._forget_run)
+        self.jobs = Jobs(self) if has_jobs else None
 
     # --- declaring ops ----------------------------------------------------------------------------
 
@@ -357,8 +352,18 @@ class Service:
             return fn
         return register
 
-    def hello(self) -> dict:
-        return {"service": self.name, "v": wire.VERSION, "ops": {n: op.describe() for n, op in self.ops.items()}}
+    def hello(self, identity: str | None = None, nonce: str | None = None) -> dict:
+        """What the service says of itself (SVC-15), with the proof a client asked for (SEC-97)."""
+        said = {"service": self.name, "v": wire.VERSION, "ops": {n: op.describe() for n, op in self.ops.items()}}
+        if identity is None and nonce is None:
+            return said
+        if identity is None or not wire.IDENTITY.fullmatch(identity) or nonce is None or not wire.NONCE.fullmatch(nonce):
+            raise Error("bad_request", "hello: a proof is asked for with a caller's identity and a nonce of 64 lowercase hexadecimal digits")
+        return {**said, "proof": wire.proof(self.sign(identity), self.name, nonce)}
+
+    def sign(self, identity: str) -> str:
+        """The token of a caller it hands one: a job's (SVC-45), an executor's (JOB-02), a holder's (SBX-27)."""
+        return wire.sign(identity, self.key)
 
     # --- what it keeps (STO-01) -------------------------------------------------------------------
 
@@ -387,8 +392,8 @@ class Service:
         """A run closes (SVC-35): what the service keeps of it, gone, but what it keeps until the run
         is deleted for good."""
 
-    def forgetting(self, run_id: str) -> None:
-        """A run is deleted for good (SVC-36)."""
+    def forgetting(self, run_id: str):
+        """A run is deleted for good (SVC-36): what forget_run answers."""
 
     def working(self, run_id: str) -> list:
         """The names in a run's directory of the service's working files, gone as the run closes (SVC-35) or is
@@ -401,47 +406,72 @@ class Service:
 
     # --- the runs -----------------------------------------------------------------------------
 
-    def run_dir(self, run_id: str) -> Path:
-        """The directory of the run's working files in the service's."""
-        return self.dir / "runs" / run_id
+    def turn_of(self, run_id: str) -> threading.RLock:
+        with self.lock:
+            return self.turns.setdefault(run_id, threading.RLock())
+
+    def run_dir(self, run_id: str) -> Path | None:
+        """The directory of the run's working files in the service's; None for a service that has none."""
+        return self.dir and self.dir / "runs" / run_id
 
     def save(self, run: Run) -> None:
         """What the service keeps of an open run, put where a restarted daemon finds it (SVC-37)."""
         with run.lock:
             if not run.closed.is_set() and self.store is not None:
                 self.kept("record.put", collection="runs", key=[run.id],
-                          value={"run": run.id, "pid": run.pid, "start": run.start, "args": run.args, "state": run.state})
+                          value={"run": run.id, "args": run.args, "state": run.state})
 
-    def _open_run(self, call, run, pid, env, job=None, **args):
+    def _open_run(self, call, run, env, **args):
         if not wire.RUN_ID.fullmatch(run):
             raise Error("bad_request", f"open_run: '{run}' is no run's id (letters, digits, '_' and '-')")
-        if job is not None and not (job and all(isinstance(w, str) for w in job)):
-            raise Error("bad_request", "open_run: job is a command, a list of strings")
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
             raise Error("bad_request", "open_run: env maps names to strings")
-        start = started(pid) if pid > 0 else None
-        if start is None:
-            raise Error("bad_request", f"open_run: no process {pid} runs")
-        with self.lock:
-            open_ = self.runs.get(run)
-            if open_ is not None and (open_.pid, open_.start) != (pid, start):
-                if started(open_.pid) == open_.start:
-                    raise Error("conflict", f"run {run} is open already, for process {open_.pid}")
+        with self.turn_of(run):
+            with self.lock:
+                open_ = self.runs.get(run)
+                if open_ is not None and open_.holders:  # SVC-77
+                    raise Error("conflict", f"run {run} is open already: a process holds it on the {self.name} service")
+                self.runs.pop(run, None)  # none takes hold of it any more
+                open_ = open_ or self.leaving.get(run)
             if open_ is not None:
                 self.close(open_)
             directory = self.run_dir(run)
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
-            opened = Run(run, pid, start, {"env": env, "job": job, **args}, directory)
-            self.runs[run] = opened
+            if directory is not None:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                os.chmod(directory, 0o700)
+            opened = Run(run, {"env": env, **args}, directory, lapse=float("inf"))
+            with self.lock:
+                self.runs[run] = opened
+            try:
+                said = self.opened(opened, restored=False) or {}
+                self.save(opened)
+            except BaseException:
+                self.close(opened)
+                raise
+            opened.lapse = time.monotonic() + UNHELD
+        self.log.info(f"run {run}: opened")  # LOG-21
+        return {**({"dir": str(directory)} if directory is not None else {}), **said}
+
+    def _hold_run(self, call, run):
+        """SVC-76: the run held open for as long as the connection lasts; what it is told meanwhile: holding()."""
+        with self.lock:
+            found = self.runs.get(run)
+            if found is None or found.closed.is_set():  # SVC-78
+                raise Error("not_found", f"hold_run: run {run} is not open on the {self.name} service")
+            found.holders += 1
         try:
-            said = self.opened(opened, restored=False) or {}
-            self.save(opened)
-        except BaseException:
-            self.close(opened)
-            raise
-        self.log.info(f"run {run}: opened (process {pid})")  # LOG-21
-        return {"dir": str(directory), **said}
+            yield {}
+            yield from self.holding(call, found)
+        finally:
+            with self.lock:
+                found.holders -= 1
+                found.lapse = time.monotonic() + UNHELD
+
+    def holding(self, call, run: Run):
+        """What a connection that holds the run is told, until it goes or the run closes (overridden)."""
+        while not (self.stopping.is_set() or call.closed.is_set() or run.closed.wait(LOOK)):
+            pass
+        yield from ()
 
     def _close_run(self, call, run, why=None):
         """SVC-35; `why`: the run's start was abandoned, and why (LOG-18): logged once, here."""
@@ -455,19 +485,20 @@ class Service:
     def _forget_run(self, call, run):
         if not wire.RUN_ID.fullmatch(run):
             raise Error("bad_request", f"forget_run: '{run}' is no run's id (letters, digits, '_' and '-')")
-        found = self.runs.get(run)
-        if found is not None:
-            self.close(found)
-        left = None
-        try:
-            self._clear(run)  # of a run that is not open here too: one that could not be taken back
-        except Error as e:
-            left = e  # said once the rest is gone
-        self.forgetting(run)
-        self._leave(run)
+        with self.turn_of(run):
+            found = self.runs.get(run)
+            if found is not None:
+                self.close(found)
+            left = None
+            try:
+                self._clear(run)  # of a run that is not open here too: one that could not be taken back
+            except Error as e:
+                left = e  # said once the rest is gone
+            said = self.forgetting(run)
+            self._leave(run)
         if left is not None:
             raise left
-        return None
+        return said
 
     def _clear(self, run_id: str) -> None:
         """The run's working files gone; Error where one is left."""
@@ -484,82 +515,108 @@ class Service:
         if self.store is not None:
             self.kept("record.remove", collection="runs", key=[run_id])
         try:
-            self.run_dir(run_id).rmdir()
+            if self.dir is not None:
+                self.run_dir(run_id).rmdir()
         except OSError:
             pass  # gone already, or something of the run is kept until it is deleted for good
 
     def close(self, run: Run) -> None:
-        """SVC-35: the run closed: the service's own (closing), its working files, its record."""
-        with run.lock:
-            if run.closed.is_set():
-                return
-            run.closed.set()
-        with self.lock:
-            if self.runs.get(run.id) is run:
-                del self.runs[run.id]
-        for path in list(run.sockets):
-            self.unlisten(run, path)
-        for step in (lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
+        """SVC-35: the run closed: its jobs, the service's own (closing), its working files, its record."""
+        with self.turn_of(run.id):
+            with run.lock:
+                if run.closed.is_set():
+                    return
+                run.closed.set()
             try:
-                step()
+                self.closes(run)
             except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
-                self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
+                self.log.warning(f"run {run.id}: that it closes could not be kept: {e}; the run is closed all the same")
+            with self.lock:
+                for of in (self.runs, self.leaving):
+                    if of.get(run.id) is run:
+                        del of[run.id]
+            for path in list(run.sockets):
+                self.unlisten(run, path)
+            for step in (lambda: self.end_jobs(run), lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
+                try:
+                    step()
+                except Exception as e:  # noqa: BLE001 - logged, and the run closed all the same
+                    self.log.warning(f"run {run.id}: closing it failed: {e}; the run is closed all the same")
         self.log.info(f"run {run.id}: closed")  # LOG-21
 
+    def closes(self, run: Run) -> None:
+        """The run is about to close: nobody was told so yet (overridden)."""
+
+    def end_jobs(self, run: Run) -> None:
+        if self.jobs is not None:
+            self.jobs.close(run)
+
     def restore(self) -> None:
-        """SVC-37: each run open when the daemon went, taken back where its process still runs,
-        else closed."""
+        """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within 30 s."""
         if self.store is None:
             return
+        until = time.monotonic() + RESTARTED
         for found in self.kept("record.list", collection="runs"):
             [run_id] = found["key"]
             try:
                 if "error" in found:
                     raise ValueError(found["error"]["message"])
                 saved = found["value"]
-                run = Run(saved["run"], int(saved["pid"]), saved["start"], saved["args"], self.run_dir(run_id), saved.get("state") or {})
+                if saved.get("closing"):  # the sandbox service's: it has closed, and its job is still ending
+                    continue
+                run = Run(saved["run"], saved["args"], self.run_dir(run_id), saved.get("state") or {}, lapse=until)
             except (ValueError, KeyError, TypeError, AttributeError) as e:
                 why = str(e) if isinstance(e, ValueError) else "its record is not one of an open run"
                 self.log.warning(f"run {run_id}: it cannot be taken back: {why}; it is left as it is")
                 continue
             self.runs[run.id] = run
-            if started(run.pid) != run.start:
-                self.close(run)
-                continue
             try:
                 self.opened(run, restored=True)
             except Exception as e:  # noqa: BLE001
                 self.log.warning(f"run {run.id}: taking it back failed: {e}; the run is closed")
                 self.close(run)
                 continue
-            self.log.info(f"run {run.id}: taken back (process {run.pid})")  # LOG-21
+            self.log.info(f"run {run.id}: taken back")  # LOG-21
 
     def watch(self) -> None:
-        """SVC-34: a run whose process has ended is closed, within 10 s."""
+        """SVC-34, SVC-37: a run no connection has held open for long enough is closed; look()."""
         while not self.stopping.wait(WATCH):
+            now = time.monotonic()
             with self.lock:
-                runs = list(self.runs.values())
-            for run in runs:
-                if started(run.pid) != run.start:
-                    self.close(run)
+                lapsed = [run for run in self.runs.values() if not run.holders and now >= run.lapse]
+                for run in lapsed:  # out of the open ones at once: none takes hold of it any more
+                    self.leaving[run.id] = self.runs.pop(run.id)
+            for run in lapsed:
+                self.log.info(f"run {run.id}: no process holds it any more")
+                threading.Thread(target=self.close, args=(run,), daemon=True, name=f"close {run.id}").start()
+            try:
+                self.look()
+            except Exception as e:  # noqa: BLE001 - logged; it is looked at again
+                self.log.warning(f"looking after what it has open failed: {e}; it looks again")
+
+    def connected(self, identity: str) -> None:
+        """A job executor of that identity is connected (overridden)."""
+
+    def look(self) -> None:
+        """What a service looks at every WATCH seconds."""
+        if self.jobs is not None:
+            self.jobs.look()
 
     # --- a request ------------------------------------------------------------------------------
 
-    def caller(self, request: dict, peer_uid: int | None) -> Caller:
-        token = request.get("token")
-        op = request.get("op")
-        if token is None:
-            if peer_uid is not None and peer_uid != os.getuid():
-                raise Error("refused", f"{op}: uid {peer_uid} is not this service's user")
-            return DRIVER
+    def caller(self, request: dict) -> Caller:
+        token, op = request.get("token"), request.get("op")
+        if token is None:  # SVC-75
+            raise Error("refused", f"{op}: the request has no token, so it names no caller")
         identity = wire.verify(token, self.key)
         if identity is None:
             raise Error("refused", f"{op}: the token is not valid")
         return caller_of(identity)
 
-    def handle(self, request, peer_uid: int | None, helloed: bool, on_run: str | None = None):
-        """One request's answer: its result, or the Error it is answered with. `on_run`: the run whose
-        run socket it came on (SVC-26: its caller is that run's container, whatever token it carries)."""
+    def handle(self, request, helloed: bool, on_run: str | None = None, known=lambda: None):
+        """One request's op, its call and its args, or the Error it is answered with. `on_run`: the run whose
+        run socket it came on (SVC-26: its caller is that run's container, whatever token it carries);
+        `known`, called once the request has shown a valid token."""
         if not isinstance(request, dict):
             raise Error("bad_request", "a request is one JSON object: {\"v\":1,\"op\":…,\"args\":{…}}")
         if request.get("v") != wire.VERSION or isinstance(request.get("v"), bool):
@@ -582,15 +639,20 @@ class Service:
         if op_name in ("hello", "ping"):  # whoever asks: no caller of its own to be (SVC-15, SVC-16)
             check_args(op, args)
             return op, Call(self, DRIVER, op_name), args
-        caller = Caller("container", f"container@{on_run}", None, on_run) if on_run is not None \
-            else self.caller(request, peer_uid)
+        if on_run is not None:
+            caller = Caller("container", f"container@{on_run}", None, on_run)
+        else:
+            caller = self.caller(request)
+            known()
         if caller.kind not in op.callers:
             raise Error("refused", f"{caller.identity} may not call {op_name}")
         check_args(op, args)
+        for named, its in (("run", caller.run), ("session", caller.session)):  # SVC-31
+            if its is not None and isinstance(args.get(named), str) and args[named] != its:
+                raise Error("refused", f"{caller.identity} may not call {op_name} about {named} {args[named]}")
         run = None
-        if caller.run is not None and op_name not in ("hello", "ping"):
-            if isinstance(args.get("run"), str) and args["run"] != caller.run:
-                raise Error("refused", f"{caller.identity} may not call {op_name} about run {args['run']}")
+        # What an executor says of a job it was handed is taken until the job has ended, its run closed or not (JOB-05).
+        if caller.run is not None and not (caller.kind == "executor" and op_name == "job"):
             run = self.run_of(caller.run, op_name)
             if run is None:
                 raise Error("refused", f"{caller.identity} may not call {op_name}: its run is not open on the {self.name} service")
@@ -598,44 +660,37 @@ class Service:
 
     def connection(self, conn: socket.socket, on_run: str | None = None) -> None:
         """A connection's requests, answered one at a time, in their order (SVC-14); on a run socket
-        (`on_run`: its run's id), each as that run's container's (SVC-26)."""
-        try:
-            creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            _, peer_uid, _ = struct.unpack("3i", creds)
-        except OSError:
-            peer_uid = None
-        helloed = False
+        (`on_run`: its run's id), each as that run's container's (SVC-26). One at the service's address that has
+        brought no valid token by KNOWN seconds is ended (SEC-102)."""
         reader = wire.Lines(conn)
+        known = threading.Event()
+        if on_run is None:
+            threading.Thread(target=self._unknown, args=(conn, known), daemon=True).start()
+        helloed = False
         closing: list = []  # what the ops asked to be called once the connection ends (Call.closing)
+        client: dict = {}
         try:
             while not self.stopping.is_set():
-                line, fds = reader.readline(wire.MAX_LINE + 2)
+                line = reader.readline(wire.MAX_LINE + 2)
                 if not line:
-                    for fd in fds:
-                        wire.close_fd(fd)
                     return
                 if not line.endswith(b"\n") and len(line) > wire.MAX_LINE:
-                    for fd in fds:
-                        wire.close_fd(fd)
                     self._send(conn, Error("too_large", f"a request is a line of at most {wire.MAX_LINE} bytes").answer())
                     self._end(conn, reader)
                     return
                 call = None
-                handed = []
                 ending = False
                 try:
                     try:
                         request = wire.decode(line)
                     except (ValueError, UnicodeDecodeError):
                         raise Error("bad_request", "a request is one line of JSON in UTF-8") from None
-                    op, call, args = self.handle(request, peer_uid, helloed, on_run)
-                    call.fds, call.conn, call.closing = fds, conn, closing
+                    op, call, args = self.handle(request, helloed, on_run, known.set)
+                    call.conn, call.closing, call.client = conn, closing, client
                     if op.stream:
                         self._stream(conn, reader, op, call, args)
                         return
                     result = op.fn(call, **args)
-                    if isinstance(result, wire.Handed):
-                        result, handed = result.value, result.fds
                     if op.name == "hello":
                         helloed = True
                     answer = {"ok": result}
@@ -644,45 +699,43 @@ class Service:
                 except Exception as e:  # noqa: BLE001 - whatever it was, the client hears of it
                     self.log.debug(f"{getattr(call, 'op', '?')} failed", exc_info=True)  # LOG-06: a stack trace at debug alone
                     answer = Error("failed", f"{type(e).__name__}: {e}").answer()
-                finally:
-                    for fd in (call.fds if call is not None else fds):  # those no op took
-                        wire.close_fd(fd)
-                try:
-                    wire.send(conn, answer, handed)
-                finally:
-                    for fd in handed:
-                        wire.close_fd(fd)
+                self._send(conn, answer)
                 if ending:
                     return
         except OSError:
             return
         finally:
+            known.set()  # nobody waits for its token any more
             for fn in closing:
                 try:
                     fn()
                 except Exception as e:  # noqa: BLE001 - logged; the others are called all the same
                     self.log.warning(f"what a connection's end calls failed: {e}; the others are called all the same")
-            reader.close_fds()
             try:
-                conn.close()
+                conn.shutdown(socket.SHUT_WR)  # seen at once: a stream's hangup() may still read from it, which keeps it open
+            except OSError:
+                pass
+            conn.close()
+
+    @staticmethod
+    def _unknown(conn, known: threading.Event) -> None:
+        if not known.wait(KNOWN):
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
     def _stream(self, conn, reader, op: Op, call: Call, args: dict) -> None:
         """SVC-17, SVC-21: {"ok": snapshot}, an {"event"} a change, {"end": true}; the client gone,
-        the stream ends (call.closed), and what the op kept for it goes with its generator."""
+        the stream ends (call.closed), and what the op kept for it goes with its generator. A daemon that
+        stops says no end: the stream has not ended, the service has."""
         call.closed, call.conn = threading.Event(), conn
 
         def hangup():
             """What the client sends after its request, each line handed to the op's `said` (where
             it set one; dropped otherwise), until it hangs up."""
             try:
-                while True:
-                    line, fds = reader.readline(wire.MAX_LINE + 2)
-                    for fd in fds:
-                        wire.close_fd(fd)
-                    if not line:
-                        break
+                while line := reader.readline(wire.MAX_LINE + 2):
                     said = call.said
                     if callable(said) and line.endswith(b"\n"):
                         try:
@@ -692,15 +745,18 @@ class Service:
             except OSError:
                 pass
             call.closed.set()
-        threading.Thread(target=hangup, daemon=True).start()
         events = op.fn(call, **args)
         try:
-            self._send(conn, {"ok": next(events)})
+            try:
+                first = next(events)
+            finally:  # what it sets for its client's lines is set by now
+                threading.Thread(target=hangup, daemon=True).start()
+            self._send(conn, {"ok": first})
             for event in events:
                 if call.closed.is_set():
                     return
                 self._send(conn, {"event": event})
-            if not call.closed.is_set():  # a client gone is sent nothing more
+            if not call.closed.is_set() and not self.stopping.is_set():  # a client gone is sent nothing more
                 self._send(conn, {"end": True})
         except Error as e:
             self._send(conn, e.answer())
@@ -789,48 +845,45 @@ class Service:
     # --- the daemon -------------------------------------------------------------------------------
 
     def bind(self) -> None:
-        """SVC-12: daemon.sock (0600) in the service's directory; one a daemon left behind (a crash)
-        replaced, one that answers refused."""
-        folder = os.open(self.dir, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            path = f"/proc/self/fd/{folder}/{wire.SOCKET}"
-            try:
-                st = os.lstat(path)
-            except FileNotFoundError:
-                st = None
-            if st is not None:
-                if stat.S_ISSOCK(st.st_mode):
-                    probe = socket.socket(socket.AF_UNIX)
-                    try:
-                        probe.connect(path)
-                    except OSError:
-                        pass
-                    else:
-                        raise Refused(f"{self.dir / wire.SOCKET}: another {self.name} service answers there")
-                    finally:
-                        probe.close()
-                os.unlink(wire.SOCKET, dir_fd=folder)
-            server = socket.socket(socket.AF_UNIX)
-            old = os.umask(0o177)
-            try:
-                server.bind(path)
-            finally:
-                os.umask(old)
-            os.chmod(path, 0o600)
-            server.listen(64)
-        finally:
-            os.close(folder)
-        self.server = server
+        """SVC-12, SVC-74: the service's address alone taken, tried for IN_USE seconds where something else listens
+        there; nobody is answered there before listen()."""
+        until = time.monotonic() + IN_USE
+        hosts = loopback(self.address)
+        while True:
+            for host in hosts:
+                server = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+                try:
+                    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # what a daemon before it left closing is no use of it
+                    server.bind((host, self.address.port))
+                    self.server = server
+                    return
+                except OSError as e:
+                    server.close()
+                    why = e
+                    if e.errno == errno.EADDRINUSE:  # not to be had on its other address: a client may reach this one first
+                        break
+            if why.errno != errno.EADDRINUSE:
+                raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {why.strerror}")
+            if time.monotonic() >= until:
+                raise Refused(f"{self.address} is in use: end what listens there, or give the {self.name} service another "
+                              f"address in {wire.ADDRESSES} (./install.sh writes it for every service)")
+            time.sleep(0.1)
 
     def start(self, environ=None) -> None:
-        """The checks of SVC-07, SVC-11 and SVC-30, then its socket and its runs taken back."""
+        """The checks of SVC-07, SVC-11, SVC-30, SVC-72 and SEC-96, then its address and its runs taken back."""
         self.home = wire.home(environ)
         take_environment(self.home, environ)
         self.dir = prepare_directories(self.home, self.name)
         self.key = read_key(self.home)
+        self.address = wire.address(self.name, environ)
+        loopback(self.address)
         self.store = self.namespace({"HOME": str(self.home)})
         self.bind()
-        self.restore()
+        self.restore()  # before anybody is answered: a run's process or executor finds the run there (JOB-13)
+        try:
+            self.server.listen(128)
+        except OSError as e:
+            raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {e.strerror}") from None
 
     def serve(self) -> None:
         """Until stop(): a thread per connection, and the runs watched."""
@@ -838,6 +891,10 @@ class Service:
         while not self.stopping.is_set():
             try:
                 conn, _ = self.server.accept()
+                conn.settimeout(None)
+                wire.kept_alive(conn)  # SVC-79
+            except socket.timeout:
+                continue
             except OSError:
                 if self.stopping.is_set():
                     break
@@ -857,8 +914,8 @@ class Service:
             self.server.close()
 
     def listening(self) -> str:
-        """The line the daemon logs once it listens (LOG-20): its version and its socket."""
-        return f"serving (version {version()}), listening on {self.dir / wire.SOCKET}"
+        """The line the daemon logs once it listens (LOG-20): its version and its address."""
+        return f"serving (version {version()}), listening on {self.address}"
 
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.

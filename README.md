@@ -63,7 +63,7 @@ the orchestrator driver) are NAME's systemd user units, which `install.sh` regis
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
-authentications; default `~/.config/claude-sandbox`) where set. The web UI's server, the orchestrator driver and the services take those from it
+authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver, the job executor and the services take those from it
 whoever starts them, and refuse to start without it: run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 
@@ -99,6 +99,13 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **The services answer over TCP on loopback, and plugin and agent code runs under a job executor**: run
+  `./install.sh` after updating (it writes the tokens and registers `claude-sandbox-jobs.service`), and
+  **stop your running sessions first** (`claude-sandbox --list`, then `--stop <id>`): the new session daemon takes
+  back none started before the update. The services take the ports 17810 to 17816 of `127.0.0.1`; to move
+  them (a second user of one machine needs others), set
+  `CLAUDE_SANDBOX_SERVICES=sandbox=127.0.0.1:27810,agent=127.0.0.1:27811,…` in the shell you run `./install.sh`
+  in, and in every shell you run `run.sh` in.
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and
   nothing reads or migrates the old keys: **edit your files by hand**. In each project's file, move
   `.plugins["git-workspace"].repo` to a top-level `"repo"` and switch git-workspace on there

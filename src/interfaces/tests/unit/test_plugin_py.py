@@ -490,7 +490,7 @@ def test_a_hooks_credentials_and_tokens_are_the_credentials_services_as_its_plug
     (api.OPEN); token_fd hands the plugin's token on a descriptor (SVC-32)."""
     FakeService.asked = []
     monkeypatch.setattr(api, "Credentials", FakeService)
-    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    monkeypatch.setattr(api, "token_of", lambda identity, env=None: identity + ".mac")
     py = """
         import json, os
         def register(api):
@@ -541,13 +541,13 @@ class FakeData:
 
 
 def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opened_there_first(host, monkeypatch):
-    """PLG-53: run.data's put, get, list, remove, append and path ask the plugin data service as
+    """PLG-53, DATA-13: run.data's put, get, list, remove, append, path and runs ask the plugin data service as
     `plugin:<name>@<run>`, the run opened there first (api.DATA_OPEN); token_fd opens it too, for
     the process it starts (the gcp-vm broker's items)."""
     FakeData.asked = []
     monkeypatch.setattr(api, "PluginData", FakeData)
     monkeypatch.setattr(api, "Credentials", FakeService)
-    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    monkeypatch.setattr(api, "token_of", lambda identity, env=None: identity + ".mac")
     py = """
         import json, os
         def register(api):
@@ -555,7 +555,7 @@ def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opene
         def start(run):
             d = run.data
             said = [d.put("run", "k", "v"), d.get("plugin", "k"), d.list("run", "p/"), d.remove("run", "k"),
-                    d.append("run", "log", "l"), d.path("run", "k"), d.get("run", "k", run="other")]
+                    d.append("run", "log", "l"), d.path("run", "k"), d.get("run", "k", run="other"), d.runs()]
             os.close(run.token_fd())
             open(os.environ["LOG"], "a").write(json.dumps(said) + "\\n")
         """
@@ -570,11 +570,11 @@ def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opene
     monkeypatch.setattr(stages, "host_stages", with_opener)
     host({"p": {"py": py}}).finish()
     me = f"plugin:p@{runs[0]}"
-    assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "path-said", "get-said"])]
+    assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "path-said", "get-said", "runs-said"])]
     assert FakeData.asked == [[me, "put", "run", "k", "v", None], [me, "get", "plugin", "k", None],
                               [me, "list", "run", "p/", None], [me, "remove", "run", "k", None],
                               [me, "append", "run", "log", "l", None], [me, "path", "run", "k", None],
-                              [me, "get", "run", "k", "other"]]
+                              [me, "get", "run", "k", "other"], [me, "runs"]]
     assert len(opened) == len(FakeData.asked) + 1  # before each call, token_fd's too
 
 
@@ -582,7 +582,7 @@ def test_a_views_data_is_the_plugin_data_service_as_the_plugins_polling_job(monk
     """PLG-53, DATA-05: view.data asks as `plugin:<name>`, naming a run where it is given."""
     FakeData.asked = []
     monkeypatch.setattr(api, "PluginData", FakeData)
-    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    monkeypatch.setattr(api, "token_of", lambda identity, env=None: identity + ".mac")
     view = api.View("p", tmp_path, {"HOME": str(tmp_path)}, "project")
     assert view.data.list("run") == "list-said"
     assert view.data.get("run", "items", run="0a1b2c-00000000") == "get-said"
@@ -625,67 +625,3 @@ def test_timed_credentials_are_declared_by_plugins_and_the_agent_and_handed_the_
     b.credential("x", 60, lambda run: "dup")
     with pytest.raises(Die, match="Plugin 'a' and Plugin 'b' both declare the timed credential 'x'"):
         credentials.check_declarations(credentials.declarations(None, {"a": a, "b": b}))
-
-
-# --- the jobs the credentials service runs plugin code in (credentials.py) -----------------------------
-
-PROVIDER = """
-def mint(request):
-    if request.config(".off"):
-        return None
-    return "-".join([request.type, request.which, str(request.without_role), request.config(".k", "none"),
-                     request.env["PLUGIN_NAME"], request.repo or "norepo"])
-def minted(run):
-    return run.env["PLUGIN_NAME"] + "-" + str(run.config(".k"))
-def register(api):
-    api.provide_token("x", mint, gives=lambda request: not request.config(".off"), answers=["repo", "all", "granted"])
-    api.credential("c", 60, minted)
-"""
-
-
-@pytest.fixture
-def job_env(sb, monkeypatch):
-    """Plugin "provider" in this checkout (sb.roots), and this process's environment the run's, as a
-    job of the credentials service's has it."""
-    root = sb.tmp / "plugins"
-    (root / "provider").mkdir(parents=True)
-    (root / "provider/plugin.json").write_text("{}")
-    (root / "provider/plugin.py").write_text(PROVIDER)
-    sb.roots(plugins_dir=root)
-
-    def make(config):
-        for k, v in {"PROJECT_CONFIG_JSON": json.dumps(config), "REPO_URL": "https://github.com/o/r", "RUN_ID": "abc123"}.items():
-            monkeypatch.setenv(k, v)
-    return make
-
-
-def test_the_provide_gives_and_mint_jobs_run_the_plugins_code_in_the_runs_configuration(job_env):
-    """CRED-11, CRED-06: a provider's mint handed the run's request (its own section, the core's
-    REPO_URL, with a role); its gives; a timed credential's mint handed a JobRun."""
-    from interfaces.driver.host import credentials
-    job_env({"plugins": {"provider": {"k": "v"}}})
-    assert credentials.provide("provider", "x", "all") == {"token": "x-all-False-v-provider-https://github.com/o/r"}
-    assert credentials.gives("provider", "x") is True
-    assert credentials.mint("plugin", "provider", "c") == "provider-v"
-    job_env({"plugins": {"provider": {"off": True}}})
-    assert credentials.provide("provider", "x", "repo") is None and credentials.gives("provider", "x") is False
-    with pytest.raises(Die, match="provides no y tokens"):
-        credentials.provide("provider", "y", "repo")
-    with pytest.raises(Die, match="declares no timed credential 'nope'"):
-        credentials.mint("plugin", "provider", "nope")
-
-
-def test_a_jobs_answer_is_one_json_value_and_a_failure_its_complaint_and_status_1(capfd):
-    """SVC-46: what the plugin's code prints goes to stderr; the answer alone to stdout."""
-    from interfaces.driver.host import credentials
-
-    def noisy():
-        print("chatter")
-        return {"token": "t"}
-    assert credentials.answer_job(noisy) == 0
-    out, err = capfd.readouterr()
-    assert out == '{"token": "t"}\n' and "chatter" in err
-    assert credentials.answer_job(lambda: 1 / 0) == 1
-    out, err = capfd.readouterr()
-    assert out == "" and err == "division by zero\n"
-    assert credentials.run_job(["nope"]) == 2

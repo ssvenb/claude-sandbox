@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from acceptance.services import until
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
 from support.harness import REPO, load
@@ -30,7 +31,7 @@ def vm_sb(sb, short_tmp):
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     sb.gce = gce
     yield sb
-    for pid in brokers():
+    for pid in brokers(sb):
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
@@ -42,18 +43,18 @@ def settings(**extra):
     return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, **extra}
 
 
-def brokers(run_id="abc123") -> list[int]:
-    """The run's brokers that run, by their command line (host/broker.py … --run-id <run_id>), oldest first."""
-    found = []
+def brokers(sb, run_id="abc123") -> list[int]:
+    """The run's brokers that run in `sb`'s HOME, by their command line (host/broker.py … --run-id <run_id>), oldest first."""
+    found, home = [], f"HOME={sb.home}".encode()
     for pid in sorted(filter(str.isdigit, os.listdir("/proc")), key=int):
         try:
             args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+            mine = home in open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
         except OSError:
             continue
-        if any(a.endswith(b"broker.py") for a in args) and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] \
-                if b"--run-id" in args else False:
-            if not gone(int(pid)):
-                found.append(int(pid))
+        if mine and any(a.endswith(b"broker.py") for a in args) and b"--run-id" in args \
+                and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] and not gone(int(pid)):
+            found.append(int(pid))
     return found
 
 
@@ -68,13 +69,19 @@ def entries(sb, run_id="abc123") -> dict:
 
 
 def broker_pid(sb) -> int:
-    """The run's broker, as its entry broker.json names it (VM-58)."""
-    for _ in range(50):
-        named = entries(sb).get("broker.json")
-        if named:
-            return int(json.loads(named)["pid"])
-        time.sleep(0.1)
-    raise AssertionError(f"no entry broker.json: {sorted(entries(sb))}")
+    """The run's broker, which has said that the run has one (VM-72)."""
+    assert until(lambda: "broker.json" in entries(sb), 20), f"no entry broker.json: {sorted(entries(sb))}"
+    [pid] = brokers(sb)
+    return pid
+
+
+def announced(sb) -> list:
+    """What the runs' brokers said to those of other runs: gcp-vm's own entries (VM-83)."""
+    from acceptance.services import ask
+    try:
+        return ask(sb.home, "list", {"scope": "plugin", "prefix": "brokers/"}, "plugin:gcp-vm")["ok"]
+    except OSError:  # the services started for the stage have ended with it
+        return []
 
 
 def passed(stage) -> dict:
@@ -97,7 +104,7 @@ def gone(pid: int) -> bool:
 
 def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, capfd):
     s = hosted("gcp-vm", **settings())
-    assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
+    assert str(os.getpid()) not in broker_argv(vm_sb).split()  # no process ID of the run's job: its standard input is held open (VM-81)
     mounts = [e for e in s.spec.entries if e.startswith("mount:")]
     [creds] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/credentials:")]
     [sock] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/gcp-vm:")]
@@ -119,7 +126,7 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
 def test_the_broker_shows_the_vm_to_the_web_ui_in_the_entry_its_source_reads(vm_sb, hosted, viewed):
     """The runs' VMs, as `live` items of a source every 2 s: each run's entry `items` in the plugin data
     service (DATA-09), which the broker keeps as the plugin of the run (its token, no file of its own)."""
-    from acceptance.services import ask, data_daemon
+    from acceptance.services import ask, data_daemon, let_go, open_run
     hosted("gcp-vm", **settings())
     assert "--items-file" not in broker_argv(vm_sb) and "--token-fd" in broker_argv(vm_sb)
     vm_sb.config({"plugins": {"gcp-vm": {"enabled": True}}})
@@ -128,13 +135,14 @@ def test_the_broker_shows_the_vm_to_the_web_ui_in_the_entry_its_source_reads(vm_
         assert viewed(**settings())["live"] == []  # no VM yet
         vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
         run = "0a1b2c-00000000"
-        assert "ok" in ask(vm_sb.home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(vm_sb.home)}})
-        assert "ok" in ask(vm_sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([vm, "not an item"])},
-                           f"plugin:gcp-vm@{run}")
+        assert "ok" in open_run(vm_sb.home, run, {"HOME": str(vm_sb.home)}, name="plugin-data")
+        for key, data in (("items", json.dumps([vm, "not an item"])), ("broker.json", "{}")):
+            assert "ok" in ask(vm_sb.home, "put", {"scope": "run", "key": key, "data": data}, f"plugin:gcp-vm@{run}")
         said = viewed(**settings())
         assert said["live"] == [vm]
         assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
     finally:
+        let_go(vm_sb.home, run, "plugin-data")
         if daemon is not None:
             daemon.stop()
 
@@ -208,9 +216,11 @@ def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(
 
 def test_a_broker_that_exits_after_it_serves_is_logged_and_its_user_warned(vm_sb, hosted, capfd):
     """LOG-25: its exit status and last lines of standard error on one info line of broker.log;
-    LOG-05: the run's user warned. Its stop by the exit hook is neither."""
+    LOG-05: the run's user warned; what it said of itself removed by the run's job, with which its chip goes (VM-72) and its VM is
+    another broker's to delete (VM-83). Its stop by the exit hook is neither."""
     s = hosted("gcp-vm", **settings())
     pid = broker_pid(vm_sb)
+    assert announced(vm_sb) == ["brokers/abc123"]
     capfd.readouterr()
     os.kill(pid, signal.SIGKILL)
     for _ in range(100):
@@ -219,7 +229,9 @@ def test_a_broker_that_exits_after_it_serves_is_logged_and_its_user_warned(vm_sb
         time.sleep(0.1)
     log = entries(vm_sb).get("broker.log") or ""
     assert [line for line in log.splitlines() if " INFO gcp-vm: run abc123: the broker failed (exit -9)" in line], log
-    assert "⚠️  gcp-vm: the broker exited (status -9)" in capfd.readouterr().err
+    said = []
+    assert until(lambda: said.append(capfd.readouterr().err) or "⚠️  gcp-vm: the broker exited (status -9)" in "".join(said), 10)
+    assert "broker.json" not in entries(vm_sb) and announced(vm_sb) == []
     s.finish()
 
 
@@ -229,23 +241,12 @@ def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb, hosted,
     assert "agent_ed25519" in entries(vm_sb)
     s.finish()
     assert gone(pid) and entries(vm_sb) == {}  # SEC-73: the run's entries, keys and log and all
+    assert announced(vm_sb) == []  # and what it said to the brokers of other runs (VM-83)
     assert "the broker exited" not in capfd.readouterr().err  # stopped, not exited on its own (LOG-25)
 
 
-def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_sb, hosted):
-    """A run resumed after its run.sh was killed: the broker of before ends, and its VM with it."""
-    hosted("gcp-vm", **settings())
-    before = broker_pid(vm_sb)
-    hosted("gcp-vm", **settings())
-    for _ in range(50):
-        if gone(before):
-            break
-        time.sleep(0.1)
-    assert gone(before) and broker_pid(vm_sb) != before  # VM-58: as the run's entry broker.json named it
-
-
-# A run's host stage over gcp-vm, in a process of its own (the run's), which then waits: what the
-# run's process is to the broker. It says when its host stage is done ("staged").
+# A run's host stage over gcp-vm, in a process of its own (the run's job), which then waits: what the
+# run's job is to the broker. It says when its host stage is done ("staged").
 RUN = """
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
@@ -270,9 +271,9 @@ time.sleep(600)
 """
 
 
-def test_the_broker_ends_with_the_runs_process(vm_sb):
-    """Its --owner-pid is the run's process, whose death (a SIGKILL: no exit hook runs, stage.py)
-    the broker watches: it goes, its VM with it, once the run's process is gone, and not before."""
+def test_the_broker_ends_with_the_runs_job(vm_sb):
+    """VM-81: the run's job holds the broker's standard input open; at its end (a SIGKILL: no exit hook runs, stage.py)
+    the broker goes, its VM with it, and not before."""
     script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
     script.write_text(RUN)
     agent.mkdir()
@@ -280,17 +281,13 @@ def test_the_broker_ends_with_the_runs_process(vm_sb):
                            stdout=subprocess.PIPE, text=True, env=vm_sb._env(settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))
-        assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
-        broker = broker_pid(vm_sb)
-        time.sleep(12)  # past the broker's beat (its TICK, 10 s)
+        [broker] = brokers(vm_sb)
+        assert os.readlink(f"/proc/{broker}/fd/0").startswith("pipe:")
+        time.sleep(0.5)  # it serves; nothing but its input's end makes it go
         assert not gone(broker)
         run.kill()
         run.wait()
-        for _ in range(250):
-            if gone(broker):
-                break
-            time.sleep(0.1)
-        assert gone(broker)
+        assert until(lambda: gone(broker), 25)
     finally:
         run.kill()
         run.wait()
@@ -319,21 +316,17 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted)
 
 
 def test_the_source_shows_no_chip_of_a_run_whose_broker_no_longer_runs():
-    """VM-72: a run's entry items shown while the process its entry broker.json names runs (or where
-    there is none); not once that process is gone (its run's process killed, the broker's removal of the
-    chip refused) or the entry is not one."""
+    """VM-72, DATA-13: a run's entry items shown while the run is open and has a broker (its entry broker.json); not one whose
+    entry is gone (the broker ended), nor of a run that is closed (its process killed, the broker's removal of the chip
+    refused), or that the service does not say is open. Entries that are not ours to read are left out."""
     from types import SimpleNamespace
     plugin = load("plugins/gcp-vm/plugin.py")
-    dead = subprocess.Popen(["true"])
-    dead.wait()
-    chip = lambda run: json.dumps([{"run_id": run}])  # noqa: E731
-    entries = {
-        "a-1": {"items": chip("a"), "broker.json": json.dumps({"pid": os.getpid(), "start": plugin.started(os.getpid())})},
-        "b-1": {"items": chip("b"), "broker.json": json.dumps({"pid": dead.pid, "start": "1"})},
-        "c-1": {"items": chip("c")},
-        "d-1": {"items": chip("d"), "broker.json": json.dumps({"pid": os.getpid(), "start": "0"})},  # its pid taken again
-        "e-1": {"items": chip("e"), "broker.json": "[]"},
-    }
+    chip = lambda run: json.dumps([{"run_id": run}, "not an item"])  # noqa: E731
+    entries = {"a-1": {"items": chip("a"), "broker.json": "{}"}, "b-1": {"items": chip("b")},
+               "c-1": {"items": chip("c"), "broker.json": "{}"}, "d-1": {"broker.json": "{}"},
+               "e-1": {"items": "not json", "broker.json": "{}"}, "f-1": {"items": "{}", "broker.json": "{}"},
+               "g-1": {"items": chip("g"), "broker.json": "{}"}}
     data = SimpleNamespace(list=lambda scope: {r: sorted(e) for r, e in entries.items()},
-                           get=lambda scope, key, run=None: entries[run].get(key))
-    assert plugin.vms(SimpleNamespace(data=data)) == {"live": [{"run_id": "a"}, {"run_id": "c"}]}
+                           get=lambda scope, key, run=None: entries[run].get(key),
+                           runs=lambda: {run: run != "c-1" for run in entries if run != "g-1"})
+    assert plugin.vms(SimpleNamespace(data=data)) == {"live": [{"run_id": "a"}]}

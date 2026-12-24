@@ -56,23 +56,24 @@ def read_json(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def write_back(core, path: str, key: str, value: dict, entry: str | None, lock) -> None:
-    """What was refreshed, written into the login file by the agent service, under the lock this
-    holds (core.put_login, AGS-08); where it cannot be, said, and the token used all the same."""
+def write_back(core, path: str, key: str, value: dict, entry: str | None) -> None:
+    """What was refreshed, written into the login file by the agent service (core.put_login, AGS-08), under the lock
+    this holds meanwhile (AGS-13); where it cannot be, said, and the token used all the same."""
     try:
-        core.put_login(path, key, value, entry=entry, lock=lock)
+        core.put_login(path, key, value, entry=entry)
     except Exception as e:  # noqa: BLE001 - the request goes on with the new token
         core.log(f"could not write the refreshed login back to {path}: {getattr(e, 'message', None) or e}")
 
 
 @contextlib.contextmanager
 def locked(path: str):
-    """The file's directory locked (flock): one refresh at a time among the proxies of this machine.
-    The directory, not the file, which a refresh replaces. Its descriptor, which the write hands over."""
+    """The file's directory locked (flock): one refresh at a time among the providers of this machine, held until
+    what it refreshed is written (AGS-13); the agent service, which writes it, does not take it. The directory,
+    not the file, which a refresh replaces."""
     fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield fd
+        yield
     finally:
         os.close(fd)
 
@@ -175,7 +176,7 @@ class Login:
                                    "Claude Code on this machine, refreshes it")
             self.used = login
             return login["accessToken"]
-        with self._lock, locked(self.path) as lock:
+        with self._lock, locked(self.path):
             # Another proxy, or your own Claude Code, may have refreshed it while this one waited.
             data = read_json(self.path)
             login = self.login(data)
@@ -193,7 +194,7 @@ class Login:
                      "expiresAt": int((time.time() + int(body.get("expires_in", 3600))) * 1000)}
             if isinstance(body.get("scope"), str) and body["scope"]:
                 login["scopes"] = body["scope"].split()
-            write_back(self.core, self.path, "claudeAiOauth", login, None, lock)
+            write_back(self.core, self.path, "claudeAiOauth", login, None)
             self.core.log(f"refreshed the Claude login in {self.path}")
             self.used = login
             return login["accessToken"]
@@ -255,7 +256,7 @@ class McpServer:
             # (Without an agent service to write a refreshed token back through, not refreshed here: AGT-29.)
             self.used = found[1] if fresh(found[1], time.time()) else {"expiresAt": 0}
             return found[1]["accessToken"]
-        with self._lock, locked(self.credentials) as lock:
+        with self._lock, locked(self.credentials):
             data = read_json(self.credentials)
             found = self.entry(data)
             if found is None:
@@ -270,7 +271,7 @@ class McpServer:
                 self.core.log(f"MCP server '{self.server}': could not refresh its token: {e}")
                 self.used = {"expiresAt": 0}  # tried again with the next request
                 return entry["accessToken"]
-            write_back(self.core, self.credentials, "mcpOAuth", entry, key, lock)
+            write_back(self.core, self.credentials, "mcpOAuth", entry, key)
             self.core.log(f"refreshed the token of MCP server '{self.server}'")
             self.used = entry
             return entry["accessToken"]

@@ -22,9 +22,7 @@ asked."""
 from __future__ import annotations
 
 import json
-import os
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -32,7 +30,7 @@ from pathlib import Path
 
 from support.harness import REPO, FakeDocker, Sandbox
 
-from acceptance.services import SANDBOX, Daemon, ask, prepare
+from acceptance.services import SANDBOX, Daemon, ask, let_go, open_run, prepare
 
 RUN = "0a1b2c-1a2b3c4d"  # a run's id on the services
 KINDS = {"refused", "not_found", "failed"}  # RTM-04
@@ -104,10 +102,10 @@ class Broker:
 
 class Port:
     """The sandbox service's daemon in a HOME of its own, over a stand-in docker (`.docker`), with run
-    RUN open on it (this process its run's process): `.ask(op, **fields)` the port's answer as the
+    RUN open on it (this process holds it, as its run's process): `.ask(op, **fields)` the port's answer as the
     wire gives it, to plugin:p@RUN; `.ok(…)` its result, `.error(…)` its error, asserted to be one."""
 
-    def __init__(self, tmp: Path, *, environ: dict | None = None, open_run: bool = True, **docker):
+    def __init__(self, tmp: Path, *, environ: dict | None = None, open_: bool = True, **docker):
         self.sb = Sandbox(tmp)
         self.docker: FakeDocker = self.sb.docker(**docker)
         (tmp / "docker.py").write_text(DOCKER % str(REPO / "tests/stubs/fake_docker.py"))
@@ -115,8 +113,7 @@ class Port:
         self.env = self.sb._env(environ or {})
         prepare(self.sb.home, self.env)
         self.daemon = Daemon(self.sb.home, self.env, name=SANDBOX[1], folder=SANDBOX[0]).start()
-        self.processes: list[subprocess.Popen] = []
-        if open_run:
+        if open_:
             self.open()
 
     # --- the driver's -----------------------------------------------------------------------------
@@ -126,15 +123,16 @@ class Port:
         assert isinstance(said, dict) and "ok" in said, f"the driver's {op}: {said}"
         return said["ok"]
 
-    def open(self, run: str = RUN, pid: int | None = None) -> None:
-        """The run opened as its process opens it (SVC-34), without a job: this test is its hooks."""
-        self.drive("open_run", run=run, pid=pid or os.getpid(), env=self.env, agent="mine",
-                   plugins=[{"name": "p", "sibling": False}, {"name": "q", "sibling": False}])
+    def open(self, run: str = RUN) -> None:
+        """The run opened as its process opens it (SVC-34) and held open (SVC-76), without an executor's command: this
+        test is its hooks."""
+        said = open_run(self.sb.home, run, self.env, SANDBOX[1], agent="mine",
+                        plugins=[{"name": "p", "sibling": False}, {"name": "q", "sibling": False}])
+        assert isinstance(said, dict) and "ok" in said, f"the driver's open_run: {said}"
 
-    def process(self) -> subprocess.Popen:
-        """A process to be a run's, which the test ends."""
-        self.processes.append(subprocess.Popen(["sleep", "600"]))
-        return self.processes[-1]
+    def let_go(self, run: str = RUN) -> None:
+        """The run's process gone, without a word: its hold on the run ended."""
+        let_go(self.sb.home, run, SANDBOX[1])
 
     # --- a plugin's -------------------------------------------------------------------------------
 
@@ -176,10 +174,6 @@ class Port:
 
     def close(self) -> None:
         self.daemon.stop()
-        for p in self.processes:
-            if p.poll() is None:
-                p.kill()
-            p.wait()
         self.sb.close()
 
 

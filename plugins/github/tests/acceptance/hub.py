@@ -22,6 +22,7 @@ import urllib.parse
 
 import pytest
 from support.harness import REPO
+from support.plugins import as_plugin
 
 PROJECT = "app"
 PULLS, RUNS, GRAPHQL = "/repos/o/app/pulls", "/repos/o/app/actions/runs", "/graphql"
@@ -243,7 +244,7 @@ CLOCKED = REPO / "plugins/github/tests/acceptance/clocked.py"
 
 class Worker:
     """The job worker of project app's github `source` (POLL-10: the driver interface's `views.py job
-    worker app github SOURCE`), as the polling service runs it: `.call()` one call, (its result as the
+    worker app github SOURCE`), as the polling service runs it, with the token of `plugin:github` (SVC-45): `.call()` one call, (its result as the
     source returned it, None) or (None, why it failed); `.events(previous, current)` its events function
     on two results (POLL-40). Its clock is `.ahead` seconds ahead of the machine's (clocked.py), its time
     zone nine hours from UTC. `.log` is what its last call asked GitHub (RestGitHub's `.log`)."""
@@ -255,7 +256,7 @@ class Worker:
         self.ahead = 0
         python, isolated, *job = views.JOB
         self.proc = subprocess.Popen([python, isolated, str(CLOCKED), str(self.file), *job, "worker", PROJECT, "github", source],
-                                     env={**os.environ, "TZ": "XYZ-9"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     env=as_plugin({**os.environ, "TZ": "XYZ-9"}, "github"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         said = json.loads(self.proc.stdout.readline() or "null")
         assert said == {"ready": True}, f"the job worker of {source} did not get ready: {said}"

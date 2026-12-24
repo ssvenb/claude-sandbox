@@ -17,7 +17,7 @@ import shutil
 import time
 
 import pytest
-from support.harness import host_environment
+from acceptance.services import host_environment, needs_services
 from support.web import STUB
 
 from acceptance.checkout import checkout
@@ -143,6 +143,7 @@ class Machine:
 
 @pytest.fixture
 def machine(sb, tmp_path, monkeypatch, credentials_service):
+    needs_services()
     m = Machine(sb, tmp_path, monkeypatch, credentials_service)
     yield m
     for s in list(state.sessions.values()):

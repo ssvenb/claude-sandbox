@@ -19,13 +19,12 @@ run's id ({run: [key, …]} or [{"run", "key"}, …])."""
 import json
 import os
 import stat
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from acceptance.services import (DATA, STATE, Daemon, ask, data_folder, manifest, manifest_file, pairs,
-                                 run_entries, until)
+from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_go, manifest, manifest_file, open_run,
+                                 pairs, run_entries, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -61,15 +60,9 @@ def call(d, identity, op, **args):
     return ask(up(d).home, op, args, identity)
 
 
-def opened(d, run, pid=None):
-    """open_run as the driver (SVC-34): the run's id, its process (this one, unless named), its
-    environment, and a value for each further arg the service's open_run requires."""
-    with up(d).wire() as w:
-        hello = ok(w.call("hello"))
-    declared = (hello["ops"].get("open_run") or {}).get("args") or {}
-    args = {name: SAMPLE[a["type"]] for name, a in declared.items() if a.get("required")}
-    args.update(run=run, pid=pid or os.getpid(), env={"HOME": str(d.home), "PATH": os.environ["PATH"]})
-    ok(ask(d.home, "open_run", args), f"open_run {run}")
+def opened(d, run):
+    """The run opened by the driver (SVC-34) and held open as its process holds it (SVC-76), until let_go()."""
+    ok(open_run(up(d).home, run, {"HOME": str(d.home), "PATH": os.environ["PATH"]}, DATA), f"open_run {run}")
 
 
 def args_of(op, key="k"):
@@ -89,21 +82,6 @@ def test_SVC_02_the_plugin_data_service_declares_its_user_unit_in_its_own_servic
     assert isinstance(found.get("description"), str) and found["description"].strip(), found
     assert isinstance(found.get("command"), str) and found["command"].strip(), found
 
-
-def test_SVC_10_SVC_12_the_plugin_data_daemon_listens_in_plugin_data_under_HOME_whatever_XDG_STATE_HOME(home):
-    """SVC-10, SVC-12: $HOME/.local/state/claude-sandbox/plugin-data/daemon.sock (0600, its directory
-    0700), whatever XDG_STATE_HOME says."""
-    d = Daemon(home, {**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "elsewhere")}, name=DATA,
-               folder=data_folder())
-    try:
-        d.start()
-        sock = home / STATE / "plugin-data/daemon.sock"
-        assert stat.S_ISSOCK(sock.lstat().st_mode), f"no socket at {sock}"
-        assert stat.S_IMODE(sock.lstat().st_mode) == 0o600
-        assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
-        assert not (home / "elsewhere").exists() or not list((home / "elsewhere").rglob("*.sock"))
-    finally:
-        d.stop()
 
 
 def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_plugins_and_polling_jobs(data):
@@ -242,7 +220,7 @@ def test_DATA_04_a_runs_working_copies_go_as_it_closes_and_its_entries_stay(data
     for scope in ("run", "plugin"):
         ok(call(data, KEEPER, "put", scope=scope, key="key", data="kept"))
         paths[scope] = Path(ok(call(data, KEEPER, "path", scope=scope, key="key")))
-    ok(ask(data.home, "close_run", {"run": RUN}))
+    ok(close_run(data.home, RUN, DATA))
     assert not paths["run"].exists(), "DATA-04, SVC-35: the closed run's working copy is still there"
     ok(call(data, "plugin:keeper", "put", scope="plugin", key="key", data="later"))
     assert paths["plugin"].read_text() == "later", "DATA-04: the copy of the plugin's own entry is not in step any more"
@@ -378,36 +356,72 @@ def test_DATA_08_SVC_35_a_runs_entries_outlast_its_close_and_are_there_when_it_i
     plugin reaches them as before."""
     opened(data, RUN)
     put_both(data)
-    ok(ask(data.home, "close_run", {"run": RUN}))
+    ok(close_run(data.home, RUN, DATA))
     assert kept(data), "DATA-08: the run's entries went with its close"
     opened(data, RUN)
     assert ok(call(data, KEEPER, "get", scope="run", key="k")) == "r", "DATA-08: not there on the resume"
 
 
 def test_DATA_08_SVC_34_a_runs_entries_outlast_its_process(data):
-    """DATA-08, SVC-34: the run's process ends (no close_run): the run closes within 10 s (its plugin
+    """DATA-08, SVC-34: the run's process goes (its hold on the run ended, no close_run): the run closes within 10 s (its plugin
     refused, SVC-31), its entries kept."""
-    process = subprocess.Popen(["sleep", "300"])
-    try:
-        opened(data, RUN, pid=process.pid)
-        put_both(data)
-    finally:
-        process.kill()
-        process.wait()
-    assert until(lambda: "error" in call(data, KEEPER, "get", scope="run", key="k"), 15), \
+    opened(data, RUN)
+    put_both(data)
+    let_go(data.home, RUN, DATA)
+    assert until(lambda: "error" in call(data, KEEPER, "get", scope="run", key="k"), 25), \
         "SVC-34: the run was not closed within 10 s of its process ending"
     assert kept(data), "DATA-08: the run's entries went with its process"
 
 
 def test_DATA_08_SVC_37_entries_outlast_the_daemons_restart(data):
     """DATA-08, SVC-37: the daemon killed and started again: the run's entries and the plugin's own are
-    there, and the run (its process still runs) is taken back."""
+    there, and the run is taken back (its process has 30 s to take hold of it again)."""
     opened(data, RUN)
     put_both(data)
     data.kill()
     data.start()
     assert kept(data), "DATA-08: the entries went with the daemon"
     assert ok(call(data, KEEPER, "get", scope="run", key="k")) == "r", "SVC-37: the run was not taken back"
+
+
+# --- DATA-13: which of its runs are open ------------------------------------------------------------------
+
+def test_DATA_13_runs_answers_the_plugins_runs_and_whether_each_is_open_and_nothing_else(data):
+    """DATA-13: `runs` answers {run: whether it is open here} for each run it keeps an entry of the asking plugin of, to the
+    plugin of a run and to its code without one alike: an open run and one that was closed, not a run without an entry of
+    the plugin's, nor another plugin's; nothing of the entries; and none of it to the driver (SVC-27)."""
+    for run in (RUN, OTHER, CLOSED):
+        opened(data, run)
+    ok(call(data, KEEPER, "put", scope="run", key="k", data="a-secret-of-keepers"))
+    ok(call(data, f"plugin:keeper@{OTHER}", "append", scope="run", key="log", line="x"))
+    ok(call(data, f"plugin:other@{CLOSED}", "put", scope="run", key="k", data="theirs"))
+    ok(call(data, KEEPER, "put", scope="plugin", key="own", data="p"))
+    ok(close_run(data.home, OTHER, DATA))
+    for who in (KEEPER, "plugin:keeper"):
+        said = ok(call(data, who, "runs"), f"DATA-13: {who}")
+        assert said == {RUN: True, OTHER: False}, f"DATA-13: {who}: {said}"
+    assert ok(call(data, "plugin:other", "runs")) == {CLOSED: True}
+    assert ok(call(data, "plugin:nobody", "runs")) == {}
+    ok(call(data, KEEPER, "remove", scope="run", key="k"))
+    assert ok(call(data, "plugin:keeper", "runs")) == {OTHER: False}, "DATA-13: a run it keeps no entry of any more"
+    error(ask(data.home, "runs", {}, None), "refused")
+
+
+def test_DATA_13_PLG_53_a_hook_and_a_source_ask_for_their_runs(cred):
+    """DATA-13, PLG-53: `run.data.runs()` in a run's hook: its own run, open; `view.data.runs()` in the plugin's source, once
+    the run is over: the run, not open."""
+    from support.plugins import view_env, view_of
+    cred.plugin("asker", COMMON + """
+def register(api):
+    api.on_start(lambda run: (run.data.put("run", "k", "v"), log(what="runs", got=tried(run.data.runs))))
+    api.source("runs", 60, lambda view: {"notes": ["runs " + json.dumps(view.data.runs())]})
+""")
+    done = cred.ok(cred("asker"))
+    [said] = [e["got"] for e in done.log if e["what"] == "runs"]
+    assert set(said) == {"ok"} and list(said["ok"].values()) == [True], f"DATA-13: {said}"
+    [run] = said["ok"]
+    notes = view_of(view_env(cred.sb, {}))["notes"]
+    assert f'runs {json.dumps({run: False})}' in notes, f"DATA-13: the source was told {notes}"
 
 
 def test_DATA_08_SVC_36_forget_run_removes_the_runs_entries_and_keeps_the_plugins_own(data):
@@ -419,7 +433,7 @@ def test_DATA_08_SVC_36_forget_run_removes_the_runs_entries_and_keeps_the_plugin
     ok(call(data, f"plugin:keeper@{OTHER}", "put", scope="run", key="k", data="theirs"))
     ok(call(data, KEEPER, "put", scope="run", key="deep/forgotten", data="forget-me-77"))
     file = Path(ok(call(data, KEEPER, "path", scope="run", key="deep/forgotten")))
-    ok(ask(data.home, "close_run", {"run": RUN}))
+    ok(close_run(data.home, RUN, DATA))
     ok(ask(data.home, "forget_run", {"run": RUN}))
     poll = "plugin:keeper"
     assert "ok" not in call(data, poll, "get", scope="run", key="k", run=RUN), "SVC-36: the run's entry is still answered"

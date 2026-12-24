@@ -260,11 +260,24 @@ def test_scripts_run_directly_are_executable_in_git():
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
     direct = ["run.sh", "drivers/cli/run.sh", "install.sh", "drivers/web/serve.sh", "drivers/web/main.py", "src/services/sandbox/host/holder.py", "src/services/sandbox/host/daemon.py",
               "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
-              "src/interfaces/agent/host/hooks.py", "drivers/web/serve-oauth.py", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
+              "src/interfaces/driver/host/executor.py", "drivers/web/serve-oauth.py", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
         path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")
         or re.match(r"plugins/.+/mint\.py$", path)]  # a host/*.sh would be sourced, not run
     for path in direct:  # a symlink runs its target, which is listed too
         assert modes[path] in ("100755", "120000"), path
+
+
+def test_SVC_73_each_service_declares_a_port_of_its_own():
+    """SVC-73: `port`, a number from 1024 to 32767 (the kernel hands none of them to an outgoing connection), no two the same."""
+    ports, wrong = {}, []
+    for file in sorted(REPO.glob("src/services/*/service.json")):
+        name, port = str(file.relative_to(REPO)), json.loads(file.read_text()).get("port")
+        if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 32767:
+            wrong.append(f"{name}: port {port!r} is none from 1024 to 32767")
+        elif port in ports:
+            wrong.append(f"{name}: port {port} is {ports[port]}'s too")
+        ports.setdefault(port, name)
+    assert not wrong, "\n".join(wrong)
 
 
 def test_example_project_config_is_accepted(sb):

@@ -39,7 +39,7 @@ from pathlib import Path
 from common.host import say
 from services.credproxy.host.proxy import auth_file_in
 
-from .client import Client, Error, sign
+from .client import Client, Error, token_of
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 CHECK = Path(__file__).resolve().parent / "provider.py"
@@ -57,8 +57,8 @@ class CredentialProxy:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, pid: int, env: dict, job: list | None = None) -> dict:
-        return self.client.call("open_run", run=run, pid=pid, env=env, job=None if job is None else list(job))
+    def open_run(self, run: str, env: dict) -> dict:
+        return self.client.call("open_run", run=run, env=env)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)
@@ -82,7 +82,7 @@ def service(helpers) -> CredentialProxy:
     if opener is not None:
         opener()
     try:
-        return CredentialProxy(sign(helpers.identity(), helpers.env), helpers.env)
+        return CredentialProxy(token_of(helpers.identity(), helpers.env), helpers.env)
     except Error as e:
         helpers.die(e.message)
 
@@ -126,7 +126,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     def stop():
         # The run is over (its exit hooks run once the container is gone): its route set goes.
         try:
-            CredentialProxy(sign(helpers.identity(), helpers.env), helpers.env).stop(instance)
+            proxy.stop(instance)
         except Error:
             pass  # the run's close stops it as well
     helpers.on_exit(stop)

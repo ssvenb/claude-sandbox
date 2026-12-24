@@ -4,7 +4,8 @@ else the one the driver interface's client starts, views.connect()) and the proj
 import json
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
+from acceptance.services import host_environment, needs_services
 
 from interfaces.driver.host import views
 
@@ -27,6 +28,7 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
     """`view_of(host_tokens)`: project "project" whose group's file holds token-auth's `hostTokens`
     as given (as if edited by hand), a plugin.py whose source says the github-app token its view
     gets, the real token-auth whose App's minter says "tok"; the polling service started on it."""
+    needs_services()
     root = sb.tmp / "plugins"
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
@@ -47,19 +49,10 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
         for name, value in sb._env({}).items():
             monkeypatch.setenv(name, value)
         host_environment(sb.home, sb._env({}))
-        c = views.connect() if as_unit() else views.connect(short_tmp / "poll")
+        c = views.connect()
         started.append(c)
         return c
     yield start
-    if as_unit():
-        return  # HOME's daemon, stopped with the test by the services' autouse fixture
-    for c in started:
-        c.spawn = False
-        try:
-            c.shutdown()
-            break
-        except (views.Failed, views.Refused):
-            pass
 
 
 @pytest.mark.parametrize("bad", [

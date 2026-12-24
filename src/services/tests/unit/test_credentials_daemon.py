@@ -1,83 +1,53 @@
 """The credentials service's daemon (src/services/credentials/host/daemon.py), served in this process,
-its jobs a stand-in for the driver interface's command: a run's credentials put and removed
+its jobs answered by job executors of the test's own (conftest.py's `play`): a run's credentials put and removed
 (CRED-02..CRED-05), its timed ones minted and refreshed (CRED-06, TOK-09..TOK-19), tokens answered and
 reused (CRED-11, CRED-12, CRED-15); and its typed wrappers (client.py, SVC-48)."""
-import json
-import os
 import shutil
 import stat
-import sys
-import tempfile
 import threading
+import types
 from pathlib import Path
 
 import pytest
 
+from acceptance.services import token
 from services.credentials.host import daemon as credentials_daemon
 from interfaces.service.host.credentials import Credentials, wrong_declaration
 from services.credentials.host.tokens import TokenError
-from services.interface import wire
-from services.interface.server import Error, jobs
+from services.interface.server import Error
 
-KEY = b"k" * 32
 RUN = "0a1b2c"
-
-# The driver interface's jobs, stood in for: each kind answers what $JOBS (a JSON file) says for it,
-# and logs its argv, its token and its environment's RUN_VAR to $JOB_LOG.
-JOB = r"""
-import json, os, sys
-kind, args = sys.argv[1], sys.argv[2:]
-with open(os.environ["JOB_LOG"], "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "token": os.environ.get("SANDBOX_SERVICE_TOKEN"),
-                        "run_var": os.environ.get("RUN_VAR")}) + "\n")
-said = json.load(open(os.environ["JOBS"])).get(" ".join([kind, *args]))
-if isinstance(said, dict) and "fail" in said:
-    sys.stderr.write(said["fail"] + "\n")
-    sys.exit(1)
-if isinstance(said, dict) and "warn" in said:
-    sys.stderr.write(said["warn"] + "\n")
-    said = said["value"]
-print(json.dumps(said))
-"""
 
 
 @pytest.fixture
-def svc(monkeypatch):
-    home = Path(tempfile.mkdtemp(prefix="cd-", dir="/tmp"))
-    (home / ".config/claude-sandbox").mkdir(parents=True)
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={os.environ['PATH']}\n")
-    (home / ".config/claude-sandbox/environment").chmod(0o600)
-    (home / wire.STATE).mkdir(parents=True, mode=0o700)
-    (home / wire.STATE / wire.KEY).write_bytes(KEY)
-    (home / wire.STATE / wire.KEY).chmod(0o600)
-    (home / "job.py").write_text(JOB)
-    jobs_file, log = home / "jobs.json", home / "jobs.log"
-    jobs_file.write_text("{}")
-    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
-    monkeypatch.setenv("JOBS", str(jobs_file))  # a project's jobs run with the daemon's own environment
-    monkeypatch.setenv("JOB_LOG", str(log))
-    service = credentials_daemon.Credentials()
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    service.start(env)
-    threading.Thread(target=service.serve, daemon=True).start()
+def svc(home, env, serve, play):
+    """The daemon and its callers. A job answers what `svc.answers` says for its kind and arguments, {"warn", "value"} with
+    a word on its standard error, {"fail": why} failing so; `svc.log()`: the starts of all of them, the run's executor's
+    and the user's, each with its `argv`."""
+    s = types.SimpleNamespace(service=serve(credentials_daemon.Credentials()), home=home, env=env, said={}, started=[])
+    s.run_env = {**env, "RUN_VAR": "r"}
 
-    class Svc:
-        pass
-    s = Svc()
-    s.service, s.home, s.env = service, home, env
-    s.job = [sys.executable, str(home / "job.py")]
-    s.run_env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_VAR": "r", "JOBS": str(jobs_file), "JOB_LOG": str(log)}
-    s.answers = lambda said: jobs_file.write_text(json.dumps(said))
-    s.log = lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    def answer(job):
+        argv = [job["kind"], *job["args"]]
+        s.started.append({**job, "argv": argv})
+        said = s.said.get(" ".join(argv))
+        if isinstance(said, dict) and "fail" in said:
+            raise SystemExit(said["fail"])
+        return (said["value"], said["warn"] + "\n") if isinstance(said, dict) and "warn" in said else said
+    s.play = lambda identity: play("credentials", answer, identity)
+    s.answers = lambda said: setattr(s, "said", said)
+    s.log = lambda: list(s.started)
     s.driver = Credentials(None, env)
-    s.as_ = lambda identity: Credentials(wire.sign(identity, KEY), env)
-    yield s
-    service.stop()
-    shutil.rmtree(home, ignore_errors=True)
+    s.as_ = lambda identity: Credentials(token(home, identity), env)
+    s.play("executor")
+    return s
 
 
 def opened(s, credentials=(), providers=()):
-    return s.driver.open_run(RUN, os.getpid(), s.run_env, s.job, list(credentials), list(providers))
+    """The run opened, its executor connected."""
+    said = s.driver.open_run(RUN, s.run_env, list(credentials), list(providers))
+    s.play(f"executor@{RUN}")
+    return said
 
 
 # --- put and remove (CRED-01..CRED-05) -----------------------------------------------------------------
@@ -167,9 +137,9 @@ def test_the_first_mint_runs_each_as_a_job_of_its_owner_with_the_runs_environmen
     assert done["credentials"] == ["tok"] and done["said"] == "heads up\n" and "log" not in done  # no refresh log (TOK-17)
     assert (Path(said["credentials"]) / "tok").read_text() == "t-1" and not (Path(said["credentials"]) / "none").exists()
     jobs_ = {tuple(e["argv"]): e for e in svc.log()}
-    assert jobs_[("mint", "plugin", "p", "tok")]["token"] == wire.sign(f"plugin:p@{RUN}", KEY)
-    assert jobs_[("mint", "agent", "a", "none")]["token"] == wire.sign(f"agent:a@{RUN}", KEY)
-    assert {e["run_var"] for e in jobs_.values()} == {"r"}
+    for argv, who in ((("mint", "plugin", "p", "tok"), f"plugin:p@{RUN}"), (("mint", "agent", "a", "none"), f"agent:a@{RUN}")):
+        assert jobs_[argv]["tokens"] == {who: token(svc.home, who)} and jobs_[argv]["timeout"] == 10
+    assert all(e["env"] == svc.run_env for e in jobs_.values())
 
 
 def test_a_first_mint_that_fails_fails_naming_its_owner_and_credential(svc):
@@ -264,7 +234,6 @@ def test_a_failing_refresh_warns_once_a_reason_retries_at_debug_and_says_its_rec
 def test_a_run_closing_and_a_refresher_take_turns_with_the_failure_records(svc):
     """A run's close drops its refreshes' failure records while another run's refresher may add one
     (a dict changing size under the close's look raised RuntimeError): both wait for one lock."""
-    import threading
     svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
     opened(svc, credentials=DECLARED)
     svc.driver.mint(RUN)
@@ -301,7 +270,7 @@ def test_a_runs_token_is_the_first_provider_that_answers_each_a_job(svc):
     assert p.has_token("x") and not p.has_token("y")
     asked = [e["argv"] for e in svc.log()]
     assert asked.count(["provide", "b", "x", "all"]) == 1  # CRED-12: reused
-    assert [e["token"] for e in svc.log() if e["argv"][:2] == ["provide", "b"]][0] == wire.sign(f"plugin:b@{RUN}", KEY)
+    assert [e["tokens"] for e in svc.log() if e["argv"][:2] == ["provide", "b"]][0] == {f"plugin:b@{RUN}": token(svc.home, f"plugin:b@{RUN}")}
 
 
 def test_a_failing_providers_token_error_holds_all_it_wrote_to_its_stderr(svc):
@@ -320,12 +289,14 @@ def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from
                  "provide a x repo": {"token": "r-1", "reuse": 2400}})
     opened(svc, providers=PROVIDERS)
     view = svc.as_("plugin:c")
-    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    assert view.token("x", project="proj") == "v-1"
     assert svc.as_(f"plugin:c@{RUN}").token("x") == "r-1"  # CRED-15: never the view's
-    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    assert view.token("x", project="proj") == "v-1"
     assert [e["argv"][0] for e in svc.log()] == ["catalog", "view-provide", "provide", "catalog"]  # reused: its catalog alone
-    assert [e["token"] for e in svc.log()][1] == wire.sign("plugin:a", KEY)
-    with pytest.raises(Error, match="project, job") as e:
+    catalog, provide = svc.log()[:2]
+    assert catalog["tokens"] == {} and provide["tokens"] == {"plugin:a": token(svc.home, "plugin:a")}
+    assert "env" not in catalog and "env" not in provide  # SVC-44: the user's executor's own
+    with pytest.raises(Error, match="names its project") as e:
         view.token("x")
     assert e.value.kind == "bad_request"
 
@@ -339,13 +310,13 @@ def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
                  "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
     view = svc.as_("plugin:c")
-    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    assert view.token("x", project="proj") == "v-1"
     svc.answers({"catalog proj": {"ok": {"providers": [], **files}}})
-    assert view.token("x", project="proj", job=svc.job) is None
+    assert view.token("x", project="proj") is None
     project.write_text("2")
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
                  "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
-    assert view.token("x", project="proj", job=svc.job) == "v-2"
+    assert view.token("x", project="proj") == "v-2"
 
 
 def test_a_projects_token_is_reused_when_its_files_are_written_again_unchanged(svc, tmp_path):
@@ -356,18 +327,18 @@ def test_a_projects_token_is_reused_when_its_files_are_written_again_unchanged(s
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [1, 4, 1]}}},
                  "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
     view = svc.as_("plugin:c")
-    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    assert view.token("x", project="proj") == "v-1"
     project.unlink()
     project.write_text("same")
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [2, 4, 2]}}},
                  "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
-    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    assert view.token("x", project="proj") == "v-1"
 
 
 def test_a_reused_token_is_kept_in_memory_alone(svc):
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS}}, "view-provide proj a x repo": {"token": "secret-v", "reuse": 2400}})
-    svc.as_("plugin:c").token("x", project="proj", job=svc.job)
-    assert not [p for p in svc.home.rglob("*") if p.is_file() and b"secret-v" in p.read_bytes() and p.name != "jobs.json"]
+    svc.as_("plugin:c").token("x", project="proj")
+    assert not [p for p in svc.home.rglob("*") if p.is_file() and b"secret-v" in p.read_bytes()]
 
 
 # --- the declarations' bounds (CRED-07) --------------------------------------------------------------------

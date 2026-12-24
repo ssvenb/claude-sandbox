@@ -5,7 +5,7 @@ live sessions on the event's branch, as each session's role's `triggers` in `rol
 
 The whole way, with no orchestrator run open at all (ORC-271): HOME's sandbox service (the session
 daemon, tests/stubs/chat_run.py standing in for each run), HOME's polling service (a stand-in job's,
-support.poll: the plugins are tested on their own) whose source `github/pulls` of project app has an
+acceptance/polling.py: the plugins are tested on their own) whose source `github/pulls` of project app has an
 events function answering what the test has it emit, and HOME's delegation service and orchestrator
 driver (drivers/orchestrator), each a process of its own. Sessions are started as the web UI starts them
 (`held.run`), each run's record (SET-82) written as run.sh writes it when the run is created. What a
@@ -19,11 +19,13 @@ import sys
 import time
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 from acceptance.delegation_service import Delegating, run_env
-from acceptance.services import SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
+from acceptance.polling import Served
+from acceptance.services import host_environment, SANDBOX, STATE, alive, prepare, service_daemon  # noqa: F401  alive: for the tests
 from interfaces.driver.host import sessions
+from acceptance.services import needs_services
 
 STUB = REPO / "tests/stubs/chat_run.py"
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -54,7 +56,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     `hub.sent(sid)`: what the session was sent after its task; `hub.restart()`: the delegation
     service and the orchestrator driver started anew (`hub.service`, a Delegating); `hub.err()`: the
     driver's log so far; `hub.served`: the polling service."""
-    from support.poll import Served
+    needs_services()
     settings = tmp_path / "settings"
     (settings / "projects").mkdir(parents=True)
     (settings / "groups").mkdir()
@@ -82,7 +84,7 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
     if daemon is not None:
         request.addfinalizer(daemon.stop)
     (tmp_path / "poll").mkdir()
-    served = Served(tmp_path / "poll", monkeypatch, env=dict(os.environ))
+    served = Served(tmp_path / "poll", monkeypatch, dict(os.environ))
     request.addfinalizer(served.stop)
     world = served.world
     world.project("app", sources=(("github", "pulls", 3600),))
@@ -103,12 +105,8 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
         try:
             for s in held.list():
                 held.remove(s["id"])
-        finally:
-            held.spawn = False
-            try:
-                held.shutdown()
-            except Exception:  # noqa: BLE001 - HOME's sandbox service, stopped by its finalizer
-                pass
+        except Exception:  # noqa: BLE001 - HOME's sandbox service, gone before
+            pass
     request.addfinalizer(cleanup)
 
     def roles(given):

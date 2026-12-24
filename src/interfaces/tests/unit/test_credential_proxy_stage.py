@@ -45,7 +45,7 @@ class Proxy:
 def proxy(monkeypatch, tmp_path):
     stood = Proxy(tmp_path / "credproxy")
     monkeypatch.setattr(serve, "CredentialProxy", stood)
-    monkeypatch.setattr(serve, "sign", lambda identity, env: f"{identity}.sig")
+    monkeypatch.setattr(serve, "token_of", lambda identity, env: f"{identity}.sig")
     return stood
 
 

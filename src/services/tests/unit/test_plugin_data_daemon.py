@@ -2,15 +2,14 @@
 and its typed wrappers (client.py, SVC-48): entries per plugin in the scopes run and plugin (DATA-01..
 DATA-05), the key rules and the size limit (DATA-06, DATA-07), a run's entries kept past its close
 until forget_run (DATA-08), the files' modes (DATA-12)."""
-import os
-import shutil
 import stat
-import tempfile
 import threading
+import types
 from pathlib import Path
 
 import pytest
 
+from acceptance.services import token
 from interfaces.service.host import client as service_client
 from services.interface import wire
 from services.interface.server import Error
@@ -18,34 +17,16 @@ from services.plugin_data.host import daemon as data_daemon
 from interfaces.service.host.plugin_data import PluginData
 from services.plugin_data.host.entries import ENTRY_MAX, key_ok
 
-KEY = b"k" * 32
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
 
 
 @pytest.fixture
-def svc():
-    home = Path(tempfile.mkdtemp(prefix="pd-", dir="/tmp"))
-    (home / ".config/claude-sandbox").mkdir(parents=True)
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={os.environ['PATH']}\n")
-    (home / ".config/claude-sandbox/environment").chmod(0o600)
-    (home / wire.STATE).mkdir(parents=True, mode=0o700)
-    (home / wire.STATE / wire.KEY).write_bytes(KEY)
-    (home / wire.STATE / wire.KEY).chmod(0o600)
-    service = data_daemon.PluginData()
-    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
-    service.start(env)
-    threading.Thread(target=service.serve, daemon=True).start()
-
-    class Svc:
-        pass
-    s = Svc()
-    s.service, s.home, s.env = service, home, env
+def svc(home, env, serve):
+    s = types.SimpleNamespace(service=serve(data_daemon.PluginData()), home=home, env=env)
     s.driver = PluginData(None, env)
-    s.as_ = lambda identity: PluginData(wire.sign(identity, KEY), env)
-    s.open = lambda run=RUN: s.driver.open_run(run, os.getpid(), env)
-    yield s
-    service.stop()
-    shutil.rmtree(home, ignore_errors=True)
+    s.as_ = lambda identity: PluginData(token(home, identity), env)
+    s.open = lambda run=RUN: s.driver.open_run(run, env)
+    return s
 
 
 @pytest.mark.parametrize("key, ok", [
@@ -60,7 +41,7 @@ def test_a_key_is_1_to_200_of_its_characters_not_starting_with_a_dot_dash_or_sla
 def test_hello_names_the_service_and_its_ops_for_plugins_and_polling_jobs(svc):
     hello = svc.driver.client.hello()
     assert hello["service"] == "plugin-data"
-    for op in ("put", "get", "list", "remove", "append", "path"):
+    for op in ("put", "get", "list", "remove", "append", "path", "runs"):
         assert hello["ops"][op]["callers"] == ["plugin", "poll"], op
 
 
@@ -118,7 +99,7 @@ def test_a_working_copy_follows_its_entry_by_whoever_it_is_changed(svc, scope):
     assert path.read_text() == "3" and [p.name for p in path.parent.iterdir()] == ["a"]
 
 
-def test_a_restarted_daemon_goes_on_with_an_open_runs_copies_and_leaves_no_other(svc):
+def test_a_restarted_daemon_goes_on_with_an_open_runs_copies_and_leaves_no_other(svc, serve):
     """DATA-04, SVC-37: the run's programs have their paths; the plugin's own copies end with the daemon, and
     so does what a polling job was given of a run that had closed."""
     svc.open()
@@ -132,15 +113,10 @@ def test_a_restarted_daemon_goes_on_with_an_open_runs_copies_and_leaves_no_other
     assert [p.read_text() for p in paths] == ["1", "1", "closed"]
     svc.service.stop()
     paths[0].write_text("behind")
-    again = data_daemon.PluginData()
-    again.start(svc.env)
-    threading.Thread(target=again.serve, daemon=True).start()
-    try:
-        assert [p.exists() for p in paths] == [True, False, False] and paths[0].read_text() == "1"
-        me.put("run", "k", "2")
-        assert paths[0].read_text() == "2"
-    finally:
-        again.stop()
+    serve(data_daemon.PluginData())
+    assert [p.exists() for p in paths] == [True, False, False] and paths[0].read_text() == "1"
+    me.put("run", "k", "2")
+    assert paths[0].read_text() == "2"
 
 
 def test_a_change_on_its_way_as_the_run_closes_makes_no_copy_anew(svc, monkeypatch):
@@ -252,6 +228,19 @@ def test_a_runs_entries_outlast_its_close_and_the_daemons_restart_until_forget_r
     svc.driver.forget_run(RUN)
     assert not svc.service.run_dir(RUN).exists() and poll.list("run") == {}
     assert poll.get("plugin", "k") == "p"
+
+
+def test_DATA_13_a_plugin_is_told_its_runs_and_whether_each_is_open_nothing_of_anothers(svc):
+    for run, plugin in ((RUN, "keeper"), (OTHER, "keeper"), ("ffffff-00000000", "other")):
+        svc.open(run)
+        svc.as_(f"plugin:{plugin}@{run}").put("run", "k", "secret")
+    svc.driver.close_run(OTHER)
+    assert svc.as_("plugin:keeper").runs() == svc.as_(f"plugin:keeper@{RUN}").runs() == {RUN: True, OTHER: False}
+    svc.driver.forget_run(OTHER)
+    assert svc.as_("plugin:keeper").runs() == {RUN: True} and svc.as_("plugin:third").runs() == {}
+    with pytest.raises(Error, match="it is a plugin's") as e:  # DATA-11: an agent of a plugin's name has no entries
+        svc.as_("agent:keeper").runs()
+    assert e.value.kind == "refused"
 
 
 def test_the_client_names_the_plugin_data_services_unit_from_its_folder():

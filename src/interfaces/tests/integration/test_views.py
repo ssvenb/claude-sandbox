@@ -1,16 +1,16 @@
-"""The polling service started for real by the driver interface's client (views.connect()): a
-process of its own, through the host services' environment file, running the driver interface's
-jobs on a project with plugins of both kinds (POLL-01..POLL-25, SEC-30, INST-90, INST-91)."""
+"""The polling service as the driver interface's client (views.connect()) reaches it: a process of its
+own, through the host services' environment file, the user's job executor beside it running the driver interface's
+jobs on a project with plugins (POLL-01..POLL-25, SEC-30, JOB-01, INST-90, INST-91)."""
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import time
 
 import pytest
-from support.harness import REPO, host_environment
+from acceptance.services import host_environment
+from support.harness import REPO
 
 from interfaces.driver.host import views
 from services.poll.host import daemon
@@ -19,15 +19,15 @@ from services.poll.host import daemon
 def serving(sb, monkeypatch, pending):
     """views.connect() to HOME's polling service, which its unit runs (POLL-01: no client starts one;
     the autouse fixture starts it as the unit does, from the test's checkout), as a client of sb.env as it
-    is now; `.daemon()` that service's daemon (acceptance.services' Daemon), to stop and start again."""
-    sb.env["SANDBOX_POLL_IDLE"] = "30"
+    is now; `.daemon()` that service's daemon (acceptance.services' Daemon), to stop and start again; `.again()` it and the
+    user's job executor, whose environment its jobs have (POLL-21), restarted (an update)."""
     for name, value in sb._env({}).items():
         monkeypatch.setenv(name, value)
 
     def connect(**env):
         return views.connect(env={**os.environ, **env} if env else None)
-    connect.folder = daemon.state_dir({"HOME": str(sb.home)})
     connect.daemon = lambda: pending.poll
+    connect.again = lambda: pending.polling_again(sb._env({}))
     return connect
 
 
@@ -47,14 +47,11 @@ def until(check, timeout=20.0):
 
 
 def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
-    """POLL-01, POLL-03, POLL-13..POLL-16, PLG-17: HOME's, in a directory only the user reaches
-    (POLL-23); the view of every plugin's part, mapped by a later plugin's filter (no tie: PLG-67), pushed once in."""
+    """POLL-01, POLL-03, POLL-13..POLL-16, PLG-17: HOME's, at its address; the view of every plugin's part,
+    mapped by a later plugin's filter (no tie: PLG-67), pushed once in."""
     v = service()
     first = v.get("project")
     assert first["described"] is False and first["notes"] == [daemon.NOT_DESCRIBED]
-    folder = service.folder
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert stat.S_IMODE((folder / "daemon.sock").stat().st_mode) == 0o600
     held = v.hold()
     held.subscribe("project")
     view = until(lambda: next(m["view"] for m in held if "view" in m and m["view"]["lists"] and m["view"]["run_items"]))
@@ -89,7 +86,7 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
     with pytest.raises(views.Refused, match=re.escape(f"settings directory is {elsewhere.resolve()}, the polling service's {mine}")):
         service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
-              "c = views.connect(%r); c.refresh('project'); print(json.dumps(c.get('project')['notes']))") % (str(REPO / "src"), str(service.folder))
+              "c = views.connect(); c.refresh('project'); print(json.dumps(c.get('project')['notes']))") % str(REPO / "src")
     done = subprocess.run([sys.executable, "-c", script], env={**os.environ, "CLIENT_ONLY": "1"},
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
@@ -97,12 +94,12 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
 
 
 def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_without_it(service, sb, polled):
-    """INST-90, INST-91: the settings directory the file names, over the one it was started with."""
+    """INST-90, INST-91, JOB-04: the settings directory the file names, over the one it (and the job executor) was started with."""
     other = sb.tmp / "other-settings"
     (other / "projects").mkdir(parents=True)
     (other / "projects/elsewhere.json").write_text((sb.tmp / "project.json").read_text())
     host_environment(sb.home, {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(other)})
-    service.daemon().start()  # its unit restarted (an update): the file as it is now
+    service.again()  # their units restarted (an update): the file as it is now
     with pytest.raises(views.Refused, match=re.escape(f"the polling service's {other.resolve()}")):
         service().get("project")
     assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False

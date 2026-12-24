@@ -1,6 +1,6 @@
 """REQUIREMENTS.md › Services › The sandbox service: the runs' records and the agents' last offers (SBX-17, SBX-18),
 one sweep at a time (SBX-19), what forget_run leaves of a run (SVC-36), where the records lie (SVC-10, STO-12,
-SEC-93), and the plugins an open run started with (WEB-305). Asked on the service's socket as the driver interface asks (acceptance/services.py). The wire, whose terms
+SEC-93), and the plugins an open run started with (WEB-305). Asked at the service's address as the driver interface asks (acceptance/services.py). The wire, whose terms
 are the storage port's (ARCHITECTURE.md › The storage port), as `runtime` has the runtime port's:
 
     records {"op": "record.get" | "record.put" | "record.remove" | "record.list", "args": {<field>: …}}
@@ -20,7 +20,8 @@ import threading
 
 import pytest
 
-from acceptance.services import SANDBOX, STATE, ask, manifest_file, until
+from acceptance.services import (ADDRESSES, SANDBOX, STATE, TOKENS, ask, close_run, manifest_file, open_run, shown,
+                                 token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -129,8 +130,7 @@ def test_SBX_17_the_records_outlast_the_daemon(records):
 @pytest.mark.parametrize("op", ["records", "sweep"])
 def test_SBX_17_SBX_19_no_plugin_and_no_agent_may_ask(records, op, who):
     """SBX-17, SBX-19, SVC-27: a run's plugin, its agent and a polling job are refused both ops, naming them."""
-    said = ask(records.home, "open_run", {"run": RUN, "pid": os.getpid(), "env": {}, "agent": "mine",
-                                          "plugins": [{"name": "p", "sibling": False}]}, name=SANDBOX[1])
+    said = open_run(records.home, RUN, {}, SANDBOX[1], agent="mine", plugins=[{"name": "p", "sibling": False}])
     assert "ok" in said, said
     args = {"op": "record.list", "args": {"collection": "run-records"}} if op == "records" else {}
     err = ask(records.home, op, args, who, name=SANDBOX[1]).get("error", {})
@@ -191,11 +191,10 @@ def test_SBX_18_of_two_that_change_one_record_at_once_neither_undoes_the_other(r
 
 # A process that asks for the sweep and holds it until it ends: what it was answered, then nothing.
 HOLDER = """import socket, sys
-s = socket.socket(socket.AF_UNIX)
-s.connect(sys.argv[1])
+s = socket.create_connection((sys.argv[1], int(sys.argv[2])))
 f = s.makefile("rb")
-for op in ("hello", "sweep"):
-    s.sendall(b'{"v":1,"op":"%s","args":{}}\\n' % op.encode())
+for asked in ('{"v":1,"op":"hello","args":{}}', '{"v":1,"op":"sweep","args":{},"token":"%s"}' % sys.stdin.readline().strip()):
+    s.sendall(asked.encode() + b"\\n")
     said = f.readline()
 print(said.decode().strip(), flush=True)
 f.readline()
@@ -211,9 +210,11 @@ def swept(records) -> dict:
 def test_SBX_19_while_one_holds_the_sweep_another_is_refused_until_the_first_is_gone(records, how):
     """SBX-19: a process holds the sweep on its connection: two that ask for it meanwhile are refused, `conflict`;
     once that process has closed its connection, or was killed, it is there to be had again."""
-    holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(records.d.socket)], stdin=subprocess.DEVNULL,
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, *map(str, records.d.address)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True)
     try:
+        holder.stdin.write(token(records.home, "driver") + "\n")  # never on a command line (SVC-32)
+        holder.stdin.close()
         said = json.loads(holder.stdout.readline())
         assert "ok" in said, f"SBX-19: {said}"
         for _ in range(2):
@@ -233,7 +234,7 @@ def test_SVC_36_forget_run_removes_what_the_service_keeps_of_the_run_but_its_rec
     """SVC-36: forget_run of a run: nothing of it is left in the sandbox service's directory, and its record, which
     the driver interface removes itself, is there as it was."""
     version = records.ok("record.put", value=RECORD)
-    said = ask(records.home, "open_run", {"run": RUN, "pid": os.getpid(), "env": {}, "agent": "mine", "plugins": []}, name=SANDBOX[1])
+    said = open_run(records.home, RUN, {}, SANDBOX[1], agent="mine", plugins=[])
     assert "ok" in said, said
     assert (records.d.directory / "runs" / RUN).exists()
     for op in ("close_run", "forget_run"):
@@ -248,8 +249,7 @@ STARTED_WITH = {"ENABLED_PLUGINS": "git-workspace mermaid", "RUN_ID": RUN_ID, "G
 
 
 def opened(records, env, run=RUN) -> None:
-    said = ask(records.home, "open_run", {"run": run, "pid": os.getpid(), "env": env, "agent": "mine",
-                                          "plugins": [{"name": "p", "sibling": False}]}, name=SANDBOX[1])
+    said = open_run(records.home, run, env, SANDBOX[1], agent="mine", plugins=[{"name": "p", "sibling": False}])
     assert "ok" in said, said
 
 
@@ -285,7 +285,7 @@ def test_WEB_305_run_plugins_answers_null_where_no_such_run_is_open(records):
     opened(records, STARTED_WITH)
     never = run_plugins(records, f"{RUN_ID}-99999999")
     assert never == {"ok": None}, f"WEB-305: a run never opened: {never}"
-    assert "ok" in ask(records.home, "close_run", {"run": RUN}, name=SANDBOX[1])
+    assert "ok" in close_run(records.home, RUN, SANDBOX[1])
     closed = run_plugins(records)
     assert closed == {"ok": None}, f"WEB-305: a run that was closed: {closed}"
 
@@ -298,15 +298,19 @@ def test_WEB_305_SVC_27_run_plugins_is_refused_to_a_caller_that_is_not_the_drive
     assert err.get("kind") == "refused" and who in err["message"] and "run_plugins" in err["message"], f"WEB-305: {err}"
 
 
-def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records, tmp_path):
-    """WEB-305: the service client's run_plugins(run), given a folder that has the service's socket and none of its
-    files: the open run's plugins, and None once it is closed: it asks the service and reads no run.json."""
+def test_WEB_305_the_service_client_asks_the_service_for_a_runs_plugins(records):
+    """WEB-305: the service client's run_plugins(run), in an environment that names the service's address and a HOME with
+    the driver's token and nothing of the service's state: the open run's plugins, and None once it is closed: it
+    asks the service and reads no run.json."""
+    import shutil
     from interfaces.service.host import sandbox as client
-    (tmp_path / "daemon.sock").symlink_to(records.d.socket)
-    asked = client.Client(folder=tmp_path, env=records.d.env)
-    assert asked.list() == [], "the client does not reach the service through the folder"
+    elsewhere = records.home / "elsewhere"
+    (elsewhere / STATE).mkdir(parents=True, mode=0o700)
+    shutil.copy2(records.home / TOKENS["driver"], elsewhere / TOKENS["driver"])
+    asked = client.Client(env={**records.d.env, "HOME": str(elsewhere), ADDRESSES: f"sandbox={shown(records.d.address)}"})
+    assert asked.list() == [], "the client does not reach the service at its address"
     opened(records, STARTED_WITH)
     said = asked.run_plugins(RUN)
     assert said == ["git-workspace", "mermaid"], f"WEB-305: the client answered {said} of an open run"
-    assert "ok" in ask(records.home, "close_run", {"run": RUN}, name=SANDBOX[1])
+    assert "ok" in close_run(records.home, RUN, SANDBOX[1])
     assert asked.run_plugins(RUN) is None

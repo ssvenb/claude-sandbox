@@ -56,7 +56,7 @@ def held(tmp_path, monkeypatch):
                 return snapshot
             time.sleep(0.02)
         raise AssertionError(f"still {snapshot['status']}: {snapshot['events'][-3:]}")
-    c.start_run, c.until, c.tmp, c.daemon = start, until, tmp_path, service
+    c.start_run, c.until, c.tmp, c.daemon, c.dir = start, until, tmp_path, service, service.directory
     yield c
     try:
         if service.proc is None or service.proc.poll() is not None:
@@ -64,7 +64,7 @@ def held(tmp_path, monkeypatch):
         for s in c.list():
             c.remove(s["id"])
         for _ in range(250):
-            if not any(c.dir.glob("*/pid")):
+            if not any(c.dir.glob("*/meta.json")):
                 break
             time.sleep(0.02)
     finally:
@@ -93,8 +93,7 @@ def test_every_client_of_a_home_reaches_its_one_daemon(held):
         t.start()
     for t in threads:
         t.join(20)
-    assert said == ["sandbox"] * 8
-    assert (held.dir / "daemon.sock").exists() and (held.dir.stat().st_mode & 0o777) == 0o700  # yours alone
+    assert said == ["sandbox"] * 8 and (held.dir.stat().st_mode & 0o777) == 0o700  # yours alone
 
 
 def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(held):
@@ -182,13 +181,35 @@ def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_no
     assert not folder.exists() and held.list() == []
 
 
-def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_resume(held):
+def holder_of(sid) -> int:
+    """The holder of the session: the process that runs holder.py for it."""
+    for file in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            words = file.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if sid.encode() in words and any(w.endswith(b"/holder.py") for w in words):
+            return int(file.parent.name)
+    raise AssertionError(f"session {sid} has no holder")
+
+
+# The daemon, but that it gives a session's holder 1 s, not 30, to be back after it started (SBX-28).
+IMPATIENT = f"""
+import sys
+sys.path.insert(0, {str(REPO / "src")!r})
+from services.sandbox.host import daemon, sessions
+sessions.RESTARTED = 1.0
+sys.exit(daemon.Sandbox().main())
+"""
+
+
+def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_resume(held, monkeypatch):
     s = held.start_run()["session"]
     held.prompt(s["id"], "long")
     held.until(s["id"], lambda snap: snap["status"] == "working")
     folder = held.dir / s["id"]
-    child = int((folder / "pid").read_text())
-    holder = int(Path(f"/proc/{child}/stat").read_text().rsplit(")", 1)[1].split()[1])  # its child's parent
+    holder = holder_of(s["id"])
+    [child] = map(int, Path(f"/proc/{holder}/task/{holder}/children").read_text().split())
     held.daemon.kill()  # a reboot: the daemon, the holder and the sandbox go at once, without a word
     os.kill(holder, signal.SIGKILL)  # before its child, so it cannot say how that ended
     os.killpg(child, signal.SIGKILL)
@@ -199,12 +220,25 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
         except ProcessLookupError:
             break
     assert not (folder / "exit").exists()
+    monkeypatch.setattr(held.daemon, "argv", lambda: [sys.executable, "-c", IMPATIENT])
     held.daemon.start()
-    back = held.get(s["id"])  # the next daemon
+    back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]  # the next daemon waited for its holder
     assert (back["exit"], back["lost"], back["title"]) == (-1, True, "long")
     resumed = held.start_run(kind="--resume")["session"]
     held.until(resumed["id"], lambda snap: len(prompts(held)) == 2)
     assert "while you were working on your turn" in prompts(held)[1] and [x["id"] for x in held.list()] == [resumed["id"]]
+
+
+def test_SBX_27_what_a_session_prints_while_no_daemon_listens_is_all_there_with_the_next(held):
+    """Its holder looks for one again and again, and starts where the one before left off: nothing twice, nothing lost."""
+    said = [sys.executable, "-uc", "import time\nfor n in range(40): print(f'line {n}'); time.sleep(0.05)\ninput()"]
+    sid = held.start(argv=said, cwd=held.tmp)["session"]["id"]
+    held.until(sid, lambda snap: "line 3" in str(snap["events"]))
+    held.daemon.kill()  # without a word: it saved nothing as it went
+    time.sleep(0.5)
+    held.daemon.start()
+    done = held.until(sid, lambda snap: "line 39" in str(snap["events"]))
+    assert [line for e in done["events"] for line in e["text"].splitlines()] == [f"line {n}" for n in range(40)]
 
 
 def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(held):
@@ -220,7 +254,7 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
         raise AssertionError("the session never ended")
     held.daemon.start()
     # Its holder may still wait to tell a daemon how it ended (none listened as it did): the next
-    # one's pump hears it, as the answers to the first questions go out.
+    # one reads what it left, or hears of it as it connects.
     back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]
     assert (back["exit"], back["lost"]) == (3, False)
 
@@ -231,7 +265,7 @@ DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
 @pytest.fixture
 def served(tmp_path, monkeypatch):
     """The daemon in this process (to hold its first start in the making), in a HOME of its own, its
-    sessions real processes under their holders, asked over its socket by clients of their own, as
+    sessions real processes under their holders, asked at its address by clients of their own, as
     different drivers ask it."""
     import shutil
     import tempfile
@@ -267,7 +301,7 @@ def served(tmp_path, monkeypatch):
 
 
 def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
-    """DEV-88 across drivers: each start a client of its own, on the daemon's socket. The first is held
+    """DEV-88 across drivers: each start a client of its own, at the daemon's address. The first is held
     as it starts its holder, until the second has found the sessions' lock held (or got past the check
     to start a holder of its own, as it would if the check and the start were apart). Then DEV-90."""
     entered, arrived, go = threading.Event(), threading.Event(), threading.Event()

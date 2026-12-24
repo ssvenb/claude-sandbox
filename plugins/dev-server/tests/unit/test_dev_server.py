@@ -532,7 +532,7 @@ def test_dev_server_shows_each_runs_demo_from_the_entry_its_host_stage_keeps(sb,
     """The runs' demos, as `live` items of a source every 2 s: a
     button in the run's chat, a demo tag on its branch's heading in the dashboard (WEB-229), read back
     from the runs' entries `items` in the plugin data service (DATA-09)."""
-    from acceptance.services import ask, data_daemon
+    from acceptance.services import ask, data_daemon, let_go, open_run
     sb.config({"plugins": {"dev-server": {"enabled": True}}})
     daemon = data_daemon(sb.home, sb._env({}))
     try:
@@ -540,10 +540,11 @@ def test_dev_server_shows_each_runs_demo_from_the_entry_its_host_stage_keeps(sb,
         demo = {"run_id": "abc123", "ref": "demo", "demo": True, "url": "http://{host}:49153/", "port": 5173,
                 "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}
         run = "abc123-00000000"
-        assert "ok" in ask(sb.home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(sb.home)}})
+        assert "ok" in open_run(sb.home, run, {"HOME": str(sb.home)}, name="plugin-data")
         assert "ok" in ask(sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([demo, 3])}, f"plugin:dev-server@{run}")
         said = viewed()
     finally:
+        let_go(sb.home, "abc123-00000000", "plugin-data")
         if daemon is not None:
             daemon.stop()
     assert said["live"] == [demo]

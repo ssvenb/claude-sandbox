@@ -2,13 +2,13 @@
 of › Plugins › The plugin interface (PLG-14, PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51,
 PLG-67: no tie filter), POLL-39 (each source's last call said),
 › The plugin interface › The provider interface (PLG-55..PLG-62; the operations a provider's manifest
-declares, PLG-68)
+declares, PLG-68), › Services › The client half (SVC-85, as `views.hold()` has it)
 and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
 Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
-on HOME's daemon started as its unit starts it where the checkout has the unit (POLL-01; else the
-client starts it of its own process with the driver interface's job command, as before), and its
+on HOME's daemon and the user's job executor, started as their units start them (POLL-01, JOB-03;
+the client starts neither, SVC-08), and its
 requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plugin.py ones of the
 test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
 did, it writes to a folder of the test's (`marks`)."""
@@ -16,12 +16,13 @@ import json
 import os
 import shutil
 import socket
-import tempfile
+import threading
 import time
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
+from acceptance.services import address_of, host_environment, needs_services, token
 
 from interfaces.driver.host import views
 
@@ -85,6 +86,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     configuration with those plugins enabled and a client of the polling service (started on its
     first ask); `.answer(plugin, part)` what a LISTER answers next; `.calls(plugin)` the pids of its
     source's calls so far; `.log()` every line the plugins' code marked."""
+    needs_services()
     # The shipped plugins and the test's, the plugins of a checkout of the test's own: the polling
     # service's jobs run plugin code only from the checkout they run from (SEC-28).
     root = sb.tmp / "plugins"
@@ -147,21 +149,17 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             return Poll.project_file()
 
         @staticmethod
-        def start(plugins=(), folder=None, **config):
+        def start(plugins=(), **config):
             Poll.configure(plugins, **config)
             for name, value in sb._env({}).items():
                 monkeypatch.setenv(name, value)
             host_environment(sb.home, sb._env({}))
-            if as_unit() and credentials_service is not None:
-                # HOME's polling daemon started again now, as its unit starts it: with the environment
-                # the test made by now (os.environ, as a client starting it gave it before) and the
-                # environment file just written, whose settings directory it serves (INST-90, POLL-22).
-                from acceptance.services import POLL, Daemon
-                if credentials_service.poll is not None:
-                    credentials_service.poll.stop()
-                credentials_service.poll = Daemon(sb.home, dict(os.environ), name=POLL[1], root=credentials_service.root,
-                                                  folder=POLL[0]).start()
-            c = views.connect() if as_unit() else views.connect(folder or Poll.folder)
+            if credentials_service is not None:
+                # HOME's polling daemon and the user's job executor started again now, as their units start them: with
+                # the environment the test made by now and the environment file just written, whose settings directory
+                # they go by (INST-90, POLL-22), and with whose, the executor's, the jobs run (POLL-21).
+                credentials_service.polling_again(dict(os.environ))
+            c = views.connect()
             started.append(c)
             return c
 
@@ -179,17 +177,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             return [line.split()[2] for line in Poll.log() if line.startswith(f"call {plugin} ")]
 
     Poll.marks, Poll.root, Poll.sb = marks, root, sb
-    if as_unit():  # HOME's daemon's directory, whatever XDG_STATE_HOME says (POLL-23)
-        Poll.folder = sb.home / ".local/state/claude-sandbox/poll"
-    yield Poll
-    if as_unit():
-        return  # HOME's daemon, stopped with the test by the services' autouse fixture
-    for c in started:
-        c.spawn = False
-        try:
-            c.shutdown()
-        except (views.Failed, views.Refused, OSError):
-            pass
+    yield Poll  # HOME's daemon, stopped with the test by the services' autouse fixture
 
 
 def gone(pid: int) -> bool:
@@ -602,24 +590,15 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     c.get(poll.project)
     other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(theirs)}
     with pytest.raises(views.Refused) as refused:
-        views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+        views.connect(env=other_env).get(poll.project)
     assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
     # The connection ends with the refusal: a request after it is answered by no one.
-    conn = socket.socket(socket.AF_UNIX)
-    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
-    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-    link.symlink_to(poll.folder)
-    try:
-        conn.connect(str(link / "daemon.sock"))
-    finally:
-        link.unlink()
-        link.parent.rmdir()
-    conn.settimeout(10)
-    reader = conn.makefile("rb")
+    conn = socket.create_connection(address_of(sb.home, "poll"), timeout=10)
+    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
     assert b"Refused" in reader.readline()
     try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
     except OSError:
         pass
     assert ended(reader)
@@ -638,8 +617,61 @@ def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_serv
     c = poll.start(["a"])
     c.get(poll.project)
     other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings-link")}
-    view = views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+    view = views.connect(env=other_env).get(poll.project)
     assert isinstance(view, dict)
+
+
+# --- SVC-85: a connection is opened with its first request ----------------------------------------------
+
+def connections(port: int) -> int:
+    """This process's open connections to `port` of loopback."""
+    mine = set()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            mine.add(os.readlink(f"/proc/self/fd/{fd}"))
+        except OSError:
+            continue
+    rows = [line.split() for line in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    return len([r for r in rows if r[3] == "01" and int(r[2].rsplit(":", 1)[1], 16) == port and f"socket:[{r[9]}]" in mine])
+
+
+def test_SVC_85_a_hold_on_which_nothing_is_asked_opens_no_connection(poll):
+    """SVC-85: views.hold() alone holds no connection to the polling service, where it would have sent no request with its
+    token (SEC-102 ends such a one after 10 s): the first want opens it, and it ends with the hold."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    port = address_of(poll.sb.home, "poll")[1]
+    held = c.hold()
+    try:
+        time.sleep(1)  # one opened by a thread of its own would be there by now
+        assert connections(port) == 0, "SVC-85: hold() opened a connection with nothing to ask"
+        held.want(poll.project)
+        assert connections(port) == 1, "POLL-07: no connection holds the want"
+    finally:
+        held.close()
+    until(lambda: connections(port) == 0)
+
+
+def test_SVC_85_SEC_102_a_hold_with_a_subscription_alone_gets_views_15_s_later(poll):
+    """SVC-85, POLL-16: a hold that only subscribes, never wants: 15 s on, past the 10 s after which the service ends a
+    connection that has brought no request (SEC-102), it is still open and gets the view as it changes."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    held, pushed, over = c.hold(), [], threading.Event()
+
+    def read():
+        for push in held:
+            pushed.append(push)
+        over.set()
+    try:
+        held.subscribe(poll.project)
+        threading.Thread(target=read, daemon=True).start()
+        assert not over.wait(15), "SVC-85: the hold ended, though its subscription lasts"
+        poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-late", "url": "https://x/a-late"}]}]})
+        assert "a-late" in titles(c.refresh(poll.project))
+        until(lambda: any("a-late" in titles(p.get("view") or {}) for p in list(pushed)))
+    finally:
+        held.close()
 
 
 # --- POLL-30, PLG-50: a catalog that fails -------------------------------------------------------------
@@ -801,20 +833,11 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     poll.lister("a")
     c = poll.start(["a"])
     c.get(poll.project)
-    conn = socket.socket(socket.AF_UNIX)
-    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
-    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-    link.symlink_to(poll.folder)
-    try:
-        conn.connect(str(link / "daemon.sock"))
-    finally:
-        link.unlink()
-        link.parent.rmdir()
-    conn.settimeout(20)
-    reader = conn.makefile("rb")
+    conn = socket.create_connection(address_of(poll.sb.home, "poll"), timeout=20)
+    reader, tok = conn.makefile("rb"), token(poll.sb.home, "driver")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
     assert b'"ok"' in reader.readline()
-    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}}).encode() + b"\n"
+    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}, "token": tok}).encode() + b"\n"
     try:
         conn.sendall(big)
     except OSError:
@@ -822,7 +845,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     answer = reader.readline()
     assert b"error" in answer and b'"ok"' not in answer, answer[:200]
     try:
-        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}, "token": tok}).encode() + b"\n")
     except OSError:
         pass
     assert ended(reader)

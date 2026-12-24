@@ -15,7 +15,7 @@ from common.host import say
 from services.credentials.host.limits import DEFAULT_TIMEOUT, wrong_declaration  # noqa: F401  what an interface checks
 from services.credentials.host.tokens import WHICH, Request, TokenError  # noqa: F401  the token interface's words
 
-from .client import Client, Error, own_token, sign  # noqa: F401  (sign: a caller's token)
+from .client import Client, Error, own_token  # noqa: F401  what a caller takes with it
 
 
 class Credentials:
@@ -26,11 +26,9 @@ class Credentials:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, pid: int, env: dict, job: list | None = None, credentials: list | None = None,
-                 providers: list | None = None) -> dict:
+    def open_run(self, run: str, env: dict, credentials: list | None = None, providers: list | None = None) -> dict:
         """Opens the run (SVC-34, CRED-01): {"dir", "credentials": its credentials directory, "log"}."""
-        return self.client.call("open_run", run=run, pid=pid, env=env, job=job, credentials=credentials,
-                                providers=providers)
+        return self.client.call("open_run", run=run, env=env, credentials=credentials, providers=providers)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)
@@ -50,16 +48,16 @@ class Credentials:
     def remove(self, name: str) -> None:
         self.client.call("remove", name=name)
 
-    def answer(self, kind: str, which: str = "repo", project: str | None = None, job: list | None = None) -> dict:
+    def answer(self, kind: str, which: str = "repo", project: str | None = None) -> dict:
         """The token op's answer: {"token": the token or None, "why": why there is none, "said": what
         the providers' jobs wrote to their stderr (a warning), where they wrote anything}."""
-        return self.client.call("token", type=kind, which=which, project=project, job=job)
+        return self.client.call("token", type=kind, which=which, project=project)
 
-    def token(self, kind: str, which: str = "repo", project: str | None = None, job: list | None = None) -> str | None:
+    def token(self, kind: str, which: str = "repo", project: str | None = None) -> str | None:
         """A token of type `kind`, None where no provider answers (PLG-35); TokenError where the
         provider failed (PLG-36), its reason the provider's first line of complaint."""
         try:
-            said = self.answer(kind, which, project, job)
+            said = self.answer(kind, which, project)
         except Error as e:
             if e.kind in ("failed", "timeout", "too_large"):
                 raise TokenError(f"the {kind} provider", e.message) from e

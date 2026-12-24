@@ -36,7 +36,7 @@
 (declare-const vmauth-ok Bool)       ; … and its authentication has a serviceAccount …@….gserviceaccount.com (VM-115)
 (declare-const sa-self Bool)         ; … and that serviceAccount is the `auth` authentication's own (SEC-69)
 (declare-const ssh-host Bool)        ; `ssh` is on the host's PATH (VM-97)
-(declare-const earlier Bool)         ; a broker of the same run still runs (VM-58)
+(declare-const earlier Bool)         ; a broker of the same run from before still ran as the run was opened (VM-58)
 (declare-const token-ok Bool)        ; the broker obtains its Google access token (VM-116)
 (declare-const resume-gce-ok Bool)   ; Compute Engine answers the broker's look for the run's VM from before (VM-116)
 (declare-const broker-dies Bool)     ; the broker exits during its start for another reason
@@ -158,7 +158,7 @@
 (outcome plugin (runs idle) true)                       ; the sandbox runs the plugin
 (outcome startup (stops) false)                         ; the run stops with an error message at its start
 (outcome broker (started none) enabled)                 ; the host stage starts the run's broker
-(outcome earlier-broker (stopped) false)                ; a broker of the same run still running
+(outcome earlier-broker (ended) false)                  ; a broker of the same run from before, before the new one starts
 (outcome broker-start (exits) false)                    ; the broker exits during its start, naming the cause
 (outcome start-error (holds-log) false)                 ; what the run's stop at the broker's start says
 (outcome mint-with (credential-file adc) started)       ; what the broker's token is minted with
@@ -231,8 +231,8 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Broker ----------------------------------------------------------
 
-(clause VM-58@73fcdd471ff9 started (broker started))
-(clause VM-58@73fcdd471ff9 (and started earlier) (earlier-broker stopped))
+(clause VM-58@d974f71e35e3 started (broker started))
+(clause VM-58@d974f71e35e3 (and started earlier) (earlier-broker ended))
 (not-modelled VM-60@3d94b702d0dc "a command on the agent's PATH: a standalone fact, cannot conflict")
 (clause VM-111@5542a672acca (and enabled (not sa-ok)) (startup stops) (broker none))
 (clause VM-112@d023d1183c2e (and enabled (not region-ok)) (startup stops) (broker none))
@@ -287,8 +287,8 @@
 (clause VM-80@856f3b4d6afa (and probing login-ok (not procs)) (probe-count none))
 (clause VM-80@856f3b4d6afa (and probing (not login-ok)) (probe-count none))
 (clause VM-126@19af391fea72 (and probing (not login-ok) gone) (vm-after none))
-(clause VM-81@fe8ceda513d9 (= op o-run-end) (broker-exits yes))
-(clause VM-81@fe8ceda513d9 (and (= op o-run-end) has-vm) (vm-after none))
+(clause VM-81@ff5b6c82cb7c (= op o-run-end) (broker-exits yes))
+(clause VM-81@ff5b6c82cb7c (and (= op o-run-end) has-vm) (vm-after none))
 (not-modelled VM-82@4e50072be34f "Google's deletion after 5 hours is a property of every VM created; what the broker does once it is gone is VM-126")
 (clause VM-83@ff6a03e234ec (and on orphans) (sweep deletes))
 (clause VM-84@91325fc4a66e (and on found found-running keys-kept) (left-vm kept))

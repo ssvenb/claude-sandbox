@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from interfaces.driver.host import sessions as held_sessions, views
+from acceptance.services import ADDRESSES, drop_block, needs_services, new_block
+
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -23,22 +24,11 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 def home():
     """A HOME with a short path (the polling service's socket is under it), the services the server
     started stopped at the end."""
+    needs_services()
+    block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     yield path
-    # Each service stopped by its own client: the polling service greeted with the settings directory
-    # of the environment file the test wrote in this HOME (POLL-22), not this process's.
-    file, env = path / ".config/claude-sandbox/environment", {"HOME": str(path)}
-    if file.exists():
-        env.update(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
-    state = path / "state/claude-sandbox"  # XDG_STATE_HOME, as serve() sets it
-    for stop in (lambda: views.connect(state / "poll", env=env).shutdown(),
-                 lambda: held_sessions.connect(state / "sessions").shutdown(),
-                 # the session daemon is HOME's, whatever XDG_STATE_HOME says (INST-141)
-                 lambda: held_sessions.connect(path / ".local/state/claude-sandbox/sessions").shutdown()):
-        try:
-            stop()
-        except Exception:  # noqa: BLE001 - none started, or gone already
-            pass
+    drop_block(block)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -54,6 +44,7 @@ def settings_dir(where: Path, *projects: str) -> Path:
 def environment_file(home: Path, env: dict) -> None:
     file = home / ".config/claude-sandbox/environment"
     file.parent.mkdir(parents=True, exist_ok=True)
+    env = {ADDRESSES: os.environ[ADDRESSES], **env}
     file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
     file.chmod(0o600)
 

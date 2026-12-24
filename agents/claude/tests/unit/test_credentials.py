@@ -1,5 +1,6 @@
 """agents/claude/host/credentials.py: the provider the credential proxy loads for Claude's routes — a
 claude-token, your login refreshed on the host, a remote MCP server's headers and OAuth token."""
+import fcntl
 import io
 import json
 import os
@@ -32,18 +33,30 @@ def posted(monkeypatch):
     return seen
 
 
+def is_locked(directory) -> bool:
+    """Whether another descriptor holds a lock (flock) on the directory."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
 @pytest.fixture(autouse=True)
 def agent_service(monkeypatch):
     """The agent service, stood in for: what a refresh hands it to write (core.put_login, AGS-08),
-    written into the file as the service writes it, its other keys kept; `.locks` the directory
-    descriptor handed with each write (its lock the provider's); `.down` makes it not answer."""
-    seen = types.SimpleNamespace(writes=[], locks=[], down=False)
+    written into the file as the service writes it, its other keys kept; `.locked` whether the
+    directory was locked at each write (the provider's lock, which the service does not take); `.down` makes it not answer."""
+    seen = types.SimpleNamespace(writes=[], locked=[], down=False)
 
-    def put_login(path, key, value, entry=None, lock=None):
+    def put_login(path, key, value, entry=None):
+        seen.locked.append(is_locked(os.path.dirname(path)))
         if seen.down:
             raise RuntimeError("the agent service does not answer")
         seen.writes.append((path, key, entry))
-        seen.locks.append(lock)
         data = json.loads(open(path).read())
         data[key] = value if entry is None else {**(data.get(key) or {}), entry: value}
         with open(f"{path}.tmp", "w") as f:  # replaced in one step, as the service replaces it
@@ -118,9 +131,9 @@ def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, pos
     assert (saved["claudeAiOauth"]["accessToken"], saved["claudeAiOauth"]["refreshToken"]) == ("a2", "r2")
     assert saved["claudeAiOauth"]["scopes"] == ["user:inference"]
     assert saved["claudeAiOauth"]["expiresAt"] > ms(28000)
-    # Written by the agent service (AGS-08, AGS-09), under the lock this holds on the file's directory.
-    [lock] = agent_service.locks
-    assert agent_service.writes == [(str(path), "claudeAiOauth", None)] and isinstance(lock, int)
+    # Written by the agent service (AGS-08, AGS-09), under the lock this holds on the file's directory meanwhile (AGS-13).
+    assert agent_service.writes == [(str(path), "claudeAiOauth", None)] and agent_service.locked == [True]
+    assert not is_locked(tmp_path)
     assert call["headers"]["user-agent"] == "claude-cli/2.1.351 (external, cli)"  # AGT-90
     # Refreshed once: the next request takes what was written; reused until 5 minutes before it lapses.
     assert login.headers() == {"Authorization": "Bearer a2"} and len(posted.calls) == 1
@@ -165,7 +178,25 @@ def test_a_refreshed_login_the_agent_service_cannot_write_is_sent_all_the_same(t
     posted.answers.append({"access_token": "a2", "expires_in": 3600})
     agent_service.down = True
     assert login.headers() == {"Authorization": "Bearer a2"}
-    assert path.read_text() == before
+    assert path.read_text() == before and agent_service.locked == [True] and not is_locked(tmp_path)
+
+
+def test_AGS_13_a_login_another_provider_refreshes_meanwhile_is_not_refreshed_again(tmp_path, posted, monkeypatch):
+    """The lock held by another run's provider: this one waits, then takes what that one had written."""
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60))
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    other, waits, real, got = os.open(tmp_path, os.O_RDONLY), threading.Event(), fcntl.flock, []
+    real(other, fcntl.LOCK_EX)
+    monkeypatch.setattr(creds.fcntl, "flock", lambda fd, how: waits.set() or real(fd, how))
+    asking = threading.Thread(target=lambda: got.append(login.headers()), daemon=True)
+    asking.start()
+    assert waits.wait(20) and got == []
+    write_login(tmp_path / "new", ms(3600), token="theirs")
+    os.replace(tmp_path / "new", path)
+    os.close(other)
+    asking.join(20)
+    assert got == [{"Authorization": "Bearer theirs"}] and posted.calls == []
 
 
 def test_a_login_refreshed_meanwhile_by_another_is_taken_not_refreshed_again(tmp_path, posted, monkeypatch):

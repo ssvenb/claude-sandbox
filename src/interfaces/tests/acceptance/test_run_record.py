@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from acceptance.services import SANDBOX, STATE, ask, manifest
+from acceptance.services import DATA, SANDBOX, STATE, ask, manifest, open_run
 from interfaces.driver.host import records
 
 PROJECT = "projx7"  # names no other field of a record holds
@@ -262,7 +262,7 @@ def test_SVC_69_SVC_53_no_run_is_deleted_for_good_on_a_record_that_could_not_be_
     [service_run] = unanswered.record["services"]
     who = f"plugin:p@{service_run}"
     home = configured.sb.home
-    assert "ok" in ask(home, "open_run", {"run": service_run, "pid": os.getpid(), "env": {}})
+    assert "ok" in open_run(home, service_run, {}, DATA)
     assert "ok" in ask(home, "put", {"scope": "run", "key": "k", "data": "kept"}, who)
     try:
         said = " ".join(records.delete_run(unanswered.env, "0a1b5b", PROJECT))

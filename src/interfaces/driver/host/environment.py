@@ -1,6 +1,6 @@
 """The host services' environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment,
 which install.sh writes (one NAME=VALUE line each, the value as it is), and which the web UI server,
-the delegation service, the session daemon and the polling service each read themselves, as the
+the orchestrator driver, the user's job executor and every service daemon each read themselves, as the
 user, at start.
 
     environment.load()               this process's environment from the file: PATH and the
@@ -27,9 +27,10 @@ from pathlib import Path
 if __name__ == "__main__":  # run as a script: src, for common.host
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from common.host import get_logger, say  # noqa: E402
+from interfaces.service.host.client import ADDRESSES  # noqa: E402
 
 FILE = ".config/claude-sandbox/environment"
-NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", "CLAUDE_SANDBOX_LOG")
+NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", ADDRESSES, "CLAUDE_SANDBOX_LOG")
 # What the file lacks of these is unset; PATH, which install.sh always writes, is kept.
 UNSET = NAMES[1:]
 

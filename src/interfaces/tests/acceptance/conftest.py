@@ -19,6 +19,7 @@ from support.plugins import view_env, view_of
 
 from acceptance.checkout import checkout
 from interfaces.driver.host import views
+from acceptance.services import needs_services
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 TOK = {"tok": {"type": "claude-token", "token": "t"}}
@@ -38,6 +39,7 @@ def sandbox(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the
     """`.plugin(name, plugin_py, priority)` adds a plugin (switched on in the project's file) to the
     test's checkout; `.command` a run of that checkout's argv; `.run(config)` a run of that checkout, done (its docker calls in .calls);
     `.view(config)` the project's view, its jobs that checkout's."""
+    needs_services()
     copy = checkout(sb.tmp / "checkout")
     if credentials_service is not None:  # its jobs (the view's catalog among them) are that checkout's
         credentials_service.root = copy.root

@@ -2,11 +2,10 @@
 in-process, its holder stood in for; and all of them (Sessions): started, taken back, listed."""
 import base64
 import json
-import os
 import queue
 import secrets
-import socket
 import threading
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -14,10 +13,11 @@ from support.locks import Watched
 from support.web import PNG
 
 from common.host import Die
+from services.interface import wire
 from services.sandbox.host import sandbox, sessions
 from storage import files
 
-ATTACH, CTL = sessions.Session._attach, sessions.Session._ctl  # the real ones, which talk to a holder
+CTL, HOLD = sessions.Session._ctl, sessions.hold  # the real ones, which talk to a holder, and start one
 
 
 class Now:
@@ -38,8 +38,7 @@ def held(monkeypatch, tmp_path):
     holds = Holds()
     monkeypatch.setenv("HOME", str(tmp_path))
     holds.all = sessions.Sessions(tmp_path / ".local/state/claude-sandbox/sessions")
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd)))
-    monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
+    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd)))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     global ALL
     ALL = holds.all
@@ -70,20 +69,28 @@ def start(kind="run", run_id=None, task=None, images=None, meta=None, **kw):
     return s
 
 
-def bind(holder, folder):
-    """The socket bound as `folder`/sock, whatever its path's length (an AF_UNIX one is at most 108 bytes)."""
-    fd = os.open(folder, os.O_PATH)
-    try:
-        holder.bind(f"/proc/self/fd/{fd}/sock")
-    finally:
-        os.close(fd)
-
-
 def restored(s, meta=None, saved=None):
     """`s` as the next daemon takes it back from its folder (or from this meta and saved state)."""
     meta = json.loads((s.dir / "meta.json").read_text()) if meta is None else meta
     saved = (json.loads((s.dir / "state.json").read_text()) if (s.dir / "state.json").exists() else {}) if saved is None else saved
     return sessions.Session.restore(ALL, meta, saved)
+
+
+def taken_back(away=False):
+    """All the sessions as the next daemon takes them back from what is kept; with `away`, once the holders that did
+    not come back have had their time (SBX-28)."""
+    after = sessions.Sessions(ALL.dir)
+    after.restore()
+    if away:
+        gone_for(after, sessions.RESTARTED)
+    return after
+
+
+def gone_for(sessions_, seconds):
+    """Every session's time without a holder `seconds` on, and look()."""
+    for s in sessions_.sessions.values():
+        s.until -= seconds
+    sessions_.look()
 
 
 def heard(s):
@@ -527,14 +534,13 @@ def test_a_resumed_chat_has_the_side_chats_its_agent_kept():
 # ---- stopped, ended, saved and taken back ------------------------------------------------------------
 
 def test_a_stopped_session_hangs_up_its_sandbox_and_removes_its_container(monkeypatch):
-    killed, spawned = [], []
-    monkeypatch.setattr(sessions.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    spawned = []
     monkeypatch.setattr(sessions, "remove_container", spawned.append)
     s = ready(start())
     monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
     say(s, {"type": "status", "state": "working"})
     s.stop()
-    assert s.ctl[-1] == {"eof": True} and killed == [(4242, sessions.signal.SIGHUP)]
+    assert s.ctl[-2:] == [{"eof": True}, {"hangup": True}]  # its holder's to do: no process is known here (SVC-82)
     assert spawned == [s.run_id] and s.stopped_in == "working"
     say(s, {"type": "status", "state": "idle"})  # its bridge's last words
     s._end(0)
@@ -543,19 +549,31 @@ def test_a_stopped_session_hangs_up_its_sandbox_and_removes_its_container(monkey
     assert len(spawned) == 1
 
 
-def test_a_session_whose_sandbox_has_gone_stops_all_the_same(monkeypatch):
-    def gone(*_):
-        raise ProcessLookupError
-    monkeypatch.setattr(sessions.os, "killpg", gone)
+def test_a_session_stopped_while_no_holder_is_connected_is_hung_up_as_soon_as_one_is(monkeypatch):
+    """SBX-27, by the daemon it was asked of or, where that went before it could tell the holder, by the next one."""
+    monkeypatch.setattr(sessions.Session, "_ctl", CTL)
     monkeypatch.setattr(sessions, "remove_container", lambda name: None)
-    start().stop()
+    s = start()
+    s.stop()
+    [back] = taken_back().sessions.values()
+    for asked in (s, back):
+        q, _ = asked.held_by()
+        said = [q.get_nowait() for _ in range(q.qsize())]
+        assert said[-1] == {"hangup": True} and said.count({"hangup": True}) == 1
+    assert back.stopped_in == "starting"
 
 
 def test_a_deleted_session_is_forgotten_and_what_it_held_let_go_of_once_it_has_ended(monkeypatch):
     monkeypatch.setattr(sessions.Session, "stop", lambda self: None)
     s = start()
+    s.held_by()
     ALL.remove(s)
-    assert ALL.sessions == {} and s.dir.exists()  # still running: its pump lets go once it ends
+    assert ALL.sessions == {} and s.dir.exists()  # still running, its holder there: let go of once it ends
+    s.heard(s.holder, {"exit": 0})
+    assert not s.dir.exists()
+    away = start()
+    ALL.remove(away)
+    assert not away.dir.exists()  # its holder, if it comes back, is refused, and ends it (SBX-29)
     ended = start()
     ended._end(0)
     ALL.remove(ended)
@@ -564,66 +582,94 @@ def test_a_deleted_session_is_forgotten_and_what_it_held_let_go_of_once_it_has_e
     ALL.drop(ended)  # forgotten already
 
 
+def said(data: bytes) -> dict:
+    """What a holder says of what its process printed."""
+    return {"o": base64.b64encode(data).decode()}
+
+
 def test_a_sessions_holder_is_heard_until_it_says_how_it_ended():
     s = start()
-    ours, holders = socket.socketpair()
-    s.sock = ours
     out = sessions.RS + b'{"type": "notice", "text": "hi"}\n'
-    holders.sendall(b"".join(json.dumps(m).encode() + b"\n" for m in (
-        {"from": 7}, {"o": base64.b64encode(b"booting\n" + out).decode()}, {"exit": 3}, {"o": "after"})))
-    s._pump()
-    assert s.offset == 7 + len(b"booting\n") + len(out) and s.exit == 3
+    q, at = s.held_by()
+    assert at == 0
+    for message in (said(b"booting\n" + out), {"exit": 3}, said(b"after\n"), {"exit": 4}):
+        s.heard(q, message)
+    assert s.offset == len(b"booting\n") + len(out) and s.exit == 3
     assert [e["type"] for e in s.events] == ["boot", "notice", "exit"]
     assert json.loads((s.dir / "state.json").read_text())["exit"] == 3  # saved for the next server
+    assert q.get_nowait() is None  # its stream ends: the holder may leave
+    with pytest.raises(sessions.Conflict, match="has ended"):  # SBX-29: one that comes back is refused
+        s.held_by()
 
 
-def test_a_holder_that_goes_without_a_word_ended_its_session_and_a_deleted_one_is_let_go_of():
+def test_SBX_27_a_holder_that_connects_again_goes_on_from_the_last_whole_line_taken_in():
+    """What was cut off with the connection comes again whole, and nothing twice."""
     s = start()
-    ours, holders = socket.socketpair()
-    s.sock = ours
-    holders.sendall(b'{"o": "' + base64.b64encode(b"half a line").decode().encode() + b'"}\nnot json\n')
-    holders.close()
-    del ALL.sessions[s.id]
-    s._pump()
-    assert s.exit == -1 and s.events[0]["text"] == "half a line" and not s.dir.exists()
+    q, _ = s.held_by()
+    s.heard(q, said(b"one\ntw"))
+    s.let_go(q)
+    assert s.holder is None and s.exit is None
+    q, at = s.held_by()
+    assert at == len(b"one\n")
+    s.heard(q, said(b"two\n"))
+    assert s.events == [{"type": "boot", "text": "one\ntwo"}] and s.offset == len(b"one\ntwo\n")
 
 
-def test_a_session_talks_to_its_holder_on_its_socket(monkeypatch, tmp_path):
-    monkeypatch.setattr(sessions.Session, "_attach", ATTACH)
+def test_a_connection_a_newer_one_of_its_holder_took_the_place_of_is_heard_no_more():
+    """The end of the one before may not have been heard of yet: it is ended, and what is still on its way there dropped."""
+    s = start()
+    old, _ = s.held_by()
+    new, _ = s.held_by()
+    assert old.get_nowait() is None and s.holder is new
+    s.heard(old, {"exit": 9})
+    s.let_go(old)
+    assert s.exit is None and s.holder is new
+    s.heard(new, {"exit": 0})
+    assert s.exit == 0
+
+
+def test_SBX_28_a_session_whose_holder_stays_away_too_long_has_ended_and_not_before():
+    s = start()
+    q, _ = s.held_by()
+    s.heard(q, said(b"half a line"))
+    (s.dir / "out").write_bytes(b"half a line")  # as its holder keeps it
+    gone_for(ALL, 100 * sessions.AWAY)
+    assert s.exit is None  # its holder is connected
+    s.let_go(q)
+    assert sessions.AWAY - 5 < s.until - time.monotonic() <= sessions.AWAY
+    ALL.look()
+    assert s.exit is None
+    gone_for(ALL, sessions.AWAY)
+    assert (s.exit, s.revive, s.events[0]["text"]) == (-1, True, "half a line")
+    ended = list(s.events)
+    ALL.look()  # once
+    assert s.events == ended
+
+
+def test_a_holder_that_goes_without_a_word_leaves_nothing_of_a_deleted_session(monkeypatch):
+    monkeypatch.setattr(sessions, "remove_container", lambda name: None)
+    s = start()
+    q, _ = s.held_by()
+    ALL.remove(s)
+    s.let_go(q)
+    assert not s.dir.exists() and s.exit is None
+
+
+def test_what_a_session_tells_its_holder_waits_for_one_in_its_order(monkeypatch):
+    """SBX-27: nothing typed while its holder connects again is lost, or told twice."""
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)
-    s = sessions.Session.__new__(sessions.Session)
-    s.all, s.lock = ALL, ALL.lock
-    s.id, s.ui, s.run_id, s.dir = "x", "chat", "0a1b2c", ALL.dir / "x"
-    s._fresh()
-    s.dir.mkdir(parents=True)
-    with pytest.raises(FileNotFoundError):
-        s._attach(0, tries=1)
-    holder = socket.socket(socket.AF_UNIX)
-    bind(holder, s.dir)
-    holder.listen()
-    (s.dir / "pid").write_text("99")
-    s._attach(-5)
-    c, _ = holder.accept()
-    f = c.makefile("rb")
-    assert (s.pid, json.loads(f.readline())) == (99, {"from": -5})
-    s.exit = None
-    ready_line = sessions.RS + b'{"type": "ready"}\n'
-    c.sendall(json.dumps({"o": base64.b64encode(ready_line).decode()}).encode() + b"\n")
-    for _ in range(100):
-        if s.ready:
-            break
-        threading.Event().wait(0.02)
-    s.prompt("hi")
-    assert json.loads(base64.b64decode(json.loads(f.readline())["in"])) == {"type": "prompt", "text": "hi"}
-    f.close()
-    c.close()
-    for _ in range(100):
-        if s.exit is not None:
-            break
-        threading.Event().wait(0.02)
-    assert s.exit == -1
-    s._ctl({"eof": True})  # its holder is gone: nothing to tell
-    holder.close()
+    s = ready(start())
+    s.prompt("first")
+    s.tell({"type": "interrupt"})
+    q, _ = s.held_by()
+    s.prompt("second")
+
+    def got(q):
+        return [json.loads(base64.b64decode(q.get_nowait()["in"])).get("text", "interrupt") for _ in range(q.qsize())]
+    assert got(q) == ["first", "interrupt", "second"]
+    s.let_go(q)
+    q, _ = s.held_by()
+    assert q.empty()
 
 
 def test_a_saved_session_is_taken_back_as_it_was():
@@ -635,7 +681,7 @@ def test_a_saved_session_is_taken_back_as_it_was():
     s.save()
     meta, saved = json.loads((s.dir / "meta.json").read_text()), json.loads((s.dir / "state.json").read_text())
     back = sessions.Session.restore(ALL, meta, saved)
-    assert (back.id, back.title, back.ready, back.exit, back.pid) == (s.id, "Keep me", True, None, 4242)
+    assert (back.id, back.title, back.ready, back.exit, back.holder) == (s.id, "Keep me", True, None, None)
     assert back.snapshot() == json.loads(json.dumps(s.snapshot()))
     say(back, {"type": "delta", "id": "a", "text": " there"}, {"type": "result", "id": "t", "output": "ok"},
         {"type": "delta", "side": "1", "id": "x", "text": " it is"})
@@ -653,54 +699,43 @@ def test_a_waiting_prompt_taken_back_is_the_very_event_the_page_shows():
     assert "queued" not in back.events[0] and sent(back) == [{"type": "prompt", "text": "first"}]
 
 
-def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(monkeypatch):
-    def gone(self, start, tries=100):
-        raise ConnectionRefusedError
+def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left():
     s = start("resume", "0a1b2c")
-    monkeypatch.setattr(sessions.Session, "_attach", gone)
     s._data(b"seen\n")
     s.save()
-    meta, saved = json.loads((s.dir / "meta.json").read_text()), (s.dir / "state.json").read_text()
     (s.dir / "out").write_bytes(b"seen\nmissed\n")
-    back = sessions.Session.restore(ALL, meta, json.loads(saved))
+    [back] = taken_back().sessions.values()
+    assert (back.exit, back.events[0]["text"]) == (None, "seen")  # its holder may be on its way (SBX-28)
+    assert sessions.RESTARTED - 5 < back.until - time.monotonic() <= sessions.RESTARTED
+    [back] = taken_back(away=True).sessions.values()
     assert (back.exit, back.revive, back.events[0]["text"]) == (-1, True, "seen\nmissed")  # killed with the machine: resumed
+    s.save()  # as it was before
     (s.dir / "exit").write_text("3")
-    back = sessions.Session.restore(ALL, meta, json.loads(saved))
-    assert (back.exit, back.revive) == (3, False)  # it ended by itself, saying how: it stays ended
-    ended = sessions.Session.restore(ALL, meta, {"exit": 0})
-    assert ended.exit == 0 and ended.revive is False
+    [back] = taken_back().sessions.values()  # at once: there is nobody to wait for
+    assert (back.exit, back.revive, back.events[0]["text"]) == (3, False, "seen\nmissed")  # it ended by itself, saying how: it stays ended
+    [ended] = taken_back(away=True).sessions.values()
+    assert ended.exit == 3 and ended.revive is False
 
 
 @pytest.mark.parametrize("left", [b"", b"\xff\xfe"], ids=["empty", "unreadable"])
-def test_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(monkeypatch, left):
+def test_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(left):
     """WEB-240: an exit file left empty (or not a number) still says the process ended: the session
     is taken back ended, with exit status -1, not dropped and not resumed (WEB-37)."""
-    def gone(self, start, tries=100):
-        raise ConnectionRefusedError
     s = start("resume", "0a1b2d")
     s.save()
     (s.dir / "exit").write_bytes(left)
-    monkeypatch.setattr(sessions.Session, "_attach", gone)
-    after = sessions.Sessions(ALL.dir)
-    after.restore()
+    after = taken_back()
     back = after.sessions[s.id]
     assert (back.exit, back.revive) == (-1, False)
     assert {r["run_id"]: (r["exit"], r["lost"]) for r in after.list()}["0a1b2d"] == (-1, False)
 
 
-def test_the_next_daemon_takes_back_every_session_the_last_one_left(monkeypatch, capsys):
+def test_the_next_daemon_takes_back_every_session_the_last_one_left(capsys):
     running, ended, broken = (start("resume", r) for r in ("000001", "000002", "000003"))
     ended._end(0)
     ALL.save()  # what a daemon does as it leaves
     (broken.dir / "meta.json").write_text("{")
-
-    def gone(self, start, tries=100):
-        if self.run_id == "000001":
-            raise ConnectionRefusedError
-        self.pid = 1
-    monkeypatch.setattr(sessions.Session, "_attach", gone)
-    after = sessions.Sessions(ALL.dir)
-    after.restore()
+    after = taken_back(away=True)
     assert sorted(s.run_id for s in after.sessions.values()) == ["000001", "000002"]
     # The one whose holder went without a word (a reboot) is ended and lost: for its starter to resume.
     assert {s["run_id"]: (s["exit"], s["lost"]) for s in after.list()} == {"000001": (-1, True), "000002": (0, False)}
@@ -725,8 +760,7 @@ def test_a_daemon_that_goes_as_it_saves_a_session_leaves_what_it_saved_before(mo
     with monkeypatch.context() as m, pytest.raises(Gone):
         m.setattr(files, "_write", dies_as_it_writes)
         s.save()
-    after = sessions.Sessions(ALL.dir)
-    after.restore()
+    after = taken_back()
     assert [(x["title"], x["exit"]) for x in after.list()] == [("Keep me", None)]  # as saved before: its holder says the rest
 
 
@@ -761,13 +795,7 @@ def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monk
     s = start(task="long")
     assert json.loads((s.dir / "state.json").read_text())["waiting"][0][1] == {"type": "prompt", "text": "long"}
     (s.dir / "out").write_bytes(sessions.RS + b'{"type": "ready", "agent": "claude"}\n' + sessions.RS + b'{"type": "status", "state": "working"}\n')
-
-    def gone(self, start, tries=100):
-        raise ConnectionRefusedError
-    monkeypatch.setattr(sessions.Session, "_attach", gone)
-    after = sessions.Sessions(ALL.dir)
-    after.restore()
-    [back] = after.sessions.values()
+    [back] = taken_back(away=True).sessions.values()
     # Its agent was ready and took it before the machine went: not waiting, and it was working.
     assert (back.exit, back.revive, back.waiting, back.title, back.stopped_in) == (-1, True, [], "long", "working")
     assert [e["text"] for e in back.events if e["type"] == "user"] == ["long"]
@@ -808,12 +836,13 @@ def test_a_session_that_is_not_one_is_refused_and_starts_nothing(held, bad, erro
 
 def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starters_environment(monkeypatch):
     started = []
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, argv, cwd, env=None, size=None: started.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: started.append((folder, token, argv, cwd, env)))
+    ALL.sign = lambda identity: f"{identity}.signed"
     s, new = ALL.start(argv=["run.sh", "--chat"], cwd="/home/me", env={"SANDBOX_WEB_BIND": "127.0.0.1"}, run_id="0a1b2c",
                        key="/p/0a1b2c", meta={"project": "/p", "role": "coder"})
     assert new and ALL.sessions == {s.id: s} and s.dir == ALL.dir / s.id
     # Its environment is its starter's, not the daemon's: whoever asked first started the daemon.
-    assert started == [(s.dir, ["run.sh", "--chat"], "/home/me", {"SANDBOX_WEB_BIND": "127.0.0.1"})]
+    assert started == [(s.dir, f"holder@{s.id}.signed", ["run.sh", "--chat"], "/home/me", {"SANDBOX_WEB_BIND": "127.0.0.1"})]
     assert json.loads((s.dir / "meta.json").read_text()) == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c",
                                                              "started": s.started, "meta": {"project": "/p", "role": "coder"}, "locks": {}}
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
@@ -894,7 +923,6 @@ def test_removing_a_container_is_the_sandbox_services_and_says_what_failed(monke
 
 def test_a_session_that_is_no_runs_has_no_container_to_remove(monkeypatch):
     removed = []
-    monkeypatch.setattr(sessions.os, "killpg", lambda pid, sig: None)
     monkeypatch.setattr(sessions, "remove_container", removed.append)
     monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
     s, _ = ALL.start(argv=["x"], cwd="/")
@@ -914,22 +942,23 @@ def test_what_is_kept_of_the_sessions_follows_home_alone(tmp_path, monkeypatch):
 @pytest.fixture
 def spawned(tmp_path, monkeypatch):
     """What subprocess.Popen was asked to start by the real hold(), and the scope words the user's
-    systemd answers with (the service interface's job runner asks it: jobs.scopes; None: no systemd)."""
-    from services.interface.server import jobs
-    started, scope = [], {"words": None}
-    monkeypatch.undo()  # the real hold()
-    monkeypatch.setattr(jobs, "scopes", lambda environ=None: scope["words"])
-    monkeypatch.setattr(jobs, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
-    monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    systemd answers with (scope.words; []: no systemd)."""
+    started, scope = [], {"words": []}
+    monkeypatch.setattr(sessions, "hold", HOLD)
+    monkeypatch.setattr(sessions.scope, "words", lambda environ=None: scope["words"])
+    monkeypatch.setattr(sessions.scope, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
+    monkeypatch.setenv(wire.ADDRESSES, "sandbox=127.0.0.1:1")
+    monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)) or NS(wait=lambda: 0))
     return started, scope
 
 
 def test_a_session_is_held_by_holder_py_in_a_session_of_its_own_with_its_environment(spawned, tmp_path):
-    sessions.hold("/home/me", tmp_path, ["run.sh", "--chat"], "/home", {"A": "1"})
+    """SVC-32, SVC-71: its token in its environment alone, never on its command line; the daemon's own addresses beside it."""
+    sessions.hold("/home/me", tmp_path, "holder@x.mac", ["run.sh", "--chat"], "/home", {"A": "1", wire.ADDRESSES: "sandbox=127.0.0.1:2"})
     [(cmd, kw)] = spawned[0]
-    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "/home/me", tmp_path.name, "--", "run.sh", "--chat"]
+    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "/home/me", "sandbox=127.0.0.1:1", tmp_path.name, "--", "run.sh", "--chat"]
     assert sessions.HOLDER.name == "holder.py" and sessions.HOLDER.is_file()
-    assert (kw["cwd"], kw["env"]) == ("/home", {"A": "1"}) and kw["start_new_session"] and kw["stdin"] == sessions.subprocess.DEVNULL
+    assert (kw["cwd"], kw["env"]) == ("/home", {"A": "1", wire.ADDRESSES: "sandbox=127.0.0.1:2", wire.TOKEN_VARIABLE: "holder@x.mac"}) and kw["start_new_session"] and kw["stdin"] == sessions.subprocess.DEVNULL
     assert (tmp_path / "log").exists()
 
 
@@ -937,16 +966,15 @@ def test_a_session_goes_into_a_scope_of_the_users_systemd_where_it_answers(spawn
     """SVC-38: the holder in a systemd scope of its own, outside the sandbox service's unit, whatever
     the daemon runs under (a unit or not), with what systemd-run needs to reach the user's systemd."""
     spawned[1]["words"] = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
-    sessions.hold("/home/me", tmp_path, ["true"], tmp_path, {"A": "1"})
+    sessions.hold("/home/me", tmp_path, "t", ["true"], tmp_path, {"A": "1"})
     [(cmd, kw)] = spawned[0]
     assert cmd[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", sessions.sys.executable]
-    assert kw["env"] == {"XDG_RUNTIME_DIR": "/run/user/7", "A": "1"}
+    assert kw["env"] == {"XDG_RUNTIME_DIR": "/run/user/7", "A": "1", wire.TOKEN_VARIABLE: "t"}
 
 
 def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed(monkeypatch):
     """Regression: deleting a running session (stop, then remove) removed its container twice."""
     removed = []
-    monkeypatch.setattr(sessions.os, "killpg", lambda pid, sig: None)
     monkeypatch.setattr(sessions, "remove_container", removed.append)
     monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
     s = start("resume", "0a1b2c")
@@ -961,17 +989,19 @@ def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed(monkeypat
 def test_a_first_message_is_there_before_anything_the_session_prints_and_only_a_new_ones(monkeypatch):
     """Regression: sent after the session was started, it came after the first lines of its boot,
     which then showed as two entries with the message in between."""
-    order = []
+    connected = []
 
-    def attach(self, start, tries=100):  # its holder says something the moment it is attached
-        self.pid = 4242
-        threading.Thread(target=lambda: (self._data(b"Building\n"), order.append("printed"))).start()
-    monkeypatch.setattr(sessions.Session, "_attach", attach)
+    def hold(home, folder, token, *_, **__):  # its holder is there, and says something, as soon as it can
+        def holder():
+            with ALL.lock:
+                s = ALL.sessions[folder.name]
+                q, _ = s.held_by()
+            s.heard(q, said(b"Building\n"))
+        connected.append(threading.Thread(target=holder))
+        connected[0].start()
+    monkeypatch.setattr(sessions, "hold", hold)
     s, new = ALL.start(argv=["x"], cwd="/", key="k", prompt={"text": "first, please"})
-    for _ in range(200):
-        if order:
-            break
-        threading.Event().wait(0.01)
+    connected[0].join(10)
     assert new and [e["type"] for e in s.events] == ["user", "boot"] and s.title == "first, please"
     same, new = ALL.start(argv=["x"], cwd="/", key="k", prompt={"text": "not for a run that is live"})
     assert same is s and not new and [e["type"] for e in s.events].count("user") == 1
@@ -986,7 +1016,7 @@ def terminal(**kw):
 
 def test_a_terminal_session_runs_on_a_terminal_of_its_size_and_is_named_by_its_title(held, monkeypatch):
     sized = []
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, argv, cwd, env=None, size=None: sized.append(size))
+    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: sized.append(size))
     s = terminal(title="  fix\n the board ", size=[30, 100])
     assert sized == [(30, 100)] and s.summary()["ui"] == "terminal"
     assert (s.title, s.status(), s.shown(), s.summary()["ready"]) == ("fix the board", "working", "working", False)
@@ -1075,43 +1105,24 @@ def test_a_terminal_session_is_taken_back_as_one_by_the_next_daemon(held):
     s = terminal(title="kept")
     s._data(b"x" * 10)
     ALL.save()
-    after = sessions.Sessions(ALL.dir)
-    after.restore()
-    [back] = after.sessions.values()
+    [back] = taken_back().sessions.values()
     assert (back.ui, back.title, back.offset, back.status()) == ("terminal", "kept", 10, "working")
 
 
-def test_a_terminals_holder_is_asked_for_a_terminal_of_that_size(spawned, tmp_path, monkeypatch):
-    monkeypatch.delenv("INVOCATION_ID", raising=False)
-    sessions.hold("/home/me", tmp_path, ["run.sh"], "/home", size=(30, 100))
+def test_a_terminals_holder_is_asked_for_a_terminal_of_that_size(spawned, tmp_path):
+    sessions.hold("/home/me", tmp_path, "t", ["run.sh"], "/home", size=(30, 100))
     [(cmd, _)] = spawned[0]
-    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "/home/me", tmp_path.name, "--pty", "30x100", "--", "run.sh"]
+    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "/home/me", "sandbox=127.0.0.1:1", tmp_path.name, "--pty", "30x100", "--", "run.sh"]
 
 
-def test_a_holder_that_went_without_telling_left_how_it_ended_written_down(monkeypatch, tmp_path):
+def test_a_holder_that_went_without_telling_left_how_it_ended_written_down():
     """Regression: a holder that told another client and left was taken for killed (-1)."""
-    monkeypatch.setattr(sessions.Session, "_attach", ATTACH)
-    s = sessions.Session.__new__(sessions.Session)
-    s.all, s.lock = ALL, ALL.lock
-    s.id, s.ui, s.run_id, s.dir = "x", "chat", "0a1b2c", ALL.dir / "x"
-    s._fresh()
-    s.dir.mkdir(parents=True)
-    holder = socket.socket(socket.AF_UNIX)
-    bind(holder, s.dir)
-    holder.listen()
-    (s.dir / "pid").write_text("99")
-    s.exit = None
-    ALL.sessions[s.id] = s
-    s._attach(0)
-    c, _ = holder.accept()
+    s = start()
+    q, _ = s.held_by()
     (s.dir / "exit").write_text("6")
-    c.close()  # gone, without a word to us
-    for _ in range(200):
-        if s.exit is not None:
-            break
-        threading.Event().wait(0.02)
-    assert s.exit == 6
-    holder.close()
+    s.let_go(q)  # gone, without a word to us
+    gone_for(ALL, sessions.AWAY)
+    assert (s.exit, s.revive) == (6, False)
 
 
 def test_a_pick_once_ready_reaches_the_agent_and_shows_at_once():
@@ -1125,29 +1136,3 @@ def test_a_pick_once_ready_reaches_the_agent_and_shows_at_once():
     s._end(0)
     s.tell({"type": "model", "id": "haiku"})  # an ended one takes none
     assert s.info["model"] == "opus"
-
-
-@pytest.fixture
-def systemd(monkeypatch):
-    """systemd-run on the PATH, answering each manager with the exit codes given; scope() asked anew."""
-    units = {"--user": 0, "": 0}
-    monkeypatch.setattr(sessions, "scoped", [])
-    monkeypatch.setattr(sessions.shutil, "which", lambda _: "/usr/bin/systemd-run")
-    monkeypatch.setattr(sessions.subprocess, "run", lambda cmd, **_: NS(returncode=units["--user" if "--user" in cmd else ""]))
-    return units
-
-
-def test_what_runs_under_a_unit_starts_outside_it_in_a_scope_of_its_manager(systemd, monkeypatch, capsys):
-    """scope(), what the polling service's client starts it with (a driver's unit: its own scope, the user's
-    manager, else the system's; none outside a unit, and none where neither answers, said)."""
-    monkeypatch.delenv("INVOCATION_ID", raising=False)
-    assert sessions.scope() == []
-    monkeypatch.setattr(sessions, "scoped", [])
-    monkeypatch.setenv("INVOCATION_ID", "x")
-    assert sessions.scope() == ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
-    monkeypatch.setattr(sessions, "scoped", [])
-    systemd["--user"] = 1
-    assert sessions.scope()[:2] == ["systemd-run", "--scope"]
-    monkeypatch.setattr(sessions, "scoped", [])
-    systemd[""] = 1
-    assert sessions.scope() == [] and "KillMode=process" in capsys.readouterr().err

@@ -8,7 +8,6 @@ import shlex
 import socket
 import stat
 import subprocess
-import sys
 import threading
 
 import pytest
@@ -489,12 +488,13 @@ def test_a_plugin_data_service_that_refuses_is_logged_and_the_vm_kept(make, caps
     assert b.vm and "publishing the VM to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
 
 
-def test_the_broker_names_its_process_in_the_runs_entry_broker_json(make, capsys):
-    """VM-72: the source shows the run's chip only while this process runs: its pid and start time."""
+def test_the_broker_says_that_its_run_has_one(make, capsys):
+    """VM-72, VM-83: to the source, which shows no chip of a run without a broker, the run's entry broker.json; to the brokers of
+    other runs the plugin's own entry brokers/<RUN_ID>. No process ID is in either (it means nothing across machines)."""
     data = Data()
     make(data=data).announce()
-    assert json.loads(data.entries[("run", "broker.json")]) == {"pid": os.getpid(), "start": broker.process_start(os.getpid())}
-    assert broker.process_start(os.getpid()) and broker.process_start(2 ** 22 + 1) is None
+    assert set(data.entries) == {("run", "broker.json"), ("plugin", "brokers/abc123")}
+    assert not any(str(os.getpid()) in said for said in data.entries.values())
     make(data=Data(fails=True)).announce()
     assert "announcing the broker to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
     make().announce()  # no service: nothing to say
@@ -535,14 +535,42 @@ def test_a_vm_left_from_before_without_its_keys_is_deleted(make, gce, tmp_path):
     assert again.vm is None and gce.instances == {}
 
 
-def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path, monkeypatch):
-    for run in ("dead00", "live00", "abc123"):
+class Runs(Data):
+    """The plugin data service with the runs of `open_` ({RUN_ID: whether it is open}), those of `said` having said that they have
+    a broker."""
+
+    def __init__(self, open_, said):
+        super().__init__()
+        self.open = {f"{run}-0a0b0c0d": is_open for run, is_open in open_.items()}
+        self.entries = {("plugin", f"brokers/{run}"): "" for run in said}
+
+    def runs(self):
+        return dict(self.open)
+
+    def list(self, scope, prefix=None, run=None):
+        return [key for of, key in self.entries if of == scope and key.startswith(prefix or "")]
+
+
+def test_VM_83_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce):
+    """A run has a broker while it has said so and is open: one that is closed (killed, the host restarted) though it said so has
+    none, nor has an open one that said nothing, or that the service knows nothing of. Another host's VM is not this one's."""
+    for run in ("live00", "closed", "silent", "unknown", "abc123"):
         make(run_id=run).up()
-    gce.instances["other-host"] = {**gce.instances["sandbox-vm-dead00"], "name": "other-host",
+    gce.instances["other-host"] = {**gce.instances["sandbox-vm-closed"], "name": "other-host",
                                    "labels": {"claude-sandbox-run": "x", "claude-sandbox-host": "elsewhere"}}
-    monkeypatch.setattr(broker, "broker_alive", lambda run: run == "live00")
-    make().sweep()
+    data = Runs({"live00": True, "closed": False, "silent": True, "abc123": True}, ["live00", "closed", "unknown"])
+    assert make(data=data).brokers() == {"live00"}
+    make(data=data).sweep()
     assert sorted(gce.instances) == ["other-host", "sandbox-vm-abc123", "sandbox-vm-live00"]
+
+
+def test_a_plugin_data_service_that_does_not_say_which_runs_have_a_broker_has_no_vm_swept(make, gce, monkeypatch):
+    make(run_id="other0").up()
+    data = Runs({}, [])
+    monkeypatch.setattr(data, "runs", lambda: (_ for _ in ()).throw(broker_error("the plugin data service does not answer")))
+    with pytest.raises(Exception, match="does not answer"):
+        make(data=data).sweep()
+    assert list(gce.instances) == ["sandbox-vm-other0"]
 
 
 # --- the socket's other ops and the keys ----------------------------------------------------
@@ -554,19 +582,6 @@ def test_keys_are_made_once_and_kept_where_the_broker_keeps_them(tmp_path):
     again, made_again = broker.ed25519_pair(keep, "k", "agent")
     assert first == again and made and not made_again and first.startswith("ssh-ed25519 ")
     assert "PRIVATE KEY" in keep.get("k") and stat.S_IMODE((tmp_path / "keep/k").stat().st_mode) == 0o600
-
-
-def test_a_broker_is_alive_while_a_process_runs_it_for_the_run(tmp_path):
-    """VM-83: another run's broker found by its process (host/broker.py --run-id <run>), no pid file."""
-    script = tmp_path / "broker.py"
-    script.write_text("import time; time.sleep(60)\n")
-    proc = subprocess.Popen([sys.executable, str(script), "--run-id", "live00"])
-    try:
-        assert broker.broker_alive("live00") and not broker.broker_alive("dead00")
-    finally:
-        proc.kill()
-        proc.wait()
-    assert not broker.broker_alive("live00")
 
 
 def test_entries_are_the_runs_in_the_plugin_data_service():

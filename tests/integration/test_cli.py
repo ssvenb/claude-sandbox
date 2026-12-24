@@ -69,28 +69,23 @@ def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
 
 @pytest.fixture
 def state(sb, monkeypatch):
-    """The state directory of a session daemon of this test's own, and that daemon gone again
-    afterwards: under the test's HOME (sb.home), which alone isolates it (INST-141), with the host
-    services' environment file the daemon reads."""
+    """The session daemon of this test's own (HOME's sandbox service, the test's as every service: conftest.py): its
+    client in this process, and its sessions gone again afterwards."""
     monkeypatch.setenv("HOME", str(sb.home))
-    host_environment(sb.home, os.environ)
-    yield sb.home / ".local/state"
-    quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
-    quiet.spawn = False
-    for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
-        quiet.remove(s["id"])
-    quiet.shutdown()
+    held = sessions.connect()
+    yield held
+    for s in held.list():
+        held.remove(s["id"])
 
 
 def test_run_sh_lists_what_another_driver_started(state, tmp_path):
     """The whole of it: run.sh, the session daemon it starts or finds, a session held under it."""
-    env = {**os.environ, "SANDBOX_SESSIONS_IDLE": "30"}  # HOME the test's own (state)
+    env = dict(os.environ)  # HOME the test's own (state)
     empty = subprocess.run([REPO / "run.sh", "--list"], env=env, capture_output=True, text=True, timeout=60)
     assert (empty.returncode, empty.stdout, empty.stderr) == (0, "No sessions.\n", "")
-    held = sessions.connect(state / "claude-sandbox/sessions")  # the web UI's server, say
-    started = held.start(argv=[sys.executable, "-c", "import time; print('booting', flush=True); time.sleep(30)"], cwd=tmp_path,
-                         run_id="0a1b2c", key="app/0a1b2c", meta={"project": "app", "role": "reviewer"},
-                         prompt={"text": "Review pull request #12"})["session"]
+    started = state.start(argv=[sys.executable, "-c", "import time; print('booting', flush=True); time.sleep(30)"], cwd=tmp_path,
+                          run_id="0a1b2c", key="app/0a1b2c", meta={"project": "app", "role": "reviewer"},
+                          prompt={"text": "Review pull request #12"})["session"]
     listed = subprocess.run([REPO / "run.sh", "--list"], env=env, capture_output=True, text=True, timeout=60)
     assert listed.returncode == 0 and listed.stderr == ""
     head, row = listed.stdout.splitlines()
@@ -177,7 +172,7 @@ def terminals(sb, state):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []
@@ -190,7 +185,7 @@ def terminals(sb, state):
         done = subprocess.run([REPO / "run.sh", "--list"], env=sb._env({}), cwd=sb.cwd, capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, done.stderr
         return [line.split() for line in done.stdout.splitlines()[1:]]
-    open_.listed, open_.fake, open_.held = listed, fake, sessions.connect(state / "claude-sandbox/sessions")
+    open_.listed, open_.fake, open_.held = listed, fake, state
     open_.run = lambda *args: subprocess.run([REPO / "run.sh", *args], env=sb._env({}), cwd=sb.cwd, capture_output=True, text=True, timeout=60)
     yield open_
     for t in opened:

@@ -227,15 +227,21 @@ def test_VM_122_vm_without_the_broker_exits_1_naming_the_socket(gcp, short_tmp):
         assert done.returncode == 1 and str(sock).encode() in done.stderr, (op, done.stderr)
 
 
-def test_VM_58_a_new_run_start_stops_the_runs_earlier_broker_and_its_vm(gcp):
-    """VM-58: a broker of the same run that still runs is stopped (deleting its VM) and one new one started."""
+def test_VM_58_a_run_started_again_has_one_broker_the_earlier_one_having_ended_with_its_job(gcp):
+    """VM-58, VM-81: the run's job killed, a VM up; the run started again: the earlier broker has ended with that job,
+    deleting its VM, and the run has one broker, a new one, with no VM."""
+    job = gcp.job()
+    try:
+        assert gcp.vm("up").returncode == 0
+        before = gcp.broker_pid()
+    finally:
+        job.kill()
+        job.wait()
+    assert gcp.until(lambda: gcp.gone(before), 15), "VM-81: the earlier broker outlives its job"
+    assert gcp.until(lambda: gcp.gce.instances == {}, 10), "VM-81: the earlier broker's VM is still there"
     gcp.start()
-    assert gcp.vm("up").returncode == 0
-    before = gcp.broker_pid()
-    gcp.start()
-    assert gcp.until(lambda: gcp.gone(before), 10)
     assert gcp.broker_pid() != before
-    assert gcp.until(lambda: gcp.gce.instances == {}, 10)
+    assert list(gcp._announced()) == ["abc123"]
     assert gcp.status() == {"vm": None}
 
 

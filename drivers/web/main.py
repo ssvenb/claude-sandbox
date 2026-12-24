@@ -30,8 +30,6 @@ import argparse
 import ipaddress
 import os
 import re
-import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -163,11 +161,4 @@ if __name__ == "__main__":
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
-    finally:  # the sessions run on: they are the session daemon's, which the next server asks again
-        for proc, path in plugins.servers.values():
-            try:  # what it spawned may outlive it (the `code` CLI leaves its server running)
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
+        pass  # the sessions run on, and their plugins' servers: the next server asks the services for them again

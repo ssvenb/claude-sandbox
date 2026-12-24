@@ -19,13 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from support.harness import REPO, checkout, host_environment, load
+from support.harness import REPO, checkout, load
 from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, manifest, service_daemon,
+from acceptance.services import (AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon, data_folder, drop_block,
+                                 host_environment, manifest, needs_services, new_block, open_run, service_daemon,
                                  until)
-from interfaces.driver.host import sessions as held_sessions, views
 
 vscode_run = load("drivers/web/tests/acceptance/vscode_run.py")
 DOCKER, Running, listed = vscode_run.DOCKER, vscode_run.Running, vscode_run.listed
@@ -39,14 +39,13 @@ POLLING: dict = {}  # each HOME's polling daemon (POLL-01), which a test may sta
 
 
 def polling_from(home: Path, root: Path) -> None:
-    """HOME's polling daemon started again from the checkout `root`, as its unit would run it there:
+    """HOME's polling daemon, and the user's job executor beside it, started again from the checkout `root`, as their units
+    would run them there:
     its jobs run that checkout's plugins (SEC-28); none where the checkout has no unit for it."""
-    from acceptance.services import Daemon, manifest
     old = POLLING.pop(home, None)
     if old is not None:
         old.stop()
-    if manifest(POLL[0], root) is not None:
-        POLLING[home] = Daemon(home, {**os.environ, "HOME": str(home)}, name=POLL[1], root=root, folder=POLL[0]).start()
+    POLLING[home] = service_daemon(home, POLL, {**os.environ, "HOME": str(home)}, root=root)
 
 
 @pytest.fixture
@@ -54,6 +53,8 @@ def home():
     """A HOME with a short path (the services' sockets are under it): one project, "proj", in the
     default settings directory, and the host services' environment file. The services the server
     started are stopped at the end."""
+    needs_services()
+    block = new_block()
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     settings = path / ".config/claude-sandbox"
     (settings / "projects").mkdir(parents=True)
@@ -69,13 +70,7 @@ def home():
     for d in (sandbox, POLLING.pop(path, None)):
         if d is not None:
             d.stop()
-    state = path / ".local/state/claude-sandbox"
-    for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
-                 lambda: held_sessions.connect(state / "sessions").shutdown()):
-        try:
-            stop()
-        except Exception:  # noqa: BLE001 - none started, or gone already
-            pass
+    drop_block(block)
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -444,7 +439,7 @@ def demo(home):
     port = served.server_address[1]
     run = "0a1b2c-00000000"
     try:
-        opened = ask_service(home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(home), "PATH": os.environ["PATH"]}})
+        opened = open_run(home, run, {"HOME": str(home), "PATH": os.environ["PATH"]}, DATA)
         assert "ok" in opened, f"open_run: {opened}"
         put = ask_service(home, "put", {"scope": "run", "key": "items", "data": json.dumps([{
             "run_id": "0a1b2c", "ref": "demo", "demo": True, "url": "//0a1b2c-3000.{hostport}/", "port": 3000,
@@ -542,6 +537,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
     """The shared `ui` with the services a run is open on answering too, as their units have them: deleting a
     run's last session tells each that the run is gone (SVC-36), and one that does not answer is waited
     for 10 s (SVC-08). The sessions a test leaves are deleted while they still answer."""
+    needs_services()
     env = {"PATH": f"{ui.tmp}/bin:{os.environ['PATH']}", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": ""}
     others = [("credentials", "credentials"), (data_folder(), DATA), AGENT, CREDPROXY, DELEGATION]
     started = [Daemon(ui.tmp, env, name=name, folder=folder).start(wait=False)
@@ -644,6 +640,40 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert until(lambda: not store.exists(), 30), "WEB-112: its data directory is left"
     assert until(lambda: not os.path.exists(sock), 10), "its server's socket is left: the server was not stopped"
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
+
+
+def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(home, server):
+    """WEB-110, PLG-32, SBX-23: VS Code open for a run; the web UI server stopped (an update): the run's VS Code server and its
+    container run on, for they are the sandbox service's; the server started again reaches the same one on the first
+    request for it: no image built and no container started a second time."""
+    docker = home / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text(DOCKER)
+    docker.chmod(0o755)
+    (home / ".config/claude-sandbox/projects/proj.json").write_text(
+        json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+
+    def state(started):
+        return lambda path: json.loads(ask(started.port, path)[1])
+    first = server("--port", 0, env=env)
+    assert first.port, first.said
+    run = Running(home, env, wait=lambda sid: listed(state(first), sid))
+    try:
+        assert until(lambda: ask(first.port, "/plugins/vs-code/0a1b2c/")[0] == 200, 60, 1), ask(first.port, "/plugins/vs-code/0a1b2c/")
+        serving = Path(f"{docker}.pid").read_text()
+        first.proc.terminate()
+        first.proc.wait(20)
+        again = server("--port", 0, env=env)
+        assert again.port, again.said
+        assert until(lambda: listed(state(again), run.id), 20), "the server started again does not list the session"
+        status, said, _ = ask(again.port, "/plugins/vs-code/0a1b2c/")
+        assert status == 200, f"WEB-110: {status} {said}"
+        assert Path(f"{docker}.pid").read_text() == serving, "WEB-110: the run's VS Code container is another one"
+        asked = [json.loads(line)[0] for line in lines(f"{docker}.log")]
+        assert asked.count("create") <= 1 and asked.count("start") == 1, f"WEB-110: started again: {asked}"
+    finally:
+        run.stop()
 
 
 def test_WEB_110_WEB_252_WEB_112_a_run_whose_session_has_ended_gets_no_vs_code(ui):

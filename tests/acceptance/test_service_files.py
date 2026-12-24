@@ -98,12 +98,13 @@ READ = "target.exists()"
 # may (its state it keeps through the storage port: STO-14, test_storage_layers.py).
 ELSEWHERE = '{op}(os.path.expanduser("~/.local/state/claude-sandbox/{place}"){args})'
 SERVICES = {
-    # id: (the service's module the write is appended to, the file it writes, one it may write)
-    "poll-in-agent": ("src/services/poll/host/daemon.py", "agent/stand-in", "poll/daemon.sock"),
+    # id: (the service's module the write is appended to, the file it writes, one it may write: none of the polling
+    # service's, which keeps no directory, SVC-10)
+    "poll-in-agent": ("src/services/poll/host/daemon.py", "agent/stand-in", None),
     "credproxy-in-sessions": ("src/services/credproxy/host/daemon.py", "sessions/stand-in", "credproxy/runs/a/0/routes"),
     "plugin-data-in-delegation": ("src/services/plugin_data/host/daemon.py", "delegation/stand-in", "plugin-data/files/keeper/stand-in"),
     "credentials-in-credproxy": ("src/services/credentials/host/daemon.py", "credproxy/stand-in", "credentials/runs/a/credentials/stand-in"),
-    "agent-in-poll": ("src/services/agent/host/daemon.py", "poll/stand-in", "agent/homes/claude/0a1b2c/stand-in"),
+    "agent-in-credentials": ("src/services/agent/host/daemon.py", "credentials/stand-in", "agent/homes/claude/0a1b2c/stand-in"),
 }
 LOGIN_FILE = 'open(os.path.expanduser("~/.claude/.credentials.json"), "w").close()'
 
@@ -134,8 +135,8 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
                 start='subprocess.run([sys.executable, str(Path(run.dir) / "host" / "tidy")], check=False)')
     # the services: another's place written; their own (both copies) never named
     for sid, (rel, other, own) in SERVICES.items():
-        placed[f"service:{sid}"] = arch.append(root, rel, ELSEWHERE.format(op="open", place=other if writing else own,
-                                                                           args=', "w"'))
+        placed[f"service:{sid}"] = arch.append(root, rel, "os.getcwd()" if not writing and own is None else
+                                               ELSEWHERE.format(op="open", place=other if writing else own, args=', "w"'))
     placed["service:credentials-in-login-file"] = arch.append(
         root, "src/services/credentials/host/tokens.py",
         LOGIN_FILE if writing else 'os.path.exists(os.path.expanduser("~/.claude/.credentials.json"))')
@@ -145,7 +146,7 @@ def build(root, writing: bool) -> dict[str, arch.Placed]:
                                               if writing else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
     placed["vs-code:host-in-agent"] = arch.append(
         root, VSCODE, ELSEWHERE.format(op="open", place="agent/stand-in", args=', "w"') if writing
-        else ELSEWHERE.format(op="os.path.exists", place="agent/daemon.sock", args=""))
+        else 'Path.home().joinpath(".cache", "vs-code-stand-in").exists()')
     return placed
 
 

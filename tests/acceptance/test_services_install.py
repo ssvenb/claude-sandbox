@@ -1,6 +1,7 @@
 """The services' systemd user units and the service key, as install.sh installs them (REQUIREMENTS.md ›
 Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07, the polling service's POLL-01,
-the credential proxy's CPX-01, the delegation service's ORC-58 and the orchestrator driver's ORC-76; SECURITY.md: SVC-29), over a host of stand-ins
+the credential proxy's CPX-01, the delegation service's ORC-58 and the orchestrator driver's ORC-76; SECURITY.md: SVC-29, SEC-99, and the user's
+job executor's, JOB-03), over a host of stand-ins
 (installers.py): the unit files install.sh writes and the systemctl and loginctl calls it makes."""
 import os
 import shutil
@@ -11,7 +12,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import AGENT, CREDPROXY, POLL, SANDBOX, data_folder, manifest, manifest_file
+from acceptance.services import (AGENT, CREDPROXY, EXECUTOR, EXECUTOR_UNIT, POLL, SANDBOX, data_folder, manifest,
+                                 manifest_file, token)
 from acceptance.delegation_service import DELEGATION, SERVICE_UNIT
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
@@ -120,13 +122,10 @@ def test_SVC_03_POLL_01_CPX_01_install_sh_registers_the_polling_service_and_cred
     lines = unit.read_text().splitlines()
     [start] = [it for it in lines if it.startswith("ExecStart=")]
     assert f"{root}/src/services/{folder}/" in start, start
-    # POLL-31, SVC-41, CPX-05: its jobs run the command the driver interface names, which the installer
-    # (layer 5) adds to the unit's command; service.json says only that it runs jobs, naming no path of
-    # the driver interface's (ARCHITECTURE rule 7).
-    assert found.get("jobs") is True and "src/interfaces" not in manifest_file(folder).read_text(), \
-        f"the service's jobs: service.json declares \"jobs\": true and names no path of the driver interface: {found}"
-    assert f"{root}/src/interfaces/driver/host/views.py job" in start.replace('"', ""), \
-        f"POLL-31, SVC-41: the unit's command is not followed by the driver interface's job command: {start}"
+    # SVC-41, POLL-31, CPX-05: it names its jobs by their kind, for a job executor to run (JOB-01): neither its manifest
+    # nor its unit names a command or a path of the driver interface's.
+    assert "src/interfaces" not in manifest_file(folder).read_text() and "src/interfaces" not in start, \
+        f"SVC-41: the service is handed a command of the driver interface's: {start}"
     [env] = [it for it in lines if it.startswith("Environment=")]
     assert systemd_value(env, "Environment") == f"PATH={path}"
     enables = calls(done, "systemctl --user enable")
@@ -366,3 +365,102 @@ def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_
         host.home = first_home
     assert done.returncode == 0, done.stdout + done.stderr
     assert (other / ".local/state/claude-sandbox/service.key").read_bytes() != first, "the key is not random"
+
+
+# --- SEC-99 ----------------------------------------------------------------------------------------
+
+STATE = ".local/state/claude-sandbox"
+
+
+@pytest.mark.parametrize("identity", ["driver", "executor"])
+def test_SEC_99_install_sh_writes_the_drivers_and_the_users_executors_tokens_for_the_user_alone(host, identity):
+    """SEC-99: driver.token and executor.token beside the service key: the token of `driver`, of `executor` (SVC-29: the
+    identity, `.`, its HMAC-SHA256 under the key), 0600, the user's own; the next run leaves a file that holds it as it
+    is, and writes one that holds another, is gone or is open to others anew; a link there is replaced, never written
+    through."""
+    host.session()
+    root = drivers(host)
+    file = host.home / STATE / f"{identity}.token"
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    def sound(when):
+        assert file.is_file() and not file.is_symlink(), f"SEC-99: {when}: no {file}"
+        st = file.stat()
+        assert stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid(), f"SEC-99: {when}: {oct(st.st_mode)}"
+        assert file.read_text().strip() == token(host.home, identity), f"SEC-99: {when}: not the token of {identity}"
+    sound("after the first run")
+    os.utime(file, (1_700_000_000, 1_700_000_000))
+    assert host.install(root=root).returncode == 0
+    sound("after the second run")
+    assert file.stat().st_mtime == 1_700_000_000, "SEC-99: a file that holds the token already was written again"
+    elsewhere = host.tmp / "theirs"
+    elsewhere.write_text("theirs")
+    for how in ("another token", "gone", "a link", "a new key"):
+        if how == "another token":
+            file.write_text(f"{identity}." + "0" * 64)
+        elif how == "a new key":  # the key removed: a new one is made, and the old tokens are of no use
+            (host.home / STATE / "service.key").unlink()
+        else:
+            file.unlink()
+            if how == "a link":
+                file.symlink_to(elsewhere)
+        assert host.install(root=root).returncode == 0, how
+        sound(f"where there was {how}")
+    assert elsewhere.read_text() == "theirs", "SEC-99: written through a link"
+    said = done.stdout + done.stderr + "\n".join(done.log)
+    assert token(host.home, identity).rpartition(".")[2] not in said, "SVC-32: the token is on a command line or in what is said"
+
+
+# --- JOB-03 ----------------------------------------------------------------------------------------
+
+def test_JOB_03_install_sh_registers_the_users_job_executors_unit_enabled_and_started(host):
+    """JOB-03 (SVC-03, INST-95): claude-sandbox-jobs.service: the user's job executor's program in this checkout, with
+    install.sh's PATH, enabled and started; the token it runs with is not in the unit (SVC-32: it reads its own,
+    SEC-101)."""
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / EXECUTOR_UNIT
+    assert unit.is_file(), f"JOB-03: no {unit}"
+    text = unit.read_text()
+    [start] = [it for it in text.splitlines() if it.startswith("ExecStart=")]
+    assert f"{root}/{EXECUTOR}" in start, f"JOB-03: {start}"
+    [env] = [it for it in text.splitlines() if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    assert "EnvironmentFile" not in text and ".token" not in text and token(host.home, "executor") not in text, text
+    assert f"systemctl --user enable --now {EXECUTOR_UNIT}" in calls(done, "systemctl --user enable"), done.log
+
+
+def test_JOB_03_SVC_05_without_systemd_the_executors_unit_is_not_registered_either(host):
+    """JOB-03, SVC-05: no user session of systemd: no unit of the executor's, and install.sh goes on."""
+    no_systemd(host)
+    done = host.install(root=drivers(host))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.user_units() / EXECUTOR_UNIT).exists() and not [c for c in done.log if EXECUTOR_UNIT in c], done.log
+
+
+@pytest.mark.parametrize("changed", [True, False], ids=["changed", "unchanged"])
+def test_JOB_03_SVC_06_the_running_executor_is_restarted_where_its_files_changed_since_it_started(host, changed):
+    """JOB-03, SVC-06: an update that changes the executor's program after it started: its unit is restarted; nothing
+    changed since: left running."""
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert (root / EXECUTOR).is_file(), f"JOB-01: there is no {EXECUTOR}"
+    assert host.install(root=root).returncode == 0
+    if changed:
+        running_since(host, time.time() - 3600)
+        old = time.time() - 7200
+        for f in (root / "src").rglob("*"):
+            if f.is_file():
+                os.utime(f, (old, old))
+        os.utime(root / EXECUTOR)
+    else:
+        time.sleep(1.1)
+        running_since(host, time.time())
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (f"systemctl --user restart {EXECUTOR_UNIT}" in done.log) is changed, done.log

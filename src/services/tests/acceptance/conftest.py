@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import Daemon, credentials_service, prepare, pytest_runtest_call  # noqa: F401
+from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
+from acceptance.services import needs_services
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 
@@ -111,6 +112,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
               on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
 
     def go(*names, popen=False, config=None, **env):
+        needs_services(copy.root)
         for name in ("log.jsonl", "seen.json", "built", "up"):
             (sb.tmp / name).unlink(missing_ok=True)
         sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})

@@ -1,428 +1,394 @@
-"""The service interface's job runner (REQUIREMENTS.md › Services › Jobs): plugin or agent code run
-for a service, each call a process of its own, so that no service daemon imports plugin or agent
-code (SVC-41, SEC-81).
+"""The jobs a service has for the job executors (REQUIREMENTS.md › Services › Jobs): plugin or agent code run
+for it, each call a process of its own, which neither the service nor a driver starts (SVC-41, SEC-81). A
+service names a job by its kind and arguments; the executor connected to it, the run's (`executor@<run>`) or
+the user's (`executor`), is handed it on its stream, starts it, and sends back what it printed and how it
+ended (JOB-05).
 
-    value = run(argv, env, token, timeout)     the JSON value the job printed; Error where it failed
+    jobs = Jobs(service)                      declares the ops `jobs` (the executor's stream) and `job`
+    value = jobs.run(kind, args, caller=…, run=…, timeout=…)
+                                              the JSON value the job printed; Error where it failed
+    worker = Worker(jobs, kind, args, caller, ready)
+                                              a job that answers many calls, a line each (POLL-10)
+    job = jobs.begin(…, kept=True); jobs.expect(id, kind, run)
+                                              one that outlives the executor's connection (JOB-08): the run's
+                                              job, a page server; and one from before the daemon started again
 
-The job is `argv` (the command the driver interface names for that kind of job, and its
-arguments), run in a session of its own, in a systemd scope of its own where the user's systemd
-answers (so that a stop or restart of the daemon's unit ends no job: SVC-38), with `env` (the run's
-environment, or the daemon's own: SVC-44) and the caller's `token` in SANDBOX_SERVICE_TOKEN, never on
-its command line (SVC-32, SVC-45). It answers by printing one JSON value and exiting 0; otherwise the
-call fails with the first line of what it wrote to its standard error (SVC-46). Past its timeout
-(SVC-42), or past 64 MiB of answer or of standard error (SVC-43), it is killed with every process it
-started.
+A job of a run (`run`) goes to that run's executor with the run's environment (SVC-44), any other to the
+user's, whose own environment it has; `caller` is who it runs as, whose token goes with it (SVC-45). One that
+exits with another status than 0, or prints no JSON, fails the call with the first line of its standard error
+(SVC-46); one the executor killed, or did not start, with the kind it says (SVC-42, SVC-43, JOB-09). An
+executor that is not there within 10 s fails it too (JOB-06), and one that goes meanwhile, for the job may have
+been carried out (JOB-07).
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
-import os
+import queue
 import secrets
-import select
-import selectors
-import shutil
-import signal
-import subprocess
 import threading
 import time
-from pathlib import Path
 
-from .. import wire
 from ..wire import Error
 
-LIMIT = 64 * 1024 * 1024  # bytes of answer, or of standard error, a job may write (SVC-43)
+CONNECT = 10.0  # seconds an executor has to be connected to the service (JOB-06), and may be away with a kept job (JOB-12)
+RESTARTED = 30.0  # seconds it may be away after the service's daemon started (JOB-12)
+LATE = 30.0  # seconds past its timeout after which a job its executor says nothing of is given up
+LOOK = 0.2  # seconds between two looks of an executor's stream at whether it is still there
 FIRST_LINE = 2000  # characters of a failed job's first line of standard error kept for its message
-GRACE = 1.0  # seconds a job that exited has for what it started to let go of its pipes
-BUS = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # what systemd-run needs to reach the user's systemd
-
-_scopes: dict = {}
-_scopes_lock = threading.Lock()
-
-
-def bus(environ=None) -> dict:
-    """What systemd-run and systemctl need to reach the user's systemd: the environment's
-    XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS, the runtime directory /run/user/<uid> where the
-    environment names none (a daemon started without a login's variables) and that is there."""
-    environ = os.environ if environ is None else environ
-    found = {name: environ[name] for name in BUS if environ.get(name)}
-    if "XDG_RUNTIME_DIR" not in found:
-        runtime = f"/run/user/{os.getuid()}"
-        if os.path.isdir(runtime):
-            found["XDG_RUNTIME_DIR"] = runtime
-    return found
-
-
-def scopes(environ=None) -> list[str] | None:
-    """systemd-run's words that start a command in a scope of its own of the user's systemd, where
-    that answers (asked once); None where it does not (a container, CI without a user manager)."""
-    environ = os.environ if environ is None else environ
-    with _scopes_lock:
-        if "words" not in _scopes:
-            found = shutil.which("systemd-run", path=environ.get("PATH"))
-            words = None
-            if found:
-                try:
-                    done = subprocess.run([found, "--user", "--scope", "--quiet", "--collect", "--", "true"],
-                                          env={**environ, **bus(environ)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL, timeout=15)
-                    if done.returncode == 0:
-                        words = [found, "--user", "--scope", "--quiet", "--collect"]
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-            _scopes["words"] = words
-        return _scopes["words"]
-
-
-def _processes() -> list[tuple[int, int, int, int]]:
-    """Every process: (pid, parent, group, session)."""
-    found = []
-    for stat in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            fields = stat.read_text().rsplit(")", 1)[1].split()
-            found.append((int(stat.parent.name), int(fields[1]), int(fields[2]), int(fields[3])))
-        except (OSError, IndexError, ValueError):
-            continue
-    return found
-
-
-def kill(pid: int, unit: str | None = None, environ=None) -> None:
-    """The job and every process it started: its process group, its session, its descendants, and
-    its scope where it has one."""
-    for _ in range(5):
-        table = _processes()
-        doomed = {pid}
-        grew = True
-        while grew:
-            grew = False
-            for p, parent, group, session in table:
-                if p not in doomed and (parent in doomed or group == pid or session == pid):
-                    doomed.add(p)
-                    grew = True
-        for p in doomed:
-            try:
-                os.kill(p, signal.SIGKILL)
-            except OSError:
-                pass
-        if len(doomed) == 1:
-            break
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except OSError:
-        pass
-    if unit is not None:
-        systemctl = shutil.which("systemctl", path=(environ or os.environ).get("PATH"))
-        if systemctl:
-            subprocess.run([systemctl, "--user", "kill", "--signal=SIGKILL", unit], env={**(environ or os.environ), **bus(environ)},
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
-                           check=False)
-
-
-def handed_log(job_env: dict, environ) -> None:
-    """LOG-13: the daemon's own CLAUDE_SANDBOX_LOG, where it has one, handed its job (debug on in a
-    service is debug on in its jobs)."""
-    if environ.get("CLAUDE_SANDBOX_LOG") is not None:
-        job_env["CLAUDE_SANDBOX_LOG"] = environ["CLAUDE_SANDBOX_LOG"]
-
-
-def first_line(text: bytes) -> str:
-    for line in text.decode("utf-8", "replace").splitlines():
-        if line.strip():
-            return line.strip()[:FIRST_LINE]
-    return ""
+SAID = 1 << 16  # bytes of a job's standard error kept
+USERS = "executor"  # the user's executor's identity
+UNIT = "claude-sandbox-jobs.service"  # its systemd user unit (JOB-03)
 
 
 class Failed(Error):
     """A job that failed saying why: its message, for the user (CPX-06)."""
 
 
-def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=None, said: list | None = None):
-    """Job `argv` with `env` and `token`, held to `timeout` seconds: the JSON value it printed. What
-    it wrote to its standard error (its first 64 KiB) is added to `said`, where given: a warning
-    its caller may pass on."""
-    environ = os.environ if environ is None else environ
-    job_env = {**env}
-    if token is not None:
-        job_env[wire.TOKEN_VARIABLE] = token
-    else:
-        job_env.pop(wire.TOKEN_VARIABLE, None)
-    handed_log(job_env, environ)
-    words = scopes(environ)
-    unit = None
-    command = list(argv)
-    if words:
-        unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
-        command = [*words, f"--unit={unit}", "--", *argv]
-        for name, value in bus(environ).items():  # systemd-run's, to reach the user's systemd: the run's own where it has them
-            job_env.setdefault(name, value)
-    try:
-        proc = subprocess.Popen(command, env=job_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True, cwd="/")
-    except OSError as e:
-        raise Error("failed", f"the job could not start: {e.strerror or e}") from None
-    out, err, sizes = bytearray(), bytearray(), {"out": 0, "err": 0}
-    deadline = time.monotonic() + timeout
-    selector = selectors.DefaultSelector()
-    selector.register(proc.stdout, selectors.EVENT_READ, "out")
-    selector.register(proc.stderr, selectors.EVENT_READ, "err")
-    exited = None
-    why = None
-    try:
-        while selector.get_map():
-            now = time.monotonic()
-            if proc.poll() is not None and exited is None:
-                exited = now
-            if exited is not None and now - exited > GRACE:
-                break  # what it started holds its pipes: its answer is in
-            if now >= deadline:
-                why = Error("timeout", f"the job ran longer than {timeout:g} s, and was killed")
-                break
-            wait = min(deadline - now, 0.2)
-            for key, _ in selector.select(wait):
-                chunk = os.read(key.fileobj.fileno(), 1 << 16)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                sizes[key.data] += len(chunk)
-                if sizes[key.data] > LIMIT:
-                    what = "answered" if key.data == "out" else "wrote to its standard error"
-                    why = Error("too_large", f"the job {what} more than {LIMIT // (1024 * 1024)} MiB, and was killed")
+def first_line(text: bytes) -> str:
+    return next((line.strip()[:FIRST_LINE] for line in text.decode("utf-8", "replace").splitlines() if line.strip()), "")
+
+
+class Job:
+    """A job: `start`, what its executor is handed; `out` and `err`, what it printed, unless `sink(which, data)` takes
+    it; `exit`, its status, or `error`, why it was killed or not started, once `done`."""
+
+    def __init__(self, identity: str, start: dict, kept: bool = False, sink=None):
+        self.id, self.identity, self.start, self.kept, self.sink = start["id"], identity, start, kept, sink
+        self.at: Connected | None = None  # the executor's connection that has it
+        self.handed = False
+        self.unwanted = False  # told to end: its executor is told again as it connects anew
+        self.since = time.monotonic()
+        self.out, self.err = bytearray(), bytearray()
+        self.exit: int | None = None
+        self.error: Error | None = None
+        self.done = False
+
+
+class Connected:
+    """A job executor's stream: what it is told next, None to end it."""
+
+    def __init__(self):
+        self.told: queue.Queue = queue.Queue()
+
+
+class Jobs:
+    def __init__(self, service):
+        self.service = service
+        self.changed = threading.Condition()
+        self.jobs: dict[str, Job] = {}
+        self.executors: dict[str, Connected] = {}
+        self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended
+        service.op("jobs", args={"running": ("array", False)}, callers=("executor",), stream=True)(self._stream)
+        service.op("job", args={"id": "string", "out": ("string", False), "err": ("string", False), "exit": ("integer", False),
+                                "error": ("object", False), "last": ("boolean", False)}, callers=("executor",))(self._told)
+
+    # --- for the service ---------------------------------------------------------------------------------
+
+    def begin(self, kind: str, args: list[str], *, callers=(), run=None, timeout: float | None = None, input: str | None = None,
+              kept: bool = False, sink=None) -> Job:
+        """A job handed to its executor, or kept for it until it connects."""
+        start = {"id": secrets.token_hex(8), "kind": kind, "args": [str(a) for a in args],
+                 "tokens": {who: self.service.sign(who) for who in callers},
+                 **({"input": input} if input is not None else {}), **({"timeout": timeout} if timeout is not None else {}),
+                 **({"env": dict(run.args["env"])} if run is not None else {})}
+        job = Job(USERS if run is None else f"{USERS}@{run.id}", start, kept, sink)
+        with self.changed:
+            self.jobs[job.id] = job
+            if job.identity in self.executors:
+                self._hand(job, self.executors[job.identity])
+            elif kept:
+                self.away[job.identity] = time.monotonic() + CONNECT
+        return job
+
+    def expect(self, job_id: str, kind: str, run, sink=None) -> Job:
+        """A kept job of the run handed out before the daemon started again: its executor says whether it still runs."""
+        job = Job(f"{USERS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
+        job.handed = True
+        with self.changed:
+            self.jobs[job.id] = job
+            self.away[job.identity] = time.monotonic() + RESTARTED
+        return job
+
+    def wait(self, job: Job, timeout: float | None = None) -> Job:
+        """The job once it is over; Error where no executor took it in time (JOB-06) or nothing is heard of it."""
+        with self.changed:
+            while not job.done:
+                now = time.monotonic()
+                until = job.since + CONNECT if not job.handed else job.since + timeout + LATE if timeout is not None else now + LATE
+                if now >= until:
+                    why = Error("timeout", f"the job ran longer than {timeout:g} s") if job.handed and timeout is not None else self.absent(job.identity)
+                    self._tell(job, {"end": job.id})
+                    self._finish(job, why)
                     break
-                if key.data == "out":
-                    out += chunk
-                elif len(err) < 1 << 16:
-                    err += chunk
-            if why is not None:
-                break
-    finally:
-        selector.close()
-        if why is None:
-            try:
-                proc.wait(timeout=GRACE)
-            except subprocess.TimeoutExpired:
-                why = Error("failed", "the job closed its output but did not exit")
-        if why is not None:
-            kill(proc.pid, unit, environ)
-        proc.stdout.close()
-        proc.stderr.close()
+                self.changed.wait(until - now)
+        return job
+
+    def run(self, kind: str, args: list[str], *, caller: str | None = None, run=None, timeout: float, input: str | None = None,
+            said: list | None = None, answers: bool = True):
+        """The JSON value the job printed (None for one that `answers` nothing). What it wrote to its standard error
+        (its first 64 KiB) is added to `said`, where given: a warning its caller may pass on."""
+        job = self.wait(self.begin(kind, args, callers=[caller] if caller else [], run=run, timeout=timeout, input=input), timeout)
+        if said is not None and job.err.strip():
+            said.append(job.err.decode("utf-8", "replace"))
+        return value_of(job, answers)
+
+    def say(self, job: Job, line: str) -> None:
+        """A line for a job that reads its standard input."""
+        with self.changed:
+            self._tell(job, {"say": {"id": job.id, "line": line}})
+
+    def end(self, job: Job) -> None:
+        """The job no longer wanted: its executor kills it; nobody hears of its end unless it is kept. An executor that
+        is away is told as it is back."""
+        with self.changed:
+            job.unwanted = True
+            self._tell(job, {"end": job.id})
+            if not job.kept:
+                self._finish(job, Error("failed", "the job was ended"))
+
+    def ended_within(self, job: Job, within: float) -> bool:
+        """Whether the job is over within that many seconds."""
+        with self.changed:
+            return self.changed.wait_for(lambda: job.done, within)
+
+    def close(self, run, but: Job | None = None) -> None:
+        """SVC-35: the run closed: its jobs ended, its executor let go of; `but` the one it is still to finish."""
+        identity = f"{USERS}@{run.id}"
+        with self.changed:
+            for job in [j for j in self.jobs.values() if j.identity == identity and j is not but]:
+                self._tell(job, {"end": job.id})
+                self._finish(job, Error("failed", f"run {run.id} closed before its job ended"))
+            if but is None and identity in self.executors:
+                self.executors[identity].told.put(None)
+
+    def look(self) -> None:
+        """JOB-12: the kept jobs of an executor that stayed away too long have ended."""
+        now = time.monotonic()
+        with self.changed:
+            for identity in [i for i, until in self.away.items() if now >= until]:
+                del self.away[identity]
+                for job in [j for j in self.jobs.values() if j.identity == identity and j.kept]:
+                    self._finish(job, Error("failed", f"the job ended: its executor {identity} is gone"))
+
+    def absent(self, identity: str) -> Error:
+        """JOB-06."""
+        who = f"the user's job executor is not connected to the {self.service.name} service: see systemctl --user status {UNIT}" \
+            if identity == USERS else f"the run's job executor {identity} is not connected to the {self.service.name} service"
+        return Error("failed", who)
+
+    # --- the executors (called with `changed` held) -----------------------------------------------------------
+
+    def _hand(self, job: Job, to: Connected) -> None:
+        job.at, job.handed, job.since = to, True, time.monotonic()
+        to.told.put({"start": job.start})
+        if job.unwanted:
+            to.told.put({"end": job.id})
+
+    @staticmethod
+    def _tell(job: Job, what: dict) -> None:
+        if job.at is not None and not job.done:
+            job.at.told.put(what)
+
+    def _finish(self, job: Job, error: Error | None = None) -> None:
+        if not job.done:
+            job.done, job.at = True, None
+            job.error = error or job.error
+            self.jobs.pop(job.id, None)
+            self.changed.notify_all()
+
+    # --- their ops ---------------------------------------------------------------------------------------------
+
+    def _stream(self, call, running=()):
+        """JOB-05: the jobs of the caller, one executor of an identity at a time (JOB-10); `running`: the kept ones it
+        still runs from a connection before (JOB-08)."""
+        me, identity = Connected(), call.caller.identity
+        running = {j for j in running if isinstance(j, str)}
+        with self.changed:
+            if call.run is not None:
+                self._still_kept(call, identity, running)
+            if identity in self.executors:
+                raise Error("conflict", f"another {identity} is connected to the {self.service.name} service already")
+            self.executors[identity] = me
+            self.away.pop(identity, None)
+            for job in [j for j in self.jobs.values() if j.identity == identity]:
+                if not job.handed:
+                    self._hand(job, me)
+                elif job.id in running:
+                    job.at = me
+                    running.discard(job.id)
+                    if job.unwanted:
+                        me.told.put({"end": job.id})
+                else:
+                    self._finish(job, Error("failed", "the job ended while its executor was away"))
+            for unknown in running:
+                me.told.put({"end": unknown})
+            self.changed.notify_all()
+        self.service.log.debug(f"{identity} is connected")
+        self.service.connected(identity)
         try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            kill(proc.pid, unit, environ)
-    if said is not None and err.strip():
-        said.append(bytes(err).decode("utf-8", "replace"))
-    if why is not None:
-        raise why
-    if proc.returncode != 0:
-        if first_line(err):
-            raise Failed("failed", first_line(err))
-        raise Error("failed", f"the job exited with status {proc.returncode}")
+            yield {}
+            while not self.service.stopping.is_set() and not call.closed.is_set():
+                try:
+                    told = me.told.get(timeout=LOOK)
+                except queue.Empty:
+                    continue
+                if told is None:
+                    return
+                yield told
+        finally:
+            with self.changed:
+                self.executors.pop(identity, None)
+                for job in [j for j in self.jobs.values() if j.at is me]:
+                    if job.kept:
+                        job.at = None
+                        self.away[identity] = time.monotonic() + CONNECT
+                    else:  # JOB-07
+                        self._finish(job, Error("failed", f"{identity} went before the job {job.start['kind']} ended: it may have been carried out"))
+                self.changed.notify_all()
+
+    def _still_kept(self, call, identity: str, running: set) -> None:
+        """JOB-14: a run's executor keeps the run's job, and with it the run's page servers, over the service's going. Where
+        it names jobs there are none of here, the run's job not among those there are, the run's job is one that this service
+        does not keep, or took as ended."""
+        kept = {j.id: j for j in self.jobs.values() if j.identity == identity and j.kept}
+        if running - set(kept) and not any(i in running and j.start["kind"] == "stage" for i, j in kept.items()):
+            raise Error("refused", f"{identity} may not call jobs: the job of the run {call.run.id} that it still runs has been taken as ended: the "
+                                   f"{self.service.name} service keeps it no more")
+
+    def _told(self, call, id, out=None, err=None, exit=None, error=None, last=False):
+        """What a job of the caller's printed, a part at a time, and how it ended."""
+        with self.changed:
+            job = self.jobs.get(id)
+            if job is None or job.identity != call.caller.identity:
+                raise Error("not_found", f"job: {call.caller.identity} runs no job {id}")
+            for which, data in (("out", out), ("err", err)):
+                if not data:
+                    continue
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                except (binascii.Error, ValueError):
+                    raise Error("bad_request", f"job: {which} is base64") from None
+                if job.sink is not None:
+                    job.sink(which, raw)
+                elif which == "out":
+                    job.out += raw
+                else:
+                    job.err += raw[:SAID - len(job.err)]
+            if exit is not None:
+                job.exit = exit
+            if error is not None:
+                job.error = Error(str(error.get("kind")), str(error.get("message") or "the job was killed"))
+            if last:
+                self._finish(job)
+            self.changed.notify_all()
+        return None
+
+
+def value_of(job: Job, answers: bool = True):
+    """What an ended job answered, or why the call it ran for fails (SVC-42, SVC-43, SVC-46)."""
+    if job.error is not None:
+        raise job.error
+    if job.exit != 0:
+        if first_line(job.err):
+            raise Failed("failed", first_line(job.err))
+        raise Error("failed", f"the job exited with status {job.exit}")
+    if not answers:
+        return None
     try:
-        return json.loads(bytes(out).decode("utf-8"))
+        return json.loads(job.out.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        raise Error("failed", first_line(err) or "the job printed no answer") from None
+        raise Error("failed", first_line(job.err) or "the job printed no answer") from None
 
 
-def start(argv: list[str], env: dict, token: str | None, stdout: int | None = None, stderr: int | None = None,
-          environ=None) -> tuple[int, str | None]:
-    """Job `argv` started and left to run: a run's job, which lasts as long as its run, whatever
-    becomes of the daemon (SVC-38). As run() starts one (a session of its own, a systemd scope of its
-    own where the user's systemd answers, `env`, `token` in SANDBOX_SERVICE_TOKEN), its standard
-    output and error `stdout` and `stderr` (descriptors: the run's own) or nowhere, its standard
-    input nothing. (Its pid, its scope's unit or None.) Error where it cannot start."""
-    environ = os.environ if environ is None else environ
-    job_env = {**env}
-    if token is not None:
-        job_env[wire.TOKEN_VARIABLE] = token
-    else:
-        job_env.pop(wire.TOKEN_VARIABLE, None)
-    handed_log(job_env, environ)
-    words = scopes(environ)
-    unit = None
-    command = list(argv)
-    if words:
-        unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
-        command = [*words, f"--unit={unit}", "--", *argv]
-        for name, value in bus(environ).items():
-            job_env.setdefault(name, value)
-    try:
-        proc = subprocess.Popen(command, env=job_env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL if stdout is None else stdout,
-                                stderr=subprocess.DEVNULL if stderr is None else stderr, start_new_session=True, cwd="/")
-    except OSError as e:
-        raise Error("failed", f"the job could not start: {e.strerror or e}") from None
-    threading.Thread(target=proc.wait, daemon=True).start()  # reaped as it ends: no zombie while the daemon runs
-    return proc.pid, unit
+class Talking:
+    """A job that lives for a while and answers by lines, each a JSON value (or, one that is none, a text): what it is sent
+    (`say`) and what it prints (`line`)."""
 
-
-class Worker:
-    """A long-lived job: a polling source's job worker (POLL-10), which runs many calls of one source
-    in turn. As run() starts a job (a session of its own, a systemd scope of its own where the user's
-    systemd answers, `env`, `token` in SANDBOX_SERVICE_TOKEN), it is `argv` with its standard input,
-    output and error piped: it reads a call a line on its input and answers each with one JSON line on
-    its output, {"ok": value} or {"error": why}, after a first line {"ready": true} once it is ready
-    (or {"error": why}, and its end, where it cannot be).
-
-        w = Worker(argv, env, token, ready)     started; Error where it did not get ready in `ready` s
-        w.call(request, timeout)                its answer's value; Error where the call failed: the
-                                                worker killed where it ran past `timeout` (timeout), wrote
-                                                past 64 MiB to its output or standard error during the
-                                                call (too_large, SVC-43: counted anew from each call) or
-                                                ended (failed)
-        w.stop()                                it and every process it started, killed (kill())
-
-    One call at a time; a call that fails other than by the call's own error ends the worker."""
-
-    def __init__(self, argv: list[str], env: dict, token: str | None, ready: float, environ=None):
-        self.environ = os.environ if environ is None else environ
-        job_env = {**env}
-        if token is not None:
-            job_env[wire.TOKEN_VARIABLE] = token
-        else:
-            job_env.pop(wire.TOKEN_VARIABLE, None)
-        handed_log(job_env, self.environ)
-        words = scopes(self.environ)
-        self.unit = None
-        command = list(argv)
-        if words:
-            self.unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
-            command = [*words, f"--unit={self.unit}", "--", *argv]
-            for name, value in bus(self.environ).items():
-                job_env.setdefault(name, value)
-        self.lock = threading.RLock()  # one call at a time
-        self.killing = threading.Lock()
-        self.dead = False      # killed, or found ended
-        self.why = None        # what the standard error's reader killed it for (too_large)
-        self.err_size = 0      # bytes it wrote to its standard error since its call began
-        self.err = bytearray()  # their first 64 KiB
-        self.exited = None     # its exit status, where it ended on its own (LOG-25)
-        self.buffer = b""      # what it answered past its last line
-        try:
-            self.proc = subprocess.Popen(command, env=job_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, start_new_session=True, cwd="/")
-        except OSError as e:
-            raise Error("failed", f"the job worker could not start: {e.strerror or e}") from None
-        self.pid = self.proc.pid
-        self.stopped = threading.Event()
-        self.reader = threading.Thread(target=self._read_err, daemon=True)
-        self.reader.start()
-        try:
-            said = self._answer(time.monotonic() + ready, f"get ready within {ready:g} s")
-        except Error:
-            self.stop()
-            raise
-        if said != {"ready": True}:
-            self.stop()
-            raise Error("failed", str(said.get("error")) if isinstance(said, dict) and "error" in said
-                        else "the job worker said no ready")
+    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str):
+        self.jobs = jobs
+        self.dead = False
+        self.job = jobs.begin(kind, args, callers=[caller])
 
     @property
     def alive(self) -> bool:
-        return not self.dead and self.proc.poll() is None
+        return not self.dead and not self.job.done
 
-    def _read_err(self) -> None:
-        """Its standard error, read as it comes (it never blocks on a full pipe), counted for the
-        call it is in (SVC-43); the pipe closed here, once the worker is stopped or it ends."""
-        fd = self.proc.stderr.fileno()
-        try:
-            while not self.stopped.is_set():
-                ready, _, _ = select.select([fd], [], [], 0.5)
-                if not ready:
-                    continue
-                chunk = os.read(fd, 1 << 16)
-                if not chunk:
-                    break
-                with self.killing:
-                    self.err_size += len(chunk)
-                    if len(self.err) < 1 << 16:
-                        self.err += chunk
-                    over = self.err_size > LIMIT and self.why is None
-                    if over:
-                        self.why = Error("too_large", f"the job worker wrote to its standard error more than "
-                                                      f"{LIMIT // (1024 * 1024)} MiB in one call, and was killed")
-                if over:
-                    self.kill()
-        except (OSError, ValueError):
-            pass
-        finally:
-            self.proc.stderr.close()
+    @property
+    def exited(self) -> int | None:
+        """Its exit status, where it ended on its own (LOG-25)."""
+        return None if self.dead else self.job.exit
 
-    def _answer(self, deadline: float, what: str):
-        """Its next line's value, read by `deadline` and at most 64 MiB: Error otherwise (it killed)."""
-        out = self.proc.stdout.fileno()
-        data = self.buffer
-        while b"\n" not in data:
-            now = time.monotonic()
-            if self.why is not None:
-                raise self.why
-            if now >= deadline:
-                self.kill()
-                raise Error("timeout", f"the job worker did not {what}, and was killed")
-            ready, _, _ = select.select([out], [], [], min(deadline - now, 0.2))
-            if not ready:
-                continue
-            chunk = os.read(out, 1 << 16)
-            if not chunk:
-                if not self.dead:  # it ended on its own: its status, for whoever logs it (LOG-25)
-                    try:
-                        self.exited = self.proc.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        pass
-                self.kill()
-                if self.why is not None:
-                    raise self.why
-                raise Error("failed", first_line(bytes(self.err)) or f"the job worker ended before it could {what}")
-            data += chunk
-            if len(data) > LIMIT + 1:
-                self.kill()
-                raise Error("too_large", f"the job worker answered more than {LIMIT // (1024 * 1024)} MiB, and was killed")
-        line, _, self.buffer = data.partition(b"\n")
+    @property
+    def err(self) -> bytes:
+        return bytes(self.job.err)
+
+    def say(self, line: str) -> None:
+        self.job.err.clear()
+        self.jobs.say(self.job, line)
+
+    def line(self, timeout: float, what: str):
+        """Its next line's value, within `timeout` s of now, or of its being handed out: Error otherwise, it killed."""
+        job, asked, looked = self.job, time.monotonic(), 0
+        with self.jobs.changed:
+            while job.out.find(b"\n", looked) < 0:
+                looked = len(job.out)
+                now = time.monotonic()
+                if not job.handed and now >= job.since + CONNECT:
+                    self.jobs._finish(job, self.jobs.absent(job.identity))
+                if job.done:
+                    raise job.error or Failed("failed", first_line(job.err) or f"it ended before it could {what}")
+                until = max(asked, job.since) + timeout if job.handed else job.since + CONNECT
+                if job.handed and now >= until:
+                    self.stop()
+                    raise Error("timeout", f"it did not {what} within {timeout:g} s, and was killed")
+                self.jobs.changed.wait(until - now)
+            line, _, rest = bytes(job.out).partition(b"\n")
+            job.out[:] = rest
+        text = line.decode("utf-8", "replace")
         try:
-            return json.loads(line.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            self.kill()
-            raise Error("failed", "the job worker answered what is not JSON") from None
+            return json.loads(text)
+        except ValueError:
+            return text
+
+    def stop(self) -> None:
+        """It and every process it started, killed by its executor."""
+        if not self.job.done:
+            self.dead = True
+            self.jobs.end(self.job)
+
+
+class Worker(Talking):
+    """A long-lived job: a polling source's job worker (POLL-10), which runs many calls of one source in turn. It reads a
+    call a line on its input and answers each with one JSON line on its output, {"ok": value} or {"error": why}, after a
+    first line {"ready": true} once it is ready (or {"error": why}, and its end, where it cannot be).
+
+        w = Worker(jobs, kind, args, caller, ready)   started; Error where it did not get ready in `ready` s
+        w.call(request, timeout)    its answer's value; Error where the call failed: past `timeout` (timeout) or 64 MiB
+                                    (too_large, SVC-43: its executor counts anew from each call) it is killed
+        w.stop()                    it and every process it started, killed
+
+    One call at a time; a call that fails other than by the call's own error ends the worker."""
+
+    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str, ready: float):
+        super().__init__(jobs, kind, args, caller)
+        self.lock = threading.RLock()
+        said = self.line(ready, "get ready")
+        if said != {"ready": True}:
+            self.stop()
+            raise Error("failed", str(said.get("error")) if isinstance(said, dict) and "error" in said else "the job worker said no ready")
 
     def call(self, request, timeout: float):
         """One call: `request` sent as a line, its answer's value (see the class)."""
         with self.lock:
             if not self.alive:
                 raise Error("failed", "the job worker has ended")
-            with self.killing:
-                self.err_size, self.err = 0, bytearray()  # SVC-43: counted anew from each call
-            try:
-                self.proc.stdin.write(json.dumps(request).encode() + b"\n")
-                self.proc.stdin.flush()
-            except (OSError, ValueError):
-                self.kill()
-                raise Error("failed", first_line(bytes(self.err)) or "the job worker ended") from None
-            said = self._answer(time.monotonic() + timeout, f"answer within {timeout:g} s")
+            self.say(json.dumps(request))
+            said = self.line(timeout, "answer")
             if isinstance(said, dict) and "ok" in said:
                 return said["ok"]
             if isinstance(said, dict) and "error" in said:
                 raise Error("failed", str(said["error"]))
-            self.kill()
+            self.stop()
             raise Error("failed", "the job worker answered no verdict")
-
-    def kill(self) -> None:
-        """It and every process it started, killed (once)."""
-        with self.killing:
-            if self.dead:
-                return
-            self.dead = True
-        kill(self.pid, self.unit, self.environ)
-
-    def stop(self) -> None:
-        """It and every process it started, killed; its pipes closed once no call reads them."""
-        self.kill()
-        self.stopped.set()
-        with self.lock:
-            for pipe in (self.proc.stdin, self.proc.stdout):
-                try:
-                    pipe.close()
-                except OSError:
-                    pass
-            try:
-                self.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                pass
-        self.reader.join(5)

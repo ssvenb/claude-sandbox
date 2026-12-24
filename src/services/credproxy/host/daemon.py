@@ -20,11 +20,8 @@ serves it from again is kept in the run's record (the storage port's). It is ser
 
 A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
 auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
-run as a job (SVC-41) as the caller that served it, with the run's environment and the job command
-open_run handed (else the one its unit's command line gives: `daemon.py JOB…`, which the installer
-writes for service.json's `jobs`), never in this process (CPX-03, CPX-05); a provider route with
-neither is refused:
-the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
+run as a job of the run's executor (SVC-41) as the caller that served it, with the run's environment, never
+in this process (CPX-03, CPX-05): the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
 seconds, but not once a file `files` names has changed (a new login: AGT-13). A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
 """
@@ -45,11 +42,10 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.credproxy.host import proxy  # noqa: E402
-from services.interface import wire  # noqa: E402
 from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
-from services.interface.server import jobs  # noqa: E402
+from services.interface.server.jobs import Failed  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name: /run/credential-proxy/<name>
@@ -89,7 +85,7 @@ class Provided:
                 self.kept = None
             try:
                 said = self.ask(self.path, self.options)
-            except jobs.Failed as e:  # the provider's own message, the proxy's answer (CPX-06)
+            except Failed as e:  # the provider's own message, the proxy's answer (CPX-06)
                 raise proxy.Said(e.message) from None
             headers = said.get("headers") if isinstance(said, dict) else None
             if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
@@ -135,11 +131,8 @@ def _write(path: Path, text: str, mode: int) -> None:
 
 
 class CredentialProxy(Service):
-    def __init__(self, job: list[str] | None = None):
-        super().__init__(SERVICE, log=get_logger("credential proxy"))
-        # The job command its providers run with where a run's open_run hands none: its unit's command
-        # line's, which the installer (layer 5) writes (service.json's `jobs`, rule 35).
-        self.job = list(job or [])
+    def __init__(self):
+        super().__init__(SERVICE, log=get_logger("credential proxy"), has_jobs=True)
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
         self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
@@ -218,19 +211,15 @@ class CredentialProxy(Service):
 
     def _provider(self, run: Run, caller: str):
         """What runs a route's provider: a job of the run's (CPX-03), as `caller`, with the run's
-        environment and the job command open_run handed; the path checked to be an agent's or a
+        environment; the path checked to be an agent's or a
         plugin's code (which the job checks: of its checkout's agents/ or plugins/; a .py file here)."""
         def make(path, options):
             if not (isinstance(path, str) and os.path.isabs(path) and path.endswith(".py")):
                 raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's (a .py file)")
 
-            command = run.args.get("job") or self.job
-            if not command:
-                raise ValueError("auth.provider needs a job command to run it with, and the run's open_run handed none")
-
             def ask(path, options):
-                return jobs.run([*command, "credential-provider", path, json.dumps(options)], run.args.get("env") or {},
-                                wire.sign(caller, self.key), PROVIDER_TIMEOUT)
+                return self.jobs.run("credential-provider", [path, json.dumps(options)], caller=caller, run=run,
+                                     timeout=PROVIDER_TIMEOUT)
             return Provided(path, options, ask)
         return make
 
@@ -290,4 +279,4 @@ class CredentialProxy(Service):
 
 
 if __name__ == "__main__":
-    sys.exit(CredentialProxy(sys.argv[1:] or None).main())
+    sys.exit(CredentialProxy().main())

@@ -25,8 +25,8 @@ An agent.py:
 The run's hooks are handed `run`, the one a plugin.py's are, plus `agent_auth_provided()` (AGT-77):
 whoever composes the run makes it (the driver interface). They use the sandbox service's stage
 helpers and the services (layer 3): the credential proxy for the model's API, the agent service for
-what plugins say to it. An agent never calls a plugin. after_sign_in and forget_run run in a process
-of their own (hooks.py beside this file), with the driver's environment as os.environ.
+what plugins say to it. An agent never calls a plugin. after_sign_in and forget_run run in a job
+of the agent service's, under the user's job executor (AGS-11, AGS-12), its environment os.environ.
 """
 from __future__ import annotations
 

@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
-from acceptance.services import SANDBOX, STATE, ask, until
+from support.harness import REPO
+
+from acceptance.services import SANDBOX, STATE, ask, close_run, executor_command, let_go, open_run, until
 from interfaces.driver.host import sessions
 
 RUN = "0a1b2c"
@@ -110,15 +113,16 @@ def service_run(run_id: str, project: str) -> str:
 class Running:
     """A session of run `run_id` of `project` that runs, in HOME `home` (see the module's docstring)."""
 
-    def __init__(self, home, env: dict, project="proj", run_id=RUN, wait=lambda sid: True):
-        self.home, self.mirror, self.service_run = Path(home), mirror_of(home, project, run_id), service_run(run_id, project)
+    def __init__(self, home, env: dict, project="proj", run_id=RUN, wait=lambda sid: True, root=REPO, mirror=True):
+        self.home, self.service_run = Path(home), service_run(run_id, project)
+        self.mirror = mirror_of(home, project, run_id) if mirror else None
         records = self.home / STATE / "runs"
         records.mkdir(parents=True, exist_ok=True)
         (records / f"{run_id}.json").write_text(json.dumps(
             {"agent": "claude", "profile": "", "created": "20261112", "branch": f"claude-code/20261112-{run_id}",
              "project": project, "group": "", "works_on": f"claude-code/20261112-{run_id}", "role": "", "parent": "",
              "services": [self.service_run]}))
-        self.held = sessions.connect(self.home / STATE / SANDBOX[1])
+        self.held = sessions.connect(env={**os.environ, **env, "HOME": str(self.home)})
         pid = self.home / f"session-{run_id}.pid"
         pid.unlink(missing_ok=True)
         argv = [sys.executable, "-c", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(600)"]
@@ -127,15 +131,26 @@ class Running:
         self.id = got["session"]["id"]
         assert until(lambda: pid.exists() and pid.read_text(), 20), "the session's process never started"
         self.pid = int(pid.read_text())
-        said = ask(self.home, "open_run", {"run": self.service_run, "pid": self.pid, "env": env, "agent": "claude",
-                                           "plugins": [{"name": "vs-code", "sibling": False}, {"name": "pages", "sibling": False}]},
-                   name=SANDBOX[1])
+        # The run open as its process opens it, with its executor (JOB-02), of the checkout `root`, whose plugins its page
+        # commands and servers are (SBX-22, SBX-23); its job loads its agent and plugins and waits for a `go` that never comes.
+        said = open_run(self.home, self.service_run,
+                        {**env, "RUN_ID": run_id, "RUN_DATE": "20261112", "AGENT": "claude", "ENABLED_PLUGINS": "vs-code pages"},
+                        SANDBOX[1], agent="claude", executor=executor_command(root),
+                        plugins=[{"name": "vs-code", "sibling": False}, {"name": "pages", "sibling": False}])
         assert "ok" in said, f"open_run: {said}"
+        if self.mirror is not None:  # what the run's hooks asked for: where its /workspace is on this machine (MIR-07)
+            said = ask(self.home, "workspace_mirror", {"path": str(self.mirror)}, f"plugin:vs-code@{self.service_run}", SANDBOX[1])
+            assert "ok" in said, f"workspace_mirror: {said}"
         assert until(lambda: wait(self.id), 20), "the web UI server never listed the session"
+
+    def let_go(self) -> None:
+        """The run's process gone: its hold on the run ended."""
+        let_go(self.home, self.service_run, SANDBOX[1])
 
     def stop(self) -> None:
         self.held.stop(self.id)
         assert until(lambda: self.held.get(self.id)["exit"] is not None, 20), "the session did not end"
+        assert "ok" in close_run(self.home, self.service_run, SANDBOX[1])  # as the run's process does as it ends
 
     def remove(self) -> None:
         self.held.remove(self.id)

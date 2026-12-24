@@ -11,9 +11,10 @@ import termios
 import time
 
 import pytest
-from support.harness import REPO, host_environment
+from support.harness import REPO
 
 from interfaces.driver.host import sessions
+from acceptance.services import needs_services
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
@@ -70,16 +71,15 @@ class Terminal:
 def state(sb, tmp_path, monkeypatch):
     """The state folder of the session daemon run.sh reaches: under the test's HOME (sb.home), which
     alone isolates it (INST-141), never under XDG_STATE_HOME."""
+    needs_services()
     monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
     host_environment(tmp_path / "daemon-home", os.environ)
     yield sb.home / ".local/state"
-    quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
-    quiet.spawn = False
+    quiet = sessions.connect(env=sb._env({}))
     try:
-        for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
+        for s in quiet.list():
             quiet.remove(s["id"])
-        quiet.shutdown()  # a session daemon a client started (before INST-142); the sandbox service's unit is the autouse fixture's
-    except Exception:  # noqa: BLE001 - nothing to stop
+    except Exception:  # noqa: BLE001 - nothing to remove
         pass
 
 
@@ -87,6 +87,7 @@ def state(sb, tmp_path, monkeypatch):
 def cli(sb, state):
     """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script;
     `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client."""
+    needs_services()
     fake = sb.docker(on_start=AGENT)
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
@@ -97,7 +98,7 @@ def cli(sb, state):
     opened = []
 
     class Cli:
-        held = sessions.connect(state / "claude-sandbox/sessions")
+        held = sessions.connect(env=sb._env({}))
         docker = fake
         cwd = sb.cwd
 
@@ -131,4 +132,4 @@ def cli(sb, state):
         if t.ours is not None:
             os.close(t.ours)
 
-from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME
+from acceptance.services import host_environment, credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

@@ -15,8 +15,9 @@ driver asks the driver interface's `sessions` for.
 
     service = RunDelegation(env, run)   a run on the delegation service, where it answers:
     service.open()          open_run (SVC-34), with the environment its sessions run with (its starter's,
-                            ORC-67); nothing where the service does not answer, or where its directory
-                            is unsafe (ORC-87): a run that delegates is refused then by its plugin (ORC-63)
+                            ORC-67), and the run held; nothing where the service does not answer, or what
+                            answers is not the user's (SEC-98): a run that delegates is refused then by its
+                            plugin (ORC-63, ORC-87)
     service.close()         close_run (SVC-35): the run's socket closed with it
 
 What a session the driver starts runs with is the environment the run's open handed the service: the
@@ -25,14 +26,14 @@ run's starter's, as the driver interface had it before it added anything of the 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
-    BRANCH, CONTAINER_DIR, OPS, SOCKET, Delegation, Refused, check, directory, unsafe)
+    BRANCH, CONTAINER_DIR, OPS, SOCKET, Delegation, Refused, check)
 
 from . import config, scopes
+from .holds import Hold
 from common.host import Die
 
 
@@ -93,7 +94,7 @@ class RunDelegation:
 
     def __init__(self, env: dict, run: str):
         self.env, self.run = env, run
-        self.opened = None
+        self.opened = self.hold = None
 
     def starter(self) -> dict | None:
         """The run's starter's environment (SANDBOX_STARTER_ENV, a file): what its sessions run with;
@@ -108,25 +109,27 @@ class RunDelegation:
         return None
 
     def open(self) -> dict | None:
-        """open_run, once, where the service's socket is there in a safe directory (ORC-87: none is
-        connected to in an unsafe one) and it answers at once; None otherwise."""
+        """open_run, once, where the service answers at once, and the run held; None otherwise."""
         if self.opened is None:
-            if unsafe(self.env) is not None or not (directory(self.env) / "daemon.sock").is_socket():
-                return None
             try:
-                self.opened = Delegation(None, self.env, wait=1.0).open_run(self.run, os.getpid(), dict(self.env),
-                                                                            self.starter())
+                service = Delegation(None, self.env, wait=1.0 if self.env.get("ORCHESTRATES") == "1" else 0)
+                self.opened = service.open_run(self.run, dict(self.env), self.starter())
+                self.hold = Hold(service.client, self.run)
             except Error:
                 return None
         return self.opened
 
     def close(self) -> None:
-        """close_run: the run's socket gone; where the service cannot be reached, it notices the run's
-        process ending itself (SVC-34)."""
+        """close_run: the run's socket gone; where the service cannot be reached, it closes the run once
+        nothing holds it any more (SVC-34)."""
         if self.opened is None:
             return
+        if self.hold is not None:
+            self.hold.closing()
         try:
             Delegation(None, self.env, wait=1.0).close_run(self.run)
         except Error:
             pass
-        self.opened = None
+        if self.hold is not None:
+            self.hold.finish()
+        self.opened = self.hold = None

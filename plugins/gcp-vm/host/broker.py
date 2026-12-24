@@ -16,7 +16,8 @@ broker_ed25519, the broker's own (made on first start, kept for a resumed run), 
 sees, and agent_ed25519, the agent's, made anew for each VM it creates (VM-73); known_hosts, the VM's
 SSH host keys, learnt from its guest attributes before any login to it, which the broker's logins and
 the agent's `ssh vm` take alone (ssh reads the keys and known_hosts at the files the service keeps them
-in, DATA-04); its log, broker.log (VM-106); and broker.json, its process (VM-72). It writes no file on
+in, DATA-04); its log, broker.log (VM-106); and broker.json, which says that the run has a broker (VM-72),
+as the plugin's own entry brokers/<RUN_ID> says to the brokers of other runs (VM-83). It writes no file on
 the host itself.
 
 Its socket is the sandbox service's (SEC-82, SBX-06): the listening socket the plugin's host stage
@@ -37,11 +38,12 @@ The VM is deleted
   - when idle: no relayed connection open and no process of the agent's left in the VM (a
     detached test, tmux) for IDLE seconds. The broker checks for processes over its own SSH
     login, once a minute while nothing is connected;
-  - when the run ends (SIGTERM, or the run's process, --owner-pid, gone);
+  - when the run ends (SIGTERM, or the run's job, which started it, gone: its standard input, which that
+    job holds open, at its end);
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left
-    (none of its processes runs host/broker.py for that run).
+    (by the plugin's own entries brokers/<RUN_ID>, and which of its runs are open: DATA-13).
 
 With --token-fd (the descriptor its run's plugin.py hands it the plugin's token on: SVC-32), the
 agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
@@ -90,9 +92,10 @@ TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH
 RUN_LABEL, HOST_LABEL = "claude-sandbox-run", "claude-sandbox-host"
 AGENT_USER, BROKER_USER = "agent", "broker"
 ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
-# The run's entry naming the broker's process ({"pid", "start"}): its chip is shown only while that
-# process runs (VM-72), since one the run's process outlived (SIGKILL) cannot remove it any more.
+# The run's entry that says it has a broker: its chip is shown only while that is there and the run open (VM-72),
+# since a broker killed cannot remove it any more; the run's job removes it then (plugin.py).
 BROKER_ENTRY = "broker.json"
+BROKERS = "brokers/"  # the plugin's own entry for each run's broker, for the brokers of other runs (VM-83)
 LOG = "broker.log"  # the run's entry the broker logs to (VM-106)
 BROKER_KEY, AGENT_KEY, KNOWN_HOSTS = "broker_ed25519", "agent_ed25519", "known_hosts"  # the run's entries (SEC-73)
 CREDENTIAL = "gcp-vm-agent-key"  # the agent's key, as /run/credentials/<this> (VM-73)
@@ -306,33 +309,6 @@ def host_id() -> str:
     return hashlib.sha256(f"{socket.gethostname()}:{os.getuid()}".encode()).hexdigest()[:12]
 
 
-def process_start(pid: int) -> str | None:
-    """When process `pid` started (its stat's starttime), None where it does not run: a pid taken
-    again by another process is not the broker's."""
-    try:
-        fields = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
-    except (OSError, IndexError):
-        return None
-    return None if fields[0] in ("Z", "X") else fields[19]
-
-
-def broker_alive(run_id: str) -> bool:
-    """Whether a broker of the run runs on this host: a process of host/broker.py with `--run-id
-    run_id` (not this one)."""
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        if int(pid) == os.getpid():
-            continue
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as fh:
-                args = fh.read().split(b"\0")
-        except OSError:
-            continue
-        if any(a.endswith(b"broker.py") for a in args) and b"--run-id" in args \
-                and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] and process_start(int(pid)):
-            return True
-    return False
-
-
 class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, keep,
@@ -393,14 +369,14 @@ class Broker:
                 log.warning(f"publishing the VM to the web UI failed: {getattr(e, 'message', None) or e}")
 
     def announce(self) -> None:
-        """The broker's process as the run's entry broker.json, before it shows any VM: the source
-        shows the run's chip only while this process runs (VM-72). A run whose process is gone (a
-        SIGKILL) is closed on the plugin data service before the broker sees it (SVC-34, VM-81), so
-        the broker's removal of the chip is refused then; its exit ends the chip all the same."""
+        """That the run has a broker, before it shows any VM: the run's entry broker.json, without which the source
+        shows no chip of the run (VM-72), nor of a run that is closed; and the plugin's own entry for the other runs'
+        brokers (VM-83). The run's job removes both once this process has ended."""
         if self.data is None:
             return
         try:
-            self.data.put("run", BROKER_ENTRY, json.dumps({"pid": os.getpid(), "start": process_start(os.getpid())}))
+            self.data.put("run", BROKER_ENTRY, json.dumps({"serving": True}))
+            self.data.put("plugin", f"{BROKERS}{self.run_id}", "")
         except Exception as e:  # noqa: BLE001 - said; the chip then shows while the entry items says so
             log.warning(f"announcing the broker to the web UI failed: {getattr(e, 'message', None) or e}")
 
@@ -802,13 +778,21 @@ class Broker:
             self._adopt(ip, datetime.datetime.fromisoformat(created).isoformat(timespec="seconds") if created else None)
             log.info(f"{self.name} in {self.zone}, run {self.run_id}: kept from before")
 
+    def brokers(self) -> set:
+        """The runs (RUN_IDs) of this host that have a broker: each that has said so, and is open (VM-83)."""
+        if self.data is None:
+            return set()
+        open_ = {run.split("-", 1)[0] for run, is_open in self.data.runs().items() if is_open}
+        return open_ & {key[len(BROKERS):] for key in self.data.list("plugin", BROKERS)}
+
     def sweep(self) -> None:
         """Delete this host's VMs whose run has no broker left (a host restart, a killed broker)."""
+        brokers = self.brokers()
         listing = self.compute.get("aggregated/instances", filter=f"labels.{HOST_LABEL}={self.host}")
         for scope in (listing.get("items") or {}).values():
             for inst in scope.get("instances", []):
                 run = inst.get("labels", {}).get(RUN_LABEL, "")
-                if not run or run == self.run_id or broker_alive(run):
+                if not run or run == self.run_id or run in brokers:
                     continue
                 zone = inst.get("zone", "").rsplit("/", 1)[-1]
                 log.info(f"sweeping {inst['name']} in {zone}: its run {run} has no broker")
@@ -963,7 +947,6 @@ def main(argv=None) -> int:
     p.add_argument("--service-account", default="")
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
-    p.add_argument("--owner-pid", type=int, default=0, help="the run's process (its host stage's): the run ends with it")
     p.add_argument("--token-fd", type=int, required=True, help="a descriptor the plugin's token is on: the agent's key goes to "
                                                                "the credentials service with it (/run/credentials); its keys, "
                                                                "known_hosts, log and chip to the plugin data service (the run's entries)")
@@ -1013,26 +996,20 @@ def main(argv=None) -> int:
     def watch():
         threading.Thread(target=lambda: _quietly(broker.sweep), daemon=True).start()
         while not stop.wait(TICK):
-            if args.owner_pid and not _alive(args.owner_pid):
-                end("the run's process is gone")
-                return
             _quietly(broker.tick)
 
-    threading.Thread(target=watch, daemon=True).start()
+    def owned():
+        """Its standard input is the run's job's to hold open: its end is the job's (VM-81)."""
+        while os.read(0, 1 << 10):
+            pass
+        end("the run's job is gone")
+
+    for work in (watch, owned):
+        threading.Thread(target=work, daemon=True).start()
     log.info(f"serving {args.run_id}'s VM ({args.machine_type} in {args.region}, project {args.project})")
     server.serve_forever()
     server.server_close()
     return 0
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
 
 
 _failing = {}  # what the watch calls, each a repeated operation (LOG-34..LOG-36)

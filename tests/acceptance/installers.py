@@ -163,12 +163,14 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give."""
-    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")}
+    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give; and the user's job
+    executor's (JOB-03), which install.sh registers with them."""
+    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")} | {EXECUTOR_UNIT}
 
 
 # The sweep of kept runs' timer and its service, which install.sh registers beside the services' units
 # (SVC-63): no driver's.
+EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
 SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
 
 

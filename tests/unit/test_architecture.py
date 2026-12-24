@@ -40,6 +40,7 @@ hooks for it too: it reads no manifest (plugin.json, agent.json, kernel.json) an
 from __future__ import annotations
 
 import ast
+import json
 import fnmatch
 import os
 import re
@@ -64,8 +65,8 @@ COMMON = "common"
 SERVICE_INTERFACE = "services/interface"
 SERVICE_CLIENT = "interfaces/service"
 # The service interface's parts, in place of a component's host/ and container/ sides: the server
-# half and the wire (its client half is SERVICE_CLIENT).
-INTERFACE_PARTS = {"server", "wire.py", "__init__.py"}
+# half, the wire and a greeted connection (its client half is SERVICE_CLIENT).
+INTERFACE_PARTS = {"server", "wire.py", "connection.py", "__init__.py"}
 # What a service declares of its unit beside its sides (SVC-02).
 SERVICE_MANIFEST = "service.json"
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
@@ -1358,22 +1359,23 @@ STORAGE_PORT = "src/orchestration/host/storage.py"  # the one user of its backen
 PORT_MODULE = "orchestration.host.storage"
 STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.S)
 # Each service's working files (ARCHITECTURE.md › What stays out of the port), under claude-sandbox; `**`: and
-# all below. Every service's socket and its directories on the way to them are too.
+# all below. The directories on the way to them are too.
 WORKING = {
-    "sandbox": ("sessions/*/sock", "sessions/*/log", "sessions/runs/*/sockets/**"),
+    "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**",
+                "sessions/*/sock", "sessions/*/pid"),  # what a session's holder of a version before left, removed with the session
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
     "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),
     "credproxy": ("credproxy/runs/*/*/**",),  # a route set's directory
     "delegation": ("delegation/run-*/**",),
     "poll": (),
-    "interface": ("service.key", "*/daemon.sock", "*/runs/*/*/**"),  # what every service's server half does for it
+    "interface": ("service.key", "*/runs/*/*/**"),  # what every service's server half does for it
 }
 ITEMS = ("run.json", "home.json", "tied.json", "meta.json", "state.json")  # files of kept items, beside working files
 NAME = rf"(?!(?:{'|'.join(map(re.escape, ITEMS))})(?:/|$))[^/]*"  # what a `*` stands for: any name but those
 # Files that name a place there and may, each with why.
 NAMES_A_PLACE = {
-    "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key",
+    "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key and the tokens",
 }
 READ_CALLS = {"open", "io.open", "os.open", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.access",
               "glob.glob", "glob.iglob"} | {f"os.path.{f}" for f in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime")}
@@ -1556,7 +1558,7 @@ def past_a_services_state(path: str, text: str) -> list[str]:
 def _reached(tree, places: Places) -> set:
     """Of a service's module: each call that reads, lists, writes, renames or removes a file under claude-sandbox
     that is no working file of its service's (WORKING)."""
-    working = (*WORKING.get(places.service, ()), places.own.split("claude-sandbox/")[1].replace("X", "*") + "/daemon.sock")
+    working = WORKING.get(places.service, ())
     found = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -1581,11 +1583,11 @@ def _reached(tree, places: Places) -> set:
 
 
 def _named(tree, places: Places, client: bool) -> set:
-    """Of other host code: each expression that names a place under claude-sandbox but a service's socket and the
-    service key; the service client (`client`), which dials the socket through its directory, may name that."""
+    """Of other host code: each expression that names a place under claude-sandbox but the files of the driver's and the
+    user's executor's tokens; the service client (`client`), which reads the one of the two it is asked for, may name
+    their directory."""
     found, inner = set(), set()
-    sockets = {f"{d}/{places.wire.SOCKET}" for d in places.wire.DIRECTORIES.values()} | {places.wire.KEY}
-    may = sockets | ({"", "X", f"X/{places.wire.SOCKET}", *places.wire.DIRECTORIES.values()} if client else set())
+    may = set(places.wire.TOKENS.values()) | ({"", "X"} if client else set())
     docstrings = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
                   and n.body and isinstance(n.body[0], ast.Expr)}
     for node in ast.walk(tree):  # outermost first: a part of a path that was looked at whole is not looked at again
@@ -1638,15 +1640,293 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
     # everyone else's names of them
     ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),
-    ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/agent/daemon.sock"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [2]),
+    ("agents/a/agent.py", 'X = f"{home}/.local/state/claude-sandbox/driver.token"\nY = f"{home}/.local/state/claude-sandbox/agent"\n', [2]),
     ("drivers/a/x.py", '"""~/.local/state/claude-sandbox/runs"""\n# ~/.local/state/claude-sandbox/runs\nX = "~/.local/share/claude-sandbox/data"\n', []),
     ("src/interfaces/service/host/x.py", 'from services.interface import wire\nclass C:\n    def __init__(self, folder):\n        self.dir = folder or wire.directory("sandbox")\n'
-                                         '    def f(self, run):\n        return self.dir / "runs" / run / "run.json"\n', [6]),
+                                         '    def f(self, run):\n        return self.dir / "runs" / run / "run.json"\n', [4, 6]),
     ("src/interfaces/driver/host/installer.py", 'X = "~/.local/state/claude-sandbox/other"\n', []),
 ])
 def test_STO_14_a_reach_past_the_storage_port_is_reported_with_its_line(path, text, lines):
     found = past_a_services_state(path, text)
     assert sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found}) == lines, found
+
+
+# --- no process ID, no plugin code, no address, no key where it does not belong ------------------------
+#
+# SVC-82, SVC-83, SVC-84 and SEC-101 (ARCHITECTURE.md, rules 13, 35, 41, 43, 44): read off the calls, the literals
+# and the imports of each host Python file, comments and docstrings aside. Every exception is named here, with why.
+
+CROSSING = ("src/services/", "src/interfaces/", "drivers/", "plugins/", "agents/")  # what SVC-82 holds
+PROCESS_ARG = re.compile(r"(?:.*_)?(?:p?pids?|process_ids?)")  # an op's argument that is a process ID, by its name
+# Where a process ID may go in the process that has it: a call on the process itself, a line of its own diagnostics, a
+# temporary file's name (with_name), which nobody reads it from; and a function of the same file (goes_to).
+OWN_USE = re.compile(r"os\.(?:kill|killpg|waitpid|setpgid|getpgid|getsid)|(?:.*\.)?(?:debug|info|warning|error|with_name)|say|warn")
+# What hands on what it is given: the call around it says where it goes.
+PASSES_ON = re.compile(r"str|int|repr|dict|list|tuple|set|sorted|json\.dumps|.*\.(?:encode|format|join|get)")
+SUPERVISORS = {  # whose processes adopt what a job, or a call in one, leaves, and look for their own descendants (SVC-42, SVC-82)
+    "src/interfaces/driver/host/executor.py": "one for each job (JOB-01, POLL-36)",
+    "src/interfaces/plugin/host/api.py": "in_process: one for a call within a job",
+}
+
+
+def _parents(tree) -> dict:
+    return {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+
+def _is_pid(node, aliases, tainted) -> bool:
+    if isinstance(node, ast.Call):
+        return _dotted(node.func, aliases) in ("os.getpid", "os.getppid", "os.fork")
+    if isinstance(node, ast.Attribute):
+        return node.attr == "pid" and isinstance(node.ctx, ast.Load)
+    return isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in tainted
+
+
+def process_ids_crossing(path: str, text: str) -> list[str]:
+    """SVC-82: each line of host code `path` that declares a process ID as an op's argument, hands one on, looks a
+    process up under /proc by one, or signals a process nobody says it started: "path:line what it does"."""
+    tree = ast.parse(text)
+    aliases, parents, found = _aliases(tree), _parents(tree), set()
+    given = {}  # a name: what it is given
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    given.setdefault(target.id, []).append(node.value)
+    tainted = {name for name, values in given.items() for v in values if _is_pid(v, aliases, ())}
+    here = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+    def goes_to(node) -> str | None:
+        """The call a process ID is handed to, None where it stays."""
+        while (above := parents.get(node)) is not None:
+            if isinstance(above, ast.Call) and node is not above.func:
+                name = _dotted(above.func, aliases) or f"X.{getattr(above.func, 'attr', '')}"
+                if OWN_USE.fullmatch(name) or name in here:
+                    return None
+                if not PASSES_ON.fullmatch(name):
+                    return name
+            elif isinstance(above, (ast.Compare, ast.stmt, ast.comprehension, ast.Subscript)):
+                return None
+            node = above
+        return None
+
+    for node in ast.walk(tree):
+        if _is_pid(node, aliases, tainted) and (to := goes_to(node)):
+            found.add((node.lineno, f"hands a process ID to {to}"))
+        if not isinstance(node, ast.Call):
+            continue
+        name, method = _dotted(node.func, aliases), getattr(node.func, "attr", "")
+        if method == "op":
+            found |= {(node.lineno, f"declares the process ID '{k.value}' as an op's argument") for part in (*node.args, *(k.value for k in node.keywords))
+                      for d in ast.walk(part) if isinstance(d, ast.Dict) for k in d.keys
+                      if isinstance(k, ast.Constant) and isinstance(k.value, str) and PROCESS_ARG.fullmatch(k.value)}
+        if path in SUPERVISORS:
+            continue
+        for arg in node.args[:1]:
+            said = _text(arg)
+            by_id = isinstance(arg, (ast.JoinedStr, ast.BinOp)) and re.match(r"/proc/X", said or "")
+            if by_id or (said is not None and re.fullmatch(r"/proc/?", said)):
+                found.add((node.lineno, "looks processes up under /proc"))
+        if name in ("os.kill", "os.killpg", "signal.pidfd_send_signal") and node.args:
+            who = node.args[0]
+            if not (_is_pid(who, aliases, tainted) and _dotted(getattr(who, "func", who), aliases) != "os.getppid"):
+                found.add((node.lineno, "signals a process by an ID it was given or found"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+LOADERS = {"interfaces.plugin.host.api.load", "interfaces.agent.host.agents.load", "interfaces.service.host.provider.load_provider"}
+RUNS_A_FILE = re.compile(r"(?:runpy|importlib)\..*|exec|compile|os\.(?:exec|spawn|posix_spawn)\w*")
+PLUGIN_CODE = re.compile(r"(?:^|/)(?:plugin|agent)\.py$")
+DECLARED_COMMANDS = {"signIn", "signedIn", "suggest", "models"}  # the keys of a manifest that name a program
+REGISTERED_COMMANDS = {"server_argv", "on_status_argv", "commands"}  # what register(api) kept of one
+ROOTS_OF_CODE = {"plugin_root", "agent_root"}  # a program under these is a plugin's or an agent's
+
+
+def starts_code(path: str, text: str) -> list[str]:
+    """SVC-83: each line of `path` that loads a plugin.py or an agent.py, or starts a program of a plugin's or an
+    agent's or a command its manifest or its register(api) names: "path:line what it does"."""
+    tree, found = ast.parse(text), set()
+    aliases = _aliases(tree)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func, aliases)
+        if name in LOADERS:
+            found.add((node.lineno, f"loads plugin or agent code ({name})"))
+        if not (name in STARTS or RUNS_A_FILE.fullmatch(name)):
+            continue
+        for part in [n for a in (*node.args, *(k.value for k in node.keywords)) for n in ast.walk(a)]:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str) and PLUGIN_CODE.search(part.value):
+                found.add((node.lineno, f"runs a {part.value.rsplit('/', 1)[-1]}"))
+            elif isinstance(part, ast.Subscript) and isinstance(part.slice, ast.Constant) and part.slice.value in DECLARED_COMMANDS:
+                found.add((node.lineno, f"starts the command a manifest declares as {part.slice.value}"))
+            elif isinstance(part, ast.Attribute) and part.attr in REGISTERED_COMMANDS:
+                found.add((node.lineno, "starts a command a register(api) named"))
+            elif isinstance(part, ast.Call) and _dotted(part.func, aliases).rsplit(".", 1)[-1] in ROOTS_OF_CODE:
+                found.add((node.lineno, "starts a program of a plugin's or an agent's"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+DRIVER_INTERFACE = "src/interfaces/driver/host/"
+RUNS_PROCESS = f"{DRIVER_INTERFACE}__main__.py"  # a run as a process of its own
+
+
+def not_run_as_a_script(text: str) -> str:
+    """The text of a Python file without what it does only where it is itself the program (`if __name__ == "__main__"`):
+    what importing it does, its line numbers kept."""
+    lines = text.splitlines()
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.If) and "__main__" in ast.unparse(node.test) and "__name__" in ast.unparse(node.test):
+            lines[node.lineno - 1:node.end_lineno] = [""] * (node.end_lineno - node.lineno + 1)
+    return "\n".join(lines) + "\n"
+
+
+def imported_by_drivers(texts: dict[str, str]) -> set[str]:
+    """The modules of the driver interface (of `texts`: {path: text}) that a driver or a run's process imports, directly or
+    through another of them."""
+    def of(path: str, text: str) -> set[str]:
+        found = set()
+        for _, module in imports_at(not_run_as_a_script(text) if path != RUNS_PROCESS else text, path):
+            if module.startswith("interfaces.driver.host"):
+                rel = "src/" + module.replace(".", "/")
+                found |= {p for p in (f"{rel}.py", f"{rel}/__init__.py") if p in texts}
+        return found
+    looking = [p for p in texts if p.startswith("drivers/") or p == RUNS_PROCESS]
+    reached = set(looking)
+    while looking:
+        path = looking.pop()
+        new = of(path, texts[path]) - reached
+        reached |= new
+        looking += new
+    return {p for p in reached if p.startswith(DRIVER_INTERFACE)}
+
+
+def service_ports() -> set[int]:
+    return {json.loads(f.read_text())["port"] for f in REPO.glob("src/services/*/service.json")}
+
+
+CONNECTS = "services.interface.connection"  # what opens a connection to a service
+MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/interfaces/service/host/poll.py": "its polling service's",
+               "src/services/sandbox/host/holder.py": "a session's holder, a process of the sandbox service's own (SBX-27)"}
+ADDRESS_VARIABLE = "CLAUDE_SANDBOX_SERVICES"
+
+
+def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
+    """SVC-84: each line of host code outside the service interface that names a service's port, the variable that says where
+    the services are or a daemon.sock, or opens a connection to a service itself: "path:line what it does"."""
+    tree, found = ast.parse(text), set()
+    number = re.compile(rf"(?<!\d)(?:{'|'.join(map(str, sorted(ports)))})(?!\d)")
+    for line, value in python_literals(text):
+        if m := number.search(value):
+            found.add((line, f"names a service's port ({m[0]})"))
+        for word in (ADDRESS_VARIABLE, "daemon.sock"):
+            if word in value:
+                found.add((line, f"names {word}"))
+    found |= {(n.lineno, f"names a service's port ({n.value})") for n in ast.walk(tree)
+              if isinstance(n, ast.Constant) and type(n.value) is int and n.value in ports}
+    if path not in MAY_CONNECT:
+        found |= {(line, f"imports {module}, which connects to a service") for line, module in imports_at(text, path)
+                  if module == CONNECTS or module.startswith(CONNECTS + ".")}
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def names_the_key(path: str, text: str) -> list[str]:
+    """SEC-101: each line of host code that names the service key's file, or makes a token: "path:line what it does"."""
+    tree = ast.parse(text)
+    aliases = _aliases(tree)
+    found = {(line, "names the service key's file") for line, value in python_literals(text) if "service.key" in value}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Attribute, ast.Name)) and (name := _dotted(node, aliases)).startswith("services.interface.wire."):
+            what = {"sign": "makes a token", "verify": "works out a token", "key_file": "names the service key's file",
+                    "KEY": "names the service key's file"}.get(name.rsplit(".", 1)[-1])
+            if what:
+                found.add((node.lineno, what))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def host_texts() -> dict[str, str]:
+    return {p: (REPO / p).read_text() for p in FILES if is_host_python(p)}
+
+
+def test_SVC_82_no_process_id_crosses_from_one_component_to_another():
+    wrong = [w for p, text in host_texts().items() if p.startswith(CROSSING) for w in process_ids_crossing(p, text)]
+    assert not wrong, "A process ID crosses, or is looked up (SVC-82):\n  " + "\n  ".join(wrong)
+    assert all((REPO / p).is_file() for p in SUPERVISORS)
+
+
+def test_SVC_83_no_driver_and_no_service_runs_plugin_or_agent_code():
+    texts = host_texts()
+    held = imported_by_drivers(texts) | {p for p in texts if p.startswith(("drivers/", "src/services/"))}
+    wrong = [w for p in sorted(held) for w in starts_code(p, texts[p])]
+    assert not wrong, "Plugin or agent code outside a job executor's jobs (SVC-83):\n  " + "\n  ".join(wrong)
+    # The jobs' own modules do load it: were they seen as nobody's to import, or the check blind, this would say so.
+    assert not {f"{DRIVER_INTERFACE}{m}.py" for m in ("jobs", "stages", "run_jobs", "view_jobs", "agent_jobs", "executor")} & held
+    assert starts_code(f"{DRIVER_INTERFACE}stages.py", texts[f"{DRIVER_INTERFACE}stages.py"])
+
+
+def test_SVC_84_only_the_service_interface_knows_where_a_service_is():
+    ports = service_ports()
+    wrong = [w for p, text in host_texts().items() if component_of(p) != SERVICE_INTERFACE for w in names_an_address(p, text, ports)]
+    assert not wrong, "A service's address outside the service interface (SVC-84):\n  " + "\n  ".join(wrong)
+    assert all((REPO / p).is_file() for p in MAY_CONNECT)
+
+
+def test_SEC_101_only_the_services_and_the_installer_read_the_service_key():
+    wrong = [w for p, text in host_texts().items() if layer(component_of(p)) != SERVICE_LAYER and p not in NAMES_A_PLACE
+             for w in names_the_key(p, text)]
+    assert not wrong, "The service key outside the services and install.sh (SEC-101):\n  " + "\n  ".join(wrong)
+
+
+def lines_of(found: list[str]) -> list[int]:
+    return sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found})
+
+
+@pytest.mark.parametrize("path, text, lines", [
+    ("plugins/a/plugin.py", "import os\nme = os.getpid()\nrun.data.put('run', 'k', json.dumps({'pid': me}))\n", [3]),
+    ("plugins/a/plugin.py", "import os, subprocess\np = subprocess.Popen(['a', str(os.getpid())])\np.send_signal(15)\nos.killpg(p.pid, 9)\nlog.info(f'{p.pid}')\n", [2]),
+    ("src/services/a/host/x.py", 'service.op("open", args={"run": "string", "owner_pid": "integer"})\nservice.op("x", args={"id": "string"})\n', [1]),
+    ("drivers/a/x.py", 'import os\nfrom pathlib import Path\nPath("/proc").glob("[0-9]*")\nPath(f"/proc/{n}/stat").read_text()\nopen("/proc/self/cgroup")\nopen(f"/proc/self/fd/{n}")\n', [3, 4]),
+    ("drivers/a/x.py", "import os\nos.kill(os.getppid(), 1)\nos.kill(os.getpid(), 15)\npid = os.fork()\nos.kill(pid, 9)\ndef f(who):\n    os.kill(who, 0)\n", [2, 7]),
+    ("src/interfaces/driver/host/executor.py", 'import os\nos.listdir("/proc")\nos.kill(found, 9)\nask(pid=os.getpid())\n', [4]),
+])
+def test_SVC_82_a_process_id_that_crosses_is_reported_with_its_line(path, text, lines):
+    assert lines_of(process_ids_crossing(path, text)) == lines
+
+
+@pytest.mark.parametrize("text, lines", [
+    ("from interfaces.plugin.host.api import load, plugin_config\nload(p, root)\nplugin_config({}, 'a')\n", [2]),
+    ("import subprocess\nsubprocess.run([sys.executable, str(folder / 'agent.py')])\nsubprocess.run([sys.executable, 'main.py'])\n", [2]),
+    ("import subprocess\nsubprocess.Popen(api.server_argv)\nsubprocess.Popen(manifest['signIn'])\nsubprocess.Popen(manifest['name'])\n", [2, 3]),
+    ("import os\nfrom interfaces.plugin.host.plugins import plugin_root\nos.execv(plugin_root() / 'a' / 'b', [])\nprint(plugin_root())\n", [3]),
+])
+def test_SVC_83_plugin_code_loaded_or_started_is_reported_with_its_line(text, lines):
+    assert lines_of(starts_code("drivers/a/x.py", text)) == lines
+
+
+def test_SVC_83_what_a_driver_imports_is_followed_but_not_what_a_program_does_as_itself():
+    of = DRIVER_INTERFACE
+    found = imported_by_drivers({
+        "drivers/a/main.py": "from interfaces.driver.host import one\n", f"{of}one.py": "from . import two\n", f"{of}two.py": "import os\n"
+        "if __name__ == '__main__':\n    from interfaces.driver.host import jobs\n", f"{of}jobs.py": "", f"{of}three.py": "from . import one\n",
+        RUNS_PROCESS: "from interfaces.driver.host import runs\n", f"{of}runs.py": "def f():\n    from .late import x\n", f"{of}late.py": ""})
+    assert found == {f"{of}{m}.py" for m in ("one", "two", "runs", "late", "__main__")}
+
+
+@pytest.mark.parametrize("path, text, lines", [
+    ("drivers/a/x.py", '"""17810"""\nX = "http://127.0.0.1:17810/"\nY = 17811\nZ = 178101\nW = "117810"\n', [2, 3]),
+    ("plugins/a/plugin.py", 'import os\nos.environ.get("CLAUDE_SANDBOX_SERVICES")\nX = "a/daemon.sock"\n', [2, 3]),
+    ("src/interfaces/driver/host/x.py", "from services.interface import connection\n", [1]),
+    ("src/interfaces/service/host/client.py", "from services.interface.connection import greet\n", []),
+])
+def test_SVC_84_an_address_is_reported_with_its_line(path, text, lines):
+    assert lines_of(names_an_address(path, text, {17810, 17811})) == lines
+
+
+@pytest.mark.parametrize("text, lines", [
+    ('from services.interface import wire\nwire.sign("driver", key)\nwire.encode({})\nwire.key_file()\n', [2, 4]),
+    ('from services.interface.wire import sign as made\nmade("driver", key)\nX = "/service.key"\nY = "driver.token"\n', [2, 3]),
+])
+def test_SEC_101_a_use_of_the_key_is_reported_with_its_line(text, lines):
+    assert lines_of(names_the_key("src/interfaces/service/host/x.py", text)) == lines
 
 
 # --- the core names no plugin (PLG-63) ------------------------------------------------------------

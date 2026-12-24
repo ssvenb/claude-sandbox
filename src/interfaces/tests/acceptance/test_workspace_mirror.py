@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 import pytest
-from support.harness import REPO, FakeDocker, host_environment
+from support.harness import REPO, FakeDocker
+from acceptance.services import host_environment
 
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -203,8 +204,8 @@ def register(api):
 
 
 # A process of the user's that asks the driver interface for its session daemon (as the web UI server
-# does): `start CWD RUN_ID` a chat session of that run that runs on; `stop FOLDER` the session daemon
-# of that folder, its sessions removed, where one answers.
+# does): `start CWD RUN_ID` a chat session of that run that runs on; `stop` its sessions
+# removed.
 HELD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -215,12 +216,8 @@ if sys.argv[2] == "start":
                                  run_id=run_id, key=f"{cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
     print(json.dumps(s))
 else:
-    held = sessions.connect(sys.argv[3]); held.spawn = False
-    try:
-        [held.remove(s["id"]) for s in held.list()]
-        held.shutdown()
-    except Exception:
-        pass
+    held = sessions.connect()
+    [held.remove(s["id"]) for s in held.list()]
 """
 
 
@@ -247,11 +244,8 @@ def test_MIR_11_a_mirror_of_a_run_live_in_the_same_HOMEs_session_daemon_is_kept_
         assert (live / "src/file").exists(), ("the mirror of run 0d0d0d, live in HOME's session daemon, was removed",
                                               done.stderr[-2000:])
     finally:
-        for folder in {sb.home / ".local/state/claude-sandbox/sessions", sb.tmp / "xdg-a/claude-sandbox/sessions",
-                       sb.tmp / "xdg-run/claude-sandbox/sessions"}:
-            if (folder / "daemon.sock").exists():
-                subprocess.run([sys.executable, "-c", HELD, str(REPO / "src"), "stop", str(folder)], env=held_env,
-                               capture_output=True, timeout=60, check=False)
+        subprocess.run([sys.executable, "-c", HELD, str(REPO / "src"), "stop"], env=held_env, capture_output=True, timeout=60,
+                       check=False)
 
 
 # --- PLG-16, PLG-22, PLG-24, PLG-26, PLG-39 -------------------------------------------------------------

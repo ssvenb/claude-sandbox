@@ -90,7 +90,7 @@ def host_environment(home, env) -> Path:
     reads before anything else, and refuses to start without."""
     file = Path(home) / ".config/claude-sandbox/environment"
     file.parent.mkdir(parents=True, exist_ok=True)
-    names = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
+    names = ("PATH", "SANDBOX_SETTINGS_DIR")
     file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
     file.chmod(0o600)
     # And the service key beside it (SVC-29), which install.sh writes too: every service daemon reads it.

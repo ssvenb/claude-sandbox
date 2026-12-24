@@ -16,11 +16,11 @@ def test_a_session_lost_in_a_restart_and_resumed_by_the_web_server_stays_its_orc
     orchestrator started: listed, read, and sent messages (ORC-72)."""
     from domain import sessions as web
     from services.sandbox.host import sessions as service
-    monkeypatch.setattr(service, "hold", lambda folder, argv, cwd, env=None, size=None: None)
-    monkeypatch.setattr(service.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
+    monkeypatch.setattr(service, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: None)
     monkeypatch.setattr(web.runs, "docker_ready", lambda: True)
-    held = sessions.Sessions(session_daemon.dir, spawn=False)
+    held = sessions.connect()
     orchestrator = main.Orchestrator(held, run_id="ffffff", group="work", role="lead", env=dict(os.environ),
                                      polling=lambda env: None)
     started = held.run("/p", "run", "0a1b2c", task="go", parent="ffffff")["session"]

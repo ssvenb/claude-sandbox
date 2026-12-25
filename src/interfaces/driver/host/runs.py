@@ -402,7 +402,6 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = mine["id"]
-        plugin_data.ready(stage.env, run)  # each service it needs answers (SVC-09), the credentials service's first
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call. It refuses a run whose run id
@@ -416,6 +415,7 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
                 raise not_resumable(env["RUN_ID"])
         else:
             pin(env, env["RUN_ID"], mine["record"])
+        plugin_data.ready(stage.env, run)  # each other service it needs answers (SVC-09), the credentials service's first
         # A group's run on a project: its branch made on the project's forge before its hooks run (ORC-236..ORC-238).
         if env.get("SANDBOX_PROJECT"):
             # The polling service is named the settings directory the plan was read from, never the plan's (POLL-22).

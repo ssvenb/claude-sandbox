@@ -94,7 +94,7 @@ def ready(env: dict, run: str) -> None:
     asked in turn (its hello alone) before any is opened: the credentials service, the plugin data
     service, the agent service, the credential proxy, the sandbox service (whose job loads the run's
     code first). Die with
-    the first that does not, naming it and its unit, before anything of the run is done."""
+    the first that does not, naming it and its unit, before a hook of the run runs."""
     args = {"run": run, "env": dict(env)}
     for service, more in ((Credentials, {"credentials": [], "providers": []}), (PluginData, {}), (AgentService, {}),
                           (CredentialProxy, {}), (RunSandbox, {"plugins": [], "agent": "a", "executor": EXECUTOR})):

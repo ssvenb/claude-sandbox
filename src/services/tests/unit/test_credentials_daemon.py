@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import token
+from support.poll import until
 from services.credentials.host import daemon as credentials_daemon
 from interfaces.service.host.credentials import Credentials, wrong_declaration
 from services.credentials.host.tokens import TokenError
@@ -38,7 +39,7 @@ def svc(home, env, serve, play):
     s.log = lambda: list(s.started)
     s.driver = Credentials(None, env)
     s.as_ = lambda identity: Credentials(token(home, identity), env)
-    s.play("executor")
+    s.executor = s.play("executor")
     return s
 
 
@@ -305,38 +306,40 @@ def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from
     assert e.value.kind == "bad_request"
 
 
-def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(svc, tmp_path):
-    """CRED-12, CRED-15: the project's configuration changed (its files' content, or its providers):
-    the token reused for the one before is not this one's."""
-    project = tmp_path / "p.json"
-    project.write_text("1")
-    files = {"files": {str(project): [1, 1, 1]}}
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
-                 "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
+def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(svc):
+    """CRED-12, CRED-15, USR-05: the project's configuration changed (a file it was read from, or its providers):
+    the token reused for the one before is not this one's. One told to be another while its mint ran is no longer the one that was read."""
+    def configured(version, token, providers=PROVIDERS):
+        svc.answers({"catalog proj": {"ok": {"providers": providers, "files": {"/p.json": version}}},
+                     "view-provide proj a x repo": {"token": token, "reuse": 2400}})
     view = svc.as_("plugin:c")
+    svc.executor.executor.files.versions["/p.json"] = [1]
+    configured([1], "v-1")
     assert view.token("x", project="proj") == "v-1"
-    svc.answers({"catalog proj": {"ok": {"providers": [], **files}}})
+    configured([1], "v-2")
+    assert view.token("x", project="proj") == "v-1"
+    configured([1], "v-2", providers=[])
     assert view.token("x", project="proj") is None
-    project.write_text("2")
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
-                 "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
+    configured([2], "v-2")
+    svc.executor.executor.files.changed("/p.json", [2])
+    until(lambda: not svc.service.files.fresh(["/p.json"], 0))
+    assert view.token("x", project="proj") == "v-2"
+    configured([2], "v-3")
     assert view.token("x", project="proj") == "v-2"
 
 
-def test_a_projects_token_is_reused_when_its_files_are_written_again_unchanged(svc, tmp_path):
-    """CRED-12, TOK-73: the project's files written again with the same content (a new inode, a new
-    time of change, as the catalog signs them): the same configuration, its token reused."""
-    project = tmp_path / "p.json"
-    project.write_text("same")
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [1, 4, 1]}}},
-                 "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
+def test_USR_09_with_no_users_executor_a_projects_token_is_reused_on(svc):
+    """Its configuration cannot be asked for then: it is what it was, as far as the service was told."""
+    files = svc.executor.executor.files
+    files.versions["/p.json"] = [1]
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": [1]}}}, "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
     view = svc.as_("plugin:c")
     assert view.token("x", project="proj") == "v-1"
-    project.unlink()
-    project.write_text("same")
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [2, 4, 2]}}},
-                 "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
+    svc.executor.close()
+    until(lambda: "executor" not in svc.service.jobs.executors)
     assert view.token("x", project="proj") == "v-1"
+    with pytest.raises(TokenError, match="is not connected"):  # a project it knows nothing of
+        view.token("x", project="another")
 
 
 def test_a_reused_token_is_kept_in_memory_alone(svc):

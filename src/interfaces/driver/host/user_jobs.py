@@ -9,7 +9,7 @@ jobs.py). Core code alone: they load no plugin's or agent's, and are handed no t
                           then each write it is told of, under that lock, which goes with the job (AGS-08, AGS-13)
 
 What a file holds is said on this job's output alone, never in a message. The path of the last two is the agent's own to say (AGS-03, AGS-13), so none
-may lead into the settings directory, what the sandbox itself has there, or to the services' keys and state."""
+may lead into the settings directory or to the services' keys and state."""
 from __future__ import annotations
 
 import base64
@@ -33,7 +33,6 @@ MISSING = 4  # user-tree's exit status where there is nothing at PATH (its servi
 LOOK = 0.4  # seconds between two looks at the files watched (USR-05: a change is told within 2 s)
 FILE_MAX = 1 << 20  # bytes of one file of an authentication
 LOGIN_MAX = 16 << 20  # and of a login file
-OWN = ("auth.json", "auth-files", "settings.json", "roles.json", "groups", "projects", "environment")  # the sandbox's, in the settings directory
 PIPE = 1 << 20  # bytes the pipe a tar goes through holds, where the kernel lets it
 
 
@@ -86,44 +85,31 @@ def user_files() -> int:
                         _say({"get": asked["get"], "error": str(e)})
         if time.monotonic() >= until:
             until = time.monotonic() + LOOK
-            for path in list(watched):
-                _told(watched, path)
+            for path, file in watched.items():
+                if file.look():
+                    _say({"changed": path, "version": file.version})
 
 
 def _watch(watched: dict, paths: list, seen: dict | None) -> None:
     """These files watched too: each as it is now, or, with `seen`, as it was when its service had it read, a difference told at once (USR-09)."""
     for path in paths:
-        if seen is None:
-            watched[path] = versions.version(path)
-        elif path in seen:
-            watched[path] = seen[path]
-            _told(watched, path)
-        else:
-            watched[path] = versions.version(path)
-            _say({"changed": path, "version": watched[path]})
-
-
-def _told(watched: dict, path: str) -> None:
-    if not versions.same(watched[path], path):
-        watched[path] = versions.version(path)
-        _say({"changed": path, "version": watched[path]})
+        file = watched[path] = versions.Watched(path)
+        if seen is not None and (path not in seen or seen[path] != file.version):
+            _say({"changed": path, "version": file.version})
 
 
 # --- user-tree ---------------------------------------------------------------------------------------------------
 
 def _own_places() -> list[Path]:
-    """What of the sandbox's own no request is answered with: each file and folder that is its own in the settings directory (whatever else lies
-    there is not), and the services' state."""
-    settings = scopes.settings_dir(dict(os.environ))
-    return [Path(os.path.realpath(p)) for p in (state_place(), *(settings / name for name in OWN))]
+    """What is the sandbox's own, of which no request is answered with anything: the settings directory and the services' state."""
+    return [Path(os.path.realpath(p)) for p in (state_place(), scopes.settings_dir(dict(os.environ)))]
 
 
 def _not_the_sandboxs(path: str) -> str:
-    """`path`, absolute; Die where it leads into a place of the sandbox's own, or is the settings directory itself."""
+    """`path`, absolute; Die where it leads into a place of the sandbox's own."""
     if not os.path.isabs(path):
         raise Die(f"{path} is not an absolute path")
-    real = Path(os.path.realpath(path))
-    if real == Path(os.path.realpath(scopes.settings_dir(dict(os.environ)))) or any(real.is_relative_to(own) for own in _own_places()):
+    if any(Path(os.path.realpath(path)).is_relative_to(own) for own in _own_places()):
         raise Die(f"{path} is the sandbox's own: it is read for nobody")
     return path
 

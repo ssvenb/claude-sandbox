@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from services.poll.host import daemon
+from interfaces.driver.host import versions
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".
 FAKE_JOB = r'''
@@ -115,7 +115,7 @@ class World:
         catalog = {"agent": "claude", "repo": "https://x/r", "checkout": "/m/*-{run_id}",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
                    "sources": [{"plugin": pl, "name": nm, "seconds": sec, "timeout": 2} for pl, nm, sec in sources],
-                   "files": {str(self.projects / f"{name}.json"): daemon.signature(str(self.projects / f"{name}.json"))}, **more}
+                   "files": {str(self.projects / f"{name}.json"): versions.version(self.projects / f"{name}.json")}, **more}
         self.data["catalog"][name] = {"ok": catalog}
         for pl, nm, _ in sources:
             self.answer(name, pl, nm, {"lists": [{"title": nm, "items": [{"title": f"{pl}/{nm}", "url": "u"}]}]})

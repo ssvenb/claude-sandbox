@@ -94,6 +94,7 @@ class Credentials(Service):
         self.files = UserFiles(self.jobs)  # the user's files a project's configuration is read from (USR-04, USR-05)
         self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12, TOK-58)
         self.reuse_lock = threading.Lock()
+        self.catalogs: dict = {}  # project: (its configuration's providers, {file: version} it was read from, files.mark() before), as last answered
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
         self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
         self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
@@ -338,16 +339,10 @@ class Credentials(Service):
         key, run, providers = self.configuration(call, project)
         read, mark = [], self.files.mark()
         if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
-            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
-            if not isinstance(catalog, dict) or "ok" not in catalog:
-                why = catalog.get("error") if isinstance(catalog, dict) else None
-                raise Error("failed", f"the project's catalog: {why or 'no answer'}")
-            found = catalog["ok"] or {}
-            providers = found.get("providers") or []
+            providers, files = self.providers_of(project, mark)
             # A token reused for the configuration before it changed is not its own (CRED-15): neither where it has other providers, nor
             # once the user's executor told that a file it was read from has changed (USR-05).
-            key, read = (*key, json.dumps(providers, sort_keys=True)), list(found.get("files") or {})
-            self.files.watch(found.get("files") or {})
+            key, read = (*key, json.dumps(providers, sort_keys=True)), list(files)
         cached = (key, type, which)
         with self.reuse_lock:
             found = self.reused.get(cached)
@@ -379,6 +374,22 @@ class Credentials(Service):
                     self.reused[cached] = (token, time.time() + reuse, read, mark)
             return {"token": token, "why": None, "said": "".join(told)}
         return {"token": None, "why": tokens.why(type, run is None), "said": "".join(told)}
+
+    def providers_of(self, project: str, mark: int) -> tuple[list, dict]:
+        """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no user's executor
+        to ask, what it said last, as long as none of them is known to have changed (USR-09)."""
+        known = self.catalogs.get(project)
+        if known is not None and known[1] and USERS not in self.jobs.executors and self.files.fresh(known[1], known[2]):
+            return known[:2]
+        catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
+        if not isinstance(catalog, dict) or "ok" not in catalog:
+            why = catalog.get("error") if isinstance(catalog, dict) else None
+            raise Error("failed", f"the project's catalog: {why or 'no answer'}")
+        found = catalog["ok"] or {}
+        providers, files = found.get("providers") or [], found.get("files") or {}
+        self.files.watch(files)
+        self.catalogs[project] = (providers, files, mark)
+        return providers, files
 
     def has_token(self, call, type):
         run = call.run

@@ -3,14 +3,15 @@ secrets are the port's own (its Docker adapter's folders, in this test's HOME); 
 import os
 import threading
 import time
+import types
 
 import pytest
 
 from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
-from orchestration.host import Failed, docker, runtime as port
-from services.sandbox.host import daemon as sandbox_daemon
+from orchestration.host import Failed, NotFound, docker, runtime as port
+from services.sandbox.host import daemon as sandbox_daemon, sandbox
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 
@@ -23,6 +24,11 @@ class Docker:
 
     def __call__(self, env=None):
         return Port(self, env)
+
+
+class Ended(list):
+    def close(self):
+        pass
 
 
 class Port:
@@ -44,6 +50,14 @@ class Port:
             return given["name"]
         elif op == "workload.remove":
             return True
+        elif op == "workload.inspect":
+            raise NotFound(f"no container {given['name']}")
+        elif op == "image.list":
+            return []
+        elif op == "image.build":
+            return {"exit": 0, "output": ""}
+        elif op == "workload.attach":  # the agent's, which has ended by then
+            return Ended([{"exit": 0}])
         elif op.startswith(("volume.", "secret.")):
             return self.real.ask(op, args)
 
@@ -52,6 +66,7 @@ class Port:
 def world(home, env, serve, monkeypatch):
     fake = Docker()
     monkeypatch.setattr(sandbox_daemon, "Runtime", fake)
+    monkeypatch.setattr(sandbox, "Runtime", lambda env: types.SimpleNamespace(describe=lambda: "a stand-in"))
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.2)
     monkeypatch.setattr(docker.Adapter, "_cleared", lambda self, folder: (_ for _ in ()).throw(Failed("there is no image")))
     return World(home, env, serve, fake)
@@ -80,6 +95,12 @@ class World:
         folder.mkdir(parents=True)
         (folder / "f").write_text("x")
         return folder
+
+
+def carried(world) -> list:
+    """The run's own container asked for as its process does (SBX-03): what came of it, to its end."""
+    said = list(world.driver.run_container(RUN, False))
+    return [m["event"] for m in said if "event" in m and "build" not in m["event"]]
 
 
 def refused(fn, *args, **named) -> str:
@@ -256,10 +277,9 @@ def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_e
     for name, more in (("sandbox-demo", {"outbound": True}), ("sandbox-shut", {}), ("sandbox-too", {"outbound": False})):
         p.register_container({"name": name, "image": "claude-agent:x", **more})
     agent.staged()
-    [mine] = world.driver.container(RUN)["networks"]
-    assert world.driver.container(RUN)["networks"] == [mine]  # asked again, the same
-    demo, shut, too = world.docker.ran
-    [its] = demo["networks"]
+    assert carried(world)[-1] == {"exit": 0}
+    demo, shut, too, own = world.docker.ran
+    [mine], [its] = own["networks"], demo["networks"]
     assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {mine["name"], its["name"]}
     assert all(n["outbound"] is True and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.driver.close_run(RUN)
@@ -272,8 +292,8 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     agent.staged()
     with pytest.raises(Error, match="no free /28 left"):
         p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
-    with pytest.raises(Error, match="no free /28 left"):
-        world.driver.container(RUN)
+    [failed] = carried(world)
+    assert "no free /28 left" in failed["failed"]["message"]
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
 
 
@@ -293,7 +313,8 @@ def test_outbound_is_true_or_false(world):
 def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_are_over_alone(world):
     world.open()
     world.of(f"agent:a@{RUN}").staged()
-    [open_] = world.driver.container(RUN)["networks"]
+    carried(world)
+    [open_] = world.docker.ran[-1]["networks"]
     labels = world.docker.networks[open_["name"]]["labels"]
     world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.run": "ffffff-0"}, "outbound": True}
     world.docker.networks["theirs"] = {"name": "theirs", "labels": {**labels, "claude-sandbox.run": "ffffff-0", "claude-sandbox.home": "other"}, "outbound": True}

@@ -179,7 +179,8 @@ def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     stages alone are handed is left out of what the run goes on with (run_job.stage_env_after). What
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume}
+               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
+               "SANDBOX_HOST_NAME": socket.gethostname()}  # as this process, the driver's, has it: the run's may have another (USR-10)
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
@@ -360,7 +361,6 @@ def plan_of(opts: dict, environ_: dict | None = None) -> dict:
     briefing = "\n\n".join(filter(None, [started_by(opts["parent"]), project.briefing]))
     stage_env.update({name: value for name, value in (("AGENT_UI", "chat" if opts["chat"] else ""), ("AGENT_TASK", opts["task"]),
                                                        ("ROLE_BRIEFING", briefing)) if value})
-    stage_env["SANDBOX_HOST_NAME"] = socket.gethostname()  # USR-10
     # A project's file may be anywhere (PROJECT_CONFIG_FILE): the record of a run on one elsewhere names it, for the drivers that know nothing
     # else of it to say whether it is still there, which its image goes by (INST-138).
     file = os.path.normpath(env.get("PROJECT_CONFIG_FILE") or "")

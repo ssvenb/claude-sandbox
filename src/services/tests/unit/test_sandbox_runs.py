@@ -102,9 +102,9 @@ def test_JOB_12_a_run_whose_job_ended_before_its_host_stages_were_done_is_not_wa
     sb.open()
     e = sb.executor().ok()
     job = e.job()
-    assert sb.driver.container(RUN, wait=0) is None
+    assert sb.driver.host_stages(RUN, wait=0) is None
     e.tell(job, error={"kind": "failed", "message": "its executor ended"}, last=True)
-    for ask in (sb.driver.container, sb.driver.declarations):
+    for ask in (sb.driver.host_stages, sb.driver.declarations):
         with pytest.raises(Error, match="the run's job ended before its host stages were done: its executor ended"):
             ask(RUN, wait=30)
 
@@ -118,7 +118,7 @@ def test_a_run_whose_executor_stays_away_ends_its_job(sb):
     until(lambda: f"executor@{RUN}" in sb.svc.jobs.away)
     sb.svc.jobs.away[f"executor@{RUN}"] = 0
     with pytest.raises(Error, match=f"its executor executor@{RUN} is gone"):
-        sb.driver.container(RUN, wait=30)
+        sb.driver.host_stages(RUN, wait=30)
     assert RUN in sb.svc.runs  # the run's process says when it is over
 
 
@@ -132,7 +132,7 @@ def test_SBX_04_a_closed_run_is_kept_until_its_job_has_ended_which_is_told_to_an
     asking = closing(sb)
     assert e.said() == {"end": job["id"]} and sb.agent.exit_wait(10) is True
     assert sb.record() == {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}, "plugins": [{"name": "p"}], "agent": "a", "executor": IDLE},
-                           "state": {"job": job["id"], "mirror": None, "files": []}, "closing": True}
+                           "state": {"job": job["id"], "mirror": None, "files": [], "plan": None}, "closing": True}
     with pytest.raises(Error, match="its run is not open"):
         sb.plugin.pass_value("X", "1")
     assert asking.is_alive()
@@ -503,6 +503,7 @@ def test_SBX_27_a_holder_tells_what_its_process_prints_and_how_it_ends_and_is_to
     assert next(messages) == {"o": base("hello")}
     stream.send({"in": base("ls\r")})
     stream.send({"size": [30, 100]})
+    assert h.recv() == {"event": {"have": 5}}  # the service has kept it: the holder need not
     assert [h.recv(), h.recv()] == [{"event": {"in": base("ls\r")}}, {"event": {"size": [30, 100]}}]
     session.client.stop(session.id)
     assert [h.recv(), h.recv()] == [{"event": {"eof": True}}, {"event": {"hangup": True}}]

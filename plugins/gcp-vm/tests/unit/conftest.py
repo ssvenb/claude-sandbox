@@ -8,3 +8,9 @@ from acceptance.services import ADDRESSES, own_block  # noqa: F401
 def _own_ports(request, own_block):  # noqa: F811
     if "sb" in request.fixturenames:
         request.getfixturevalue("sb").env[ADDRESSES] = own_block.value
+
+
+@pytest.fixture(autouse=True)
+def _host_name(monkeypatch):
+    """What a run's plan says of its host (USR-10), for the broker's code in this process."""
+    monkeypatch.setenv("SANDBOX_HOST_NAME", "a-host")

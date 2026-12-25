@@ -53,6 +53,10 @@ if kind == "worker":
     print("ready", flush=True)
     for line in sys.stdin:
         print(int(line) * "x", flush=True)
+elif kind == "user-tree":
+    left = int(args[0])
+    while left:
+        left -= os.write(1, b"x" * min(left, 65536))
 elif kind == "suggest":
     what, arg = args
     if what == "say":
@@ -272,6 +276,18 @@ def test_SVC_43_a_job_that_writes_more_than_the_limit_on_either_stream_is_killed
     said = service.over(service.start("suggest", "flood", fd))
     assert said["error"]["kind"] == "too_large" and gone(world.noted("job-suggest"))
     assert len(said["out"] + said["err"]) <= 200000
+
+
+def test_SVC_43_a_copy_has_a_limit_of_its_own_and_is_passed_on_as_the_service_takes_it(world, monkeypatch):
+    """user-tree: past what any other job may print; no more of it held here than HELD while the service takes none."""
+    monkeypatch.setattr(executor, "LIMIT", 1000)
+    monkeypatch.setattr(executor, "HELD", 100_000)
+    _, service = world()
+    said = service.over(service.start("user-tree", "3000000"))
+    assert said["exit"] == 0 and len(said["out"]) == 3_000_000
+    monkeypatch.setitem(executor.KINDS, "user-tree", executor.KINDS["user-tree"]._replace(limit=1_000_000))
+    said = service.over(service.start("user-tree", "3000000"))
+    assert said["error"]["kind"] == "too_large" and len(said["out"]) <= 1_000_000
 
 
 def test_a_worker_is_sent_lines_and_its_answers_are_counted_anew_for_each(world, monkeypatch):

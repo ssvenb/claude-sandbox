@@ -101,7 +101,7 @@ def chat(held, argv, opts):
     started = held.chat(args, **of)
     if not started["new"]:
         say(f"▶  Run {of['run_id']} is running already, as this session:", file=sys.stderr)
-    say(started["session"]["id"], flush=True)
+    say(started["session"]["id"])
     return held.wait(started["session"]["id"])
 
 

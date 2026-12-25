@@ -1,6 +1,7 @@
 """src/services/credproxy, the core credential proxy, in parts: its container stage (src/services/credproxy/container/credential-proxy.sh),
 proxy.py's routes, credentials, providers, request handler and command line (the upstream faked),
 forward.py's bridge and command line."""
+import base64
 import datetime
 import http.client
 import io
@@ -237,6 +238,40 @@ def test_gcp_access_boundary_downscopes_through_sts(gcloud, auth, monkeypatch):
     assert form["subject_token"] == "host-token"
     assert json.loads(form["options"]) == {"accessBoundary": boundary}
     assert 1195 < inj._expires - time.time() <= 1200
+
+
+@pytest.mark.parametrize("files, host_files, held", [
+    ({"credential": "OWN"}, {"GOOGLE_APPLICATION_CREDENTIALS": "ADC"}, "OWN"), ({}, {"GOOGLE_APPLICATION_CREDENTIALS": "ADC"}, "ADC"), ({}, {}, None)])
+def test_USR_11_a_gcp_token_is_minted_of_what_comes_with_the_entry_and_no_file_is_looked_for(gcloud, monkeypatch, files, host_files, held):
+    """The credential proxy's daemon opens none of the user's: the entry's own credential, else the host file handed with it, else the machine's."""
+    import google.auth.compute_engine
+    used = []
+
+    def of(what):
+        return lambda *a, **k: used.append(what(*a)) or FakeCreds(gcloud)
+    monkeypatch.setattr(google.auth, "load_credentials_from_dict", lambda info, scopes: (of(lambda i: i["is"])(info), None))
+    monkeypatch.setattr(google.auth.compute_engine, "Credentials", lambda scopes: of(lambda: None)())
+    for looked in ("default", "load_credentials_from_file"):
+        monkeypatch.setattr(google.auth, looked, lambda *a, **k: pytest.fail("a file is looked for"))
+    monkeypatch.setattr(proxy, "credential_file", lambda *a: pytest.fail("a file is looked for"))
+
+    def base(found):
+        return {k: base64.b64encode(json.dumps({"is": v}).encode()).decode() for k, v in found.items()}
+    given = {"entry": {"type": "gcp-service-account"}, "files": base(files), "host_files": base(host_files)}
+    injector = proxy._Injector({"credential": "sa"}, given=lambda name: given)
+    assert injector.headers() == {"Authorization": "Bearer host-token"} and used == [held]
+    injector.headers()
+    assert used == [held]  # reused while it is as it was
+    given = {**given, "entry": {"type": "gcp-service-account", "note": "changed"}}
+    injector.headers()
+    assert used == [held, held]
+
+
+def test_a_credentials_file_that_is_none_is_said_without_what_it_holds():
+    given = {"entry": {"type": "gcp-service-account"}, "files": {"credential": base64.b64encode(b"hunter2").decode()}, "host_files": {}}
+    with pytest.raises(RuntimeError, match="the credentials file is not JSON") as why:
+        proxy._Injector({"credential": "sa"}, given=lambda name: given).headers()
+    assert "hunter2" not in str(why.value) and why.value.__cause__ is None
 
 
 def test_gcp_route_fails_at_startup_without_a_host_login(auth, monkeypatch):

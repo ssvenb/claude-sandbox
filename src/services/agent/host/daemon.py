@@ -182,6 +182,8 @@ def unpack(file, at: int, name: str) -> bool:
         path = os.path.normpath(member.name)
         if member.name.startswith("/") or ".." in path.split("/") or (os.path.dirname(path) or ".") not in folders:
             raise tarfile.TarError(f"what was copied holds a name that is not in it: {member.name!r}")
+        if member.islnk():  # user-tree gives each as a file of its own
+            raise tarfile.TarError(f"what was copied holds a second name of a file: {member.name!r}")
         if member.isdir():
             folders.add(path)
         return member

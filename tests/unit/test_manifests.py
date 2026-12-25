@@ -177,6 +177,50 @@ def test_USR_08_a_host_file_that_is_none_is_named_with_its_manifest(entry, said)
     assert (wrong == []) if said is None else (len(wrong) == 1 and wrong[0].startswith("plugins/a/plugin.json: hostFiles") and said in wrong[0]), wrong
 
 
+def user_file_faults(manifests: dict) -> list[str]:
+    """USR-08, USR-17: what is wrong with the `userFiles` of {path: manifest}: each entry says by a variable, a default place or both where it is, by
+    none that some manifest's `hostFiles` declare (whose files are in the plan, as these never are), is a file or a directory, and what may be written is in it."""
+    planned = {f.get("env"): path for path, m in manifests.items() for f in m.get("hostFiles") or [] if isinstance(f, dict)}
+    wrong = []
+    for path, m in manifests.items():
+        for entry in m.get("userFiles") or []:
+            var, writes = entry.get("env"), entry.get("writes", [])
+            out = [w for w in writes if not isinstance(w, str) or not w or w.startswith("/") or ".." in w.split("/")] if isinstance(writes, list) else [writes]
+            why = "names neither a variable nor a default place" if not (var or entry.get("default")) else \
+                f"is of the kind {entry.get('kind')!r}, neither file nor directory" if entry.get("kind") not in ("file", "directory") else \
+                f"names {var}, which the hostFiles of {planned[var]} declare" if var in planned else \
+                f"writes {json.dumps(out[0])}, which is no path within it" if out else \
+                f"has {', '.join(sorted(set(entry) - {'env', 'default', 'kind', 'writes'}))}" if set(entry) - {"env", "default", "kind", "writes"} else None
+            if why:
+                wrong.append(f"{path}: userFiles: the entry {json.dumps(entry)} {why}")
+    return wrong
+
+
+def test_USR_08_what_an_agents_code_may_have_of_the_users_is_declared_by_its_place_and_kind():
+    wrong = user_file_faults({str(path.relative_to(REPO)): json.loads(path.read_text()) for _, path in OWNERS})
+    assert not wrong, "\n".join(wrong)
+    assert not [p for _, p in OWNERS if not str(p.relative_to(REPO)).startswith("agents/") and "userFiles" in json.loads(p.read_text())], "an agent's alone"
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"env": "A_DIR", "kind": "directory"}, None), ({"default": "~/.a.json", "kind": "file"}, None),
+    ({"env": "A_DIR", "default": "~/.a", "kind": "directory", "writes": ["a..b.json", "c/d"]}, None), ({"kind": "file"}, "neither a variable nor a default"),
+    ({"default": "~/a", "kind": "socket"}, "neither file nor directory"), ({"env": "PLANNED", "kind": "file"}, "hostFiles of plugins/p/plugin.json"),
+    ({"default": "~/.a", "kind": "directory", "writes": ["ok", "/etc/passwd"]}, '"/etc/passwd"'), ({"default": "~/.a", "kind": "directory", "writes": ["a/../../b"]}, "no path within"),
+    ({"default": "~/.a", "kind": "directory", "write": ["b"]}, "has write"),
+])
+def test_USR_08_a_users_file_that_is_none_is_named_with_its_manifest(entry, said):
+    wrong = user_file_faults({"agents/a/agent.json": {"userFiles": [entry]}, "plugins/p/plugin.json": {"hostFiles": [{"env": "PLANNED", "kind": "file"}]}})
+    assert (wrong == []) if said is None else (len(wrong) == 1 and wrong[0].startswith("agents/a/agent.json: userFiles") and said in wrong[0]), wrong
+
+
+def test_STK_05_host_packages_are_names_of_debian_packages():
+    """What the host image installs (src/orchestration/host/stack.py, which refuses another)."""
+    for owner, path in OWNERS:
+        packages = json.loads(path.read_text()).get("hostPackages", [])
+        assert isinstance(packages, list) and all(isinstance(p, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", p) for p in packages), f"{owner}: {packages}"
+
+
 KERNEL = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
 CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
 

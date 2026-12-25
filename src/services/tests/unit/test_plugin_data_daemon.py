@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import token
-from interfaces.service.host import client as service_client
 from services.interface import wire
 from services.interface.server import Error
 from services.plugin_data.host import daemon as data_daemon

@@ -18,6 +18,10 @@
   },
   "takes": ["model", "effort"],
   "models": ["python3", "host/models.py"],
+  "userFiles": [
+    {"env": "CLAUDE_HOME_DIR", "default": "~/.claude", "kind": "directory", "writes": [".credentials.json"]},
+    {"default": "~/.claude.json", "kind": "file"}
+  ],
   "settings": [
     {
       "key": "env",

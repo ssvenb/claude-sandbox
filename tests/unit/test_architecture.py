@@ -245,9 +245,9 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 # --- the rules -----------------------------------------------------------------------------------
 
 # The one path past a layer: install.sh's part for the services restarts a daemon whose code changed since it
-# started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are.
-# It loads and runs none of them, so only a path is excepted here, never an import; and it has them from
-# nowhere else, as it runs before there is any service to ask.
+# started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are; and it has the
+# runtime port's own program for the services' stack run, a process of its own (STK-05, STK-06). It loads none of them, so only a
+# path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask.
 COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}}
 
 
@@ -423,6 +423,73 @@ def test_RTM_06_no_host_code_reaches_past_the_runtime_port():
 def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, lines):
     found = past_the_port(path, text, {"sandbox.create", "sandbox.exec"})
     assert sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found}) == lines, found
+
+
+# --- STK-14: the services' containers, as the compose file's template has them ----------------------------------
+
+TEMPLATE = "src/broker/compose.yml"
+HOME_, STAGED = "@HOME@", "/run/claude-sandbox-stack"
+# What a container of the stack is, key by key (SEC-107, SEC-110, STK-02, STK-04): a key that is not here opens it, and so does another value.
+SERVICE_IS = {
+    "image": "claude-sandbox-host", "pull_policy": "never", "user": "@UID@:@GID@", "environment": {"HOME": HOME_}, "cap_drop": ["ALL"],
+    "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}"}, "security_opt": ["no-new-privileges:true"], "read_only": True,
+    "tmpfs": ["/tmp"], "init": True, "restart": "unless-stopped", "networks": ["services"],
+    "sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"},
+}
+
+
+def bound(name: str, target: str, read_only: bool) -> dict:
+    return {"type": "bind", "source": f"{STAGED}/{name}", "target": f"{HOME_}/{target}", **({"read_only": True} if read_only else {}),
+            "bind": {"create_host_path": False}}
+
+
+def opened_containers(text: str) -> list[str]:
+    """What of the template `text` opens a container of the stack (STK-14), or is not what ARCHITECTURE.md, The stack, lists for it: "service: key: …" each."""
+    import yaml
+    from services.interface import wire
+    file = yaml.safe_load(text)
+    state, wrong = wire.STATE, []
+    for name, has in file["services"].items():
+        manifest = wire.manifest(name) if name in wire.SERVICES else {}
+        own = wire.DIRECTORIES.get(name)
+        wanted = {
+            **SERVICE_IS, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
+            "ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"], "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
+            "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), bound("environment", ".config/claude-sandbox/environment", True),
+                        *([bound(own, f"{state}/{own}", False)] if own else [])],
+            **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
+        }
+        for key in sorted({*has, *wanted}):
+            if key not in wanted:
+                wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
+            elif has.get(key) != wanted[key]:
+                wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
+    for name in sorted(set(file["services"]) ^ (set(wire.SERVICES) - {"sandbox"})):  # the sandbox service: from stage 4's part 4.3b on
+        wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
+    if list(file["networks"]) != ["services"] or set(file["networks"]["services"]) != {"labels", "ipam"}:
+        wrong.append(f"networks: {json.dumps(file['networks'])}: the stack is on the one network `services`, an ordinary one")
+    unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks"}
+    return wrong + [f"{key}: the stack has none" for key in sorted(unknown)]
+
+
+def test_STK_14_the_compose_files_template_opens_no_container():
+    wrong = opened_containers((REPO / TEMPLATE).read_text())
+    assert not wrong, f"{TEMPLATE} (STK-14):\n  " + "\n  ".join(wrong)
+
+
+@pytest.mark.parametrize("instead, by, named", [
+    ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    network_mode: host\n", "poll: network_mode"),
+    ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    cap_drop: []\n", "poll: cap_drop"),
+    ("127.0.0.1:17816:17816", "17816:17816", "poll: ports"), ("tag: claude-sandbox-poll", "tag: other", "poll: logging"),
+    ("  read_only: true\n", "  read_only: false\n", "agent: read_only"), ("  init: true\n", "  init: true\n  privileged: true\n", "credentials: privileged"),
+    ("source: /run/claude-sandbox-stack/agent,", "source: /etc,", "agent: volumes"), ("networks:\n  services:\n", "networks:\n  services:\n    external: true\n", "networks: "),
+    ("  poll:\n", "  other: {}\n\n  poll:\n", "other: no service"),
+])
+def test_STK_14_what_opens_a_container_is_named_with_its_service_and_key(instead, by, named):
+    text = (REPO / TEMPLATE).read_text()
+    assert text.count(instead) >= 1
+    wrong = opened_containers(text.replace(instead, by, 1))
+    assert [w for w in wrong if w.startswith(named)], wrong
 
 
 # --- variables: what plugins and agents could otherwise say to each other ---------------------------

@@ -13,6 +13,9 @@
   "authTypes": {
     "copilot-token": {"required": ["token"], "optional": [], "secrets": ["token"]}
   },
+  "userFiles": [
+    {"env": "COPILOT_HOME_DIR", "default": "~/.copilot", "kind": "directory"}
+  ],
   "settings": [
     {
       "key": "homeMount",

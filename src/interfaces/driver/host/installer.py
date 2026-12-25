@@ -12,7 +12,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
     installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
-                                               and the services (their key and user units, SVC-03..SVC-06), and the sweep of kept runs' timer (SVC-63)
+                                               and the services (their key, their stack in containers and the user units of the
+                                               sandbox service and the job executor), and the sweep of kept runs' timer (SVC-63)
     installer.py check ROOT                    install-host.sh: the manifests checked (INST-59)
 """
 from __future__ import annotations
@@ -46,6 +47,7 @@ HOOK = "setup.sh"
 
 FLAG = re.compile(r"--[a-z0-9][a-z0-9-]*")
 LAUNCHER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+SERVICE = re.compile(r"[a-z][a-z-]*")
 UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service")
 AFTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -58,6 +60,10 @@ FLAG_KEYS = {"name", "value", "help", "unitArgs"}
 
 class Refused(Exception):
     """Why the install stops before it changes anything."""
+
+
+class Stopped(Exception):
+    """A program of the install's own failed, and has said why: its exit status."""
 
 
 class Usage(Refused):
@@ -327,6 +333,12 @@ def exec_start(command: str, args=()) -> str:
     return "ExecStart=" + " ".join(systemd_quote(w) for w in [command, *args])
 
 
+def service_unit(name: str) -> str:
+    """The systemd user unit of the service `name`: the sandbox service's, until stage 4's part 4.3b; the others', which run in the
+    stack, an earlier version's (STK-12)."""
+    return f"claude-sandbox-{name}.service"
+
+
 def service_command(root: Path, name: str, data: dict) -> str:
     """The command the unit of service `name` (its folder in src/services/, its service.json `data`) runs in
     the checkout `root` (SVC-03)."""
@@ -454,6 +466,9 @@ def write(path: Path, text: str) -> bool:
     return True
 
 
+ON_HOST = "sandbox"  # the one service that is a user unit still, until stage 4's part 4.3b: the others are the stack's (STK-01)
+STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: the host image, and root's broker asked
+ANSWERING = "src/interfaces/driver/host/answering.py"  # whether each service answers (STK-06)
 EXECUTOR = {"name": "claude-sandbox-jobs.service", "after": [],  # JOB-03: the user's job executor, of no manifest
             "description": "claude-sandbox job executor (the services' jobs without a run: plugin and agent code, a process each)"}
 EXECUTOR_COMMAND = "src/interfaces/driver/host/executor.py"
@@ -503,12 +518,19 @@ class Install:
         systemd = self.systemd()
         if systemd:
             self.lingering()
+            self.program(STACK, "check")  # before anything is changed that needs root's part (STK-09, STK-15)
         self.hooks()
         if self.args.launchers:
             self.launchers()
         self.services()
-        self.service_units(systemd)
+        services = self.service_manifests()
+        if systemd and services:
+            self.stack(services)
+        self.service_units(systemd, services)
         self.sweep_timer(systemd)
+        if systemd and services:
+            step("The sandbox's services answer")
+            self.program(ANSWERING, python=self.root / ".venv/bin/python")
 
     # --- the sandbox's services (src/services/<name>/service.json) ---------------------------------
 
@@ -554,8 +576,37 @@ class Install:
             raise Refused(f"lingering is not on for {self.user}: the sandbox's services would stop when you log out. "
                           f"Run: sudo loginctl enable-linger {self.user}, then ./install.sh again")
 
+    def program(self, path: str, *args, python=sys.executable) -> None:
+        """A program of this checkout's run to its end, on this process's own output; one that fails has said why, and ends this."""
+        sys.stdout.flush()
+        if status := subprocess.run([str(python), "-I", str(self.root / path), *args, str(self.root)], stdin=subprocess.DEVNULL).returncode:
+            raise Stopped(status)
+
+    def stack(self, services: list[tuple[str, dict]]) -> None:
+        """STK-05, STK-06, STK-12: the host image, then the services' containers, in place of the user units of an earlier version,
+        which have their ports; those serve until the image is there."""
+        step("The sandbox's services (containers)")
+        self.program(STACK, "build")
+        for _, data in services:
+            if data["name"] != ON_HOST:
+                self.unregister(service_unit(data["name"]))
+        self.program(STACK, "up")
+
+    def unregister(self, unit: str) -> None:
+        """A user unit of an earlier version's stopped, disabled and removed."""
+        file = self.units / unit
+        if not (file.exists() or file.is_symlink()):
+            return
+        systemctl("--user", "disable", "--now", unit)
+        for left in (file, *self.units.glob(f"*.wants/{unit}")):
+            left.unlink(missing_ok=True)
+        shutil.rmtree(self.units / f"{unit}.d", ignore_errors=True)
+        systemctl("--user", "daemon-reload")
+        systemctl("--user", "reset-failed", unit)
+        ok(f"{unit} (removed: the service runs in a container now)")
+
     def service_manifests(self) -> list[tuple[str, dict]]:
-        """Each service's unit (SVC-02): (its folder's name, its service.json)."""
+        """Each service (SVC-02): (its folder's name, its service.json)."""
         found = []
         for file in sorted((self.root / "src/services").glob("*/service.json")):
             try:
@@ -572,25 +623,24 @@ class Install:
             for key in ("runtime", "storage"):
                 if key in data and not isinstance(data[key], bool):
                     raise Refused(f"{path}: {key} is true or false, not {json.dumps(data[key])}")
-            _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
+            _match(path, "name", data["name"], SERVICE, "a service's name")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])
             found.append((file.parent.name, data))
         return found
 
-    def service_units(self, systemd: bool):
-        """SVC-03: each service's unit, a user unit of this checkout, enabled and started, after the
-        drivers', and the user's job executor's (JOB-03); SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
-        services = self.service_manifests()
+    def service_units(self, systemd: bool, services: list[tuple[str, dict]]):
+        """The sandbox service's unit (SVC-03) and the user's job executor's (JOB-03), user units of this checkout, enabled and
+        started, after the drivers'; SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
         if not services:
             return
         step("The sandbox's services (systemd)")
         if not systemd:
             host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
-                 f"without them: {', '.join([*(d['name'] for _, d in services), EXECUTOR['name']])} not registered.")
+                 f"without them: {', '.join(d['name'] for _, d in services)}, and the job executor {EXECUTOR['name']}.")
             return
-        units = [({"name": data["name"], "description": data["description"], "after": []},
-                  service_command(self.root, name, data), started_from(name, data)) for name, data in services]
+        units = [({"name": service_unit(data["name"]), "description": data["description"], "after": []},
+                  service_command(self.root, name, data), started_from(name, data)) for name, data in services if data["name"] == ON_HOST]
         for unit, command, loads in [*units, (EXECUTOR, str(self.root / EXECUTOR_COMMAND), EXECUTOR_FROM)]:
             file = self.units / unit["name"]
             was = file.is_file() and systemctl("--user", "is-active", "--quiet", unit["name"])
@@ -786,6 +836,8 @@ def main(argv: list[str]) -> int:
         return 2
     except Refused as e:
         return host.refuse(Die(str(e)), COMPONENT)
+    except Stopped:
+        return 1
     return 0
 
 

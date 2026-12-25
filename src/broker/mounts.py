@@ -90,6 +90,7 @@ def bind(fd, target):
 
 
 def unbind(target):
+    """What is mounted at `target`, the last of it, mounted there no more; whether anything was."""
     global libc
     libc = libc or ctypes.CDLL(None, use_errno=True)
-    libc.umount2(target.encode(), 2)  # MNT_DETACH
+    return libc.umount2(target.encode(), 2) == 0  # MNT_DETACH

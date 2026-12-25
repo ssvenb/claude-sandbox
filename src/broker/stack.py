@@ -160,8 +160,9 @@ class Stack:
 
     def mount(self, config, user, services):
         """What these services have mounted, opened, all of it, and then put under STAGE: a path that is not the user's, or
-        leads elsewhere, stops it before anything is another. Answers the log level the user's environment file asks for."""
-        opened, log = {}, ""
+        leads elsewhere, stops it before anything is another. Answers the log level the user's environment file asks for, and whether
+        something a running container has mounted is another now (a new service key): it goes on with the one of before."""
+        opened, log, renewed = {}, "", False
         try:
             for service in services:
                 home = config["services"][service]["environment"]["HOME"]
@@ -181,24 +182,25 @@ class Stack:
                     if m["target"] == os.path.join(home, ENVIRONMENT) and stat.S_ISREG(kind):
                         log = asked(opened[name])
             for name, fd in opened.items():
-                self.put(name, fd)
+                if self.put(name, fd) and name != "environment":  # install.sh writes that file anew each time: its log level is the label's
+                    renewed = True
         finally:
             for fd in opened.values():
                 os.close(fd)
-        return log
+        return log, renewed
 
     def put(self, name, fd):
-        """The open file `fd` mounted at its place under STAGE, unless it is there already."""
+        """The open file `fd` mounted at its place under STAGE, unless it is there already; whether another was."""
         if not self.binding:
-            return
+            return False
         target, st = os.path.join(self.stage_dir, name), os.fstat(fd)
         with contextlib.suppress(FileNotFoundError):
             there = os.lstat(target)
             if (there.st_dev, there.st_ino) == (st.st_dev, st.st_ino):
-                return
-        for _ in range(100):  # one mounted on another, had a program of root's been cut short
-            if not unbind(target):
-                break
+                return False
+        mounted = 0
+        while unbind(target):  # one on another, had a program of root's been cut short
+            mounted += 1
         with contextlib.suppress(FileNotFoundError):  # the mount point alone, empty: the kernel lets go of no mounted one
             os.rmdir(target) if stat.S_ISDIR(os.lstat(target).st_mode) else os.unlink(target)
         if stat.S_ISDIR(st.st_mode):
@@ -206,18 +208,19 @@ class Stack:
         else:
             os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_CLOEXEC, 0o600))
         bind(fd, target)
+        return mounted > 0
 
     # what it does
     def up(self):
         """STK-06, STK-08: every service's container there and running, one whose image, definition or log level is another made anew."""
         with self.alone():
             _, config, user = self.read()
-            log = self.mount(config, user, config["services"])
+            log, renewed = self.mount(config, user, config["services"])
             running = {name for name, c in self.containers().items() if c["State"]["Running"]}
             for service, port in ports(config):
                 if service not in running and in_use(port):
                     raise DockerFailed(taken(port, service))
-            self.start(config, log, "--remove-orphans")
+            self.start(config, log, "--remove-orphans", *(["--force-recreate"] if renewed else []))
 
     def restart(self, service):
         """STK-08: that service's container made anew, and no other touched."""
@@ -225,7 +228,7 @@ class Stack:
             _, config, user = self.read()
             if service not in config["services"]:
                 raise Refused(f"the stack has no service {service!r} (it has: {', '.join(sorted(config['services']))})")
-            self.start(config, self.mount(config, user, [service]), "--no-deps", "--force-recreate", service)
+            self.start(config, self.mount(config, user, [service])[0], "--no-deps", "--force-recreate", service)
 
     def start(self, config, log, *argv):
         try:

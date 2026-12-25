@@ -23,7 +23,7 @@ from pathlib import Path
 
 from services.interface import wire
 from services.interface.connection import WAIT, Connection, Gone, TimedOut, Unreachable, greet, look, result  # noqa: F401  what a caller tells one that does not answer by
-from services.interface.wire import ADDRESSES, RUN_ID, TOKEN_VARIABLE, Error  # noqa: F401  the variable the services' addresses are in, what a
+from services.interface.wire import ADDRESSES, RUN_ID, SERVICES, TOKEN_VARIABLE, Error  # noqa: F401  the services' names, the variable the services' addresses are in, what a
 # caller checks a run's id with, and what it finds its token in
 
 TIMEOUT = 600.0  # seconds a call's answer may take, at most (SVC-81)

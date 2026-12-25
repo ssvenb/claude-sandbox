@@ -4,7 +4,7 @@ SECURITY.md's Plugins › vpn).
 Stand-ins: a NetBird management server (fake_netbird.py: its REST API under /api, every request kept),
 an AnyConnect server (fake_anyconnect.py: TLS on localhost, its certificates signed by a CA of the tests'
 own) and `openconnect` (fake_openconnect.py, on PATH: on the host it logs in, in the container it
-connects on the cookie and runs its script). The settings directory is the test's own (sb.tmp): its
+connects on the cookie and runs its script). The settings directory is the test's own (settings_of()): its
 auth.json holds the authentications the fixtures add.
 
     api        the NetBird server: .url, .requests, .calls(), .groups, .peers, .keys, .fail
@@ -44,7 +44,7 @@ import pytest
 from support.harness import REPO, FakeDocker, load
 
 from acceptance.broker_stub import broker  # noqa: F401
-from acceptance.services import run_credentials
+from acceptance.services import run_credentials, settings_of
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -60,11 +60,11 @@ TOK = {"tok": {"type": "claude-token", "token": "t"}}
 @pytest.fixture(autouse=True)
 def settings_dir(sb):
     """The settings directory is the test's own: auth.json and the files sb.config writes."""
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    settings_of(sb)
 
 
 def add_auth(sb, entries: dict) -> None:
-    path = sb.tmp / "auth.json"
+    path = settings_of(sb) / "auth.json"
     have = json.loads(path.read_text()) if path.exists() else {}
     path.write_text(json.dumps({**have, **entries}))
     path.chmod(0o600)

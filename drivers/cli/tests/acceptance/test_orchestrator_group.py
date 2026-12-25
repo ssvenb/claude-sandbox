@@ -3,19 +3,20 @@ the test's own: a project's run as a role that is an orchestrator for the projec
 import json
 
 import pytest
+from acceptance.services import settings_of
 
 
 def orchestrator_role(sb, role="lead", group="test", plugin=False):
     """Project app in `group`; `role` orchestrates that group (ORC-222: `groupSettings.<group>.orchestrates`),
     the orchestrator plugin enabled for it too where `plugin`; coder does not orchestrate it, but has
     the orchestrator plugin enabled for it (which makes no orchestrator, ORC-222)."""
-    (sb.tmp / "projects").mkdir(exist_ok=True)
-    (sb.tmp / "projects/app.json").write_text(json.dumps({"group": group}))
-    roles = json.loads((sb.tmp / "roles.json").read_text() or "{}")
+    (settings_of(sb) / "projects").mkdir(exist_ok=True)
+    (settings_of(sb) / "projects/app.json").write_text(json.dumps({"group": group}))
+    roles = json.loads((settings_of(sb) / "roles.json").read_text() or "{}")
     roles[role] = {"groupSettings": {group: {"orchestrates": True,
                                              **({"plugins": {"orchestrator": {"enabled": True}}} if plugin else {})}}}
     roles["coder"] = {"groupSettings": {group: {"plugins": {"orchestrator": {"enabled": True}}}}}
-    (sb.tmp / "roles.json").write_text(json.dumps(roles))
+    (settings_of(sb) / "roles.json").write_text(json.dumps(roles))
 
 
 @pytest.mark.parametrize("plugin", [False, True], ids=["orchestrates-only", "orchestrates-with-the-plugin"])

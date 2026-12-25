@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 from support.harness import REPO
+from acceptance.services import settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
@@ -21,10 +22,10 @@ COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp
 
 def setup(sb, config, runtimes="runc"):
     sb.docker(on_start="echo agent up; exit 5", runtimes=runtimes)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.config(config)
 
 

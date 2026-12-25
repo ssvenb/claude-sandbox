@@ -1050,6 +1050,30 @@ def has_executor(root: Path = REPO) -> bool:
     return (Path(root) / EXECUTOR).is_file()
 
 
+# --- the settings directory of a test ----------------------------------------------------------------
+
+def settings_of(sb) -> Path:
+    """The settings directory (SET-31) of a test that uses `sb`: a directory of its own beside HOME, made and named in `sb`'s environment. Never one that HOME, or
+    anything else of the user's, lies in: the jobs of the user's executor give nothing of the settings directory (ARCHITECTURE.md, The lock of a refreshed login), so
+    the user's agents' directories and logins would be refused with it. What a shared fixture (support.plugins' `github`) put in `sb.tmp` as its settings directory
+    is moved here."""
+    folder = sb.tmp / "settings"
+    if not folder.exists():
+        folder.mkdir()
+        for name in ("auth.json", "auth-files", "settings.json", "roles.json", "groups", "projects"):
+            if (sb.tmp / name).exists():
+                (sb.tmp / name).rename(folder / name)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(folder)
+    return folder
+
+
+def apart(home, env: dict) -> None:
+    """HOME does not lie in the settings directory `env` names (settings_of())."""
+    settings = env.get("SANDBOX_SETTINGS_DIR")
+    assert not settings or not Path(os.path.realpath(home)).is_relative_to(os.path.realpath(settings)), \
+        f"the test's HOME {home} lies in its settings directory {settings}: see settings_of()"
+
+
 # --- the autouse fixture ---------------------------------------------------------------------------
 
 class Pending:
@@ -1077,6 +1101,7 @@ class Pending:
     def start(self, wait: bool = False) -> None:
         env = self.sb._env(self.extra)
         home = Path(env["HOME"])
+        apart(home, env)
         folder = data_folder(self.root)
         if self.data is None and over_tcp(folder, self.root):
             prepare(home, env)

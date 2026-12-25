@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance.services import settings_of
 
 SESSION = "5a4db0c0-0000-4000-8000-0000000a1b2c"  # what the run 0a1b2c's conversation is called
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
@@ -42,7 +43,7 @@ def mcp(machine, **setting):
 def proxy_env(machine, https=None) -> dict:
     """The environment a run's credential proxy has on this machine."""
     sb = machine.sb
-    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "TMPDIR": sb.env["TMPDIR"]}
     return {**env, **(https.env if https else {})}
 
 
@@ -480,7 +481,7 @@ def test_agt11_cpx03_a_changed_claude_token_goes_with_the_next_request_of_a_run_
     """AGT-11, CPX-03, UPX-29: the profile's auth names a claude-token: the entry changed in the user's authentication file while the run goes on, the very next request goes with
     the new token, each time, though the run's plan has the one it started with; the entry gone, 502, nothing relayed."""
     done = machine.run().ok()
-    file, plan = machine.sb.tmp / "auth.json", machine.sb.tmp / "plan"
+    file, plan = settings_of(machine.sb) / "auth.json", machine.sb.tmp / "plan"
     plan.mkdir()
     (plan / "auth.json").write_text(file.read_text())
     (plan / "auth.json").chmod(0o600)

@@ -9,7 +9,7 @@ import stat
 import pytest
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
-from acceptance.services import ask, run_credentials
+from acceptance.services import ask, run_credentials, settings_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -21,11 +21,11 @@ MANIFEST = json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())
 
 def configured(gcp, sb, auth: dict, group: dict, project: dict) -> dict:
     """The project's settings (gcp-vm on) and auth.json, the authentications' fields filled in as run.sh does."""
-    path = sb.tmp / "auth.json"
+    path = settings_of(sb) / "auth.json"
     path.write_text(json.dumps(auth))
     path.chmod(0o600)
     sb.config({"plugins": {"gcp-vm": {"enabled": True, **group, **project}}})
-    env = {"SANDBOX_SETTINGS_DIR": str(sb.tmp), "GCP_VM_AUTH": group.get("auth", ""), "GCP_VM_VM_AUTH": group.get("vmAuth", "")}
+    env = {"SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "GCP_VM_AUTH": group.get("auth", ""), "GCP_VM_VM_AUTH": group.get("vmAuth", "")}
     host_auth.apply_auth(env, [("gcp-vm", MANIFEST["settings"])])
     return {k: v for k, v in env.items() if v}
 
@@ -56,7 +56,7 @@ def test_VM_51_the_projects_settings_and_the_groups(gcp, sb, mcp):
                      {"auth": "vms", "region": fake.REGION, "project": "p", "subnetwork": "vms", "vmAuth": "reader"},
                      {"machineType": "n2-standard-8", "diskSizeGb": 100, "image": "projects/p/global/images/win",
                       "briefing": "The image is gs://b/win.qcow2."})
-    group = json.loads((sb.tmp / "groups" / "test.json").read_text())["plugins"]["gcp-vm"]
+    group = json.loads((settings_of(sb) / "groups" / "test.json").read_text())["plugins"]["gcp-vm"]
     assert {"auth", "region", "project", "subnetwork", "vmAuth"} <= set(group)
     assert not {"machineType", "diskSizeGb", "image", "briefing"} & set(group)
     stage = gcp.hosted("gcp-vm", **env)

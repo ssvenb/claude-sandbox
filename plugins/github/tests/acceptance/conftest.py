@@ -12,7 +12,7 @@ import pytest
 from support.harness import FakeDocker, load
 
 from interfaces.driver.host import runs
-from acceptance.services import needs_services
+from acceptance.services import needs_services, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
@@ -31,12 +31,19 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 
 @pytest.fixture
+def github(github, sb):  # noqa: F811  support.plugins', by name
+    """support.plugins' `github`, its settings directory one beside HOME (settings_of())."""
+    github.key = settings_of(sb) / "auth-files/coder/privateKey"
+    return github
+
+
+@pytest.fixture
 def run(sb, short_tmp, github):
     """run(config, *args, **env): a run of the project (group "test", role "test") with `config`: done,
     with .create (the sandbox's create body), .env, .binds, .build_args and .seen (its /run/credentials)."""
     (sb.tmp / "seen.py").write_text(SEEN)
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n')
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
     sb.env.update(TMPDIR=str(short_tmp), SEEN=str(sb.tmp / "seen.json"))
@@ -338,7 +345,7 @@ def forge(sb, github, short_tmp, monkeypatch, request):
     from interfaces.driver.host import views
     gh = RestGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
-    settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
+    settings = settings_of(sb)  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
     home = short_tmp / "forge-home"
     home.mkdir()
     for name, value in (("HOME", str(home)), ("SANDBOX_SETTINGS_DIR", str(settings)), ("GITHUB_API_URL", gh.url),

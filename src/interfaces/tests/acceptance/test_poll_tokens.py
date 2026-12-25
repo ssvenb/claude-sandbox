@@ -5,7 +5,7 @@ import json
 
 import pytest
 from support.harness import REPO
-from acceptance.services import host_environment, needs_services
+from acceptance.services import host_environment, needs_services, settings_of
 
 from interfaces.driver.host import views
 
@@ -33,7 +33,7 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # where sb.config writes the sandbox's files (SET-31)
+    settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
     sb.env["SANDBOX_POLL_IDLE"] = "30"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
@@ -44,8 +44,8 @@ def view_of(sb, github, short_tmp, monkeypatch, credentials_service):
     def start(host_tokens):
         sb.config({"repo": "https://github.com/o/r", "plugins": {"reader": {"enabled": True},
                                                                   "token-auth": {"hostTokens": host_tokens}}})
-        (sb.tmp / "projects").mkdir(exist_ok=True)  # the project's file in the settings directory's projects/
-        (sb.tmp / "projects/project.json").write_text((sb.tmp / "project.json").read_text())
+        (settings_of(sb) / "projects").mkdir(exist_ok=True)  # the project's file in the settings directory's projects/
+        (settings_of(sb) / "projects/project.json").write_text((sb.tmp / "project.json").read_text())
         for name, value in sb._env({}).items():
             monkeypatch.setenv(name, value)
         host_environment(sb.home, sb._env({}))

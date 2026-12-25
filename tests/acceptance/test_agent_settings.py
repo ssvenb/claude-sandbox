@@ -27,6 +27,7 @@ from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
 from acceptance.checkout import checkout
+from acceptance.services import settings_of
 
 HERE = Path(__file__).resolve().parent
 SHIPPED = sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.json"))
@@ -105,13 +106,13 @@ class Machine:
         self.sb = sb
         sb.docker()
         sb.env.update(TMPDIR=str(short_tmp), HTTPS_PROXY=NOWHERE, https_proxy=NOWHERE, NO_PROXY="", no_proxy="")
-        auth = sb.tmp / "auth.json"
+        auth = settings_of(sb) / "auth.json"
         auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "claude-secret-one"},
                                     "tok2": {"type": "claude-token", "token": "claude-secret-two"},
                                     "ctok": {"type": "copilot-token", "token": "copilot-secret-one"},
                                     "dkey": {"type": "api-key", "key": "deepseek-secret-one"}}))
         auth.chmod(0o600)
-        sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # the settings directory (SET-31): auth.json, and the files write() makes
+        settings_of(sb)  # the settings directory (SET-31): auth.json, and the files write() makes
         self.checkout = None  # a checkout of the test's own, once it adds a plugin or an agent (own())
         self.settings = {"groups": ["work"], "agents": {
             "claude": {"homeMount": False, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
@@ -150,14 +151,15 @@ class Machine:
 
     def write(self) -> None:
         sb = self.sb
-        groups = sb.tmp / "groups"
+        groups = settings_of(sb) / "groups"
         groups.mkdir(exist_ok=True)
         for old in groups.glob("*.json"):
             old.unlink()
         for name, data in self.groups.items():
             (groups / f"{name}.json").write_text(json.dumps(data))
-        for name, data in {"settings": self.settings, "roles": self.roles, "project": self.project}.items():
-            (sb.tmp / f"{name}.json").write_text(json.dumps(data))
+        for name, data in {"settings": self.settings, "roles": self.roles}.items():
+            (settings_of(sb) / f"{name}.json").write_text(json.dumps(data))
+        (sb.tmp / "project.json").write_text(json.dumps(self.project))
         sb.env.update(PROJECT_CONFIG_FILE=str(sb.tmp / "project.json"))
 
     def own(self):

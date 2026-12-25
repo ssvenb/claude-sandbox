@@ -11,6 +11,7 @@ import threading
 
 import pytest
 from support.harness import REPO
+from acceptance.services import settings_of
 
 SA = "sandbox@proj.iam.gserviceaccount.com"
 
@@ -70,10 +71,10 @@ def federation_file(sb, google, account=SA):
 def test_TOK_28_a_gcp_token_is_minted_for_the_authentications_service_account_with_its_credential_file(run, sb, google):
     """TOK-28: answered through the token interface, and the run's gcp-token minted as well: an
     hour's access token for the service account, with the authentication's credentialFile."""
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": SA}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
-    credential = sb.tmp / "auth-files/data/credential"
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
+    credential = settings_of(sb) / "auth-files/data/credential"
     credential.parent.mkdir(parents=True)
     credential.write_text(json.dumps(federation_file(sb, google)))
     credential.chmod(0o600)
@@ -90,9 +91,9 @@ def test_TOK_28_a_gcp_token_is_minted_for_the_authentications_service_account_wi
 
 def test_TOK_28_a_failed_gcp_mint_is_answered_as_failed_with_the_minters_first_line(run, sb, credentials_service):
     """TOK-28, PLG-36: no login of the host's and no credentialFile."""
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": SA}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     # No login of the host's, for the view's job and for the credentials service's daemon, whose own
     # environment a view's provider mints with (SVC-44).
     nowhere = {"CLOUDSDK_CONFIG": str(sb.tmp / "no-gcloud"), "GOOGLE_APPLICATION_CREDENTIALS": str(sb.tmp / "no-adc.json")}

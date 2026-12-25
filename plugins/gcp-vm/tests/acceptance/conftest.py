@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import DATA, STATE, close_run, needs_services, run_entries
+from acceptance.services import DATA, STATE, close_run, needs_services, run_entries, settings_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -454,7 +454,7 @@ def gcp(sb, hosted, short_tmp):
     g.present(gce.hostkeys[0])
     sb.stub("ssh", f'exec "{sys.executable}" "{HERE / "fake_ssh.py"}" "$@"\n')
     sb.env.update(TMPDIR=str(short_tmp), GCP_VM_API=server.url, GCP_VM_SSH_PORT=str(g.port),
-                  SANDBOX_SETTINGS_DIR=str(sb.tmp), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
+                  SANDBOX_SETTINGS_DIR=str(settings_of(sb)), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
                   FAKE_CLOCK_FILE=str(g.clock_file),
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     yield g

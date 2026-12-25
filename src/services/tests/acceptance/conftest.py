@@ -19,6 +19,7 @@ import pytest
 
 from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
 from acceptance.services import needs_services
+from acceptance.services import settings_of
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 
@@ -103,9 +104,9 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
         credentials_service.root = copy.root
     monkeypatch.setattr(views, "JOB", copy.job)
     (sb.tmp / "seen.py").write_text(SEEN)
-    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(sb.tmp), LOG=str(sb.tmp / "log.jsonl"),
+    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)), LOG=str(sb.tmp / "log.jsonl"),
                   SEEN=str(sb.tmp / "seen.json"), UP=str(sb.tmp / "up"))
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
     sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',

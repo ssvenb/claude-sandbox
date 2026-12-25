@@ -15,6 +15,8 @@ import subprocess
 import pytest
 from support.harness import REPO, FakeDocker
 
+from acceptance.services import settings_of
+
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
@@ -59,9 +61,9 @@ def runsh(sb, short_tmp):
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     (sb.home / ".config").mkdir()
-    (sb.home / ".config/claude-sandbox").symlink_to(sb.tmp)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    auth = sb.tmp / "auth.json"
+    (sb.home / ".config/claude-sandbox").symlink_to(settings_of(sb))
+    settings_of(sb)
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(ENTRIES))
     auth.chmod(0o600)
     sb.config(CONFIG)
@@ -121,4 +123,4 @@ def test_AUTH_24_USR_03_run_sh_hands_every_host_stage_a_settings_directory_with_
         handed = env.get("SANDBOX_SETTINGS_DIR") or ""
         assert handed.startswith("/") and "tok" in (env["ENTRIES"] or []) and "w1" in env["ENTRIES"], f"AUTH-24: {handed}: {env['ENTRIES']}"
         assert env["ENTRIES"] == ["tok", "w1"], f"USR-03: entries the run does not name: {env['ENTRIES']}"
-        assert handed not in (str(sb.tmp), str(sb.home / ".config/claude-sandbox")), f"USR-03: the user's own directory: {handed}"
+        assert handed not in (str(settings_of(sb)), str(sb.home / ".config/claude-sandbox")), f"USR-03: the user's own directory: {handed}"

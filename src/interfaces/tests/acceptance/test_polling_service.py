@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO
-from acceptance.services import Wire, address_of, host_environment, needs_services, token
+from acceptance.services import Wire, address_of, host_environment, needs_services, token, settings_of
 
 from interfaces.driver.host import views
 
@@ -100,7 +100,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     marks.mkdir()
     # The settings directory (SET-31): projects/project.json, auth.json, and where sb.config writes the
     # sandbox's own files; the service's and every client's alike.
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     started = []

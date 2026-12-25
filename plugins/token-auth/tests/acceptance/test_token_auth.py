@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 from support.harness import REPO
+from acceptance.services import settings_of
 
 GH = {"kind": "github-app", "auth": "coder"}
 ACCESS = {  # what each access level asks for (TOK-36), metadata always (TOK-37)
@@ -47,9 +48,9 @@ def test_TOK_01_token_auth_runs_in_a_run_whose_role_has_a_token_entry_for_its_gr
 @pytest.mark.parametrize("agent", ["copilot", "deepseek"])
 def test_TOK_01_token_auth_is_available_for_any_agent(run, sb, agent):
     """TOK-01: whichever agent the run's group runs, token-auth runs with a token entry."""
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     tokens = {"copilot": {"type": "copilot-token", "token": "gho"}, "deepseek": {"type": "api-key", "key": "sk"}}
-    (sb.tmp / "auth.json").write_text(json.dumps({**auth, "agent-key": tokens[agent]}))
+    (settings_of(sb) / "auth.json").write_text(json.dumps({**auth, "agent-key": tokens[agent]}))
     done = run(config={**run.tokens(GH), "agent": agent, "agents": {agent: {"auth": "agent-key", "homeMount": False}}}, AGENT=agent)
     assert "token-auth" in (done.build_args.get("ENABLED_PLUGINS") or "").split(), done.stderr
     assert run.answer(done, "repo") == {"kind": "github-app", "which": "repo", "token": "ghs_7_1"}
@@ -81,9 +82,9 @@ def test_TOK_06_without_a_token_entry_token_auth_does_not_run_builds_nothing_and
 def test_TOK_06_a_role_with_tokens_for_another_group_only_has_none_in_this_one(run, sb, github_api):
     """TOK-04, TOK-06: the role's entries for another project group are not the run's."""
     def elsewhere():
-        roles = sb.tmp / "roles.json"
+        roles = settings_of(sb) / "roles.json"
         roles.write_text(json.dumps({"test": {"groupSettings": {"other": {"plugins": {"token-auth": {"tokens": [GH]}}}}}}))
-        system = sb.tmp / "settings.json"
+        system = settings_of(sb) / "settings.json"
         system.write_text(json.dumps({**json.loads(system.read_text()), "groups": ["other", "test"]}))
     done = run.ok(run(config=run.tokens(), edit=elsewhere))
     assert "token-auth" not in done.build_args["ENABLED_PLUGINS"].split()
@@ -124,9 +125,9 @@ def test_TOK_03_one_entry_of_each_kind_is_taken(run, sb, github_api):
     authentications of that kind by `auth`."""
     root = run.copy_plugin("token-auth")
     (root / "gcp-service-account/mint.py").write_text('#!/bin/sh\necho "ya29.for-$GCP_SERVICE_ACCOUNT"\n')
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": "sa@proj.iam.gserviceaccount.com"}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     done = run.ok(run(config=run.tokens(GH, {"kind": "gcp-service-account", "auth": "data"}),
                       PROBE_ASK="github-app:repo gcp-service-account:repo"))
     assert run.answer(done, "repo")["token"] == "ghs_7_1"
@@ -138,7 +139,7 @@ def test_TOK_03_one_entry_of_each_kind_is_taken(run, sb, github_api):
 def test_TOK_04_a_run_takes_its_roles_tokens_for_its_project_group(run, sb, github_api):
     run.ok(run(config=run.tokens(GH), PROBE_ASK="github-app:repo"))
     assert {r["app"] for r in github_api.minted()} == {"7"}  # coder's App, as the role's entry for "test" names
-    roles = json.loads((sb.tmp / "roles.json").read_text())
+    roles = json.loads((settings_of(sb) / "roles.json").read_text())
     assert roles["test"]["groupSettings"]["test"]["plugins"]["token-auth"]["tokens"] == [GH]
 
 
@@ -165,9 +166,9 @@ def test_TOK_05_a_github_app_run_builds_in_no_tool_of_token_auths(run, sb):
 def test_TOK_05_TOK_27_a_gcp_service_account_run_builds_in_the_google_cloud_cli(run, sb):
     root = run.copy_plugin("token-auth")
     (root / "gcp-service-account/mint.py").write_text('#!/bin/sh\necho ya29.x\n')
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": "sa@proj.iam.gserviceaccount.com"}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     done = run.ok(run(config=run.tokens({"kind": "gcp-service-account", "auth": "data"}), PROBE_ASK=""))
     assert done.build_args["TOKEN_AUTH_KINDS"] == "gcp-service-account"
     assert install(sb, done.build_args["TOKEN_AUTH_KINDS"]) == [f"sh {REPO / 'plugins/token-auth/gcp-service-account/install.sh'}"]
@@ -417,19 +418,19 @@ def test_TOK_17_LOG_04_the_run_names_the_credentials_services_journal_when_it_fi
     ({"serviceAccount": "123-compute@developer.gserviceaccount.com"}, "'data'"),  # no project to tell
 ], ids=["not-a-service-account", "no-project"])
 def test_TOK_68_a_wrong_gcp_service_account_authentication_stops_the_run_naming_it(run, sb, data, named):
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", **data}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     done = run(config=run.tokens({"kind": "gcp-service-account", "auth": "data"}), PROBE_ASK="")
     assert done.returncode != 0 and done.build is None and named in done.stderr, done.stderr
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
 def test_TOK_68_a_credential_file_that_cannot_be_read_stops_the_run_naming_the_authentication(run, sb):
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": "sa@proj.iam.gserviceaccount.com"}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
-    credential = sb.tmp / "auth-files/data/credential"  # its uploaded credentialFile
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
+    credential = settings_of(sb) / "auth-files/data/credential"  # its uploaded credentialFile
     credential.parent.mkdir(parents=True)
     credential.write_text("{}")
     credential.chmod(0)
@@ -440,10 +441,10 @@ def test_TOK_68_a_credential_file_that_cannot_be_read_stops_the_run_naming_the_a
 def test_TOK_68_a_compute_default_service_account_with_its_project_is_taken(run, sb):
     root = run.copy_plugin("token-auth")
     (root / "gcp-service-account/mint.py").write_text('#!/bin/sh\necho ya29.x\n')
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": "123-compute@developer.gserviceaccount.com",
                     "project": "proj"}
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     done = run.ok(run(config=run.tokens({"kind": "gcp-service-account", "auth": "data"}), PROBE_ASK=""))
     assert done.env["GCP_PROJECT"] == "proj"
 
@@ -465,8 +466,8 @@ def test_SEC_35_the_host_its_github_app_tokens_are_for_is_a_host_name_alone(run,
 
 
 def test_SEC_35_the_host_defaults_to_github_com(run, sb):
-    auth = json.loads((sb.tmp / "auth.json").read_text())
+    auth = json.loads((settings_of(sb) / "auth.json").read_text())
     del auth["coder"]["host"]
-    (sb.tmp / "auth.json").write_text(json.dumps(auth))
+    (settings_of(sb) / "auth.json").write_text(json.dumps(auth))
     done = run.ok(run(config=run.tokens(GH), PROBE_ASK="github-app:host"))
     assert run.answer(done, "host")["token"] == "github.com"

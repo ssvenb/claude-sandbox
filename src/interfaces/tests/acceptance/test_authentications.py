@@ -21,7 +21,7 @@ import pytest
 from support.harness import REPO, FakeDocker
 from support.plugins import view_env, view_of
 
-from acceptance.services import ENVIRONMENT
+from acceptance.services import ENVIRONMENT, settings_of
 from interfaces.driver.host import views
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -96,7 +96,7 @@ class Done:
 
 @pytest.fixture
 def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
-    """A checkout of the test's own and its settings directory (sb.tmp): `.plugin(name, manifest)`
+    """A checkout of the test's own and its settings directory (settings_of()): `.plugin(name, manifest)`
     adds a recording plugin to it, `.auth(entries)` writes auth.json (the agent's "tok" in it too),
     `.file(entry, field, data)` an entry's file at its place, `.run(config, *args, **env)` a run and
     `.view(config, **env)` the project's view. HOME's services and the user's job executor are that checkout's."""
@@ -113,10 +113,9 @@ def authed(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the 
     monkeypatch.setattr(views, "JOB", [sys.executable, "-I", str(root / "src/interfaces/driver/host/views.py"), "job"])
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    settings = sb.tmp
+    settings = settings_of(sb)
     (sb.home / ".config").mkdir()
     (sb.home / ".config/claude-sandbox").symlink_to(settings)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
     log = sb.tmp / "seen.jsonl"
 
     class Authed:

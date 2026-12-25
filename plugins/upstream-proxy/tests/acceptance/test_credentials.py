@@ -6,6 +6,7 @@ import os
 import time
 
 import pytest
+from acceptance.services import settings_of
 
 SA = "reader@p.iam.gserviceaccount.com"
 
@@ -260,7 +261,7 @@ def wif_file(sb, name: str, subject: str = "wif-subject"):
     """The entry's credentialFile, in place: a workload identity federation config (a file-sourced
     subject token, exchanged at sts.googleapis.com), where the authentication file keeps its
     entries' files (auth-files/<entry>/credential)."""
-    directory = sb.tmp / "auth-files" / name
+    directory = settings_of(sb) / "auth-files" / name
     directory.mkdir(parents=True)
     (sb.tmp / "subject-token").write_text(subject)
     (directory / "credential").write_text(json.dumps({

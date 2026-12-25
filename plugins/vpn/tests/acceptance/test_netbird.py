@@ -13,6 +13,7 @@ import signal
 import threading
 
 import pytest
+from acceptance.services import settings_of
 
 PAT = "nbp_FakePersonalAccessToken0123456789"  # fake_netbird.py's
 needs_tun = pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host (VPN-06)")
@@ -292,7 +293,7 @@ def test_NB_11_the_pat_follows_no_redirect(sb, api, nb_pat, services, make_netbi
 def test_NB_06_a_netbird_setup_key_stops_the_run_saying_to_use_a_netbird_pat(sb, services, make_netbird):
     """NB-06, SEC-09: the NetBird service's auth names a netbird-setup-key (a key the user made): the
     run stops, saying it would enter the container and to use a netbird-pat; the key is handed to no one."""
-    path = sb.tmp / "auth.json"
+    path = settings_of(sb) / "auth.json"
     path.write_text(json.dumps({"nb": {"type": "netbird-setup-key", "key": "USER-MADE-KEY"}}))
     path.chmod(0o600)
     services(make_netbird())

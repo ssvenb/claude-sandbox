@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import until
+from acceptance.services import until, settings_of
 from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
 
 SESSION = "sandbox-0a1b2c"
@@ -41,7 +41,7 @@ def copilot(machine, auth=None, home_mount=True, home_dir=None) -> Path | None:
 
 def proxy_env(machine, https=None) -> dict:
     sb = machine.sb
-    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "TMPDIR": sb.env["TMPDIR"]}
     return {**env, **(https.env if https else {})}
 
 
@@ -49,7 +49,7 @@ def planned_env(machine) -> dict:
     """proxy_env(), its settings directory one that has what a run's plan had as it started (USR-03)."""
     plan = machine.sb.tmp / "plan"
     plan.mkdir()
-    (plan / "auth.json").write_text((machine.sb.tmp / "auth.json").read_text())
+    (plan / "auth.json").write_text((settings_of(machine.sb) / "auth.json").read_text())
     (plan / "auth.json").chmod(0o600)
     return {**proxy_env(machine), "SANDBOX_SETTINGS_DIR": str(plan)}
 
@@ -332,7 +332,7 @@ def test_agt46_cpx03_a_changed_copilot_token_goes_with_the_next_request_of_a_run
     copilot(machine, auth="ctok", home_mount=False)
     done = machine.run(**https.env).ok()
     p = proxy([done.routes["github"], done.routes["copilot-api"]], planned_env(machine))
-    file = machine.sb.tmp / "auth.json"
+    file = settings_of(machine.sb) / "auth.json"
     for token in ("copilot-secret-one", "changed-once", "changed-twice"):
         file.write_text(json.dumps({**json.loads(file.read_text()), "ctok": {"type": "copilot-token", "token": token}}))
         for ask in ASKS:

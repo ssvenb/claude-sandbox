@@ -20,7 +20,7 @@ import pytest
 
 from support.harness import load
 
-from acceptance.services import Processes, UsersExecutor, alive, has_executor, holds, until
+from acceptance.services import ENVIRONMENT, Processes, UsersExecutor, alive, has_executor, holds, until
 
 executor_tests = load("src/services/tests/acceptance/test_job_executor.py")
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -564,6 +564,22 @@ def test_USR_04_user_tree_and_user_login_give_nothing_of_the_sandboxs_own_places
             assert until(lambda: poll.told.get(job, {}).get("last") or b"kept" in poll.told.get(job, {}).get("out", b""), 20, 0.05), f"{kind} {path} goes on"
             said = poll.told[job]
             assert said.get("exit") not in (0, None) and secret.encode() not in said["out"] + said["err"], f"USR-04: {kind} gives {path}: {said}"
+
+
+def test_USR_04_a_home_that_lies_in_the_settings_directory_is_no_exception(home, poll):
+    """USR-04 (SVC-41): the settings directory named by SANDBOX_SETTINGS_DIR holds the user's HOME, and so their agents' directories: both jobs refuse those like all else that is in
+    it, saying which path, and nothing of what is there."""
+    secret = f"secret-{os.urandom(12).hex()}"
+    login = written(home / ".claude/.credentials.json", json.dumps({"k": secret}))
+    with open(home / ENVIRONMENT, "a") as f:  # what the executor goes by (INST-90)
+        f.write(f"SANDBOX_SETTINGS_DIR={home}\n")
+    with executing(home, poll):
+        for kind, path in (("user-tree", login.parent), ("user-login", login)):
+            job = poll.start(kind, str(path), timeout=30)
+            assert until(lambda: poll.told.get(job, {}).get("last") or poll.told.get(job, {}).get("out"), 20, 0.05), f"{kind} {path} goes on"
+            said = poll.told[job]
+            assert said.get("exit") not in (0, None) and str(path) in said["err"].decode(), f"USR-04: {kind} {path}: {said.get('exit')}: {said['err'][-300:]}"
+            assert secret.encode() not in said["out"] + said["err"], f"USR-04: {kind} gives {path}"
 
 
 def test_AGS_13_the_lock_goes_with_an_executor_that_is_killed(executor, poll, home):

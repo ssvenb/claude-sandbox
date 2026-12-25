@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from acceptance.services import settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
 PLACEHOLDER = "proxied-on-the-host"
@@ -279,7 +280,7 @@ def proxy_sb(sb, short_tmp, net):
     sb.env["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc)
     sb.env["CLOUDSDK_CONFIG"] = str(sb.tmp / "no-gcloud")
     # The settings directory (SET-31): auth.json, and where sb.config writes the sandbox's files.
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    settings_of(sb)
     sb.auth = lambda entries, mode=0o600: write_auth(sb, entries, mode)
     sb.auth({})
     yield sb
@@ -434,11 +435,11 @@ def run_sh(sb, short_tmp):
     from interfaces.driver.host import runs
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}, "ds": {"type": "api-key", "key": "k"},
                                 "cp": {"type": "copilot-token", "token": "c"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent: str, settings: dict | None):
         config = {"agentVersion": "1.2.3", "agent": agent,

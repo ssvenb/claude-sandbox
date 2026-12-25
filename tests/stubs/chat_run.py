@@ -75,20 +75,25 @@ def ask(op, asked, identity="driver"):
     return said["ok"], service
 
 
-def keep_the_record():
-    """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by. One that a
-    test wrote before stays; none is kept with STUB_KEEPS_NO_RECORD set, for a test that writes those there are."""
+def planned() -> dict:
+    """What the run's plan (--planned, on SANDBOX_PLAN_FD) says for its process; {} without one."""
     fd = os.environ.pop("SANDBOX_PLAN_FD", None)
     if fd is None:
-        return
+        return {}
     with os.fdopen(int(fd), "rb") as f:
-        kept = json.loads(f.read())["run"].get("record")
+        return json.loads(f.read())["run"]
+
+
+def keep_the_record(kept):
+    """A new run's record, as its plan has it, kept as a run's process keeps it: what it is resumed by. One that a
+    test wrote before stays; none is kept with STUB_KEEPS_NO_RECORD set, for a test that writes those there are."""
     at = {"collection": "run-records", "key": [run_id]}
     if kept and not os.environ.get("STUB_KEEPS_NO_RECORD") and not ask("records", {"op": "record.get", "args": at})[0]:
         ask("records", {"op": "record.put", "args": {**at, "value": kept}})
 
 
-keep_the_record()
+PLAN = planned()
+keep_the_record(PLAN.get("record"))
 for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1 [internal] load build definition",
              "#2 [5/9] RUN npm install -g @anthropic-ai/claude-code", "#3 exporting to image", "🔐 gh auth login",
              f"📥 Cloning into /workspace on claude-code/20261113-{run_id}"):
@@ -100,13 +105,27 @@ if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
-    RUN = f"{run_id}-{os.getpid():08x}"  # another each time, as a run's process makes its own
+    RUN = PLAN.get("id") or f"{run_id}-{os.getpid():08x}"  # its own on the services, the same each time it is resumed, which its plan has
     PLUGINS = ["git-workspace", "vs-code"]
     executor = HERE / "src/interfaces/driver/host/executor.py"
-    ask("open_run", {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
-                     "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
-                     **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})})
+    opening = {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
+               "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
+               **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})}
+    for tries in range(100):
+        try:
+            ask("open_run", opening)
+            break
+        except AssertionError as e:  # its process of before is gone, and the service about to hear of it (SVC-77)
+            if tries == 99 or "a process holds it" not in str(e):
+                raise
+            time.sleep(0.1)
     holding = ask("hold_run", {"run": RUN})  # for as long as this process runs
+    if executor.exists():  # its job starts once nothing of the run before still ends (SBX-26), and no hook acts before that: its mirror goes till then
+        try:
+            while ask("declarations", {"run": RUN, "wait": 5})[0] is None:
+                pass
+        except AssertionError:  # its job is there, and could not load what this run names: no matter to a stand-in
+            pass
     for mirror in (Path.home() / ".agent-workspaces").glob(f"*-{run_id}"):  # emptied for the run (MIR-03), whose clone then fills it
         with tempfile.TemporaryDirectory() as clone:
             shutil.copytree(mirror, clone, symlinks=True, dirs_exist_ok=True)

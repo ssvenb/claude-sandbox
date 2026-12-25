@@ -184,12 +184,17 @@ def free(port: int) -> bool:
 
 
 def reachable() -> str:
-    """An address of this machine that is not loopback's: where a test's own upstream or token server listens, for the credential proxy,
-    which refuses one on the host's loopback (CPX-10), to be asked to relay to."""
-    from acceptance.real_docker import own_addresses
-    found = [a for a in own_addresses() if not a.startswith("127.")]
-    assert found, "this machine has no address but loopback's"
-    return found[0]
+    """The address of this machine that its default route leaves by: where a test's own upstream or token server listens, for the credential proxy,
+    which refuses one on the host's loopback (CPX-10), to be asked to relay to. Not any address the machine has: one may be a Docker network's
+    of another test, and go with it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # a documentation address (RFC 5737); nothing is sent: the kernel picks the route alone
+        except OSError as e:
+            raise AssertionError(f"this machine has no default route, so no address for a test's own upstream: {e}") from e
+        found = s.getsockname()[0]
+    assert not found.startswith("127."), f"this machine's default route leaves by loopback: {found}"
+    return found
 
 
 BLOCKS: list[Block] = []  # the last is this process's now; the first, the one it began with (a session's fixtures')

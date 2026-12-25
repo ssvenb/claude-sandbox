@@ -110,7 +110,8 @@ def test_STK_05_an_image_of_the_same_inputs_is_kept_and_one_of_others_is_not(use
     assert user.stack.built == [] and user.stack.ops("stack.up") == ["stack.up"], f"STK-05: built again though nothing changed: {user.stack.ops()}"
     lock = user.root_ / "uv.lock"
     text = lock.read_text()
-    lock.unlink()
+    lock.unlink()  # a link to the repository's: a copy, for the last step to change
+    lock.write_text(text)
     manifest = user.root_ / "plugins/vpn/plugin.json"
 
     def package():

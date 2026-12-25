@@ -330,7 +330,8 @@ def asked_of_all(services: dict, kinds: dict, theirs: dict, home, ex) -> dict:
         assert service.connected(), f"JOB-05: the executor did not connect to {name}:\n{ex.said()}"
     asked = {(name, kind): service.start(kind, *(a.format(login=login) if a.startswith("{l") else a for a in args), timeout=30)
              for kind, (has, args) in {**kinds, **theirs}.items() for name, service in services.items() if kind in theirs or name not in has}
-    said = {(name, kind): services[name].over(job) for (name, kind), job in asked.items()}
+    until(lambda: all(services[name].told.get(job, {}).get("last") for (name, _), job in asked.items()), 30, 0.1)
+    said = {(name, kind): dict(services[name].told.get(job) or {"out": b"", "err": b""}) for (name, kind), job in asked.items()}  # one that runs on was not turned away either
     return {f"{kind} from {name}": answer for (name, kind), answer in said.items() if not turned_away(answer, kind)}
 
 
@@ -349,7 +350,7 @@ def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_it
             for name, kind in (("poll", "paths"), ("poll", "catalog"), ("credentials", "catalog"), ("agent", "agents"), ("agent", "user-login")):
                 args = [a.format(login=home / ".claude/.credentials.json") for a in OF_THE_USERS[kind][1]]
                 job = services[name].start(kind, *args, timeout=60)
-                assert services[name].said(job, b"{", 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
+                assert services[name].said(job, b'"', 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
         finally:
             ex.stop()
 

@@ -352,6 +352,33 @@ def test_SBX_44_a_bridge_that_does_not_confirm_gets_each_line_as_before_without_
         assert len(it.lines) == 1, f"SBX-44: {how}: {it.lines}"
 
 
+OF_4_3A = {"exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool", "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming"}
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "still starting"])
+def test_SBX_44_a_session_that_a_service_of_before_kept_goes_on_through_the_update(chat, sandbox, ready):
+    """SBX-44, SVC-37, for the update to part 4.3b1, which needs `./install.sh` alone: a session whose bridge does not confirm, and what is kept of it only what a service of part 4.3a kept (its conversation's file without a word of numbers): the service started on it, what waited for
+    `ready` and what is typed after it reach the agent once each, in order, without a number, and nothing is shown as waiting."""
+    one = chat("u", confirms=False, held=() if ready else ("boot",))
+    if ready:
+        one.ready()
+    one.prompt("before")
+    if ready:
+        one.has(["before"], steady=0.2)
+    sandbox.kill()
+    file = one.home / STATE / "sessions" / one.id / "state.json"
+    kept = json.loads(file.read_text())
+    file.write_text(json.dumps({k: v for k, v in kept.items() if k in OF_4_3A}))
+    sandbox.start()
+    if not ready:
+        one.goes_on("boot")
+        one.ready()
+    one.prompt("after")
+    one.has(["before", "after"])
+    assert not [c for c in bridge.commands(one.notes) if "n" in c], bridge.commands(one.notes)
+    assert not [e for e in one.users() if e.get("queued")], one.users()
+
+
 # --- the whole way, with real holders ------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["killed", "stopped"])

@@ -38,56 +38,61 @@ def tree(tmp_path, *files):
 
 def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_components(tmp_path):
     root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/integration/test_b.py",
-                "src/services/tests/acceptance/test_d.py", "src/services/tests/acceptance/test_run_jobs.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
-    driver, services, runs, backends, layers = ci.PARTS["core"]
+                "src/services/tests/acceptance/test_d.py", "src/services/tests/acceptance/test_run_jobs.py", "src/services/tests/acceptance/test_prompts.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
+    driver, services, runs, prompts, backends, layers = ci.PARTS["core"]
     assert ci.share("core", driver, [], root) == ["drivers/orchestrator/tests/acceptance"]
     for pushed in ([], ["src/services/tests/acceptance", "src/common/tests/acceptance"]):
         folder, *left_out = ci.share("core", services, pushed, root)
-        assert folder == "src/services/tests/acceptance" and left_out == [f"--ignore={f}" for f in runs["take"].split()]
+        assert folder == "src/services/tests/acceptance" and left_out == [f"--ignore={f}" for f in (runs["take"] + " " + prompts["take"]).split()]
         assert ci.share("core", runs, pushed, root) == ["src/services/tests/acceptance/test_run_jobs.py"]
+        assert ci.share("core", prompts, pushed, root) == ["src/services/tests/acceptance/test_prompts.py"]
     assert ci.share("core", backends, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
     assert ci.share("core", layers, [], root) == ["src/common/tests/acceptance"]
     assert ci.share("core", driver, ["src/broker/tests/acceptance"], root) == []
 
 
 def test_the_services_parts_take_files_there_are_and_the_rest():
-    """The two parts of the services' tests: one names files, each there (one renamed would run in the other, whose length it would add to); the other's take is
+    """The parts of the services' tests: two name files, each there (one renamed would run in the rest, whose length it would add to), and none twice; the other's take is
     empty: all the rest."""
     parts = [p for p in ci.PARTS["core"] if p["components"] == "src/services"]
-    assert len(parts) == 2 and [p for p in parts if p["take"] == ""], parts
-    for file in " ".join(p["take"] for p in parts).split():
+    named = " ".join(p["take"] for p in parts).split()
+    assert len(parts) == 3 and len([p for p in parts if p["take"] == ""]) == 1 and len(set(named)) == len(named), parts
+    for file in named:
         assert (REPO / file).is_file(), f"{file} is not there"
 
 
 def test_every_component_of_the_core_job_is_in_one_of_its_parts_and_in_no_other():
-    """Each src/<layer> there is and the orchestrator driver, the services' in two that share its tests out: a layer that comes next is named in no part until
+    """Each src/<layer> there is and the orchestrator driver, the services' in three that share its tests out: a layer that comes next is named in no part until
     ci.py names it, and would run nowhere."""
     from pathlib import Path
     for component in ci.expand(ci.ROOTS["core"], REPO):
         taking = [p["part"] for p in ci.PARTS["core"] if component in ci.expand(p["components"].split(), Path(REPO))]
-        assert len(taking) == (2 if component == "src/services" else 1), f"{component} is in the parts {taking}"
+        assert len(taking) == (3 if component == "src/services" else 1), f"{component} is in the parts {taking}"
 
 
 def test_the_plugins_parts_run_each_test_once(tmp_path):
     root = tree(tmp_path, "plugins/token-auth/tests/acceptance/test_refresh.py",
                 "plugins/token-auth/tests/acceptance/test_other.py", "plugins/upstream-proxy/tests/acceptance/test_p.py",
-                "plugins/gcp-vm/tests/acceptance/test_lifetime.py", "agents/claude/tests/integration/test_i.py")
+                "plugins/gcp-vm/tests/acceptance/test_lifetime.py", "agents/claude/tests/integration/test_i.py", "plugins/github/tests/acceptance/test_g.py",
+                "plugins/vpn/tests/integration/test_v.py")
     got = {p["part"]: ci.share("plugins", p, [], root) for p in ci.PARTS["plugins"]}
     assert got == {
         "token-auth's refresh": ["plugins/token-auth/tests/acceptance/test_refresh.py"],
         "upstream-proxy": ["plugins/upstream-proxy/tests/acceptance"],
         "gcp-vm's VM lifetime": ["plugins/gcp-vm/tests/acceptance/test_lifetime.py"],
+        "the agents": ["agents/claude/tests/integration"],
+        "github and dev-server": ["plugins/github/tests/acceptance"],
         "the rest": ["plugins/gcp-vm/tests/acceptance", "--ignore=plugins/gcp-vm/tests/acceptance/test_lifetime.py",
                      "plugins/token-auth/tests/acceptance", "--ignore=plugins/token-auth/tests/acceptance/test_refresh.py",
-                     "agents/claude/tests/integration"],
+                     "plugins/vpn/tests/integration"],
     }
 
 
 def test_a_part_with_no_tests_to_run_starts_no_job(tmp_path, monkeypatch):
     """Issue #461, proposal 7: the matrix holds only the parts with a share."""
-    root = tree(tmp_path, "plugins/github/tests/acceptance/test_a.py")
+    root = tree(tmp_path, "plugins/vpn/tests/acceptance/test_a.py")
     monkeypatch.chdir(root)
-    out = subprocess.run([sys.executable, "-I", str(SCRIPT), "matrix", "plugins", "plugins/github/tests/acceptance"],
+    out = subprocess.run([sys.executable, "-I", str(SCRIPT), "matrix", "plugins", "plugins/vpn/tests/acceptance"],
                          capture_output=True, text=True, check=True).stdout
     assert [p["part"] for p in json.loads(out)] == ["the rest"]
     for key in ("core", "plugins-agents"):
@@ -169,8 +174,8 @@ def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
 
 
 def test_the_tests_on_a_real_docker_are_dealt_out_one_by_one_and_those_with_global_state_file_by_file():
-    """The part of the ports and their backends alone: its containers' waiting is in one file; the services' files keep their state each."""
-    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load"}
+    """The part of the ports and their backends, whose containers' waiting is in one file, and that of the services' prompts and a plugin's reach, each of whose tests has services of its own; the services' other files keep their state each."""
+    assert {p["part"]: p["dist"] for p in ci.PARTS["core"] if "dist" in p} == {"the ports and their backends": "load", "services' prompts and a plugin's reach": "load"}
 
 
 @pytest.mark.parametrize("job", ("image", "spec"))
@@ -189,11 +194,11 @@ def _step(text, name):
 
 def test_the_web_jobs_pages_and_its_server_run_in_four_workers_by_file():
     """Issue #510 (lifting #461 proposal 2's serial Web jobs): the pages in a browser in four pytest-xdist workers, each file on one (test_dev_server.py's
-    fixed ports on one worker), the slowest 25 shown; drivers/web's server tests, which took 584 s one after another, too."""
+    fixed ports on one worker) but in the parts that ci.py says otherwise of (`dist`), the slowest 25 shown; drivers/web's server tests, which took 584 s one after another, too."""
     text = job_text("web")
-    for name in ("The pages in a browser", "The server"):
+    for name, dist in (("The pages in a browser", re.escape("${{ matrix.dist || 'loadfile' }}")), ("The server", "loadfile")):
         runs = [line for line in _step(text, name).splitlines() if "uv run pytest" in line]
-        assert len(runs) == 1 and re.search(r"pytest [^\n|;]*-n 4 --dist loadfile", runs[0]), f"{name}: {runs}"
+        assert len(runs) == 1 and re.search(rf"pytest [^\n|;]*-n 4 --dist {dist}", runs[0]), f"{name}: {runs}"
     assert "--durations=25" in _step(text, "The pages in a browser")
     assert text.count("-n 4") == 2 and text.count("--dist") == 2, "xdist anywhere but those two steps"
 
@@ -217,6 +222,53 @@ def test_every_test_of_the_web_server_is_run_by_its_step_and_by_no_other():
     assert ci.job("drivers/web/tests/acceptance") == "server"
     on_it = [f.name for folder in given for f in (REPO / folder).glob("test_*.py") if re.search(r"\(?[\"', ]8787\)", f.read_text())]
     assert on_it == ["test_access.py"], f"on the fixed port 8787: {on_it}"
+
+
+def _given(job: str, part: dict, *acceptance) -> list[str]:
+    """What the step hands pytest for that part: ci.py's `share`, as the workflow asks it."""
+    return subprocess.run([sys.executable, "-I", str(SCRIPT), "share", job, part["part"], *acceptance], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
+
+
+@pytest.mark.parametrize("job, there", [("pages", ["web/tests/e2e"]), ("plugins", ["integration", "acceptance"])])
+def test_every_test_of_a_job_in_parts_runs_in_one_part_and_in_no_other(job, there):
+    """The pages' tests in a browser and the plugins' and agents': pytest itself says which tests each part's share holds: together all of them, on a pull request, none twice; and on a push of their acceptance folders, all of these."""
+    if job == "plugins":
+        there = ci.folders(there, ci.expand(ci.ROOTS[job], REPO), REPO)
+    pushed = [f for f in there if f.endswith("/acceptance")] or ["web/tests/e2e/acceptance"]
+    for what, acceptance, wanted in (("a pull request", [], there), ("a push", pushed, pushed)):
+        ran = [test for part in ci.PARTS[job] if (share := _given(job, part, *acceptance)) for test in _collected(*share)]
+        assert len(ran) == len(set(ran)), f"{what}: twice: {[t for t in set(ran) if ran.count(t) > 1][:5]}"
+        assert set(ran) == set(_collected(*wanted)), f"{what}: not run, or not this job's: {sorted(set(ran) ^ set(_collected(*wanted)))[:10]}"
+
+
+@pytest.mark.parametrize("job", ["pages", "plugins"])
+def test_the_files_a_part_names_are_there(job):
+    """One renamed would run with the rest, whose length it would add to."""
+    for part in ci.PARTS[job]:
+        for file in part["take"].split():
+            assert (REPO / file).exists(), f"{part['part']}: {file} is not there"
+    assert [p["part"] for p in ci.PARTS[job]][-1] and ci.PARTS[job][-1]["take"] == "", "the last part takes the rest"
+
+
+def test_the_pages_dealt_out_test_by_test_take_no_fixed_port():
+    """A part whose tests go to whichever worker is free (`dist`) holds no file on fixed ports (test_dev_server.py's 5173 and 8787), which two workers would meet on."""
+    dealt = [f for p in ci.PARTS["pages"] if p.get("dist") for f in p["take"].split()]
+    assert dealt, ci.PARTS["pages"]
+    on_them = [f for f in dealt if re.search(r"(?<!\d)(5173|8787)(?!\d)", (REPO / f).read_text())]
+    assert not on_them, on_them
+
+
+def test_the_web_jobs_matrix_is_its_server_and_the_pages_parts_with_tests_to_run():
+    """The expression the workflow makes the matrix with, its cases tried as GitHub's `format` and `fromJSON` make them of it: the server's part where its tests run, ci.py's parts of the pages where theirs do."""
+    text = job_text("web")
+    assert "fromJSON(format('[{0}{1}{2}]'," in text and "needs.changes.outputs.pages_parts" in text
+    [server] = re.findall(r"""'(\{"part": "server", "server": true\})'""", text)
+    pages = subprocess.run([sys.executable, "-I", str(SCRIPT), "matrix", "pages"], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+    inner = pages.removeprefix("[").removesuffix("]")
+    for with_server in (True, False):
+        for with_pages in (True, False):
+            made = json.loads("[" + (server if with_server else "") + (", " if with_server and with_pages else "") + (inner if with_pages else "") + "]")
+            assert [p["part"] for p in made] == ["server"] * with_server + [p["part"] for p in ci.PARTS["pages"]] * with_pages
 
 
 def _run_cross_step(tmp_path, xdist):

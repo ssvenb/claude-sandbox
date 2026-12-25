@@ -13,7 +13,7 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.services import STATE
+from acceptance.services import STATE, hand_docker, handed_to_docker
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 
@@ -270,9 +270,10 @@ def chat_started(cli, proc, run_id="0a1b2c") -> str:
 def test_INST_111_chat_from_a_script_starts_a_chat_session_prints_its_id_and_exits_with_the_runs_status(cli, sb):
     """INST-111: without a terminal: the run is a chat session of the session daemon, whose id run.sh prints as it is started; run.sh goes on while the session
     does, and exits with the run's exit status once it has ended."""
-    (cli.docker.dir / "on-start").write_text(HELD)
+    (cli.docker.dir / "on-start").write_text(handed_to_docker(sb) + HELD)
     hold = sb.tmp / "hold"
-    proc = subprocess.Popen([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(HOLD=str(hold)), cwd=cli.cwd, stdin=subprocess.DEVNULL,
+    hand_docker(sb, {"HOLD": hold})
+    proc = subprocess.Popen([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=cli.env(), cwd=cli.cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
     def killed():
@@ -301,9 +302,10 @@ def test_INST_111_chat_from_a_script_starts_a_chat_session_prints_its_id_and_exi
 
 def test_INST_111_chat_in_a_terminal_does_the_same(cli, sb):
     """INST-111: in a terminal, too: a chat session, which the terminal is not attached to; its id printed; the run's exit status."""
-    (cli.docker.dir / "on-start").write_text(HELD)
+    (cli.docker.dir / "on-start").write_text(handed_to_docker(sb) + HELD)
     hold = sb.tmp / "hold"
-    t = cli.terminal("--run-id", "0a1b2c", "--chat", HOLD=str(hold))
+    hand_docker(sb, {"HOLD": hold})
+    t = cli.terminal("--run-id", "0a1b2c", "--chat")
     try:
         end = time.monotonic() + 60
         while not cli.listed() and t.proc.poll() is None and time.monotonic() < end:

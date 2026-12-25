@@ -60,10 +60,13 @@ def home():
     (settings / "projects").mkdir(parents=True)
     (settings / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (settings / "projects/proj.json").write_text(json.dumps({"group": "work"}))
-    host_environment(path, {"PATH": os.environ["PATH"]})
+    # The sandbox service goes by the Docker of its own environment, whatever a run's says (RTM-02): the stand-in a test puts in HOME's bin/ and whose engine
+    # it links as HOME's engine.sock; until then none, and never this machine's.
+    its = {"PATH": f"{path}/bin:{os.environ['PATH']}", "HOME": str(path), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": f"unix://{path}/engine.sock"}
+    host_environment(path, its)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer
     # (INST-142: no process of the sandbox starts one).
-    sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
+    sandbox = service_daemon(path, SANDBOX, {**os.environ, **its})
     # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
     POLLING[path] = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
     yield path
@@ -717,6 +720,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
     (home / ".config/claude-sandbox/projects/proj.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
     env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
 
     def state(started):
         return lambda path: json.loads(ask(started.port, path)[1])

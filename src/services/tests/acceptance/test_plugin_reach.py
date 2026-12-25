@@ -5,6 +5,8 @@ wants past it would: by `..`, a link, another spelling, a second field, two call
 import json
 import os
 import re
+import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -218,7 +220,7 @@ def test_SBX_50_what_plugin_spec_answered_is_mounted_and_nothing_beside_it(port)
 def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_holds_it(tmp_path, home):
     """SBX-50, SBX-23: a page server's socket lies in `…/pages`, or, where that path is too long for a socket's address, in a short directory in /tmp that the service made for it: its plugin registers a container with
     the directory mounted, as VS Code's does, and is refused the directory above, and another in /tmp."""
-    folder = tmp_path if home == "a short HOME" else made(tmp_path / ("a-long-way-" * 9))
+    folder = Path(tempfile.mkdtemp(prefix="ph-", dir="/tmp")) if home == "a short HOME" else made(tmp_path / ("a-long-way-" * 9))
     port = rt.Port(folder)
     try:
         with Executor(port.sb.home, SANDBOX[1], f"executor@{rt.RUN}") as executor:
@@ -228,7 +230,7 @@ def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_h
             job = executor.job()
             assert job["kind"] == "page-server", job
             directory = os.path.dirname(json.loads(job["input"])["socket"])
-            assert os.path.isdir(directory), f"SBX-23: {job}"
+            assert os.path.isdir(directory) and Path(directory).is_relative_to(port.sb.home) == (home == "a short HOME"), f"the check itself: {home}: {job}"
 
             def asked(source: str):
                 return started(port, "register_container", {"name": "claude-sandbox-page", "image": IMAGE, "mounts": [{"source": {"host_path": source}, "target": source, "readonly": False}]})
@@ -241,6 +243,8 @@ def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_h
             asking.join(30)
     finally:
         port.close()
+        if home == "a short HOME":
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 # --- SBX-51: images and labels -------------------------------------------------------------------------------------------------------------------

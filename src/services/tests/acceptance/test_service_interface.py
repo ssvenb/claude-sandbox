@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
 RUN = "0a1b2c"
-IN_THE_STACK = [n for n in PORTS if n != "sandbox"]  # until stage 4's part 4.3b the sandbox service is a systemd user unit
+IN_THE_STACK = [n for n in PORTS if n != "sandbox"]  # until stage 4's part 4.3b2 the sandbox service is a systemd user unit
 
 
 def error(said, kind=None):

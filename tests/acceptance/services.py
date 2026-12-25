@@ -88,12 +88,12 @@ POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/servi
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
-SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b
+SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b2
 
 
 def where_to_look(name: str) -> list[str]:
     """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal
-    (STK-11); of the sandbox service, until part 4.3b, its user unit's."""
+    (STK-11); of the sandbox service, until part 4.3b2, its user unit's."""
     return [f"systemctl --user status {SANDBOX_UNIT}"] if name == "sandbox" else \
         ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
 

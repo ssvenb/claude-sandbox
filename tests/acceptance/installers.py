@@ -185,7 +185,7 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The user units install.sh registers of its own: the sandbox service's (until stage 4's part 4.3b) and the user's job executor's (JOB-03)."""
+    """The user units install.sh registers of its own: the sandbox service's (until stage 4's part 4.3b2) and the user's job executor's (JOB-03)."""
     return {SANDBOX_UNIT, EXECUTOR_UNIT}
 
 

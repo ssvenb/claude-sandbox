@@ -1,7 +1,7 @@
 """The systemd user units install.sh registers of its own and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-03 to SVC-06; the user's job
 executor's, JOB-03; the orchestrator driver's ORC-76; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
 loginctl calls it makes. The services run in containers from stage 4's part 4.3a on (test_stack_install.py, test_stack.py), all but the sandbox service, which is a user unit
-until part 4.3b: SVC-03 and SVC-06 are of its unit alone."""
+until part 4.3b2: SVC-03 and SVC-06 are of its unit alone."""
 import os
 import shutil
 import stat
@@ -16,10 +16,10 @@ from acceptance.services import EXECUTOR, EXECUTOR_UNIT, PORTS, SANDBOX_UNIT, to
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 
-# --- the sandbox service's unit (until part 4.3b) -------------------------------------------------------
+# --- the sandbox service's unit (until part 4.3b2) -------------------------------------------------------
 
 def test_SVC_03_install_sh_registers_the_sandbox_services_user_unit_and_no_other_services(host):
-    """SVC-03, until part 4.3b: the sandbox service's unit, claude-sandbox-sandbox.service, running its daemon in this checkout with install.sh's PATH (as INST-69), enabled and
+    """SVC-03, until part 4.3b2: the sandbox service's unit, claude-sandbox-sandbox.service, running its daemon in this checkout with install.sh's PATH (as INST-69), enabled and
     started after the drivers' units (INST-68); no other service has one."""
     host.session()
     root = drivers(host)
@@ -146,7 +146,7 @@ def running_since(host, started: float):
 
 @pytest.mark.parametrize("folder", ["src/services/sandbox", "src/services/interface", "src/storage", "src/orchestration", None], ids=lambda f: f or "unchanged")
 def test_SVC_06_the_running_sandbox_service_is_restarted_where_what_it_runs_changed_since_it_started(host, folder):
-    """SVC-06, until part 4.3b: an update that changes the sandbox service's code, or a port or the interface it runs on, after its daemon started: its unit is restarted; nothing changed since: left running."""
+    """SVC-06, until part 4.3b2: an update that changes the sandbox service's code, or a port or the interface it runs on, after its daemon started: its unit is restarted; nothing changed since: left running."""
     host.session()
     root = drivers(host)
     own_src(root)

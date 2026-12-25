@@ -12,12 +12,10 @@ a draft, every unit test and the integration and acceptance folders of the compo
     ci.py units                                       unit= and vitest= of every component (CI-05)
     ci.py folders KIND... -- ROOT...                  each ROOT/tests/KIND there is (ROOT . the
                                                       repository's tests/KIND), space-separated
-    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins) with tests to
-                                                      run, as a JSON matrix: of the push's acceptance
+    ci.py matrix JOB [FOLDER...]                      the parts of JOB (core, plugins, pages) with tests
+                                                      to run, as a JSON matrix: of the push's acceptance
                                                       FOLDERs, else of the pull request's folders
     ci.py share JOB PART [FOLDER...]                  that part's share of them, space-separated
-    ci.py take TAKE TAKEN FOLDER...                   the share of a part taking TAKE, of parts
-                                                      taking TAKEN (the web job's pages parts)
 
 A component (CI-01) is src/<layer>, plugins/<name>, agents/<name>, drivers/<name>, web, or tests (the
 tests across components, which count every component's change as theirs). The standard library alone.
@@ -40,16 +38,20 @@ JOBS = (
 )
 # The jobs split into parts side by side (tests.yml), each part's tests none twice and none left out.
 # core: a part's `components`, shell patterns, and, where its tests share no state within a file, `dist`: how pytest-xdist deals
-# them out ("load": test by test, else file by file); of two parts with the same components, each has a `take` too. plugins: a part's `take`, folders or files, each run
-# where the job's folders hold it; the part whose take is empty runs the rest, less what others take.
+# them out ("load": test by test, else file by file); of parts with the same components, each has a `take` too. plugins: a part's `take`, folders or files, each run
+# where the job's folders hold it; the part whose take is empty runs the rest, less what others take. pages: the web job's pages in a browser, as plugins; a part
+# with `dist` "load" has files whose every test brings its own server, so that a file of many tests is not one worker's to run.
 PARTS = {
     "core": [
         {"part": "the orchestrator driver", "components": "drivers/orchestrator"},
-        # The services', which wait out limits of 10 and 30 s, in two parts of about the same length: the runs end to end and their containers
-        # (a real Docker's among them), the holders and the user's executor's copies; and the rest.
+        # The services', which wait out limits of 10 and 30 s, in three parts of about the same length: the runs end to end and their containers
+        # (a real Docker's among them), the holders and the user's executor's copies; the prompts on their way and what a run's code may ask, minutes in
+        # each file, every test with services, ports and a stand-in docker of its own; and the rest.
         {"part": "services", "components": "src/services", "take": ""},
         {"part": "services' runs and jobs", "components": "src/services", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
             "run_container", "run_networks", "run_jobs", "session_holders", "user_files_jobs"))},
+        {"part": "services' prompts and a plugin's reach", "components": "src/services", "dist": "load", "take": " ".join(f"src/services/tests/acceptance/test_{name}.py" for name in (
+            "prompts", "plugin_reach", "tied_containers", "job_executor"))},
         # The runtime port's contract test and the broker's networks, on the runner's own Docker: containers waited for, minutes in
         # one file, each test with names and an address range of its own.
         {"part": "the ports and their backends", "components": "src/broker src/orchestration src/storage", "dist": "load"},
@@ -59,9 +61,19 @@ PARTS = {
         {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},
         {"part": "upstream-proxy", "take": "plugins/upstream-proxy"},
         {"part": "gcp-vm's VM lifetime", "take": "plugins/gcp-vm/tests/acceptance/test_lifetime.py"},
+        {"part": "the agents", "take": "agents"},
+        {"part": "github and dev-server", "take": "plugins/github plugins/dev-server"},
         {"part": "the rest", "take": ""},
     ],
+    "pages": [
+        {"part": "the pages' integration tests", "take": "web/tests/e2e/integration"},
+        {"part": "the pages' session windows", "take": "web/tests/e2e/acceptance/test_session_windows.py", "dist": "load"},
+        {"part": "the pages' sessions and settings", "dist": "load", "take": " ".join(f"web/tests/e2e/acceptance/test_{name}.py" for name in (
+            "web_sessions", "web_settings", "delete_dialog", "delete_prompt", "pr_resume"))},
+        {"part": "the pages' other tests", "take": ""},
+    ],
 }
+PAGES = ("web/tests/e2e",)  # integration/ and acceptance/ in it
 ROOTS = {"core": ("drivers/orchestrator", "src/*"), "plugins": ("plugins/*", "agents/*")}
 NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
@@ -225,7 +237,7 @@ def share(job_: str, part: dict, acceptance, root: Path = Path(".")) -> list:
         if "take" not in part:
             return found
         return take_share(part["take"], " ".join(p["take"] for p in PARTS["core"] if p["components"] == part["components"]), found, root)
-    found = list(acceptance) or folders(["integration", "acceptance"], expand(ROOTS[job_], root), root)
+    found = list(acceptance) or (list(PAGES) if job_ == "pages" else folders(["integration", "acceptance"], expand(ROOTS[job_], root), root))
     return take_share(part["take"], " ".join(p["take"] for p in PARTS[job_]), found, root)
 
 
@@ -236,9 +248,6 @@ def main(argv) -> int:
     if argv[:1] == ["share"] and len(argv) > 2 and argv[1] in PARTS:
         part = next(p for p in PARTS[argv[1]] if p["part"] == argv[2])
         print(" ".join(share(argv[1], part, argv[3:])))
-        return 0
-    if argv[:1] == ["take"] and len(argv) > 2:
-        print(" ".join(take_share(argv[1], argv[2], argv[3:])))
         return 0
     if argv[:1] == ["push"]:
         for name, found in push(sys.stdin).items():

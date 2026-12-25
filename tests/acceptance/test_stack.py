@@ -286,7 +286,7 @@ else:
 
 
 def test_STK_12_SVC_06_no_session_ends_by_an_install_that_moves_the_other_services_and_updates_the_sandbox_service(stack):
-    """STK-12, SVC-03, SVC-06, SBX-28, until part 4.3b: a session runs, the six units of an earlier version are there and run, and the sandbox service's code changed: install.sh ends the six and restarts the sandbox
+    """STK-12, SVC-03, SVC-06, SBX-28, until part 4.3b2: a session runs, the six units of an earlier version are there and run, and the sandbox service's code changed: install.sh ends the six and restarts the sandbox
     service's unit, whose process is another then; the unit is enabled and active as before, and the session's process and the session run on."""
     def said(*args):
         return json.loads(stack.sh(f"{shlex.quote(stack.checkout)}/.venv/bin/python - {shlex.quote(stack.checkout)} {' '.join(args)}", user=NAME, input=SESSION) or "null")

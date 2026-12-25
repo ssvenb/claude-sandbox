@@ -180,7 +180,8 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
 
 
 def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
+    spec = sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec
+    assert [e for e in spec if not e.startswith("secret:/run/credentials:")] == []  # (which every run has: it was opened there)
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])

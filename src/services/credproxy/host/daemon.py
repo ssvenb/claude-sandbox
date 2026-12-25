@@ -123,6 +123,11 @@ def _write(path: Path, text: str, mode: int) -> None:
         raise
 
 
+def _unreachable(route: str, what: str, url: str) -> Error:
+    return Error("refused", f"serve: the route {route}: {what}, {proxy.bare_url(url)}, is on this machine's loopback, which the credential proxy's container does "
+                            "not reach: have that service listen on an address of Docker's bridge too, and name it as host.docker.internal")
+
+
 class CredentialProxy(Service):
     def __init__(self):
         super().__init__(SERVICE, run_args={"user": ("object", False)}, log=get_logger("credential proxy"), has_jobs=True)
@@ -226,6 +231,27 @@ class CredentialProxy(Service):
         user = run.args.get("user") or {}
         return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 
+    def _allowed(self, run: Run, parsed: list, again: bool) -> None:
+        """CPX-09, CPX-10: refused where a route names an authentication that the run's configuration does not, or leads to the host's loopback, which
+        this service's container does not reach, itself or by the `tokenUrl` of its authentication. The user's executor is asked for that alone, once every route is
+        one the run may have; not of routes served `again` after a restart, whose authentications it was asked for as they were first."""
+        entries = (run.args.get("user") or {}).get("entries") or []
+        for r in parsed:
+            for name in r.auth_names():
+                if name not in entries:
+                    raise Error("refused", f"serve: the route {r.name} names the authentication '{name}', which the run's configuration does not name")
+        for r in parsed:
+            if proxy.on_loopback(r.upstream):
+                raise _unreachable(r.name, "its upstream", r.upstream)
+        given = self._given(run)
+        for r in [] if again else [r for r in parsed if r.injector.name]:  # a provider's says itself where it goes
+            try:
+                url = given(r.injector.name)["entry"].get("tokenUrl")
+            except Error:  # what is wrong with it a request on the route is told (CPX-06)
+                continue
+            if isinstance(url, str) and proxy.on_loopback(url):
+                raise _unreachable(r.name, f"the tokenUrl of its authentication '{r.injector.name}'", url)
+
     def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, folder: str | None = None) -> dict:
         """The route set `name` of `run` served anew (one it had stopped first), in its directory
         `folder` of the run's (one made anew where None): its directories."""
@@ -236,6 +262,7 @@ class CredentialProxy(Service):
         names = [r.name for r in parsed]
         if len(set(names)) != len(names):
             raise Error("bad_request", f"serve: two routes of '{name}' have one name")
+        self._allowed(run, parsed, again=folder is not None)
         with self.sets_lock:
             old = self.sets.pop((run.id, name), None)
         if old is not None:

@@ -336,7 +336,7 @@ def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
             api.on_start(start)
         def start(run):
             d = run.credential_proxy_serve("mine", [{"name": "r", "port": 1}])
-            run.delegation_serve(max_sessions=2, roles=["a", "b"], how_to_start="start it")
+            run.delegation_serve(max_sessions=2, roles=["a", "b"])
             run.delegation_serve()
             run.agent_auth_provide()
             open(os.environ["LOG"], "a").write(d + "\\n")

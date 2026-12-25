@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import prepare, token
+from acceptance.services import prepare, reachable, token
 from interfaces.driver.host import views
 from support.poll import until
 from services.credproxy.host import daemon as proxy_daemon
@@ -29,18 +29,18 @@ RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
 
 
 class Upstream(ThreadingHTTPServer):
-    """An upstream on 127.0.0.1: each request it is asked (method, target, headers), answered 200;
+    """An upstream at an address of this machine that is not loopback's (CPX-10): each request it is asked (method, target, headers), answered 200;
     also a plain HTTP proxy: its absolute target kept as it came."""
     daemon_threads = True
 
     def __init__(self):
         self.seen = []
-        super().__init__(("127.0.0.1", 0), self.Handler)
+        super().__init__((reachable(), 0), self.Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.server_address[1]}"
+        return "http://%s:%s" % self.server_address[:2]
 
     def close(self):
         self.shutdown()
@@ -91,7 +91,7 @@ def svc(home, env, serve, play):
         return svc.answer
 
     def open_run(run=RUN):
-        svc.driver.open_run(run, {**env, "RUN_ENV": run})
+        svc.driver.open_run(run, {**env, "RUN_ENV": run}, {"entries": ["k", "mine"]})
         play("credproxy", job, f"executor@{run}")
 
     def start():
@@ -447,3 +447,29 @@ def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_pa
     assert json.loads(done.stdout) == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": {}}
     done = subprocess.run([*command, "/etc/passwd", "{}"], env=env, capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (1, "") and "is not a provider" in done.stderr
+
+
+# --- CPX-09, CPX-10: which authentications a run's routes may use, and where they lead ------------------------------------------
+
+@pytest.mark.parametrize("auth", [{"credential": "nobodys"}, {"provider": "/checkout/agents/mine/provider.py", "options": {"credential": "nobodys"}}])
+def test_CPX_09_a_route_on_an_authentication_the_run_does_not_name_is_refused_with_all_beside_it(svc, upstream, play, auth):
+    files = play("credproxy", None).executor.files
+    svc.open()
+    with pytest.raises(Error, match="the route theft names the authentication 'nobodys'") as e:
+        svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url, auth={"credential": "k"}), route(upstream.url, name="theft", auth=auth)], svc.env)
+    assert e.value.kind == "refused" and files.gets == [] and not list(svc.service.run_dir(RUN).iterdir())
+
+
+@pytest.mark.parametrize("url, there", [
+    ("http://127.0.0.1:9", True), ("http://127.1:9", True), ("https://LOCALHOST./x", True), ("http://a.localhost", True), ("http://[::1]:9", True), ("http://[::ffff:127.0.0.1]", True),
+    ("http://user:pw@localhost:9", True), ("http://localhost.example.org", False), ("http://host.docker.internal:9", False), ("http://128.0.0.1", False), ("http://notlocalhost", False),
+    ("http://127.0.0.1.example.org", False), ("http://[::2]", False), ("http://[bad", False)])
+def test_CPX_10_what_is_the_hosts_loopback(url, there):
+    assert proxy.on_loopback(url) is there
+
+
+def test_CPX_10_a_refusal_says_where_the_route_leads_and_no_password_in_it(svc):
+    svc.open()
+    with pytest.raises(Error, match="host.docker.internal") as e:
+        svc.as_(f"plugin:p@{RUN}").serve("up", [route("http://me:hunter2@127.0.0.1:9/v1?key=hunter2")], svc.env)
+    assert "http://127.0.0.1:9/v1" in e.value.message and "hunter2" not in e.value.message

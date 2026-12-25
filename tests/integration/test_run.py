@@ -87,8 +87,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
                                      "--label", "claude-sandbox.arg.agent_version=1.2.3",
                                      "--label", f"claude-sandbox.owner={os.getuid()}", "--build-arg", "AGENT=claude",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
-    built = ["images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]  # for old images
-    assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image], built, built]
+    built = ["images", "--all", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]  # for old images
+    assert calls(done, "images") == [["images", "--all", "--quiet", "--no-trunc", image], built, built]
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run

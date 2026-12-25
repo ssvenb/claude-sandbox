@@ -406,7 +406,7 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call. It refuses a run whose run id
         # another run's container has (INST-147): nothing of the run's, its record or its branch, is made before.
-        staged = run_job.RunJob(stage.env, run, enabled, agent, {"files": planned["files"], "paths": planned["paths"]})
+        staged = run_job.RunJob(stage.env, run, enabled, agent, run_job.files_of(planned))
         staged.open()
         stage.env = staged.env  # where the run's jobs find its plan's files
         if mine["resume"]:
@@ -430,10 +430,10 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         data = RunPluginData(stage, run)
         data.open()
         # And on the agent service: what its plugins say for its agent and the agent's home copy (AGS-01, AGS-02).
-        agent_service = RunAgent(stage, run)
+        agent_service = RunAgent(stage, run, planned["user"]["agent_files"])
         agent_service.open()
         # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
-        proxy_service = RunCredentialProxy(stage, run, planned["user"])
+        proxy_service = RunCredentialProxy(stage, run, {k: v for k, v in planned["user"].items() if k != "agent_files"})
         proxy_service.open()
         # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
         delegating = RunDelegation(stage.env, run, mine["starter"])

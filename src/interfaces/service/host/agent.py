@@ -53,8 +53,9 @@ class AgentService:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, env: dict) -> dict:
-        return self.client.call("open_run", run=run, env=env)
+    def open_run(self, run: str, env: dict, agent_files: list | None = None) -> dict:
+        """`agent_files`: [{path, kind, writes}]: what of the user's the run's agent may have copied, read or written (USR-17)."""
+        return self.client.call("open_run", run=run, env=env, agent_files=agent_files)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)

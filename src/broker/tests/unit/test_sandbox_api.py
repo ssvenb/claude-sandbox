@@ -222,7 +222,7 @@ def test_the_other_ops_argv():
     assert api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "pull": True}), 7) == [
         "build", "--pull", "--tag", "claude-agent:x", "--label", "claude-sandbox.owner=7", "-"]
     assert api.images_argv(api.check("image.list", {"built": True})) == [
-        "images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]
+        "images", "--all", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]
     assert api.list_argv(7, api.check("sandbox.list", {}))[-2:] == ["--filter", "label=claude-sandbox.owner=7"]
 
 

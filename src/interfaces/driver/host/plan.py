@@ -4,12 +4,16 @@ driver's own process (runs.py's plan_of), so that neither the run's process nor 
     {run     what the run's process needs of the configuration (runs.py's own)
      files   [{path, data: base64}]: what the run has of the user's files (USR-03), by their paths in the plan's directory
      paths   {VARIABLE: path}: which variables are to name them, once they lie where the run's jobs are
-     user    {settings_dir, host_files: {VARIABLE: path}}: the user's own places, as texts}
+     user    {settings_dir, host_files: {VARIABLE: path}, entries: the authentications the run's configuration names (CPX-09), agent_files: [{path, kind,
+             writes}], what its agent's code may have copied, read or written (USR-17)}: the user's own places, as texts
+     follow  [{entry, path, version}]: the further files of a Google credential (USR-12), to be put anew as they are renewed (USR-13)}
 
-    gathered(env, agent, enabled, project)   the last three, {VARIABLE: the path as configured} of host files that cannot be had (USR-07), and what the run's
+    gathered(env, agent, enabled, project)   the last four, {VARIABLE: the path as configured} of host files that cannot be had (USR-07), and what the run's
                               user is told: the entries of the authentication file that the run's configuration names, as a settings directory of
                               their own (SETTINGS), each with its files (AUTH-03); what `hostFiles` of the run's agent and its enabled plugins declare,
-                              under HOST, and what the core's does where such an entry needs it (USR-11). Die for more than MOST bytes of them (USR-06)
+                              under HOST, and what the core's does where such an entry needs it (USR-11), a federated Google credential with its further files
+                              (federated.py), under FURTHER. Die for more than MOST bytes of them (USR-06), and for a credential no container can use (USR-14)
+    renewed(env, entry)       {path in the plan: what it holds} of the credential of `entry` and its further files, as a plan made now would have them
     handed()                  the plan this process was started with, on the descriptor SANDBOX_PLAN_FD names
 
 It holds secrets: it goes over the sealed connection to the sandbox service, and over a descriptor to the run's process, and nowhere else (SEC-91).
@@ -24,12 +28,13 @@ from pathlib import Path
 
 from common.host import Die
 from interfaces.plugin.host.plugins import host_files
-from interfaces.service.host.sandbox import PLAN_VARIABLE
+from interfaces.service.host.sandbox import FURTHER, HERE, PLAN_VARIABLE
 
-from . import auth, config, scopes
+from . import auth, config, federated, scopes
 
 MOST = 640 << 10  # bytes of the files together (USR-06)
 SETTINGS, HOST = "settings", "host"  # in the plan: the settings directory the run's jobs find, and the host files
+CREDENTIAL = "credential"  # the file of a credentialFile (AUTH-03)
 
 
 def handed() -> dict:
@@ -48,6 +53,8 @@ class Gathered:
         self.paths: dict[str, str] = {}
         self.said: list[str] = []
         self.notes: list[str] = []
+        self.entries: list[str] = []
+        self.follow: list[dict] = []
 
     def add(self, path: str, source) -> None:
         self.found.append((path, source, len(source) if isinstance(source, bytes) else os.stat(source).st_size))
@@ -69,7 +76,7 @@ class Gathered:
             sizes.append((path, source, len(data or b"")))
         self.found = sizes  # one may have grown meanwhile
         self.held()
-        return {"files": files, "paths": self.paths}
+        return {"files": files, "paths": self.paths, "follow": self.follow}
 
 
 def named(env: dict, project, owners) -> list[str]:
@@ -100,7 +107,7 @@ def named(env: dict, project, owners) -> list[str]:
 def _authentications(out: Gathered, env: dict, project, owners) -> None:
     out.paths["SANDBOX_SETTINGS_DIR"] = SETTINGS  # AUTH-24
     file = auth.auth_file(env)
-    wanted = named(env, project, owners)
+    wanted = out.entries = named(env, project, owners)
     entries = auth.load(env) if wanted else {}
     missing = [n for n in wanted if n not in entries]
     if missing:  # its plugin says so too, but knows the plan's file alone
@@ -117,15 +124,56 @@ def _authentications(out: Gathered, env: dict, project, owners) -> None:
             if not _readable(path, out):
                 continue
             place = f"{SETTINGS}/auth-files/{name}/{path.name}"
-            out.add(place, path)
+            if not (path.name == CREDENTIAL and config.host_files_of([entries[name].get("type")]) and _federated(out, env, name, path, place, f"the authentication '{name}'")):
+                out.add(place, path)
             out.paths.update({var: place for var in filled if env.get(var) == str(path)})
     # USR-11: what the core declares for the type of such an entry, where that brings no file of its own.
-    needing = [entries[n].get("type") for n in wanted if n in entries and f"{SETTINGS}/auth-files/{n}/credential" not in [p for p, *_ in out.found]]
+    needing = {entries[n].get("type"): n for n in reversed(wanted) if n in entries and f"{SETTINGS}/auth-files/{n}/{CREDENTIAL}" not in [p for p, *_ in out.found]}
     for declared in config.host_files_of(needing):
         path, place = config.host_file(env, declared), f"{HOST}/{declared['env']}"
         if _readable(path, out, warned=False):
-            out.add(place, path)
+            if not _federated(out, env, needing[declared["authType"]], path, place, f"the application default credentials ({path})"):
+                out.add(place, path)
             out.paths[declared["env"]] = place
+
+
+def _federated(out: Gathered, env: dict, entry: str, path: Path, place: str, whose: str) -> bool:
+    """Whether the Google credential in the file `path` is a federated one (USR-12): then it is in the plan at `place` with its further files."""
+    data = auth.read_file(path, MOST) or b""
+    try:
+        further = federated.found(data, env)
+    except federated.Unusable as e:
+        raise federated.refused(whose, e) from None
+    if further is None:
+        return False
+    for at, held in _placed(further, place).items():
+        out.add(at, held)
+    out.follow += [{"entry": entry, "path": p, "version": version} for p, version in further.versions.items()]
+    return True
+
+
+def _placed(further: federated.Further, place: str) -> dict[str, bytes]:
+    """A federated credential and its further files, by their paths in the plan: the credential at `place`."""
+    at = "/".join((FURTHER, *place.split("/")[-2:])).removesuffix(f"/{CREDENTIAL}")
+    credential, held = further.placed(f"{HERE}/{at}")
+    return {place: credential, **{f"{at}/{name}": data for name, data in held.items()}}
+
+
+def renewed(env: dict, name: str) -> dict[str, bytes]:
+    entry = auth.load(env).get(name)
+    if entry is None:
+        raise Die(f"No authentication '{name}' in {auth.auth_file(env)}.")
+    own = auth.files_of(env, name, MOST).get(CREDENTIAL)
+    places = [(own, f"{SETTINGS}/auth-files/{name}/{CREDENTIAL}")] if own is not None else \
+        [(auth.read_file(config.host_file(env, f), MOST) or b"", f"{HOST}/{f['env']}") for f in config.host_files_of([entry.get("type")])]
+    found = {}
+    for data, place in places:
+        try:
+            further = federated.found(data, env)
+        except federated.Unusable as e:
+            raise federated.refused(f"the authentication '{name}'", e) from None
+        found.update({place: data} if further is None else _placed(further, place))
+    return found
 
 
 def _readable(path: Path, out: Gathered, warned: bool = True) -> bool:
@@ -182,14 +230,18 @@ def _directory(out: Gathered, path: Path, place: str) -> bool:
 
 
 def gathered(env: dict, agent, enabled: list, project) -> tuple[dict, dict, list[str], list[str]]:
-    """({files, paths, user}; {variable: the path as configured}; what the run's user is told; what of it is a warning)."""
+    """({files, paths, follow, user}; {variable: the path as configured}; what the run's user is told; what of it is a warning)."""
     out = Gathered()
     owners = [config.Owner((), config.kernel(env)), config.Owner(("agents", agent.name), agent.manifest),
               *(config.Owner(("plugins", p.name), {"settings": p.settings, "hostFiles": p.host_files}) for p in enabled)]
     _authentications(out, env, project, owners)
     left = _host_files(out, env, owners[1:])
+    try:
+        files = config.user_files(env, agent.manifest)
+    except ValueError:
+        raise Die(f"Malformed manifest: agents/{agent.name}: userFiles") from None
     user = {"settings_dir": str(scopes.settings_dir(env).resolve()),
-            "host_files": {f["env"]: str(config.host_file(env, f).resolve()) for f in config.host_files_of()}}
+            "host_files": {f["env"]: str(config.host_file(env, f).resolve()) for f in config.host_files_of()}, "entries": out.entries, "agent_files": files}
     return {**out.dump(), "user": user}, left, out.said, out.notes
 
 

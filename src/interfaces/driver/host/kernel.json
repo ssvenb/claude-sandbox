@@ -20,7 +20,7 @@
   "hostFiles": [
     {
       "env": "GOOGLE_APPLICATION_CREDENTIALS",
-      "default": "~/.config/gcloud/application_default_credentials.json",
+      "default": "${CLOUDSDK_CONFIG:-~/.config/gcloud}/application_default_credentials.json",
       "kind": "file",
       "authType": "gcp-service-account"
     }

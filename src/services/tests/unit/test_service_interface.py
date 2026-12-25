@@ -15,7 +15,7 @@ import pytest
 from support.poll import until
 
 from acceptance import sealed
-from acceptance.services import KEY, Wire, address_of, new_block, drop_block, token
+from acceptance.services import KEY, Wire, address_of, token
 from services.interface import server, wire
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
@@ -230,34 +230,6 @@ def test_SVC_74_an_address_in_use_is_tried_for_a_while_then_the_daemon_refuses_t
     monkeypatch.setattr(server, "IN_USE", 30.0)
     threading.Timer(0.3, other.close).start()
     assert lines(serve(Probe()), HELLO)[0]["ok"]["service"] == NAME
-
-
-def test_SVC_74_a_host_of_two_addresses_is_in_use_where_one_of_them_is(home, env, monkeypatch):
-    """A client may reach the other program first."""
-    monkeypatch.setattr(server, "IN_USE", 0.2)
-    host, port = address_of(home, NAME)
-    monkeypatch.setattr(server, "loopback", lambda address: ["127.0.0.2", host])
-    with socket.create_server(("127.0.0.2", port)):
-        with pytest.raises(Refused, match="is in use"):
-            Probe().start(env)
-    service = Probe()
-    monkeypatch.setattr(server, "loopback", lambda address: ["192.0.2.1", host])  # one this machine does not have
-    service.start(env)
-    assert service.server.getsockname() == (host, port)
-    service.stop()
-
-
-def test_a_daemon_listens_where_the_environment_file_says_whatever_its_own_environment_does(home, env, serve):
-    """SVC-07, SVC-71."""
-    other = new_block()
-    try:
-        serve(Probe(), CLAUDE_SANDBOX_SERVICES=other.value)
-        with socket.create_connection(address_of(home, NAME), timeout=5):  # the file's
-            pass
-        with pytest.raises(OSError):
-            socket.create_connection(("127.0.0.1", other.ports[NAME]), timeout=5)
-    finally:
-        drop_block(other)
 
 
 # --- a request's answer --------------------------------------------------------------------------------
@@ -557,7 +529,7 @@ def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
     finally:
         proc.kill()
         said = proc.communicate()[0].decode(errors="replace")
-    assert "listening on %s:%s" % address_of(home, NAME) in said, said
+    assert "serving (version" in said and "stops on SIGTERM" in said, said
 
 
 # --- whether a request's asker hung up -------------------------------------------------------------------

@@ -36,6 +36,14 @@ WAIT = 30  # seconds a call that waits for the run's job waits at most
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
 
 
+def files_of(planned: dict) -> dict:
+    """What the sandbox service is handed of a run's plan: its files, and where some of them are renewed (`follow`, USR-13) what the user's executor is
+    asked for them by."""
+    follow = planned["follow"]
+    return {"files": planned["files"], "paths": planned["paths"],
+            **({"follow": follow, "user": {k: planned["user"][k] for k in ("settings_dir", "host_files")}} if follow else {})}
+
+
 class RunJob:
     """The run on the sandbox service, as the driver (its process, runs.py): `env` the stage's
     environment, `run` its id on the services, `enabled` its plugins, `agent` its agent, `files` those of its plan."""

@@ -68,8 +68,7 @@ def test_a_run_whose_role_does_not_orchestrate_its_group_asks_and_refuses_nothin
     assert run.mounts == [] and served.opened == []
 
 
-def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monkeypatch):
-    """ORC-63: the delegation service's user unit, which ./install.sh registers."""
+def test_ORC_63_without_the_service_the_run_is_refused_saying_where_to_look(sb, monkeypatch):
     from interfaces.service.host import delegation as client
     real = client.Delegation
     monkeypatch.setattr(client, "Delegation", lambda token, env: real(token, env, wait=0))
@@ -77,7 +76,7 @@ def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, monke
     sb.env.update(SANDBOX_GROUP="test", SANDBOX_ROLE="test", ORCHESTRATES="1")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
     run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")
-    run.dies("start its systemd user unit claude-sandbox-delegation.service, which ./install.sh registers")
+    run.dies("sudo journalctl -t claude-sandbox-delegation")
 
 
 def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):

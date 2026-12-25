@@ -220,7 +220,7 @@ class Agent(Service):
     """The agent service."""
 
     def __init__(self):
-        super().__init__(SERVICE, log=get_logger("agent service"), has_jobs=True)
+        super().__init__(SERVICE, run_args={"agent_files": ("array", False)}, log=get_logger("agent service"), has_jobs=True)
         self.signing: dict[str, Talking] = {}  # agent: its sign-in under way, waiting for its code
         self.signing_lock = threading.Lock()
         self.locks: list[Lock] = []  # the login files' locks that providers hold (AGS-13)
@@ -253,6 +253,27 @@ class Agent(Service):
         if call.run is None:
             raise Error("refused", f"{call.caller.identity} may not call {call.op}: it is no run's")
         return call.run
+
+    # --- what of the user's an agent's code may name (USR-17, AGS-14, AGS-15) ----------------------------------------------------
+
+    def _handed(self, call, path: str) -> None:
+        """Refused where `path`, as it is written, is none the driver handed for the run and lies below no directory it handed: where a link on the way
+        leads is the user's own affair, but `..` may be on none."""
+        for one in self._files(call) if os.path.isabs(path) and ".." not in path.split("/") and "\0" not in path else ():
+            if path == one["path"] or one.get("kind") == "directory" and path.startswith(one["path"].rstrip("/") + "/"):
+                return
+        raise Error("refused", f"{call.op}: '{path}' is none of the files of yours that the run's agent declares (its manifest's userFiles)")
+
+    def _written(self, call, path: str) -> None:
+        """The same where none of what it handed says that the file `path` may be written."""
+        self._handed(call, path)
+        if not any(path == (f"{one['path'].rstrip('/')}/{name}" if one.get("kind") == "directory" else one["path"])
+                   for one in self._files(call) for name in one.get("writes") or []):
+            raise Error("refused", f"{call.op}: '{path}' is not to be written: the run's agent does not declare it so (the writes of its manifest's userFiles)")
+
+    def _files(self, call) -> list[dict]:
+        found = self._run(call).args.get("agent_files") or []
+        return [f for f in found if isinstance(f, dict) and isinstance(f.get("path"), str) and os.path.isabs(f["path"])]
 
     # --- what a plugin says for the agent, and the agent for a plugin (AGS-01) ----------------------
 
@@ -309,8 +330,7 @@ class Agent(Service):
         exclude = list(exclude or [])
         if not all(isinstance(e, str) for e in exclude):
             raise Error("bad_request", "agent_home_copy: exclude is names")
-        if not os.path.isabs(source):
-            raise Error("bad_request", f"agent_home_copy: '{source}' is not an absolute path")
+        self._handed(call, source)
         whole = target == "."
         if whole:
             fd, name = os.open(self.copy_of(call), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW), "."
@@ -477,8 +497,9 @@ class Agent(Service):
     def login_lock(self, call, path):
         """AGS-13: the login file's lock the caller's for as long as this stream lasts, `path` as it is by then its first answer."""
         run, who = self._run(call), call.caller.identity
-        if not os.path.isabs(path) or ".." in path.split("/") or not os.path.basename(path):
-            raise Error("bad_request", f"login_lock: '{path}' is no login file's absolute path")
+        self._handed(call, path)
+        if not os.path.basename(path):
+            raise Error("bad_request", f"login_lock: '{path}' is no login file's path")
         held = Talking(self.jobs, "user-login", [path], None, timeout=LOCKED)
         lock = Lock(who, path, held)
         try:
@@ -500,7 +521,7 @@ class Agent(Service):
     def login_put(self, call, path, key, value, entry=None):
         """AGS-08: the agent's refreshed login written into the user's login file by the job that has its lock, which has to be the
         caller's."""
-        self._run(call)
+        self._written(call, path)
         with self.lock:
             lock = next((one for one in self.locks if (one.who, one.path) == (call.caller.identity, path)), None)
         if lock is None:
@@ -522,6 +543,23 @@ class Agent(Service):
         plain = run_id.split("-", 1)[0]
         return self.forget_hooks(plain) if RUN_ID.fullmatch(plain) else []
 
+    def _remove_own(self, volume: str) -> None:
+        """AGS-05: the home copy gone, but for what another user of a container wrote there: removing that takes a container of the runtime's, which this
+        service has no way to in its own, so it is left to the sandbox service, which the driver tells next (SBX-47)."""
+        if volume not in [v["name"] for v in self.ask("volume.list")]:
+            return
+        path = self.ask("volume.path", name=volume)
+        _open_to_its_owner(path)
+        for name in os.listdir(path):
+            at = os.path.join(path, name)
+            if stat.S_ISDIR(os.lstat(at).st_mode):
+                shutil.rmtree(at, onexc=lambda *_: None)
+            else:
+                with contextlib.suppress(OSError):
+                    os.unlink(at)
+        if not os.listdir(path):
+            self.ask("volume.remove", name=volume)
+
     def forget_home(self, run_id: str) -> None:
         found = self.kept("record.get", collection="homes", key=[run_id])
         if found is None:
@@ -529,8 +567,17 @@ class Agent(Service):
         said = found["value"] if isinstance(found["value"], dict) else {}
         agent, rid = said.get("agent"), said.get("run_id")
         if NAME.fullmatch(str(agent)) and RUN_ID.fullmatch(str(rid)):
-            self.ask("volume.remove", name=f"home/{agent}/{rid}")
+            self._remove_own(f"home/{agent}/{rid}")
         self.kept("record.remove", collection="homes", key=[run_id])  # last: it says where the copy is
+
+
+def _open_to_its_owner(root: str) -> None:
+    """Each directory below `root` that is the user's to be emptied by them, whatever mode it was copied with."""
+    for _, folders, _, at in os.fwalk(root):
+        for name in folders:
+            with contextlib.suppress(OSError):
+                if not stat.S_ISLNK(os.lstat(name, dir_fd=at).st_mode):
+                    os.chmod(name, 0o700, dir_fd=at)
 
 
 def _is_dir(fd: int, name: str) -> bool:

@@ -2,7 +2,7 @@
 jobs.py). Core code alone: they load no plugin's or agent's, and are handed no token. ARCHITECTURE.md says what goes over them.
 
     user-files            a worker, as long as its service: files watched, each change told with the file's version (USR-05, USR-09), a file looked at
-                          (POLL-48), an entry of the authentication file as it is now with what its files hold (UPX-29, USR-11)
+                          (POLL-48), an entry of the authentication file as it is now with what its files hold (UPX-29, USR-11, USR-12)
     user-tree PATH NAME…  what is at PATH as `cp -a` sees it, less the names given (of what is in it itself, not deeper), as a tar whose names
                           are relative to it: "." the directory (or the file, or the link; PATH/. is what a link leads to) itself (AGS-03)
     user-login PATH       an agent's login file: the exclusive lock (flock) on its directory taken, waiting for whoever has it, then what it holds;
@@ -27,7 +27,7 @@ from pathlib import Path
 from common.host import Die, say
 from interfaces.service.host.client import state_place
 
-from . import auth, config, scopes, versions
+from . import auth, config, federated, plan, scopes, versions
 
 MISSING = 4  # user-tree's exit status where there is nothing at PATH (its service's NOTHING_THERE)
 LOOK = 0.4  # seconds between two looks at the files watched (USR-05: a change is told within 2 s)
@@ -44,22 +44,45 @@ def _answer(value) -> None:
 
 # --- user-files --------------------------------------------------------------------------------------------------
 
+def _of(settings_dir: str | None, files: dict | None) -> dict:
+    """Where the user's files are: this process's own places, but for those a run has."""
+    return {**os.environ, **({"SANDBOX_SETTINGS_DIR": settings_dir} if settings_dir else {}), **(files or {})}
+
+
+def _base64(files: dict) -> dict:
+    return {name: base64.b64encode(data).decode() for name, data in files.items()}
+
+
 def entry(name: str, settings_dir: str | None = None, files: dict | None = None) -> dict:
-    """The entry `name` of the authentication file as it is now, what the files in its place hold (AUTH-03), and the host file of its type where it
-    needs that one (USR-11), all in base64. `settings_dir`, `files` ({variable: path}): where a run has them, in place of this process's own."""
-    env = {**os.environ, **({"SANDBOX_SETTINGS_DIR": settings_dir} if settings_dir else {}), **(files or {})}
+    """The entry `name` of the authentication file as it is now, what the files in its place hold (AUTH-03), the host file of its type where it
+    needs that one (USR-11), and the further files a federated credential among these names (`more`, by those names: USR-12), all in base64.
+    `settings_dir`, `files` ({variable: path}): where a run has them, in place of this process's own."""
+    env = _of(settings_dir, files)
     found = auth.load(env).get(name)
     if found is None:
         raise Die(f"No authentication '{name}' in {auth.auth_file(env)}.")
-    held = {field: base64.b64encode(data).decode() for field, data in auth.files_of(env, name, FILE_MAX).items()}
-    host = {}
-    for declared in config.host_files_of([found.get("type")] if "credential" not in held else []):
+    held, host = auth.files_of(env, name, FILE_MAX), {}
+    google = config.host_files_of([found.get("type")])
+    for declared in google if plan.CREDENTIAL not in held else []:
         path = config.host_file(env, declared)
         with contextlib.suppress(OSError):
             data = auth.read_file(path, FILE_MAX)
             if data is not None:
-                host[declared["env"]] = base64.b64encode(data).decode()
-    return {"entry": found, "files": held, "host_files": host}
+                host[declared["env"]] = data
+    more = {}
+    for data in [held[plan.CREDENTIAL]] if plan.CREDENTIAL in held and google else host.values():
+        try:
+            if (further := federated.found(data, env)) is not None:
+                more.update(further.files)
+        except federated.Unusable as e:
+            raise federated.refused(f"the authentication '{name}'", e) from None
+    return {"entry": found, "files": _base64(held), "host_files": _base64(host), **({"more": _base64(more)} if more else {})}
+
+
+def got(asked: dict) -> dict:
+    """The answer to a `get`: the entry, or, with `plan`, its credential and that one's further files as a run's plan made now would have them (USR-13)."""
+    where = asked.get("settings_dir"), asked.get("host_files")
+    return {"plan_files": _base64(plan.renewed(_of(*where), asked["get"]))} if asked.get("plan") else entry(asked["get"], *where)
 
 
 def user_files() -> int:
@@ -80,7 +103,7 @@ def user_files() -> int:
                     _answer({"look": asked["look"], "version": versions.version(asked["look"])})
                 elif "get" in asked:
                     try:
-                        _answer({"get": asked["get"], **entry(asked["get"], asked.get("settings_dir"), asked.get("host_files"))})
+                        _answer({"get": asked["get"], **got(asked)})
                     except (Die, OSError) as e:
                         _answer({"get": asked["get"], "error": str(e)})
         if time.monotonic() >= until:

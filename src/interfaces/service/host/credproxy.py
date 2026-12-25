@@ -58,7 +58,8 @@ class CredentialProxy:
     # --- the driver's --------------------------------------------------------------------------
 
     def open_run(self, run: str, env: dict, user: dict | None = None) -> dict:
-        """`user`: {settings_dir, host_files}: where the user's own files are, as the run's plan names them."""
+        """`user`: {settings_dir, host_files}: where the user's own files are, as the run's plan names them; and `entries`, the
+        authentications its configuration names, which its routes may use (CPX-09)."""
         return self.client.call("open_run", run=run, env=env, user=user)
 
     def close_run(self, run: str) -> None:

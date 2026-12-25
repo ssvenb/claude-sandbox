@@ -1,17 +1,22 @@
 """Layer 3, the sandbox service, host side: the files of a run's plan (USR-03), as its job and its other jobs find them. The driver
 interface hands them with open_run, {files: [{path, data: base64}], paths: {VARIABLE: path}}, each path relative to the
 plan; the service lays them out in `plan` in its directory of the run, each directory open to the user alone, each file the user's alone to read, sets
-the variables in the run's environment and answers where it is. It goes once the run's job has ended (own.py's clear): its exit hooks may read it.
+the variables in the run's environment and answers where it is. A JSON text of the plan that is to name a place in it says HERE for its directory, which
+its maker does not know. What of the plan is renewed (`follow`, USR-13) lies under FURTHER, and is put anew there (renew). It goes once the run's job has ended (own.py's clear): its exit hooks may read it.
 """
 from __future__ import annotations
 
 import base64
+import json
 import os
+import secrets
 import shutil
 from pathlib import Path
 
 from services.interface.wire import Error
 
+HERE = "@the-plan-of-the-run@"  # in a JSON text of the plan: the plan's directory
+FURTHER = "further"  # in the plan: the files that are put anew as the user's own are renewed (USR-13)
 FOLDER, NEXT = "plan", "plan.next"  # in the run's directory: its plan; and one that waits for that of the same run's before to go (SBX-26)
 
 
@@ -34,7 +39,7 @@ def lay(run_dir: Path, plan: dict, waits: bool = False) -> tuple[str, dict]:
             *folders, last = _inside(file["path"])
             fd = os.open(_folder(top, folders) / last, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as f:
-                f.write(base64.b64decode(file["data"]))
+                f.write(_here(base64.b64decode(file["data"]), run_dir))
         paths = {var: _inside(path) for var, path in (plan.get("paths") or {}).items()}
         for parts in paths.values():  # a directory that holds nothing
             if not top.joinpath(*parts).exists():
@@ -46,6 +51,32 @@ def lay(run_dir: Path, plan: dict, waits: bool = False) -> tuple[str, dict]:
     except Error:
         _gone(top)
         raise
+
+
+def _here(data: bytes, run_dir: Path) -> bytes:
+    return data.replace(HERE.encode(), json.dumps(str(run_dir / FOLDER))[1:-1].encode())
+
+
+def renew(run_dir: Path, files: dict) -> bool:
+    """What the user's files hold now ({path in the plan: base64}, as a plan made now would) in place of what the plan has of them, each file replaced in one step, those under
+    FURTHER alone: every other file of the plan stays as it was at the run's start. Where one of the others would be another now, nothing is put: whether it was."""
+    top = run_dir / (NEXT if (run_dir / NEXT).is_dir() else FOLDER)
+    now = {_inside(path): _here(base64.b64decode(data), run_dir) for path, data in files.items()}
+    try:
+        for parts, data in now.items():
+            if parts[0] != FURTHER and top.joinpath(*parts).read_bytes() != data:
+                return False
+        for parts, data in now.items():
+            if parts[0] == FURTHER:
+                file = top.joinpath(*parts)
+                tmp = file.with_name(f".{file.name}.{secrets.token_hex(4)}")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, file)
+    except OSError as e:
+        raise Error("failed", f"the plan's file could not be put anew: {e.strerror}") from None
+    return True
 
 
 def _folder(top: Path, parts) -> Path:

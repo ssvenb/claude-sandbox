@@ -20,7 +20,8 @@ RUN = "0a1b2c-1a2b3c4d"
 @pytest.fixture
 def svc(home, env, serve):
     service = serve(agent_daemon.Agent())
-    AgentService(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"})
+    AgentService(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"}, [
+        {"path": f"{home}/.claude", "kind": "directory", "writes": [".credentials.json", "another.json"]}])
     login = home / ".claude/.credentials.json"
     login.parent.mkdir()
     login.write_text(json.dumps({"claudeAiOauth": {"accessToken": "old"}, "mcpOAuth": {"a|1": {"accessToken": "a"}},
@@ -121,7 +122,7 @@ def test_writes_at_once_lose_none_of_each_others_entries(svc):
 def test_a_path_that_is_no_files_absolute_path_is_refused(svc, path):
     with pytest.raises(Error) as e:
         svc.agent.login_lock(path)
-    assert e.value.kind == "bad_request"
+    assert e.value.kind == "refused"  # none that was handed (AGS-14)
 
 
 def test_a_login_file_that_is_a_link_or_no_json_object_is_left_as_it_is(svc):

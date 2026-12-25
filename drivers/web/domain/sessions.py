@@ -138,8 +138,9 @@ class Session:
     def pick(self, kind, value):
         """A model or an effort picked in the composer (WEB-216): its agent runs on it from its next
         turn, and a resumed run again (SET-75), kept with the run alone, never in roles.json, nor
-        any other session's (WEB-217). One its agent did not list is refused, a ValueError (WEB-218);
-        any on an ended session, a Conflict."""
+        any other session's (WEB-217). One its agent does not list, as the daemon has the session now and not only
+        as this server last heard of it, is refused, a ValueError (WEB-218); any on an ended session, a Conflict."""
+        self.taken(daemon.ask("get", self.id))
         with state.lock:
             ended, offered = self.exit is not None, offers(self.info, kind)
         if ended:  # its agent would never run on it, nor would a resumed run have run on it (SET-75)

@@ -55,11 +55,14 @@ import contextlib
 import datetime
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 import re
+import socket
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -181,6 +184,25 @@ def proxy_for(url: str, env) -> str | None:
     return proxy
 
 
+def on_loopback(url: str) -> bool:
+    """Whether the host of `url` is this machine's loopback (CPX-10): `localhost`, a name under it, or an address of 127.0.0.0/8 or ::1, in whichever
+    form a resolver takes one."""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(host))  # 127.1, 0x7f000001
+        except (OSError, ValueError, UnicodeError):
+            return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
 class _Proxied(urllib.request.BaseHandler):
     """Every request through `proxy` (urllib's ProxyHandler, but without its look at this process's
     own no_proxy: whether to go through it is the route set's environment's to say)."""
@@ -208,22 +230,14 @@ class _Proxied(urllib.request.BaseHandler):
 
 def opener_for(upstream: str, env=None):
     """How a route's requests go out (its credential to its upstream alone): no redirect followed,
-    through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what env's
-    SSL_CERT_FILE or SSL_CERT_DIR name where it names either. `env` None: this process's own."""
+    through the proxy `env` names for the upstream (UPX-41), else straight; TLS trusting what this process does (in its container, the host's own
+    store and Debian's), whatever a run's environment names (STK-16). `env` None: this process's own."""
     if env is None:
         return lambda *args, **kwargs: _open(*args, **kwargs)  # this module's, as it is when asked
     handlers = [_NoRedirect, urllib.request.ProxyHandler({})]
     proxy = proxy_for(upstream, env)
     if proxy:
         handlers.append(_Proxied(proxy))
-    if env.get("SSL_CERT_FILE") or env.get("SSL_CERT_DIR"):
-        import ssl  # noqa: PLC0415
-        context = ssl.create_default_context()
-        try:
-            context.load_verify_locations(cafile=env.get("SSL_CERT_FILE") or None, capath=env.get("SSL_CERT_DIR") or None)
-        except (OSError, ssl.SSLError):
-            pass
-        handlers.append(urllib.request.HTTPSHandler(context=context))
     return urllib.request.build_opener(*handlers).open
 
 
@@ -277,6 +291,11 @@ class _Injector:
             # `provider(path, options)`: what has headers(); in this process unless one is named
             # (the credential proxy's daemon names one that runs it as a job: CPX-03, CPX-05).
             self.provider = (provider or load_provider)(spec["provider"], spec.get("options") or {})
+
+    def names(self) -> list[str]:
+        """The authentications of the user's it is to use (CPX-09): its own, and its provider's options'."""
+        options = self.spec.get("options") if self.spec.get("provider") is not None else None
+        return [n for n in (self.name, (options or {}).get("credential")) if isinstance(n, str) and n]
 
     def kind(self) -> str:
         if self.provider is not None:
@@ -355,10 +374,11 @@ class _Injector:
             file = "" if found else credential_file(self.name, self.auth_file)
             env = self.env
             adc = env.get("GOOGLE_APPLICATION_CREDENTIALS") if env is not None else None
+            own = tempfile.TemporaryDirectory(prefix="credproxy-", ignore_cleanup_errors=True)  # of the length of this mint (USR-12)
             try:
                 if found:
                     held = (found.get("files") or {}).get("credential") or next(iter((found.get("host_files") or {}).values()), None)
-                    creds = _google(held, scopes)
+                    creds = _google(held, scopes, found.get("more") or {}, own.name)
                 elif os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
                     creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
                 elif adc:  # the route set's environment's application default credentials
@@ -372,6 +392,8 @@ class _Injector:
             except google.auth.exceptions.GoogleAuthError as e:
                 raise RuntimeError(f"no Google token{' for ' + account if account else ''} "
                                    f"(gcloud auth application-default login?): {e}") from e
+            finally:
+                own.cleanup()
             token = creds.token
             lifetime = int(creds.expiry.replace(tzinfo=datetime.timezone.utc).timestamp() - time.time()) if creds.expiry else 3600
             boundary = self.spec.get("accessBoundary")
@@ -399,8 +421,10 @@ class _Injector:
             return self._token
 
 
-def _google(held: str | None, scopes: list):
-    """The credentials a file's content (base64) is, else those of the machine this runs on."""
+def _google(held: str | None, scopes: list, more: dict, folder: str):
+    """The credentials a file's content (base64) is, else those of the machine this runs on. `more`: what the further files hold that a federated
+    one names, by those names (USR-12): put in `folder`, a directory for this mint alone, and named there in their place, since
+    Google's library takes paths alone. One that names a file which did not come with it is not minted by: that is the user's, not this service's (USR-01)."""
     import google.auth
     import google.auth.compute_engine
     if held is None:
@@ -409,12 +433,38 @@ def _google(held: str | None, scopes: list):
         info = json.loads(base64.b64decode(held))
     except ValueError:
         raise RuntimeError("no Google token: the credentials file is not JSON") from None  # it says no more: it holds a secret
+    if isinstance(info, dict) and isinstance(source := info.get("credential_source"), dict):
+        there = {path: os.path.join(folder, f"{n}") for n, path in enumerate(more)}
+
+        def named(path):
+            if path not in there:
+                raise RuntimeError(f"no Google token: the credential names the file {path}, which did not come with it")
+            return there[path]
+        texts = {path: base64.b64decode(data) for path, data in more.items()}
+        if "executable" in source:
+            raise RuntimeError("no Google token: the credential takes its token from a program, which is not here")
+        if source.get("file"):
+            source["file"] = named(source["file"])
+        if isinstance(certificate := source.get("certificate"), dict):
+            # The default configuration's place is the user's: it is the one that came which names a certificate.
+            pairs = certificate.get("certificate_config_location") or next((p for p, text in texts.items() if b'"cert_configs"' in text), None)
+            certificate.pop("use_default_certificate_config", None)
+            certificate["certificate_config_location"] = named(pairs)
+            if certificate.get("trust_chain_path"):
+                certificate["trust_chain_path"] = named(certificate["trust_chain_path"])
+            found = json.loads(texts[pairs])
+            workload = found["cert_configs"]["workload"]
+            workload.update({k: named(workload[k]) for k in ("cert_path", "key_path")})
+            texts[pairs] = json.dumps(found).encode()
+        for path, data in texts.items():
+            with open(os.open(there[path], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                f.write(data)
     return google.auth.load_credentials_from_dict(info, scopes=scopes)[0]
 
 
 def _session(env):
     """The requests session a GCP token is minted with: this process's own (env None), else one
-    through the proxies and trusting the CA that `env` names, and nothing of this process's."""
+    through the proxies that `env` names, and none of this process's; the authorities it trusts are this process's (STK-16)."""
     if env is None:
         return None
     import requests  # noqa: PLC0415 - only GCP routes need it
@@ -422,7 +472,7 @@ def _session(env):
     session = requests.Session()
     session.trust_env = False
     session.proxies = {s: p for s in ("http", "https") if (p := proxy_for(f"{s}://oauth2.googleapis.com", env))}
-    ca = env.get("REQUESTS_CA_BUNDLE") or env.get("SSL_CERT_FILE")
+    ca = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
     if ca:
         session.verify = ca
     return session
@@ -530,6 +580,9 @@ class _Route:
                 (local_host.encode(), up_host.encode()),
             ]
             self._in_pairs = [(b, a) for a, b in self._out_pairs]
+
+    def auth_names(self) -> list[str]:
+        return self.injector.names()
 
     @property
     def rewrites(self) -> bool:

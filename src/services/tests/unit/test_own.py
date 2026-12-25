@@ -21,7 +21,7 @@ class Docker:
     `.removed` the names of those removed."""
 
     def __init__(self):
-        self.networks, self.ran, self.fails, self.there, self.removed = {}, [], {}, {}, []
+        self.networks, self.ran, self.fails, self.there, self.removed, self.labels = {}, [], {}, {}, [], {}
 
     def __call__(self, env=None):
         return Port(self, env)
@@ -51,6 +51,7 @@ class Port:
                 raise Failed(f"the name {given['name']} is in use")
             of.ran.append(given)
             of.there[given["name"]] = "running"
+            of.labels[given["name"]] = given.get("labels") or {}
             return given["name"]
         elif op == "workload.remove":
             of.removed.append(given["name"])
@@ -58,7 +59,7 @@ class Port:
         elif op == "workload.inspect":
             if given["name"] not in of.there:
                 raise NotFound(f"no container {given['name']}")
-            return {"state": of.there[given["name"]]}
+            return {"id": given["name"], "name": given["name"], "state": of.there[given["name"]], "labels": of.labels.get(given["name"], {})}
         elif op == "image.list":
             return []
         elif op == "image.build":

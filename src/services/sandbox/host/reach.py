@@ -3,7 +3,10 @@ What a plugin may ask): the names and labels by which the sandbox finds its own 
 
     taken(name)                a container's name that is the sandbox's own to give (SBX-46)
     kept(labels)               the first of these labels that the sandbox keeps for itself, or None (SBX-51)
-    refused(op, args)          why an operation on images is not theirs, "<field>: <why>", or None (SBX-51)
+    refused(op, args)          why an operation on images is not theirs, "<field>: <why>", or None (SBX-51): what can be told before the
+                               backend is asked. How a recipe is read is Docker's to say, and may change: what no image may have in
+                               the end the daemon looks at once it is built (`given`), however the recipe came to it
+    given(labels, …)           the first label of an image there is that the sandbox keeps for itself, or None
     Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50):
                                True or False, None where by its words alone it is a place elsewhere
 
@@ -22,6 +25,8 @@ NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugi
 KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\.)"
 LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)
 IMAGES = ("claude-sandbox-host", "claude-agent")
+THEIRS = re.compile(r"claude-sandbox-[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?")  # what a plugin may call an image: a name Docker takes for no other
+OWNER, INPUTS = "claude-sandbox.owner", "claude-sandbox.inputs"  # whose an image is, which its backend says; that the sandbox's run built it
 # What reads a recipe: Docker's own; another could give the image any label, whatever the recipe says.
 READER = re.compile(r"(?:#|//)\s*syntax\s*=(.*)", re.IGNORECASE | re.DOTALL)
 DOCKERS = re.compile(r"(?:docker\.io/)?docker/dockerfile(?:-upstream)?(?:[:@][\w.:-]+)?")
@@ -30,6 +35,7 @@ SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
 SPACES = SPACE.replace("\u2000-\u200a", "".join(map(chr, range(0x2000, 0x200b))))
 MARK = "\ufeff"  # a file's byte order mark
 GIVES = re.compile(r"(?:ONBUILD\s+)?LABEL\s+", re.IGNORECASE)
+FLAGS = re.compile(r"(?:ONBUILD\s+)?(?:ONBUILD|LABEL)\s+--", re.IGNORECASE)  # neither has any: the reader drops what looks like one, `--` too
 QUOTES = re.compile(r"[\"'\\`]")
 GOES_ON = {e: re.compile(rf"(?:^|(?<=[^{re.escape(e)}])){re.escape(e)}[ \t]*$") for e in "\\`"}  # [lineContinuationRegex]
 WORDS = {e: re.compile(rf"""(?:'[^']*+(?:'|\Z)|"(?:{re.escape(e)}.|[^"{re.escape(e)}])*+(?:"|{re.escape(e)}?\Z)|{re.escape(e)}(?:.|\Z)|[^'"{re.escape(e)}{SPACE}])++""", re.DOTALL)
@@ -47,6 +53,11 @@ def kept(labels) -> str | None:
 def image(name: str) -> bool:
     """Whether Docker may take that name for one of IMAGES, whatever its registry, its tag or its digest."""
     return re.split("[:@]", name.strip().rsplit("/", 1)[-1], maxsplit=1)[0].lower() in IMAGES
+
+
+def given(labels: dict, owner: str, but: tuple = ()) -> str | None:
+    """Of an image's labels; the owner's is there on each, `owner`, and those in `but` are no matter."""
+    return kept(label for label, value in labels.items() if label not in but and (label, value) != (OWNER, owner))
 
 
 def joined(recipe: str, escape: str):
@@ -73,6 +84,8 @@ def labelled(recipe: str) -> str | None:
     """The first label the recipe gives that is not a plugin's to give, or may be none: one whose name is put together from a variable."""
     for escape in WORDS:
         for text, begins in joined(recipe, escape):
+            if any(FLAGS.match(text, at) for at in begins):
+                return "--"
             found = [m.end() for m in (GIVES.match(text, at) for at in begins) if m]
             if len(found) > 1:  # one within another, or within something else: whatever looks like one counts
                 rest = QUOTES.sub("", text[found[0]:])
@@ -103,6 +116,8 @@ def refused(op: str, args: dict) -> str | None:
         return None
     if image(args["name"]):
         return f"name: '{args['name']}' is a name of the sandbox's own images"
+    if not THEIRS.fullmatch(args["name"]):
+        return f"name: '{args['name']}' is no name for an image of a plugin's: claude-sandbox-<name>, and a tag where it is to have one"
     if "context" in args:
         return "context: an image is built from a recipe, never from a directory"
     if label := kept(args.get("labels")):
@@ -113,7 +128,7 @@ def refused(op: str, args: dict) -> str | None:
     if another_reader(recipe):
         return "recipe: it is read by Docker's own reader, and names no other (syntax=)"
     if label := labelled(recipe.removeprefix(MARK)):
-        return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label else 'is one'} the sandbox keeps for itself"
+        return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label or label == '--' else 'is one'} the sandbox keeps for itself"
     return None
 
 

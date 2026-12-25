@@ -279,6 +279,15 @@ def test_image_remove_removes_only_images_the_sandboxs_run_built_the_callers_or_
     assert [c for c in r.calls if c[0] == "rmi"] == [["rmi", "sha256:" + n * 64] for n in "abe"]
 
 
+def test_image_remove_removes_an_image_built_for_the_caller_that_has_lost_its_name():
+    """SBX-51: what a plugin had built and may not have. One that has a name still, one of another user's and one built by hand stay."""
+    def img(tags=(), **labels):
+        return {"Id": "sha256:" + "a" * 64, "RepoTags": list(tags), "Config": {"Labels": labels}}
+    mine = {api.OWNER: "7"}
+    assert api.removable(img(**mine), 7) is True
+    assert [api.removable(i, 7) for i in (img(["claude-sandbox-x:latest"], **mine), img(**{api.OWNER: "8"}), img())] == [False] * 3
+
+
 def test_SEC_92_a_refused_environment_value_is_not_repeated():
     """SEC-92: a container's environment is secret: the refusal names the variable, never its value."""
     with pytest.raises(api.Refused) as refused:

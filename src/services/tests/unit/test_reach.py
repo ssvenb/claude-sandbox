@@ -13,7 +13,7 @@ from services.sandbox.host import own, reach, sandbox
 RUN = "0a1b2c-0f0f0f0f"
 
 
-def test_the_names_and_labels_the_code_gives_are_the_sandboxs(): 
+def test_the_names_and_labels_the_code_gives_are_the_sandboxs():
     """Whatever a name or a label is changed to, the rule goes along."""
     assert reach.taken(sandbox.container_name("0a1b2c"))
     given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.FILE_LABEL, images.HOST_LABEL, own.RUN, own.HOME, own.TIED, sandbox.arg_label("AGENT_VERSION")]
@@ -60,6 +60,9 @@ GIVEN = {
     "after a value whose quotes are escaped": f'ARG A={L}\nLABEL x="a \\" b" "${{A:- }}"=agent',
     "in the older form, past a space that is none there": 'LABEL x\u00a0$A y',
     "on a line that is no comment to Docker": f"LABEL a=b \\\n\x1c#=1 {L}=x",
+    "after what ends an instruction's flags": f"LABEL -- {L} x",
+    "from a variable after that": f"ARG A={L}\nLABEL -- $A x",
+    "after that in ONBUILD": f"ONBUILD -- LABEL {L}=x",
     "on one with a mark that is not the file's first": f"LABEL a=b \\\n\ufeff#=1 {L}=x",
 }
 
@@ -91,7 +94,7 @@ def test_a_recipe_is_read_by_dockers_own_reader_alone(args, field):
 def test_a_recipe_made_to_take_long_does_not(recipe):
     """A request may be 1 MiB, and the service answers nobody else meanwhile."""
     began = time.monotonic()
-    reach.refused("image.build", {"name": "x", "recipe": recipe})
+    reach.refused("image.build", {"name": "claude-sandbox-x", "recipe": recipe})
     assert time.monotonic() - began < 10
 
 

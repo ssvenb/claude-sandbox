@@ -126,6 +126,7 @@ DRIVERS = {"run-records": ("record", 1), "offers": ("record", 1)}  # what it kee
 # secrets are the service's to make, and to hand by name; a stream has no end a call could wait for.
 PORT = ("workload.run", "workload.exec", "workload.list", "workload.inspect", "workload.log", "workload.remove", "image.build", "image.list",
         "runtime.info")
+IMAGE_ID = re.compile(r"(?:sha256:)?[0-9a-f]{12,64}")  # what the port takes for an image's ID
 AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or agent's identity
 REACH = ("workload.exec", "workload.inspect", "workload.log", "workload.remove")  # what a plugin or the agent asks of one container (SBX-43)
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
@@ -1131,7 +1132,11 @@ class Sandbox(Service):
             self._its_own(call, "runtime: workload.run", args)
             if self.tied_elsewhere(call.run, args["name"], lambda: hung_up(call.conn)):
                 raise self._not_theirs("runtime: workload.run", args["name"])
-            self._in_place(call.run, "runtime: workload.run", args)
+            with self._fit(call.run, "runtime: workload.run", args["image"]):
+                self._in_place(call.run, "runtime: workload.run", args)
+                return self._ask(op, args)
+        if op == "image.build":
+            return self._built(args)
         how = {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
         if op == "workload.list":  # SBX-43: the run's own alone
             own, agents = {}, sandbox.container_name(self._plain(call.run))
@@ -1160,6 +1165,75 @@ class Sandbox(Service):
 
     def remove_container(self, call, container):
         return self._ask("workload.remove", {"name": container})
+
+    # What an image a plugin or the agent had built carries is looked at once it is there, however its recipe came to it (SBX-51). Docker gives
+    # it its name as it ends the build, before that; until it is looked at nobody has it: whoever is to start a container of an image of that
+    # name waits for the turn over the name, which the build has (_fit, _built). What a service that was killed in between left is
+    # looked at like any other as a container of it is asked for, and one built on it as that is built.
+
+    def _named(self, name: str) -> list[dict]:
+        """The image of that name: none or one."""
+        full = name if ":" in name else f"{name}:latest"
+        return [i for i in self._ask("image.list", {"name": name}) if full in [n if ":" in n else f"{n}:latest" for n in i["names"]]]
+
+    def _images(self) -> list[dict]:
+        """Every image there is. One that goes just as they are looked at fails it: they are looked at again."""
+        for _ in range(9):
+            with contextlib.suppress(Error):
+                return self._ask("image.list", {})
+            time.sleep(0.1)
+        return self._ask("image.list", {})
+
+    def _of_image(self, name: str):
+        return self.turn_of(f"image {name if ':' in name else name + ':latest'}")
+
+    def _built(self, args: dict) -> dict:
+        name = args["name"]
+        with self._of_image(name):
+            built = self._ask("image.build", args)
+            for made in self._named(name) if built["exit"] == 0 else ():
+                label, own = reach.given(made["labels"], str(os.getuid())), [n for n in made["names"] if reach.image(n)]
+                if label or own:
+                    self._dropped([name] if label else [name, *own])  # one of the sandbox's own images has labels of its own: its name stays
+                    raise Error("refused", f"runtime: image.build: {f'labels: the image it made has the label {label!r}' if label else f'name: the image it made has the name {own[0]!r}'}"
+                                           ", which the sandbox keeps for itself, and is removed")
+        return built
+
+    def _dropped(self, names: list[str]) -> None:
+        """The images of those names gone, or, where something else has them too, their names alone. The port removes an image that the
+        sandbox's run built or that has lost its name: so each name is given an empty one, and that is removed."""
+        bad = {i["id"]: i["names"] for name in names for i in self._named(name)}
+        for name in names:
+            self._ask("image.build", {"name": name, "recipe": f"FROM scratch\nLABEL in-place-of={secrets.token_hex(8)}\n", "labels": {reach.INPUTS: ""}})
+            self._ask("image.remove", {"ids": [i["id"] for i in self._named(name) if i["id"] not in bad]})
+        self._ask("image.remove", {"ids": [i for i, had in bad.items() if len(had) <= len(names)]})  # those without another name
+        if left := [name for name in names if self._named(name)]:
+            raise Error("failed", f"runtime: image.build: the image {left[0]} has what the sandbox keeps for itself, and could not be removed")
+
+    @contextlib.contextmanager
+    def _fit(self, run, what: str, image: str):
+        """While a container of a plugin's or the agent's is started from the image: its name or its ID leads to none that has a label the
+        sandbox keeps for itself, but one of the sandbox's own. INPUTS alone is no matter: no container is found by it."""
+        def refuse(why: str) -> None:
+            raise Error("refused", f"{what}: image: '{image}' {why}")
+        if IMAGE_ID.fullmatch(image):  # what an ID leads to never changes
+            found = [i for i in self._images() if i["id"].removeprefix("sha256:").startswith(image.removeprefix("sha256:"))]
+            if not found or any(reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)) and not any(map(reach.image, i["names"])) for i in found):
+                try:  # dev-server's demo is of its run's agent's image, whose name another may have by now
+                    agents = self._ask("workload.inspect", {"name": sandbox.container_name(self._plain(run))})["image"]
+                except Error:
+                    agents = ""
+                if not agents.removeprefix("sha256:").startswith(image.removeprefix("sha256:")):
+                    refuse("is no image a plugin may use")
+            yield
+        elif reach.image(image):
+            yield
+        else:
+            with self._of_image(image):
+                for i in self._named(image):
+                    if label := reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)):
+                        refuse(f"has the label '{label}', which the sandbox keeps for itself")
+                yield
 
     @staticmethod
     def _not_theirs(what: str, name: str) -> Error:
@@ -1260,8 +1334,9 @@ class Sandbox(Service):
                     self._tie(run.id, {**self._tied(run.id), name: entry})
         tie({"by": by, "mark": mark})
         try:
-            self._in_place(run, "register_container" if by != AGENTS else "the run's container", spec)
-            self._ask("workload.run", {**spec, "labels": {**(spec.get("labels") or {}), TIED: mark}})
+            with self._fit(run, "register_container", spec["image"]) if by != AGENTS else contextlib.nullcontext():
+                self._in_place(run, "register_container" if by != AGENTS else "the run's container", spec)
+                self._ask("workload.run", {**spec, "labels": {**(spec.get("labels") or {}), TIED: mark}})
         except Error:
             self._unname(run, name)
             raise

@@ -792,7 +792,7 @@ class Adapter:
         else mounted. It has a tag: the broker runs no other (allow_image)."""
         mine = str(os.getuid())
         images = sorted((i for i in self._op("image.list", {"reference": None, "built": True})
-                         if i["tags"] and i["labels"].get(api.OWNER, mine) == mine), key=lambda i: i["created"], reverse=True)
+                         if i["tags"] and i["labels"].get(api.INPUTS) and i["labels"].get(api.OWNER, mine) == mine), key=lambda i: i["created"], reverse=True)
         if not images:
             raise Failed("there is no image of the sandbox's to remove what another user wrote in it with")
         cid = self._op("sandbox.create", {

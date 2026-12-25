@@ -27,7 +27,7 @@ class Runtime:
         return self
 
     def ask(self, op, args, **how):
-        if op in ("volume.list", "network.list"):
+        if op in ("volume.list", "network.list", "image.list") and op not in self.on:
             return []
         if op == "workload.list":
             self.lists.append(args.get("labels") or {})
@@ -334,6 +334,35 @@ def test_SBX_50_one_the_agents_container_was_handed_is_looked_at_as_that_starts(
     with pytest.raises(sandbox_daemon.Error) as e:
         daemon.svc.start_agents(run, workload)
     assert e.value.kind == "refused" and folder in e.value.message and runtime.there == {} and daemon.tied() == {}
+
+
+def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_though_it_has_no_name_any_more(daemon, runtime):
+    """dev-server's demo: another session may have built the image anew since, and its labels are the sandbox's. No other ID of that kind is."""
+    p, agents, other = daemon.open(), "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    runtime.on["image.list"] = lambda args: [{"id": i, "names": [], "labels": {"claude-sandbox.agent": "claude"}} for i in (agents, other)]
+    runtime.there["sandbox-abc123"] = {}
+    real = runtime.one
+    runtime.one = lambda name: {**real(name), "image": agents}
+    assert p.register_container({**SPEC, "image": agents}) == "demo"
+    for image in (other, "c" * 64):
+        assert image in refused(lambda: p.runtime("workload.run", {**SPEC, "name": "other", "image": image}))
+
+
+def test_SBX_51_an_image_that_could_not_be_looked_at_or_removed_is_no_answer_that_it_was_built(daemon, runtime):
+    """The runtime goes in between: failed, and whoever asks for a container of the image has it looked at then."""
+    p, bad = daemon.open(), {"id": "sha256:" + "a" * 64, "names": ["claude-sandbox-x:latest"], "labels": {"claude-sandbox.run": "x"}}
+    runtime.on["image.build"], runtime.on["image.remove"] = lambda args: {"exit": 0, "output": ""}, lambda args: []
+    runtime.on["image.list"] = lambda args: [bad]
+    ask = {"name": "claude-sandbox-x", "recipe": "FROM y\n"}
+    assert "could not be removed" in refused(lambda: p.runtime("image.build", ask), "failed")
+    assert "claude-sandbox.run" in refused(lambda: p.register_container({**SPEC, "image": "claude-sandbox-x"})) and runtime.there == {}
+
+    def gone(args):
+        raise Failed("Cannot connect to the Docker daemon")
+    runtime.on["image.list"] = gone
+    refused(lambda: p.runtime("image.build", ask), "failed")
+    refused(lambda: p.register_container({**SPEC, "image": "claude-sandbox-x"}), "failed")
+    assert runtime.there == {} and daemon.tied() == {}
 
 
 def test_SBX_50_what_plugin_spec_answered_a_run_of_before_is_mounted_still(daemon, runtime):

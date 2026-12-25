@@ -106,10 +106,10 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
     agent, kind, name, file = owner_of(env)
     tag = image_tag(agent, kind, name)
 
-    def say(line: str) -> None:
+    def line_told(line: str) -> None:
         tell(f"{line}\n".encode())
     if not BUILDING.acquire(blocking=False):
-        say("⏳ Waiting for another session's image build to finish")
+        line_told("⏳ Waiting for another session's image build to finish")
         while not BUILDING.acquire(timeout=LOOK):
             if gone():
                 raise Gone()
@@ -123,11 +123,11 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
             build_args = kept([*mine, *build], KEPT, current)
             digest = image_inputs(SANDBOX, build_args)
             if any(i["labels"].get(INPUTS_LABEL) == digest for i in current):
-                say(f"🧱 Image up to date: {tag}")
+                line_told(f"🧱 Image up to date: {tag}")
                 return 0
             # On the newest base images (INST-133); labelled whose it is, to find it
             # once that project or group is gone (INST-138).
-            say(f"🔨 Building the image {tag}")  # LOG-04
+            line_told(f"🔨 Building the image {tag}")  # LOG-04
             building = time.monotonic()
             built = ask("image.build", {
                 "name": tag, "context": str(SANDBOX), "newest_bases": True,
@@ -137,7 +137,7 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
             if gone():
                 raise Gone()
             if not built:
-                say(f"🧱 Image built in {time.monotonic() - building:.0f} s: {tag}")  # LOG-26
+                line_told(f"🧱 Image built in {time.monotonic() - building:.0f} s: {tag}")  # LOG-26
             return built
         finally:
             # Built or not, before another session checks its own (INST-46).
@@ -284,9 +284,9 @@ class Carried:
                 raise Gone()
         state, there = self.run.state.get("container"), self._there()
         if state is None or state == "starting" and (there is None or there["state"] == "waiting"):
-            if there is not None:  # one that a run before left, or that was made as the daemon went and not started
-                if there["state"] == "running":
-                    raise Error("failed", f"the container {self.name} runs already: it is another run's")
+            # One that a run before left, or that was made as the daemon went and not started; not one that runs, which is another run's: the
+            # runtime says that the name is taken.
+            if there is not None and there["state"] != "running":
                 self.ask("workload.remove", {"name": self.name})
             status = self._started()
             if status:

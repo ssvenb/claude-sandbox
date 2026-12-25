@@ -36,7 +36,7 @@ LOGIN_MAX = 16 << 20  # and of a login file
 PIPE = 1 << 20  # bytes the pipe a tar goes through holds, where the kernel lets it
 
 
-def _say(value) -> None:
+def _answer(value) -> None:
     data = json.dumps(value).encode() + b"\n"
     while data:
         data = data[os.write(1, data):]
@@ -65,7 +65,7 @@ def entry(name: str, settings_dir: str | None = None, files: dict | None = None)
 def user_files() -> int:
     watched: dict = {}
     said, until = b"", 0.0
-    _say({"ready": True})
+    _answer({"ready": True})
     while True:
         if select.select([0], [], [], max(0.0, until - time.monotonic()))[0]:
             data = os.read(0, 1 << 16)
@@ -77,17 +77,17 @@ def user_files() -> int:
                 if "watch" in asked:
                     _watch(watched, asked["watch"], asked.get("seen"))
                 elif "look" in asked:
-                    _say({"look": asked["look"], "version": versions.version(asked["look"])})
+                    _answer({"look": asked["look"], "version": versions.version(asked["look"])})
                 elif "get" in asked:
                     try:
-                        _say({"get": asked["get"], **entry(asked["get"], asked.get("settings_dir"), asked.get("host_files"))})
+                        _answer({"get": asked["get"], **entry(asked["get"], asked.get("settings_dir"), asked.get("host_files"))})
                     except (Die, OSError) as e:
-                        _say({"get": asked["get"], "error": str(e)})
+                        _answer({"get": asked["get"], "error": str(e)})
         if time.monotonic() >= until:
             until = time.monotonic() + LOOK
             for path, file in watched.items():
                 if file.look():
-                    _say({"changed": path, "version": file.version})
+                    _answer({"changed": path, "version": file.version})
 
 
 def _watch(watched: dict, paths: list, seen: dict | None) -> None:
@@ -95,7 +95,7 @@ def _watch(watched: dict, paths: list, seen: dict | None) -> None:
     for path in paths:
         file = watched[path] = versions.Watched(path)
         if seen is not None and (path not in seen or seen[path] != file.version):
-            _say({"changed": path, "version": file.version})
+            _answer({"changed": path, "version": file.version})
 
 
 # --- user-tree ---------------------------------------------------------------------------------------------------
@@ -231,16 +231,16 @@ def user_login(path: str) -> int:
     try:
         folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     except FileNotFoundError:  # no file, and nothing to lock
-        _say({"file": None, "version": None, "fixed": f"there is no {directory}"})
+        _answer({"file": None, "version": None, "fixed": f"there is no {directory}"})
         return 0
     fcntl.flock(folder, fcntl.LOCK_EX)
     version = versions.version(path)  # before it is read (USR-09)
     data, fixed = _read(folder, name)
-    _say({"file": None if data is None else data.decode("utf-8", "replace"), "version": version, **({"fixed": fixed} if fixed else {})})
+    _answer({"file": None if data is None else data.decode("utf-8", "replace"), "version": version, **({"fixed": fixed} if fixed else {})})
     for line in sys.stdin:
         try:
             _write(folder, name, **json.loads(line)["write"])
-            _say({"ok": True, "version": versions.version(path)})
+            _answer({"ok": True, "version": versions.version(path)})
         except (Die, OSError) as e:
-            _say({"error": f"{name}: {e.strerror}" if isinstance(e, OSError) else str(e)})
+            _answer({"error": f"{name}: {e.strerror}" if isinstance(e, OSError) else str(e)})
     return 0

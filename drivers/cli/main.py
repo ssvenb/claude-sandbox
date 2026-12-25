@@ -96,13 +96,22 @@ def held_run(held, argv, opts, prog):
 
 
 def chat(held, argv, opts):
-    """The run `argv` asks for, as a chat session of the daemon's, its id printed: its exit status, once it has ended."""
+    """The run `argv` asks for, as a chat session of the daemon's, its id printed: its exit status, once it has ended, and what the run
+    printed that is no message of its chat: why it did not start, say."""
     args, of = named(argv, opts)
     started = held.chat(args, **of)
     if not started["new"]:
         say(f"▶  Run {of['run_id']} is running already, as this session:", file=sys.stderr)
-    say(started["session"]["id"])
-    return held.wait(started["session"]["id"])
+    sid = started["session"]["id"]
+    say(sid)
+    code = held.wait(sid)
+    try:
+        for event in held.snapshot(sid)["events"]:
+            if event["type"] == "boot":
+                say(event["text"].rstrip("\n"))
+    except sessions.NotFound:
+        pass  # deleted as it ended
+    return code
 
 
 def stop(held, s):

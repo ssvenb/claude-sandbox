@@ -289,6 +289,9 @@ class Held:
         self.asked.append(("wait", sid))
         return 4
 
+    def snapshot(self, sid):
+        return {"events": []}
+
     def find(self, name):
         return sessions.Sessions.find(self, name)
 

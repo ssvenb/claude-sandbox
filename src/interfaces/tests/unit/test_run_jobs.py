@@ -93,12 +93,15 @@ def test_the_mint_job_runs_a_timed_credentials_mint_of_a_plugin_or_the_agent(job
         run_jobs.mint("driver", "a", "c")
 
 
-def test_a_routes_provider_is_handed_its_options_as_data(monkeypatch):
-    """CPX-03: the provider's program and the route's options, as JSON on the job's command line."""
+@pytest.mark.parametrize("given", [None, {"entry": {"type": "api-key", "key": "k"}, "files": {}, "host_files": {}}])
+def test_a_routes_provider_is_handed_its_options_as_data(monkeypatch, given):
+    """CPX-03: the provider's program and the route's options, as JSON on the job's command line; the authentication they name, if any, on its
+    input alone (UPX-29)."""
     asked = []
-    monkeypatch.setattr(run_jobs.provider, "provide", lambda path, options: asked.append((path, options)) or {"headers": {}})
+    monkeypatch.setattr(run_jobs.provider, "provide", lambda *args: asked.append(args) or {"headers": {}})
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(given) if given else ""))
     assert run_jobs.credential_provider("/agents/a/host/credentials.py", '{"home": "/h --x"}') == {"headers": {}}
-    assert asked == [("/agents/a/host/credentials.py", {"home": "/h --x"})]
+    assert asked == [("/agents/a/host/credentials.py", {"home": "/h --x"}, given)]
 
 
 # --- a page command (SBX-22, MIR-07, MIR-13) -----------------------------------------------------------------

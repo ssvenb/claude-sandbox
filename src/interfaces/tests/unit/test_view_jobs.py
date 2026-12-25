@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from interfaces.driver.host import view_jobs, views
+from interfaces.driver.host import versions, view_jobs, views
 from support.plugins import worker_call
 from interfaces.plugin.host import plugins
 
@@ -51,7 +51,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
                                {"plugin": "tier", "name": "listed", "seconds": 120, "timeout": 30}]
     # The files the configuration was read from (POLL-05), each as it was then.
     assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings.json"), str(sb.tmp / "groups/test.json")}
-    assert said["files"][str(polled.file)][1] == polled.file.stat().st_size
+    assert said["files"] == {f: versions.version(f) for f in said["files"]}
     assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}" and said["agent"] == "claude"
 
 
@@ -296,9 +296,10 @@ def test_a_plugin_with_a_bash_host_side_is_refused_and_none_of_it_runs(sb, polle
     the file is never run."""
     ran = sb.tmp / "ran"
     (polled.root / "tier" / bash).write_text(f"touch '{ran}'\n")
-    assert job(sb, "catalog", "project") == {"error": (
-        f"Plugin 'tier' has a {bash} (plugins/tier/{bash}), which the sandbox does not run: "
-        "a plugin's host side is its plugin.py.")}
+    said = job(sb, "catalog", "project")
+    assert said["error"] == (f"Plugin 'tier' has a {bash} (plugins/tier/{bash}), which the sandbox does not run: "
+                             "a plugin's host side is its plugin.py.")
+    assert str(polled.file) in said["files"]  # a change to them is what may mend it (USR-09)
     assert not ran.exists()
 
 

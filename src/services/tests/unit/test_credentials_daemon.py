@@ -14,7 +14,7 @@ from support.poll import until
 from services.credentials.host import daemon as credentials_daemon
 from interfaces.service.host.credentials import Credentials, wrong_declaration
 from services.credentials.host.tokens import TokenError
-from services.interface.server import Error
+from services.interface.server import Error, jobs
 
 RUN = "0a1b2c"
 
@@ -328,8 +328,9 @@ def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(
     assert view.token("x", project="proj") == "v-2"
 
 
-def test_USR_09_with_no_users_executor_a_projects_token_is_reused_on(svc):
+def test_USR_09_with_no_users_executor_a_projects_token_is_reused_on(svc, monkeypatch):
     """Its configuration cannot be asked for then: it is what it was, as far as the service was told."""
+    monkeypatch.setattr(jobs, "CONNECT", 0.5)
     files = svc.executor.executor.files
     files.versions["/p.json"] = [1]
     svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": [1]}}}, "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
@@ -340,6 +341,22 @@ def test_USR_09_with_no_users_executor_a_projects_token_is_reused_on(svc):
     assert view.token("x", project="proj") == "v-1"
     with pytest.raises(TokenError, match="is not connected"):  # a project it knows nothing of
         view.token("x", project="another")
+
+
+def test_USR_09_a_users_executor_that_goes_as_it_is_asked_is_none(svc, monkeypatch):
+    """Regression: one connected as the service looked, and gone by its job, failed the request, though the token there was could be reused."""
+    monkeypatch.setattr(jobs, "CONNECT", 0.5)
+    svc.executor.executor.files.versions["/p.json"] = [1]
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": [1]}}}, "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
+    view, run = svc.as_("plugin:c"), svc.service.jobs.run
+    assert view.token("x", project="proj") == "v-1"
+
+    def goes(*args, **more):
+        svc.executor.close()
+        until(lambda: "executor" not in svc.service.jobs.executors)
+        return run(*args, **more)
+    monkeypatch.setattr(svc.service.jobs, "run", goes)
+    assert view.token("x", project="proj") == "v-1"
 
 
 def test_a_reused_token_is_kept_in_memory_alone(svc):

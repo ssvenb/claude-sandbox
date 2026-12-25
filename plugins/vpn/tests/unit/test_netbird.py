@@ -61,6 +61,10 @@ class Run:
     def die(self, message):
         raise Died(message)
 
+    def runtime(self, op):
+        assert op == "runtime.info"
+        return {"tun": True}
+
     def pass_feature(self, name):
         self.spec.append(f"feature:{name}")
 
@@ -76,13 +80,9 @@ class Run:
 
 
 @pytest.fixture
-def started(sb, monkeypatch, tmp_path):
-    """The vpn plugin's start(run) with one NetBird service (`service`, its auth "nb") and `env`, a
-    tun device there (TUN): its Run."""
-    tun = tmp_path / "tun"
-    tun.write_text("")
-    monkeypatch.setattr(vpn, "TUN", str(tun))
-
+def started(sb):
+    """The vpn plugin's start(run) with one NetBird service (`service`, its auth "nb") and `env`, its
+    host with a tun device: its Run."""
     def run(service, **env):
         r = Run({**sb.env, **env}, {"services": [{"type": "netbird", "auth": "nb", **service}]})
         vpn.start(r)

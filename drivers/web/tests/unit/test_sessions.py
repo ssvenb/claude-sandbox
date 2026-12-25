@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from domain import errors, plugins, sessions, state
+from support import plans
 from support.web import PNG
 
 from interfaces.driver.host import credentials, runs
@@ -20,10 +21,12 @@ from services.sandbox.host import sessions as service
 def holds(monkeypatch, session_daemon):
     """Sessions held by no holder: what the daemon would start is noted, what it tells it kept (`ctl`)."""
     holds = type("Holds", (list,), {})()
-    monkeypatch.setattr(service, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(service, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: holds.append(
+        (folder, [a for a in argv if a != "--planned"], cwd, env)))
     monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(state, "described", {})
+    plans.stand_in(monkeypatch)
     holds.real = session_daemon.of
     holds.all = session_daemon.all
     return holds

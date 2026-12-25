@@ -379,9 +379,17 @@ class Credentials(Service):
         """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no user's executor
         to ask, what it said last, as long as none of them is known to have changed (USR-09)."""
         known = self.catalogs.get(project)
-        if known is not None and known[1] and USERS not in self.jobs.executors and self.files.fresh(known[1], known[2]):
+
+        def goes_on() -> bool:
+            return known is not None and bool(known[1]) and USERS not in self.jobs.executors and self.files.fresh(known[1], known[2])
+        if goes_on():  # not asked for then: it would be waited for (JOB-06)
             return known[:2]
-        catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
+        try:
+            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
+        except Error:
+            if goes_on():  # it went meanwhile
+                return known[:2]
+            raise
         if not isinstance(catalog, dict) or "ok" not in catalog:
             why = catalog.get("error") if isinstance(catalog, dict) else None
             raise Error("failed", f"the project's catalog: {why or 'no answer'}")

@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from support import plans
 from support.harness import REPO
 
 sys.path.insert(0, str(REPO / "drivers/web"))
@@ -135,6 +136,7 @@ def chat(tmp_path, monkeypatch, session_daemon):
     docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
     monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
+    plans.stand_in(monkeypatch)  # of no project there is
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []

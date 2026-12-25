@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from support.records import keep
+from support import plans
 from support.harness import host_environment
 
 from interfaces.driver.host import runs, sessions
@@ -29,10 +30,23 @@ def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id(
 
 
 @pytest.fixture
-def asked(monkeypatch, tmp_path):
-    """The session daemon, as it is asked: what a start was given."""
-    asked = []
-    monkeypatch.setattr(client.Client, "call", lambda self, op, **args: asked.append((op, args)) or {"session": {"id": "x"}, "new": True})
+def plan(monkeypatch):
+    return plans.stand_in(monkeypatch)
+
+
+@pytest.fixture
+def asked(monkeypatch, plan):
+    """The session daemon, as it is asked: what a start was given; it has the sessions `.listed`."""
+    class Asked(list):
+        listed = []
+    asked = Asked()
+
+    def call(self, op, **args):
+        if op == "list":
+            return asked.listed
+        asked.append((op, args))
+        return {"session": {"id": "x"}, "new": True}
+    monkeypatch.setattr(client.Client, "call", call)
     return asked
 
 
@@ -43,7 +57,7 @@ def test_a_run_is_started_with_this_drivers_environment_and_what_makes_it_one_ru
     told = held.run("app", "resume", "0a1b2c", role="reviewer", branch="fix/x", info={"model": "fable"})
     assert told == {"session": {"id": "x"}, "new": True}
     [(op, args)] = asked
-    assert op == "start" and args["argv"] == sessions.command("app", "resume", "0a1b2c", "reviewer", "fix/x")
+    assert op == "start" and args["argv"] == [*sessions.command("app", "resume", "0a1b2c", "reviewer", "fix/x"), "--planned"]
     assert (args["cwd"], args["ui"], args["run_id"], args["key"]) == (str(Path.home()), "chat", "0a1b2c", "app/0a1b2c")
     assert args["meta"] == {"project": "app", "kind": "resume", "role": "reviewer", "branch": "fix/x"}
     assert args["info"] == {"model": "fable"} and args["prompt"] is None
@@ -56,9 +70,9 @@ def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_name
     held.run("", "run", "0a1b2c", role="lead", group="work")
     held.run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", env={"HOME": "/h"})
     [(_, lead), (_, child)] = asked
-    assert lead["key"] == "@work/0a1b2c" and lead["argv"] == sessions.command("", "run", "0a1b2c", "lead", group="work")
+    assert lead["key"] == "@work/0a1b2c" and lead["argv"] == [*sessions.command("", "run", "0a1b2c", "lead", group="work"), "--planned"]
     assert lead["meta"] == {"project": "", "kind": "run", "role": "lead", "branch": "", "group": "work"}
-    assert child["key"] == "app/abcdef" and child["argv"][-2:] == ["--parent", "0a1b2c"]
+    assert child["key"] == "app/abcdef" and child["argv"][-3:-1] == ["--parent", "0a1b2c"]
     assert child["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "parent": "0a1b2c"}
     assert child["env"] == {"HOME": "/h"}  # its starter's, given: an orchestrator's server hands its own run's less
     assert sessions.key("", "0a1b2c", "work") == "@work/0a1b2c"
@@ -77,7 +91,7 @@ def test_a_run_given_a_base_is_started_with_it_and_keeps_it_in_its_meta(asked, t
     held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "abcdef", role="coder", base="fix/by-hand")
     [(_, args)] = asked
-    assert args["argv"][-2:] == ["--base", "fix/by-hand"] and args["meta"]["base"] == "fix/by-hand"
+    assert args["argv"][-3:-1] == ["--base", "fix/by-hand"] and args["meta"]["base"] == "fix/by-hand"
     for bad in (dict(branch="fix/x", base="dev"), dict(base="a..b")):
         with pytest.raises(ValueError, match="a base is a branch's name"):
             held.run("app", "run", "abcdef", **bad)
@@ -90,7 +104,7 @@ def test_a_run_given_a_target_is_started_with_it_and_keeps_it_in_its_meta(asked,
     held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "abcdef", role="coder", branch="fix/x", target="lead/x")
     [(_, args)] = asked
-    assert args["argv"][-2:] == ["--target", "lead/x"] and args["meta"]["target"] == "lead/x"
+    assert args["argv"][-3:-1] == ["--target", "lead/x"] and args["meta"]["target"] == "lead/x"
     with pytest.raises(ValueError, match="a target is a branch's name"):
         held.run("app", "run", "abcdef", target="a..b")
 
@@ -160,7 +174,7 @@ def test_a_run_in_a_terminal_starts_where_this_process_is_with_its_arguments_and
                   title="fix it", size=[30, 100])
     held.terminal(["--resume", "ffffff"], kind="resume", run_id="ffffff")  # no project: the directory it is run in
     [(_, first), (_, second)] = asked
-    assert first["argv"] == [*runs.command(), "--project", "app", "--task", "fix it", "--run-id", "0a1b2c"]
+    assert first["argv"] == [*runs.command(), "--project", "app", "--task", "fix it", "--run-id", "0a1b2c", "--planned"]
     assert (first["ui"], first["cwd"], first["run_id"], first["key"], first["title"], first["size"]) == (
         "terminal", str(tmp_path), "0a1b2c", "app/0a1b2c", "fix it", [30, 100])
     assert first["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "cwd": str(tmp_path)}
@@ -199,45 +213,32 @@ def test_a_per_run_branch_is_its_runs_and_one_of_its_own_not_known_yet_is_held_b
     assert set(sessions.demo_locks("app", "ffffff", "fix/x-0a1b2c")) == {"demo app branch fix/x-0a1b2c"}  # no per-run branch
 
 
-@pytest.fixture
-def demo(monkeypatch):
-    """runs.demo stood in for: whether the run would have a demo, and what it was asked."""
-    class Asked(list):
-        has = True
-    demo = Asked()
-
-    def answer(project="", role="", group="", run_id="", resume=False, sets=None, env=None):
-        demo.append((project, role, group, run_id, resume, sets))
-        return demo.has, role or "coder"
-    monkeypatch.setattr(runs, "demo", answer)
-    return demo
-
-
-def test_a_session_with_a_demo_says_so_and_holds_its_branchs_demo_lock(asked, demo, tmp_path):
+def test_a_session_with_a_demo_says_so_and_holds_its_branchs_demo_lock(asked, plan, tmp_path):
     """DEV-81: a new run's branch, a resumed one's; whichever driver starts it, the daemon is asked with its locks."""
+    plan.demo = True
     held = sessions.connect({"HOME": str(tmp_path)})
     held.run("app", "run", "0a1b2c", role="coder", branch="fix/x")
     held.run("app", "resume", "ffffff", role="coder", env={"HOME": "/h"})
-    demo.has = False
+    plan.demo = False
     held.run("app", "run", "abcdef", role="reviewer", branch="fix/x")
     held.run("", "run", "012345", role="lead", group="work")
     [(_, first), (_, resumed), (_, plain), (_, lead)] = asked
     assert first["meta"]["demo"] is True and first["locks"] == sessions.demo_locks("app", "0a1b2c", "fix/x")
-    assert resumed["locks"] == sessions.demo_locks("app", "ffffff") and demo[1] == ("app", "coder", "", "ffffff", True, None)
+    assert resumed["locks"] == sessions.demo_locks("app", "ffffff") and (plan[1][0]["resume"], plan[1][1]) == (True, {"HOME": "/h"})
     assert "demo" not in plain["meta"] and plain["locks"] == {}  # DEV-89: none held, none asked for
     assert lead["locks"] == {}
 
 
-def test_a_run_in_a_terminal_with_a_demo_holds_its_branchs_lock_under_its_projects_name(asked, demo, monkeypatch, tmp_path):
+def test_a_run_in_a_terminal_with_a_demo_holds_its_branchs_lock_under_its_projects_name(asked, plan, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    plan.demo, plan.role = True, "coder"
     held = sessions.connect({"HOME": str(tmp_path)})
-    held.terminal(["--project", "app", "--branch", "fix/x", "--run-id", "0a1b2c"], project="app", run_id="0a1b2c", branch="fix/x",
-                  sets={"A": "1"})
+    held.terminal(["--project", "app", "--branch", "fix/x", "--run-id", "0a1b2c", "--set", "A=1"], project="app", run_id="0a1b2c", branch="fix/x")
     monkeypatch.setenv("PROJECT_CONFIG_FILE", str(tmp_path / "web.json"))
     held.terminal(["--run-id", "ffffff"], run_id="ffffff", branch="fix/x")  # the project's file names it
     [(_, first), (_, second)] = asked
     assert first["locks"] == sessions.demo_locks("app", "0a1b2c", "fix/x") and first["meta"]["role"] == "coder"  # the role it takes
-    assert demo[0] == ("app", "", "", "0a1b2c", False, {"A": "1"})
+    assert plan[0][0]["set"] == {"A": "1"}
     assert second["locks"] == sessions.demo_locks("web", "ffffff", "fix/x")
 
 
@@ -278,6 +279,57 @@ def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(ask
     keep(env, "0a1b2c", {"agent": "claude", "profile": "", "model": "", "effort": ""})
     held.run("app", "resume", "0a1b2c", env=env)
     assert [a.get("model") for _, a in asked] == ["claude-fable-5-2", None]
+
+
+# --- a start's plan (USR-02) --------------------------------------------------------------------------------
+
+def test_USR_02_a_start_brings_its_runs_plan_and_there_is_none_where_it_cannot_be_worked_out(asked, plan, tmp_path, monkeypatch):
+    """Worked out here, from the arguments its process is started with and the environment it is started with; refused before the daemon hears of it."""
+    held = sessions.connect({"HOME": str(tmp_path)})
+    held.run("app", "run", "0a1b2c", role="coder", env={"HOME": "/h"})
+    [(_, start)] = asked
+    [(opts, env)] = plan
+    assert (opts["project"], opts["run_id"], opts["role"], opts["chat"], env) == ("app", "0a1b2c", "coder", True, {"HOME": "/h"})
+    assert start["plan"]["run"]["env"]["SANDBOX_ROLE"] == "coder"
+    monkeypatch.undo()
+    with pytest.raises(ValueError, match="No project 'nope'"):
+        sessions.planned(["--project", "nope", "--run-id", "0a1b2c"], {"HOME": str(tmp_path), "PATH": os.environ["PATH"]})
+    with pytest.raises(ValueError, match="Unknown argument: --bogus"):
+        sessions.planned(["--bogus"], {})
+
+
+def test_a_run_that_has_a_live_session_is_handed_that_one_without_a_plan(asked, plan, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    asked.listed = [{"id": "ended", "key": "app/0a1b2c", "exit": 0}, {"id": "live", "key": "app/0a1b2c", "exit": None}]
+    held = sessions.connect({"HOME": str(tmp_path)})
+    for told in (held.run("app", "resume", "0a1b2c"), held.terminal(["--resume", "0a1b2c"], project="app", run_id="0a1b2c"),
+                 held.chat(["--chat"], project="app", run_id="0a1b2c")):
+        assert told == {"session": asked.listed[1], "new": False}
+    assert asked == [] and plan == []
+
+
+def test_INST_111_a_chat_of_ones_own_is_a_session_waited_for_to_its_end(asked, tmp_path, monkeypatch):
+    """A daemon that goes meanwhile is asked again; the exit status as a shell has it."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sessions, "AGAIN", 0.01)
+    held = sessions.connect({"HOME": str(tmp_path)})
+    held.chat(["--project", "app", "--run-id", "0a1b2c", "--chat"], project="app", run_id="0a1b2c")
+    [(_, start)] = asked
+    assert start["ui"] == "chat" and start["argv"][-2:] == ["--chat", "--planned"]
+    live, other = {"id": "x", "exit": None}, {"id": "y", "exit": 0}
+    watched = [sessions.Failed("away"), [{"ok": [live, other]}], [{"ok": [live]}, {"session": other}, {"session": {**live, "exit": -9}}]]
+
+    def watch(self):
+        said = watched.pop(0)
+        if isinstance(said, Exception):
+            raise said
+        return iter(said)
+    monkeypatch.setattr(sessions.Sessions, "watch", watch)
+    assert held.wait("x") == 137 and watched == []
+    for gone in ([{"ok": [other]}], [{"ok": [live]}, {"gone": "x"}]):
+        watched.append(gone)
+        with pytest.raises(sessions.NotFound, match="session x was deleted"):
+            held.wait("x")
 
 
 # --- the sandbox service, which no driver starts ---------------------------------------------------

@@ -63,7 +63,8 @@ def test_CRED_15_a_view_is_never_answered_with_a_runs_token(run, github_api):
 def test_CRED_12_TOK_73_a_views_token_is_minted_again_once_its_40_minutes_are_up(run, github_api, faketime,
                                                                                credentials_service):
     """CRED-12, TOK-73: the credentials service's clock 39 minutes on, the token is still reused; 41
-    minutes on, minted again."""
+    minutes on, minted again. Nobody touches the settings files after the first view: one written again,
+    even as it was, counts as changed (USR-05), and the token would be minted again for that."""
     assert credentials_service is not None and credentials_service.daemon is not None, \
         "CRED-12: no credentials service's daemon in this checkout"
     credentials_service.restart(**faketime.env)
@@ -71,8 +72,8 @@ def test_CRED_12_TOK_73_a_views_token_is_minted_again_once_its_40_minutes_are_up
     first = view_token(run, config)
     faketime.set("+39m")
     time.sleep(2)  # libfaketime reads its file again at most once a second
-    assert view_token(run, config) == first and len(REPO_TOKENS(github_api)) == 1, "reused for less than 40 minutes"
+    assert view_token(run, write=False) == first and len(REPO_TOKENS(github_api)) == 1, "reused for less than 40 minutes"
     faketime.set("+41m")
     time.sleep(2)
-    again = view_token(run, config)
+    again = view_token(run, write=False)
     assert again != first and len(REPO_TOKENS(github_api)) == 2, "CRED-12: reused past its 40 minutes"

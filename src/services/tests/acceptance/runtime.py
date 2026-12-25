@@ -18,20 +18,18 @@ service's `runtime` and `register_container`, spoken to on the service's socket 
 
 What runs behind it is the port's one backend, stood in for: the user's own docker
 (tests/stubs/fake_docker.py, through support.harness, with the `logs`, and the refusal of a container
-that is not there, that a real one has), or a Docker broker's socket (Broker) that keeps what it is
-asked."""
+that is not there, that a real one has), or a Docker broker's socket (acceptance/broker_stub.py) that
+keeps what it is asked."""
 from __future__ import annotations
 
 import json
-import socket
 import sys
-import tempfile
-import threading
 import time
 from pathlib import Path
 
 from support.harness import REPO, FakeDocker, Sandbox
 
+from acceptance.broker_stub import Broker  # noqa: F401  the tests'
 from acceptance.services import SANDBOX, Daemon, ask, let_go, open_run, prepare
 
 RUN = "0a1b2c-1a2b3c4d"  # a run's id on the services
@@ -59,47 +57,6 @@ if args[:1] in (["exec"], ["logs"]):
         said("\\n".join(lines if tail == "all" else lines[-int(tail):]), 0)
 os.execv(sys.executable, [sys.executable, %r, *args])
 """
-
-
-class Broker:
-    """A stand-in for the Docker broker (layer 1): a unix socket that keeps each operation asked on it
-    (`.asked`) and answers the few these tests need."""
-
-    ANSWERS = {"sandbox.list": [], "image.list": [], "host.info": {"runtimes": ["runc", "sysbox-runc"], "version": "28.0.4", "tun": False, "kvm": 4242}}
-
-    def __init__(self):
-        self.folder = Path(tempfile.mkdtemp(prefix="br-", dir="/tmp"))
-        self.path, self.asked = self.folder / "broker.sock", []
-        self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(str(self.path))
-        self.server.listen(16)
-        threading.Thread(target=self._accept, daemon=True).start()
-
-    def _accept(self):
-        while True:
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
-                return
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
-
-    def _serve(self, conn):
-        with conn, conn.makefile("rb") as f:
-            try:
-                asked = json.loads(f.readline() or b"null")
-                if not isinstance(asked, dict):
-                    return
-                self.asked.append(asked.get("op"))
-                known = self.ANSWERS.get(asked.get("op"))
-                said = {"error": "not here", "refused": True} if known is None else {"result": known}
-                conn.sendall(json.dumps(said).encode() + b"\n")
-            except (OSError, ValueError):
-                return
-
-    def close(self):
-        self.server.close()
-        self.path.unlink(missing_ok=True)
-        self.folder.rmdir()
 
 
 class Port:

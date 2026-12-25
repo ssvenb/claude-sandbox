@@ -1,0 +1,267 @@
+"""The checks of stage 4's part 4.2 on the code (REQUIREMENTS.md › Services › A run's plan and the user's own files): what
+`tests/unit/test_architecture.py` fails on, naming the file and the line, and `tests/unit/test_manifests.py`, naming the
+manifest and the entry:
+
+    USR-01   code of a service, of a run's process or of a run's executor (its job: the plugins' and the agent's hooks) that
+             reads the settings directory, the projects directory or a path a setting names, other than in its plan
+    USR-08   a `hostFiles` entry, of a manifest or of the core's kernel.json, without a variable, of another kind than `file` and `directory`, or of a variable that
+             another manifest declares
+
+Read through the checks themselves, as test_service_contracts.py reads SVC-82's: a copy of this checkout (architecture.py) with
+stand-ins, and the check run on it. Two copies for each check, made once for the module:
+- BREAKING: every stand-in below with its breaking line;
+- ALLOWED: the same stand-ins, each with a line in its place that does the like and may (same files, same line numbers), and
+  what these requirements do not hold: a driver, a comment, a docstring and test code that do or name all of it.
+The check passes on ALLOWED, so what it fails on in BREAKING is those lines.
+
+The run's process and the run's job are known here by the modules that are theirs in the driver interface today: `run_job.py` (the run
+as its process has it) and `stages.py` (its job's hooks)."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from support.harness import REPO
+
+from acceptance import architecture as arch
+
+# A run's hook finds its plan's files by the variables the plan sets (USR-03): these are what it may open.
+PLANNED = 'open(os.path.join(run.env["SANDBOX_SETTINGS_DIR"], "auth.json")).read()'
+AT_HOME = 'Path(run.env["HOME"], ".config/claude-sandbox", "%s")'
+ENVIRONMENT = '(Path.home() / ".config/claude-sandbox/environment").read_text()'  # a service's, for CLAUDE_SANDBOX_LOG (SVC-07)
+
+# {id: (the stand-in's file, or "plugin" or "agent" for a plugin's or an agent's own start(run), or "+" and a file of the
+# checkout's own that it is appended to; its breaking line, the line in its place)}
+STAND_INS = {
+    # a service: the settings directory by its variable, or at its default place; opened, or looked at for a change
+    "service-the-authentication-file": ("src/services/credproxy/host/stand_in_usr.py",
+                                        'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()',
+                                        'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))'),
+    "service-the-authentication-file-of-a-runs-environment": ("src/services/credproxy/host/stand_in_usr_b.py",
+                                                              'env = {}; open(os.path.join(env.get("SANDBOX_SETTINGS_DIR"), "auth.json")).read()',
+                                                              'env = {}; print(os.path.join(env.get("SANDBOX_SETTINGS_DIR"), "auth.json"))'),
+    "service-the-settings-at-their-place": ("src/services/poll/host/stand_in_usr.py",
+                                            '(Path.home() / ".config/claude-sandbox/settings.json").read_text()', ENVIRONMENT),
+    "service-a-look-at-a-projects-file": ("src/services/poll/host/stand_in_usr_b.py",
+                                          'os.stat(os.path.expanduser("~/.config/claude-sandbox/projects/p.json"))',
+                                          'str(os.path.expanduser("~/.config/claude-sandbox/projects/p.json"))'),
+    "service-the-projects-listed": ("src/services/credentials/host/stand_in_usr.py",
+                                    'os.listdir(Path.home() / ".config/claude-sandbox" / "projects")', ENVIRONMENT),
+    # the run's process and the run's job, in the driver interface
+    "runs-process-the-authentication-file": ("+src/interfaces/driver/host/run_job.py",
+                                             'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()',
+                                             'print(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))'),
+    "runs-process-the-settings-at-their-place": ("+src/interfaces/driver/host/stages.py",
+                                                 '(Path.home() / ".config/claude-sandbox/roles.json").read_text()',
+                                                 'str(Path.home() / ".config/claude-sandbox/roles.json")'),
+    # a run's hooks: past the variables of the plan, by the place the files have on the user's machine
+    "hook-the-authentication-file-at-its-place": ("plugin", AT_HOME % "auth.json" + ".read_text()", PLANNED),
+    "hook-the-projects-directory": ("plugin", f"list({AT_HOME % 'projects'}.iterdir())", f"str({AT_HOME % 'projects'})"),
+    "agents-hook-the-authentication-file-at-its-place": ("agent", AT_HOME % "auth.json" + ".read_text()", PLANNED),
+    # a path a setting names, which the plan does not carry: its manifest declares no `hostFiles` of it (SETTING, below)
+    "hook-a-path-a-setting-names": ("plugin+setting", 'open(os.path.join(run.env["{var}"], "ca.pem")).read()',
+                                    'run.pass_value("WHERE", run.env["{var}"])'),
+    "agents-hook-a-path-a-setting-names": ("agent+setting", 'os.listdir(run.env["{var}"])', 'run.pass_value("WHERE", run.env["{var}"])'),
+}
+
+UNCHECKED = '''"""Reads ~/.config/claude-sandbox/auth.json, or auth.json in SANDBOX_SETTINGS_DIR."""
+
+
+def main():
+    """open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))"""
+    # Path.home() / ".config/claude-sandbox/projects"
+    return None
+'''
+TEST_CODE = '''import os
+from pathlib import Path
+
+
+def test_x():
+    assert not (Path.home() / ".config/claude-sandbox/auth.json").exists()
+    assert not os.path.exists(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))
+'''
+# What may open them, in both copies: a driver (it works out the plan, USR-02).
+DRIVERS_LINE = 'open(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json")).read()'
+
+
+def variable(key: str) -> str:
+    return "STAND_IN_" + key.upper().replace("-", "_").replace("'", "") + "_DIR"
+
+
+def declared(root, kind: str, name: str, var: str, host_files: bool) -> None:
+    """The stand-in's manifest with a setting that names a path by the variable `var`, and with `host_files` the entry of `hostFiles`
+    that has the plan carry it (USR-03)."""
+    file = root / kind / name / ("plugin.json" if kind == "plugins" else "agent.json")
+    manifest = json.loads(file.read_text())
+    manifest["settings"] = [{"key": "dir", "env": var, "type": "path", "label": "Directory", "description": "A stand-in's (USR-01)."}]
+    if host_files:
+        manifest["hostFiles"] = [{"env": var, "default": f"/usr/share/{name}", "kind": "directory"}]
+    file.write_text(json.dumps(manifest))
+
+
+def build(root, breaking: bool) -> dict[str, arch.Placed]:
+    """The stand-ins in the copy at `root`: {id: where its line is}."""
+    placed = {}
+    for key, (rel, line, instead) in STAND_INS.items():
+        said, name, var = (line if breaking else instead), f"usr01-{key}", variable(key)
+        said = said.replace("{var}", var)
+        kind, _, setting = rel.partition("+")
+        if kind in ("plugin", "agent"):
+            placed[key] = (arch.plugin if kind == "plugin" else arch.agent)(root, name, said)
+            if setting:
+                declared(root, f"{kind}s", name, var, host_files=False)
+        else:
+            placed[key] = arch.append(root, rel[1:], said) if rel.startswith("+") else arch.module(root, rel, said)
+    # In both copies: a hook that opens what a setting names where its manifest has the plan carry it.
+    arch.plugin(root, "usr01-planned", 'open(os.path.join(run.env["STAND_IN_PLANNED_DIR"], "ca.pem")).read()')
+    declared(root, "plugins", "usr01-planned", "STAND_IN_PLANNED_DIR", host_files=True)
+    arch.module(root, "drivers/web/infra/stand_in_usr.py", DRIVERS_LINE)
+    arch.plugin(root, "usr01-unchecked", "pass")
+    arch.write(root / "plugins/usr01-unchecked/host/reach.py", UNCHECKED)
+    arch.write(root / "plugins/usr01-unchecked/tests/unit/test_reach.py", TEST_CODE)
+    return placed
+
+
+@pytest.fixture(scope="module")
+def allowed(tmp_path_factory):
+    root = arch.copy_checkout(tmp_path_factory.mktemp("allowed"))
+    return build(root, breaking=False), arch.run_check(root)
+
+
+@pytest.fixture(scope="module")
+def breaking(tmp_path_factory):
+    root = arch.copy_checkout(tmp_path_factory.mktemp("breaking"))
+    return build(root, breaking=True), arch.run_check(root)
+
+
+def test_USR_01_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(allowed):
+    """USR-01: a service that hands on the settings directory's path as a text or reads the environment file; a hook that opens
+    auth.json in the plan's settings directory (SANDBOX_SETTINGS_DIR), or what `hostFiles` had the plan carry; a driver that opens
+    the user's files; and comments, docstrings and test code that name them, pass the check."""
+    _, verdict = allowed
+    assert verdict.code == 0, verdict.out[-6000:]
+
+
+@pytest.mark.parametrize("key", STAND_INS)
+def test_USR_01_the_check_fails_naming_the_file_and_the_line(key, breaking):
+    """USR-01: a service, the run's process or the run's job that opens, lists or looks at the settings directory or the
+    projects directory (by its variable, or at its place under HOME), and a plugin's or the agent's hook that does so past its plan,
+    or opens a path a setting names that `hostFiles` does not declare: the check fails, naming the file and the line."""
+    placed, verdict = breaking
+    where, line = placed[key], STAND_INS[key][1]
+    assert verdict.code != 0, f"USR-01: the check passes, though {where.path}:{where.line} has `{line}`"
+    assert verdict.names(where.path, where.line), (
+        f"USR-01: the check does not name {where.path}:{where.line} (`{line}`):\n"
+        + "\n".join(s for s in verdict.out.splitlines() if where.path in s)[-3000:])
+
+
+def test_USR_01_the_check_names_nothing_that_may(breaking):
+    """USR-01: beside the lines that break it, the check of BREAKING names neither the driver nor the hook whose manifest has
+    the plan carry what it opens."""
+    _, verdict = breaking
+    assert verdict.code != 0, "USR-01: the check passes on the breaking stand-ins"
+    for path in ("drivers/web/infra/stand_in_usr.py", "plugins/usr01-planned/plugin.py", "plugins/usr01-unchecked/"):
+        named = [s for s in verdict.out.splitlines() if f"{path}:" in s or (path.endswith("/") and path in s and ".py:" in s)]
+        assert not named, f"USR-01: {path} is named, which may:\n" + "\n".join(named)[:2000]
+
+
+# --- USR-08 ----------------------------------------------------------------------------------------------------------------
+
+MANIFESTS = "tests/unit/test_manifests.py"
+# {id: the `hostFiles` entry, its default a text of its own by which a failure's message can name an entry that has no variable}
+ENTRIES = {
+    "no-variable": {"default": "/stand-in/no-variable", "kind": "file"},
+    "an-empty-variable": {"env": "", "default": "/stand-in/an-empty-variable", "kind": "file"},
+    "another-kind": {"env": "STAND_IN_SOCKET", "default": "/stand-in/another-kind", "kind": "socket"},
+    "no-kind": {"env": "STAND_IN_NO_KIND", "default": "/stand-in/no-kind"},
+    "another-plugins-host-file": {"env": "STAND_IN_SHARED", "default": "/stand-in/another-plugins-host-file", "kind": "file"},
+    "the-cores-host-file": {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "/stand-in/the-cores-host-file", "kind": "file"},
+    "another-agents-setting": {"env": "CLAUDE_HOME_DIR", "default": "/stand-in/another-agents-setting", "kind": "directory"},
+}
+
+
+# And entries of the core's own (USR-11's file is declared there), each of which is none.
+KERNEL = "src/interfaces/driver/host/kernel.json"
+CORES = {
+    "no-variable": {"default": "/stand-in/kernel/no-variable", "kind": "file"},
+    "another-kind": {"env": "STAND_IN_KERNEL_SOCKET", "default": "/stand-in/kernel/another-kind", "kind": "socket"},
+}
+
+
+def with_host_files(root, name: str, *entries: dict, settings=(), kind: str = "plugins") -> str:
+    """A stand-in plugin (or, `kind` "agents", an agent) whose manifest is well formed but for `entries`, its `hostFiles`: its path."""
+    rel = f"{kind}/{name}/{'plugin' if kind == 'plugins' else 'agent'}.json"
+    arch.write(root / rel, json.dumps({"name": name, "title": f"Stand-in {name}", "description": "A stand-in (USR-08).", "priority": 50,
+                                       "settings": list(settings), "hostFiles": list(entries)}))
+    return rel
+
+
+def check_manifests(root) -> arch.Verdict:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)  # the check reads the scripts' modes in git too
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "COV_"))}
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-vv", "--tb=short", "-p", "no:cacheprovider", MANIFESTS], cwd=root,
+                          env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    return arch.Verdict(done.returncode, done.stdout + done.stderr)
+
+
+@pytest.fixture(scope="module")
+def manifests(tmp_path_factory):
+    """({id: its manifest}, the check on the checkout with every entry of ENTRIES, each in a manifest of its own)."""
+    root = arch.copy_checkout(tmp_path_factory.mktemp("manifests"))
+    with_host_files(root, "usr08-owner", {"env": "STAND_IN_SHARED", "default": "/stand-in/owner", "kind": "file"})
+    placed = {key: with_host_files(root, f"usr08-{key}", entry) for key, entry in ENTRIES.items()}
+    kernel = json.loads((root / KERNEL).read_text())
+    kernel["hostFiles"] = [*kernel.get("hostFiles", []), *CORES.values()]
+    (root / KERNEL).write_text(json.dumps(kernel))
+    return placed, check_manifests(root)
+
+
+def test_USR_08_the_check_passes_on_entries_of_both_kinds_and_on_a_setting_of_the_manifests_own(tmp_path):
+    """USR-08: a manifest whose `hostFiles` declare a file and a directory, one by the variable of a setting of its own (the user
+    says where it is, as ca-certs' directory), passes."""
+    root = arch.copy_checkout(tmp_path / "sound")
+    with_host_files(root, "usr08-sound", {"env": "STAND_IN_FILE", "default": "~/.config/stand-in.json", "kind": "file"},
+                    {"env": "STAND_IN_DIR", "default": "/usr/share/stand-in", "kind": "directory"},
+                    settings=[{"key": "dir", "env": "STAND_IN_DIR", "type": "path", "label": "Directory"}])
+    verdict = check_manifests(root)
+    assert verdict.code == 0, verdict.out[-6000:]
+
+
+@pytest.mark.parametrize("key", ENTRIES)
+def test_USR_08_an_entry_that_is_none_fails_the_check_naming_the_manifest_and_the_entry(key, manifests):
+    """USR-08: an entry that names no variable, a kind other than `file` and `directory`, or a variable another manifest
+    declares (in its `hostFiles`, the core's kernel.json among them, or as a setting's): the check fails, naming the manifest and the entry (its variable, or the
+    default path of one that has none)."""
+    placed, verdict = manifests
+    entry, name = ENTRIES[key], f"usr08-{key}"
+    assert verdict.code != 0, f"USR-08: the check passes, though {placed[key]} has the entry {entry}"
+    found = [s for s in verdict.out.splitlines() if name in s and (entry["default"] in s or entry.get("env") and entry["env"] in s)]
+    assert found, f"USR-08: no line of the check names {placed[key]} and its entry {entry}:\n" \
+        + "\n".join(s for s in verdict.out.splitlines() if name in s)[-3000:]
+
+
+@pytest.mark.parametrize("key", CORES)
+def test_USR_08_an_entry_of_the_cores_that_is_none_fails_the_check_naming_it(key, manifests):
+    """USR-08: the core's kernel.json is one of the manifests: an entry of its `hostFiles` that names no variable, or another kind, fails the check, naming the
+    kernel and the entry."""
+    _, verdict = manifests
+    entry = CORES[key]
+    assert verdict.code != 0, f"USR-08: the check passes, though {KERNEL} has the entry {entry}"
+    found = [s for s in verdict.out.splitlines() if "kernel" in s.replace(entry["default"], "") and (entry["default"] in s or entry.get("env") and entry["env"] in s)]
+    assert found, f"USR-08: no line of the check names the kernel and its entry {entry}:\n" \
+        + "\n".join(s for s in verdict.out.splitlines() if "/stand-in/kernel" in s)[-3000:]
+
+
+def test_USR_11_USR_08_the_core_alone_declares_googles_application_default_credentials():
+    """USR-11: the core's kernel.json declares the file once, with the type of the entry that has a run get it; no plugin's or agent's manifest does."""
+    declared = json.loads((REPO / KERNEL).read_text()).get("hostFiles", [])
+    assert [e for e in declared if e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS"] == [
+        {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "~/.config/gcloud/application_default_credentials.json", "kind": "file",
+         "authType": "gcp-service-account"}], f"USR-11: {KERNEL} declares {declared}"
+    others = [str(f.relative_to(REPO)) for kind in ("plugins/*/plugin.json", "agents/*/agent.json") for f in REPO.glob(kind)
+              if any(e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS" for e in json.loads(f.read_text()).get("hostFiles", []))]
+    assert not others, f"USR-11: declared by {others} too"

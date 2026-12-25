@@ -15,8 +15,8 @@ or was interrupted) has the stage finish(): its exit hooks run, once each.
 
 A SIGHUP, SIGINT or SIGTERM is acted on at once, whatever the stage is doing (a hook, what a hook
 started): the process's handler raises (runs.py's take_signals: SystemExit, KeyboardInterrupt for
-SIGINT), which brings it to finish() (PLG-41). While the run waits for its container the Docker
-container program is handed such a signal (container.py), and the run goes on to finish() once the
+SIGINT), which brings it to finish() (PLG-41). While the run waits for its container that
+is handed such a signal (container.py), and the run goes on to finish() once the
 container is gone, or soon after. While the exit hooks run, such a signal waits for them: once the last has
 returned, it acts, and the process ends (PLG-42). One that comes as finish() begins, before it holds
 signals, does not keep the exit hooks from running: they run, then it acts. On a SIGKILL no exit

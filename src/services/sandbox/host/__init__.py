@@ -6,8 +6,8 @@ hand it to its container.
                  containers tied to a session (SBX-11..SBX-16), what the driver interface keeps (SBX-17..SBX-19)
     sessions.py  the sessions, each under its holder.py
     spec.py      a run's one spec, and what a hook may pass it
-    sandbox.py   the container program, in the run's process tree: the run's image built, its container
-                 started (SBX-03, SBX-10)
+    planned.py   the files of a run's plan, laid out for its jobs
+    sandbox.py   the run's image built, its container started and carried to who asks for it (SBX-03, SBX-10)
 
 What a caller of the service uses is the service client's (src/interfaces/service/host/sandbox.py,
 helpers.py). Only the services use layer 2 (src/orchestration: the runtime port and the storage port).

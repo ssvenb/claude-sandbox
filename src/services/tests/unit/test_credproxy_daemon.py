@@ -3,6 +3,7 @@ its typed wrappers (client.py, SVC-48): a run's route sets served and stopped (C
 `${VAR}`s and proxy variables from the serving run's environment (CPX-02, UPX-25, UPX-41), a
 provider's headers from a job of the run's, reused as its answer says (CPX-03..CPX-05)."""
 import http.client
+import io
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ import pytest
 
 from acceptance.services import prepare, token
 from interfaces.driver.host import views
+from support.poll import until
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from interfaces.service.host.credproxy import CredentialProxy, Error
@@ -299,9 +301,9 @@ def test_an_upstreams_variables_expand_from_the_environment_named(value, expecte
 
 # --- CPX-03..CPX-05: a provider, as a job of the run's --------------------------------------------------
 
-def provided(svc, upstream, identity=f"agent:mine@{RUN}"):
+def provided(svc, upstream, identity=f"agent:mine@{RUN}", options=None):
     svc.open()
-    auth = {"provider": "/checkout/agents/mine/provider.py", "options": {"a": 1}}
+    auth = {"provider": "/checkout/agents/mine/provider.py", "options": options or {"a": 1}}
     said = svc.as_(identity).serve("mine", [route(upstream.url, auth=auth)], svc.env)
     return said["sandbox"] + "/api.sock"
 
@@ -334,24 +336,46 @@ def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
     assert len(svc.jobs) == 2
 
 
-def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_names_changes(svc, upstream, tmp_path):
-    """CPX-03, AGT-13: reused for the time its answer gives, but not once its login file changed."""
-    login = tmp_path / "login.json"
-    login.write_text("one")
-    svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600, "files": [str(login)]}
+def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_names_changes(svc, upstream, play):
+    """CPX-03, AGT-13, USR-05: reused for the time its answer gives, but not once the user's executor told that its login file changed."""
+    files = play("credproxy", None).executor.files
+    svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600, "files": {"/login.json": files.other}}
     sock = provided(svc, upstream)
     get(sock)
     get(sock)
     assert len(svc.jobs) == 1
-    login.write_text("two")
+    changed(svc, files, "/login.json", "two")
     get(sock)
     assert len(svc.jobs) == 2
-    svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 0.2, "files": []}
-    login.write_text("three")
+    svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 0.2, "files": {}}
+    changed(svc, files, "/login.json", "three")
     get(sock)
     time.sleep(0.3)
     get(sock)
     assert len(svc.jobs) == 4
+
+
+def changed(svc, files, path, version):
+    """The user's executor has told the service that the file is another."""
+    before = svc.service.files.mark()
+    until(lambda: files.watched == {path})
+    files.changed(path, version)
+    until(lambda: svc.service.files.mark() > before)
+
+
+def test_UPX_29_a_providers_authentication_is_handed_it_with_each_request_and_another_ends_the_reuse(svc, upstream, play):
+    """USR-05 too: the entry its options name is the user's executor's to read, as it is now; its job has it on its input alone."""
+    files, key = play("credproxy", None).executor.files, ["one"]
+    files.gives = lambda name: {"get": name, "entry": {"type": "claude-token", "token": key[0]}, "files": {}, "host_files": {}}
+    svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600}
+    sock = provided(svc, upstream, options={"credential": "mine"})
+    get(sock)
+    get(sock)
+    assert len(svc.jobs) == 1 and files.gets == ["mine", "mine"]
+    assert json.loads(svc.jobs[0]["input"])["entry"]["token"] == "one" and "one" not in json.dumps([svc.jobs[0]["args"], svc.jobs[0]["env"]])
+    key[0] = "two"
+    get(sock)
+    assert len(svc.jobs) == 2 and json.loads(svc.jobs[1]["input"])["entry"]["token"] == "two"
 
 
 @pytest.mark.parametrize("answer", [Error("timeout", "the job ran longer than 30 s"), Error("failed", "it broke"),
@@ -388,14 +412,21 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
     """The driver interface's job (views.py job credential-provider PATH OPTIONS): the provider loaded
     there, with the run's authentications file, its headers and its reuse()."""
     from interfaces.driver.host import jobs as kinds, run_jobs as job
+    from interfaces.service.host import provider
     from support.harness import REPO
+    for name in ("AUTH_FILE", "GIVEN", "login", "in_job"):  # what the job sets for its process: as it was again after this test
+        monkeypatch.setattr(provider, name, getattr(provider, name))
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
     auth.chmod(0o600)
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
     said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"),
                                    json.dumps({"source": "token", "credential": "max"}))
-    assert said == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": [str(auth)]}
+    assert said == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": {}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"entry": {"type": "claude-token", "token": "newer"}})))  # as it is now (UPX-29)
+    said = job.credential_provider(str(REPO / "agents/claude/host/credentials.py"), json.dumps({"source": "token", "credential": "max"}))
+    assert said["headers"] == {"Authorization": "Bearer newer"}
     assert kinds.JOBS["credential-provider"][1] is job.credential_provider
     with pytest.raises(ValueError, match="is not a provider"):
         job.credential_provider("/etc/passwd", "{}")
@@ -413,6 +444,6 @@ def test_the_job_as_a_process_answers_on_stdout_alone_and_fails_on_stderr(tmp_pa
     done = subprocess.run([*command, str(REPO / "agents/claude/host/credentials.py"),
                            json.dumps({"source": "token", "credential": "max"})], env=env, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": [str(auth)]}
+    assert json.loads(done.stdout) == {"headers": {"Authorization": "Bearer oat"}, "reuse": 300, "files": {}}
     done = subprocess.run([*command, "/etc/passwd", "{}"], env=env, capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (1, "") and "is not a provider" in done.stderr

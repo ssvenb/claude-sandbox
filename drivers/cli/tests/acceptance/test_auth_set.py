@@ -15,19 +15,22 @@ import subprocess
 import pytest
 from support.harness import REPO, FakeDocker
 
+from acceptance.services import settings_of
+
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
 IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
 
 RECORDER = '''
-import json
+import json, os
 
 def register(api):
     api.on_start(start)
 
 def start(run):
     with open(run.env["LOG"], "a") as f:
-        f.write(json.dumps(dict(run.env)) + "\\n")
+        found = os.path.join(run.env.get("SANDBOX_SETTINGS_DIR", ""), "auth.json")
+        f.write(json.dumps({**run.env, "ENTRIES": sorted(json.load(open(found))) if os.path.isfile(found) else None}) + "\\n")
 '''
 WIDGET = {"title": "widget", "priority": 50, "scope": "project",
           "authTypes": {"widget-key": {"required": ["key", "keyFile"], "optional": ["host"], "secrets": ["key"]}},
@@ -58,9 +61,9 @@ def runsh(sb, short_tmp):
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     (sb.home / ".config").mkdir()
-    (sb.home / ".config/claude-sandbox").symlink_to(sb.tmp)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    auth = sb.tmp / "auth.json"
+    (sb.home / ".config/claude-sandbox").symlink_to(settings_of(sb))
+    settings_of(sb)
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(ENTRIES))
     auth.chmod(0o600)
     sb.config(CONFIG)
@@ -111,11 +114,13 @@ def test_AUTH_26_set_of_a_variable_an_authentication_fills_stops_the_run_with_st
     assert var in said, said
 
 
-def test_AUTH_24_run_sh_hands_every_host_stage_the_settings_directory(sb, runsh):
-    """AUTH-24: a run run.sh starts hands its host stages SANDBOX_SETTINGS_DIR, the settings
-    directory's absolute path: the default one where it is not set."""
-    done, env, _ = runsh(SANDBOX_SETTINGS_DIR=None)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert env.get("SANDBOX_SETTINGS_DIR") == str(sb.home / ".config/claude-sandbox")
-    done, env, _ = runsh()
-    assert env.get("SANDBOX_SETTINGS_DIR") == str(sb.tmp)
+def test_AUTH_24_USR_03_run_sh_hands_every_host_stage_a_settings_directory_with_the_runs_entries(sb, runsh):
+    """AUTH-24, USR-03: a run run.sh starts hands its host stages SANDBOX_SETTINGS_DIR, the absolute path of a settings directory whose auth.json holds
+    the entries the run names, and no other: whether the user's own is the default one or another. It is the plan's: not the user's."""
+    for more in ({"SANDBOX_SETTINGS_DIR": None}, {}):
+        done, env, _ = runsh(**more)
+        assert done.returncode == 0, done.stdout + done.stderr
+        handed = env.get("SANDBOX_SETTINGS_DIR") or ""
+        assert handed.startswith("/") and "tok" in (env["ENTRIES"] or []) and "w1" in env["ENTRIES"], f"AUTH-24: {handed}: {env['ENTRIES']}"
+        assert env["ENTRIES"] == ["tok", "w1"], f"USR-03: entries the run does not name: {env['ENTRIES']}"
+        assert handed not in (str(settings_of(sb)), str(sb.home / ".config/claude-sandbox")), f"USR-03: the user's own directory: {handed}"

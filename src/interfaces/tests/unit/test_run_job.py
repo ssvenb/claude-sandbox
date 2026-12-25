@@ -30,12 +30,6 @@ def executor_running(job: str) -> list[str]:
     return [sys.executable, "-c", EXECUTOR.format(src=str(REPO / "src"), job=job)]
 
 
-def test_what_the_run_goes_on_with_is_the_stages_environment_but_what_the_stages_alone_are_handed():
-    env = {"RUN_ID": "abc123", "PATH": "/bin", "PROJECT_CONFIG_JSON": "{}", "AGENT_DIR": "/a", "ENABLED_PLUGINS": "x",
-           "RESUME": "0"}
-    assert run_job.stage_env_after(env) == {"RUN_ID": "abc123", "PATH": "/bin"}
-
-
 # --- what the job prints (SBX-20) ----------------------------------------------------------------------
 
 def said(which: str, data: bytes) -> dict:
@@ -103,24 +97,24 @@ def test_the_run_waits_for_its_job_through_a_restart_of_the_service_and_stops_wi
         job._waiting(waiting_on(away)[0])
 
 
-def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_no_run(sandbox_home, monkeypatch):
-    """SVC-38: the run's process waits for its spec (container, held open by the daemon) as the unit is
+def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_host_stages_ends_no_run(sandbox_home, monkeypatch):
+    """SVC-38: the run's process waits for its job's host stages (host_stages, held open by the daemon) as the unit is
     restarted: it asks the next daemon, which took the run back (SVC-37)."""
     monkeypatch.setattr(run_job, "WAIT", 2)
     monkeypatch.setattr(run_job, "EXECUTOR", None)  # its job is the test's
     env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
     job = run_job.RunJob(env, run, [], AGENT)
     job.open()
-    asked, got, real = threading.Event(), {}, job.service.container
-    job.service.container = lambda *a: asked.set() or real(*a)
-    waiting = threading.Thread(target=lambda: got.update(spec=job.container()), daemon=True)
+    asked, got, real = threading.Event(), [], job.service.host_stages
+    job.service.host_stages = lambda *a: asked.set() or real(*a)
+    waiting = threading.Thread(target=lambda: got.append(job.stages()), daemon=True)
     waiting.start()
     assert asked.wait(30)
     sandbox_home.stop()  # the unit restarted
     sandbox_home.start()
     RunSandbox(token(env["HOME"], f"agent:a@{run}"), env).staged(None)  # its job, which ran on, says its host stages are done
     waiting.join(30)
-    assert got["spec"].pop("command")[-1].endswith("/sandbox.py") and got["spec"].pop("networks") and got == {"spec": {"entries": [], "build": []}}
+    assert got == [None]
     job.close()
 
 
@@ -135,7 +129,7 @@ def test_a_run_whose_job_ends_before_its_host_stages_are_done_is_stopped_with_th
     job.open()
     assert job.open() is job.opened  # once
     with pytest.raises(Die, match="the run's job ended before its host stages were done"):
-        job.container()
+        job.stages()
     job.close(why="its job ended")
     assert b"".join(base64.b64decode(e["out"]) for e in heard if "out" in e) == b"from the job\n"
 

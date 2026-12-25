@@ -152,12 +152,12 @@ def test_ORC_274_an_ended_sessions_event_on_its_target_branch_is_dropped_and_log
 
 
 def test_ORC_284_an_orchestrators_session_matches_its_own_branches_never_its_sessions(hub):
-    """ORC-284: the orchestrator's own session (run LEAD, role lead, on integ/l, its target the default
+    """ORC-284: the orchestrator's own session (run LEAD, group work's run on app as role lead, on integ/l, its target the default
     branch) is sent the message of an event on main, the view's default branch, and none for an event
     on fix/c, the branch of a session it started, which gets that one."""
     hub.roles({"lead": {**ORCHESTRATING, "triggers": [trig(FAILED, "Lead heard {branch}")]},
                "coder": {"triggers": [trig(FAILED, "Coder heard {branch}")]}})
-    mine = hub.start(LEAD, role="lead", branch="integ/l", target=DEFAULT)
+    mine = hub.start(LEAD, role="lead", branch="integ/l", target=DEFAULT, group="work")
     child = hub.start("f9f9f9", role="coder", branch="fix/c", target="integ/l", parent=LEAD)
     view_marks(hub, "main")
     assert hub.fire([event(FAILED, branch="main")], lambda: has(hub.sent(mine["id"]), f"Lead heard {D('main')}")), \
@@ -174,7 +174,7 @@ def test_ORC_285_ORC_96_ORC_98_a_triggered_message_to_the_orchestrators_session_
     (an event on its branch integ/l) has the wait answer at once, with an empty list, not at its
     timeout."""
     hub.roles({"lead": {**ORCHESTRATING, "triggers": [trig(FAILED, "Wigeon {branch}")]}, "coder": {}})
-    mine = hub.start(LEAD, role="lead", branch="integ/l", target=DEFAULT)
+    mine = hub.start(LEAD, role="lead", branch="integ/l", target=DEFAULT, group="work")
     hub.start("a0a0a0", role="coder", branch="fix/w", parent=LEAD)
     lead.settle()
     began = time.monotonic()

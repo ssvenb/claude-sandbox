@@ -145,7 +145,9 @@ PLACEHOLDER = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:47920", "CLAUDE_CODE_OAUT
 
 
 def auth_file(sb, entries):
-    path = sb.tmp / "auth.json"
+    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
+    path = sb.tmp / "settings/auth.json"
+    path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(entries))
     path.chmod(0o600)
     return path
@@ -180,7 +182,8 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
 
 
 def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
+    spec = sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec
+    assert [e for e in spec if not e.startswith("secret:/run/credentials:")] == []  # (which every run has: it was opened there)
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
@@ -286,6 +289,18 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     run = claude(sb, routes=True, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.volumes == ["home/claude/abc123:/home/node/.claude"] and copy.is_dir()  # the agent service's, under HOME whatever XDG_STATE_HOME says
     assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
+
+
+def test_SET_08_a_claude_home_that_is_a_link_to_a_directory_is_copied_as_that_directory(sb, claude_home):
+    """Regression: the link itself was copied, and the run stopped: one kept in a dotfiles repository, say."""
+    real = sb.home / "dotfiles/claude"
+    real.parent.mkdir()
+    claude_home.rename(real)
+    claude_home.symlink_to(real)
+    seen = []
+    run = claude(sb, lambda stage: seen.extend(p.name for p in (sb.home / COPY).iterdir()), routes=True).ok()
+    assert "settings.json" in seen and ".credentials.json" not in seen and (real / ".credentials.json").is_file()
+    assert proxy_routes(sb, run)[0]["auth"]["options"]["source"] == "login"
 
 
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):

@@ -135,6 +135,43 @@ def request(sock: Path, method: str = "GET", path: str = "/", body: bytes | None
         link.parent.rmdir()
 
 
+class Proxy:
+    """The credential proxy's daemon (its unit's, answering in the run's HOME: acceptance/services.py's autouse fixture, with the user's
+    executor beside it), serving an agent's `routes` (each sent to `upstream`) for a run
+    opened on it, on the agent service (whose agent's provider has it read and write the user's login, AGS-08, AGS-13) and
+    on the sandbox service (which else refuses the run's executor for good, JOB-13), as the agent `agent` of that run serves them (`serve`, CPX-01), with the
+    run's `env`. `.request(route, method, path)` a request of the container's: (status, body); `.stop()` the run over."""
+
+    def __init__(self, home: Path, run: str, agent: str, routes: list, upstream, env: dict):
+        assert has_service(), missing()
+        assert services.has_executor(), f"JOB-01, CPX-03: no job executor ({services.EXECUTOR}) to run the provider's job"
+        self.home, self.run = home, run
+        for r in routes:
+            r["upstream"] = upstream.url
+        open_run(home, run, env, service=services.AGENT[1])
+        open_run(home, run, env)
+        ok(services.open_run(home, run, env, services.SANDBOX[1], agent=agent, plugins=[]), "open_run on the sandbox service")
+        # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.
+        self.executor = services.RunsExecutor(home, run, env).start()
+        self.sockets = served(home, f"agent:{agent}@{run}", agent, routes, env)
+
+    @property
+    def said(self) -> str:
+        return ""
+
+    def request(self, route: str, method: str, path: str, body: bytes = b"{}", headers=None, timeout=60):
+        got = request(self.sockets[route], method, path, body, {"Content-Type": "application/json", **(headers or {})}, timeout)
+        return got.status, got.body
+
+    def stop(self):
+        self.executor.stop()
+        for service in (NAME, services.AGENT[1], services.SANDBOX[1]):
+            try:
+                close_run(self.home, self.run, service)
+            except (OSError, AssertionError):
+                pass
+
+
 class Upstream(ThreadingHTTPServer):
     """An upstream of the test's on 127.0.0.1: records each request (`seen`), answers 200 `answer`.
     Also a plain HTTP proxy: a request with an absolute target is recorded with the host it names."""

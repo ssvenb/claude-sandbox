@@ -28,7 +28,7 @@ def test_SBX_17_what_a_projects_agent_offers_is_a_record_of_the_sandbox_service_
     monkeypatch.setenv("HOME", str(home))
     first = chat()
     model = chat.until(first, lambda r: r.ready).info["model"]
-    project = str(chat.tmp)
+    project = first.project
     assert until(lambda: kept(home).get(project, {}).get("model") == model, 20), f"SBX-17: the offers kept: {kept(home)}"
     file = home / STATE / "offers.json"
     assert json.loads(file.read_text())[project]["model"] == model

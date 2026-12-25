@@ -52,7 +52,7 @@ def running(tmp_path, short_tmp, request):
     (bin_dir / "ssh").chmod(0o755)
     home = short_tmp / "home"
     home.mkdir()
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url, "HOME": str(home),
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url, "HOME": str(home), "SANDBOX_HOST_NAME": "a-host",
            "GCP_VM_SSH_PORT": str(sshd.getsockname()[1]), "PYTHONPATH": str(fake.google_stub(tmp_path / "stub"))}
     daemons = [services.data_daemon(home, env), services.Daemon(home, env).start()]
     for name in ("plugin-data", "credentials"):

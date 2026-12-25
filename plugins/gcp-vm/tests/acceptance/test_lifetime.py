@@ -4,6 +4,9 @@ the web UI shows while the broker has the VM.
 
 The broker's clock is moved forward (gcp.later) as a host finds it after that long; its idle
 watch beats every 10 s of real time, so each wait here is up to a beat or two."""
+import hashlib
+import os
+import socket
 import subprocess
 import sys
 import time
@@ -169,6 +172,31 @@ def test_VM_83_a_starting_broker_deletes_this_hosts_vms_whose_run_has_no_broker(
     assert gcp.until(lambda: "sandbox-vm-old111" not in gcp.gce.instances, 15), "old111's VM was not swept"
     time.sleep(1)
     assert set(gcp.gce.instances) == {"sandbox-vm-live222", "sandbox-vm-other333"}
+
+
+def label(name: str) -> str:
+    """The label a VM of this user's on the host `name` has had since there are any (VM-83): brokers of before labelled theirs so."""
+    return hashlib.sha256(f"{name}:{os.getuid()}".encode()).hexdigest()[:12]
+
+
+def test_USR_10_VM_83_the_broker_takes_its_hosts_name_from_the_plan_and_finds_the_vms_of_before(gcp):
+    """USR-10, VM-83: the run's environment names the host (SANDBOX_HOST_NAME), and the broker runs where the machine's own name is another (a container's):
+    its VM is labelled with the host the variable names, as a broker on that host labelled its VMs before; it deletes a VM of before with that label whose
+    run has no broker, and leaves one of the machine it runs on."""
+    host = socket.gethostname()
+    gcp.start(RUN_ID="old111")
+    up(gcp, "old111")
+    before = gcp.gce.instances["sandbox-vm-old111"]
+    [key] = [k for k in before["labels"] if "host" in k]
+    before["labels"][key] = label(host)
+    gcp.gce.instances["sandbox-vm-other333"] = dict(before, name="sandbox-vm-other333", labels={
+        k: label("a-container") if k == key else "other333" for k in before["labels"]})
+    gcp.kill_broker("old111")
+    gcp.start(SANDBOX_HOST_NAME=host, FAKE_HOST_NAME="a-container")
+    assert gcp.until(lambda: "sandbox-vm-old111" not in gcp.gce.instances, 15), "USR-10: the host's VM of before was not swept"
+    up(gcp)
+    assert gcp.gce.instances[NAME]["labels"][key] == label(host), "USR-10: the VM is not labelled with the host SANDBOX_HOST_NAME names"
+    assert set(gcp.gce.instances) == {NAME, "sandbox-vm-other333"}, "USR-10: another host's VM was swept"
 
 
 # --- VM-84: a resumed run's VM ------------------------------------------------------------------

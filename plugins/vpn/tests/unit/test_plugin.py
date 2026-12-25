@@ -22,6 +22,8 @@ class Died(Exception):
 
 
 class Run:
+    tun = True  # whether the runtime's host has a tun device
+
     def __init__(self, env, config):
         self.env, self._config, self.spec = env, config, []
 
@@ -31,6 +33,10 @@ class Run:
 
     def die(self, message):
         raise Died(message)
+
+    def runtime(self, op):
+        assert op == "runtime.info"
+        return {"tun": self.tun}
 
     def pass_feature(self, name):
         self.spec.append(f"feature:{name}")
@@ -58,12 +64,9 @@ class Service:
 
 
 @pytest.fixture
-def services(sb, monkeypatch, tmp_path):
+def services(sb, monkeypatch):
     """start(run) with .services `listed`, stand-in service modules (`fail`: {kind: "check"|"start"})
     and a tun device: (its Run, what the services were asked)."""
-    tun = tmp_path / "tun"
-    tun.write_text("")
-    monkeypatch.setattr(vpn, "TUN", str(tun))
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": "k"}, "thm": {"type": "anyconnect-password",
                                                                      "username": "u", "password": "p"}})
 
@@ -137,10 +140,11 @@ def test_VPN_04_an_auth_of_no_entry_or_of_another_type_stops_the_run_naming_serv
     assert not log
 
 
-def test_VPN_06_no_tun_device_stops_the_run_naming_it(services, monkeypatch, tmp_path):
-    monkeypatch.setattr(vpn, "TUN", str(tmp_path / "none"))
+def test_VPN_06_no_tun_device_stops_the_run_naming_it(services, monkeypatch):
+    """The runtime's host's (RTM-05), never one looked for here."""
+    monkeypatch.setattr(Run, "tun", False)
     _, log, died = services([NB])
-    assert died == f"the vpn plugin needs {tmp_path / 'none'} on the host (load the 'tun' kernel module)."
+    assert died == "the vpn plugin needs /dev/net/tun on the host (load the 'tun' kernel module)."
     assert not log
 
 

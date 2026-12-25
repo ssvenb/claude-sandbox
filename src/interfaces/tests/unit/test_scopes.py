@@ -376,7 +376,7 @@ def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
     with pytest.raises(driver.Die, match="The run was started with the profile 'old'"):
         config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "old"})
     env = sb._env({})
-    config.pin(env, "abc123", pinned)
+    config.pin(env, "abc123", config.new_record(env, pinned))
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team", "model": "", "effort": "",
                                                 "created": env["RUN_DATE"]}  # the day it was created (ORC-180)
     assert config.read_pinned(env, "def456") is None
@@ -460,7 +460,7 @@ def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
     files(sb, {"group": "work"}, role_sets(model="claude-fable-5-2", effort="high"), {"groups": ["work"]})
     env = sb._env({})
     started = config.load_project(env)
-    config.pin(env, "abc123", started)
+    config.pin(env, "abc123", config.new_record(env, started))
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high",
                                                 "created": env["RUN_DATE"]}
     files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"))
@@ -495,7 +495,7 @@ def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(
     env = sb._env({})
     roles = (sb.tmp / "roles.json").read_text()
     config.pick(env, "abc123", "effort", "low")  # before run.sh pinned what it starts with: kept
-    config.pin(env, "abc123", config.load_project(env))
+    config.pin(env, "abc123", config.new_record(env, config.load_project(env)))
     config.pick(env, "abc123", "model", "sonnet")
     config.pick(env, "abc123", "model", "haiku")
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "",

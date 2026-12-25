@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import (ADDRESSES, CALLERS, KEY, SANDBOX, STATE, Daemon, StandIn, address_of, command,
-                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until)
+                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until, settings_of)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -378,9 +378,9 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_i
     unit = (manifest() or {}).get("name", "claude-sandbox-credentials.service")
     copy = checkout(sb.tmp / "checkout")
     sb.docker(on_start="echo container started\n")
-    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(sb.tmp))
-    (sb.tmp / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
-    (sb.tmp / "auth.json").chmod(0o600)
+    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
+    (settings_of(sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (settings_of(sb) / "auth.json").chmod(0o600)
     sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
     prepare(sb.home, sb._env({}))
     records_kept()
@@ -406,9 +406,9 @@ def test_SVC_49_a_service_whose_hello_lacks_an_op_or_its_args_is_called_nothing(
     from acceptance.checkout import checkout
     copy = checkout(sb.tmp / "checkout")
     sb.docker(on_start="echo container started\n")
-    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(sb.tmp))
-    (sb.tmp / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
-    (sb.tmp / "auth.json").chmod(0o600)
+    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
+    (settings_of(sb) / "auth.json").write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    (settings_of(sb) / "auth.json").chmod(0o600)
     sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}})
     prepare(sb.home, sb._env({}))
     records_kept()

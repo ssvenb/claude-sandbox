@@ -15,7 +15,7 @@ gets through the service client's helpers, each an op of the sandbox service.
                         said done to the service; then, told the run is over, its exit hooks (PLG-20, PLG-41)
 
 The run's process's side of it is run_job.py. The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
-project's settings already applied, and what the stages alone are handed (run_job.STAGE_ONLY).
+project's settings already applied, and what the stages alone are handed (runs.environ).
 """
 from __future__ import annotations
 

@@ -5,6 +5,7 @@ import base64
 import concurrent.futures
 import threading
 import time
+import types
 
 import pytest
 from support.poll import until
@@ -189,6 +190,32 @@ def test_JOB_07_a_job_whose_executor_goes_may_have_been_carried_out_and_is_hande
     assert job["args"] == ["2"]
     second.answer(job, 2)
     assert asked.result(10) == 2
+
+
+@pytest.mark.parametrize("sent", [0, 1], ids=["none-sent", "the-first-sent"])
+def test_JOB_06_a_job_that_never_reached_the_executor_that_went_is_the_next_ones(service, executor, later, sent):
+    """Regression: a job handed to an executor's stream that ended before it was sent failed as one that may have been carried out (JOB-07)."""
+    call = types.SimpleNamespace(run=None, caller=types.SimpleNamespace(identity="executor"), closed=threading.Event())
+    stream = service.jobs._stream(call)
+    assert next(stream) == {}
+    talks = Talking(service.jobs, "talks", [], None)
+    talks.say("first line")
+    asked = later(service.jobs.run, "x", ["1"], timeout=60)
+    until(lambda: len(service.jobs.jobs) == 2)
+    if sent:
+        assert next(stream)["start"]["kind"] == "talks"
+        assert next(stream) == {"say": {"id": talks.job.id, "line": "first line"}}  # on its way as the stream ends
+    stream.close()
+    second = executor().ok()
+    if sent:  # it had that one
+        with pytest.raises(Error, match="it may have been carried out"):
+            talks.line(5, "say")
+    else:
+        assert second.job()["kind"] == "talks" and second.said() == {"say": {"id": talks.job.id, "line": "first line"}}
+    job = second.job()
+    assert job["args"] == ["1"]
+    second.answer(job, "once")
+    assert asked.result(10) == "once"
 
 
 def test_JOB_10_one_executor_of_an_identity_at_a_time_the_first_going_on(service, executor, later):

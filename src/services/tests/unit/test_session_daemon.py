@@ -15,7 +15,7 @@ from services.sandbox.host import daemon, sessions
 @pytest.fixture
 def served(monkeypatch, env, serve):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`, the driver's."""
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: None)
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)
     served = serve(daemon.Sandbox())
@@ -149,12 +149,9 @@ def test_a_watcher_gets_every_summary_then_each_change_gathered_and_what_went(se
     assert messages[-1] == {"gone": o.id}
 
 
-def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served, monkeypatch):
-    removed = []
-    monkeypatch.setattr(sessions, "remove_container", removed.append)
+def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served):
     _, s = started(served)
     assert served.client.stop(s.id)["id"] == s.id
-    until(lambda: removed == ["0a1b2c"])
     assert s.ctl == [{"eof": True}, {"hangup": True}]
     s._end(0)
     assert served.client.remove(s.id) == {} and served.client.list() == [] and not s.dir.exists()

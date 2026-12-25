@@ -10,6 +10,7 @@ import json
 import os
 
 import pytest
+from acceptance.services import settings_of
 
 GH = {"kind": "github-app", "auth": "coder"}
 READ_ALL = {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read", "checks": "read",
@@ -23,13 +24,13 @@ def on_the_project(run, entry):
     sb = run.sb
 
     def project_file():
-        projects = sb.tmp / "projects"
+        projects = settings_of(sb) / "projects"
         projects.mkdir(exist_ok=True)
         (projects / "project.json").unlink(missing_ok=True)
         os.symlink(sb.tmp / "project.json", projects / "project.json")
-        roles = json.loads((sb.tmp / "roles.json").read_text() or "{}")
+        roles = json.loads((settings_of(sb) / "roles.json").read_text() or "{}")
         roles.setdefault("test", {}).setdefault("groupSettings", {}).setdefault("test", {})["orchestrates"] = True
-        (sb.tmp / "roles.json").write_text(json.dumps(roles))
+        (settings_of(sb) / "roles.json").write_text(json.dumps(roles))
 
     return run("--group", "test", "--role", "test", "--project", "project", config=config, edit=project_file,
                PROBE_ASK="github-app:repo")

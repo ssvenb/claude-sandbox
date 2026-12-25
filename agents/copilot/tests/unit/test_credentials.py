@@ -1,9 +1,11 @@
 """agents/copilot/host: the provider the credential proxy loads for Copilot's routes (credentials.py),
 the routes (routes.py), and the run's config.json without its tokens (strip-config.py)."""
+import contextlib
 import io
 import json
 import subprocess
 import sys
+import types
 
 import pytest
 from support.harness import REPO, load
@@ -26,24 +28,28 @@ def test_the_login_is_the_last_accounts_plain_text_token(config, token):
     assert creds.login_token(config) == token
 
 
-def test_the_config_may_hold_comment_lines(tmp_path):
-    path = tmp_path / "config.json"
-    path.write_text('// written by Copilot\n{"copilotTokens": {"a:b": "gho_x"}}\n')
-    assert creds.read_config(str(path)) == {"copilotTokens": {"a:b": "gho_x"}}
-    path.write_text("{nope")
-    assert creds.read_config(str(path)) == {} and creds.read_config(str(tmp_path / "absent")) == {}
+def test_the_config_may_hold_comment_lines():
+    assert creds.parsed('// written by Copilot\n{"copilotTokens": {"a:b": "gho_x"}}\n') == {"copilotTokens": {"a:b": "gho_x"}}
+    assert creds.parsed("{nope") == {} and creds.parsed(None) == {}
 
 
-def test_a_login_is_read_on_every_request(tmp_path):
+def test_a_login_is_the_agent_services_to_read_and_holds_as_long_as_the_file_is_as_it_was(tmp_path, monkeypatch):
+    """AGS-13, CPX-03: of a run through core.login, its version what the proxy reuses the headers for; elsewhere the file as it is."""
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_1"}}))
+    path.write_text(json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_file"}}))
     login = creds.provider({"source": "login", "config": str(path)}, core)
-    assert login.headers() == {"Authorization": "Bearer gho_1"}
-    path.write_text(json.dumps({"lastLoggedInUser": USER, "copilotTokens": {"https://github.com:me": "gho_2"}}))
-    assert login.headers() == {"Authorization": "Bearer gho_2"}
-    path.write_text("{}")
-    with pytest.raises(RuntimeError, match="is gone"):
-        login.headers()
+    assert login.headers() == {"Authorization": "Bearer gho_file"}
+    asked = []
+
+    @contextlib.contextmanager
+    def held(where):
+        asked.append(where)
+        yield types.SimpleNamespace(text='{"copilotTokens": {"a:b": "gho_service"}}', version="v1")
+        asked.append("let go")
+    monkeypatch.setattr(core, "login", held, raising=False)
+    login = creds.provider({"source": "login", "config": str(path)}, core)
+    assert asked == [str(path), "let go"] and login.headers() == {"Authorization": "Bearer gho_service"}
+    assert login.reuse() == {"seconds": 300, "files": {str(path): "v1"}}
 
 
 def test_a_copilot_token_is_read_from_your_authentications(tmp_path, monkeypatch):

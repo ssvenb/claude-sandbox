@@ -19,7 +19,7 @@ from support.plugins import view_env, view_of
 
 from acceptance.checkout import checkout
 from interfaces.driver.host import views
-from acceptance.services import needs_services
+from acceptance.services import needs_services, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 TOK = {"tok": {"type": "claude-token", "token": "t"}}
@@ -46,8 +46,8 @@ def sandbox(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     # The settings directory (SET-31) is where sb.config writes the sandbox's files: auth.json beside them.
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
-    auth = sb.tmp / "auth.json"
+    settings_of(sb)
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
     monkeypatch.setattr(views, "JOB", copy.job)

@@ -11,7 +11,7 @@ mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the allowe
              remote one (a connector too) pointed at its route's loopback port; a connector with
              the session headers Claude Code sends its own (one id per start).
 
-    routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON]
+    routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON] [--token-fd FD]
     routes.py --suggest [--dir ~/.claude] [--home ~]
 
 --suggest, the server's (agent.json "suggest") for the settings form, prints what the "mcp" setting
@@ -22,7 +22,8 @@ not there. --dir defaults to CLAUDE_HOME_DIR, else ~/.claude; --home to ~.
 {"connectors": [claude.ai connector, by name or id, ...], "servers": [MCP server of your Claude
 config, by name, ...]}. Unset, or empty: none. A connector is looked up with your Claude login in
 --dir (`claude auth login`; a claude-token cannot list them); a server in your Claude config, the
-.claude.json in --dir or else in --home, whose user-scope mcpServers `claude mcp add` writes.
+.claude.json in --dir or else in --home, whose user-scope mcpServers `claude mcp add` writes. Of a run (--token-fd) both are the
+agent service's to read (AGS-13): the run's code opens no file of yours.
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 # The checkout's src/: common.host, and the credential proxy's core this loads (a script of its own).
 sys.path.insert(0, str(HERE.parents[2] / "src"))
 from common.host import Die, refuse  # noqa: E402
+from interfaces.service.host.client import Error  # noqa: E402
 
 PROVIDER = str(HERE / "credentials.py")
 API = "https://api.anthropic.com"
@@ -59,10 +61,15 @@ class Refused(Exception):
     """What is wrong with the setting or your config, said as it is."""
 
 
-def config_file(claude_dir: Path, home: Path) -> Path:
-    """Your Claude config: in the config directory when it has one, else ~/.claude.json."""
-    inside = claude_dir / ".claude.json"
-    return inside if inside.is_file() else home / ".claude.json"
+def config_file(claude_dir: Path, home: Path, core) -> tuple[Path, dict]:
+    """Your Claude config and what it holds: in the config directory when it has one, else ~/.claude.json."""
+    credentials = load_credentials()
+    path = claude_dir / ".claude.json"
+    text, _ = credentials.read(core, str(path))
+    if text is None:
+        path = home / ".claude.json"
+        text, _ = credentials.read(core, str(path))
+    return path, credentials.parsed(text)
 
 
 def parse_mcp(text: str) -> tuple[list[str], list[str]]:
@@ -143,19 +150,17 @@ def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[l
     return [route("claude-connectors", port, MCP_PROXY, {"source": "login", "credentials": credentials}, paths)], servers
 
 
-def configured_servers(config: Path) -> dict:
+def configured_servers(config: dict) -> dict:
     """The MCP servers of your Claude config, by name: {} without any."""
-    try:
-        configured = json.loads(config.read_text()).get("mcpServers") or {}
-    except (OSError, ValueError, AttributeError):
-        configured = {}
+    configured = config.get("mcpServers") or {}
     return configured if isinstance(configured, dict) else {}
 
 
-def servers(wanted: list[str], config: Path, credentials: str, port: int) -> tuple[list[dict], dict]:
+def servers(wanted: list[str], claude_dir: Path, home: Path, credentials: str, port: int, core) -> tuple[list[dict], dict]:
     if not wanted:
         return [], {}
-    configured = configured_servers(config)
+    config, held = config_file(claude_dir, home, core)
+    configured = configured_servers(held)
     routes, out = [], {}
     for name in wanted:
         found = configured.get(name)
@@ -186,10 +191,10 @@ def plan(args, core=None) -> dict:
     credentials = str(claude_dir / ".credentials.json")
     wanted_connectors, wanted_servers = parse_mcp(args.mcp or "")
     routes, mcp = [], {}
-    login = None
+    login, core = None, core or load_core()
     if wanted_connectors:
         try:
-            login = load_credentials().Login({"credentials": credentials}, core or load_core())
+            login = load_credentials().Login({"credentials": credentials}, core)
         except ValueError:
             login = None
     if args.token or args.login:
@@ -201,7 +206,7 @@ def plan(args, core=None) -> dict:
     more, found = connectors(wanted_connectors, login, args.port + 1, credentials)
     routes += more
     mcp.update(found)
-    more, found = servers(wanted_servers, config_file(claude_dir, home), credentials, args.port + 2)
+    more, found = servers(wanted_servers, claude_dir, home, credentials, args.port + 2, core)
     routes += more
     clash = set(mcp) & set(found)
     if clash:
@@ -213,10 +218,10 @@ def plan(args, core=None) -> dict:
 def suggest(claude_dir: Path, home: Path, core=None) -> dict:
     """What the "mcp" setting may name: your claude.ai connectors, by the name claude.ai shows, and
     your Claude config's MCP servers; for either that cannot be listed, why not."""
-    out = {}
+    out, core = {}, core or load_core()
     credentials = str(claude_dir / ".credentials.json")
     try:
-        login = load_credentials().Login({"credentials": credentials}, core or load_core())
+        login = load_credentials().Login({"credentials": credentials}, core)
         out["connectors"] = sorted({str(c.get("display_name") or c.get("name") or c.get("id"))
                                     for c in list_connectors(login.token())})
     except ValueError:
@@ -224,7 +229,7 @@ def suggest(claude_dir: Path, home: Path, core=None) -> dict:
                              "on this machine (`claude auth login`, or the dashboard's Sign in)")
     except Exception as e:  # noqa: BLE001 — said as it is, like plan's
         out["connectors"] = f"could not list your claude.ai connectors: {e}"
-    out["servers"] = sorted(configured_servers(config_file(claude_dir, home)))
+    out["servers"] = sorted(configured_servers(config_file(claude_dir, home, core)[1]))
     return out
 
 
@@ -236,9 +241,9 @@ def load_module(path: Path, name: str):
     return module
 
 
-def load_core():
+def load_core(token_fd: int | None = None):
     from interfaces.service.host import provider as core  # noqa: PLC0415 - what a credential proxy's provider is given
-    core.AUTH_FILE = core.auth_file_in(os.environ)
+    core.for_a_hook(token_fd)
     return core
 
 
@@ -256,6 +261,7 @@ def main(argv=None) -> int:
     who.add_argument("--token", help="the claude-token authentication Claude Code runs with")
     who.add_argument("--login", action="store_true", help="Claude Code runs with your login in --dir")
     ap.add_argument("--mcp", default="")
+    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which your login and config are asked for")
     args = ap.parse_args(argv)
     if args.suggest:
         print(json.dumps(suggest(Path(args.dir).expanduser(), Path(args.home).expanduser())))
@@ -263,9 +269,11 @@ def main(argv=None) -> int:
     if args.port is None:
         ap.error("--port is required")
     try:
-        print(json.dumps(plan(args), separators=(",", ":")))
+        print(json.dumps(plan(args, load_core(args.token_fd)), separators=(",", ":")))
     except Refused as e:
         return refuse(Die(str(e)), "claude")
+    except Error as e:
+        return refuse(Die(e.message), "claude")
     return 0
 
 

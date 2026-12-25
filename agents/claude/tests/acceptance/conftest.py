@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.credproxy import Proxy
 from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
 from acceptance.services import needs_services
 
@@ -184,51 +185,6 @@ class Upstream(ThreadingHTTPServer):
         do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _any
 
 
-class Proxy:
-    """The credential proxy's daemon (src/services/credproxy, its unit's, answering in the run's HOME:
-    acceptance/services.py's autouse fixture), serving `routes` (each sent to `upstream`) for a run
-    opened on it, on the agent service (whose agent's provider has it write the user's login, AGS-08) and
-    on the sandbox service (which else refuses the run's executor for good, JOB-13), as the claude agent of that run serves them (`serve`, CPX-01), with the run's `env`."""
-
-    def __init__(self, home: Path, run: str, routes: list, upstream: Upstream, env: dict):
-        from acceptance.credproxy import has_service, missing, open_run, served
-        from acceptance import services
-        from acceptance.services import AGENT, EXECUTOR, SANDBOX, RunsExecutor, has_executor
-        assert has_service(), missing()
-        assert has_executor(), f"JOB-01, CPX-03: no job executor ({EXECUTOR}) to run the provider's job"
-        self.home, self.run = home, run
-        for r in routes:
-            r["upstream"] = upstream.url
-        open_run(home, run, env, service=AGENT[1])
-        open_run(home, run, env)
-        said = services.open_run(home, run, env, SANDBOX[1], agent="claude", plugins=[])
-        assert "ok" in said, said
-        # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.
-        self.executor = RunsExecutor(home, run, env).start()
-        self.sockets = served(home, f"agent:claude@{run}", "claude", routes, env)
-
-    @property
-    def said(self) -> str:
-        return ""
-
-    def request(self, route: str, method: str, path: str, body: bytes = b"{}", headers=None, timeout=60):
-        """A request of the container's on the route: (status, body)."""
-        from acceptance.credproxy import request
-        got = request(self.sockets[route], method, path, body,
-                      {"Content-Type": "application/json", **(headers or {})}, timeout)
-        return got.status, got.body
-
-    def stop(self):
-        from acceptance.credproxy import close_run
-        from acceptance.services import AGENT, SANDBOX
-        self.executor.stop()
-        for service in (None, AGENT[1], SANDBOX[1]):
-            try:
-                close_run(self.home, self.run, *(() if service is None else (service,)))
-            except (OSError, AssertionError):
-                pass
-
-
 @pytest.fixture
 def proxy(sb):
     """start(routes, env) → Proxy, the routes served for a run of their own; its upstream is .upstream."""
@@ -238,7 +194,7 @@ def proxy(sb):
 
     def start(routes, env):
         run = f"0a1b2c-{len(started):08x}"
-        started.append(Proxy(sb.home, run, json.loads(json.dumps(routes)),
+        started.append(Proxy(sb.home, run, "claude", json.loads(json.dumps(routes)),
                              upstream, {"PATH": os.environ["PATH"], **env}))
         return started[-1]
     start.upstream = upstream

@@ -121,7 +121,9 @@ def routes_of(run):
 
 
 def auth_file(sb, entries):
-    path = sb.tmp / "auth.json"
+    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
+    path = sb.tmp / "settings/auth.json"
+    path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(entries))
     path.chmod(0o600)
     return path
@@ -214,6 +216,18 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
                   SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert "config.json" not in seen and "starts without your settings" in run.err
     assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
+
+
+def test_SET_68_a_copilot_home_that_is_a_link_to_a_directory_is_copied_as_that_directory(proxied):
+    """Regression: the link itself was copied, and the run stopped."""
+    sb = proxied
+    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
+    (sb.home / "dotfiles").mkdir()
+    (sb.home / "dotfiles/mcp-config.json").write_text("{}")
+    (sb.home / ".copilot").symlink_to("dotfiles")
+    seen = []
+    copilot(sb, lambda stage: seen.extend(p.name for p in (sb.home / COPY).iterdir()), COPILOT_AUTH="pat", SANDBOX_SETTINGS_DIR=file.parent).ok()
+    assert "mcp-config.json" in seen
 
 
 def test_copilot_registers_its_home_and_its_host_stage_and_no_forget_run_hook():

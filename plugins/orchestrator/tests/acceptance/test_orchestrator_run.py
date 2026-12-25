@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import FakeDocker
-from acceptance.services import StandIn, host_environment, needs_services, shown
+from acceptance.services import StandIn, host_environment, needs_services, shown, settings_of
 
 from acceptance.delegation_service import DRIVER_UNIT, SERVICE_UNIT, Delegating, needs_split
 
@@ -44,10 +44,10 @@ def run_sh(sb, short_tmp):
     needs_services()
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    settings_of(sb)
 
     def run(*args, config, **env):
         sb.config(config)

@@ -18,16 +18,16 @@ is for, `sandbox/` and `siblings/` holding its routes' sockets (`<route>.sock`) 
 container's forwarder reads: only those two are mounted, never the run's directory. What a restarted daemon
 serves it from again is kept in the run's record (the storage port's). It is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one.
 
-A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
-auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
+A route's `auth.credential` is asked of the user's executor for each request (UPX-29: the worker user-files), in the settings directory
+the run's driver had (`user`, which open_run takes: {settings_dir, host_files}); this service opens none of the user's files (USR-01). Its `auth.provider`, an agent's or a plugin's code, is
 run as a job of the run's executor (SVC-41) as the caller that served it, with the run's environment, never
 in this process (CPX-03, CPX-05): the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
-seconds, but not once a file `files` names has changed (a new login: AGT-13). A job that fails or runs
+seconds, but not once the user's executor has told that a file `files` names has changed (a new login: AGT-13), nor once the authentication its options
+name (`credential`), asked for with each request too and handed to the job, is another. A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -45,56 +45,49 @@ from services.credproxy.host import proxy  # noqa: E402
 from common.host import get_logger  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
-from services.interface.server.jobs import Failed  # noqa: E402
+from services.interface.server.jobs import UNHEARD, USERS, Failed, UserFiles  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name: /run/credential-proxy/<name>
 KINDS = ("sandbox", "siblings")  # the containers a route is for, each a directory of sockets of its own
 PROVIDER_TIMEOUT = 30  # seconds a provider's job may take (CPX-04)
 REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
-SNAPSHOT_MAX = 1 << 20  # bytes of a file the provider names that are compared, at most
-
-
-def snapshot(path) -> tuple | None:
-    """What a file is now (its identity, size, times and a digest of its start), None where there is
-    none: another snapshot unlike it says it changed."""
-    try:
-        with open(path, "rb") as f:
-            st = os.fstat(f.fileno())
-            digest = hashlib.sha256(f.read(SNAPSHOT_MAX)).hexdigest()
-    except (OSError, TypeError, ValueError):
-        return None
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, digest)
 
 
 class Provided:
     """A route's provider, as the daemon has it: each request's headers from a job of the run's
-    (`ask(path, options)`), reused as its answer says (CPX-03); one job at a time."""
+    (`ask(path, options, given)`), reused as its answer says (CPX-03); one job at a time. `given(name)`: the authentication its options name,
+    as it is now; `files`: what the user's executor says of the user's files."""
 
-    def __init__(self, path: str, options: dict, ask):
-        self.path, self.options, self.ask = path, options, ask
+    def __init__(self, path: str, options: dict, ask, given, files: UserFiles):
+        self.path, self.options, self.ask, self.given, self.files = path, options, ask, given, files
         self.lock = threading.Lock()
-        self.kept = None  # (headers, until, {file: snapshot})
+        self.kept = None  # (headers, until, the authentication they were made with, the paths of the files it read, files.mark() before)
 
     def headers(self) -> dict:
         with self.lock:
+            name = self.options.get("credential")
+            entry = self.given(name) if isinstance(name, str) and name else None
             if self.kept is not None:
-                headers, until, files = self.kept
-                if time.monotonic() < until and all(snapshot(f) == s for f, s in files.items()):
+                headers, until, of, paths, mark = self.kept
+                if time.monotonic() < until and of == entry and self.files.fresh(paths, mark):
                     return dict(headers)
                 self.kept = None
+            mark = self.files.mark()
             try:
-                said = self.ask(self.path, self.options)
+                said = self.ask(self.path, self.options, entry)
             except Failed as e:  # the provider's own message, the proxy's answer (CPX-06)
                 raise proxy.Said(e.message) from None
             headers = said.get("headers") if isinstance(said, dict) else None
             if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
                 raise Error("failed", "the provider's job answered no headers")
-            reuse = said.get("reuse")
-            files = said.get("files") or []
+            reuse, files = said.get("reuse"), said.get("files") or {}
+            if isinstance(files, list):  # without their versions: asked for once more as they are watched
+                files = {path: UNHEARD for path in files}
             if isinstance(reuse, (int, float)) and not isinstance(reuse, bool) and reuse > 0 \
-                    and isinstance(files, list) and all(isinstance(f, str) for f in files):
-                self.kept = (dict(headers), time.monotonic() + min(reuse, REUSE_MAX), {f: snapshot(f) for f in files})
+                    and isinstance(files, dict) and all(isinstance(f, str) for f in files):
+                self.files.watch(files)
+                self.kept = (dict(headers), time.monotonic() + min(reuse, REUSE_MAX), entry, list(files), mark)
             return dict(headers)
 
 
@@ -132,7 +125,8 @@ def _write(path: Path, text: str, mode: int) -> None:
 
 class CredentialProxy(Service):
     def __init__(self):
-        super().__init__(SERVICE, log=get_logger("credential proxy"), has_jobs=True)
+        super().__init__(SERVICE, run_args={"user": ("object", False)}, log=get_logger("credential proxy"), has_jobs=True)
+        self.files = UserFiles(self.jobs)
         self.sets: dict = {}  # (run id, name): RouteSet
         self.sets_lock = threading.Lock()
         self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
@@ -145,6 +139,10 @@ class CredentialProxy(Service):
     def working(self, run_id):
         """The route sets' directories there are of the run, one a daemon killed as it served it had made too."""
         return [found.name for found in self.run_dir(run_id).glob("*-????????")]
+
+    def connected(self, identity: str) -> None:
+        if identity == USERS:
+            self.files.connected()
 
     # --- a run ------------------------------------------------------------------------------------
 
@@ -217,19 +215,22 @@ class CredentialProxy(Service):
             if not (isinstance(path, str) and os.path.isabs(path) and path.endswith(".py")):
                 raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's (a .py file)")
 
-            def ask(path, options):
+            def ask(path, options, entry):
                 return self.jobs.run("credential-provider", [path, json.dumps(options)], caller=caller, run=run,
-                                     timeout=PROVIDER_TIMEOUT)
-            return Provided(path, options, ask)
+                                     timeout=PROVIDER_TIMEOUT, input=None if entry is None else json.dumps(entry))
+            return Provided(path, options, ask, self._given(run), self.files)
         return make
+
+    def _given(self, run: Run):
+        """An authentication as it is now, where the run has its own (UPX-29)."""
+        user = run.args.get("user") or {}
+        return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 
     def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, folder: str | None = None) -> dict:
         """The route set `name` of `run` served anew (one it had stopped first), in its directory
         `folder` of the run's (one made anew where None): its directories."""
-        settings = env.get("SANDBOX_SETTINGS_DIR")
-        auth_file = os.path.join(settings, "auth.json") if settings else None
         try:
-            parsed = [proxy._Route(cfg, env=env, auth_file=auth_file, provider=self._provider(run, caller)) for cfg in routes]
+            parsed = [proxy._Route(cfg, env=env, provider=self._provider(run, caller), given=self._given(run)) for cfg in routes]
         except (ValueError, RuntimeError, KeyError, TypeError) as e:
             raise Error("bad_request", f"serve: {e}") from None
         names = [r.name for r in parsed]

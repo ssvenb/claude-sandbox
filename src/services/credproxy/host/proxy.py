@@ -50,6 +50,7 @@ so the proxy is a capability boundary as well as a secrecy one.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import datetime
 import hashlib
@@ -112,11 +113,6 @@ def _rewritable(content_type: str) -> bool:
 AUTH_FILE = None  # --auth-file
 
 
-def auth_file_in(env) -> str | None:
-    """The authentication file of the settings directory a host stage is handed (AUTH-01, AUTH-24)."""
-    return os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json") if env.get("SANDBOX_SETTINGS_DIR") else None
-
-
 USABLE = ("api-key", "oauth2-client", "gcp-service-account")
 
 
@@ -133,7 +129,11 @@ def credential(name: str, usable: tuple = USABLE, required: dict | None = None, 
             entries = json.load(fh)
     except (OSError, ValueError) as e:
         raise ValueError(f"auth.credential '{name}': {e}") from None
-    entry = entries.get(name) if isinstance(entries, dict) else None
+    return usable_entry(name, entries.get(name) if isinstance(entries, dict) else None, usable, required, auth_file)
+
+
+def usable_entry(name: str, entry, usable: tuple = USABLE, required: dict | None = None, auth_file: str = "the authentication file") -> dict:
+    """The entry `name` as it was found in `auth_file`, held to the types and the fields asked for."""
     if not isinstance(entry, dict):
         raise ValueError(f"auth.credential '{name}': {auth_file} has no authentication of that name")
     if entry.get("type") not in usable:
@@ -253,9 +253,13 @@ class _Injector:
     """Turns a route's `auth` block into the headers that authenticate to the upstream: the type of
     the credential it names says how — an api-key as it is (in `header`, else as a bearer token),
     an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
-    credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself."""
+    credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself.
+    `given(name)`: the entry as it is now, {entry, files: {field: base64}, host_files: {variable: base64}} (the daemon's: the user's
+    executor's to say, UPX-29), in place of a file of this process's."""
 
-    def __init__(self, spec: dict, auth_file: str | None = None, provider=None, opener=None, env=None):
+    def __init__(self, spec: dict, auth_file: str | None = None, provider=None, opener=None, env=None, given=None):
+        self.given = given
+        self._of = None  # what the token kept was minted from: another entry's is no use to this one (USR-05)
         self.spec = spec
         self.name = spec.get("credential")
         self.auth_file = auth_file  # None: AUTH_FILE
@@ -284,13 +288,21 @@ class _Injector:
             return dict(self.provider.headers())
         if not self.name:
             return {}
-        entry = credential(self.name, auth_file=self.auth_file)
+        found = {}
+        if self.given is None:
+            entry = credential(self.name, auth_file=self.auth_file)
+        else:
+            found = self.given(self.name)
+            entry = usable_entry(self.name, found["entry"])
+        with self._lock:
+            if self._of != (entry, found):
+                self._of, self._token = (entry, found), None
         if entry["type"] == "api-key":
             header = self.spec.get("header")
             return {header: str(entry["key"])} if header else {"Authorization": f"Bearer {entry['key']}"}
         if entry["type"] == "oauth2-client":
             return {"Authorization": f"Bearer {self._oauth_token(entry)}"}
-        return {"Authorization": f"Bearer {self._gcp_token(entry)}"}
+        return {"Authorization": f"Bearer {self._gcp_token(entry, found)}"}
 
     def _oauth_token(self, entry: dict) -> str:
         with self._lock:
@@ -318,10 +330,11 @@ class _Injector:
             return self._token
 
 
-    def _gcp_token(self, entry: dict) -> str:
+    def _gcp_token(self, entry: dict, found: dict | None = None) -> str:
         """A Google access token for the entry's `serviceAccount` (none: the host's own account),
         minted with the entry's credentialFile where it is in place, else the host's application default
-        credentials (`gcloud auth application-default login`).
+        credentials (`gcloud auth application-default login`). `found`: what came with the entry, these two among it (USR-11); with
+        neither, the host's metadata server is asked alone, and no file looked for.
 
         The host identity needs roles/iam.serviceAccountTokenCreator on the service account, which
         in turn holds only the roles the sandbox should have (e.g. storage.objectViewer on one
@@ -339,11 +352,14 @@ class _Injector:
             from google.auth import impersonated_credentials
             account = entry.get("serviceAccount", "")
             scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-            file = credential_file(self.name, self.auth_file)
+            file = "" if found else credential_file(self.name, self.auth_file)
             env = self.env
             adc = env.get("GOOGLE_APPLICATION_CREDENTIALS") if env is not None else None
             try:
-                if os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
+                if found:
+                    held = (found.get("files") or {}).get("credential") or next(iter((found.get("host_files") or {}).values()), None)
+                    creds = _google(held, scopes)
+                elif os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
                     creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
                 elif adc:  # the route set's environment's application default credentials
                     creds, _ = google.auth.load_credentials_from_file(adc, scopes=scopes)
@@ -381,6 +397,19 @@ class _Injector:
             who = account or "the host's Google account"
             log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
             return self._token
+
+
+def _google(held: str | None, scopes: list):
+    """The credentials a file's content (base64) is, else those of the machine this runs on."""
+    import google.auth
+    import google.auth.compute_engine
+    if held is None:
+        return google.auth.compute_engine.Credentials(scopes=scopes)
+    try:
+        info = json.loads(base64.b64decode(held))
+    except ValueError:
+        raise RuntimeError("no Google token: the credentials file is not JSON") from None  # it says no more: it holds a secret
+    return google.auth.load_credentials_from_dict(info, scopes=scopes)[0]
 
 
 def _session(env):
@@ -428,10 +457,10 @@ def _has_dot_segment(path: str) -> bool:
 class _Route:
     """A route, of the routes file this process was started with (`env` None: its own environment,
     AUTH_FILE), or of a route set the credential proxy's daemon serves: its `${VAR}`s and proxy
-    variables from the serving run's environment `env` (CPX-02), its credentials from `auth_file`,
+    variables from the serving run's environment `env` (CPX-02), its credentials asked of `given(name)` (UPX-29),
     its provider run by `provider(path, options)` (CPX-03)."""
 
-    def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None):
+    def __init__(self, cfg: dict, env=None, auth_file: str | None = None, provider=None, given=None):
         self.name = cfg["name"]
         # It names a socket file, and a line of the container's routes file.
         if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
@@ -471,7 +500,7 @@ class _Route:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
         self.open = opener_for(self.upstream, env)
-        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env)
+        self.injector = _Injector(auth, auth_file, provider, None if env is None else self.open, env, given)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching (the daemon's
         # route sets were checked so by the run that served them: serve.py).

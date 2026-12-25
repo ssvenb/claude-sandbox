@@ -12,7 +12,7 @@ calls back. No client starts the service's daemon: it is its systemd user unit (
                                        terminal session {"o": base64}, and the stream takes send()
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
 
-    r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, hold_run, container, close_run; a
+    r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, hold_run, host_stages, run_container, close_run; a
                                  plugin's page_command and page_server: SBX-22..SBX-24) or
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
                                  helpers.py), or a plugin's own process's (runtime, register_container)
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 
+from services.sandbox.host.holder import PLAN_VARIABLE  # noqa: F401  where a run's process finds its plan
 from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
                                             pictures)  # hears a refusal as, and checks a first message with
 
@@ -35,6 +36,7 @@ from .client import TOKEN_VARIABLE, Error, own_token
 
 SERVICE = "sandbox"  # its name (SVC-71)
 BUILD = 3600.0  # seconds an image's build may take, a page server's among them (VS Code's)
+STARTED = 30.0  # seconds the service has to take a run's process's asking for its container
 PAGE = 60.0  # seconds a page command may take: its own 20 (SBX-22), and its executor's 10 to be there
 
 
@@ -100,10 +102,10 @@ class Client:
     # --- what it is asked --------------------------------------------------------------------------
 
     def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None, model=None, locks=None):
+              effort=None, model=None, locks=None, plan=None):
         return self.call("start", argv=[str(a) for a in argv], cwd=str(cwd), env=env, ui=ui, run_id=run_id, key=key,
                          meta=meta or {}, info=info or {}, prompt=prompt, title=title,
-                         size=list(size) if size is not None else None, effort=effort, model=model, locks=locks or {})
+                         size=list(size) if size is not None else None, effort=effort, model=model, locks=locks or {}, plan=plan)
 
     def list(self):
         return self.call("list")
@@ -205,10 +207,11 @@ class RunSandbox:
     # --- the driver's -------------------------------------------------------------------------------
 
     def open_run(self, run: str, env: dict, plugins: list | None = None, agent: str | None = None,
-                 executor: list | None = None) -> dict:
+                 executor: list | None = None, plan: dict | None = None) -> dict:
         """Opens the run (SVC-34), its job executor started where `executor` names the driver interface's
-        command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory}."""
-        return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor)
+        command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory, "plan"?: where the files of
+        the run's plan, `plan` ({files, paths}: USR-03), lie for the run's jobs}."""
+        return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor, plan=plan)
 
     def hold_run(self, run: str) -> interface.Stream:
         """The run held open for as long as the stream is (SVC-76), on which what the run's job prints comes:
@@ -223,11 +226,16 @@ class RunSandbox:
         """The run's job's hooks may run now."""
         self.client.call("go", run=run)
 
-    def container(self, run: str, wait: int = 30) -> dict | None:
-        """Asked for the run's container (SBX-03), once its job's host stages are done: the command that
-        builds its image and starts it, the run's spec to hand it and the networks it is on, made for it (NET-04)
-        ({command, entries, build, networks}); None until then."""
-        return self.client.call("container", run=run, wait=wait)
+    def host_stages(self, run: str, wait: int = 30) -> bool | None:
+        """Whether its job's host stages are done, None until then; Error with why where one stopped the run."""
+        return self.client.call("host_stages", run=run, wait=wait)
+
+    def run_container(self, run: str, tty: bool, size=None, start: dict | None = None, known: dict | None = None) -> interface.Stream:
+        """Asked for the run's container (SBX-03), as often as a daemon went meanwhile: its image built, its container started, what it prints
+        from the bytes `start` on, and what the stream is sent handed to it (SBX-10; services/sandbox/host/sandbox.py's Carried); `known`: {projects,
+        groups} there are (INST-136)."""
+        return interface.Client(SERVICE, self.client.token, self.client.env, wait=0, timeout=STARTED).stream(
+            "run_container", run=run, tty=tty, size=list(size) if size else None, start=start, known=known)
 
     def close_run(self, run: str, why: str | None = None) -> None:
         """The run over (SVC-35): answered once its job's on_exit hooks have run (SBX-04). `why`: its

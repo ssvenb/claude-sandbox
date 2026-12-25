@@ -24,9 +24,11 @@ stateDiagram-v2
     Call --> Attached: --attach of a known session (INST-03)
     Call --> Exit0: --list prints the sessions (INST-110), an orchestrator's run on a project with that project (INST-143)
     Call --> ExitRun: --chat (INST-111)
+    Call --> ExitRun: --chat, refused, another run's container has the run id's name (INST-147)
     Call --> Removed: --stop of a known session (INST-06)
 
     Started --> Attached: attaches the terminal (INST-01)
+    Started --> Ended: refused, another run's container has the run id's name (INST-147)
     Attached --> Running: user detaches, Ctrl-P Ctrl-Q (INST-02)
     Attached --> Running: terminal closed (INST-02)
     Running --> Exit0: on detach, says how to attach again (INST-115)

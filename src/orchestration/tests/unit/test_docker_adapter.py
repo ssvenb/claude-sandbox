@@ -156,6 +156,22 @@ def test_an_images_build_from_no_directory_is_refused(on):
     assert not fake.calls("build")
 
 
+def test_LOG_26_what_a_build_prints_is_told_as_it_comes(on, tmp_path):
+    runtime, fake = on(on_build="echo one; echo two >&2; exit 3\n")
+    said = []
+    assert runtime.ask("image.build", {"name": "claude-sandbox-x", "context": str(tmp_path)}, said=lambda *part: said.append(part)) == {"exit": 3, "output": ""}
+    assert b"".join(data for which, data in said if which == "out") == b"one\n" and (("err", b"two\n") in said)
+    assert runtime.ask("image.build", {"name": "claude-sandbox-x", "context": str(tmp_path)})["output"]  # held, where nobody hears it
+
+
+def test_a_build_nobody_waits_for_is_ended(on, tmp_path):
+    runtime, fake = on(on_build="echo started; exec sleep 60\n")
+    said, began = [], time.monotonic()
+    with pytest.raises(Failed, match="nobody waits for it any more"):
+        runtime.ask("image.build", {"name": "claude-sandbox-x", "context": str(tmp_path)}, said=lambda *part: said.append(part), gone=lambda: bool(said))
+    assert time.monotonic() - began < 20
+
+
 def test_an_output_longer_than_it_answers_is_failed_not_held(on, monkeypatch):
     runtime, fake = on()
     fake.running("sandbox-x")

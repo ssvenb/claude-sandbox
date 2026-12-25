@@ -14,7 +14,7 @@ import pytest
 from support.harness import REPO
 
 from interfaces.driver.host import sessions
-from acceptance.services import needs_services
+from acceptance.services import needs_services, settings_of
 
 # The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
 # with status 5 when told "bye".
@@ -89,10 +89,10 @@ def cli(sb, state):
     `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client."""
     needs_services()
     fake = sb.docker(on_start=AGENT)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []
@@ -112,9 +112,9 @@ def cli(sb, state):
             return opened[-1]
 
         @staticmethod
-        def script(*args, input="", **env):
-            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=sb.cwd, input=input,
-                                  capture_output=True, text=True, timeout=90)
+        def script(*args, input="", cwd=None, timeout=90, **env):
+            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=cwd or sb.cwd, input=input,
+                                  capture_output=True, text=True, timeout=timeout)
 
         @staticmethod
         def listed():

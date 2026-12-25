@@ -18,14 +18,6 @@ home = Path(os.environ.get("HOME") or Path.home())
 WEB = HERE / "web.json"
 
 
-def signature(path):  # as the polling service tells a file changed (daemon.signature)
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return [st.st_ino, st.st_size, st.st_mtime_ns]
-
-
 if kind == "worker":  # the source's job worker (POLL-10): ready, then each call a line, answered as `source` is
     out = os.fdopen(os.dup(1), "w")
     out.write(json.dumps({"ready": True}) + "\n")
@@ -37,7 +29,9 @@ if kind == "worker":  # the source's job worker (POLL-10): ready, then each call
         out.write(json.dumps(answer) + "\n")
         out.flush()
     sys.exit(0)
-sign = signature(WEB)
+sys.path.insert(0, str(HERE / "src"))  # the checkout it lies in, whose user-files worker watches it
+from interfaces.driver.host.versions import version  # noqa: E402
+sign = version(WEB)  # before it is read (USR-09)
 said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exists() else {}
 DECLARED = ("commands", "servers", "on_status")
 if kind == "paths":

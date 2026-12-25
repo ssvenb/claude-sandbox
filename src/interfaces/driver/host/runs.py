@@ -9,17 +9,18 @@ sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
-(stages.py, in the run's job, which the run's job executor starts for the sandbox service: SBX-01), and the image and container (the
-container program of the sandbox service's, which this process runs: container.py).
+(stages.py, in the run's job, which the run's job executor starts for the sandbox service: SBX-01), and the image and container, which
+the sandbox service builds, starts and carries (container.py).
 
-A driver uses it in one of two ways:
+A run is worked out in the process of the driver that starts it, and done by a process of its own (USR-02):
 
-    run(parse(argv))    the run in this process, on its terminal or pipes (the command line)
-    command()           the argv of a process of its own that does the same, taking the same
-                        arguments (the web UI: a session outlives the server that started it)
+    plan_of(parse(argv), env)   the run's plan: all that is read of the user's files for it, and nothing of it started
+    command()           the argv of the run's process, which takes the run's arguments; handed a plan (a session's: sessions.py), it does what that
+                        says, and reads none of the user's files; without one it is the driver itself, and works it out first
+    carry_out(plan)     what that process does, on its terminal or pipes: the run, its exit status
 
 and, without starting anything: remove a run's container (remove), ask whether Docker answers
-(docker_ready), ask whether a run would have a demo (demo). What a project's plugins show (its
+(docker_ready). What a project's plugins show (its
 view) is the polling service's, through views.py. Nothing here loads a plugin.py or an agent.py (SVC-83).
 """
 from __future__ import annotations
@@ -31,28 +32,27 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
-from common.host import SANDBOX, Die, refuse, say
+from common.host import SANDBOX, Die, refuse, say, warning
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 
 from . import BRANCH, RUN_ID, run_job
-from .container import Container
 from .credentials import RunCredentials, service_run
 from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
-from . import scopes
-from .stage import ENDING, Stage, with_python
-from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, own_branch, pin, project_file, project_group,
+from . import plan, scopes
+from .stage import Stage, with_python
+from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, new_record, own_branch, pin, project_file, project_group,
                      project_names, projects_dir, read_pinned, without_settings)
 from .scopes import ROLE_NAME
 
@@ -70,7 +70,7 @@ class Usage(Exception):
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
+    opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None, "planned": False,
             "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": ""}
     i = 0
     while i < len(argv):
@@ -147,6 +147,10 @@ def parse(argv: list[str]) -> dict:
                 raise Usage("--set needs NAME=VALUE.")
             opts["set"][name] = value
             i += 2
+        # A session's: its plan is on the descriptor SANDBOX_PLAN_FD names (plan.handed), and is what is done.
+        elif arg == "--planned":
+            opts["planned"] = True
+            i += 1
         elif arg in ("-h", "--help"):
             raise Usage(code=0)
         else:
@@ -171,11 +175,11 @@ def parse(argv: list[str]) -> dict:
 
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
-    """The stages' environment: everything resolved so far, for the host stages to read. What the
-    stages alone are handed is left out of what the run goes on with (run_job.stage_env_after). What
+    """The stages' environment: everything resolved so far, for the host stages to read. What
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume}
+               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
+               "SANDBOX_HOST_NAME": socket.gethostname()}  # as this process, the driver's, has it: the run's may have another (USR-10)
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
@@ -207,39 +211,29 @@ def docker_ready() -> bool:
         return False
 
 
-def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", resume: bool = False,
-         sets: dict | None = None, env: dict | None = None) -> tuple[bool, str]:
-    """Whether the run would have a demo (DEV-74), and the role it would take, worked out from its
-    configuration as run() does, starting nothing: what a driver asks before it starts the run as
-    a session, which then holds its branch's demo lock (sessions.py, DEV-80). A configuration that
-    cannot be read gives no demo: the run itself refuses it then, saying why."""
-    env = without_settings(dict(os.environ if env is None else env), declared(os.environ if env is None else env))
-    for name in ("REPO_URL", "PUSH_PATHS", "PUSH_DENIED_PATHS", "SANDBOX_ROLE"):
-        env.pop(name, None)
-    try:
-        if project:
-            env["PROJECT_CONFIG_FILE"] = str(project_file(env, project))
-        elif not group and not Path(env.get("PROJECT_CONFIG_FILE") or "/nonexistent").is_file():
-            return False, role
-        configured = load_project(env, role, None if project else group or None, read_pinned(env, run_id) if resume and run_id else None)
-        apply_settings(env, configured, sets or {})
-        enabled = resolve(discover(plugin_root()), env, configured, resolve_agent(env).name)
-    except Die:
-        return False, role
-    return configured.demo and gives_demo(enabled, configured), configured.role
-
-
-def run(opts: dict) -> int:
-    began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
-    # Your environment, but none of the sandbox's settings: those come from the project's file alone.
-    env = without_settings(dict(os.environ), declared(os.environ))
+def starters(environ_: dict) -> dict:
+    """`environ_`, the environment of who starts a run, but none of the sandbox's settings: those come from the project's file
+    alone. What a run's own is made from, and, as it is, what a session the run's agent starts runs with (the delegation service's
+    delegation_serve hands it over)."""
+    env = without_settings(dict(environ_), declared(environ_))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     env.pop("PUSH_DENIED_PATHS", None)  # the core's: what they deny, never your shell's
     env.pop("SANDBOX_PROJECT", None)  # the core's: the project a group's run was started on (ORC-231), never your shell's
-    # That, before anything of this run is added, is its starter's environment: what a session this
-    # run's agent starts runs with (the delegation service's delegation_serve hands it over).
+    for name in ("AGENT_UI", "AGENT_TASK", "ROLE_BRIEFING"):  # the core's, for the container
+        env.pop(name, None)
+    return env
+
+
+def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) -> dict:
+    """The plan of the run `opts` (parse's) asks for, started with the environment `environ_` (this process's): its environment, its agent, its
+    plugins, the files it needs (plan.py), and what else carry_out() does with it. Die where there can be none, nothing started; `said` then has what
+    the run's user was to be told of it that far."""
+    began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
+    env = starters(os.environ if environ_ is None else environ_)
     starter = dict(env)
+    said = [] if said is None else said  # what the run's user is told of it, by its process
+    say = said.append
     # A resumed run whose record keeps a role runs as that role and with the parent run it keeps,
     # whatever the resume is given (SET-84); one whose record keeps none, as given (SET-85).
     if opts["resume"] and opts["run_id"]:
@@ -267,8 +261,7 @@ def run(opts: dict) -> int:
         env.pop("PROJECT_CONFIG_FILE", None)  # a group's run on no project has no project's file, whatever your shell says (ORC-52)
     # What makes it the run besides its id (INST-01): its project group, its project, or (without
     # either) the directory it was started in; its id on the services carries it (credentials.service_run).
-    opts = {**opts, "key": f"@{opts['group']}" if opts["group"] else (opts["project"] or os.getcwd())}
-    os.chdir(SANDBOX)
+    key = f"@{opts['group']}" if opts["group"] else (opts["project"] or os.getcwd())
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
     # DNS-safe. Both are core, so any plugin's host stage can name its per-run artifacts the same way.
     env["RUN_ID"] = opts["run_id"] or secrets.token_hex(3)
@@ -325,10 +318,8 @@ def run(opts: dict) -> int:
     # Every stage gets the run's branch: --branch's, else that one (SET-80).
     if opts["resume"]:
         own = kept_branch(env, env["RUN_ID"])
-        # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
-        if not own or not records.resumed(env, env["RUN_ID"]):
-            raise Die(f"Run {env['RUN_ID']} was created before runs kept their branch, so it cannot be resumed:"
-                      " start a new run instead.")
+        if not own:
+            raise not_resumable(env["RUN_ID"])
     else:
         own = own_branch(env, env["RUN_ID"], agent)
     env["RUN_BRANCH"] = opts["branch"] or own
@@ -356,43 +347,79 @@ def run(opts: dict) -> int:
     # register(api) fails stops the run before any of their hooks runs (AGT-80, PLG-16).
     agents.refuse_bash(agent)
 
+    kept = None
     if not opts["resume"]:
         # Its record: its project, the branch it works on, its role, its parent (SET-82, SET-83), its
         # target branch (SET-88), when started (SET-87). A resume keeps the record's target as it is.
         mine = on if on is not None else "" if opts["group"] else opts["project"] or Path(project.config_file).stem
-        pin(env, env["RUN_ID"], project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None,
-            record={"project": mine, "group": opts["group"] or "", "works_on": env["RUN_BRANCH"], "role": project.role, "parent": opts["parent"],
-                    **records.target_keys(env.get("TARGET_BRANCH", ""), env["RUN_BRANCH"]), "started": records.now()})
-    made = []  # the run's files of its own on this machine, gone with it however it ends
-    try:
-        stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
-        return _run_staged(opts, project, agent, enabled, names, env, stage_env, began)
-    finally:
-        for path in made:
-            Path(path).unlink(missing_ok=True)
+        kept = new_record(env, project, own, on={"project": on, "branch": opts["branch"]} if on is not None else None,
+                          record={"project": mine, "group": opts["group"] or "", "works_on": env["RUN_BRANCH"], "role": project.role, "parent": opts["parent"],
+                              **records.target_keys(env.get("TARGET_BRANCH", ""), env["RUN_BRANCH"]), "started": records.now()})
+    # The core's for the container, the sandbox service's to hand it: a chat has no terminal to attach, its stdio is the bridge's wire, which a pty
+    # would mangle; the role's briefing, which the agent's briefing opens with (agent-stage.sh): a run another agent started (an
+    # orchestrator's) is told so first, as what it is sent is that agent's.
+    briefing = "\n\n".join(filter(None, [started_by(opts["parent"]), project.briefing]))
+    stage_env.update({name: value for name, value in (("AGENT_UI", "chat" if opts["chat"] else ""), ("AGENT_TASK", opts["task"]),
+                                                       ("ROLE_BRIEFING", briefing)) if value})
+    # A project's file may be anywhere (PROJECT_CONFIG_FILE): the record of a run on one elsewhere names it, for the drivers that know nothing
+    # else of it to say whether it is still there, which its image goes by (INST-138).
+    file = os.path.normpath(env.get("PROJECT_CONFIG_FILE") or "")
+    if kept is not None and project.own and os.path.dirname(file) != os.path.normpath(projects_dir(env)):
+        kept["file"] = file
+    elsewhere = {rec["file"] for rec in records.records(env).values() if isinstance(rec.get("file"), str)} | ({kept["file"]} if "file" in (kept or {}) else set())
+    files, left, told, notes = plan.gathered(stage_env, agent, enabled, project)
+    stage_env.update(left)
+    return {"run": {"env": stage_env, "agent": agent.name, "plugins": names, "record": kept, "began": began, "id": service_run(env["RUN_ID"], key),
+                    "resume": opts["resume"], "chat": bool(opts["chat"]), "known": plan.known(env, elsewhere), "starter": starter,
+                    "said": [*(("out", line) for line in (*said, *told)), *(("err", warning(COMPONENT, note)) for note in notes)]}, **files}
 
 
-def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: float | None = None) -> int:
-    """The run once its configuration is resolved: its host stages, its image, its container."""
+def not_resumable(run_id: str) -> Die:
+    return Die(f"Run {run_id} was created before runs kept their branch, so it cannot be resumed: start a new run instead.")
+
+
+def carry_out(planned: dict) -> int:
+    """The run that `planned` (plan_of's) says, in this process: its record, its host stages, its image, its container. Its exit status."""
+    mine = planned["run"]
+    os.chdir(SANDBOX)
+    for which, line in mine["said"]:
+        say(line, file=sys.stdout if which == "out" else sys.stderr)
+    env = dict(mine["env"])
+    found = {p.name: p for p in discover(plugin_root())}
+    return _run_staged(planned, resolve_agent(env), [found[name] for name in mine["plugins"] if name in found], env)
+
+
+def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
+    """The run once its plan is there: its host stages, its image, its container."""
+    mine, names = planned["run"], planned["run"]["plugins"]
+    env["AGENT_VERSION"] = resolve_version(agent, env)  # a build arg, as the agent and the plugin mix are: the sandbox service's
     # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
-    stage = Stage(stage_env)
+    stage = Stage(env)
     credentials = data = agent_service = proxy_service = staged = delegating = container = why = None
     try:
-        from . import views  # the driver interface's job command (views.JOB), for the container program's question
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
-        run = service_run(stage_env["RUN_ID"], opts["key"])
-        plugin_data.ready(stage.env, run)  # each service it needs answers (SVC-09), the credentials service's first
-        # A group's run on a project: its branch made on the project's forge first (ORC-236..ORC-238).
-        if env.get("SANDBOX_PROJECT"):
-            create_branch(env, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
+        run = mine["id"]
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
-        # and says what they declare, then waits until the run is open on the services their hooks call.
-        staged = run_job.RunJob(stage.env, run, enabled, agent)
+        # and says what they declare, then waits until the run is open on the services their hooks call. It refuses a run whose run id
+        # another run's container has (INST-147): nothing of the run's, its record or its branch, is made before.
+        staged = run_job.RunJob(stage.env, run, enabled, agent, {"files": planned["files"], "paths": planned["paths"]})
         staged.open()
+        stage.env = staged.env  # where the run's jobs find its plan's files
+        if mine["resume"]:
+            # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
+            if not records.resumed(env, env["RUN_ID"]):
+                raise not_resumable(env["RUN_ID"])
+        else:
+            pin(env, env["RUN_ID"], mine["record"])
+        plugin_data.ready(stage.env, run)  # each other service it needs answers (SVC-09), the credentials service's first
+        # A group's run on a project: its branch made on the project's forge before its hooks run (ORC-236..ORC-238).
+        if env.get("SANDBOX_PROJECT"):
+            # The polling service is named the settings directory the plan was read from, never the plan's (POLL-22).
+            create_branch({**env, "SANDBOX_SETTINGS_DIR": planned["user"]["settings_dir"]}, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
         declared = staged.declarations()
         # The run on the credentials service, its /run/credentials (CRED-01); its timed credentials
         # minted once every host stage is done, before the image is built (TOK-09).
@@ -406,69 +433,19 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
         agent_service = RunAgent(stage, run)
         agent_service.open()
         # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
-        proxy_service = RunCredentialProxy(stage, run)
+        proxy_service = RunCredentialProxy(stage, run, planned["user"])
         proxy_service.open()
         # And on the delegation service where it answers (ORC-61, ORC-216): its plugins may ask it for the run's socket.
-        delegating = RunDelegation(stage.env, run)
+        delegating = RunDelegation(stage.env, run, mine["starter"])
         delegating.open()
         staged.go()  # its hooks, in its job
-        spec = staged.container()
+        staged.stages()
         credentials.mint()
-        env = run_job.stage_env_after(stage.env)
         say(f"🤖 Agent: {agent.name}")
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
-
-        # Agent, plugin mix and CLI version are all build args, so the image rebuilds exactly when
-        # one of them changes and is fully cached otherwise. Each variant has a tag of its own.
-        version = resolve_version(agent, env)
-        build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
-                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *spec["build"]]
-        core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
-                "AGENT": agent.name,
-                # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
-                "HOST_UID": str(os.getuid()), "ENABLED_PLUGINS": " ".join(names)}
-        # A chat has no terminal to attach: its stdio is the bridge's wire, which a pty would mangle.
-        if opts["chat"]:
-            core["AGENT_UI"] = "chat"
-        if opts["task"]:
-            core["AGENT_TASK"] = opts["task"]
-        # The run's branch (SET-80), the group's branch prefix where it sets one (SET-23), and whether
-        # the run's role orchestrates its group (ORC-222): the core's, for every stage.
-        for name in ("RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES"):
-            if env.get(name):
-                core[name] = env[name]
-        # Debug on in the run is debug on in its container-side helpers (LOG-13).
-        if env.get("CLAUDE_SANDBOX_LOG"):
-            core["CLAUDE_SANDBOX_LOG"] = env["CLAUDE_SANDBOX_LOG"]
-        # The repo the run works on; with none, the container starts an empty one (agent-stage.sh).
-        if env.get("REPO_URL"):
-            core["REPO_URL"] = env["REPO_URL"]
-        # Where the work lands (targetBranch, the role's per project group): git-workspace cuts
-        # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
-        if env.get("TARGET_BRANCH"):
-            core["TARGET_BRANCH"] = env["TARGET_BRANCH"]
-        # The role's briefing, which the agent's briefing opens with (agent-stage.sh); a run another
-        # agent started (an orchestrator's) is told so first: what it is sent is that agent's.
-        briefing = "\n\n".join(filter(None, [started_by(opts["parent"]), project.briefing]))
-        if briefing:
-            core["ROLE_BRIEFING"] = briefing
-        # The image and the container are the sandbox service's container program's, run here (SBX-10):
-        # built unless it is up to date, then run with what the plugins handed it (the stage's spec)
-        # over the core's own.
-        # One image per agent and project (a group's run its own): a rebuild replaces that project's
-        # image, never another's. Those of a project or group no longer there are old images (INST-138).
-        # A group's run on a project (ORC-231) is no run on no project: its image is the project's (INST-33).
-        of_group = bool(opts["group"]) and not env.get("SANDBOX_PROJECT")
-        kind = "group" if of_group else "project"
-        name = project.group if of_group else opts["project"] or Path(project.config_file).stem
-        # A project's file may be anywhere (PROJECT_CONFIG_FILE): its image names it, to ask whether it is still there.
-        file = "" if of_group else str(Path(project.config_file).resolve())
-        container = Container(spec["command"], {
-            "run_id": env["RUN_ID"], "agent": agent.name, "kind": kind, "name": name, "file": file,
-            "current": [*views.JOB, "still-there", kind, name], "build_args": build_args,
-            "spec": [*spec["entries"], credentials.mount()], "env": core, "tty": not opts["chat"],
-            "networks": spec["networks"],
-            "keep": ["AGENT_VERSION"], "began": began})  # no version named: the image's own (SET-72)
+        # The image and the container are the sandbox service's (SBX-03): built unless it is up to date, with what the plugins handed it, then
+        # run with what they handed it (the run's spec) over the core's own.
+        container = staged.container(not mine["chat"], mine["known"], mine["began"])
         return container.wait()
     except Die as e:  # its start abandoned: the sandbox service logs why (LOG-18)
         why = str(e)
@@ -478,7 +455,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env, began: flo
             if staged is not None:
                 staged.close(why=why)  # the job's exit hooks, run (SBX-04)
             if container is not None:
-                container.end(lambda: remove(stage_env["RUN_ID"]))
+                container.end()
         finally:
             if credentials is not None:
                 credentials.close()
@@ -540,42 +517,6 @@ def create_branch(env: dict, project: str, branch: str) -> None:
         raise Die(" ".join(f"Could not create the branch {branch} on project {project}'s forge: {e}".split())) from None
 
 
-def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:
-    """Whether a project's file (`kind` "project") is there: `file`, wherever it is, where its image
-    names one, else `name` in the projects' directory; or a project group ("group") is among the
-    project groups, as they are now: one whose settings cannot be read is."""
-    if kind == "project" and file:
-        return Path(file).is_file()
-    if kind == "project":
-        return bool(name) and "/" not in name and not name.startswith(".") and (projects_dir(env) / f"{name}.json").is_file()
-    try:
-        return name in scopes.groups(scopes.load_system(env))
-    except Die:
-        return True
-
-
-def still_there_job(kind: str, name: str) -> list[bool]:
-    """The container program's question (INST-136), a job: of each [kind, name, file] of the JSON list
-    on standard input, whether it is still there, as the run's own (`kind`, `name`) is."""
-    env = dict(os.environ)
-    return [(k, n) == (kind, name) or still_there(env, k, n, f) for k, n, f in json.load(sys.stdin)]
-
-
-def starter_file(starter: dict, made: list) -> str:
-    """The run's starter's environment in a file of its own, yours alone, for as long as the run is:
-    its path, which `made` has from the moment the file is there (whoever removes it then finds it,
-    a signal or not). A file rather than a variable: the stages and what they start would all carry it."""
-    signal.pthread_sigmask(signal.SIG_BLOCK, ENDING)  # made, and in `made`, in one step
-    try:
-        fd, path = tempfile.mkstemp(prefix="claude-sandbox-starter-", suffix=".json")
-        made.append(path)
-    finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDING)
-    with os.fdopen(fd, "w") as f:
-        json.dump(starter, f)
-    return path
-
-
 def started_by(parent: str) -> str:
     """What a run started by another run's agent (`parent`, an orchestrator's) is told of it first."""
     if not parent:
@@ -623,4 +564,19 @@ def main(argv=None, prog="run.sh") -> int:
     # Cleanup (the stage's exit hooks) on the way out however this ends.
     take_signals()
     return guarded(lambda: run(opts))
+
+
+def run(opts: dict) -> int:
+    """The run's process: what the plan it was handed says (--planned), whatever `opts` (its command line) would come to by now; without one, `opts`'
+    own."""
+    if opts["planned"]:
+        return carry_out(plan.handed())
+    said: list = []
+    try:
+        planned = plan_of(opts, said=said)
+    except Die:
+        for line in said:
+            say(line)
+        raise
+    return carry_out(planned)
 

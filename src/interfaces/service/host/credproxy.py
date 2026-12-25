@@ -15,8 +15,8 @@ loopback port. The route set is served until the run's exit hooks stop it, or th
 
 A route (proxy.py says all it holds): {name, port, upstream, containers, containerEnv,
 credentialEnv, allowMethods, allowPaths, auth, maxBodyBytes, localUrl, rewriteUrls, stream, brief}.
-Its auth names an authentication (auth.credential, which the proxy reads from auth.json in
-SANDBOX_SETTINGS_DIR itself) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
+Its auth names an authentication (auth.credential, which the proxy asks the user's executor
+for with each request) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
 auth.options): code that says what authenticates a request, e.g. a login it refreshes on this
 machine, which the proxy runs as a job of the run's (CPX-03). Before they are served the routes are
 taken as the proxy would take them, in a process of the run's own with its environment (provider.py
@@ -37,9 +37,9 @@ import sys
 from pathlib import Path
 
 from common.host import say
-from services.credproxy.host.proxy import auth_file_in
 
-from .client import Client, Error, token_of
+from .client import TOKEN_VARIABLE, Client, Error, token_of
+from .provider import auth_file_in
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
 CHECK = Path(__file__).resolve().parent / "provider.py"
@@ -57,8 +57,9 @@ class CredentialProxy:
 
     # --- the driver's --------------------------------------------------------------------------
 
-    def open_run(self, run: str, env: dict) -> dict:
-        return self.client.call("open_run", run=run, env=env)
+    def open_run(self, run: str, env: dict, user: dict | None = None) -> dict:
+        """`user`: {settings_dir, host_files}: where the user's own files are, as the run's plan names them."""
+        return self.client.call("open_run", run=run, env=env, user=user)
 
     def close_run(self, run: str) -> None:
         self.client.call("close_run", run=run)
@@ -109,11 +110,12 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
 
     env = helpers.env
     # The routes taken as the proxy takes them, with the run's environment and today's credentials
-    # (UPX-08, UPX-23): in a process of their own, as the run's environment is not this one's.
+    # (UPX-08, UPX-23): in a process of their own, as the run's environment is not this one's. It has the caller's token (SVC-32): a
+    # provider that reads the user's login asks the agent service for it (AGS-13).
     auth_file = auth_file_in(env) or ""
     args = ["--auth-file", auth_file] if auth_file else []
     check = subprocess.run([sys.executable, str(CHECK), *args, "--check", "/dev/stdin"], input=text,
-                           env=env, capture_output=True, text=True, check=False)
+                           env={**env, **_token(helpers)}, capture_output=True, text=True, check=False)
     if check.returncode:
         helpers.die(f"{_which(helpers, instance)}the routes cannot be served.\n{check.stdout}{check.stderr}")
 
@@ -140,6 +142,14 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     names = [r.get("name") + ("" if _containers(r) == "both" else f" ({_containers(r)})") for r in parsed]
     say(f"🔒 {instance}: {', '.join(names)} proxied from the host")
     return str(served.get("dir") or "")
+
+
+def _token(helpers) -> dict:
+    """The variable a process the hook starts finds the hook's token in; none where it was handed none (a stage of a test's own)."""
+    try:
+        return {TOKEN_VARIABLE: token_of(helpers.identity(), helpers.env)}
+    except Error:
+        return {}
 
 
 def _which(helpers, instance: str) -> str:

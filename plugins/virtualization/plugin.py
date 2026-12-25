@@ -3,9 +3,6 @@
 /dev/kvm. Build args, so install.sh builds in Docker Engine and QEMU only when asked for (the
 Dockerfile's default is both), and values, so root-init.sh starts the daemon and opens the device
 to the agent. VIRT-04: with Docker on, nothing inside the container limits the agent."""
-import os
-import stat
-
 KVM = "/dev/kvm"
 
 
@@ -22,7 +19,7 @@ def start(run):
     # Docker: run the sandbox under Sysbox, so the agent gets a Docker daemon of its own inside it.
     # Never the host's socket: with it the agent could reach every other sandbox and be root on the host.
     if docker == "1":
-        if not has_sysbox(run):
+        if has(run, "nested_containers") is not True:
             run.die("Docker needs the Sysbox runtime (sysbox-runc) on this host, to give the sandbox a Docker "
                     "daemon of its own: install it (https://github.com/nestybox/sysbox), or switch "
                     ".plugins.virtualization.docker off in the project's settings")
@@ -31,23 +28,21 @@ def start(run):
 
     # KVM: hand the container the host's KVM device.
     if kvm == "1":
-        try:
-            device = os.stat(KVM)
-        except OSError:
-            device = None
-        if device is None or not stat.S_ISCHR(device.st_mode):
+        group = has(run, "kvm")
+        if isinstance(group, bool):
             run.die(f"{KVM} not found — virtualisation off in firmware, or kvm module not loaded "
                     "(switch .plugins.virtualization.kvm off in the project's settings)")
         run.pass_value("VIRTUALIZATION_KVM", "1")
         run.pass_feature("kvm")
         # The device node keeps the host's numeric group, which usually doesn't exist in the container.
         # root-init.sh needs the number to let the agent user open it on hosts where it isn't 0666.
-        run.pass_value("KVM_DEVICE_GID", str(device.st_gid))
+        run.pass_value("KVM_DEVICE_GID", str(group))
 
 
-def has_sysbox(run) -> bool:
-    """Whether the host's runtime offers nested containers: its Docker lists the Sysbox runtime (RTM-05)."""
+def has(run, what: str):
+    """What the host's runtime answers of `what` (RTM-05): whether its Docker lists the Sysbox runtime (nested_containers); the ID of
+    /dev/kvm's group, or False where the host has no such device (kvm). No answer is no such thing."""
     try:
-        return run.runtime("runtime.info")["nested_containers"] is True
-    except Exception:  # noqa: BLE001 - no answer is no Sysbox
+        return run.runtime("runtime.info")[what]
+    except Exception:  # noqa: BLE001 - whatever it was: the run says what it needs
         return False

@@ -254,6 +254,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
 
 def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     file = board.project.parent / ".config/claude-sandbox/settings.json"
+    file.write_text(json.dumps({"groups": ["work", "home"]}))  # without the board's own profile
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [

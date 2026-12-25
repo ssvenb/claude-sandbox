@@ -140,7 +140,7 @@
 (outcome credential-in-container (none) false)           ; what of the agent's credential enters it
 (outcome github-token-to (copilot-only) false)           ; where the user's GitHub token is sent
 (outcome capi-upstream (named default) (and up copilot own-cred)) ; the copilot-api route's upstream
-(outcome login-read (every-request) false)               ; when a route reads the login
+(outcome login-read (within-2-s) false)                  ; from when a changed login goes with a route's requests
 
 (outcome connectors (reached none) (and up claude))      ; the user's claude.ai connectors the run reaches
 (outcome servers (reached none) (and up claude))         ; the user's Claude config's MCP servers it reaches
@@ -211,7 +211,7 @@
 (clause AGT-11@f7997fc6a62d (and up claude by-token) (route-credential token))
 (clause AGT-11@f7997fc6a62d (and up claude by-login) (route-credential login))
 (clause AGT-12@83e049a5573c (and up (= req rq-login) lapsing) (refresh refreshed))
-(clause AGT-13@e11bbb0e57bb (and up claude by-login) (login-read every-request))
+(clause AGT-13@ec850342573c (and up claude by-login) (login-read within-2-s))
 (not-modelled AGT-90@17c894e205e9 "the User-Agent the host side sends: how its requests look, no outcome of a run")
 (clause AGT-91@8a1454631f2f (and up (= req rq-login) lapsing refresh-fails) (login-answer sign-in-again))
 (clause AGT-14@36c2943a7dce (and up claude own-cred) (container-env proxied))
@@ -265,8 +265,8 @@
 (clause AGT-44@a9ddca02c318 (and up copilot own-cred (= capi capi-named)) (api-route declared) (capi-upstream named))
 (clause AGT-44@a9ddca02c318 (and up copilot own-cred) (api-route declared))
 (clause AGT-45@3bd4b4d87ad8 (and up copilot own-cred (not (= capi capi-named))) (capi-upstream default))
-(clause AGT-46@a21c5c13799f (and up copilot by-token) (route-credential token))
-(clause AGT-46@a21c5c13799f (and up copilot by-login) (route-credential login) (login-read every-request))
+(clause AGT-46@f91ba3d2fa7c (and up copilot by-token) (route-credential token))
+(clause AGT-46@f91ba3d2fa7c (and up copilot by-login) (route-credential login) (login-read within-2-s))
 (clause AGT-47@f48adddde519 (and loaded copilot by-login (not login-ok)) (startup stops))
 (clause AGT-48@1b899c1f3b9a (and up copilot own-cred) (container-env proxied))
 (clause AGT-50@53af1212a59a (and up copilot by-plugin) (api-route none) (github-route none) (container-env none))

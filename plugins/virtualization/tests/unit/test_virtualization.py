@@ -88,20 +88,19 @@ class Run:
         raise RuntimeError(message)
 
 
-def test_kvm_hands_over_a_character_device_and_its_group(monkeypatch):
-    monkeypatch.setattr(virtualization, "KVM", "/dev/null")  # a character device every host has
-    run = Run(VIRTUALIZATION_KVM="1")
+@pytest.mark.parametrize("group", [108, 0])
+def test_kvm_hands_over_the_runtimes_hosts_device_and_its_group(group):
+    """VIRT-06, RTM-05."""
+    run = Run({"kvm": group, "nested_containers": False}, VIRTUALIZATION_KVM="1")
     virtualization.start(run)
-    assert run.spec == ["env:VIRTUALIZATION_KVM=1", "feature:kvm", f"env:KVM_DEVICE_GID={os.stat('/dev/null').st_gid}"]
+    assert run.spec == ["env:VIRTUALIZATION_KVM=1", "feature:kvm", f"env:KVM_DEVICE_GID={group}"]
     assert run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "1"}
 
 
-@pytest.mark.parametrize("device", ["none", "file"])
-def test_kvm_refuses_what_is_not_a_character_device(monkeypatch, tmp_path, device):
-    (tmp_path / "file").write_text("")
-    monkeypatch.setattr(virtualization, "KVM", str(tmp_path / device))
-    with pytest.raises(RuntimeError, match="not found — virtualisation off in firmware"):
-        virtualization.start(Run(VIRTUALIZATION_KVM="1"))
+@pytest.mark.parametrize("info", [{"kvm": False}, {}, RuntimeError("no Docker")])
+def test_kvm_refuses_a_host_without_the_device_or_that_is_not_known(info):
+    with pytest.raises(RuntimeError, match="/dev/kvm not found — virtualisation off in firmware"):
+        virtualization.start(Run(info, VIRTUALIZATION_KVM="1"))
 
 
 @pytest.mark.parametrize("info, ok", [({"nested_containers": True}, True), ({"nested_containers": False}, False),

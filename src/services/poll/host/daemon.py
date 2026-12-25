@@ -12,7 +12,9 @@ plugin (`plugin:<name>`, POLL-32):
                                settings directory must be its (POLL-22)
     catalog P                  a job of its own (POLL-10): {agent, repo, checkout, notes, plugins: [{name,
                                declarations, filters, notes, actions}], sources: [{plugin, name, seconds,
-                               timeout}], files: {path: signature}}
+                               timeout}], files: {path: version}}: the user's files it was read from, which the user's
+                               executor then watches for this service (USR-05, USR-09), which opens none of them (USR-01); the
+                               versions are the executor's, null for one that is not there: the project's own is gone (POLL-27)
     worker P PLUGIN SOURCE     the source's job worker (POLL-10, POLL-33): one long-lived process that
                                loaded the plugin once and runs its calls one at a time, each a line on
                                its input answered by a line (jobs.Worker); killed with what it started
@@ -71,7 +73,7 @@ if __name__ == "__main__":  # as its unit runs it: the core's packages, from thi
 
 from common.host import Repeated, failed_command, get_logger  # noqa: E402
 from services.interface.server import CALLERS, Ending, Error, Service  # noqa: E402
-from services.interface.server.jobs import Worker  # noqa: E402
+from services.interface.server.jobs import UNHEARD, USERS, UserFiles, Worker  # noqa: E402
 from services.poll.host import compose  # noqa: E402
 
 SECONDS = (2, 3600)  # a want's interval, clamped to these (POLL-08)
@@ -79,7 +81,7 @@ TIMEOUT = 30         # seconds an action, and a catalog, may take (POLL-11)
 SIXTY = 60           # seconds a status command and a suggestion may take (POLL-44, POLL-45)
 READY = 30           # seconds a source's job worker may take to load its plugin
 RETRY = 60           # seconds before a catalog that failed is run again (sooner where its files change)
-TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
+TICK = 1.0           # seconds between looks at the projects when nothing is due sooner
 ARG = 1 << 16        # the longest action argument taken
 LOG = get_logger("polling service")  # its diagnostics (LOG-08): the service's own
 BACKLOG = 1000       # pushes a subscriber may be behind: past it, its stream ends
@@ -94,20 +96,6 @@ def clamp(seconds) -> float:
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds != seconds:
         raise ValueError(f"an interval is a number of seconds, not {seconds!r}")
     return float(min(max(seconds, SECONDS[0]), SECONDS[1]))
-
-
-def signature(path: str):
-    """What tells a file changed: its inode, size and time of change; None where it is missing."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return [st.st_ino, st.st_size, st.st_mtime_ns]
-
-
-def stale(p) -> bool:
-    """Whether a file the project's catalog was read from changed since (POLL-05)."""
-    return any(signature(f) != sig for f, sig in p.files.items())
 
 
 def shapeless(events) -> str | None:
@@ -173,7 +161,9 @@ class Project:
         self.generation = 0                # how many catalogs it took: a worker of an older one is ended (POLL-34)
         self.error: str | None = None      # why its last catalog failed
         self.failing = Repeated(LOG, f"project {name}: its catalog")  # a repeated operation (POLL-26, LOG-34..LOG-36)
-        self.files: dict = {}              # path: signature, as the catalog read them
+        self.file = ""                     # its file's path
+        self.files: list = []              # the paths of what the catalog was read from
+        self.mark = 0                      # UserFiles.mark() before it was
         self.cataloging = False
         self.retry = 0.0                   # when a failed catalog runs again
         self.sources: dict[tuple, Source] = {}
@@ -209,6 +199,7 @@ class Poll(Service):
         self.asking, self.unknown = False, None  # whether they are being asked for; why the last try failed
         self.learning = Repeated(LOG, "learning its projects and settings directories")
         self.runner = compose.Runner()  # its composers' jq
+        self.files = UserFiles(self.jobs, self._told)
         self.plock = threading.RLock()
         self.changed = threading.Condition(self.plock)  # a project's state changed: whoever waits looks again
         self.projects: dict[str, Project] = {}
@@ -258,6 +249,20 @@ class Poll(Service):
 
     def connected(self, identity: str) -> None:
         self._ask_paths()  # POLL-47
+        if identity == USERS:
+            self.files.connected()
+
+    def _told(self, path: str, version) -> None:
+        """One of the files the catalogs were read from changed (POLL-05), or is there no more: a project's own is the project's end (POLL-27)."""
+        with self.plock:
+            for p in list(self.projects.values()):
+                if version is None and p.file == path:
+                    self._drop(p)
+            self.changed.notify_all()
+
+    def stale(self, p: "Project") -> bool:
+        """Whether a file the project's catalog was read from changed since (POLL-05)."""
+        return not self.files.fresh(p.files, p.mark)
 
     def held(self, call) -> None:
         """A request that needs the service's directories, held until it knows them (POLL-46), or failed with why it does
@@ -322,7 +327,9 @@ class Poll(Service):
         if not isinstance(said, dict) or not ("ok" in said or "error" in said):
             raise Error("failed", "the job answered no verdict")
         if "error" in said:
-            raise Error("failed", str(said["error"]))
+            e = Error("failed", str(said["error"]))
+            e.files = said.get("files")  # a catalog's: what it was read from all the same
+            raise e
         return said["ok"]
 
     def _worker(self, p: Project, s: Source) -> Worker:
@@ -361,15 +368,20 @@ class Poll(Service):
 
     def ask(self, name) -> Project:
         """Project `name` of the projects directory, polled from now on (POLL-03). ValueError for
-        a name that is none of its files (POLL-25)."""
+        a name that is none of its files (POLL-25): the user's executor says whether it is there, of one not polled yet (POLL-48)."""
         if not isinstance(name, str) or not name or "/" in name or "\0" in name or name.startswith(".") or len(name) > 200:
             raise ValueError(f"not a project's name: {name!r}")
-        if not (Path(self.projects_dir) / f"{name}.json").is_file():
+        with self.plock:
+            if name in self.projects:
+                return self.projects[name]
+        file = os.path.join(self.projects_dir, f"{name}.json")
+        if self.files.look(file) is None:
             raise ValueError(f"no project '{name}' in {self.projects_dir}")
         with self.plock:
             p = self.projects.get(name)
             if p is None:
                 p = self.projects[name] = Project(name)
+                p.file = file
                 self._compose(p)
                 self.changed.notify_all()
             return p
@@ -499,7 +511,7 @@ class Poll(Service):
         they changed (POLL-05): ValueError where none can be had."""
         deadline = time.monotonic() + TIMEOUT + 10
         with self.plock:
-            while (p.catalog is None and not p.error or p.cataloging or stale(p)) \
+            while (p.catalog is None and not p.error or p.cataloging or self.stale(p)) \
                     and not p.gone and not self.closing.is_set() and time.monotonic() < deadline:
                 self.changed.wait(1.0)
             if p.catalog is None:
@@ -545,7 +557,7 @@ class Poll(Service):
     # --- scheduling --------------------------------------------------------------------------------
 
     def _schedule(self):
-        """Looks at the projects asked about: drops one whose file is gone (POLL-03), runs its
+        """Looks at the projects asked about: runs each one's
         catalog first, and again once the files it was read from changed (POLL-05), then each
         source due (POLL-06), one call of each at a time (POLL-09); ends each job worker that runs no
         call and that no want names (POLL-37), or that an older catalog made (POLL-34)."""
@@ -554,9 +566,6 @@ class Poll(Service):
                 now = time.monotonic()
                 wake = now + TICK
                 for p in list(self.projects.values()):  # none before its directories are known (ask)
-                    if not (Path(self.projects_dir) / f"{p.name}.json").is_file():
-                        self._drop(p)
-                        continue
                     for s in p.sources.values():
                         if s.worker is not None and not s.running and (
                                 s.generation != p.generation or not s.worker.alive
@@ -565,7 +574,7 @@ class Poll(Service):
                             s.worker = None
                     if p.cataloging:
                         continue
-                    if (p.catalog is None and p.error is None) or (p.error and now >= p.retry) or stale(p):
+                    if (p.catalog is None and p.error is None) or (p.error and now >= p.retry) or self.stale(p):
                         p.cataloging = True
                         self._start(self._run_catalog, p)
                         continue
@@ -585,7 +594,7 @@ class Poll(Service):
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def _drop(self, p: Project):
-        """The project's file is gone: its view dropped, its subscribers told (POLL-27), its sources'
+        """The project's file is gone, as the user's executor says: its view dropped, its subscribers told (POLL-27), its sources'
         job workers ended (POLL-38)."""
         p.gone = True
         del self.projects[p.name]
@@ -598,27 +607,37 @@ class Poll(Service):
         self.changed.notify_all()
 
     def _run_catalog(self, p: Project):
+        mark, files = self.files.mark(), None
         try:
             said, ok = self._job("catalog", [p.name], None), True
+            files = said.get("files") if isinstance(said, dict) else None
         except Error as e:
-            said, ok = e.message, False
+            said, ok, files = e.message, False, getattr(e, "files", None)
         except Exception as e:  # noqa: BLE001 - the catalog failed, whatever it was: tried again
             said, ok = f"{type(e).__name__}: {e}", False
+        # What it was read from is watched from here on, as of when it was (USR-09); of one that did not say, what the one before was.
+        if isinstance(files, dict):
+            files = {str(f): version for f, version in files.items()}
+        else:
+            files = {f: UNHEARD for f in p.files or [p.file]}
+        self.files.watch(files)
         with self.plock:
             p.cataloging = False
+            p.files, p.mark = list(files), mark
+            if files.get(p.file, UNHEARD) is None and self.projects.get(p.name) is p:
+                self._drop(p)
             if ok:
                 try:
                     self._take_catalog(p, said)
                     p.failing.succeeded("read")  # LOG-36
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
                     ok, said = False, f"its catalog is none: {e}"
-            if not ok:  # tried again in a while, or once its files change again
+            if not ok and not p.gone:  # tried again in a while, or once its files change again
                 error = f"Project '{p.name}': {said}"
                 # POLL-26, LOG-34, LOG-35: warned once a reason, a retry that fails the same way at debug
                 p.failing.failed(said, f"tried again in {RETRY} s or once its files change")
                 p.error = error
                 p.retry = time.monotonic() + RETRY
-                p.files = {f: signature(f) for f in p.files or [str(Path(self.projects_dir) / f"{p.name}.json")]}
             if not p.gone:
                 self._compose(p)
             self.changed.notify_all()
@@ -640,12 +659,11 @@ class Poll(Service):
         for entry in catalog["plugins"]:
             if not isinstance(entry.get("name"), str):
                 raise ValueError("a plugin without a name")
-        files = {str(f): sig for f, sig in dict(catalog.get("files") or {}).items()}
         for key, s in p.sources.items():
             if key not in sources and s.worker is not None and not s.running:
                 self._retire(s.worker)
                 s.worker = None
-        p.catalog, p.error, p.files, p.sources = catalog, None, files, sources
+        p.catalog, p.error, p.sources = catalog, None, sources
         p.generation += 1
 
     def _call(self, p: Project, s: Source):

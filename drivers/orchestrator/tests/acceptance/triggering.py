@@ -117,25 +117,26 @@ def hub(tmp_path, short_tmp, monkeypatch, request):
         return home / STATE / "runs" / f"{run_id}.json"  # where the sandbox service keeps it (SVC-10, SBX-17)
     h.record_file = record_file
 
-    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None):
+    def start(run_id, role="coder", branch="fix/x", project="app", task=TASK, parent="", target=None, group=""):
         """A session of a new run `run_id`, idle after its task: its summary. Its record, as run.sh
         keeps it when it creates the run (SET-78, SET-82), works on `branch`, else its own branch; its
         target (SET-88): `"target": <target>` for a name, `"target_default": true` for DEFAULT, none
-        for None (a record created before SET-88)."""
+        for None (a record created before SET-88). With `group`, that group's run on `project`, as an orchestrating
+        role's is (ORC-231; as a project's run it is refused, ORC-157)."""
         own = f"claude-code/20261221-{run_id}"
         path = record_file(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         aimed = {} if target is None else {"target_default": True} if target == DEFAULT else {"target": target}
         path.write_text(json.dumps({"agent": "claude", "profile": "", "created": "20261221", "branch": own,
-                                    "project": project, "group": "", "works_on": branch or own, "role": role,
+                                    "project": project, "group": group, "works_on": branch or own, "role": role,
                                     "parent": parent, "started": "2026-12-21T10:00:00Z", **aimed}))
-        s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent)["session"]
+        s = held.run(project, "run", run_id, role=role, branch=branch, task=task, env=env, parent=parent, group=group)["session"]
         h.until(lambda: held.get(s["id"])["status"] == "idle", 30)
         return s
     h.start = start
 
-    def resume(run_id, role="coder", branch="fix/x", project="app"):
-        s = held.run(project, "resume", run_id, role=role, branch=branch, env=env)["session"]
+    def resume(run_id, role="coder", branch="fix/x", project="app", group=""):
+        s = held.run(project, "resume", run_id, role=role, branch=branch, env=env, group=group)["session"]
         h.until(lambda: held.get(s["id"])["status"] == "idle", 30)
         return s
     h.resume = resume

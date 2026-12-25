@@ -3,13 +3,13 @@ there, which starts the run's job executor and has it run the run's job (JOB-02,
 as long as it runs (SVC-76), and relays what the job prints to its own output (SBX-20). It loads none of the
 run's plugin or agent code itself (SVC-83).
 
-    staged = RunJob(env, run, enabled, agent)
-    staged.open()           the run opened and held
+    staged = RunJob(env, run, enabled, agent, files)   files: those of the run's plan (USR-03)
+    staged.open()           the run opened and held; `staged.env` from then on: each variable that names a file of the plan's naming it where
+                            the run's jobs find it
     staged.declarations()   what its plugins and agent declare, once the job has loaded them
     staged.go()             the job's hooks may run
-    staged.container()      once its host stages are done: the command that builds the run's image and starts
-                            its container (SBX-03), and what they handed it ({command, entries, build, networks});
-                            Die with why where one stopped the run
+    staged.stages()         returns once its host stages are done; Die with why where one stopped the run
+    staged.container(tty, …)  the run's container, asked for of the sandbox service (SBX-03, container.py)
     staged.close()          the run over: its job runs its exit hooks and ends (SBX-04), then this returns
 """
 from __future__ import annotations
@@ -26,28 +26,22 @@ from common.host import Die, warn
 from interfaces.service.host.client import Error, Unreachable
 from interfaces.service.host.sandbox import RunSandbox
 
+from .container import Container
 from .holds import Hold
 from .stage import signals_deferred
 
 COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 EXECUTOR = [sys.executable, "-I", str(Path(__file__).resolve().parent / "executor.py")]  # the run's job executor's command (JOB-02)
-# What runs.py hands the host stages alone, and none of what the run starts after them.
-STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME")
 WAIT = 30  # seconds a call that waits for the run's job waits at most
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
 
 
-def stage_env_after(env: dict) -> dict:
-    """The stage's environment without what the stages alone are handed: what the run goes on with."""
-    return {k: v for k, v in env.items() if k not in STAGE_ONLY}
-
-
 class RunJob:
     """The run on the sandbox service, as the driver (its process, runs.py): `env` the stage's
-    environment, `run` its id on the services, `enabled` its plugins, `agent` its agent."""
+    environment, `run` its id on the services, `enabled` its plugins, `agent` its agent, `files` those of its plan."""
 
-    def __init__(self, env: dict, run: str, enabled: list, agent):
-        self.env, self.run = dict(env), run
+    def __init__(self, env: dict, run: str, enabled: list, agent, files: dict | None = None):
+        self.env, self.run, self.files = dict(env), run, files
         self.plugins = [{"name": p.name, "sibling": bool(p.sibling)} for p in enabled]
         self.agent = agent.name
         self.service = RunSandbox(None, self.env)
@@ -59,7 +53,9 @@ class RunJob:
         stops the run (SVC-09)."""
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env, self.plugins, self.agent, EXECUTOR)
+                self.opened = self.service.open_run(self.run, self.env, self.plugins, self.agent, EXECUTOR, self.files)
+                if self.files is not None:
+                    self.env.update({var: f"{self.opened['plan']}/{path}" for var, path in self.files["paths"].items()})
                 self.relay = Relay()
                 self.hold = Hold(self.service.client, self.run, self.relay.heard)
             except Error as e:
@@ -79,13 +75,14 @@ class RunJob:
         except Error as e:
             raise Die(e.message) from None
 
-    def container(self) -> dict:
-        """Asks for the run's container once its host stages are done (SBX-03): {command, entries, build, networks},
-        the container program's command, what the run's hooks handed the sandbox and the networks made for the container
-        (NET-04). Die with what stopped them, or why there is no network (NET-08)."""
-        return self._waiting(self.service.container)
+    def stages(self) -> None:
+        """Until the job's host stages are done (SBX-03); Die with what stopped them."""
+        self._waiting(self.service.host_stages)
 
-    def _waiting(self, ask) -> dict:
+    def container(self, tty: bool, known: dict | None = None, began: float | None = None) -> Container:
+        return Container(self.service, self.run, tty, known, began)
+
+    def _waiting(self, ask):
         """`ask(run, wait)`'s answer once it has one; Die with what the service failed with."""
         away = None
         while True:

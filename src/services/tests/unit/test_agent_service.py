@@ -3,8 +3,11 @@ container's half (the briefing, the managed policy, the launch command, who the 
 sourced by `sh`; the host's (the agent's home, credentials a plugin brings) is host/service.py."""
 import base64
 import concurrent.futures
+import io
 import json
+import os
 import subprocess
+import tarfile
 import types
 from pathlib import Path
 
@@ -157,7 +160,6 @@ def test_a_plugin_may_bring_the_agents_credentials(served):
 
 def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, play, tmp_path):
     """AGS-02..AGS-05, AGS-10, over the daemon's ops."""
-    import os
     from interfaces.service.host.agent import AgentService
     served.open(RUN)
     agent = service.service(Hook(f"agent:a@{RUN}", served.env))
@@ -180,6 +182,61 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     play("agent", lambda job: [])  # no agent has a forget-run hook
     assert AgentService(None, served.env).forget_run(RUN) == []
     assert not os.path.exists(copy)  # AGS-05
+
+
+# --- a copy that the user's executor reads (AGS-03) ----------------------------------------------------------------------
+
+def tarred(*members) -> io.BytesIO:
+    """A tar of (name, type, what it holds or links to) in that order."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, kind, of in members:
+            info = tarfile.TarInfo(name)
+            info.type, info.mode, info.mtime = kind, 0o750 if kind == tarfile.DIRTYPE else 0o640, 1_600_000_000
+            if kind == tarfile.REGTYPE:
+                info.size = len(of)
+                tar.addfile(info, io.BytesIO(of))
+            else:
+                info.linkname = of
+                tar.addfile(info)
+    out.seek(0)
+    return out
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """A descriptor of the directory tmp_path/in."""
+    (tmp_path / "in").mkdir()
+    fd = os.open(tmp_path / "in", os.O_RDONLY)
+    yield fd
+    os.close(fd)
+
+
+def test_a_copy_is_unpacked_as_it_was(folder, tmp_path):
+    assert daemon.unpack(tarred((".", tarfile.DIRTYPE, ""), ("./d", tarfile.DIRTYPE, ""), ("./d/f", tarfile.REGTYPE, b"x"),
+                                      ("./l", tarfile.SYMTYPE, "/etc/passwd")), folder, "copy") is True
+    made = tmp_path / "in/copy"
+    assert (made / "d/f").read_bytes() == b"x" and os.readlink(made / "l") == "/etc/passwd"
+    assert ((made / "d/f").stat().st_mode & 0o777, (made / "d/f").stat().st_mtime, made.stat().st_mode & 0o777) == (0o640, 1_600_000_000, 0o750)
+    assert daemon.unpack(tarred((".", tarfile.REGTYPE, b"one")), folder, "file") is False
+    assert (tmp_path / "in/file").read_bytes() == b"one" and (tmp_path / "in/file").stat().st_mtime == 1_600_000_000
+    assert daemon.unpack(tarred((".", tarfile.SYMTYPE, "gone")), folder, "link") is False and os.readlink(tmp_path / "in/link") == "gone"
+
+
+@pytest.mark.parametrize("member", [("../out", tarfile.REGTYPE, b"x"), ("/tmp/out", tarfile.REGTYPE, b"x"), ("./a/../../out", tarfile.REGTYPE, b"x"),
+                                    ("./to/out", tarfile.REGTYPE, b"x"), ("./hard", tarfile.LNKTYPE, "../../secret")])
+def test_nothing_of_a_copy_is_written_outside_it_nor_linked_into_it(folder, tmp_path, member):
+    """Whatever the tar holds: a name that leads out, one through a link of the copy, a second name of a file outside."""
+    (tmp_path / "secret").write_text("s")
+    with pytest.raises(tarfile.TarError):
+        daemon.unpack(tarred((".", tarfile.DIRTYPE, ""), ("./to", tarfile.SYMTYPE, str(tmp_path)), member), folder, "copy")
+    assert not (tmp_path / "out").exists() and (tmp_path / "secret").stat().st_nlink == 1
+
+
+@pytest.mark.parametrize("coming", [io.BytesIO(b""), tarred((".", tarfile.FIFOTYPE, ""))])
+def test_a_copy_of_nothing_or_of_no_file_is_none(folder, coming):
+    with pytest.raises(tarfile.TarError):
+        daemon.unpack(coming, folder, "copy")
 
 
 # --- the agents' commands on this machine, jobs of the user's executor (AGS-11, AGS-12) --------------------------------

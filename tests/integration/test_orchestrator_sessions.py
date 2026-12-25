@@ -3,6 +3,7 @@
 by no holder, the web server's domain asking it, and the orchestrator asking it as its service does."""
 import os
 
+from support import plans
 from support.harness import load
 
 from interfaces.driver.host import sessions
@@ -16,7 +17,8 @@ def test_a_session_lost_in_a_restart_and_resumed_by_the_web_server_stays_its_orc
     orchestrator started: listed, read, and sent messages (ORC-72)."""
     from domain import sessions as web
     from services.sandbox.host import sessions as service
-    monkeypatch.setattr(service, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(service, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: None)
+    plans.stand_in(monkeypatch)
     monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: None)
     monkeypatch.setattr(web.runs, "docker_ready", lambda: True)

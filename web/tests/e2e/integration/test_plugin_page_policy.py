@@ -55,8 +55,9 @@ def test_a_diagram_page_loads_nothing_from_another_address_named_in_ways_a_url_f
     stub = board.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()
     anchor = '    elif "ask" in text:\n'
-    assert anchor in code
-    stub.write_text(code.replace(anchor, TURN + anchor, 1))
+    started = 'PLUGINS = ["git-workspace", "vs-code"]'  # what its run starts with: only that gets a button (WEB-306)
+    assert anchor in code and started in code
+    stub.write_text(code.replace(anchor, TURN + anchor, 1).replace(started, started[:-1] + ', "mermaid"]', 1))
     (board.web_json.parent / "shown.txt").write_text(shown)
     said = json.loads(board.web_json.read_text())
     said["plugins"] = [*said["plugins"], "mermaid"]

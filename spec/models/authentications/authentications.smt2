@@ -4,7 +4,7 @@
 ;
 ; A situation is one of four places the authentication file is read from: the sandbox's run, whichever
 ; driver started it; the web UI's settings form; the web UI's menu General; a plugin's `suggest`
-; program, which is handed the settings directory as a host stage is (AUTH-24). For a run: where the settings
+; program, which is handed the user's settings directory, where a host stage is handed its run's plan's (AUTH-24). For a run: where the settings
 ; directory is, the authentication file (there or not, open to its group or others, well formed or
 ; not), the types the plugins and agents declare (malformed, declared differently, the setting's type
 ; declared by none), the one authentication setting of the run that names an entry (none, one taking
@@ -103,7 +103,7 @@
 (outcome fill (value unset path) (and fills-one (not (= field f-none))))  ; the fills variable of the field
 (outcome file-from (own-file) false)                 ; a File field's place: auth-files/<entry>/<field>
 (outcome owner-reads (itself) false)                 ; the setting's owner reads the entry from the file itself
-(outcome stage-env (settings-dir) false)             ; what every host stage and suggest program is handed
+(outcome stage-env (plan-dir settings-dir) false)    ; whose settings directory every host stage (the plan's) and suggest program (the user's) is handed
 (outcome container (plugin-handed) false)            ; what of the file reaches the container
 (outcome form-offers (names none) form)              ; the settings form's choice for an authentication setting
 (outcome page-contents (none) false)                 ; entries' contents sent to the page outside menu General
@@ -152,8 +152,8 @@
 (clause AUTH-18@5bceb5f73e34 (and run list-set (not kind-wo)) (kind-var entry-name))
 (clause AUTH-18@5bceb5f73e34 (and run list-set kind-wo) (kind-var unset))
 (clause AUTH-19@b95f661d680c (and named (not stops) (not has-fills)) (owner-reads itself))
-(clause AUTH-24@43c7a523e161 (and run (not stops)) (stage-env settings-dir))
-(clause AUTH-24@43c7a523e161 (= ctx c-suggest) (stage-env settings-dir))
+(clause AUTH-24@93285e7cda55 (and run (not stops)) (stage-env plan-dir))
+(clause AUTH-24@93285e7cda55 (= ctx c-suggest) (stage-env settings-dir))
 
 ; --- SECURITY.md: Authentications › The authentication file ----------------------------------------------
 

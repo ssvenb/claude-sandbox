@@ -13,7 +13,7 @@ driver asks the driver interface's `sessions` for.
     orchestrates(role)      the project groups a role orchestrates (its `orchestrates`, ORC-222)
     orchestrators(env, group)   the roles that orchestrate `group`: none it may start (ORC-65)
 
-    service = RunDelegation(env, run)   a run on the delegation service, where it answers:
+    service = RunDelegation(env, run, starter)   a run on the delegation service, where it answers:
     service.open()          open_run (SVC-34), with the environment its sessions run with (its starter's,
                             ORC-67), and the run held; nothing where the service does not answer, or what
                             answers is not the user's (SEC-98): a run that delegates is refused then by its
@@ -26,7 +26,6 @@ run's starter's, as the driver interface had it before it added anything of the 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from interfaces.service.host.client import Error
 from interfaces.service.host.delegation import (  # noqa: F401  the contract's names, as a driver speaks it
@@ -92,28 +91,17 @@ class RunDelegation:
     service, which only an orchestrator's run needs. The driver interface opens every run on it, so
     that a run's plugin may ask it for the run's socket (delegation_serve)."""
 
-    def __init__(self, env: dict, run: str):
-        self.env, self.run = env, run
+    def __init__(self, env: dict, run: str, starter: dict | None = None):
+        """`starter`: the environment of the run's starter, what its sessions run with, never the run's own (ORC-67)."""
+        self.env, self.run, self.starter = env, run, starter
         self.opened = self.hold = None
-
-    def starter(self) -> dict | None:
-        """The run's starter's environment (SANDBOX_STARTER_ENV, a file): what its sessions run with;
-        None where it cannot be had, never the run's own (ORC-67)."""
-        file = self.env.get("SANDBOX_STARTER_ENV") or ""
-        try:
-            found = json.loads(Path(file).read_text()) if file else None
-        except (OSError, ValueError):
-            found = None
-        if isinstance(found, dict) and found and all(isinstance(k, str) and isinstance(v, str) for k, v in found.items()):
-            return found
-        return None
 
     def open(self) -> dict | None:
         """open_run, once, where the service answers at once, and the run held; None otherwise."""
         if self.opened is None:
             try:
                 service = Delegation(None, self.env, wait=1.0 if self.env.get("ORCHESTRATES") == "1" else 0)
-                self.opened = service.open_run(self.run, dict(self.env), self.starter())
+                self.opened = service.open_run(self.run, dict(self.env), self.starter)
                 self.hold = Hold(service.client, self.run)
             except Error:
                 return None

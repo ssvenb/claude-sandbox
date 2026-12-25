@@ -25,6 +25,7 @@ from domain import (
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
 from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
+from support import plans
 from support.harness import REPO, checkout
 from support.harness import load
 from support.records import put_beside
@@ -346,7 +347,9 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
                       f'echo "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(held, "command", lambda *_: ["sleep", "30"])  # what a session's process is
+    (tmp_path / "run").write_text("exec sleep 30\n")
+    monkeypatch.setattr(held, "command", lambda *_: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
+    plans.stand_in(monkeypatch)  # of no project there is
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     listing = configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(session_daemon.home))  # whose sandbox service keeps the runs' records
@@ -369,11 +372,10 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
         post(f"/api/sessions/{deleted.id}", "DELETE")  # still running: stopped first
         calls = tmp_path / "docker-calls"
         for _ in range(50):
-            if None not in (stopped.exit, deleted.exit) and len(calls.read_text().splitlines()) == 2 \
-                    and not deleted.dir.exists():
+            if None not in (stopped.exit, deleted.exit) and not deleted.dir.exists():
                 break
             time.sleep(0.1)
-        assert sorted(calls.read_text().splitlines()) == ["rm --force sandbox-0a1b2c", "rm --force sandbox-3d4e5f"]
+        assert None not in (stopped.exit, deleted.exit) and not calls.exists()  # no container goes by its name (INST-147)
         assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
         assert not deleted.dir.exists()  # what it held let go of once it had ended
     finally:

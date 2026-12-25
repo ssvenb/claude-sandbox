@@ -3,26 +3,33 @@ secrets are the port's own (its Docker adapter's folders, in this test's HOME); 
 import os
 import threading
 import time
+import types
 
 import pytest
 
 from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
-from orchestration.host import Failed, docker, runtime as port
-from services.sandbox.host import daemon as sandbox_daemon
+from orchestration.host import Failed, NotFound, docker, runtime as port
+from services.sandbox.host import daemon as sandbox_daemon, sandbox, sessions
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 
 
 class Docker:
-    """Networks and containers the port was asked for; `.fails` {operation: its error}."""
+    """Networks and containers the port was asked for; `.fails` {operation: its error}; `.there` {name: the state of the container of that name},
+    `.removed` the names of those removed."""
 
     def __init__(self):
-        self.networks, self.ran, self.fails = {}, [], {}
+        self.networks, self.ran, self.fails, self.there, self.removed = {}, [], {}, {}, []
 
     def __call__(self, env=None):
         return Port(self, env)
+
+
+class Ended(list):
+    def close(self):
+        pass
 
 
 class Port:
@@ -40,10 +47,24 @@ class Port:
         elif op == "network.remove":
             return of.networks.pop(given["name"], None) is not None
         elif op == "workload.run":
+            if given["name"] in of.there:
+                raise Failed(f"the name {given['name']} is in use")
             of.ran.append(given)
+            of.there[given["name"]] = "running"
             return given["name"]
         elif op == "workload.remove":
-            return True
+            of.removed.append(given["name"])
+            return of.there.pop(given["name"], None) is not None
+        elif op == "workload.inspect":
+            if given["name"] not in of.there:
+                raise NotFound(f"no container {given['name']}")
+            return {"state": of.there[given["name"]]}
+        elif op == "image.list":
+            return []
+        elif op == "image.build":
+            return {"exit": 0, "output": ""}
+        elif op == "workload.attach":  # the agent's, which has ended by then
+            return Ended([{"exit": 0}])
         elif op.startswith(("volume.", "secret.")):
             return self.real.ask(op, args)
 
@@ -52,6 +73,7 @@ class Port:
 def world(home, env, serve, monkeypatch):
     fake = Docker()
     monkeypatch.setattr(sandbox_daemon, "Runtime", fake)
+    monkeypatch.setattr(sandbox, "Runtime", lambda env: types.SimpleNamespace(describe=lambda: "a stand-in"))
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.2)
     monkeypatch.setattr(docker.Adapter, "_cleared", lambda self, folder: (_ for _ in ()).throw(Failed("there is no image")))
     return World(home, env, serve, fake)
@@ -80,6 +102,12 @@ class World:
         folder.mkdir(parents=True)
         (folder / "f").write_text("x")
         return folder
+
+
+def carried(world) -> list:
+    """The run's own container asked for as its process does (SBX-03): what came of it, to its end."""
+    said = list(world.driver.run_container(RUN, False))
+    return [m["event"] for m in said if "event" in m and "build" not in m["event"]]
 
 
 def refused(fn, *args, **named) -> str:
@@ -156,8 +184,7 @@ def test_a_mirror_a_run_that_was_ending_left_is_removed_by_the_next_daemon(world
     world.svc.stop()
     assert folder.exists() and secret.exists()
     world.start()
-    until(lambda: not folder.exists() and not secret.exists() and not world.svc.ending)
-    assert world.svc.store.ask("record.list", {"collection": "runs"}) == []
+    until(lambda: not folder.exists() and not secret.exists() and world.svc.store.ask("record.list", {"collection": "runs"}) == [])
 
 
 # --- volumes: whose (PLG-71, SBX-37, SBX-42) -----------------------------------------------------------------------------
@@ -249,6 +276,129 @@ def test_PLG_70_files_are_a_secret_of_their_own_which_goes_with_the_run(world):
     assert os.listdir(folder) == []
 
 
+# --- one run id, one agent container (INST-147) -----------------------------------------------------------------------------------
+
+OTHER, NAME = f"{RID}-1e1e1e1e", f"sandbox-{RID}"  # another run of the same run id: of another project, say
+TAKEN = f"the container {NAME} runs already: it is another run's"
+
+
+def started(world, run=RUN):
+    """The run opened and its container started: it runs until the test takes it from world.docker.there."""
+    world.open(run)
+    world.of(f"agent:a@{run}").staged()
+    stream = world.driver.run_container(run, False)
+    until(lambda: NAME in world.docker.there)
+    return stream
+
+
+@pytest.fixture
+def runs_on(monkeypatch):
+    """A container's attachment lasts until the test ends."""
+    over = threading.Event()
+
+    class Lasting(Ended):
+        def __iter__(self):
+            over.wait(30)
+            return iter([{"exit": 0}])
+    monkeypatch.setitem(globals(), "Ended", Lasting)
+    yield
+    over.set()
+
+
+def test_INST_147_a_run_is_refused_while_another_runs_container_has_the_name_and_leaves_that_alone(world, runs_on):
+    """Before its job starts or its plan is laid out; and regression: its end removed the container of the other, which it had been tied to."""
+    started(world)
+    before = list(world.docker.ran)
+    with pytest.raises(Error) as refused_:
+        world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a", executor=["/nowhere/no-executor"],
+                              plan={"files": [{"path": "settings/auth.json", "data": ""}], "paths": {}})
+    assert refused_.value.message == TAKEN and OTHER not in world.svc.runs
+    assert not (world.svc.dir / "runs" / OTHER / "plan").exists() and OTHER not in world.svc.stages
+    time.sleep(0.3)  # what its end would remove
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == [] and world.docker.ran == before
+    world.driver.close_run(RUN)
+    until(lambda: NAME not in world.docker.there)
+    world.open(OTHER)  # once the first has ended
+
+
+def test_INST_147_a_refused_runs_session_that_is_stopped_or_deleted_meanwhile_leaves_the_others_container(world, runs_on, monkeypatch):
+    """Regression: a session that was stopped removed the container named after its run id, whoever's that was."""
+    started(world)
+    monkeypatch.setattr(sessions, "hold", lambda *args, **more: None)
+    refusing, go, claim = threading.Event(), threading.Event(), world.svc._claim
+    monkeypatch.setattr(world.svc, "_claim", lambda run: (refusing.set(), go.wait(10), claim(run))[-1])
+    session, _ = world.svc.sessions.start(argv=["run"], cwd="/", run_id=RID, key=f"elsewhere/{RID}")
+    said = []
+    opening = threading.Thread(target=lambda: said.append(refused(lambda: world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a"))))
+    opening.start()
+    assert refusing.wait(10)
+    session.stop()  # while the service is still at it
+    go.set()
+    opening.join(10)
+    world.svc.sessions.remove(session)
+    time.sleep(0.3)
+    assert said == [TAKEN] and world.docker.there == {NAME: "running"} and world.docker.removed == []
+
+
+def test_INST_147_a_run_that_asks_for_its_container_while_anothers_has_the_name_leaves_that_one(world, runs_on):
+    """Regression: the second was tied to the name before the runtime refused it, and its end took the first's container along. Two such runs do not
+    open any more (test_sandbox_runs.py); here they do, their claim to the run id forgotten."""
+    world.open(OTHER)
+    world.of(f"agent:a@{OTHER}").staged()
+    world.svc.claims.clear()
+    started(world)
+    said = [m["event"] for m in world.driver.run_container(OTHER, False) if "event" in m]
+    assert said == [{"failed": {"kind": "refused", "message": TAKEN}}] and world.svc._tied(OTHER) == {}
+    world.driver.close_run(OTHER)
+    time.sleep(0.3)
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == []
+
+
+def test_a_run_opens_whatever_its_run_id_is_as_long_as_it_asks_for_nothing_named_after_it(world):
+    """Regression: the look for another run's container (INST-147) refused one that is not 6 hex characters."""
+    world.open("old111-0f0f0f0f")
+    assert "old111-0f0f0f0f" in world.svc.runs
+
+
+def test_a_running_container_of_the_name_that_is_no_runs_here_is_left_alone_too(world):
+    """Whose it is nobody can say: the run opens, and is refused as it asks for its container, none asked of the runtime."""
+    world.docker.there[NAME] = "running"
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    assert carried(world) == [{"failed": {"kind": "refused", "message": TAKEN}}]
+    world.driver.close_run(RUN)
+    time.sleep(0.3)
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == [] and world.docker.ran == []
+
+
+def test_a_container_that_does_not_start_is_tied_to_its_run_no_more(world):
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    world.docker.fails["workload.run"] = Failed("no such image")
+    [failed] = carried(world)
+    assert "no such image" in failed["failed"]["message"] and world.svc._tied(RUN) == {}
+
+
+def test_the_container_of_a_run_that_has_closed_is_waited_for(world, monkeypatch):
+    """Its removal goes by the name: the next run's would be taken with it."""
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    carried(world)
+    world.docker.fails["workload.remove"] = Failed("Docker is busy")
+    world.driver.close_run(RUN)
+    world.docker.there[NAME] = "ended"
+    world.open(OTHER)
+    world.of(f"agent:a@{OTHER}").staged()
+    said = []
+    asking = threading.Thread(target=lambda: said.extend(m for m in world.driver.run_container(OTHER, False)), daemon=True)
+    asking.start()
+    asking.join(0.5)
+    assert asking.is_alive() and len(world.docker.ran) == 1
+    del world.docker.fails["workload.remove"]
+    asking.join(10)
+    assert not asking.is_alive() and len(world.docker.ran) == 2 and {"event": {"exit": 0}} in said
+
+
 # --- networks ---------------------------------------------------------------------------------------------------------------------
 
 def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_each_and_NET_07_they_go(world):
@@ -256,10 +406,9 @@ def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_e
     for name, more in (("sandbox-demo", {"outbound": True}), ("sandbox-shut", {}), ("sandbox-too", {"outbound": False})):
         p.register_container({"name": name, "image": "claude-agent:x", **more})
     agent.staged()
-    [mine] = world.driver.container(RUN)["networks"]
-    assert world.driver.container(RUN)["networks"] == [mine]  # asked again, the same
-    demo, shut, too = world.docker.ran
-    [its] = demo["networks"]
+    assert carried(world)[-1] == {"exit": 0}
+    demo, shut, too, own = world.docker.ran
+    [mine], [its] = own["networks"], demo["networks"]
     assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {mine["name"], its["name"]}
     assert all(n["outbound"] is True and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.driver.close_run(RUN)
@@ -272,8 +421,8 @@ def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
     agent.staged()
     with pytest.raises(Error, match="no free /28 left"):
         p.register_container({"name": "sandbox-demo", "image": "claude-agent:x", "outbound": True})
-    with pytest.raises(Error, match="no free /28 left"):
-        world.driver.container(RUN)
+    [failed] = carried(world)
+    assert "no free /28 left" in failed["failed"]["message"]
     assert world.docker.ran == [] and world.svc._tied(RUN) == {}
 
 
@@ -293,7 +442,8 @@ def test_outbound_is_true_or_false(world):
 def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_are_over_alone(world):
     world.open()
     world.of(f"agent:a@{RUN}").staged()
-    [open_] = world.driver.container(RUN)["networks"]
+    carried(world)
+    [open_] = world.docker.ran[-1]["networks"]
     labels = world.docker.networks[open_["name"]]["labels"]
     world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.run": "ffffff-0"}, "outbound": True}
     world.docker.networks["theirs"] = {"name": "theirs", "labels": {**labels, "claude-sandbox.run": "ffffff-0", "claude-sandbox.home": "other"}, "outbound": True}

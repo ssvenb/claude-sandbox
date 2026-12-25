@@ -4,14 +4,15 @@ daemon with this terminal attached to it: closing the terminal, or detaching (Ct
 leaves it running, and the web UI lists it as it lists its own.
 
     run.sh [a run's arguments]   starts the run and attaches this terminal to it
+    run.sh [them] --chat         starts it as a chat session, prints the session's id, and ends as it ends, with its
+                                 exit status; with or without a terminal (INST-111)
     run.sh --list                the sessions held on this machine, whoever started them
     run.sh --attach <id>         attaches this terminal to one of them (by session or run id)
     run.sh --stop <id>           stops one and forgets it
     run.sh --sweep-runs          deletes for good the runs kept after their last session was deleted
                                  that nothing keeps any more (SVC-61), with or without a terminal
 
-Without a terminal (a pipe, a script) a run is refused: every run is a session of the daemon. A
-session's own process (--chat) is this process, as the driver interface runs it. All this adds to
+Without a terminal (a pipe, a script) any other run is refused: every run is a session of the daemon. All this adds to
 the driver interface (src/interfaces/driver/host) is the launcher beside it, the name the usage is
 printed under, and how sessions read in a terminal."""
 import datetime
@@ -77,16 +78,40 @@ def attached(held, s, prog, **how):
     return code if code >= 0 else 128 - code
 
 
+def named(argv, opts):
+    """run.sh's arguments with the run's id among them, and what they say of the run, for the session to know it by."""
+    run_id = opts["run_id"] or secrets.token_hex(3)
+    return argv if opts["run_id"] else [*argv, "--run-id", run_id], {
+        "project": opts["project"] or "", "kind": "resume" if opts["resume"] else "run", "run_id": run_id, "role": opts["role"],
+        "branch": opts["branch"], "group": opts["group"] or "", "parent": opts["parent"]}
+
+
 def held_run(held, argv, opts, prog):
     """The run `argv` asks for, as a session with this terminal attached to it."""
-    run_id = opts["run_id"] or secrets.token_hex(3)
-    args = argv if opts["run_id"] else [*argv, "--run-id", run_id]
-    started = held.terminal(args, project=opts["project"] or "", kind="resume" if opts["resume"] else "run", run_id=run_id,
-                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1), sets=opts["set"],
-                            group=opts["group"] or "", parent=opts["parent"])
+    args, of = named(argv, opts)
+    started = held.terminal(args, title=opts["task"], size=terminal.size_of(1), **of)
     if not started["new"]:
-        say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.", file=sys.stderr)
+        say(f"▶  Run {of['run_id']} is running already: attached to its session {started['session']['id']}.", file=sys.stderr)
     return attached(held, started["session"], prog, redraw=not started["new"])
+
+
+def chat(held, argv, opts):
+    """The run `argv` asks for, as a chat session of the daemon's, its id printed: its exit status, once it has ended, and what the run
+    printed that is no message of its chat: why it did not start, say."""
+    args, of = named(argv, opts)
+    started = held.chat(args, **of)
+    if not started["new"]:
+        say(f"▶  Run {of['run_id']} is running already, as this session:", file=sys.stderr)
+    sid = started["session"]["id"]
+    say(sid)
+    code = held.wait(sid)
+    try:
+        for event in held.snapshot(sid)["events"]:
+            if event["type"] == "boot":
+                say(event["text"].rstrip("\n"))
+    except sessions.NotFound:
+        pass  # deleted as it ended
+    return code
 
 
 def stop(held, s):
@@ -122,15 +147,16 @@ def main(argv, prog="run.sh"):
             code = runs.main(argv, prog=prog)
             say(OURS.format(prog), file=sys.stderr)
             return code
-        # A session's own process is this process; a run is a session, with this terminal
-        # attached: without one (a pipe, a script) there is nothing to attach.
         if opts["chat"]:
-            return runs.main(argv, prog=prog)
+            return chat(sessions.connect(), argv, opts)
+        # A run is a session, with this terminal attached: without one (a pipe, a script) there is nothing to attach.
         if not in_a_terminal():
             raise sessions.Conflict(f"{prog} needs a terminal: start it in one, or start the run from the web UI")
         return held_run(sessions.connect(), argv, opts, prog)
     except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError, Die) as e:
         return refuse(Die(str(e)), Path(prog).name)  # LOG-03: the launcher, by its name
+    except KeyboardInterrupt:  # as it waits for a chat, which runs on
+        return 130
 
 
 if __name__ == "__main__":

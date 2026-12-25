@@ -2,6 +2,10 @@
 SBX-29; SVC-32, SVC-38, SVC-82, WEB-37): a session started by the driver's `start` on the service's daemon in HOME, its
 process one of the test's own that writes what it hears to a file; the holder is the process above it.
 
+What goes over the holder's connection (SBX-27) is ARCHITECTURE.md's (A session's holder): `hold_session {session, end}`, answered
+`{"from": <byte>}`; then the holder's lines `{"o": <base64>}` and `{"exit": <status>}`, and the service's events `{"have": <byte>}`, up to which
+it has the output in the session's log. It is tried from both ends: the test in the holder's place (Played), and in the service's (Keeping).
+
 The limits (10 s, 30 s) are measured from before the event to after what was seen, which can only be longer than the service's
 own; an upper bound leaves a slow machine 20 s."""
 import base64
@@ -16,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import SANDBOX, STATE, address_of, alive, ask, greeted, token, until
+from acceptance.services import SANDBOX, STATE, StandIn, address_of, alive, ask, greeted, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -166,6 +170,192 @@ def test_SBX_27_SVC_38_nothing_a_session_prints_while_the_service_is_away_is_los
     assert until(lambda: "heard a word\n" in a.text, 20), "SBX-27: what is typed does not reach the process"
     assert s.summary()["exit"] is None
     a.wire.close()
+
+
+def output(s) -> bytes:
+    """The session's output as the service has it (STO-07; its place: ARCHITECTURE.md, What each service keeps)."""
+    file = s.d.home / STATE / "sessions" / s.id / "out"
+    return file.read_bytes() if file.exists() else b""
+
+
+def test_SBX_27_the_holder_writes_nothing_of_the_sessions_itself_while_the_service_is_away(sandbox, session):
+    """SBX-27, SVC-50: with the service killed, the session's process prints on, and nothing of the sandbox service's files changes: what it prints is the
+    holder's to keep, and the service's alone to put into the session's output, where all of it is once the service is back. The process
+    ends meanwhile: how is told too."""
+    s = session()
+    folder = sandbox.home / STATE / "sessions" / s.id
+    assert until(lambda: output(s).count(b"line ") > 5, 20), "SBX-27: what the process prints does not come to the session's output"
+    sandbox.kill()
+
+    def files():
+        return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file() and p.name != "log"}  # its own words
+    before, printed = files(), output(s)
+    time.sleep(2)
+    os.kill(s.pid, signal.SIGTERM)
+    assert until(lambda: not alive(s.pid), 10), "the process did not end"
+    time.sleep(0.5)
+    changed = {n for n, data in files().items() if data != before.get(n)}
+    assert not changed, f"SBX-27: written while the service is away: {sorted(changed)}"
+    assert alive(s.holder), "SBX-27: the holder went before the service had the output and the exit"
+    sandbox.start()
+    assert until(lambda: s.summary()["exit"] is not None, 20), f"SBX-27: how it ended is not told: {s.summary()}"
+    assert not s.summary()["lost"], s.summary()
+    after = output(s)
+    assert after.startswith(printed) and after.count(b"line ") >= printed.count(b"line ") + 15, "SBX-27: what was printed meanwhile is lost"
+    assert whole(after.decode().replace("\r\n", "\n") + "line 0"), f"SBX-27: a line is lost or doubled: {after[-300:]!r}"
+    assert until(lambda: not alive(s.holder), 20), "SBX-27: the holder outlives its session"
+
+
+class Played:
+    """The test in the place of the holder of the session `id`: connected as it, `.start` the byte it is asked for; `.say(…)` a line;
+    `.have(n, within)` until the service says it has the output up to byte n."""
+
+    def __init__(self, d, session: str, end: int):
+        self.wire = greeted(address_of(d.home, SANDBOX[1]), token(d.home, f"holder@{session}"))
+        said = self.wire.call("hold_session", {"session": session, "end": end})
+        assert "ok" in said, f"SBX-27: hold_session answered {said}"
+        self.start, self.events, self.over = said["ok"]["from"], [], False
+        self.wire.sock.settimeout(None)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            while (said := self.wire.recv()) is not None:
+                self.events.append(said.get("event", said))
+                self.over = self.over or "end" in said
+        except (OSError, ValueError, AssertionError):
+            pass
+
+    def say(self, **line) -> None:
+        self.wire.send(line)
+
+    def prints(self, data: bytes) -> None:
+        self.say(o=base64.b64encode(data).decode())
+
+    @property
+    def had(self) -> list[int]:
+        return [e["have"] for e in list(self.events) if "have" in e]
+
+    def have(self, byte: int, within: float = 20) -> None:
+        assert until(lambda: byte in self.had, within, 0.02), f"SBX-27: the service does not say that it has byte {byte}: {self.events[-5:]}"
+
+
+@pytest.fixture
+def played(sandbox, session):
+    """A session whose holder and process are gone, the test in the holder's place: `(the session, connect(end))`."""
+    s = session()
+    assert until(lambda: b"line 0" in output(s), 20)
+    os.kill(s.holder, signal.SIGKILL)
+    os.kill(s.pid, signal.SIGKILL)
+    made = []
+
+    def connect(end: int) -> Played:
+        made.append(Played(sandbox, s.id, end))
+        return made[-1]
+    yield s, connect
+    for p in made:
+        p.wire.close()
+
+
+def test_SBX_27_the_service_says_up_to_which_byte_it_has_the_output_once_it_is_in_the_sessions_log(sandbox, played):
+    """SBX-27: a holder that connects is told from which byte on to send; for what it sends (bytes that are no text, 600 KiB in several lines) the service
+    says up to which byte it has it, never more than it was sent, and only once those bytes are in the session's output, in their order; killed and
+    started again it asks on from there, neither from before nor beyond; a holder sends the rest and the exit, and is told that both are taken."""
+    s, connect = played
+    kept = output(s)
+    first = connect(len(kept))
+    assert first.start == len(kept), f"SBX-27: asked to send from byte {first.start} on, though the service has {len(kept)}"
+    data = bytes(range(256)) * 2400  # 600 KiB
+    for at in range(0, len(data), 100_000):
+        first.prints(data[at:at + 100_000])
+    sent = len(kept) + len(data)
+
+    def told():
+        for n in first.had:
+            assert n <= sent and len(output(s)) >= n, f"SBX-27: the service says it has {n} bytes, and its log holds {len(output(s))}"
+        return sent in first.had
+    assert until(told, 30, 0.02), f"SBX-27: not told that all {sent} bytes are had: {first.had[-5:]}"
+    assert first.had == sorted(first.had) and output(s) == kept + data, "SBX-27: the output is not what was sent, in its order"
+    sandbox.kill()
+    sandbox.start()
+    again = connect(sent + 5)
+    assert again.start == sent, f"SBX-27: after a restart it asks from byte {again.start} on; it had said {sent}"
+    again.prints(b"later")
+    again.have(sent + 5)
+    assert output(s) == kept + data + b"later", "SBX-27: the output is not whole after a restart"
+    again.say(exit=3)
+    assert until(lambda: again.over, 20), f"SBX-27: the holder is not told that its exit is taken: {again.events[-5:]}"
+    assert s.summary()["exit"] == 3 and not s.summary()["lost"], s.summary()
+
+
+class Keeping(StandIn):
+    """The test in the sandbox service's place, for a holder: `.kept` the bytes it takes, `.told` how many it says it has:
+    `says(n)`, asked with each piece, None for nothing; the exit is taken (the stream ended) once `.taking`."""
+
+    def __init__(self, home, ops, start: int):
+        super().__init__(home, SANDBOX[1], ops, answer=self.answered)
+        self.start, self.sessions, self.lines, self.exits, self.says = start, [], [], [], lambda n: None
+        self.at, self.taking = start, False
+
+    def answered(self, request):
+        if request.get("op") == "hold_session":
+            self.sessions.append((time.monotonic(), request["args"]))
+            self.lines.append([])
+            self.at = self.start
+            return {"ok": {"from": self.start}}
+        if "exit" in request:
+            self.exits.append(request["exit"])
+            return {"end": True} if self.taking else []
+        if "o" in request:
+            data = base64.b64decode(request["o"])
+            self.lines[-1].append((self.at, data))
+            self.at += len(data)
+            had = self.says(self.at)
+            return [] if had is None else {"event": {"have": had}}
+        return {"error": {"kind": "failed", "message": "not here"}}
+
+    def got(self) -> bytes:
+        """What the holder sent on the connection it has now, from `start` on."""
+        return b"".join(data for _, data in self.lines[-1]) if self.lines else b""
+
+
+def test_SBX_27_a_holder_keeps_what_the_service_has_not_said_it_has_and_tries_again_every_second(sandbox, session):
+    """SBX-27: in the service's place, one that takes output and never says it has it: the connection ended, the holder is back within about a second,
+    each time, and sends every byte anew from the one it is asked for; told that so many are had, it is asked for the rest and sends those; the exit, not
+    taken, is said again too, and the holder stays until it is. The session's output, which is the service's, is away meanwhile: the holder keeps the
+    bytes itself."""
+    s = session()
+    assert until(lambda: b"line 3" in output(s), 20)
+    with sandbox.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
+    sandbox.kill()
+    start = len(output(s))
+    (sandbox.home / STATE / "sessions" / s.id / "out").rename(sandbox.home / "out-of-the-way")
+    with Keeping(sandbox.home, ops, start) as service:
+        assert until(lambda: b"line " in service.got(), 20), f"SBX-27: the holder does not connect again: {service.sessions}"
+        gaps = []
+        for _ in range(4):
+            before, seen = len(service.sessions), service.got()
+            ended = time.monotonic()
+            service.hang_up()
+            assert until(lambda: len(service.sessions) > before, 20, 0.02), "SBX-27: the holder does not connect again"
+            gaps.append(service.sessions[before][0] - ended)
+            assert until(lambda: len(service.got()) >= len(seen), 20, 0.02), "SBX-27: not all of it is sent again"
+            assert service.got().startswith(seen), "SBX-27: what the service has not said it has is not sent again"
+        assert min(gaps) <= 1.2, f"SBX-27: connected again only after {[f'{g:.1f}' for g in gaps]} s"  # the quickest: a slow machine's stalls aside
+        os.kill(s.pid, signal.SIGTERM)
+        assert until(lambda: service.exits, 20), "SBX-27: the exit is not said"
+        everything = service.got()
+        had = start + len(everything) // 2
+        service.says, service.start = lambda n: n, had
+        before = len(service.sessions)
+        service.hang_up()
+        assert until(lambda: len(service.sessions) > before and len(service.exits) > 1, 20), "SBX-27: the exit, not taken, is not said again"
+        assert service.got() == everything[had - start:], "SBX-27: asked from a byte on, the holder sends something else"
+        assert alive(s.holder), "SBX-27: the holder went before its exit was taken"
+        service.taking, service.start = True, start + len(everything)  # it has said that it has all of them
+        service.hang_up()
+        assert until(lambda: not alive(s.holder), 20), "SBX-27: its exit taken, the holder lives on"
 
 
 def test_SBX_27_stopped_while_its_holder_is_away_the_session_is_hung_up_once_it_is_back(sandbox, session):

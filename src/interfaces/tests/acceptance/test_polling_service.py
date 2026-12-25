@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO
-from acceptance.services import Wire, address_of, host_environment, needs_services, token
+from acceptance.services import Wire, address_of, host_environment, needs_services, token, settings_of
 
 from interfaces.driver.host import views
 
@@ -100,7 +100,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
     marks.mkdir()
     # The settings directory (SET-31): projects/project.json, auth.json, and where sb.config writes the
     # sandbox's own files; the service's and every client's alike.
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(settings_of(sb)), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     started = []
@@ -230,6 +230,13 @@ def test_POLL_03_its_sources_are_called_again_at_their_interval_until_its_file_i
     c.get(poll.project)
     until(lambda: len(poll.calls("a")) >= 3, timeout=12)
     poll.project_file().unlink()
+
+    def refused():
+        try:
+            c.get(poll.project)
+        except ValueError:
+            return True
+    until(refused, timeout=20)  # the service was told (USR-05): it is no project of its any more (POLL-27)
     time.sleep(2)  # a call already started may end
     before = len(poll.calls("a"))
     time.sleep(5)
@@ -259,8 +266,8 @@ def test_POLL_27_a_subscriber_is_told_once_the_projects_file_is_gone(poll):
 @pytest.mark.parametrize("which", ["project", "group", "machine"])
 def test_POLL_05_a_change_to_the_projects_group_or_machine_settings_makes_the_catalog_anew(poll, which):
     """POLL-05: plugin b switched on in the project's file, its group's settings or this machine's
-    settings after the first view (b's switch of the scope of that file): the next view has b's
-    source's part."""
+    settings after the first view (b's switch of the scope of that file): the catalog is made anew,
+    without a refresh, and a refresh from then on answers with b's source's part."""
     poll.lister("a")
     poll.lister("b", scope={"project": "project", "group": "group", "machine": "system"}[which])
     c = poll.start(["a"])
@@ -270,8 +277,10 @@ def test_POLL_05_a_change_to_the_projects_group_or_machine_settings_makes_the_ca
     data = json.loads(file.read_text())
     data.setdefault("plugins", {})["b"] = {"enabled": True}
     file.write_text(json.dumps(data))
-    view = until(lambda: (v := c.refresh(poll.project)) and "b" in v.get("plugins", []) and v, timeout=20)
-    assert "b-0" in titles(view)
+    # Told of the file up to 2 s later (USR-05): a refresh asked for before that is of a's source alone, and may answer
+    # with the new catalog's view before b's has answered.
+    until(lambda: "b" in c.get(poll.project).get("plugins", []), timeout=20)
+    assert "b-0" in titles(c.refresh(poll.project))
 
 
 # --- POLL-06: wants -----------------------------------------------------------------------------

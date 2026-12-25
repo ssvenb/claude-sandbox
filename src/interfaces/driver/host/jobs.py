@@ -1,6 +1,6 @@
 """The job commands (REQUIREMENTS.md › Services › Jobs): what a job executor (executor.py) runs for a service, each
 as `views.py job KIND ARG…`, a process of its own, with the token of who it runs as in SANDBOX_SERVICE_TOKEN. This,
-with what it uses of its own (view_jobs.py, run_jobs.py, stages.py, agent_jobs.py), is the one part of the driver
+with what it uses of its own (view_jobs.py, run_jobs.py, stages.py, agent_jobs.py, user_jobs.py), is the one part of the driver
 interface that loads a plugin.py or an agent.py, or starts a program of theirs; no driver and no run's process
 imports it (SVC-83).
 
@@ -23,8 +23,8 @@ imports it (SVC-83).
         agents                                 the agents' names
         agent-signed-in, agent-sign-in, agent-suggest AGENT; agent-models AGENT GROUP; agent-forget AGENT RUN_ID
                                                an agent's commands and hooks (AGS-11, AGS-12)
-    the container program's question
-        still-there KIND NAME                  of the projects and groups on its input, which there still are (INST-136)
+        user-files, user-tree PATH NAME…, user-login PATH
+                                               the user's own files, for the services (USR-04): user_jobs.py
 
 A job answers by one JSON value on its standard output and exit status 0, else by its complaint on its standard error
 (SVC-46): what a plugin's or an agent's code prints goes there too. `paths`, `catalog` and `action` say how they failed in
@@ -41,9 +41,8 @@ from common.host import SANDBOX, Die, as_job, say
 from interfaces.plugin.host.api import TIMEOUT, in_process
 from interfaces.service.host.client import Error
 
-from . import agent_jobs, run_jobs, stages, view_jobs
+from . import agent_jobs, run_jobs, stages, user_jobs, view_jobs
 from .config import declared, without_settings
-from .runs import still_there_job
 
 
 @contextlib.contextmanager
@@ -123,7 +122,7 @@ JOBS = {
     "page-command": (answer_job, run_jobs.page_command, False),
     "page-server": (None, run_jobs.page_server, False),
     "paths": (verdict_job, view_jobs.paths, False),
-    "catalog": (verdict_job, held(view_jobs.catalog), True),
+    "catalog": (answer_job, view_jobs.cataloged, True),
     "action": (verdict_job, held(view_jobs.action), True),
     "worker": (None, view_jobs.worker, True),
     "status": (None, view_jobs.status, True),
@@ -135,7 +134,9 @@ JOBS = {
     "agent-suggest": (answer_job, agent_jobs.suggest, False),
     "agent-models": (answer_job, agent_jobs.models, False),
     "agent-forget": (answer_job, agent_jobs.forget, False),
-    "still-there": (answer_job, still_there_job, False),
+    "user-files": (None, user_jobs.user_files, False),
+    "user-tree": (None, user_jobs.user_tree, False),
+    "user-login": (None, user_jobs.user_login, False),
 }
 
 

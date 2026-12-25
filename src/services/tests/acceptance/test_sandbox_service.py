@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08; SBX-10..SBX-16 in
-test_container_program.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
+test_run_container.py, test_runtime_port.py and test_tied_containers.py), PLG-41, PLG-42
 and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
 service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
@@ -93,6 +93,18 @@ def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_driv
     for name in (*SESSIONS, *[o for o in MORE_SESSIONS if o in ops], "open_run", "close_run"):
         if name in ops:
             assert ops[name]["callers"] == ["driver"], f"SBX-07: {name} callable by {ops[name]['callers']}"
+
+
+def test_SBX_03_SBX_10_the_run_asks_for_its_container_by_one_op_of_the_drivers(sandbox):
+    """SBX-03, SBX-10, SBX-31: `run_container` (ARCHITECTURE.md, Asking for the run's container), a stream both ways, the driver's alone, takes the run, whether its process is on
+    a terminal, and, where it has them, that terminal's size, the bytes it has of each output and which projects and groups there are; the op `container`, which answered
+    a command for the run's process to start, is no more."""
+    ops = hello(sandbox)["ops"]
+    assert "run_container" in ops, f"SBX-03: no op run_container: {sorted(ops)}"
+    assert ops["run_container"]["stream"] is True and ops["run_container"]["callers"] == ["driver"], ops["run_container"]
+    taken = {n: (a["type"], a["required"]) for n, a in ops["run_container"]["args"].items()}
+    assert taken == {"run": ("string", True), "tty": ("boolean", True), "size": ("array", False), "start": ("object", False), "known": ("object", False)}, taken
+    assert "container" not in ops, "SBX-03: the op `container` is still there"
 
 
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
@@ -357,7 +369,7 @@ def test_SBX_02_each_hook_reaches_the_services_as_its_plugin_or_the_agent_of_the
 def test_SBX_03_what_the_jobs_hooks_pass_reaches_the_container_built_after_the_after_host_stages(cred, mine):
     """SBX-03: what the hooks pass in the run's job (pass_value) is in the run's container; the image is
     built once the after_host_stages functions have returned (who builds and starts it:
-    test_container_program.py)."""
+    test_run_container.py)."""
     from support.harness import FakeDocker
     mine(AGENT)
     cred.plugin("first", LOGGER, priority=10)

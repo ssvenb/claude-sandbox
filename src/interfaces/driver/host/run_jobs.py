@@ -89,8 +89,10 @@ def gives(plugin: str, kind: str) -> bool:
 def credential_provider(path: str, options: str) -> dict:
     """A route's provider (an agent's or a plugin's code), for the credential proxy (CPX-03): run in
     this job, with the run's environment and the caller's token (provider.provide: its headers and how
-    long they hold); what it refreshed written back through the agent service (its core.put_login)."""
-    return provider.provide(path, json.loads(options))
+    long they hold); what it refreshed written back through the agent service (its core.login). On this job's input: the
+    authentication its options name, if any, as it is now."""
+    given = sys.stdin.read() if sys.stdin is not None else ""
+    return provider.provide(path, json.loads(options), json.loads(given) if given.strip() else None)
 
 
 # --- a plugin's page commands and servers -----------------------------------------------------------------

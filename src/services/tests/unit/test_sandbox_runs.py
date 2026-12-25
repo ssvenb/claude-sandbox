@@ -46,8 +46,8 @@ def sb(home, env, serve, monkeypatch):
         made.append(Executor(home, "sandbox", identity, running))
         return made[-1]
     s.start, s.executor = start, executor
-    s.open = lambda env=(), executor=IDLE: s.driver.open_run(RUN, {"RUN_ID": "0a1b2c", **dict(env)}, plugins=[{"name": "p"}], agent="a",
-                                                             executor=executor)
+    s.open = lambda env=(), executor=IDLE, **more: s.driver.open_run(RUN, {"RUN_ID": "0a1b2c", **dict(env)}, plugins=[{"name": "p"}], agent="a",
+                                                                     executor=executor, **more)
     s.record = lambda: (s.svc.store.ask("record.get", {"collection": "runs", "key": [RUN]}) or {}).get("value")
     start()
     yield s
@@ -102,9 +102,9 @@ def test_JOB_12_a_run_whose_job_ended_before_its_host_stages_were_done_is_not_wa
     sb.open()
     e = sb.executor().ok()
     job = e.job()
-    assert sb.driver.container(RUN, wait=0) is None
+    assert sb.driver.host_stages(RUN, wait=0) is None
     e.tell(job, error={"kind": "failed", "message": "its executor ended"}, last=True)
-    for ask in (sb.driver.container, sb.driver.declarations):
+    for ask in (sb.driver.host_stages, sb.driver.declarations):
         with pytest.raises(Error, match="the run's job ended before its host stages were done: its executor ended"):
             ask(RUN, wait=30)
 
@@ -118,7 +118,7 @@ def test_a_run_whose_executor_stays_away_ends_its_job(sb):
     until(lambda: f"executor@{RUN}" in sb.svc.jobs.away)
     sb.svc.jobs.away[f"executor@{RUN}"] = 0
     with pytest.raises(Error, match=f"its executor executor@{RUN} is gone"):
-        sb.driver.container(RUN, wait=30)
+        sb.driver.host_stages(RUN, wait=30)
     assert RUN in sb.svc.runs  # the run's process says when it is over
 
 
@@ -132,7 +132,7 @@ def test_SBX_04_a_closed_run_is_kept_until_its_job_has_ended_which_is_told_to_an
     asking = closing(sb)
     assert e.said() == {"end": job["id"]} and sb.agent.exit_wait(10) is True
     assert sb.record() == {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}, "plugins": [{"name": "p"}], "agent": "a", "executor": IDLE},
-                           "state": {"job": job["id"], "mirror": None, "files": []}, "closing": True}
+                           "state": {"job": job["id"], "mirror": None, "files": [], "plan": None}, "closing": True}
     with pytest.raises(Error, match="its run is not open"):
         sb.plugin.pass_value("X", "1")
     assert asking.is_alive()
@@ -260,6 +260,116 @@ def test_SBX_26_a_run_opened_again_has_its_job_once_the_one_before_has_ended(sb,
     job = sb.executor().ok().job()
     assert job["id"] != old and job["env"]["AGAIN"] == "1" and "before" not in sb.record()["state"]
     assert sb.agent.exit_wait(0) is False
+
+
+PLAN = {"files": [{"path": "settings/auth.json", "data": base("secret")}], "paths": {"SANDBOX_SETTINGS_DIR": "settings"}}
+
+
+@pytest.mark.parametrize("how", ["closed", "closed, then a restart", "the daemon killed"])
+def test_USR_03_a_plan_that_waited_for_the_run_before_goes_with_its_run(sb, how):
+    """Regression: a run opened again and closed before its earlier job had ended left its plan, with its keys and tokens, on the disk for good."""
+    def kept():
+        return sorted(str(p.relative_to(sb.svc.dir)) for p in sb.svc.dir.glob("runs/*/plan*"))
+    sb.open(plan=PLAN)
+    first = sb.executor().ok()
+    old = first.job()["id"]
+    closing(sb)
+    assert first.said() == {"end": old}
+    sb.open(plan=PLAN)
+    assert kept() == [f"runs/{RUN}/plan", f"runs/{RUN}/plan.next"]
+    if how != "the daemon killed":
+        closing(sb)  # answered once the earlier job has ended
+        until(lambda: kept() == [f"runs/{RUN}/plan"])  # its exit hooks may read that one yet
+    if how != "closed":
+        sb.svc.stop()
+        first.close()
+        if how == "the daemon killed":  # the run's record went as it did, its plan did not
+            sb.svc.store.ask("record.remove", {"collection": "runs", "key": [RUN]})
+        sb.start()
+        if how == "the daemon killed":
+            assert kept() == []
+            return
+        first = sb.executor([old]).ok()
+    first.tell(old, exit=0, last=True)
+    until(lambda: kept() == [])
+
+
+# --- one run id at a time (INST-147) ------------------------------------------------------------------------------
+
+ANOTHER = "0a1b2c-00000002"  # of the same run id, of another project
+
+
+def another(sb, **more):
+    return sb.driver.open_run(ANOTHER, {"RUN_ID": "0a1b2c"}, plugins=[{"name": "p"}], agent="a", executor=IDLE, **more)
+
+
+def test_INST_147_a_run_is_refused_from_the_moment_another_of_its_run_id_is_open(sb):
+    """Regression: only once the other's container ran: until then, while its hooks ran and its image was built, the second's hooks rewrote the home copy
+    and the mirror that both have, and its end removed the mirror."""
+    sb.open()
+    first = sb.executor().ok()
+    job = first.job()
+    mirror = sb.home / ".agent-workspaces"
+    sb.agent.turn("p")
+    sb.plugin.workspace_mirror()
+    [made] = mirror.iterdir()
+    for _ in range(2):
+        with pytest.raises(Error, match="the container sandbox-0a1b2c runs already: it is another run's"):
+            another(sb, plan=PLAN)
+        assert ANOTHER not in sb.svc.runs and f"executor@{ANOTHER}" not in sb.svc.jobs.executors and not (sb.svc.dir / "runs" / ANOTHER / "plan").exists()
+    time.sleep(0.3)
+    assert made.exists() and first.said(0.1) is None and RUN in sb.svc.runs
+    sb.svc.stop()
+    first.close()
+    sb.start()  # and by the next daemon
+    with pytest.raises(Error, match="it is another run's"):
+        another(sb)
+    first = sb.executor([job["id"]]).ok()
+    closing(sb)
+    assert first.said() == {"end": job["id"]}
+    another(sb)  # it has closed: its exit hooks still run, and its mirror is still to go
+    assert made.exists() and sb.svc.runs[ANOTHER].state["job"] is None
+    first.tell(job["id"], exit=0, last=True)
+    until(lambda: sb.svc.runs[ANOTHER].state.get("job"))
+    assert not made.exists()
+
+
+def test_runs_that_have_no_job_may_be_open_side_by_side(sb):
+    sb.open(executor=None)
+    sb.driver.open_run(ANOTHER, {"RUN_ID": "0a1b2c"}, plugins=[], agent="a")
+    assert set(sb.svc.runs) == {RUN, ANOTHER}
+
+
+def test_INST_147_of_two_runs_of_one_run_id_that_open_at_once_one_does(sb):
+    said = []
+
+    def opening(run):
+        try:
+            sb.driver.open_run(run, {"RUN_ID": "0a1b2c"}, plugins=[], agent="a", executor=IDLE)
+            said.append("open")
+        except Error as e:
+            said.append(e.kind)
+    both = [threading.Thread(target=opening, args=(run,)) for run in (RUN, ANOTHER)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(20)
+    assert sorted(said) == ["open", "refused"]
+
+
+def test_a_run_that_waited_for_another_of_its_run_id_and_is_closed_meanwhile_starts_no_job(sb):
+    sb.open()
+    first = sb.executor().ok()
+    old = first.job()["id"]
+    closing(sb)
+    another(sb, plan=PLAN)
+    sb.driver.close_run(ANOTHER)
+    first.tell(old, exit=0, last=True)
+    until(lambda: sb.svc.ending == {})
+    time.sleep(0.3)
+    assert ANOTHER not in sb.svc.stages and not list(sb.svc.dir.glob("runs/*/plan*"))
+    another(sb)  # and the run id is free again
+    until(lambda: sb.svc.runs[ANOTHER].state.get("job"))
 
 
 # --- what the job prints (SBX-20) --------------------------------------------------------------------------------
@@ -503,6 +613,7 @@ def test_SBX_27_a_holder_tells_what_its_process_prints_and_how_it_ends_and_is_to
     assert next(messages) == {"o": base("hello")}
     stream.send({"in": base("ls\r")})
     stream.send({"size": [30, 100]})
+    assert h.recv() == {"event": {"have": 5}}  # the service has kept it: the holder need not
     assert [h.recv(), h.recv()] == [{"event": {"in": base("ls\r")}}, {"event": {"size": [30, 100]}}]
     session.client.stop(session.id)
     assert [h.recv(), h.recv()] == [{"event": {"eof": True}}, {"event": {"hangup": True}}]

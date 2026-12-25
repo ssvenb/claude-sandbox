@@ -6,6 +6,7 @@
   "priority": 1,
   "sibling": true,
   "requiredEnv": [],
+  "hostFiles": [{"env": "CA_CERTS_DIR", "default": "/usr/local/share/ca-certificates", "kind": "directory"}],
   "settings": [
     {
       "key": "dir",

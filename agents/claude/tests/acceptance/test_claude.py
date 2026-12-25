@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+from acceptance.services import settings_of
 
 SESSION = "5a4db0c0-0000-4000-8000-0000000a1b2c"  # what the run 0a1b2c's conversation is called
 needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
@@ -42,7 +43,7 @@ def mcp(machine, **setting):
 def proxy_env(machine, https=None) -> dict:
     """The environment a run's credential proxy has on this machine."""
     sb = machine.sb
-    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(settings_of(sb)), "TMPDIR": sb.env["TMPDIR"]}
     return {**env, **(https.env if https else {})}
 
 
@@ -395,37 +396,54 @@ def test_ags13_a_login_refreshed_while_the_provider_waited_for_the_lock_is_taken
     assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer theirs"
 
 
-def test_ags13_the_provider_holds_the_lock_until_the_agent_service_has_answered_the_write(machine, sb, proxy, https,
-                                                                                         credentials_service):
-    """AGS-13, AGS-08: an agent service of the test's, which takes its time over `agent_login_put {path, key, value}`: the
-    lock on the login file's directory is held all the while, and let go once it has answered."""
-    from acceptance.services import AGENT, StandIn
+def test_ags13_the_provider_holds_the_lock_until_the_write_is_answered(machine, sb, proxy, https, credentials_service):
+    """AGS-13, AGS-08: the user's executor, played by the test, takes its time over the write (its job `user-login`, which has the lock and is
+    sent the refreshed login): the provider keeps its stream, and so the lock on the login file's directory, all the while; once the write is answered it lets go: the job
+    is ended, and the lock is free."""
+    from acceptance.services import AGENT, Carried, Executor
     home, done = login_run(machine)
     write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
     https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
     p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
-    assert credentials_service is not None and credentials_service.agent is not None, "no agent service runs"
-    credentials_service.agent.stop()
-    held = []
-
-    def answer(request):
-        if request["op"] == "agent_login_put":
-            time.sleep(1)  # one that let go once it had asked would have by now
-            held.append(flocks(home, waiting=False))
-        return {"ok": None}
-    args = {n: {"type": t, "required": n != "entry"} for n, t in (("path", "string"), ("key", "string"), ("value", "object"), ("entry", "string"))}
-    with StandIn(sb.home, AGENT[1], {"agent_login_put": {"args": args, "stream": False, "callers": ["agent"]}}, answer=answer) as service:
-        assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
-        [put] = service.asked("agent_login_put")
-    assert held == [True], "AGS-13: the lock was let go before the write was answered"
-    assert put["args"]["path"] == str(home / ".credentials.json") and put["args"]["key"] == "claudeAiOauth", put["args"]
-    assert (put["args"]["value"]["accessToken"], put["args"]["value"]["refreshToken"]) == ("new-access", "new-refresh")
-    assert until(lambda: not flocks(home, waiting=False)), "AGS-13: the lock is still held once the write is answered"
+    assert credentials_service is not None and credentials_service.executor is not None, "no user's executor runs"
+    credentials_service.executor.stop()
+    users = until(lambda: (e := Executor(sb.home, AGENT[1])) and ("ok" in e.first and e or e.close()))
+    assert users, "JOB-10: the user's executor that ended still counts"
+    asking = Asking(p, "anthropic", "/v1/messages")
+    carried = None
+    try:
+        while True:  # one that only reads the login, to see that it has lapsed, lets go of the lock without a write
+            said = users.said(20)
+            assert isinstance(said, dict), "AGS-13: the user's executor is asked for no lock of the login, or for no write under it"
+            if "start" in said:
+                job = said["start"]
+                assert (job["kind"], job["args"]) == ("user-login", [str(home / ".credentials.json")]), f"AGS-13: {job['kind']} {job['args']}"
+                carried = Carried(users, job)
+            elif "end" in said:
+                carried.end()
+            else:
+                write = said
+                break
+        assert "new-access" in write["say"]["line"] and "new-refresh" in write["say"]["line"], "AGS-08: not the refreshed login"
+        assert users.said(1.5) is None, "AGS-13: the provider let go before the write was answered"
+        assert flocks(home, waiting=False) and asking.status is None, "AGS-13: the lock was let go before the write was answered"
+        carried.say(write["say"]["line"])
+        assert users.said(20) == {"end": job["id"]}, "AGS-13: the provider holds its stream on once the write is answered"
+        carried.end()
+        assert until(lambda: not flocks(home, waiting=False)), "AGS-13: the lock is still held"
+        asking.join(60)
+        assert asking.status == 200 and proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer new-access"
+    finally:
+        if carried is not None:
+            carried.end()
+        users.close()
+    saved = json.loads((home / ".credentials.json").read_text())["claudeAiOauth"]
+    assert (saved["accessToken"], saved["refreshToken"]) == ("new-access", "new-refresh")
 
 
 def test_ags09_the_claude_agent_writes_the_users_login_only_through_the_agent_service(machine, proxy, https, credentials_service):
-    """AGS-09 (AGS-08, AGT-12): the agent service is not running when the login is refreshed: the
-    claude agent's provider writes no file on the host itself, so .credentials.json is left as it was."""
+    """AGS-09 (AGS-08, AGS-13, AGT-12): the agent service is not running when the login is to be refreshed: the claude agent's provider writes no file on the host
+    itself, so .credentials.json is left as it was, and, with no lock to be had, spends no refresh token: the login server is not asked."""
     home, done = login_run(machine)
     write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
     file = home / ".credentials.json"
@@ -437,18 +455,45 @@ def test_ags09_the_claude_agent_writes_the_users_login_only_through_the_agent_se
     p.request("anthropic", "POST", "/v1/messages")
     time.sleep(2)
     assert file.read_text() == before, "AGS-09: the login was written with no agent service to write it"
+    assert not https.requests(*TOKEN[::2]), "AGS-13: refreshed without the lock, and the refresh token the server rotated is lost"
 
 
-def test_agt13_every_request_reads_the_login_afresh(machine, proxy):
-    """AGT-13: a new sign-in (a new .credentials.json) while the run goes on: its next request carries
-    the new login."""
+def test_agt13_a_new_login_goes_with_the_requests_of_a_run_that_is_going_on(machine, proxy):
+    """AGT-13, CPX-03, USR-05: a new sign-in (a new .credentials.json) while the run goes on: a request 2 s later, by when the user's executor has told of the
+    change, carries the new login."""
     home, done = login_run(machine)
     p = proxy([done.routes["anthropic"]], proxy_env(machine))
     write_login(home, token="first-login")
     p.request("anthropic", "POST", "/v1/messages")
     write_login(home, token="second-login")
-    p.request("anthropic", "POST", "/v1/messages")
-    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer first-login", "Bearer second-login"]
+    changed = time.monotonic()
+
+    def carried() -> bool:
+        p.request("anthropic", "POST", "/v1/messages")
+        return proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer second-login"
+    assert until(carried), f"AGT-13: 15 s later its requests carry {proxy.upstream.seen[-1]['headers']['authorization']}"
+    took = time.monotonic() - changed
+    assert took < 2 + 3, f"USR-05: the new login goes with a request only {took:.1f} s later"  # 2 s, and a slow machine's stalls
+    assert proxy.upstream.seen[0]["headers"]["authorization"] == "Bearer first-login"
+
+
+def test_agt11_cpx03_a_changed_claude_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, proxy):
+    """AGT-11, CPX-03, UPX-29: the profile's auth names a claude-token: the entry changed in the user's authentication file while the run goes on, the very next request goes with
+    the new token, each time, though the run's plan has the one it started with; the entry gone, 502, nothing relayed."""
+    done = machine.run().ok()
+    file, plan = settings_of(machine.sb) / "auth.json", machine.sb.tmp / "plan"
+    plan.mkdir()
+    (plan / "auth.json").write_text(file.read_text())
+    (plan / "auth.json").chmod(0o600)
+    p = proxy([done.routes["anthropic"]], {**proxy_env(machine), "SANDBOX_SETTINGS_DIR": str(plan)})
+    entries = json.loads(file.read_text())
+    for token in ("claude-secret-one", "changed-once", "changed-twice"):
+        file.write_text(json.dumps({**entries, "tok": {"type": "claude-token", "token": token}}))
+        assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
+        assert proxy.upstream.seen[-1]["headers"]["authorization"] == f"Bearer {token}", "CPX-03: the token of before the entry changed"
+    relayed = len(proxy.upstream.seen)
+    file.write_text(json.dumps({n: e for n, e in entries.items() if n != "tok"}))
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 502 and len(proxy.upstream.seen) == relayed, "UPX-34: relayed though the entry is gone"
 
 
 # --- AGT-16, AGT-18, AGT-31: what the run reaches over MCP -----------------------------------------

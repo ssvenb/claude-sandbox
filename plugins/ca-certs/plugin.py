@@ -2,7 +2,7 @@
 networks behind a TLS-intercepting proxy (the image ships only Debian's bundle, so every HTTPS call
 from inside fails with "self-signed certificate in certificate chain"). Public certs, mounted ro.
 
-    on_start    the certificates of the directory (CA_CERTS_DIR, else the system store), PEM, as files at
+    on_start    the certificates of the directory (CA_CERTS_DIR, else the system store: the run's plan's copy of it, plugin.json's `hostFiles`), PEM, as files at
                 /opt/ca-certs (pass_files), for root-init.sh (CA-02), and as one PEM bundle for the build
                 (EXTRA_CA_CERTS)
 """

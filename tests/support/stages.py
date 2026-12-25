@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import socket
 import sys
 import tempfile
 import time
@@ -34,6 +35,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
     (what the container would do meanwhile), then its exit hooks. A refusal is said as run.sh says it."""
     from support.harness import Run
 
+    env = {"SANDBOX_HOST_NAME": socket.gethostname(), **env}  # the run's plan's (USR-10)
     root = plugins.plugin_root()  # the checkout's, or the test's (Sandbox.roots)
     found = {p.name: p for p in plugins.discover(root)}
     with captured() as (out, err):
@@ -112,9 +114,14 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
             service.open()
             hold({who: signed(who, stage.env) for who in names})  # as the run's executor hands them its job (SVC-45)
         return opener
-    stage.spec.state[api.OPEN] = opening(credentials, "credentials")
+    open_agent = opening(agent, "agent")
+
+    def open_both():  # a program a hook starts with its token (run.token_fd()) asks the agent service for the user's login (AGS-13)
+        opening(credentials, "credentials")()
+        open_agent()
+    stage.spec.state[api.OPEN] = opening(credentials, "credentials") if agent_api is None else open_both
     stage.spec.state[api.DATA_OPEN] = opening(data, DATA)
-    stage.spec.state[agent_service.OPEN] = opening(agent, "agent")
+    stage.spec.state[agent_service.OPEN] = open_agent
     stage.spec.state[credproxy.OPEN] = opening(proxy, "credproxy")
     open_sandbox = opening(sandbox, "sandbox")
 
@@ -179,7 +186,7 @@ SERVICES = {"credentials": ("credentials", "credentials", "credentials"), DATA: 
 
 def ensure_daemon(env: dict, name: str = "credentials"):
     """A daemon of the service `name` answering in `env`'s HOME: None where one does, else the one started."""
-    from acceptance.services import Daemon, data_folder, prepare
+    from acceptance.services import Daemon, data_folder, prepare, user_executor
     from interfaces.service.host.client import Client, Error as ClientError
     service, directory, folder = SERVICES[name]
     try:
@@ -188,7 +195,10 @@ def ensure_daemon(env: dict, name: str = "credentials"):
     except ClientError:
         pass
     prepare(env["HOME"], env)
-    return Daemon(env["HOME"], {**os.environ, **env}, name=directory, folder=folder or data_folder()).start()
+    daemon = Daemon(env["HOME"], {**os.environ, **env}, name=directory, folder=folder or data_folder()).start()
+    if name in ("agent", "credproxy"):  # which have the user's executor read the user's files (USR-04)
+        daemon.executor = user_executor(env["HOME"], {**os.environ, **env})
+    return daemon
 
 
 def minted(stage, credentials) -> None:
@@ -216,6 +226,8 @@ def closed(credentials) -> None:
             continue
         service.close()
         if getattr(service, "daemon", None) is not None:
+            if getattr(service.daemon, "executor", None) is not None:
+                service.daemon.executor.stop()
             service.daemon.stop()
             service.daemon = None
 

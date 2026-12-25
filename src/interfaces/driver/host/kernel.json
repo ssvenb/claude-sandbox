@@ -17,6 +17,14 @@
       "description": "What each agent takes from this machine: its config directory, whether it is mounted, its profiles (the token and version it runs with)."
     }
   ],
+  "hostFiles": [
+    {
+      "env": "GOOGLE_APPLICATION_CREDENTIALS",
+      "default": "~/.config/gcloud/application_default_credentials.json",
+      "kind": "file",
+      "authType": "gcp-service-account"
+    }
+  ],
   "settings": [
     {
       "key": "agent",

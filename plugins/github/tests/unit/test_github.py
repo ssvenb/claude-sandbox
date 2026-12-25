@@ -174,7 +174,7 @@ def test_the_view_lists_pull_requests_issues_and_branches_handed_to_no_run(sb, g
     """GH-12, GH-13 (newest first, each with its last commit's time), GH-15, GH-16, GH-18: with the
     group's token without a role, as the App. No item or branch is handed to a run (no tie, PLG-67)."""
     project(sb)
-    assert '"enabled": true' in (sb.tmp / "groups/test.json").read_text()  # the group's switch
+    assert '"enabled": true' in (sb.tmp / "settings/groups/test.json").read_text()  # the group's switch
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
     github.branches = [{"name": "claude-code/20261112-09fc4c", "target": {"committedDate": "2026-12-02T00:00:00Z"}},
                        {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
@@ -219,10 +219,10 @@ def test_resolve_runs_as_githubs_resolve_role(sb, github, viewed):
     """GH-19, WEB-176."""
     project(sb)
     github.issues = GH_ISSUES
-    system = json.loads((sb.tmp / "settings.json").read_text())
+    system = json.loads((sb.tmp / "settings/settings.json").read_text())
     [issue] = viewed()["lists"][0]["items"]
     assert "role" not in issue["start"]
-    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"github": {"resolveRole": "reviewer"}}}))
+    (sb.tmp / "settings/settings.json").write_text(json.dumps({**system, "plugins": {"github": {"resolveRole": "reviewer"}}}))
     [issue] = viewed()["lists"][0]["items"]
     assert issue["start"]["role"] == "reviewer"
 

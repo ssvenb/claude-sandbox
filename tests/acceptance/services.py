@@ -645,6 +645,45 @@ def drop_holds() -> None:
         HOLDS.popitem()[1].let_go()
 
 
+# --- where a secret must not be --------------------------------------------------------------------------------
+
+def holds(text: str, secret: str) -> bool:
+    """Whether `text` holds `secret`, as it is or in base64, wherever in the encoded text it begins."""
+    if secret in text:
+        return True
+    raw = secret.encode()
+    return any(base64.b64encode(b"x" * n + raw)[(n * 8 + 5) // 6:-4].decode() in text for n in range(3))
+
+
+class Processes(threading.Thread):
+    """Each process of this user's there is while this runs: `.lines` its command lines, `.environs` its environments."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lines, self.environs, self.over = set(), set(), threading.Event()
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, *_):
+        self.over.set()
+        self.join(10)
+
+    def run(self):
+        me = str(os.getpid())
+        while not self.over.is_set():
+            for proc in Path("/proc").glob("[0-9]*"):
+                if proc.name == me:
+                    continue
+                for file, into in (("cmdline", self.lines), ("environ", self.environs)):
+                    try:
+                        into.add((proc / file).read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+                    except OSError:
+                        pass
+            time.sleep(0.01)
+
+
 # --- something else in a service's place ---------------------------------------------------------------
 
 class StandIn:
@@ -741,14 +780,113 @@ class StandIn:
 
 # --- a job executor -------------------------------------------------------------------------------------
 
+class UserFiles:
+    """The worker `user-files` of the user's executor (ARCHITECTURE.md, The worker user-files), played for the Executor `executor`: it is `ready` at
+    once. Which files there are is the test's to say: `.versions`, {path: its version, None where it is gone}, of any other path `other`; a `look` is answered by
+    it at once, as is a `watch` with `seen`: each path of it whose version is another, or that `seen` lacks, told as changed (USR-09).
+    `.starts` each `start` of one, `.watched` every path a service asked it to watch, `.seen` {path: the version it named last}, `.looks` each path it was
+    asked to look at, `.gets` each name it was asked for, `.asked` every line it was sent, each with the start's id in `.asked_of`;
+    `.changed(path, version)` the file is another from now on, and the service is told so (`{"changed": path, "version": …}`; None: it is gone);
+    `.becomes(path, version)` the same untold; `.gives(name)`, where a test sets it, what a `get` is answered with: the line, a dict;
+    `.held`, set, has each `look` wait until it is cleared by `.go_on()`."""
+    other = "as it was"
+
+    def __init__(self, executor, versions: dict | None = None):
+        self.executor, self.starts, self.asked, self.asked_of, self.over = executor, [], [], [], set()
+        self.versions: dict = dict(versions or {})
+        self.gives = None
+        self.held, self.waiting = False, []
+        self.made = 0
+
+    def took(self, event) -> bool:
+        """Whether the event is this worker's: then it is dealt with."""
+        if not isinstance(event, dict):
+            return False
+        [(what, of)] = event.items() if len(event) == 1 else [(None, None)]
+        if what == "start" and isinstance(of, dict) and of.get("kind") == "user-files":
+            self.starts.append(of)
+            self.print(of["id"], {"ready": True})
+            return True
+        mine = {s["id"] for s in self.starts}
+        if what == "end" and of in mine:
+            self.over.add(of)
+            return True
+        if what == "say" and of["id"] in mine:
+            said = json.loads(of["line"])
+            self.asked_of.append(of["id"])
+            self.asked.append(said)
+            if "look" in said:
+                self.waiting.append((of["id"], said["look"]))
+                if not self.held:
+                    self.go_on()
+            if self.gives is not None and "get" in said:
+                self.print(of["id"], self.gives(said["get"]))
+            if "seen" in said:
+                for path in said.get("watch") or []:
+                    if path not in said["seen"] or said["seen"][path] != self.version(path):
+                        self.print(of["id"], {"changed": path, "version": self.version(path)})
+            return True
+        return False
+
+    def version(self, path):
+        return self.versions.get(str(path), self.other)
+
+    def go_on(self) -> None:
+        self.held = False
+        while self.waiting:
+            job, path = self.waiting.pop(0)
+            self.print(job, {"look": path, "version": self.version(path)})
+
+    def print(self, job: str, line: dict) -> None:
+        with contextlib.suppress(OSError):  # the service, or the test, is gone
+            self.executor.tell(job, out=base64.b64encode(json.dumps(line).encode() + b"\n").decode())
+
+    @property
+    def watched(self) -> set:
+        return {path for said in list(self.asked) for path in said.get("watch") or []}
+
+    @property
+    def seen(self) -> dict:
+        found: dict = {}
+        for said in list(self.asked):
+            found.update(said.get("seen") or {})
+        return found
+
+    @property
+    def looks(self) -> list:
+        return [said["look"] for said in list(self.asked) if "look" in said]
+
+    @property
+    def gets(self) -> list:
+        return [said["get"] for said in list(self.asked) if "get" in said]
+
+    def watching(self, *paths, within: float = 30) -> None:
+        """Until the service has asked for each of `paths` to be watched."""
+        assert until(lambda: {str(p) for p in paths} <= self.watched, within, 0.05), \
+            f"USR-04, USR-05: the service did not ask the user's executor to watch {[str(p) for p in paths]}: it asked {self.asked}"
+
+    def becomes(self, path, version="") -> None:
+        self.made += 1
+        self.versions[str(path)] = f"another-{self.made}" if version == "" else version
+
+    def changed(self, path, version="") -> None:
+        assert self.starts, "USR-04: the service started no worker user-files"
+        self.becomes(path, version)
+        for start in self.starts:
+            if start["id"] not in self.over:
+                self.print(start["id"], {"changed": str(path), "version": self.version(path)})
+
+
 class Executor:
     """A job executor of the test's own (JOB-05): connected to the service `name` of `home` as `identity`
     (`executor`, or `executor@<run>`), it takes the jobs the service sends and answers them as the test says,
     starting nothing. `.first` the answer to its `jobs`; `.job(within)` the next job's `start`; `.said(within)` the next
     event whatever it is; `.answer(job, value)` the job's answer printed and its end. Its `job` requests go in their order over
-    a second connection."""
+    a second connection. What comes of a `user-files` worker (USR-04, USR-05), which a service may want at any moment, is none
+    of these: `.files` (UserFiles) is that worker, its files' versions `versions`; with `plays_files` false such a job is handed to the test as any other."""
 
-    def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None):
+    def __init__(self, home, name: str, identity: str = "executor", running: list | None = None, tok: str | None = None, versions: dict | None = None,
+                 plays_files: bool = True):
         self.home, self.name, self.identity = home, name, identity
         self.tok = tok or token(home, identity)
         self.wire = greeted(address_of(home, name), self.tok)
@@ -757,6 +895,8 @@ class Executor:
         self.events: queue.Queue = queue.Queue()
         self.ended = threading.Event()
         self.back: Wire | None = None  # the connection of its `job` requests, once there is one
+        self.telling = threading.Lock()  # that connection's: the test's thread and the one that reads both answer
+        self.files, self.plays_files = UserFiles(self, versions), plays_files
         threading.Thread(target=self._read, daemon=True).start()
 
     def ok(self) -> "Executor":
@@ -766,7 +906,9 @@ class Executor:
     def _read(self) -> None:
         try:
             while (said := self.wire.recv()) is not None:
-                self.events.put(said["event"] if isinstance(said, dict) and "event" in said else said)
+                said = said["event"] if isinstance(said, dict) and "event" in said else said
+                if not (self.plays_files and self.files.took(said)):
+                    self.events.put(said)
         except (OSError, ValueError, AssertionError):
             pass
         self.ended.set()
@@ -787,9 +929,10 @@ class Executor:
 
     def tell(self, job: dict | str, **what):
         """One `job` request about `job`: its answer."""
-        if self.back is None:
-            self.back = greeted(address_of(self.home, self.name), self.tok)
-        return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
+        with self.telling:
+            if self.back is None:
+                self.back = greeted(address_of(self.home, self.name), self.tok)
+            return self.back.call("job", {"id": job if isinstance(job, str) else job["id"], **what})
 
     def answer(self, job: dict, value, exit: int = 0, err: str = "") -> None:
         """The job printed `value` as JSON (a str: as it is) and `err`, and ended with the status `exit`."""
@@ -810,6 +953,53 @@ class Executor:
 
     def __exit__(self, *_) -> None:
         self.close()
+
+
+class Carried:
+    """The job `job`, which the test's Executor `executor` was handed, run after all, as the real executor would start it (`views.py job KIND
+    ARG…` of the checkout `root`, with `env`), when the test has it so: what it prints and how it ends go to the service as it comes. `.say(line)` a line
+    to its standard input; `.over(within)` its exit status once it has ended and that is told; `.end()` it is killed."""
+
+    def __init__(self, executor: Executor, job: dict, env: dict | None = None, root: Path = REPO):
+        self.executor, self.job = executor, job
+        env = {"PATH": os.environ["PATH"], "HOME": str(executor.home), **(env or {})}
+        self.proc = subprocess.Popen([*job_command(root), job["kind"], *job["args"]], env=env, cwd="/", stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        self.readers = [threading.Thread(target=self._read, args=(which, stream), daemon=True)
+                        for which, stream in (("out", self.proc.stdout), ("err", self.proc.stderr))]
+        for reader in self.readers:
+            reader.start()
+        self.waiting = threading.Thread(target=self._wait, daemon=True)
+        self.waiting.start()
+
+    def _tell(self, **what) -> None:
+        with contextlib.suppress(OSError):  # the service is gone
+            self.executor.tell(self.job, **what)
+
+    def _read(self, which: str, stream) -> None:
+        with stream:
+            while data := stream.read1(1 << 18):
+                self._tell(**{which: base64.b64encode(data).decode()})
+
+    def _wait(self) -> None:
+        for reader in self.readers:
+            reader.join()
+        self._tell(exit=self.proc.wait(), last=True)
+
+    def say(self, line: str) -> None:
+        self.proc.stdin.write(line.encode() + b"\n")
+        self.proc.stdin.flush()
+
+    def over(self, within: float = 60) -> int:
+        self.waiting.join(within)
+        assert not self.waiting.is_alive(), f"the job {self.job['kind']} goes on after {within:g} s"
+        return self.proc.returncode
+
+    def end(self) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        self.waiting.join(10)
+        self.proc.stdin.close()
 
 
 RUNNING: list = []  # the user's executors this process started
@@ -860,6 +1050,30 @@ def has_executor(root: Path = REPO) -> bool:
     return (Path(root) / EXECUTOR).is_file()
 
 
+# --- the settings directory of a test ----------------------------------------------------------------
+
+def settings_of(sb) -> Path:
+    """The settings directory (SET-31) of a test that uses `sb`: a directory of its own beside HOME, made and named in `sb`'s environment. Never one that HOME, or
+    anything else of the user's, lies in: the jobs of the user's executor give nothing of the settings directory (ARCHITECTURE.md, The lock of a refreshed login), so
+    the user's agents' directories and logins would be refused with it. What a shared fixture (support.plugins' `github`) put in `sb.tmp` as its settings directory
+    is moved here."""
+    folder = sb.tmp / "settings"
+    if not folder.exists():
+        folder.mkdir()
+        for name in ("auth.json", "auth-files", "settings.json", "roles.json", "groups", "projects"):
+            if (sb.tmp / name).exists():
+                (sb.tmp / name).rename(folder / name)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(folder)
+    return folder
+
+
+def apart(home, env: dict) -> None:
+    """HOME does not lie in the settings directory `env` names (settings_of())."""
+    settings = env.get("SANDBOX_SETTINGS_DIR")
+    assert not settings or not Path(os.path.realpath(home)).is_relative_to(os.path.realpath(settings)), \
+        f"the test's HOME {home} lies in its settings directory {settings}: see settings_of()"
+
+
 # --- the autouse fixture ---------------------------------------------------------------------------
 
 class Pending:
@@ -887,6 +1101,7 @@ class Pending:
     def start(self, wait: bool = False) -> None:
         env = self.sb._env(self.extra)
         home = Path(env["HOME"])
+        apart(home, env)
         folder = data_folder(self.root)
         if self.data is None and over_tcp(folder, self.root):
             prepare(home, env)

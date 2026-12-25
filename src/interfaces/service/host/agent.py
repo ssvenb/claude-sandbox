@@ -10,7 +10,8 @@ raising the service's Error (.kind, .message). The standard library alone.
     service.agent_home_handed(entries); service.agent_home_spec()
     service.agent_home(); service.agent_home_copy(source, target, exclude)
     service.agent_home_put(path, data); service.agent_home_remove(path); service.agent_home_prune(keep)
-    service.agent_login_put(path, key, value, entry)   the user's login file, refreshed (AGS-08)
+    service.login_lock(path)               the user's login file and its lock, for as long as the stream it answers is open (AGS-13)
+    service.agent_login_put(path, key, value, entry)   that file, refreshed, under that lock (AGS-08)
 
 A run's hooks and this service: how plugins and the agent reach each other on YOUR machine
 without either knowing the other, and where an agent keeps its files. A plugin never reads an
@@ -37,9 +38,10 @@ settings, the launch command, who the agent is.
 """
 from __future__ import annotations
 
-from .client import Client, Error, token_of  # noqa: F401  what a caller tells a refusal by
+from .client import Client, Error, Stream, token_of  # noqa: F401  what a caller tells a refusal by
 
 SERVICE = "agent"  # its name (SVC-71)
+COPY = 660.0  # seconds a copy of a directory of the user's may take: its job's 600 (AGS-03), its executor's 10 to be there, and to be told
 SIGN_IN = 150.0  # seconds a sign-in's code may take: its command, then its follow-up hooks
 
 
@@ -97,7 +99,8 @@ class AgentService:
         return self.client.call("agent_home")
 
     def agent_home_copy(self, source: str, target: str, exclude=()) -> None:
-        self.client.call("agent_home_copy", source=str(source), target=str(target), exclude=[str(e) for e in exclude])
+        Client(SERVICE, self.client.token, self.client.env, timeout=COPY).call(
+            "agent_home_copy", source=str(source), target=str(target), exclude=[str(e) for e in exclude])
 
     def agent_home_put(self, path: str, data: str) -> None:
         self.client.call("agent_home_put", path=str(path), data=data)
@@ -108,8 +111,13 @@ class AgentService:
     def agent_home_prune(self, keep) -> None:
         self.client.call("agent_home_prune", keep=[str(k) for k in keep])
 
-    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None) -> None:
-        self.client.call("agent_login_put", path=str(path), key=key, value=value, entry=entry)
+    def login_lock(self, path: str) -> Stream:
+        """`.first`: {"file": the login file's text as it is under the lock, None for none, "version", "fixed"?: why it is not to be written}."""
+        return self.client.stream("login_lock", path=str(path))
+
+    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None) -> dict:
+        """{"version": the file's as it is then}; refused without its lock."""
+        return self.client.call("agent_login_put", path=str(path), key=key, value=value, entry=entry)
 
 
 # --- what a run's hook says to it and asks of it ---------------------------------------------------------

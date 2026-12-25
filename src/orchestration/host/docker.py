@@ -642,9 +642,9 @@ class Adapter:
         except (Overflow, Failed, NotFound, Refused):
             pass  # its container is going, or has no shell: its client is gone all the same
 
-    def _captured(self, op, args, stdin, limit=None, gone=None):
-        """A streaming op's exit status and its two outputs, held here; past `limit` bytes together, or
-        once `gone()`, it is ended (Overflow)."""
+    def _captured(self, op, args, stdin, limit=None, gone=None, take=None):
+        """A streaming op's exit status and its two outputs, held here, or each part handed to `take(which, data)` as it comes; past
+        `limit` bytes together, or once `gone()`, it is ended (Overflow)."""
         docker = connect(self.env)
         said = {}
 
@@ -665,7 +665,10 @@ class Adapter:
             while open_:
                 for fd in select.select(list(open_), [], [], 0.5)[0]:
                     chunk = os.read(fd, 1 << 16)
-                    kept[fd] += chunk
+                    if take is None:
+                        kept[fd] += chunk
+                    elif chunk:
+                        take("out" if fd == pipes[0][0] else "err", chunk)
                     if not chunk:
                         open_.discard(fd)
                 if (limit is not None and sum(map(len, kept.values())) > limit) or (gone is not None and gone()):
@@ -824,6 +827,14 @@ class Adapter:
                                             stdout=said.fileno(), stderr=said.fileno())
             said.seek(max(0, said.seek(0, os.SEEK_END) - KEPT))
             return {"exit": code, "output": _decoded(said.read())}
+
+    def build(self, given: dict, said, gone=None) -> dict:
+        """image_build(), what it prints told as it comes."""
+        try:
+            code, _, _ = self._captured("image.build", self._build(given), self._context(given), gone=gone, take=said)
+        except Overflow:
+            raise Failed(f"the build of {given['name']} was ended: nobody waits for it any more") from None
+        return {"exit": code, "output": ""}
 
     def image_list(self, given: dict) -> list:
         return [{"id": i["id"], "names": i["tags"], "labels": i["labels"], "created": i["created"]}

@@ -357,8 +357,8 @@ def test_the_catalog_is_run_again_before_the_next_call_once_the_projects_file_ch
     c = d.client()
     c.refresh("p")
     assert len(world.calls("catalog")) == 1
-    time.sleep(0.05)
     world.project(sources=(("other", "branches", 3600),))  # its file rewritten, its catalog another
+    until(lambda: d.stale(d.projects["p"]) or len(world.calls("catalog")) > 1)  # the user's executor has told it so (USR-05)
     c.refresh("p")
     assert len(world.calls("catalog")) == 2
     assert [s["title"] for s in c.get("p")["lists"]] == ["branches"] and c.get("p")["plugins"] == ["other"]
@@ -804,7 +804,7 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
         return said
     stub = types.SimpleNamespace(
         _job=job, plock=threading.Lock(), changed=types.SimpleNamespace(notify_all=lambda: None),
-        projects_dir=str(tmp_path), _compose=lambda p: None, _retire=lambda w: None)
+        projects_dir=str(tmp_path), files=types.SimpleNamespace(mark=lambda: 0, watch=lambda files: None), _compose=lambda p: None, _retire=lambda w: None)
     stub._take_catalog = lambda p, catalog: daemon.Poll._take_catalog(stub, p, catalog)
     p = daemon.Project("p")
 

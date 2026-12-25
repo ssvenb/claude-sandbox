@@ -178,35 +178,6 @@ def test_two_projects_or_groups_never_share_a_tag(first, second):
     assert image.tag("claude", *first) != image.tag("claude", *second)
 
 
-def test_the_build_lock_lives_in_the_state_dir(tmp_path):
-    assert image.lock_file({"HOME": str(tmp_path)}) == tmp_path / ".local/state/claude-sandbox/build.lock"
-    assert image.lock_file({"HOME": "/x", "XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "claude-sandbox/build.lock"
-
-
-def test_the_build_lock_untried_is_not_waited_for(tmp_path):
-    """INST-137: a container that ends removes old images only where no other session holds the lock."""
-    path = tmp_path / "state/build.lock"
-    with image.build_lock(path, say=print) as first:
-        with image.build_lock(path, wait=False) as second:
-            assert first is True and second is False
-    with image.build_lock(path, wait=False) as free:
-        assert free is True
-
-
-def test_the_build_lock_waits_for_the_build_holding_it(tmp_path):
-    import threading
-    path, said, order = tmp_path / "state/build.lock", [], []
-    with image.build_lock(path, say=said.append):
-        assert said == []  # free: taken at once, nothing said
-        second = threading.Thread(target=lambda: (image.build_lock(path, say=said.append).__enter__(), order.append("second")))
-        second.start()
-        second.join(0.5)
-        assert second.is_alive() and said == ["⏳ Waiting for another session's image build to finish"]
-        order.append("first")
-    second.join(5)
-    assert order == ["first", "second"]
-
-
 def _final_stage_runs():
     """The Dockerfile's last stage, as (RUN instruction, the ARGs declared before it) pairs."""
     text = (REPO / "Dockerfile").read_text().replace("\\\n", " ")

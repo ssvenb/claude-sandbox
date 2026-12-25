@@ -115,12 +115,20 @@ def service_run(run_id: str, project: str) -> str:
     return f"{run_id}-{hashlib.sha256(project.encode()).hexdigest()[:8]}"
 
 
+# Its host stage, the last of them (AGT-76): the run's others are done, it says (in HOME, by the run's id).
+STAGED = """import os
+
+def register(api):
+    api.on_start(lambda run: open(os.path.join(run.env["HOME"], f"staged-{run.env['RUN_ID']}"), "w").close())
+"""
+
+
 def still(root: Path) -> None:
     """The agent STILL among those of the checkout `root`."""
     target = root / "agents" / STILL
     if not target.exists():
         shutil.copytree(REPO / "agents/claude", target, ignore=shutil.ignore_patterns("agent.py", "tests", "__pycache__"))
-        (target / "agent.py").write_text("def register(api):\n    pass\n")
+        (target / "agent.py").write_text(STAGED)
 
 
 class Running:
@@ -161,10 +169,11 @@ class Running:
         said = open_run(self.home, self.service_run, env, SANDBOX[1], agent=STILL, executor=executor_command(self.root),
                         plugins=[{"name": name, "sibling": False} for name in enabled])
         assert "ok" in said, f"open_run: {said}"
-        if mirror:  # its host stages (vs-code's hook asks for the mirror, MIR-08), done once the service has the run's container to start
+        if mirror:  # its host stages (vs-code's hook asks for the mirror, MIR-08), done once the agent's, the last, has said so
+            staged = self.home / f"staged-{run_id}"
+            staged.unlink(missing_ok=True)
             assert "ok" in (said := ask(self.home, "go", {"run": self.service_run}, None, SANDBOX[1])), f"go: {said}"
-            staged = until(lambda: a if (a := ask(self.home, "container", {"run": self.service_run, "wait": 10}, None, SANDBOX[1])) != {"ok": None} else None, 60)
-            assert staged and "ok" in staged, f"the run's host stages: {staged}"
+            assert until(staged.exists, 60, 0.05), "the run's host stages were not run"
         assert until(lambda: wait(self.id), 20), "the web UI server never listed the session"
 
     def let_go(self) -> None:

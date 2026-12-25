@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from acceptance.services import host_environment
+from acceptance.services import host_environment, settings_of
 from support.harness import REPO
 
 from interfaces.driver.host import views
@@ -82,7 +82,7 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
     v.refresh("project")
     elsewhere = sb.tmp / "elsewhere"
     elsewhere.mkdir()
-    mine = sb.tmp.resolve()  # the settings directory polled names
+    mine = settings_of(sb).resolve()  # the settings directory polled names
     with pytest.raises(views.Refused, match=re.escape(f"settings directory is {elsewhere.resolve()}, the polling service's {mine}")):
         service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
@@ -134,7 +134,7 @@ def register(api):
 
 @pytest.fixture
 def reader(sb, github, monkeypatch, credentials_service):
-    """`reader(token_auth)`: project "project" of the settings directory sb.tmp, its group's token-auth settings
+    """`reader(token_auth)`: project "project" of the settings directory, its group's token-auth settings
     `token_auth`, and a plugin.py, reader, whose source says the github-app token its view gets and
     whose action needs it; token-auth's github-app the real one, its App's minter saying "tok"
     (support.plugins' github); then the service, started on it."""
@@ -142,8 +142,9 @@ def reader(sb, github, monkeypatch, credentials_service):
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
-    (sb.tmp / "projects").mkdir(exist_ok=True)
-    (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
+    projects = settings_of(sb) / "projects"
+    projects.mkdir(exist_ok=True)
+    (projects / "project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     def start(token_auth):
@@ -176,7 +177,7 @@ def test_without_host_tokens_a_source_gets_none_and_the_view_says_why(reader):
 def test_a_roles_file_that_cannot_be_read_is_no_matter_to_a_projects_view(service, sb, polled):
     """POLL-04 (#273 integration review): the configuration without a role is this machine's, the
     group's and the project's alone; a broken roles.json neither stops a view nor its sources and actions."""
-    (sb.tmp / "roles.json").write_text("{ not json")
+    (settings_of(sb) / "roles.json").write_text("{ not json")
     v = service()
     view = v.refresh("project")
     assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]

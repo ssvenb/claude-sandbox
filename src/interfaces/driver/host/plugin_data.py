@@ -41,13 +41,14 @@ class RunPluginData:
         self.env, self.run = dict(stage.env), run
         self.opened: dict | None = None
         self.hold: Hold | None = None
+        self.more: dict = {}  # what the service needs of the run besides
         self.service = globals()[self.SERVICE](None, self.env)
 
     def open(self) -> dict:
         """open_run, once (SVC-34), and the run held from then on; a service that does not answer stops the run (SVC-09)."""
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env)
+                self.opened = self.service.open_run(self.run, self.env, **self.more)
                 self.hold = Hold(self.service.client, self.run)
             except Error as e:
                 raise Die(e.message) from None
@@ -78,6 +79,11 @@ class RunCredentialProxy(RunPluginData):
     served from then until it closes."""
     SERVICE = "CredentialProxy"
 
+    def __init__(self, stage, run: str, user: dict | None = None):
+        """`user`: the user's own places, as the run's plan names them, for the entries its routes name (UPX-29)."""
+        super().__init__(stage, run)
+        self.more = {"user": user} if user is not None else {}
+
 
 SERVICES = (("credentials service", Credentials), ("plugin data service", PluginData), ("agent service", AgentService),
             ("sandbox service", RunSandbox), ("credential proxy", CredentialProxy))
@@ -88,7 +94,7 @@ def ready(env: dict, run: str) -> None:
     asked in turn (its hello alone) before any is opened: the credentials service, the plugin data
     service, the agent service, the credential proxy, the sandbox service (whose job loads the run's
     code first). Die with
-    the first that does not, naming it and its unit, before anything of the run is done."""
+    the first that does not, naming it and its unit, before a hook of the run runs."""
     args = {"run": run, "env": dict(env)}
     for service, more in ((Credentials, {"credentials": [], "providers": []}), (PluginData, {}), (AgentService, {}),
                           (CredentialProxy, {}), (RunSandbox, {"plugins": [], "agent": "a", "executor": EXECUTOR})):

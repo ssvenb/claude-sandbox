@@ -74,6 +74,14 @@ def held(tmp_path, monkeypatch):
         shutil.rmtree(home, ignore_errors=True)
 
 
+def running(proc: Path, where: str) -> bool:
+    """Whether that process is the stand-in run of a test in the folder `where`."""
+    try:
+        return str(STUB).encode() in proc.joinpath("cmdline").read_bytes().split(b"\0")[:2] and os.readlink(proc / "cwd") == os.path.realpath(where)
+    except OSError:
+        return False
+
+
 def prompts(c):
     """The prompts the stand-in agents were sent, in order."""
     commands = c.tmp / "commands"
@@ -155,18 +163,13 @@ def test_a_session_runs_on_through_a_daemon_that_leaves_and_one_that_takes_its_p
     assert held.snapshot(s["id"])["events"][-1]["type"] == "exit"
 
 
-def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_nothing(held):
+def test_a_stopped_session_is_hung_up_and_a_removed_one_leaves_nothing(held):
     s = held.start_run()["session"]
     held.prompt(s["id"], "long")
     held.until(s["id"], lambda snap: snap["status"] == "working")
-    (held.tmp / "docker-hold").touch()  # its container's removal held until the session has ended
     held.stop(s["id"])
     ended = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
-    (held.tmp / "docker-hold").unlink()
-    # The removal is stop()'s own thread, done whenever Docker answers: waited for, not assumed done
-    # (its file is there, empty, before the line is in it).
-    calls = held.tmp / "docker-calls"
-    held.until(s["id"], lambda snap: calls.exists() and calls.read_text().splitlines() == ["rm --force sandbox-0a1b2c"])
+    assert not (held.tmp / "docker-calls").exists()  # no container is removed by its name: a run's go as it closes (SBX-14, INST-147)
     assert ended["status"] is None
     again = held.start_run(kind="--resume")  # resumed: it takes the ended one's place, and carries on
     assert again["new"] and [x["id"] for x in held.list()] == [again["session"]["id"]]
@@ -246,15 +249,16 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
     held.until(s["id"], lambda snap: snap["ready"])
     held.prompt(s["id"], "now exit")
     held.daemon.stop()
+
+    def runs():  # its process, on this machine, under its holder
+        return [p for p in Path("/proc").glob("[0-9]*") if running(p, str(held.tmp))]
     for _ in range(250):
-        if (held.dir / s["id"] / "exit").exists():
+        if not runs():
             break
         time.sleep(0.02)
     else:
         raise AssertionError("the session never ended")
-    held.daemon.start()
-    # Its holder may still wait to tell a daemon how it ended (none listened as it did): the next
-    # one reads what it left, or hears of it as it connects.
+    held.daemon.start()  # its holder still waits to tell a daemon how it ended (SBX-27)
     back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]
     assert (back["exit"], back["lost"]) == (3, False)
 

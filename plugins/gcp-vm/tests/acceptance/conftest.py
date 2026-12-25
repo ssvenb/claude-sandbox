@@ -4,7 +4,7 @@ deletes Google holds back or refuses, and a Compute Engine that cannot be reache
 with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh vm`
 to an echo server standing in for the VM's port 22. Its clock can be moved forward, as a host
 finds it after minutes went by (a sitecustomize on the broker's PYTHONPATH adds an offset to
-time.monotonic and time.time).
+time.monotonic and time.time); with FAKE_HOST_NAME the broker's own machine has that name.
 
     gcp      gcp.start(**env): the run's host stage (gcp-vm on, settings() and env), its Stage;
              gcp.vm(*args): `vm` in the sandbox, done (gcp.vm_bg: running); gcp.gce: the project;
@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import DATA, STATE, close_run, needs_services, run_entries
+from acceptance.services import DATA, STATE, close_run, needs_services, run_entries, settings_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -54,6 +54,11 @@ if _file:
             return 0.0
     time.monotonic = lambda: _mono() + _offset()
     time.time = lambda: _wall() + _offset()
+if os.environ.get("FAKE_HOST_NAME"):  # the name this process's own machine has: a container's, say
+    import platform, socket
+    socket.gethostname = socket.getfqdn = platform.node = lambda *_: os.environ["FAKE_HOST_NAME"]
+    _uname = os.uname
+    os.uname = lambda: os.uname_result((_uname()[0], os.environ["FAKE_HOST_NAME"], *_uname()[2:]))
 '''
 
 
@@ -449,7 +454,7 @@ def gcp(sb, hosted, short_tmp):
     g.present(gce.hostkeys[0])
     sb.stub("ssh", f'exec "{sys.executable}" "{HERE / "fake_ssh.py"}" "$@"\n')
     sb.env.update(TMPDIR=str(short_tmp), GCP_VM_API=server.url, GCP_VM_SSH_PORT=str(g.port),
-                  SANDBOX_SETTINGS_DIR=str(sb.tmp), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
+                  SANDBOX_SETTINGS_DIR=str(settings_of(sb)), PYTHONPATH=str(stub), FAKE_SSH_DIR=str(g.ssh_dir),
                   FAKE_CLOCK_FILE=str(g.clock_file),
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     yield g

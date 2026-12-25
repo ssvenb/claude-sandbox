@@ -305,8 +305,9 @@ def publish(data, run_id: str, item: dict | None) -> None:
 
 
 def host_id() -> str:
-    """This host and user, as a label value: which VMs a broker here may sweep."""
-    return hashlib.sha256(f"{socket.gethostname()}:{os.getuid()}".encode()).hexdigest()[:12]
+    """This host and user, as a label value: which VMs a broker here may sweep. The host's name is the run's plan's (USR-10): where this runs may
+    have another."""
+    return hashlib.sha256(f"{os.environ['SANDBOX_HOST_NAME']}:{os.getuid()}".encode()).hexdigest()[:12]
 
 
 class Broker:

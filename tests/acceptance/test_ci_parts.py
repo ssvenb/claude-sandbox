@@ -38,22 +38,34 @@ def tree(tmp_path, *files):
 
 def test_the_core_parts_together_cover_their_roots_and_each_takes_its_own_components(tmp_path):
     root = tree(tmp_path, "src/broker/tests/acceptance/test_a.py", "src/broker/tests/integration/test_b.py",
-                "src/services/tests/acceptance/test_d.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
-    driver, services, backends, layers = ci.PARTS["core"]
+                "src/services/tests/acceptance/test_d.py", "src/services/tests/acceptance/test_run_jobs.py", "src/common/tests/acceptance/test_e.py", "drivers/orchestrator/tests/acceptance/test_c.py")
+    driver, services, runs, backends, layers = ci.PARTS["core"]
     assert ci.share("core", driver, [], root) == ["drivers/orchestrator/tests/acceptance"]
-    assert ci.share("core", services, [], root) == ["src/services/tests/acceptance"]
+    for pushed in ([], ["src/services/tests/acceptance", "src/common/tests/acceptance"]):
+        folder, *left_out = ci.share("core", services, pushed, root)
+        assert folder == "src/services/tests/acceptance" and left_out == [f"--ignore={f}" for f in runs["take"].split()]
+        assert ci.share("core", runs, pushed, root) == ["src/services/tests/acceptance/test_run_jobs.py"]
     assert ci.share("core", backends, [], root) == ["src/broker/tests/integration", "src/broker/tests/acceptance"]
     assert ci.share("core", layers, [], root) == ["src/common/tests/acceptance"]
     assert ci.share("core", driver, ["src/broker/tests/acceptance"], root) == []
 
 
+def test_the_services_parts_take_files_there_are_and_the_rest():
+    """The two parts of the services' tests: one names files, each there (one renamed would run in the other, whose length it would add to); the other's take is
+    empty: all the rest."""
+    parts = [p for p in ci.PARTS["core"] if p["components"] == "src/services"]
+    assert len(parts) == 2 and [p for p in parts if p["take"] == ""], parts
+    for file in " ".join(p["take"] for p in parts).split():
+        assert (REPO / file).is_file(), f"{file} is not there"
+
+
 def test_every_component_of_the_core_job_is_in_one_of_its_parts_and_in_no_other():
-    """Each src/<layer> there is and the orchestrator driver: a layer that comes next is named in no part until ci.py
-    names it, and would run nowhere."""
+    """Each src/<layer> there is and the orchestrator driver, the services' in two that share its tests out: a layer that comes next is named in no part until
+    ci.py names it, and would run nowhere."""
     from pathlib import Path
     for component in ci.expand(ci.ROOTS["core"], REPO):
         taking = [p["part"] for p in ci.PARTS["core"] if component in ci.expand(p["components"].split(), Path(REPO))]
-        assert len(taking) == 1, f"{component} is in the parts {taking}"
+        assert len(taking) == (2 if component == "src/services" else 1), f"{component} is in the parts {taking}"
 
 
 def test_the_plugins_parts_run_each_test_once(tmp_path):

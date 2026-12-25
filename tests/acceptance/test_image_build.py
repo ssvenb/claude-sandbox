@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
-from acceptance.services import needs_services
+from acceptance.services import needs_services, settings_of
 from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
@@ -114,14 +114,14 @@ class Session:
     def groups(self, *names: str) -> None:
         """The project groups the sandbox's settings name (each with the group's settings of BASE)."""
         self.group_names = names
-        settings = self.sb.tmp / "settings.json"
+        settings = settings_of(self.sb) / "settings.json"
         data = json.loads(settings.read_text())
         data["groups"] = sorted(names)
         settings.write_text(json.dumps(data))
         for name in names:
-            group = self.sb.tmp / "groups" / f"{name}.json"
+            group = settings_of(self.sb) / "groups" / f"{name}.json"
             if not group.exists():
-                shutil.copy(self.sb.tmp / "groups" / "test.json", group)
+                shutil.copy(settings_of(self.sb) / "groups" / "test.json", group)
 
     def argv(self, args) -> list[str]:
         main = self.checkout / "src/interfaces/driver/host/__main__.py"
@@ -150,11 +150,11 @@ def session(sb, short_tmp):
     sb.docker()
     sb.stub("docker", f'exec "{sys.executable}" "{HERE / "image_docker.py"}" "$@"\n')
     sb.env["TMPDIR"] = str(short_tmp)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json and projects/, and where sb.config writes the sandbox's files (SET-31)
-    projects = sb.tmp / "projects"
+    settings_of(sb)  # auth.json and projects/, and where sb.config writes the sandbox's files (SET-31)
+    projects = settings_of(sb) / "projects"
     projects.mkdir()
     sb.config(BASE)
     return Session(sb, Docker(sb.tmp / "fake-docker"), projects)

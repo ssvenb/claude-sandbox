@@ -109,6 +109,22 @@ def baseline(poll, client, name="emitter"):
     settle(1)
 
 
+def switched_on(poll, client, name):
+    """Plugin `name` switched on in the project's file, and its source's first result in the view. No refresh is asked
+    for meanwhile: the service is told of the file up to 2 s later (USR-05), and a refresh until then goes by the
+    catalog before, or overlaps the new source's first call and has it called again (POLL-17). The source is called
+    without one, once the new catalog is in (POLL-03, POLL-05)."""
+    data = json.loads(poll.project_file().read_text())
+    data.setdefault("plugins", {})[name] = {"enabled": True}
+    poll.project_file().write_text(json.dumps(data))
+    until(lambda: f"{name}-0" in titles(client.get(PROJECT)), timeout=40)
+
+
+def result(title) -> dict:
+    """What a source answers with one item titled so (PRELUDE's `item`)."""
+    return {"lists": [{"title": "s", "items": [{"title": title, "url": "https://x/" + title}]}]}
+
+
 def shaped(x) -> bool:
     return isinstance(x, dict) and {"name", "branch", "fields"} <= set(x)
 
@@ -288,47 +304,45 @@ def test_POLL_40_each_event_goes_once_to_every_subscriber_and_none_is_kept(poll)
 
 def test_POLL_41_a_catalog_made_anew_keeps_the_sources_previous_result_and_replays_nothing(poll):
     """POLL-41 (POLL-05): once the project's catalog is made anew (plugin b switched on in its file),
-    the source, still in the catalog, keeps its previous result: the next call's events function is
-    given the last result as previous, not {}, and the same state sends no event again."""
+    the source, still in the catalog, keeps its previous result: its first call since, which answers
+    another one, has its events function given the result of before as previous."""
     emitter(poll)
     poll.lister("b", scope="project")  # switched on in the project's own file
     c = poll.start(["emitter"])
     baseline(poll, c)
     c.refresh(PROJECT)
-    calls = called(poll, c, 1)
-    last = calls[-1][2]
-    data = json.loads(poll.project_file().read_text())
-    data.setdefault("plugins", {})["b"] = {"enabled": True}
-    poll.project_file().write_text(json.dumps(data))
-    until(lambda: (v := c.refresh(PROJECT)) and "b" in v.get("plugins", []), timeout=20)
-    c.refresh(PROJECT)
-    calls = called(poll, c, 2, timeout=20)
-    assert all(k[1] == last for k in calls[1:]), f"POLL-41: the remade catalog lost the previous result: {calls}"
+    before = called(poll, c, 1)
+    assert before[-1][2] == result("emitter-0"), before
+    switched_on(poll, c, "b")
+    poll.answer("emitter", result("emitter-1"))
+    c.refresh(PROJECT)  # the first call since: with its previous result lost, it would call no events function
+    calls = calls_of(poll)[len(before):]
+    assert [k[1:] for k in calls] == [(result("emitter-0"), result("emitter-1"))], \
+        f"POLL-41: the remade catalog lost the previous result, or replayed it: {calls}"
 
 
 def test_POLL_41_a_source_new_to_the_catalog_has_no_previous_result_and_sends_no_event(poll):
     """POLL-41 (POLL-05): a plugin switched on later (its source new to the catalog): its first call that
-    answers calls no events function and sends no event; its next one is given that result as previous."""
+    answers calls no events function and sends no event; its next one is given that result as previous,
+    and its event is the first that the subscriber gets."""
     emitter(poll)
     poll.plugin("late", EMITTER.format(name="late", timeout=30), scope="project")
     manifest(poll, "late", events={"pulse": ["t.ping"]})
-    (poll.root / "late" / "plugin.json").write_text(json.dumps(
-        {**json.loads((poll.root / "late" / "plugin.json").read_text()), "scope": "project"}))
-    emit(poll, "late", [event(marker="late-4713")])
+    emit(poll, "late", [event(marker="of-the-first-call")])
     c = poll.start(["emitter"])
     baseline(poll, c)
     stream = Stream(c)
     try:
-        data = json.loads(poll.project_file().read_text()) if poll.project_file().exists() else {}
-        data.setdefault("plugins", {})["late"] = {"enabled": True}
-        poll.project_file().write_text(json.dumps(data))
-        until(lambda: (c.refresh(PROJECT) or True) and len(poll.calls("late")) >= 1, timeout=30)
-        settle(2)
-        assert calls_of(poll, "late") == [], f"POLL-41: the new source's first call ran its events function: {poll.log()}"
-        assert stream.events() == [], f"POLL-41: the new source's first call sent events: {stream.events()}"
-        c.refresh(PROJECT)
+        switched_on(poll, c, "late")
+        emit(poll, "late", [event(marker="of-the-next-call")])
+        poll.answer("late", result("late-1"))
+        c.refresh(PROJECT, plugin="late")
+        # In order, so that what the first call wrongly gave stands before the next one's, however late it came.
         calls = called(poll, c, 1, name="late")
-        assert calls[0][1] != {}, calls
+        assert calls[0][1:] == (result("late-0"), result("late-1")), \
+            f"POLL-41: the new source's first call ran its events function: {poll.log()}"
+        assert stream.wait(c)[0] == event(marker="of-the-next-call"), \
+            f"POLL-41: the new source's first call sent events: {stream.events()}"
     finally:
         stream.close()
 

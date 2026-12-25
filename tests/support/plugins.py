@@ -18,6 +18,7 @@ import pytest
 from services.poll.host import compose
 from common.host import Die
 from interfaces.driver.host.stage import Stage
+from acceptance.services import settings_of
 from support.harness import REPO, host_config
 
 from interfaces.agent.host import agents
@@ -100,15 +101,15 @@ def github(sb, request):
     api.mint = plugins / "token-auth/github-app/mint.py"
     api.mint.write_text("#!/bin/sh\necho tok\n")
     (plugins / "token-auth/gcp-service-account/mint.py").write_text("#!/bin/sh\necho ya29\n")
-    file = sb.tmp / "auth.json"
+    settings = settings_of(sb)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    file = settings / "auth.json"
     entries = json.loads(file.read_text()) if file.exists() else {}
     file.write_text(json.dumps({**entries, "coder": {"type": "github-app", "appId": "7"}}))
     file.chmod(0o600)
-    key = sb.tmp / "auth-files/coder/privateKey"
+    key = settings / "auth-files/coder/privateKey"
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
     api.key = key
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     api.checkout = sb.own_checkout(plugins_dir=plugins)
     # HOME's services (the polling service's jobs among them) run from the test's checkout, whose
     # token-auth mints the stand-in's token (SEC-28: a job runs plugin code from its daemon's checkout).
@@ -345,7 +346,7 @@ def register(api):
 
 @pytest.fixture
 def polled(sb, request):
-    """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
+    """A project, "project" of the settings directory's projects/, with plugins in priority order: lister
     (a source "pulls", an action "close", a command), tier (a map that leaves the items be, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
     `.write(name, file, text)` rewrites a plugin's file."""
@@ -354,11 +355,11 @@ def polled(sb, request):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
         (root / name / file).write_text(text)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # where sb.config writes the sandbox's files (SET-31)
+    settings = settings_of(sb)  # where sb.config writes the sandbox's files (SET-31)
     sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
     sb.env.update(LOG=str(sb.tmp / "log"))
-    (sb.tmp / "projects").mkdir(exist_ok=True)
-    (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
+    (settings / "projects").mkdir(exist_ok=True)
+    (settings / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     made = sb.own_checkout(plugins_dir=root)
@@ -369,4 +370,4 @@ def polled(sb, request):
 
     def write(name, file, text):
         (root / name / file).write_text(text)
-    return types.SimpleNamespace(root=root, write=write, file=sb.tmp / "projects/project.json", log=sb.tmp / "log")
+    return types.SimpleNamespace(root=root, write=write, file=settings / "projects/project.json", log=sb.tmp / "log")

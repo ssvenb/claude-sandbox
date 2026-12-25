@@ -10,19 +10,18 @@ from pathlib import Path
 
 from common.host import Die
 from interfaces.agent.host.agents import resolve_agent
-from interfaces.plugin.host.api import load, part, providers_of, view_env
+from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, providers_of, view_env
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors
-from interfaces.service.host.poll import signature
 
-from . import run_jobs, views
+from . import run_jobs, versions, views
 from .auth import apply_auth
-from .config import apply_settings, check_repo, declared, load_project, project_file, project_group, without_settings
+from .config import apply_settings, check_repo, declared, load_project, project_file, project_group, projects_dir, without_settings
 from .runs import environ
 from .scopes import group_file, settings_dir, system_file
 
 # The core's, which a view has none of or takes from the project alone: never the executor's environment's.
 CORE = ("REPO_URL", "RUN_BRANCH", "PUSH_PATHS", "PUSH_DENIED_PATHS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
-        "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_STARTER_ENV", "SANDBOX_DEMO")
+        "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_DEMO")
 
 
 def paths() -> dict:
@@ -45,9 +44,6 @@ class Context:
             env.pop(core, None)
         self.file = project_file(env, name)
         env["PROJECT_CONFIG_FILE"] = str(self.file)
-        # What the configuration is read from, as it is before it is read: a change after is seen (POLL-05).
-        group = project_group(env, name)
-        self.files = {str(f): signature(str(f)) for f in (self.file, system_file(env), *([group_file(env, group)] if group else []))}
         project = _configuration(env)
         env["SANDBOX_ROLE"], env["SANDBOX_GROUP"] = "", project.group
         apply_settings(env, project, {})
@@ -80,6 +76,25 @@ class Context:
         return load(p, self.root) if p.python else None
 
 
+def read_from(name: str, environ_: dict | None = None) -> dict:
+    """What project `name`'s configuration without a role is read from, the versions of each as they are now: None for one that is not there
+    (USR-09, POLL-27). Each by the real path of its directory, as the service has the projects' (views.identity())."""
+    env = dict(os.environ if environ_ is None else environ_)
+    group = project_group(env, name)
+    files = (projects_dir(env) / f"{name}.json", system_file(env), *([group_file(env, group)] if group else []))
+    return {str(f): versions.version(f) for f in (file.parent.resolve() / file.name for file in files)}
+
+
+def cataloged(name: str) -> dict:
+    """The catalog's verdict: {"ok": catalog(), its `files` among it} or {"error": why, "files"}: what it was read from, as that was before it
+    was, so that a change since is told of (USR-09)."""
+    files = read_from(name)
+    try:
+        return {"ok": {**in_process(lambda: catalog(name), TIMEOUT), "files": files}}
+    except Exception as e:  # noqa: BLE001 - whatever it was, the service says it
+        return {"error": str(e) or type(e).__name__, "files": files}
+
+
 def catalog(name: str, environ_: dict | None = None) -> dict:
     """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
     that raises is a note naming the plugin: PLG-17)."""
@@ -102,7 +117,7 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
                              **({"events": list(api.declared_events[n])} if n in api.event_fns else {})}
                             for n, s in api.sources.items()]
         plugins.append(entry)
-    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
+    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "notes": ctx.notes,
             # The token providers of the configuration without a role, for the credentials service (CRED-13).
             "providers": providers_of(loaded),
             # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.

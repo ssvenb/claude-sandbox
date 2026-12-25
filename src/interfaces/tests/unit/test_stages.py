@@ -1,5 +1,6 @@
 """src/interfaces/driver/host/stages.py: the host stages of a run, in the run's job, over stand-in
 plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
+import socket
 import os
 import signal
 import sys
@@ -22,10 +23,11 @@ from support import stages as support_stages
 
 
 def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
-    env = runs.environ({"PATH": "/bin", "X": "1", "HOME": "/h"}, config={"plugins": {"a": {}}}, agent_dir=tmp_path,
+    env = runs.environ({"PATH": "/bin", "X": "1", "HOME": "/h", "SANDBOX_HOST_NAME": "the starter's"}, config={"plugins": {"a": {}}}, agent_dir=tmp_path,
                        enabled=["a", "b"], resume="1")
     assert env == {"PATH": f"{Path(sys.executable).parent}:/bin", "X": "1", "HOME": "/h", "PROJECT_CONFIG_JSON": '{"plugins":{"a":{}}}',
-                   "AGENT_DIR": str(tmp_path), "ENABLED_PLUGINS": "a b", "RESUME": "1"}
+                   "AGENT_DIR": str(tmp_path), "ENABLED_PLUGINS": "a b", "RESUME": "1",
+                   "SANDBOX_HOST_NAME": socket.gethostname()}  # USR-10
     assert runs.environ({}, config=None, agent_dir=tmp_path, enabled=[], resume="0")["PROJECT_CONFIG_JSON"] == ""
 
 

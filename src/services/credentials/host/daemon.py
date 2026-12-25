@@ -28,7 +28,6 @@ standard library alone.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -46,6 +45,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.credentials.host import tokens  # noqa: E402
 from services.credentials.host.limits import DATA_MAX, INTERVAL, TIMEOUT, name_ok, whole  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
+from services.interface.server.jobs import USERS, UserFiles  # noqa: E402
 
 TICK = 60  # seconds between two looks at a run's deadlines (TOK-15)
 PROVIDER_TIMEOUT = 30  # seconds a provider's mint has (CRED-11)
@@ -87,24 +87,14 @@ def with_stderr(e: Error, stderr: str) -> Error:
     return Error(e.kind, stderr if first == e.message.strip() else f"{e.message}\n{stderr}")
 
 
-def contents(files) -> dict:
-    """Each of a configuration's files (its catalog's `files`) and a digest of what it holds now, None
-    where it cannot be read: what tells the configuration changed, however its files were written."""
-    digests = {}
-    for path in sorted(files):
-        try:
-            digests[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-        except OSError:
-            digests[path] = None
-    return digests
-
-
 class Credentials(Service):
     def __init__(self):
         super().__init__("credentials", run_args={"credentials": ("array", False), "providers": ("array", False)},
                          log=get_logger("credentials"), has_jobs=True)
-        self.reused: dict = {}  # (configuration, type, which): (token, until): in memory alone (CRED-12, TOK-58)
+        self.files = UserFiles(self.jobs)  # the user's files a project's configuration is read from (USR-04, USR-05)
+        self.reused: dict = {}  # (configuration, type, which): (token, until, those files, files.mark() before): in memory alone (CRED-12, TOK-58)
         self.reuse_lock = threading.Lock()
+        self.catalogs: dict = {}  # project: (its configuration's providers, {file: version} it was read from, files.mark() before), as last answered
         self.refreshers: dict = {}  # run id: the Event that stops its refresher
         self.failing: dict = {}  # (run id, credential): its refresh, a repeated operation (TOK-74, LOG-34..LOG-37)
         self.failing_lock = threading.Lock()  # each run's refresher and closing() use `failing`
@@ -129,6 +119,10 @@ class Credentials(Service):
     def secret(run_id: str) -> str:
         """The name of a run's credentials."""
         return f"credentials/{run_id}"
+
+    def connected(self, identity: str) -> None:
+        if identity == USERS:
+            self.files.connected()
 
     # --- a run ----------------------------------------------------------------------------------
 
@@ -343,20 +337,16 @@ class Credentials(Service):
         if which not in tokens.WHICH:
             raise Error("bad_request", f"token: which is one of {', '.join(tokens.WHICH)}, not {which!r}")
         key, run, providers = self.configuration(call, project)
+        read, mark = [], self.files.mark()
         if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
-            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
-            if not isinstance(catalog, dict) or "ok" not in catalog:
-                why = catalog.get("error") if isinstance(catalog, dict) else None
-                raise Error("failed", f"the project's catalog: {why or 'no answer'}")
-            found = catalog["ok"] or {}
-            providers = found.get("providers") or []
-            # The configuration as it is now (its files' content, its providers): a token reused
-            # for it before it changed is not its own (CRED-15); the same content written again is.
-            key = (*key, json.dumps([contents(found.get("files") or {}), providers], sort_keys=True))
+            providers, files = self.providers_of(project, mark)
+            # A token reused for the configuration before it changed is not its own (CRED-15): neither where it has other providers, nor
+            # once the user's executor told that a file it was read from has changed (USR-05).
+            key, read = (*key, json.dumps(providers, sort_keys=True)), list(files)
         cached = (key, type, which)
         with self.reuse_lock:
             found = self.reused.get(cached)
-            if found is not None and time.time() < found[1]:
+            if found is not None and time.time() < found[1] and self.files.fresh(found[2], found[3]):
                 return {"token": found[0], "why": None}
             self.reused.pop(cached, None)
         told: list = []
@@ -381,9 +371,33 @@ class Credentials(Service):
                 continue
             if reuse:
                 with self.reuse_lock:
-                    self.reused[cached] = (token, time.time() + reuse)
+                    self.reused[cached] = (token, time.time() + reuse, read, mark)
             return {"token": token, "why": None, "said": "".join(told)}
         return {"token": None, "why": tokens.why(type, run is None), "said": "".join(told)}
+
+    def providers_of(self, project: str, mark: int) -> tuple[list, dict]:
+        """The token providers the project's configuration has now, and the files that is read from, watched from here on. With no user's executor
+        to ask, what it said last, as long as none of them is known to have changed (USR-09)."""
+        known = self.catalogs.get(project)
+
+        def goes_on() -> bool:
+            return known is not None and bool(known[1]) and USERS not in self.jobs.executors and self.files.fresh(known[1], known[2])
+        if goes_on():  # not asked for then: it would be waited for (JOB-06)
+            return known[:2]
+        try:
+            catalog = self.jobs.run("catalog", [project], timeout=CATALOG_TIMEOUT)
+        except Error:
+            if goes_on():  # it went meanwhile
+                return known[:2]
+            raise
+        if not isinstance(catalog, dict) or "ok" not in catalog:
+            why = catalog.get("error") if isinstance(catalog, dict) else None
+            raise Error("failed", f"the project's catalog: {why or 'no answer'}")
+        found = catalog["ok"] or {}
+        providers, files = found.get("providers") or [], found.get("files") or {}
+        self.files.watch(files)
+        self.catalogs[project] = (providers, files, mark)
+        return providers, files
 
     def has_token(self, call, type):
         run = call.run

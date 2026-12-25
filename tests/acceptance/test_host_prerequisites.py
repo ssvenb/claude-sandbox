@@ -41,7 +41,7 @@ def chat(sb, path=None):
     return done
 
 
-# What needs more, until part 4.3b of stage 4 (its hooks run on the host): a plugin, and the program it needs. gcp-vm's `ssh` and vpn's `openconnect`
+# What needs more, until part 4.3b2 of stage 4 (its hooks run on the host): a plugin, and the program it needs. gcp-vm's `ssh` and vpn's `openconnect`
 # need a cloud and a gateway to be seen at work: their own tests'.
 MORE = {None: (), "ca-certs": ("openssl",)}
 
@@ -50,7 +50,7 @@ MORE = {None: (), "ca-certs": ("openssl",)}
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb, plugin):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
     bash, sh, uv, node, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's
-    tools (systemctl, loginctl and, until part 4.3b, systemd-run), the credentials service's daemon answering as it does on a
+    tools (systemctl, loginctl and, until part 4.3b2, systemd-run), the credentials service's daemon answering as it does on a
     user's machine (acceptance/services.py): no openssl, ssh or openconnect, which only a plugin needs; with ca-certs on, openssl besides, and it hands
     the image's build the certificates."""
     config = BASE

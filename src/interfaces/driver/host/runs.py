@@ -198,7 +198,7 @@ def remove(run_id: str) -> bool:
     """Removes a run's container, running or not: what stops a run whose process cannot (its container
     program hands a signal on rather than dying of it). Whether there was one."""
     try:
-        return RunSandbox().remove_container(container_name(run_id), dict(os.environ))
+        return RunSandbox().remove_container(container_name(run_id))
     except Error as e:
         raise Die(e.message) from None
 
@@ -206,7 +206,7 @@ def remove(run_id: str) -> bool:
 def docker_ready() -> bool:
     """Whether the host's Docker answers (after a boot it may take a while)."""
     try:
-        return RunSandbox().runtime_ready(dict(os.environ))
+        return RunSandbox().runtime_ready()
     except Error:
         return False
 

@@ -14,12 +14,13 @@ import signal
 import socket
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from acceptance.checkout import checkout
-from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, alive, ask, close_run,
+from acceptance.services import (EXECUTOR, SANDBOX, STATE, Daemon, Executor, alive, ask, close_run,
                                  executor_command, has_executor, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -28,7 +29,7 @@ RUN_ID = "0a1b2c"
 RUN = f"{RUN_ID}-1a2b3c4d"
 PLUGIN = '''
 def register(api):
-    for name in ("who", "fail", "slow", "nojson"):
+    for name in ("who", "fail", "slow", "nojson", "leaves"):
         api.command(name, ["./page.py", name])
     api.command("echo", ["./page.py", "echo", "{arg}"])
     api.server(["./page.py", "serve"])
@@ -44,11 +45,14 @@ def chain():
     return found
 
 what = sys.argv[1]
-me = {"what": what, "pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "cwd": os.getcwd(), "env": dict(os.environ),
+me = {"what": what, "pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "cwd": os.getcwd(), "listed": os.listdir(), "input": "" if sys.argv[1] == "serve" or sys.stdin.isatty() else sys.stdin.read(), "env": dict(os.environ),
       "argv": sys.argv[1:], "cmdline": open("/proc/self/cmdline").read()}
 with open(%(log)r, "a") as f:
     f.write(json.dumps(me) + "\\n")
-if what == "who" or what == "echo":
+if what == "leaves":
+    me["open"] = [os.readlink(f"/proc/self/fd/{fd}") for fd in os.listdir("/proc/self/fd") if os.path.lexists(f"/proc/self/fd/{fd}")]
+    open("left", "w").write("behind")
+if what in ("who", "echo", "leaves"):
     print(json.dumps(me))
 elif what == "fail":
     sys.exit("the page is torn")
@@ -156,14 +160,14 @@ def got(path: str) -> str:
 
 # --- SBX-22 ---------------------------------------------------------------------------------------------------------
 
-def test_SBX_22_SVC_67_a_page_command_runs_under_the_runs_executor_in_its_mirror_with_its_environment(pages):
-    """SBX-22, MIR-07: the command the plugin's register(api) declared runs in the run's mirror, WEB_RUN_ID the run's, and the
+def test_SBX_22_SVC_67_a_page_command_runs_under_the_runs_executor_in_an_empty_directory_with_its_environment(pages):
+    """SBX-22, MIR-07: the command the plugin's register(api) declared runs with WEB_RUN_ID the run's, and the
     JSON it prints is the answer; JOB-01: under the run's executor, not the service nor this process, in a session of its
     own; SVC-44: with the run's environment (OF_THE_RUN), not the server's; SVC-67, SVC-32: with the token of
     plugin:pages@<run> in it, never on its command line."""
     pages.open()
     said = pages.ok("page_command", run=RUN, plugin="pages", name="who")
-    assert said["cwd"] == str(pages.mirror), f"MIR-07: {said['cwd']}"
+    assert said["listed"] == [], f"MIR-07: its directory, {said['cwd']}, is not empty: {said['listed']}"
     env = said["env"]
     assert env.get("WEB_RUN_ID") == RUN_ID and env.get("OF_THE_RUN") == "a value of the run's", env
     mine = token(pages.home, f"plugin:pages@{RUN}")
@@ -171,6 +175,54 @@ def test_SBX_22_SVC_67_a_page_command_runs_under_the_runs_executor_in_its_mirror
     lineage = b"".join(Path(f"/proc/{p}/cmdline").read_bytes() for p in said["chain"][1:] if Path(f"/proc/{p}").exists())
     assert os.getpid() not in said["chain"][1:2] and EXECUTOR.encode() in lineage, f"JOB-01: not of the run's executor: {lineage}"
     assert said["sid"] != os.getsid(pages.daemon.proc.pid), "JOB-01: in the service's session"
+
+
+def test_MIR_07_a_page_command_is_told_nothing_of_where_the_mirror_is(pages):
+    """MIR-07, SBX-22 (MIR-08): neither its directory, its environment, its command line, its input nor what it has open names the run's mirror or a place in it, nor does the job the service sends the run's executor; the directory it
+    runs in is none of the mirror's, the checkout's or the user's home, and what it leaves there is not there for the next command. Each of two at once has its own."""
+    (pages.mirror / "of-the-agent").write_text("planted")
+    pages.open()
+    places = {str(pages.mirror), os.path.realpath(pages.mirror), str(pages.home / ".agent-workspaces"), ".agent-workspaces"}
+    seen = []
+    with ThreadPoolExecutor(2) as two:
+        for said in two.map(lambda _: pages.ok("page_command", run=RUN, plugin="pages", name="leaves"), range(4)):
+            told = json.dumps({**said, "chain": None})
+            assert not [p for p in places if p in told], f"MIR-07: it is told of the mirror: {[p for p in places if p in told]} in {told[:1500]}"
+            assert said["listed"] == [], f"MIR-07: its directory has {said['listed']}"
+            where = Path(os.path.realpath(said["cwd"]))
+            assert not [p for p in (pages.mirror, pages.copy.root, pages.home) if where.is_relative_to(os.path.realpath(p)) and not where.is_relative_to(pages.home / STATE)], f"MIR-07: it runs in {where}"
+            seen.append(said)
+    assert not (pages.mirror / "left").exists()
+
+
+def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home, tmp_path):
+    """MIR-07, SBX-22: what goes to the run's executor (ARCHITECTURE.md: `page-command PLUGIN NAME [ARG]`): these three words, and nothing of the mirror's place in its input, its environment or anywhere else of it."""
+    p = Pages(home, tmp_path)
+    try:
+        said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}])
+        assert "ok" in said, said
+        assert ask(home, "workspace_mirror", {}, f"plugin:pages@{RUN}", SANDBOX[1]) == {"ok": f"workspace/{RUN_ID}"}
+        with Executor(home, SANDBOX[1], f"executor@{RUN}") as executor, ThreadPoolExecutor(1) as one:
+            asked = one.submit(p.ask, "page_command", run=RUN, plugin="pages", name="echo", arg="x")
+            job = executor.job()
+            executor.answer(job, {"ok": {"said": 1}})
+            assert asked.result(30) == {"ok": {"said": 1}}
+        assert (job["kind"], job["args"]) == ("page-command", ["pages", "echo", "x"]), job
+        assert ".agent-workspaces" not in json.dumps(job), f"MIR-07: the job names the mirror's place: {job}"
+    finally:
+        p.close()
+
+
+def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_path):
+    """SBX-22, MIR-09: a run whose hooks asked for no mirror: `not_found`, and nothing run, though its plugin declares the command."""
+    p = Pages(home, tmp_path)
+    try:
+        said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}], executor=executor_command(p.copy.root))
+        assert "ok" in said, said
+        p.error("page_command", "not_found", run=RUN, plugin="pages", name="who")
+        assert p.log() == []
+    finally:
+        p.close()
 
 
 def test_SBX_22_the_pages_argument_is_the_last_one_as_data(pages):

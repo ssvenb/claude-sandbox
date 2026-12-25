@@ -10,7 +10,7 @@ agent's image, a small one of PROGRAM.
     run.heard()           what it was given so far: {"in": bytes, "signals": [...], "sizes": [...]}
     run.out, run.err      what the run's process wrote on each of its outputs, from the container's first byte on (START)
 
-The test and the container speak by files in a directory that a plugin of the run's mounts in it."""
+The test and the container speak by files in a volume of a plugin of the run's (SBX-37), at its place on the host: no plugin mounts a directory of the test's (SBX-50)."""
 import base64
 import contextlib
 import fcntl
@@ -99,7 +99,7 @@ def register(api):
 
 def start(run):
     run.pass_value("TOKEN", {secret!r})
-    run.pass_mount({told!r}, "/told", "rw")
+    run.pass_volume(run.plugin_volume("told"), "/told")
 '''
 # The user's docker, but that it removes no image, as test_run_networks.py's, and builds the test's recipe, saying which processes had it do so (its ancestors);
 # and that a `start` waits, before or after, where the test says ({tmp}/start-waits: `before` or `after`), until {tmp}/start-goes-on is there.
@@ -166,9 +166,9 @@ class Reading(threading.Thread):
 class Run:
     def __init__(self, runs, run_id: str, terminal=None, **env):
         self.runs, self.id, self.name = runs, run_id, f"sandbox-{run_id}"
-        self.told, self.image, self.asked = runs.tmp / "told", None, 0
+        self.told, self.image, self.asked = runs.cred.sb.home / ".local/share/claude-sandbox/plugins/contained" / run_id / "told", None, 0
         shutil.rmtree(self.told, ignore_errors=True)
-        self.told.mkdir()
+        self.told.mkdir(parents=True, mode=0o700)  # the service leaves one that is there as it is
         for name in ("go", "did", "heard"):  # the container's user is root: the files are to stay the test's
             (self.told / name).touch()
             (self.told / name).chmod(0o666)
@@ -270,7 +270,7 @@ class Contained(networks.Runs):
         super().__init__(cred)
         self.tmp, self.project = cred.sb.tmp, f"contained-{os.urandom(4).hex()}"
         self.config = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
-        cred.plugin("contained", PASSES.format(secret=SECRET, told=str(self.tmp / "told")))
+        cred.plugin("contained", PASSES.format(secret=SECRET))
         docker = cred.sb.bin / "docker"
         docker.write_text(DOCKER.replace("{docker}", shutil.which("docker", path=os.environ["PATH"])).replace("{tmp}", str(self.tmp)))
         self.recipe()

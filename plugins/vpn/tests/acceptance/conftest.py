@@ -63,6 +63,13 @@ def settings_dir(sb):
     settings_of(sb)
 
 
+@pytest.fixture(autouse=True)
+def runtime(sb, credentials_service):  # noqa: F811  the services' fixture first, which has their Docker follow sb.docker()
+    """The Docker of the services' own environment, which the runtime port asks whether there is a /dev/net/tun (VPN-06, RTM-02): the
+    stand-in. A test that says itself what the host has uses `broker`, which goes first."""
+    sb.docker()
+
+
 def add_auth(sb, entries: dict) -> None:
     path = settings_of(sb) / "auth.json"
     have = json.loads(path.read_text()) if path.exists() else {}

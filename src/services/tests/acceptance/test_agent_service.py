@@ -861,7 +861,7 @@ def test_AGS_05_SBX_47_what_a_containers_root_wrote_is_left_to_the_sandbox_servi
 
 def test_SBX_47_what_cannot_be_removed_is_failed_naming_the_directory_and_removed_another_time(rooted, sandbox, tmp_path):
     """SBX-47: something of the home copy stays (Docker does not answer): the sandbox service answers `failed`, naming the directory; asked again once it can, it removes it.
-    Which `docker` it finds is the PATH's of the user's environment file, which the sandbox service takes its environment from while it is a user unit (until part 4.3b); its process has the same one, as its container
+    Which `docker` it finds is the PATH's of the user's environment file, which the sandbox service takes its environment from while it is a user unit (until part 4.3b2); its process has the same one, as its container
     will give it from then on (SVC-07)."""
     home, copy = rooted
     own = tmp_path / "bin"

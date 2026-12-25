@@ -1,4 +1,4 @@
-"""REQUIREMENTS.md › Services › The sandbox service, SBX-43 (with SBX-11, SBX-13): through `runtime` a plugin or the agent of a run reaches its own run's agent container and
+"""REQUIREMENTS.md › Services › The sandbox service, SBX-43 (with SBX-11, SBX-13; the names no plugin may ask for, SBX-46, are test_plugin_reach.py's): through `runtime` a plugin or the agent of a run reaches its own run's agent container and
 the containers tied to its session, and no other of the user's: a service's (STK-01), which holds the service key, another run's, one tied to nothing. Any other is answered
 as one that is not there. Asked at the service's address (runtime.py's Port) over a stand-in docker, whose calls say what was done to which container; on a real Docker, with
 the services' own containers: tests/acceptance/test_stack.py."""
@@ -151,11 +151,15 @@ class Aside(threading.Thread):
         return self.said
 
 
-@pytest.mark.parametrize("whose, when", [*((whose, "before") for whose in OTHERS), ("a service's", "as it is asked for")])
-def test_SBX_43_SBX_13_registering_a_name_another_container_has_fails_and_reaches_it_at_no_moment(make, whose, when):
-    """SBX-43, SBX-13 (ARCHITECTURE.md, The runtime port: a name is tied by the container the service started under it, not by the asking): register_container with the name of a container that is a
-    service's, another run's or tied to nothing, twice at once, there before or come just as Docker is asked for the new one (a service made anew): both fail. While Docker has not answered the first yet, a
+LOOSE = "one started with workload.run"  # the one kind whose name is the plugins' to ask for: every other is refused before Docker is asked (SBX-46: test_plugin_reach.py)
+
+
+@pytest.mark.parametrize("when", ["before", "as it is asked for"])
+def test_SBX_43_SBX_13_registering_a_name_another_container_has_fails_and_reaches_it_at_no_moment(make, when):
+    """SBX-43, SBX-13 (ARCHITECTURE.md, The runtime port: a name is tied by the container the service started under it, not by the asking): register_container with the name of a container that is tied to
+    nothing, twice at once, there before or come just as Docker is asked for the new one: both fail. While Docker has not answered the first yet, a
     command, a look and a removal by that name are answered as of a container that never was; so they are afterwards, and the container runs on as it was, also once the run has ended (SBX-14)."""
+    whose = LOOSE
     name, asking, answer = OTHERS[whose], threading.Event(), threading.Event()
     state = {}
 
@@ -167,13 +171,8 @@ def test_SBX_43_SBX_13_registering_a_name_another_container_has_fails_and_reache
             asking.set()
             answer.wait(20)
     port = make(on_exec="echo reached\n", creating=creating)
-    if when == "before" and whose in ("a service's", "another run's agent's"):
-        port.add(name, labels=LABELS)
     port.open()
-    port.open(OTHER)
-    if whose == "one another run registered":
-        port.register({"name": name, "image": IMAGE, "labels": LABELS}, run=OTHER)
-    elif whose == "one started with workload.run":
+    if when == "before":
         port.ok("workload.run", name=name, image=IMAGE, labels=LABELS)
     state["there"] = entry(port, name)
     before, state["watched"] = port.asked(), True

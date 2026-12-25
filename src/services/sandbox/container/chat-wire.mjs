@@ -8,7 +8,9 @@
 //
 // The events are the same for every agent, so the page that draws them knows none of them:
 //
-//   hello      {agent}                           the bridge runs; its SDK is starting the agent
+//   hello      {agent, confirms: true}           the bridge runs; its SDK is starting the agent. It confirms
+//                                                the lines it is sent (emit() says so for every agent)
+//   got        {n}                               it has every line up to that number (commands() says so)
 //   ready      {agent, version, model, effort, commands: [{name, description, hint}],
 //               models: [{id, name, description, efforts?}], efforts: [..]}   what it offers to pick
 //                                                (the composer's dropdowns); a model's own `efforts`,
@@ -41,9 +43,16 @@
 // resumed run last ran with: one the agent does not offer is a warning `notice`, and a `model` or
 // nothing saying what it stays on), task {id} (stop that background task). An image is its
 // media type and its bytes in base64; a file, its name and its bytes in base64.
+//
+// Each line the host sends a bridge that confirms has a number, `n`, from 1 in each session (SBX-44): it sends one again until it is
+// confirmed, so whatever goes on in between, commands() hands each on once and in order. A host of before sends none. Such a line begins with
+// {"n": "<SHA-256, in hex, of what follows the comma and the space>", and has its number last, which JSON.parse() takes: one that came
+// with a piece twice, missing or in another's place is told by it though it can be read.
+import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
-export const emit = event => process.stdout.write('\x1e' + JSON.stringify(event) + '\n');
+export const emit = event =>
+  process.stdout.write('\x1e' + JSON.stringify(event.type === 'hello' ? { ...event, confirms: true } : event) + '\n');
 
 // Tool output can be megabytes (a log, a minified file): the page gets its head and its tail.
 export function clip(text, max = 16000) {
@@ -77,15 +86,32 @@ export async function attach(command) {
   return `${command.text}${command.text.trim() ? '\n\n' : ''}Attached files:\n${paths.map(p => `- ${p}`).join('\n')}`;
 }
 
-// Calls `handle` with each command the host sends; resolves when the host hangs up.
+// Whether a line with a number came as it was sent.
+const DIGEST = /^\{"n": "([0-9a-f]{64})", /;
+export const whole = line => {
+  const digest = DIGEST.exec(line);
+  return !digest || createHash('sha256').update(line.slice(digest[0].length)).digest('hex') === digest[1];
+};
+
+// Calls `handle` with each command the host sends; resolves when the host hangs up. Of the lines with a
+// number only the one after the last it took: one it has is confirmed again, one that comes too early
+// or came damaged answered with the last it has, for the host to send what is missing. One cut short is
+// no JSON: it is sent again too.
 export function commands(handle) {
+  let last = 0;
   return new Promise(resolve => {
     const lines = createInterface({ input: process.stdin });
     lines.on('line', line => {
       let command;
       try { command = JSON.parse(line); } catch { return; }
-      if (command && typeof command === 'object')
-        Promise.resolve().then(() => handle(command)).catch(e => emit({ type: 'notice', level: 'error', text: String(e?.message || e) }));
+      if (!command || typeof command !== 'object') return;
+      if (command.n !== undefined) {
+        const next = command.n === last + 1 && whole(line);
+        if (next) last = command.n;
+        emit({ type: 'got', n: last });
+        if (!next) return;
+      }
+      Promise.resolve().then(() => handle(command)).catch(e => emit({ type: 'notice', level: 'error', text: String(e?.message || e) }));
     });
     lines.on('close', resolve);
   });

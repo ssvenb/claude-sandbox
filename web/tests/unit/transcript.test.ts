@@ -183,6 +183,28 @@ describe('transcript', () => {
       expect((t.log[1] as YouRecord).queued).toBe(false);
     });
 
+    it('puts a message the agent has before those that still wait, and one this page is sending', () => {
+      const t = fed({ type: 'user', id: 'u1', text: 'one', queued: true }, { type: 'user', id: 'u2', text: 'two', queued: true }, { type: 'text', id: 'a', text: 'said' });
+      t.outgoing('n3', 'three', [], []);
+      t.handle({ type: 'sent', id: 'u1' });
+      expect(t.log.map(r => (r as YouRecord).text)).toEqual(['said', 'one', 'two', 'three']);
+      t.handle({ type: 'sent', id: 'u2' });
+      expect(t.log.map(r => (r as YouRecord).text)).toEqual(['said', 'one', 'two', 'three']);
+    });
+
+    it('knows since when a message waits, also once the stream came back, and of one there before the page that it does', () => {
+      const t = fed({ type: 'user', id: 'u1', text: 'one', queued: true });
+      const since = (t.log[0] as YouRecord).since!;
+      expect(Math.abs(Date.now() - since)).toBeLessThan(5000);
+      t.restore(snapshot({ events: [{ type: 'user', id: 'u0', text: 'before', queued: true }, { type: 'user', id: 'u1', text: 'one', queued: true }] }));
+      expect(t.log.map(r => (r as YouRecord).since)).toEqual([0, since]);
+    });
+
+    it('marks what the session ended without', () => {
+      const t = fed({ type: 'user', id: 'u1', text: 'one', queued: true }, { type: 'undelivered', id: 'u1' }, { type: 'undelivered', id: 'none' });
+      expect(t.log[0]).toMatchObject({ queued: false, undelivered: true });
+    });
+
     it("shows a message this page sends at once, and takes the server's event for it as the same one", () => {
       const t = new Transcript();
       t.outgoing('n1', 'Hi', [], ['a.txt']);

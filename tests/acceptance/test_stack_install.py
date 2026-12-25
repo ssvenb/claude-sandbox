@@ -173,7 +173,7 @@ def test_STK_12_JOB_03_an_earlier_versions_units_are_removed_before_the_stack_co
 
 @pytest.mark.parametrize("since", ["an update", "nothing changed"])
 def test_STK_12_SVC_06_the_sandbox_services_unit_is_never_stopped_disabled_or_removed(user, since):
-    """STK-12, SVC-03, SVC-06, until part 4.3b: the sandbox service's unit runs, from an earlier version, beside the six that go: at no moment, the ones at which the image is built and the stack comes up among
+    """STK-12, SVC-03, SVC-06, until part 4.3b2: the sandbox service's unit runs, from an earlier version, beside the six that go: at no moment, the ones at which the image is built and the stack comes up among
     them, is its file gone, and no command stops, kills, disables or masks it; what restarts it is an update alone, once, by `restart`."""
     ok(user.go())
     units = user.user_units()

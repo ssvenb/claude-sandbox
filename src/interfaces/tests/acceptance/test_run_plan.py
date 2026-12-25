@@ -648,7 +648,7 @@ WRONG = {"a-program": "/opt/idp/print-token", "no-such-file": "subject-token", "
 @pytest.mark.parametrize("wrong", WRONG)
 def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_whose_and_what(planned, federal, wrong, held):
     """USR-14: the credential takes its subject token from a program, or names a further file that is not there or that the user cannot read: the driver stops the start with a message that names the authentication, or the application default
-    credentials, and the program or the file; its process ends with exit status 1; the program is not run, no hook runs, no session is left and no container started. (An address on the host's loopback is part 4.3b's.)"""
+    credentials, and the program or the file; its process ends with exit status 1; the program is not run, no hook runs, no session is left and no container started. (An address on the host's loopback is part 4.3b2's.)"""
     run = Federated(planned, federal, "a-token-file" if "file" in wrong or wrong == "a-program" else "the-default-certificate" if wrong == "no-certificate-configuration" else "a-named-certificate", held)
     ran = planned.sb.tmp / "the-program-ran"
     named = WRONG[wrong]

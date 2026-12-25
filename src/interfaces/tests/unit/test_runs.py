@@ -80,6 +80,9 @@ def orchestrate(sb, monkeypatch):
         def staged_within(self, run_, wait):
             return True
 
+        def backend(self):
+            return types.SimpleNamespace(describe=lambda: "a stand-in")
+
         def save(self, run_):
             pass
 
@@ -87,9 +90,9 @@ def orchestrate(sb, monkeypatch):
             return False
 
         def start_agents(self, run_, workload):
-            self._ask(None, "workload.run", workload)
+            self._ask("workload.run", workload)
 
-        def _ask(self, env, op, args, said=None, gone=None):
+        def _ask(self, op, args, said=None, gone=None):
             run.asked.append((op, args))
             if op == "workload.inspect":
                 raise Error("not_found", "none")
@@ -219,7 +222,6 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.run_job, "RunJob", Job)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: run.ready.append(run_))
-    monkeypatch.setattr(sandbox, "Runtime", lambda env: types.SimpleNamespace(describe=lambda: "a stand-in"))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):

@@ -12,7 +12,11 @@ interface Base {
   up: ToolRecord | ToolsRecord | null;
 }
 export interface YouRecord extends Base {
-  kind: 'you'; text: string; images?: Picture[]; files?: string[]; queued: boolean;
+  kind: 'you'; text: string; images?: Picture[]; files?: string[];
+  /** The agent does not have it yet; since when, as this page knows (0: it waited already when the page came). */
+  queued: boolean; since?: number;
+  /** The session ended before the agent had it. */
+  undelivered?: boolean;
   /** The page's own name for a message it sent: the server's event for it says so. */
   nonce?: string;
   /** On its way to the server, shown already. */
@@ -92,6 +96,8 @@ export class Transcript {
   private users = new Map<string, YouRecord>();
   /** What this page sent, by nonce, until the server has it: shown from the moment it was sent. */
   private outbox = new Map<string, YouRecord>();
+  /** Since when each message that waits does, by its id: a stream that reconnects draws the column anew. */
+  private waits = new Map<string, number>();
   private restoring = false;
   private uid = 0;
 
@@ -150,6 +156,7 @@ export class Transcript {
       case 'ready': { const { type: _, ...info } = e; Object.assign(this.info, info); this.ready = true; break; }
       case 'user': this.user(e); break;
       case 'sent': this.sent(e.id); break;
+      case 'undelivered': this.undelivered(e.id); break;
       case 'text': this.block(e, false); break;
       case 'delta': this.block(e, true); break;
       case 'tool': this.settleBlocks(); this.tool(e); break;
@@ -235,17 +242,34 @@ export class Transcript {
   }
 
   /** A message that waited for the agent has reached it: it goes after whatever came meanwhile
-   *  (what a resumed run replayed while it booted), as the server keeps it. */
+   *  (what a resumed run replayed while it booted) and before what still waits, as the server keeps it. */
   private sent(id: string): void {
     const r = this.users.get(id);
     if (!r) return;
     r.queued = false;
-    const at = this.log.indexOf(r);
-    if (at >= 0) {
-      this.log.splice(at, 1);
-      this.log.push(r);
+    this.waits.delete(id);
+    if (this.log.includes(r)) {
+      const waits = (e: Entry) => e !== r && e.kind === 'you' && (e.queued || !!e.sending || e.failed !== undefined);
+      this.log = [...this.log.filter(e => e !== r && !waits(e)), r, ...this.log.filter(waits)];
     }
     touch(r);
+  }
+
+  /** The session ends, and the agent never had it: the run's next session gets it. */
+  private undelivered(id: string): void {
+    const r = this.users.get(id);
+    if (!r) return;
+    r.queued = false;
+    r.undelivered = true;
+    this.waits.delete(id);
+    touch(r);
+  }
+
+  private waiting(e: { id?: string; queued?: boolean }): Pick<YouRecord, 'queued' | 'since'> {
+    if (!e.queued) return { queued: false, since: undefined };
+    const since = (e.id !== undefined ? this.waits.get(e.id) : undefined) ?? (this.restoring ? 0 : Date.now());
+    if (e.id !== undefined) this.waits.set(e.id, since);
+    return { queued: true, since };
   }
 
   private user(e: Extract<ChatEvent, { type: 'user' }>): void {
@@ -256,12 +280,12 @@ export class Transcript {
     const mine = e.nonce !== undefined ? this.outbox.get(e.nonce) : undefined;
     if (mine) this.outbox.delete(e.nonce!);
     if (mine && !this.restoring) {  // (a restore draws the column anew: the server's event takes its place)
-      Object.assign(mine, { images: e.images ?? mine.images, files: e.files ?? mine.files, queued: !!e.queued, sending: false, failed: undefined });
+      Object.assign(mine, { images: e.images ?? mine.images, files: e.files ?? mine.files, ...this.waiting(e), sending: false, failed: undefined });
       if (e.id) this.users.set(e.id, mine);
       touch(mine);
       return;
     }
-    const r = this.place(this.record<YouRecord>('you', { text: e.text, images: e.images, files: e.files, queued: !!e.queued }));
+    const r = this.place(this.record<YouRecord>('you', { text: e.text, images: e.images, files: e.files, ...this.waiting(e), undelivered: e.undelivered }));
     if (e.id) this.users.set(e.id, r);
     this.wantsFollow = true;
   }

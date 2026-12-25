@@ -1,6 +1,7 @@
 """src/services/sandbox/host/daemon.py: the containers tied to a run's session (SBX-13..SBX-16) and what a
 closing run may still ask, the runtime port a stand-in; the service in this process, in a HOME of its own."""
 import json
+import os
 import threading
 import time
 
@@ -26,7 +27,7 @@ class Runtime:
         return self
 
     def ask(self, op, args, **how):
-        if op in ("volume.list", "network.list"):
+        if op in ("volume.list", "network.list", "image.list") and op not in self.on:
             return []
         if op == "workload.list":
             self.lists.append(args.get("labels") or {})
@@ -254,12 +255,136 @@ def test_SBX_43_any_other_container_is_answered_as_one_that_is_not_there_and_ask
     p, other = daemon.open(), daemon.open("ffffff-00000000")
     p.register_container(SPEC)
     other.register_container({**SPEC, "name": "theirs"})
-    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": dict(runtime.there["demo"])})  # with the label of one it has itself
+    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": {"claude-sandbox.probe": "x"}})
     runtime.there["stack-agent-1"] = {"claude-sandbox.log": ""}
     before, asked, looked = dict(runtime.there), len(runtime.asked), len(runtime.looked)
     assert told(p, name) == NOWHERE
     assert runtime.there == before and len(runtime.asked) == asked and len(runtime.looked) == looked
     assert [c["name"] for c in p.runtime("workload.list")] == ["demo"]
+
+
+def test_SBX_46_a_name_is_free_again_where_its_network_could_not_be_made(daemon, runtime):
+    """It was the run's from the asking on: with no container of it, another run may have it."""
+    p, other = daemon.open(), daemon.open("ffffff-00000000")
+
+    def none(args):
+        raise Failed("no address left")
+    runtime.on["network.create"] = none
+    assert refused(lambda: p.register_container({**SPEC, "outbound": True}), "failed") == "no address left" and daemon.tied() == {}
+    assert other.register_container(SPEC) == "demo"
+
+
+def test_SBX_46_a_container_started_by_runtime_waits_for_the_name_of_a_run_that_has_closed(daemon, runtime, monkeypatch):
+    p, other = daemon.open(), daemon.open("ffffff-00000000")
+    other.register_container(SPEC)
+    going, gone = threading.Event(), threading.Event()
+
+    def slow(args):
+        going.set()
+        assert gone.wait(10)
+        return runtime.there.pop(args["name"].removeprefix("id-"), None) is not None
+    runtime.on["workload.remove"] = slow
+    threading.Thread(target=daemon.driver.close_run, args=("ffffff-00000000",), daemon=True).start()
+    assert going.wait(10)
+    said = []
+    asking = threading.Thread(target=lambda: said.append(p.runtime("workload.run", SPEC)), daemon=True)
+    asking.start()
+    asking.join(0.5)
+    assert asking.is_alive() and said == []
+    gone.set()
+    asking.join(10)
+    assert said == ["demo"]
+
+
+def socket_of(daemon, p):
+    """A directory of the run's sockets, and a link to elsewhere to put in its place."""
+    folder = p.pass_socket("s", "/run/s")["dir"]
+    elsewhere = daemon.home / "elsewhere"
+    elsewhere.mkdir()
+
+    def swap():
+        os.rmdir(folder)
+        os.symlink(elsewhere, folder)
+    return folder, swap
+
+
+def test_SBX_50_a_directory_swapped_for_a_link_while_the_name_is_waited_for_is_not_mounted(daemon, runtime, monkeypatch):
+    """Looked at once more right before the runtime is asked: what comes in between may take 30 s."""
+    p = daemon.open()
+    folder, swap = socket_of(daemon, p)
+    spec = {**SPEC, "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
+    real = daemon.svc.tied_elsewhere
+
+    def meanwhile(*args):
+        swap()
+        monkeypatch.setattr(daemon.svc, "tied_elsewhere", real)
+        return real(*args)
+    monkeypatch.setattr(daemon.svc, "tied_elsewhere", meanwhile)
+    assert folder in refused(lambda: p.register_container(spec))
+    assert runtime.there == {} and runtime.asked == [] and daemon.tied() == {}
+
+
+def test_SBX_50_one_the_agents_container_was_handed_is_looked_at_as_that_starts(daemon, runtime):
+    """pass_mount is asked minutes before: its hook, or another, may have put a link there since."""
+    p = daemon.open()
+    folder, swap = socket_of(daemon, p)
+    workload = {"name": "sandbox-abc123", "image": "claude-agent:x", "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
+    run = daemon.svc.runs[RUN]
+    swap()
+    with pytest.raises(sandbox_daemon.Error) as e:
+        daemon.svc.start_agents(run, workload)
+    assert e.value.kind == "refused" and folder in e.value.message and runtime.there == {} and daemon.tied() == {}
+
+
+def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_though_it_has_no_name_any_more(daemon, runtime):
+    """dev-server's demo: another session may have built the image anew since, and its labels are the sandbox's. No other ID of that kind is."""
+    p, agents, other = daemon.open(), "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    runtime.on["image.list"] = lambda args: [{"id": i, "names": [], "labels": {"claude-sandbox.agent": "claude"}} for i in (agents, other)]
+    runtime.there["sandbox-abc123"] = {}
+    real = runtime.one
+    runtime.one = lambda name: {**real(name), "image": agents}
+    assert p.register_container({**SPEC, "image": agents}) == "demo"
+    for image in (other, "c" * 64):
+        assert image in refused(lambda: p.runtime("workload.run", {**SPEC, "name": "other", "image": image}))
+
+
+def test_SBX_51_an_image_that_could_not_be_looked_at_or_removed_is_no_answer_that_it_was_built(daemon, runtime):
+    """The runtime goes in between: failed, and whoever asks for a container of the image has it looked at then."""
+    p, bad = daemon.open(), {"id": "sha256:" + "a" * 64, "names": ["claude-sandbox-x:latest"], "labels": {"claude-sandbox.run": "x"}}
+    runtime.on["image.build"], runtime.on["image.remove"] = lambda args: {"exit": 0, "output": ""}, lambda args: []
+    runtime.on["image.list"] = lambda args: [bad]
+    ask = {"name": "claude-sandbox-x", "recipe": "FROM y\n"}
+    assert "could not be removed" in refused(lambda: p.runtime("image.build", ask), "failed")
+    assert "claude-sandbox.run" in refused(lambda: p.register_container({**SPEC, "image": "claude-sandbox-x"})) and runtime.there == {}
+
+    def gone(args):
+        raise Failed("Cannot connect to the Docker daemon")
+    runtime.on["image.list"] = gone
+    refused(lambda: p.runtime("image.build", ask), "failed")
+    refused(lambda: p.register_container({**SPEC, "image": "claude-sandbox-x"}), "failed")
+    assert runtime.there == {} and daemon.tied() == {}
+
+
+def test_SBX_50_what_plugin_spec_answered_a_run_of_before_is_mounted_still(daemon, runtime):
+    """A session that ran through the update to part 4.3b1: what its hooks passed then stays theirs, and nothing beside it."""
+    p = daemon.open()
+    run = daemon.svc.runs[RUN]
+    run.state["answered"] = {f"plugin:p@{RUN}": {json.dumps({"host_path": "/srv/of-before"}): False}}
+    spec = {**SPEC, "mounts": [{"source": {"host_path": "/srv/of-before"}, "target": "/s", "readonly": True}]}
+    assert p.register_container(spec) == "demo"
+    for other in ({**spec["mounts"][0], "readonly": False}, {**spec["mounts"][0], "source": {"host_path": "/srv"}}):
+        refused(lambda: p.register_container({**spec, "mounts": [other]}))
+    refused(lambda: daemon.plugin("q").runtime("workload.run", {**spec, "name": "other"}))
+
+
+def test_a_refused_sibling_pass_changes_nothing_of_what_the_plugin_hands_a_container_beside(daemon):
+    """What it handed the sandbox is handed on as long as it never called sibling_pass: one that was refused is none."""
+    p, agent = daemon.open(), RunSandbox(token(daemon.home, f"agent:a@{RUN}"), daemon.env)
+    agent.client.call("turn", owner="p")
+    p.client.call("pass_value", name="A", value="1")
+    refused(lambda: p.client.call("sibling_pass", helper="pass_mount", args=["/etc", "/x", "ro"]))
+    agent.client.call("turn")
+    assert daemon.plugin("q").plugin_spec(["p"]) == ["env:A=1"]
 
 
 def test_SBX_43_the_words_are_the_ports_own_for_one_that_is_not_there():

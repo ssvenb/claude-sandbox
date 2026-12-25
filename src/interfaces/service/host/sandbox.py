@@ -255,13 +255,13 @@ class RunSandbox:
         """Where the plugin's page server for the run listens ({"unix": path}), started where it does not run (SBX-23)."""
         return interface.Client(SERVICE, self.client.token, self.client.env, timeout=BUILD).call("page_server", run=run, plugin=plugin)
 
-    def runtime_ready(self, env: dict | None = None) -> bool:
-        """Whether what runs the containers answers, asked in the environment `env` (after a boot it may take a while)."""
-        return bool(self.client.call("runtime_ready", env=env))
+    def runtime_ready(self) -> bool:
+        """Whether what runs the containers answers (after a boot it may take a while)."""
+        return bool(self.client.call("runtime_ready"))
 
-    def remove_container(self, container: str, env: dict | None = None) -> bool:
+    def remove_container(self, container: str) -> bool:
         """The run's container `container` removed, running or not: whether there was one."""
-        return bool(self.client.call("remove_container", container=container, env=env))
+        return bool(self.client.call("remove_container", container=container))
 
     # --- a run's plugins' and agent's: what their hooks hand the sandbox (SBX-08) -------------------------
 

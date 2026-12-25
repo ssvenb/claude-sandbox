@@ -62,6 +62,8 @@ def broker(sb):
     def start(**info) -> Broker:
         made.append(Broker(**info))
         sb.env["CLAUDE_SANDBOX_BROKER"] = str(made[-1].path)
+        if (theirs := getattr(sb, "services_docker", None)) is not None:  # the services', which run already
+            theirs.leads(theirs.broker, made[-1].path)
         return made[-1]
     yield start
     for b in made:

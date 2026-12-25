@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
-install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build, a container with and without a
-mount, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged, what is refused, and that no container but the run's own is reached,
+install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
+what is refused (a path of the host's, SBX-50; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51), and that no container but the run's own is reached,
 a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, six of them in the containers of the stack (STK-01, STK-06, STK-08) and the sandbox
-service as a systemd user unit (until stage 4's part 4.3b), and the user's job executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+service as a systemd user unit (until stage 4's part 4.3b2), and the user's job executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
-    runtime_check.py CONTEXT     a build context whose Dockerfile makes an image with /seen, a file holding
-                                 "hello" as CONTEXT/seen does; exit status 1 and why where something is wrong
+    runtime_check.py CONTEXT     a build context, which a plugin may neither build from nor mount; exit status 1 and why where something is wrong
 """
 import hashlib
 import hmac
@@ -160,6 +159,33 @@ def out_of_reach(others: list) -> None:
     assert there() == others, "SBX-43: one of them is gone"
 
 
+def images():
+    """The IDs of the services' image and of the sandbox's others, as the broker has them."""
+    return sorted((i["id"], sorted(i["tags"])) for i in broker("image.list")["result"] if any(t.startswith(("claude-sandbox-host", "claude-agent")) for t in i["tags"]))
+
+
+def not_a_plugins(context: str) -> None:
+    """SBX-46, SBX-50, SBX-51: refused through the real service and broker, naming what it is, and nothing is another after it: the services' containers and the image they would run after a reboot."""
+    before, there_before = images(), there()
+    path = {"source": {"host_path": context}, "target": "/w", "readonly": True}
+    recipe = "FROM alpine\n"
+    asked = {
+        "a build from a directory": ("image.build", {"name": IMAGE, "context": context}, "context"),
+        "a build under the services' image's name": ("image.build", {"name": "claude-sandbox-host", "recipe": recipe}, "name"),
+        "one with a tag": ("image.build", {"name": "docker.io/library/claude-sandbox-host:latest", "recipe": recipe}, "name"),
+        "a label of the sandbox's": ("image.build", {"name": IMAGE, "recipe": recipe, "labels": {"claude-sandbox.service": "agent"}}, "labels"),
+        "the removal of an image": ("image.remove", {"ids": [i for i, _ in before]}, "image.remove"),
+        "a mount of a path of the host's": ("workload.run", {"name": "claude-sandbox-ci-6", "image": IMAGE, "mounts": [path]}, context),
+        "a service's container's name": ("workload.run", {"name": "claude-sandbox-agent-1", "image": IMAGE}, "claude-sandbox-agent-1"),
+        "its own agent's container's name": ("workload.run", {"name": f"sandbox-{RUN[:6]}", "image": IMAGE}, f"sandbox-{RUN[:6]}"),
+    }
+    for what, (op, args, named) in asked.items():
+        said = runtime(op, **args)
+        print(f"{what}: {said}", flush=True)
+        assert said.get("error", {}).get("kind") == "refused" and named in said["error"]["message"], f"{what} was not refused, naming {named}: {said}"
+    assert images() == before and there() == there_before, "SBX-51, SBX-46: an image or a container is another after what was refused"
+
+
 def main(context: str) -> None:
     installed()
     said = ask("open_run", {"run": RUN, "env": {**os.environ, "RUN_ID": RUN[:6]}, "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
@@ -169,11 +195,10 @@ def main(context: str) -> None:
     before = there()
     try:
         out_of_reach(before)
-        built = ok("image.build", name=IMAGE, context=context)
+        built = ok("image.build", name=IMAGE, recipe="FROM alpine\nRUN echo hello >/seen\n")
         assert built["exit"] == 0, built["output"]
         assert printed("claude-sandbox-ci-1", "cat", "/seen") == "hello\n"
-        mount = {"source": {"host_path": context}, "target": "/w", "readonly": True}
-        assert printed("claude-sandbox-ci-2", "cat", "/w/seen", mounts=[mount]) == "hello\n"
+        not_a_plugins(context)
         etc = {"source": {"host_path": "/etc"}, "target": "/h", "readonly": True}
         for what, args in (("a mount of /etc", {"image": IMAGE, "mounts": [etc]}), ("an image not the sandbox's", {"image": "alpine"})):
             refused = runtime("workload.run", name="claude-sandbox-ci-3", **args)

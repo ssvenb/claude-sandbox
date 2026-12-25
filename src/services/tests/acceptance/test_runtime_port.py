@@ -60,9 +60,9 @@ FIELDS = {
     "user-uid": ("1000", lambda b: b.get("User") == "1000"),
     "user-uid-gid": ("1000:1000", lambda b: b.get("User") == "1000:1000"),
     "workdir": ("/workspace", lambda b: b.get("WorkingDir") == "/workspace"),
-    "mounts": ([{"source": {"host_path": "/tmp"}, "target": "/m", "readonly": True},
-                {"source": {"host_path": "/tmp"}, "target": "/w", "readonly": False}],
-               lambda b: sorted(host(b)["Binds"]) == ["/tmp:/m:ro", "/tmp:/w:rw"]),
+    "mounts": ([{"source": {"volume": "plugin/p/0a1b2c/data"}, "target": "/m", "readonly": True},
+                {"source": {"volume": "plugin/p/0a1b2c/data"}, "target": "/w", "readonly": False}],
+               lambda b: sorted(x.split("/plugins/p/0a1b2c/data")[-1] for x in host(b)["Binds"]) == [":/m:ro", ":/w:rw"]),
     "features-tun": (["tun"], lambda b: "/dev/net/tun" in [d["PathOnHost"] for d in host(b).get("Devices", [])]),
     "features-net_admin": (["net_admin"], lambda b: "NET_ADMIN" in host(b).get("CapAdd", [])),
     "features-kvm": (["kvm"], lambda b: "/dev/kvm" in [d["PathOnHost"] for d in host(b).get("Devices", [])]),
@@ -82,6 +82,8 @@ def test_RTM_01_SBX_11_a_workloads_field_reaches_its_container(port, field):
     """RTM-01, SBX-11: workload.run with each field of a workload answers its name, the container
     started; the field is what ARCHITECTURE.md says it is on Docker."""
     value, shown = FIELDS[field]
+    if field == "mounts":
+        assert port.have("plugin_volume", {"name": "data"}) == "plugin/p/0a1b2c/data"  # what a plugin may mount (SBX-42, SBX-50)
     said = port.ok("workload.run", **{"name": "claude-sandbox-probe-1", "image": IMAGE, field.split("-")[0]: value})
     assert said == "claude-sandbox-probe-1", f"RTM-01: workload.run answers the workload's name: {said!r}"
     [body] = port.docker.created()
@@ -193,25 +195,16 @@ def test_RTM_01_an_image_is_built_from_a_recipes_text_with_args_labels_and_the_n
         assert tar.extractfile("Dockerfile").read() == b"FROM scratch\n"
 
 
-def test_RTM_01_an_image_is_built_from_a_context_directory_and_a_failed_build_answers_its_status(make, tmp_path):
-    """RTM-01: image.build of `context`, a directory: what is in it goes to the build, less what its
-    .dockerignore leaves out; a build that fails answers its exit status and output, no error."""
-    import tarfile
-    context = tmp_path / "context"
-    context.mkdir()
-    for name, text in (("Dockerfile", "FROM scratch\nCOPY kept /\n"), ("kept", "k"), ("left", "l"), (".dockerignore", "left\n")):
-        (context / name).write_text(text)
+def test_RTM_01_a_build_that_fails_answers_its_status_and_what_it_printed(make):
+    """RTM-01: a build that fails answers its exit status and output, no error."""
     port = make(on_build="echo no such base; exit 3\n")
-    said = port.ok("image.build", name=IMAGE, context=str(context))
+    said = port.ok("image.build", name=IMAGE, recipe="FROM no-such-base\n")
     assert said["exit"] == 3 and "no such base" in said["output"], f"RTM-01: {said}"
-    with tarfile.open(port.docker.dir / "context.tar") as tar:
-        names = tar.getnames()
-    assert "kept" in names and "left" not in names, names
 
 
-def test_RTM_01_images_are_listed_by_name_or_as_built_and_removed_by_id(make):
+def test_RTM_01_images_are_listed_by_name_or_as_built(make):
     """RTM-01: image.list answers [{id, names, labels, created}] of `name`, or with `built` those the
-    sandbox built; image.remove of ids answers the ids removed, not one that is no image of the sandbox's."""
+    sandbox built. (What removes them is the sandbox's own: SBX-51.)"""
     built, other = "sha256:" + "a" * 64, "sha256:" + "b" * 64
     port = make(images=[{"Id": built, "RepoTags": ["claude-agent:x"], "Config": {"Labels": BUILT}},
                         {"Id": other, "RepoTags": ["claude-sandbox-other:latest"], "Config": {"Labels": {}}}])
@@ -220,7 +213,6 @@ def test_RTM_01_images_are_listed_by_name_or_as_built_and_removed_by_id(make):
     assert (one["id"], one["names"]) == (other, ["claude-sandbox-other:latest"]), one
     [one] = port.ok("image.list", built=True)
     assert one["id"] == built and one["labels"] == BUILT, one
-    assert port.ok("image.remove", ids=[built, other]) == [built]
 
 
 # --- RTM-02: the backend is the port's own choice -------------------------------------------------------

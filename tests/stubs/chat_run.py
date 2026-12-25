@@ -133,7 +133,8 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
             shutil.copytree(clone, mirror, symlinks=True, dirs_exist_ok=True)
     # What vs-code's hook hands its container (plugins/vs-code/plugin.py), which starts with nothing it was not handed (SBX-42).
     ask("turn", {"owner": "vs-code"}, f"agent:claude@{RUN}")
-    ask("sibling_pass", {"helper": "pass_files", "args": ["/data/data/User", {"settings.json": base64.b64encode(b"{}").decode()}]}, f"plugin:vs-code@{RUN}")
+    for folder, name, data in (("/data/data/User", "settings.json", b"{}"), ("/opt/vscode", "vscode.py", b"# its program")):
+        ask("sibling_pass", {"helper": "pass_files", "args": [folder, {name: base64.b64encode(data).decode()}]}, f"plugin:vs-code@{RUN}")
     ask("turn", {}, f"agent:claude@{RUN}")
     at = {"collection": "run-records", "key": [run_id]}
     record, _ = ask("records", {"op": "record.get", "args": at})

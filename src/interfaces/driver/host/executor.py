@@ -185,6 +185,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["supervise"]:
 import base64  # noqa: E402
 import collections  # noqa: E402
 import json  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
 import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import NamedTuple  # noqa: E402
@@ -214,22 +216,32 @@ log = get_logger("job executor")
 
 
 class Kind(NamedTuple):
-    """What the executor knows of a kind of job: how many arguments it takes, whether it outlives its service's
-    connection (JOB-08), whether it reads lines from its service (`say`), and how many bytes it may write (SVC-43; none: LIMIT)."""
+    """What the executor knows of a kind of job: which services may send it (JOB-09), how many arguments it takes, whether it outlives its
+    service's connection (JOB-08), whether it reads lines from its service (`say`), how many bytes it may write (SVC-43; none: LIMIT), and
+    whether it runs in an empty directory of its own, gone with it (MIR-07)."""
+    of: tuple
     args: tuple | range
     kept: bool = False
     lines: bool = False
     limit: int | None = None
+    apart: bool = False
 
 
-KINDS = {
-    "stage": Kind((1,), kept=True), "page-command": Kind((2, 3)), "page-server": Kind((1,), kept=True),
-    "mint": Kind((3,)), "provide": Kind((3,)), "gives": Kind((2,)), "view-provide": Kind((4,)), "credential-provider": Kind((2,)),
-    "paths": Kind((0,)), "catalog": Kind((1,)), "action": Kind((4,)), "worker": Kind((3,), lines=True), "status": Kind((2,)),
-    "suggest": Kind((2,)), "agents": Kind((0,)), "agent-signed-in": Kind((1,)), "agent-sign-in": Kind((1,), lines=True),
-    "agent-suggest": Kind((1,)), "agent-models": Kind((2,)), "agent-forget": Kind((2,)),
-    "user-files": Kind((0,), lines=True), "user-tree": Kind(range(1, 1001), limit=4 << 30), "user-login": Kind((1,), lines=True),
+OF_A_RUN = {  # a run's executor's
+    "stage": Kind(("sandbox",), (1,), kept=True), "page-command": Kind(("sandbox",), (2, 3), apart=True), "page-server": Kind(("sandbox",), (1,), kept=True),
+    "mint": Kind(("credentials",), (3,)), "provide": Kind(("credentials",), (3,)), "gives": Kind(("credentials",), (2,)),
+    "credential-provider": Kind(("credproxy",), (2,)),
 }
+OF_THE_USER = {  # the user's
+    "paths": Kind(("poll",), (0,)), "catalog": Kind(("poll", "credentials"), (1,)), "action": Kind(("poll",), (4,)),
+    "worker": Kind(("poll",), (3,), lines=True), "status": Kind(("poll",), (2,)), "suggest": Kind(("poll",), (2,)),
+    "view-provide": Kind(("credentials",), (4,)),
+    "agents": Kind(("agent",), (0,)), "agent-signed-in": Kind(("agent",), (1,)), "agent-sign-in": Kind(("agent",), (1,), lines=True),
+    "agent-suggest": Kind(("agent",), (1,)), "agent-models": Kind(("agent",), (2,)), "agent-forget": Kind(("agent",), (2,)),
+    "user-files": Kind(("poll", "credentials", "credproxy", "sandbox"), (0,), lines=True),
+    "user-tree": Kind(("agent",), range(1, 1001), limit=4 << 30), "user-login": Kind(("agent",), (1,), lines=True),
+}
+KINDS = {**OF_A_RUN, **OF_THE_USER}
 USERS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the user's executor
 RUNS = ("sandbox", "credentials", "credproxy")  # and for a run's
 
@@ -261,15 +273,17 @@ class Job:
         elif tokens:
             [env[TOKEN_VARIABLE]] = tokens.values()
         self.input = start.get("input")
+        self.folder = tempfile.mkdtemp(prefix="sandbox-job-", dir="/tmp") if self.how.apart else None
         self.control, theirs = socket.socketpair()
         try:
             self.proc = subprocess.Popen(
                 [*SUPERVISOR, str(theirs.fileno()), str(LEAVES if self.kind == "stage" else 0), ",".join(map(str, fds)),
                  *COMMAND, self.kind, *start["args"]],
-                env=env, cwd="/", stdin=subprocess.PIPE if self.input is not None or self.how.lines else subprocess.DEVNULL,
+                env=env, cwd=self.folder or "/", stdin=subprocess.PIPE if self.input is not None or self.how.lines else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(theirs.fileno(), *fds), start_new_session=True)
         except BaseException:
             self.control.close()
+            self._cleared()
             raise
         finally:
             theirs.close()
@@ -363,11 +377,17 @@ class Job:
                         status, drained = int(said[5:said.index(b"\n")]), now + (0.3 if self.kind == "stage" else 5.0)
                     continue
                 self._wrote(streams[fd], data)
+        self._cleared()
         self._over(status)
         self.gone.set()
         for stream in (self.proc.stdout, self.proc.stderr, self.control):
             stream.close()
         self.proc.wait()
+
+    def _cleared(self) -> None:
+        """Its directory gone, with whatever it left in it."""
+        if self.folder is not None:
+            shutil.rmtree(self.folder, ignore_errors=True)
 
     def _wrote(self, which: str, data: bytes) -> None:
         with self.changed:
@@ -502,10 +522,11 @@ class Link(threading.Thread):
 
     def start_job(self, start: dict) -> None:
         kind, args = start.get("kind"), start.get("args")
-        how = KINDS.get(kind)
+        how = (OF_A_RUN if self.executor.run else OF_THE_USER).get(kind) if isinstance(kind, str) else None
         why = None
-        if how is None:
-            why = Error("bad_request", f"there is no job of the kind {kind!r}")
+        if how is None or self.name not in how.of:  # JOB-09
+            why = Error("bad_request", f"there is no job of the kind {kind!r}" if not isinstance(kind, str) or kind not in KINDS else
+                        f"the {self.name} service has no job of the kind {kind} for {'a run' if self.executor.run else 'the user'}'s executor")
         elif not isinstance(args, list) or len(args) not in how.args or not all(isinstance(a, str) and "\0" not in a for a in args):
             takes = f"{how.args[0]} or more" if isinstance(how.args, range) else " or ".join(map(str, how.args))
             why = Error("bad_request", f"a job of the kind {kind} takes {takes} arguments, not {args!r}"[:1000])

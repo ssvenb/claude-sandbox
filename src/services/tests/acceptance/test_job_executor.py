@@ -297,6 +297,81 @@ def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(
     assert after.get("exit") == 0 and "ok" in json.loads(after["out"]), after
 
 
+# Which service has which kinds (ARCHITECTURE.md, Jobs and their executors), of the user's executor and of a run's, each with arguments its kind takes. (`agents`, which the agent service has asked for since stage 3, that table leaves out.)
+OF_THE_USERS = {
+    "paths": ({"poll"}, []), "catalog": ({"poll", "credentials"}, [PROJECT]), "action": ({"poll"}, [PROJECT, "worker", "act", "{}"]), "status": ({"poll"}, [PROJECT, "worker"]), "suggest": ({"poll"}, ["worker", "test"]),
+    "worker": ({"poll"}, [PROJECT, "worker", "s"]), "view-provide": ({"credentials"}, [PROJECT, "worker", "t", "w"]), "user-files": ({"poll", "credentials", "credproxy", "sandbox"}, []),
+    "user-tree": ({"agent"}, ["{login}"]), "user-login": ({"agent"}, ["{login}"]), "agents": ({"agent"}, []), "agent-signed-in": ({"agent"}, ["claude"]), "agent-suggest": ({"agent"}, ["claude"]),
+    "agent-models": ({"agent"}, ["claude", "test"]), "agent-forget": ({"agent"}, ["claude", "0a1b2c"]), "agent-sign-in": ({"agent"}, ["claude"]),
+}
+OF_A_RUNS = {"stage": ({"sandbox"}, [RUN]), "page-command": ({"sandbox"}, ["worker", "x"]), "page-server": ({"sandbox"}, ["worker"]), "mint": ({"credentials"}, ["plugin", "worker", "x"]),
+             "provide": ({"credentials"}, ["worker", "t", "w"]), "gives": ({"credentials"}, ["worker", "t"]), "credential-provider": ({"credproxy"}, ["/x", "{}"])}
+
+
+def turned_away(said: dict, kind: str) -> bool:
+    """Whether the job was answered `bad_request`, naming its kind, and nothing of it ran."""
+    error = said.get("error") or {}
+    return error.get("kind") == "bad_request" and kind in error.get("message", "") and "exit" not in said and not said["out"] and not said["err"]
+
+
+@contextlib.contextmanager
+def every_service(home, names):
+    """A stand-in for each of these services at once."""
+    with contextlib.ExitStack() as stack:
+        yield {name: stack.enter_context(Service(home, name)) for name in names}
+
+
+def asked_of_all(services: dict, kinds: dict, theirs: dict, home, ex) -> dict:
+    """Each job of `kinds` from each service that is not to have it, all at once: what was not turned away. `theirs`: the kinds the other executor alone has, asked for by every service."""
+    login = home / ".claude/.credentials.json"
+    login.parent.mkdir(exist_ok=True)
+    login.write_text("the user's login")
+    for name, service in services.items():
+        assert service.connected(), f"JOB-05: the executor did not connect to {name}:\n{ex.said()}"
+    asked = {(name, kind): service.start(kind, *(a.format(login=login) if a.startswith("{l") else a for a in args), timeout=30)
+             for kind, (has, args) in {**kinds, **theirs}.items() for name, service in services.items() if kind in theirs or name not in has}
+    until(lambda: all(services[name].told.get(job, {}).get("last") for (name, _), job in asked.items()), 30, 0.1)
+    said = {(name, kind): dict(services[name].told.get(job) or {"out": b"", "err": b""}) for (name, kind), job in asked.items()}  # one that runs on was not turned away either
+    return {f"{kind} from {name}": answer for (name, kind), answer in said.items() if not turned_away(answer, kind)}
+
+
+def test_JOB_09_the_users_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
+    """JOB-09: each service that has jobs for the user's executor sends it every kind that is another's, and those of a run's executor: `bad_request`, naming the kind, no exit status and nothing printed (of `user-tree` and `user-login`, which
+    would give the sandbox service or the credential proxy whatever file of the user's they name, no byte), and no plugin's code ran; a kind that is its own each of them still has run."""
+    with every_service(home, ("poll", "credentials", "credproxy", "agent", "sandbox")) as services:
+        ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
+        try:
+            wrong = asked_of_all(services, OF_THE_USERS, OF_A_RUNS, home, ex)
+            assert not wrong, f"JOB-09: {len(wrong)} not turned away naming the kind: {dict(list(wrong.items())[:6])}"
+            assert list(marks.iterdir()) == [], f"JOB-09: something was started: {list(marks.iterdir())}"
+            for name in ("poll", "credentials", "credproxy", "sandbox"):
+                job = services[name].start("user-files")
+                assert services[name].said(job, b'"ready"'), f"JOB-09: {name} is not given its worker: {services[name].told.get(job)}"
+            for name, kind in (("poll", "paths"), ("poll", "catalog"), ("credentials", "catalog"), ("agent", "agents"), ("agent", "user-login")):
+                args = [a.format(login=home / ".claude/.credentials.json") for a in OF_THE_USERS[kind][1]]
+                job = services[name].start(kind, *args, timeout=60)
+                assert services[name].said(job, b'"', 60), f"JOB-09: {name} is not given its {kind}: {services[name].told.get(job)}"
+        finally:
+            ex.stop()
+
+
+def test_JOB_09_a_runs_executor_takes_from_each_service_the_kinds_that_are_its_alone(home, tree, marks):
+    """JOB-09: the same of a run's executor: the credentials service and the credential proxy have it start no run's job, page command or page server, the sandbox service no mint and no provider, and none of them a job of the user's executor,
+    which reads the user's own files."""
+    with every_service(home, ("sandbox", "credentials", "credproxy")) as services:
+        ex = RunsExecutor(home, RUN, {"PATH": os.environ["PATH"], "HOME": str(home)}, root=tree.root).start()
+        try:
+            wrong = asked_of_all(services, OF_A_RUNS, OF_THE_USERS, home, ex)
+            assert not wrong, f"JOB-09: {len(wrong)} not turned away naming the kind: {dict(list(wrong.items())[:6])}"
+            assert list(marks.iterdir()) == [], f"JOB-09: something was started: {list(marks.iterdir())}"
+            assert ex.answers(), f"JOB-09: the executor ended over it:\n{ex.said()}"
+            env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_ID": RUN[:6]}
+            said = services["credentials"].over(services["credentials"].start("mint", "plugin", "worker", "none", env=env, timeout=30, tokens={f"plugin:worker@{RUN}": token(home, f"plugin:worker@{RUN}")}))
+            assert not turned_away(said, "mint") and "exit" in said, f"JOB-09: the credentials service's own kind is not run: {said}"
+        finally:
+            ex.stop()
+
+
 # --- SVC-42, JOB-11, SVC-43: ended with everything it started ----------------------------------------------------------
 
 def test_SVC_42_a_job_past_its_timeout_is_killed_with_a_process_that_left_its_parent_group_and_session(executor, poll, marks):

@@ -7,7 +7,8 @@ monogram (WEB-324), the extended view's layout (WEB-325), and the VM badge (VM-7
 
 The sessions are listed by the page's /api/state answers (as test_web_sessions.py's `listed` does):
 running and ended runs of group work in the band, running sessions of proj in running now, with
-short and long titles, long things they are doing, and a long project branch."""
+short and long titles, long things they are doing, and a long project branch. CI deals these tests out one by one, not the file to one worker (.github/ci.py's PARTS["pages"]): each has a
+dashboard of its own (`board`), and none may take a fixed port or leave another something to find."""
 import pytest
 
 LONG = ("Rework the whole settings form so that every section reads from one schema and the "

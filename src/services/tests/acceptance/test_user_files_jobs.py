@@ -71,6 +71,13 @@ def poll(home):
         yield service
 
 
+@pytest.fixture
+def agents(home):
+    """The agent service's stand-in: the one service that may have a `user-tree` or a `user-login` of the user's executor (JOB-09)."""
+    with Service(home, "agent") as service:
+        yield service
+
+
 @contextlib.contextmanager
 def executing(home, service, **env):
     """The user's executor of this checkout, with `env` besides, connected to the stand-in."""
@@ -87,6 +94,14 @@ def executing(home, service, **env):
 @pytest.fixture
 def executor(home, settings, poll):
     with executing(home, poll) as ex:
+        yield ex
+
+
+@pytest.fixture
+def agents_executor(home, settings, poll, agents):
+    """The user's executor, connected to the agent service's stand-in and the polling service's."""
+    with executing(home, agents) as ex:
+        assert poll.connected(), f"JOB-05: the executor did not connect:\n{ex.said()}"
         yield ex
 
 
@@ -121,17 +136,17 @@ def told(service, job: str, path) -> list:
     return [said["version"] for said in found]
 
 
-def written(path: Path, text: str) -> Path:
+def written(path: Path, text: str, times: tuple | None = None) -> Path:
+    """The file made or replaced in one step, as an editor or a CLI writes it (another inode), of mode 0600: whoever looks at `path` meanwhile sees one change.
+    `times`: its (atime, mtime) in ns. Written in place it would change more than once: emptied, written, its mode set."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    path.chmod(0o600)
-    return path
-
-
-def replaced(path: Path, text: str) -> None:
-    """The file replaced in one step, as an editor or a CLI writes it: another inode."""
-    beside = written(path.with_name(path.name + ".new"), text)
+    beside = path.with_name(path.name + ".new")
+    beside.write_text(text)
+    beside.chmod(0o600)
+    if times:
+        os.utime(beside, ns=times)
     os.replace(beside, path)
+    return path
 
 
 # --- user-files (USR-05, UPX-29) ---------------------------------------------------------------------------------------
@@ -150,20 +165,20 @@ def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_a
     # Whether it watches yet is not said: the file is changed until a change is told, and only then is anything measured.
     assert until(lambda: written(kept, str(time.monotonic())) and times(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
     time.sleep(WITHIN + 0.5)  # what is still to come of those has
-    steps = {"written in place": lambda: written(kept, "in place"), "replaced": lambda: replaced(kept, "replaced"), "removed": kept.unlink,
+    steps = {"written in place": lambda: kept.write_text("in place"), "replaced": lambda: written(kept, "replaced"), "removed": kept.unlink,
              "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept),
-             "written again with what it held": lambda: written(kept, kept.read_text()), "replaced by one that holds the same": lambda: replaced(kept, kept.read_text()),
+             "written again with what it held": lambda: kept.write_text(kept.read_text()), "replaced by one that holds the same": lambda: written(kept, kept.read_text()),
              "made, and its directory": lambda: written(late, "x")}
 
     def same_size(path):
         before = path.stat()
-        replaced(path, "niaga")
-        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        written(path, "niaga", (before.st_atime_ns, before.st_mtime_ns))
     took = {}
     for what, step in steps.items():
         path = late if path_is_late(what) else kept
-        before, began = times(path), time.monotonic()
+        before = times(path)
         step()
+        began = time.monotonic()  # the change is there from here on: how long the test took to make it is not the worker's
         written(other, what)
         assert until(lambda: times(path) > before, 20, 0.02), f"USR-05: {path.name} {what}: not told: {poll.lines(job)}"
         took[what] = time.monotonic() - began
@@ -236,7 +251,7 @@ def test_USR_09_a_watch_begins_with_what_is_not_as_it_was_seen(executor, poll, t
     for file in (same, old, gone, lacking, plain):
         written(file, "as read")
     seen = {str(f): version(poll, job, f) for f in (same, old, gone, made, none)}
-    replaced(old, "as it is")
+    written(old, "as it is")
     gone.unlink()
     written(made, "made")
     now = {f.name: version(poll, job, f) for f in files}
@@ -246,7 +261,7 @@ def test_USR_09_a_watch_begins_with_what_is_not_as_it_was_seen(executor, poll, t
     changed = {"old", "gone", "made", "lacking"}
     assert until(lambda: all(told(poll, job, tmp_path / n) for n in changed), 20, 0.02), f"USR-09: a file that is not as it was seen is not told: {poll.lines(job)}"
     took = time.monotonic() - began
-    time.sleep(1)
+    time.sleep(WITHIN + 0.5)  # what is still to come has; and `same` and `plain` are old enough that the worker goes by their times alone
     assert {f.name: told(poll, job, f) for f in files} == {n: [now[n]] if n in changed else [] for n in names}, f"USR-09: {poll.lines(job)}"
     assert took < WITHIN + 1, f"USR-09: told only after {took:.1f} s"
     for file in (same, none, plain):
@@ -262,7 +277,7 @@ def test_USR_09_a_change_while_no_executor_was_connected_is_told_once_one_is_bac
         job = files_worker(poll)
         poll.say(job, {"watch": [str(file), str(still)]})
         seen = {str(f): version(poll, job, f) for f in (file, still)}
-    replaced(file, "meanwhile")
+    written(file, "meanwhile")
     assert len(poll.asked("jobs")) == 1
     ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
     try:
@@ -405,7 +420,7 @@ def members(data: bytes, path: Path) -> dict:
     return {n: m for n, m in found.items() if n != "."}
 
 
-def test_AGS_03_USR_04_user_tree_gives_a_directory_as_cp_a_sees_it_less_the_names(executor, poll, tmp_path):
+def test_AGS_03_USR_04_user_tree_gives_a_directory_as_cp_a_sees_it_less_the_names(agents_executor, agents, tmp_path):
     """AGS-03, USR-04: the job `user-tree PATH NAME…` answers a directory as a tar: each file with what it holds, its mode and its time, a link as a link (one that
     leads nowhere too, and one to a directory), an empty directory and names of any kind, less the names given."""
     src = tmp_path / "home of the user"
@@ -420,7 +435,7 @@ def test_AGS_03_USR_04_user_tree_gives_a_directory_as_cp_a_sees_it_less_the_name
     (src / "to-sub").symlink_to("sub")
     written(src / ".credentials.json", "left-out")
     written(src / "projects/p/log", "left-out")
-    said = poll.over(poll.start("user-tree", str(src), ".credentials.json", "projects", timeout=600))
+    said = agents.over(agents.start("user-tree", str(src), ".credentials.json", "projects", timeout=600))
     assert said.get("exit") == 0, f"AGS-03: {said.get('exit', said.get('error'))}: {said['err'][-500:]}"
     found = members(said["out"], src)
     assert sorted(found) == sorted(["file.txt", "sub", "sub/deep", "sub/deep/run.sh", "empty", "-rf ü\n'x'", "link", "nowhere", "to-sub"]), sorted(found)
@@ -432,9 +447,9 @@ def test_AGS_03_USR_04_user_tree_gives_a_directory_as_cp_a_sees_it_less_the_name
     assert b"left-out" not in said["out"], "AGS-03: a name that is to be left out is in it"
 
 
-def test_USR_04_user_tree_of_what_is_not_there_fails_naming_it(executor, poll, tmp_path):
+def test_USR_04_user_tree_of_what_is_not_there_fails_naming_it(agents_executor, agents, tmp_path):
     """USR-04, SVC-46: no such directory: the job ends with another status than 0, saying which on its standard error."""
-    said = poll.over(poll.start("user-tree", str(tmp_path / "gone"), timeout=600))
+    said = agents.over(agents.start("user-tree", str(tmp_path / "gone"), timeout=600))
     assert said.get("exit") not in (0, None) and str(tmp_path / "gone") in said["err"].decode(), said
 
 
@@ -471,7 +486,7 @@ def copied(home, src: Path, size: int) -> tuple[dict, int, int]:
     src.mkdir()
     with open(src / "zeros", "wb") as f:
         f.truncate(size)
-    with Counting(home) as service:
+    with Counting(home, "agent") as service:
         ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
         try:
             assert service.connected()
@@ -516,7 +531,7 @@ def free(folder: Path) -> bool:
         os.close(fd)
 
 
-def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_holds_it_until_the_job_ends(executor, poll, home):
+def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_holds_it_until_the_job_ends(agents_executor, agents, home):
     """AGS-13: the job `user-login PATH`, while another holds the exclusive lock on the file's directory (flock: the user's own CLI), says nothing of
     the file; the lock let go, it takes it and prints the file as it is then; it holds the lock while it lives, and the lock goes with it: ended by its service, or
     its service gone. UPX-07: what the file holds is on no command line, in no environment and in no log."""
@@ -526,31 +541,31 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
     with Processes() as seen:
         try:
             fcntl.flock(theirs, fcntl.LOCK_EX)
-            job = poll.start("user-login", str(file), timeout=60)
-            assert until(lambda: [p for p in seen.lines if "user-login" in p and str(file) in p] or poll.told.get(job), 20, 0.05)
-            assert not poll.told.get(job, {}).get("last"), f"the job never started: {poll.told[job]}"
+            job = agents.start("user-login", str(file), timeout=60)
+            assert until(lambda: [p for p in seen.lines if "user-login" in p and str(file) in p] or agents.told.get(job), 20, 0.05)
+            assert not agents.told.get(job, {}).get("last"), f"the job never started: {agents.told[job]}"
             time.sleep(1.5)
-            assert not poll.told.get(job, {}).get("out"), "AGS-13: the file is given while another holds its directory's lock"
-            replaced(file, json.dumps({"claudeAiOauth": {"accessToken": new}}, indent=2))
+            assert not agents.told.get(job, {}).get("out"), "AGS-13: the file is given while another holds its directory's lock"
+            written(file, json.dumps({"claudeAiOauth": {"accessToken": new}}, indent=2))
         finally:
             os.close(theirs)
-        assert poll.said(job, new.encode(), 20), f"AGS-13: the file is not given once the lock is free: {poll.told.get(job)}"
-        assert old.encode() not in poll.told[job]["out"], "AGS-13: the file is not as it was read under the lock"
+        assert agents.said(job, new.encode(), 20), f"AGS-13: the file is not given once the lock is free: {agents.told.get(job)}"
+        assert old.encode() not in agents.told[job]["out"], "AGS-13: the file is not as it was read under the lock"
         assert not free(file.parent), "AGS-13: the job does not hold the lock"
         time.sleep(1)
         assert not free(file.parent), "AGS-13: the lock went before the job ended"
-        poll.send({"end": job})
+        agents.send({"end": job})
         assert until(lambda: free(file.parent), 10, 0.05), "AGS-13: the job ended, its lock is still held"
-        job = poll.start("user-login", str(file), timeout=60)
-        assert poll.said(job, new.encode(), 20)
-        poll.__exit__()
+        job = agents.start("user-login", str(file), timeout=60)
+        assert agents.said(job, new.encode(), 20)
+        agents.__exit__()
         assert until(lambda: free(file.parent), 10, 0.05), "AGS-13, JOB-08: the service gone, the lock is still held"
-    everywhere = "\n".join([*seen.lines, *seen.environs, executor.said()])
+    everywhere = "\n".join([*seen.lines, *seen.environs, agents_executor.said()])
     assert not holds(everywhere, old) and not holds(everywhere, new), "AGS-13: the login is on a command line, in an environment or in a log"
-    assert stat.S_IMODE(file.stat().st_mode) == 0o600 and alive(executor.proc.pid)
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600 and alive(agents_executor.proc.pid)
 
 
-def test_AGS_08_AGS_13_user_login_answers_the_file_with_its_version_and_each_write_with_the_new_one(executor, poll, home):
+def test_AGS_08_AGS_13_user_login_answers_the_file_with_its_version_and_each_write_with_the_new_one(agents_executor, agents, poll, home):
     """AGS-08, AGS-13, USR-09: `user-login` answers `{"file": <text>, "version": …}`, the version a watch compares with, and null for both where there is no file;
     told `{"write": {key, value, entry?}}` it answers `{"ok": true, "version": …}`, the new file's; a file that is a link, or no JSON object, it leaves as
     it is, answering `{"error": why}`, which says nothing of what it holds."""
@@ -558,32 +573,32 @@ def test_AGS_08_AGS_13_user_login_answers_the_file_with_its_version_and_each_wri
     for there in (True, False):
         if not there:
             file.unlink()
-        job = poll.start("user-login", str(file), timeout=60)
-        first = poll.line(job, lambda said: "file" in said)
+        job = agents.start("user-login", str(file), timeout=60)
+        first = agents.line(job, lambda said: "file" in said)
         assert first == {"file": '{"other": 1}' if there else None, "version": version(poll, looking, file)}, f"AGS-13: {first}"
         for n, entry in enumerate((None, "docs|1")):
-            poll.say(job, {"write": {"key": "login", "value": {"n": n}, **({"entry": entry} if entry else {})}})
-            said = poll.line(job, lambda said: True, after=1 + n)
+            agents.say(job, {"write": {"key": "login", "value": {"n": n}, **({"entry": entry} if entry else {})}})
+            said = agents.line(job, lambda said: True, after=1 + n)
             assert said == {"ok": True, "version": version(poll, looking, file)}, f"AGS-08: a write is answered {said}"
         assert json.loads(file.read_text()) == {**({"other": 1} if there else {}), "login": {"n": 0, "docs|1": {"n": 1}}}
-        poll.send({"end": job})
+        agents.send({"end": job})
     secret = f"secret-{os.urandom(12).hex()}"
     for how in ("a-link", "no-object"):
         file.unlink()
         elsewhere = written(home / "elsewhere.json", json.dumps({"login": secret}))
         file.symlink_to(elsewhere) if how == "a-link" else written(file, f'["{secret}"]')
         before = file.read_text()
-        job = poll.start("user-login", str(file), timeout=60)
-        first = poll.line(job, lambda said: "file" in said)
+        job = agents.start("user-login", str(file), timeout=60)
+        first = agents.line(job, lambda said: "file" in said)
         assert how != "a-link" or first.get("fixed", "").strip(), f"AGS-08: not said that a link is not written: {sorted(first)}"
-        poll.say(job, {"write": {"key": "login", "value": {}}})
-        said = poll.line(job, lambda said: "file" not in said)
+        agents.say(job, {"write": {"key": "login", "value": {}}})
+        said = agents.line(job, lambda said: "file" not in said)
         assert set(said) == {"error"} and not holds(said["error"], secret) and file.read_text() == before, f"AGS-08: {how}: {sorted(said)}"
-        poll.send({"end": job})
+        agents.send({"end": job})
 
 
 @pytest.mark.parametrize("through", ["itself", "a-link"])
-def test_USR_04_user_tree_and_user_login_give_nothing_of_the_sandboxs_own_places(executor, poll, home, settings, tmp_path, through):
+def test_USR_04_user_tree_and_user_login_give_nothing_of_the_sandboxs_own_places(agents_executor, agents, home, settings, tmp_path, through):
     """USR-04 (SVC-41): the paths are an agent's code's to say: one in the settings directory or among the services' keys and state, by itself or through a
     link, is refused by both jobs: they end with another status than 0, and what is there is in nothing they print."""
     secret = f"secret-{os.urandom(12).hex()}"
@@ -595,33 +610,33 @@ def test_USR_04_user_tree_and_user_login_give_nothing_of_the_sandboxs_own_places
             link.symlink_to(file)
             file = link
         for kind, path in (("user-tree", f"{file}/." if through == "a-link" else file), ("user-login", file / "kept.json")):
-            job = poll.start(kind, str(path), timeout=30)
-            assert until(lambda: poll.told.get(job, {}).get("last") or b"kept" in poll.told.get(job, {}).get("out", b""), 20, 0.05), f"{kind} {path} goes on"
-            said = poll.told[job]
+            job = agents.start(kind, str(path), timeout=30)
+            assert until(lambda: agents.told.get(job, {}).get("last") or b"kept" in agents.told.get(job, {}).get("out", b""), 20, 0.05), f"{kind} {path} goes on"
+            said = agents.told[job]
             assert said.get("exit") not in (0, None) and secret.encode() not in said["out"] + said["err"], f"USR-04: {kind} gives {path}: {said}"
 
 
-def test_USR_04_a_home_that_lies_in_the_settings_directory_is_no_exception(home, poll):
+def test_USR_04_a_home_that_lies_in_the_settings_directory_is_no_exception(home, agents):
     """USR-04 (SVC-41): the settings directory named by SANDBOX_SETTINGS_DIR holds the user's HOME, and so their agents' directories: both jobs refuse those like all else that is in
     it, saying which path, and nothing of what is there."""
     secret = f"secret-{os.urandom(12).hex()}"
     login = written(home / ".claude/.credentials.json", json.dumps({"k": secret}))
     with open(home / ENVIRONMENT, "a") as f:  # what the executor goes by (INST-90)
         f.write(f"SANDBOX_SETTINGS_DIR={home}\n")
-    with executing(home, poll):
+    with executing(home, agents):
         for kind, path in (("user-tree", login.parent), ("user-login", login)):
-            job = poll.start(kind, str(path), timeout=30)
-            assert until(lambda: poll.told.get(job, {}).get("last") or poll.told.get(job, {}).get("out"), 20, 0.05), f"{kind} {path} goes on"
-            said = poll.told[job]
+            job = agents.start(kind, str(path), timeout=30)
+            assert until(lambda: agents.told.get(job, {}).get("last") or agents.told.get(job, {}).get("out"), 20, 0.05), f"{kind} {path} goes on"
+            said = agents.told[job]
             assert said.get("exit") not in (0, None) and str(path) in said["err"].decode(), f"USR-04: {kind} {path}: {said.get('exit')}: {said['err'][-300:]}"
             assert secret.encode() not in said["out"] + said["err"], f"USR-04: {kind} gives {path}"
 
 
-def test_AGS_13_the_lock_goes_with_an_executor_that_is_killed(executor, poll, home):
+def test_AGS_13_the_lock_goes_with_an_executor_that_is_killed(agents_executor, agents, home):
     """AGS-13, "however it ended": the executor killed (SIGKILL) while the job holds the lock: it is free within seconds, for the user's own CLI."""
     file = written(home / ".claude/.credentials.json", '{"claudeAiOauth": {"accessToken": "a-login"}}')
-    job = poll.start("user-login", str(file), timeout=60)
-    assert poll.said(job, b"a-login", 20), f"AGS-13: the file is not given: {poll.told.get(job)}"
+    job = agents.start("user-login", str(file), timeout=60)
+    assert agents.said(job, b"a-login", 20), f"AGS-13: the file is not given: {agents.told.get(job)}"
     assert not free(file.parent)
-    executor.kill()
+    agents_executor.kill()
     assert until(lambda: free(file.parent), 10, 0.05), "AGS-13: the executor killed, its job holds the lock on"

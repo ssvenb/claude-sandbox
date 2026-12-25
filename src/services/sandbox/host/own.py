@@ -4,7 +4,7 @@ a network for each of its containers that has a way out.
 
     own = Own(service)                 the daemon (daemon.py): its `_ask` is the port's, in the service's HOME
     own.hand(run, who, volume)         `volume` is one the caller `who` was handed; own.holds(run, caller, volume)
-    own.mounts(run, caller, source, readonly)  whether it may mount that in a container it starts (SBX-42); own.answered(…)
+    own.mounts(run, caller, source, readonly)  whether it may mount that in a container it starts (SBX-42, SBX-50); own.answered(…)
     own.mirror(run, who, said)         the run's mirror, made or emptied for the first that asks (MIR-01, MIR-03, MIR-08)
     own.sweep(run, over, said)         the mirrors of runs that are over, removed (MIR-11)
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
@@ -28,6 +28,7 @@ from common.host import warning
 from orchestration.host.runtime import DATE, REPO
 from services.interface.wire import Error
 from services.sandbox.host import planned
+from services.sandbox.host.reach import Sockets
 from services.sandbox.host.spec import workload
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
@@ -57,8 +58,8 @@ class Own:
         self.service = service
         self.mirrors = threading.Lock()  # over which mirrors there are: a run's is not swept as it is made
 
-    def ask(self, run, op: str, args: dict):
-        return self.service._ask(run.args.get("env") if run is not None else None, op, args)
+    def ask(self, op: str, args: dict):
+        return self.service._ask(op, args)
 
     # --- whose a volume is (PLG-71) ----------------------------------------------------------------------
 
@@ -75,7 +76,7 @@ class Own:
         if caller.kind != "agent" or volume != f"home/{caller.name}/{run_id_of(run)}":
             return False
         try:
-            self.ask(run, "volume.path", {"name": volume})
+            self.ask("volume.path", {"name": volume})
             return True
         except Error:
             return False
@@ -89,14 +90,21 @@ class Own:
             mine[source] = mine.get(source, False) or not mount["readonly"]
 
     def mounts(self, run, caller, source: dict, readonly: bool) -> bool:
-        """SBX-42: whether the caller may mount `source`, a volume or a secret, in a container it starts: by what was handed
-        it, and nothing asked of the runtime."""
+        """SBX-42, SBX-50: whether the caller may mount `source` in a container it starts: by what was handed it, and nothing asked of the
+        runtime. A path of the host is one of the run's sockets' directories; elsewhere, one that plugin_spec answered it: a run's of
+        before stage 4's part 4.3b1."""
+        if "host_path" in source and (leads := self.sockets(run, source["host_path"])) is not None:
+            return leads
         volume = source.get("volume")
         if volume is not None and (volume == f"home/{run.args.get('agent')}/{run_id_of(run)}"
                                    or caller.identity in (run.state.get("volumes") or {}).get(volume, ())):
             return True
         writable = (run.state.get("answered") or {}).get(caller.identity, {}).get(json.dumps(source, sort_keys=True))
         return writable is not None and (readonly or writable)
+
+    def sockets(self, run, path: str) -> bool | None:
+        """Whether a path of the host leads to a directory of the run's sockets (reach.py)."""
+        return Sockets(self.service.dir.parent, run).has(path)
 
     # --- the mirror ------------------------------------------------------------------------------------------
 
@@ -109,37 +117,37 @@ class Own:
             with self.mirrors:
                 env = run.args.get("env") or {}
                 labels = {REPO: repo_name(env), **({DATE: env["RUN_DATE"]} if env.get("RUN_DATE") else {})}
-                there = next((v for v in self.ask(run, "volume.list", {}) if v["name"] == volume), None)
-                if there is not None and os.listdir(path := self.ask(run, "volume.path", {"name": volume})):
+                there = next((v for v in self.ask("volume.list", {}) if v["name"] == volume), None)
+                if there is not None and os.listdir(path := self.ask("volume.path", {"name": volume})):
                     # A clone refuses a target that is not empty: all that is lost is what the container before never pushed.
                     said("err", warning("workspace mirror", f"clearing {path} so the run can populate /workspace from scratch"))
                     try:
-                        self.ask(run, "volume.remove", {"name": volume})
+                        self.ask("volume.remove", {"name": volume})
                     except Error as e:
                         raise Error(e.kind, f"{path} has to be empty for the run to start: {e.message}") from None
                 if there is not None:
                     labels = there["labels"]  # the folder it was in (MIR-03)
-                self.ask(run, "volume.create", {"name": volume, "labels": labels})
+                self.ask("volume.create", {"name": volume, "labels": labels})
                 run.state["mirror"] = volume
-            said("out", f"📂 /workspace is mirrored to {self.ask(run, 'volume.path', {'name': volume})} on this machine")
+            said("out", f"📂 /workspace is mirrored to {self.ask('volume.path', {'name': volume})} on this machine")
         self.hand(run, who, volume)
         return volume, made
 
     def sweep(self, run, over, said) -> None:
         """Every mirror of a run whose RUN_ID is `over()`, asked again as each is removed."""
-        for volume in [v["name"] for v in self.ask(run, "volume.list", {}) if v["name"].startswith("workspace/")]:
+        for volume in [v["name"] for v in self.ask("volume.list", {}) if v["name"].startswith("workspace/")]:
             with self.mirrors:
                 if over(volume.partition("/")[2]):
                     self._remove(run, volume, said, ", the mirror of a run that is over")
 
     def _remove(self, run, volume: str, said, why: str = "") -> None:
         try:
-            path = self.ask(run, "volume.path", {"name": volume})
+            path = self.ask("volume.path", {"name": volume})
         except Error:
             return  # gone already
         said("out", f"🧹 Removing {path}{why}")
         try:
-            self.ask(run, "volume.remove", {"name": volume})
+            self.ask("volume.remove", {"name": volume})
         except Error as e:  # MIR-05: it names the directory, and how to remove it
             said("err", warning("sandbox", e.message))
             self.service.log.warning(f"run {run.id}: {e.message}")
@@ -149,7 +157,7 @@ class Own:
     def plugin_volume(self, run, caller, name: str) -> str:
         """Called with the run's lock held."""
         volume = f"plugin/{caller.name}/{run_id_of(run)}/{name}"
-        self.ask(run, "volume.create", {"name": volume})
+        self.ask("volume.create", {"name": volume})
         self.hand(run, caller.identity, volume)
         return volume
 
@@ -157,10 +165,10 @@ class Own:
         """Every volume of the run's plugins gone (SBX-37), and what the agent service left of its home copy, whoever wrote it (SBX-47); Error, once each
         was tried, where one is left."""
         plain, left = run_id.split("-", 1)[0], []
-        for volume in [v["name"] for v in self.ask(None, "volume.list", {})]:
+        for volume in [v["name"] for v in self.ask("volume.list", {})]:
             if volume.startswith(("plugin/", "home/")) and volume.split("/")[2] == plain:
                 try:
-                    self.ask(None, "volume.remove", {"name": volume})
+                    self.ask("volume.remove", {"name": volume})
                 except Error as e:
                     left.append(e.message)
         if left:
@@ -174,7 +182,7 @@ class Own:
         run.state.setdefault("files", []).append(secret)
         self.service.save(run)  # before it is there: whatever becomes of this daemon meanwhile, it is removed with the run
         for name, data in files.items():
-            self.ask(run, "secret.put", {"name": secret, "key": name, "data": data})
+            self.ask("secret.put", {"name": secret, "key": name, "data": data})
         return secret
 
     # --- networks ------------------------------------------------------------------------------------------------------
@@ -185,20 +193,20 @@ class Own:
     def network(self, run, container: str) -> str:
         """The outbound network of the run's container `container`, made where it is not there."""
         name = f"{run.id}-{hashlib.sha256(container.encode()).hexdigest()[:8]}-out"
-        self.ask(run, "network.create", {"name": name, "outbound": True, "labels": {
+        self.ask("network.create", {"name": name, "outbound": True, "labels": {
             RUN: run.id, HOME: self.home(), "claude-sandbox.container": container}})
         return name
 
     def drop_network(self, run, container: str) -> None:
-        self.ask(run, "network.remove", {"name": f"{run.id}-{hashlib.sha256(container.encode()).hexdigest()[:8]}-out"})
+        self.ask("network.remove", {"name": f"{run.id}-{hashlib.sha256(container.encode()).hexdigest()[:8]}-out"})
 
     def sweep_networks(self, is_open) -> None:
         """Every network of this HOME's whose run is not `is_open(run)`, which is asked as each is removed, that run held."""
-        for network in self.ask(None, "network.list", {"labels": {HOME: self.home()}}):
+        for network in self.ask("network.list", {"labels": {HOME: self.home()}}):
             run_id = network["labels"].get(RUN, "")
             with self.service.turn_of(run_id):
                 if not is_open(run_id):
-                    self.ask(None, "network.remove", {"name": network["name"]})
+                    self.ask("network.remove", {"name": network["name"]})
 
     # --- the run is over -------------------------------------------------------------------------------------------
 
@@ -207,12 +215,12 @@ class Own:
         if run.state.get("plan"):
             self._tried(run, "the files of its plan", lambda: planned.drop(self.service.run_dir(run.id)))
         for secret in run.state.get("files") or []:
-            self._tried(run, "the files its hooks passed", lambda: self.ask(run, "secret.remove", {"name": secret}))
+            self._tried(run, "the files its hooks passed", lambda: self.ask("secret.remove", {"name": secret}))
         if run.state.get("mirror"):
             with self.mirrors:
                 self._remove(run, f"workspace/{run_id_of(run)}", said)
-        self._tried(run, "its networks", lambda: [self.ask(run, "network.remove", {"name": n["name"]}) for n in self.ask(
-            run, "network.list", {"labels": {HOME: self.home(), RUN: run.id}})])
+        self._tried(run, "its networks", lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask(
+            "network.list", {"labels": {HOME: self.home(), RUN: run.id}})])
 
     def _tried(self, run, what: str, fn) -> None:
         try:

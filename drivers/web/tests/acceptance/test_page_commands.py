@@ -5,7 +5,7 @@ server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=
 The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
 runs only from the checkout the server and the executors run from) with a plugin of the test's own ("pages") beside
 the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" runs run 0a1b2c, open on the sandbox service with its executor (vscode_run.py: page commands
-run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
+run under it, SBX-22), whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c, of which a command is told nothing. Each of the plugin's commands logs that it
 ran."""
 import json
 import os
@@ -69,7 +69,7 @@ while True:
 '''
 
 SCRIPTS = {
-    "where.sh": 'echo "where $PWD" >> "{log}"\nprintf \'{{"cwd": "%s", "run": "%s"}}\\n\' "$PWD" "$WEB_RUN_ID"\n',
+    "where.sh": 'echo "where $PWD" >> "{log}"\nprintf \'{{"cwd": "%s", "listed": "%s", "run": "%s"}}\\n\' "$PWD" "$(ls -A)" "$WEB_RUN_ID"\n',
     "echo.sh": 'echo "echo $*" >> "{log}"\npython3 -c \'import json, sys; print(json.dumps({{"argv": sys.argv[1:]}}))\' "$@"\n',
     "slow.sh": 'echo "slow" >> "{log}"\nsleep 25\necho \'{{"late": true}}\'\n',
     "nojson.sh": 'echo "nojson" >> "{log}"\necho "this is no JSON"\n',
@@ -172,11 +172,15 @@ def pages(tmp_path, ui_dist):
     leave(env)
 
 
-def test_MIR_07_a_page_command_runs_in_the_runs_mirror_with_its_run_id_and_answers_its_json(pages):
-    """MIR-07: run in the run's mirror, WEB_RUN_ID the run's, its JSON the answer."""
+def test_MIR_07_a_page_command_runs_in_an_empty_directory_with_its_run_id_and_answers_its_json(pages):
+    """MIR-07: run with WEB_RUN_ID the run's, its JSON the answer; its directory is empty and none of the mirror's, though the agent has something there."""
+    pages.ask("where")  # its session runs, and its mirror is there
+    (pages.mirror / "of-the-agent").write_text("planted")
     status, said = pages.ask("where")
     assert status == 200, said
-    assert said["result"] == {"cwd": str(pages.mirror), "run": "0a1b2c"}, said
+    cwd = said["result"].pop("cwd")
+    assert said["result"] == {"listed": "", "run": "0a1b2c"}, said
+    assert not os.path.realpath(cwd).startswith(os.path.realpath(pages.mirror.parent)), f"MIR-07: it runs in {cwd}"
 
 
 @pytest.mark.parametrize("arg", ["--diff", "-rf x", "a b; rm -rf /", "$(touch pwned)"])

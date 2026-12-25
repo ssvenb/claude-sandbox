@@ -2,6 +2,7 @@
 (USR-04, USR-05, USR-09), run as the executor runs them: the job command, its input, its output."""
 import base64
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -55,6 +56,78 @@ def test_a_watched_file_is_read_again_only_where_it_may_have_changed(tmp_path, m
     assert watched.look() and watched.version == versions.version(file) and not watched.look()
     file.unlink()
     assert watched.look() and watched.version is None and not watched.look()
+
+
+@pytest.fixture
+def between(monkeypatch):
+    """between(change, times=1): `change()` made as a file's times were taken and its content is about to be read, so many times over; the list of the readings so far."""
+    real, read = versions.hashlib.file_digest, []
+
+    def set_(change, times=1):
+        def digest(file, name):
+            read.append(file.fileno())
+            if len(read) <= times:
+                change()
+            return real(file, name)
+        monkeypatch.setattr(versions.hashlib, "file_digest", digest)
+        return read
+    return set_
+
+
+def replace(file, text):
+    beside = file.with_name("beside")
+    beside.write_text(text)
+    os.replace(beside, file)
+
+
+@pytest.mark.parametrize("change", [replace, lambda file, text: file.write_text(text)], ids=["replaced", "written in place"])
+def test_USR_05_a_version_is_one_reading_though_the_file_changes_within_it(tmp_path, between, change):
+    """Regression: the times were the file's of before and the digest the new one's: a version no file ever had, told as a change, and the right one after it as another."""
+    file = tmp_path / "f"
+    file.write_text("as it was")
+    watched = versions.Watched(file)
+    file.write_text("another")
+    between(lambda: (time.sleep(0.02), change(file, "changed within")))
+    assert watched.look()
+    told = watched.version
+    assert told == versions.version(file) and told[-1] == hashlib.sha256(b"changed within").hexdigest()
+    assert not watched.look()  # told once
+
+
+def test_a_file_that_changes_at_each_reading_is_read_a_few_times_and_no_more(tmp_path, between):
+    """What its last reading gave is told; the next look finds it changed again."""
+    file, n = tmp_path / "f", iter(range(1000))
+    file.write_text("x")
+    read = between(lambda: replace(file, f"{next(n)}"), times=1000)
+    assert versions.version(file) is not None and 1 < len(read) <= 10
+
+
+def test_a_file_that_goes_or_comes_within_the_reading_has_the_version_it_has_then(tmp_path, between, monkeypatch):
+    file = tmp_path / "f"
+    file.write_text("x")
+    between(file.unlink)
+    assert versions.version(file) is None
+    monkeypatch.undo()
+    real, came = os.open, []
+
+    def opened(path, *how, **more):
+        if not came and str(path) == str(file):
+            came.append(file.write_text("made"))
+            raise FileNotFoundError(str(path))
+        return real(path, *how, **more)
+    monkeypatch.setattr(versions.os, "open", opened)
+    assert versions.version(file)[-1] == hashlib.sha256(b"made").hexdigest()
+
+
+def test_what_cannot_be_read_or_is_no_file_has_a_version_without_a_digest_and_leaves_nothing_open(tmp_path):
+    fifo, private, before = tmp_path / "fifo", tmp_path / "private", len(os.listdir("/proc/self/fd"))
+    os.mkfifo(fifo)
+    private.write_text("x")
+    private.chmod(0)
+    for path in (tmp_path, fifo, *([private] if os.getuid() else [])):
+        found = versions.version(path)
+        assert found[-1] is None and found[:-1] == versions._marks(os.stat(path)), path
+    assert len(os.listdir("/proc/self/fd")) == before
 
 
 # --- user-files ---------------------------------------------------------------------------------------------

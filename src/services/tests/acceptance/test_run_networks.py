@@ -281,6 +281,9 @@ def test_NET_08_a_run_whose_network_cannot_be_made_stops_with_the_ports_message_
     the run stops with an error message, the runtime port's (which names the range), before its agent's container
     starts; what it made is removed."""
     runs.cred.sb.env[running.RANGE] = runs.held.first(28 - free)
+    service = runs.cred.service.sandbox
+    service.env[running.RANGE] = runs.held.first(28 - free)  # the range is the service's to know, whatever the run's environment says (RTM-02)
+    service.start()
     taken = f"nt-taken-{os.urandom(3).hex()}"
     real_docker.docker("network", "create", "--subnet", runs.held.first(28), taken)
     try:

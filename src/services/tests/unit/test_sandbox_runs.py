@@ -218,7 +218,7 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     """Regression: close_run answered at once, and a daemon that stopped then never asked for their removal."""
     going, gone = threading.Event(), threading.Event()
 
-    def ask(env, op, args, **how):
+    def ask(op, args, **how):
         if op.endswith(".list"):  # the sweep of mirrors as the run opens, its networks as it closes: none
             return []
         going.set()
@@ -483,11 +483,11 @@ def paged(sb):
     return sb
 
 
-def test_SBX_22_a_page_command_is_a_job_of_the_runs_as_the_plugin_in_the_runs_mirror(paged):
+def test_SBX_22_a_page_command_is_a_job_of_the_runs_as_the_plugin_told_nothing_of_the_mirror(paged):
     for arg, args in ((None, ["p", "diff"]), ("x y", ["p", "diff", "x y"])):
         asking = asked(paged.driver.page_command, RUN, "p", "diff", arg)
         job = paged.e.job()
-        assert (job["kind"], job["args"], json.loads(job["input"]), job["timeout"]) == ("page-command", args, {"mirror": str(paged.mirror)}, 20)
+        assert (job["kind"], job["args"], job.get("input"), job["timeout"]) == ("page-command", args, None, 20)
         assert set(job["tokens"]) == {f"plugin:p@{RUN}"} and job["env"]["RUN_ID"] == "0a1b2c"
         paged.e.answer(job, {"ok": {"files": []}})
         assert asking.get() == {"files": []}

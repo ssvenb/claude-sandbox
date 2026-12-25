@@ -14,7 +14,7 @@ import pytest
 
 from support.harness import FakeDocker
 
-from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, needs_services, token, until
+from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, hand_docker, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -445,7 +445,9 @@ def test_SBX_26_a_run_started_again_waits_for_the_job_of_before_to_have_ended(cr
         os.killpg(first.pid, signal.SIGKILL)
         assert until(lambda: entries(cred, "exit"), 40), "SBX-04: the on_exit hook never ran"
         argv = [*cred.copy.command, "--run-id", cred.sb.env["RUN_ID"]]
-        env = cred.sb._env({"LOG": str(log), "UP": str(cred.sb.tmp / "up2"), "SEEN": str(cred.sb.tmp / "seen2.json")})
+        its = {"LOG": str(log), "UP": str(cred.sb.tmp / "up2"), "SEEN": str(cred.sb.tmp / "seen2.json")}
+        hand_docker(cred.sb, its)  # its container is not held
+        env = cred.sb._env(its)
         second = subprocess.run(argv, cwd=cred.sb.cwd, env=env, capture_output=True, text=True, timeout=180)
         assert second.returncode == 0, second.stdout + second.stderr
         [exited] = entries(cred, "exited")

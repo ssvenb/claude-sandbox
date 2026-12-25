@@ -4,12 +4,15 @@ import base64
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from acceptance.services import Wire, address_of, token
 from interfaces.service.host import sandbox as client
 from services.sandbox.host import daemon, sessions
+
+CTL = sessions.Session._ctl  # the real one
 
 
 @pytest.fixture
@@ -308,3 +311,22 @@ def test_a_summary_keeps_the_whole_title_and_the_whole_last_message(served):
     say(p, {"type": "ready", "agent": "claude"}, {"type": "text", "id": "a", "text": "said " * 200})
     got = served.client.get(p.id)
     assert got["title"] == " ".join(["ask"] * 80) and got["said"] == " ".join(["said"] * 200)
+
+
+def test_a_holder_is_told_what_was_there_for_it_as_the_daemon_stops(served, monkeypatch):
+    """Regression: the stream ended with the daemon, and what was still in its queue was lost: a prompt accepted right before."""
+    monkeypatch.setattr(daemon, "LIVE", 0.05)
+    svc, (_, one) = served, started(served)
+    monkeypatch.setattr(sessions.Session, "_ctl", CTL)
+    call = SimpleNamespace(caller=SimpleNamespace(identity=f"holder@{one.id}"), closed=threading.Event())
+    told = svc.hold_session(call, one.id, 0)
+    assert next(told) == {"from": 0}
+    say(one, {"type": "ready", "agent": "a"})  # one whose bridge confirms nothing: it is not sent again
+    one.prompt("right before")
+    svc.stopping.set()
+    assert json.loads(base64.b64decode(next(told)["in"]))["text"] == "right before"
+    over = threading.Thread(target=svc.sessions.hand_over, args=(5,), daemon=True)
+    over.start()
+    assert next(told, None) is None
+    over.join(5)
+    assert not over.is_alive()

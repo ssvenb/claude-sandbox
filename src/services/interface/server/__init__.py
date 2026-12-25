@@ -319,7 +319,7 @@ class Service:
     back after a restart: `restored`), its closing (SVC-35) and its deletion for good (SVC-36). What it keeps
     it keeps in its `namespace`, asked through `kept`; one with `has_jobs` has a job executor run them (`jobs`)."""
 
-    ON_HOST = False  # a process of the host, not of a container of the stack: the sandbox service, until stage 4's part 4.3b
+    ON_HOST = False  # a process of the host, not of a container of the stack: the sandbox service, until stage 4's part 4.3b2
 
     def __init__(self, name: str, run_args: dict | None = None, log=None, has_jobs: bool = False):
         self.name = name

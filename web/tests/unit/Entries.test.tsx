@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Entries } from '@ui/components/chat/Entries';
 import { Transcript } from '@ui/lib/transcript';
 import { inChat } from './chat';
@@ -28,16 +28,57 @@ describe('Entries', () => {
     expect(container.querySelector('.think')!.textContent).toBe('Thought');
   });
 
-  it("shows a message on its way, one queued, and the pictures and files it carries", () => {
+  it('shows a message on its way, and the pictures and files it carries', () => {
     const log = column(t => {
       t.outgoing('n1', 'Going', [{ type: 'image/png', data: 'eA==' }], ['a.txt']);
-      t.handle({ type: 'user', text: 'Waiting', queued: true });
     });
     const { container } = inChat(<Entries list={log} />);
     expect(container.querySelector('.you.sending img')).toBeTruthy();
     expect(container.querySelector('.you.sending .file')!.textContent).toBe('a.txt');
     expect(screen.getByRole('status').textContent).toBe('Sending…');
-    expect(container.querySelector('.you.queued')!.textContent).toBe('Waiting');
+  });
+
+  describe('a message the agent does not have (WEB-333)', () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const said = (container: HTMLElement) => container.querySelector('.you + .sent-state[role=status]')?.textContent;
+
+    it('is shown as waiting once 2 s have passed, and no more once it has it', () => {
+      vi.useFakeTimers();
+      const t = new Transcript();
+      t.handle({ type: 'user', id: 'u1', text: 'Hi', queued: true });
+      const { container, again } = inChat(<Entries list={t.log} />);
+      act(() => { vi.advanceTimersByTime(1900); });
+      expect(said(container)).toBeUndefined();
+      expect(container.querySelector('.you')!.className).toBe('you');
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(said(container)).toBe('Waiting');
+      expect(container.querySelector('.you.queued')!.textContent).toBe('Hi');
+      t.handle({ type: 'sent', id: 'u1' });
+      again(<Entries list={t.log} />);
+      expect(said(container)).toBeUndefined();
+    });
+
+    it('is never shown as waiting where the agent has it sooner', () => {
+      vi.useFakeTimers();
+      const t = new Transcript();
+      t.handle({ type: 'user', id: 'u1', text: 'Hi', queued: true });
+      const { container, again } = inChat(<Entries list={t.log} />);
+      act(() => { vi.advanceTimersByTime(500); });
+      t.handle({ type: 'sent', id: 'u1' });
+      again(<Entries list={t.log} />);
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(said(container)).toBeUndefined();
+    });
+
+    it('is shown as not delivered once the session ended without it, as it ends and in a page loaded later', () => {
+      const t = new Transcript();
+      t.handle({ type: 'user', id: 'u1', text: 'Hi', queued: true });
+      t.handle({ type: 'undelivered', id: 'u1' });
+      t.handle({ type: 'exit', code: 0 });
+      expect(said(inChat(<Entries list={t.log} />).container)).toBe('Not delivered');
+      const later = column(t => t.handle({ type: 'user', id: 'u1', text: 'Hi', undelivered: true }));
+      expect(said(inChat(<Entries list={later} />).container)).toBe('Not delivered');
+    });
   });
 
   it('marks a message that could not be sent, and offers to send it again or change it', () => {

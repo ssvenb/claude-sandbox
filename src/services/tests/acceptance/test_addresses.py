@@ -87,7 +87,7 @@ def listening(pid: int) -> tuple[set, set]:
 # --- SVC-71, SVC-12 ----------------------------------------------------------------------------------
 
 EVERY = {"0.0.0.0", "::"}  # every address of the machine, or the container, it runs in
-IN_THE_STACK = [n for n in SERVICES if n != "sandbox"]  # until stage 4's part 4.3b the sandbox service is a systemd user unit
+IN_THE_STACK = [n for n in SERVICES if n != "sandbox"]  # until stage 4's part 4.3b2 the sandbox service is a systemd user unit
 
 
 @pytest.mark.parametrize("name", IN_THE_STACK)

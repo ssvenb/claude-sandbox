@@ -357,7 +357,7 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
     (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
 ])
 def test_without_a_safe_environment_file_the_sandbox_service_does_not_start(short_tmp, own_block, spoil, message):  # noqa: F811  the fixture, by name
-    """It is a process of the host, whose environment the file gives (until stage 4's part 4.3b); the services in containers take none of theirs from it."""
+    """It is a process of the host, whose environment the file gives (until stage 4's part 4.3b2); the services in containers take none of theirs from it."""
     import re
     prepare(short_tmp, {"PATH": os.environ["PATH"]})
     spoil(short_tmp / ".config/claude-sandbox/environment")

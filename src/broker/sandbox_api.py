@@ -479,9 +479,10 @@ def images_argv(a):
 
 def removable(i, owner):
     """Whether image.remove may remove an image (`docker image inspect`'s JSON): one the sandbox's
-    run built, the caller's (`owner`) or no one's (built before images had owners)."""
+    run built, the caller's (`owner`) or no one's (built before images had owners); and one built through this API for the caller that
+    has lost its name (what a plugin had built and may not have, SBX-51)."""
     labels = (i.get("Config") or {}).get("Labels") or {}
-    return INPUTS in labels and labels.get(OWNER, str(owner)) == str(owner)
+    return INPUTS in labels and labels.get(OWNER, str(owner)) == str(owner) or labels.get(OWNER) == str(owner) and not i.get("RepoTags")
 
 
 # --- what comes back: Docker's JSON, cut down to what the API says -------------------------------

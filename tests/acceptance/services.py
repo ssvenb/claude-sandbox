@@ -88,12 +88,12 @@ POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/servi
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
-SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b
+SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b2
 
 
 def where_to_look(name: str) -> list[str]:
     """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal
-    (STK-11); of the sandbox service, until part 4.3b, its user unit's."""
+    (STK-11); of the sandbox service, until part 4.3b2, its user unit's."""
     return [f"systemctl --user status {SANDBOX_UNIT}"] if name == "sandbox" else \
         ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
 
@@ -742,6 +742,60 @@ def drop_holds() -> None:
         HOLDS.popitem()[1].let_go()
 
 
+# --- a stand-in docker's own variables ---------------------------------------------------------------------------
+
+def handed_to_docker(sb) -> str:
+    """What a snippet of the stand-in docker (support.harness's `sb.docker(on_start=…)`) begins with, to have the variables `hand_docker` was given last. The sandbox service starts `docker` with its own environment and never with a
+    run's (RTM-02), so what a test says to the container of one run it cannot say in that run's environment."""
+    return f'[ ! -e "{sb.tmp}/docker.env" ] || . "{sb.tmp}/docker.env"\n'
+
+
+def hand_docker(sb, env: dict) -> None:
+    """The variables `env` for the snippets that begin with handed_to_docker()."""
+    new = sb.tmp / "docker.env.new"
+    new.write_text("".join(f"export {name}={shlex.quote(str(value))}\n" for name, value in env.items() if value is not None))
+    new.replace(sb.tmp / "docker.env")
+
+
+class ServicesDocker:
+    """The Docker that the services of a test find in their own environment, which is what the runtime port goes by and never a run's (RTM-02): a test makes its stand-in docker (`sb.docker(…)`) or broker (broker_stub.py) when it likes, also
+    once the services run, and another later. So theirs are links in a directory of their own, which lead to the ones the test has made last; nowhere until then. A test whose services are to use this machine's own Docker takes DOCKER_HOST out of
+    `sb`'s environment after `sb.docker()` (test_run_networks.py): then nothing of this is in theirs."""
+
+    def __init__(self, sb):
+        self.sb, self.folder = sb, Path(tempfile.mkdtemp(prefix="dk-", dir="/tmp"))
+        self.engine, self.broker = self.folder / "docker.sock", self.folder / "broker.sock"
+        made = sb.docker
+
+        def docker(*args, **how):
+            for tries in range(100):
+                try:
+                    fake = made(*args, **how)
+                    break
+                except FileExistsError:  # what a service still has the one before do was written into its directory as it was cleared away
+                    if tries == 99:
+                        raise
+                    time.sleep(0.05)
+            self.leads(self.engine, sb.env["DOCKER_HOST"].removeprefix("unix://"))
+            return fake
+        sb.docker, sb.services_docker = docker, self
+
+    def leads(self, link: Path, to) -> None:
+        new = link.with_suffix(".new")
+        new.symlink_to(to)
+        new.replace(link)
+
+    def env(self) -> dict:
+        if "FAKE_DOCKER" in self.sb.env and "DOCKER_HOST" not in self.sb.env:
+            return {}
+        if self.sb.env.get("CLAUDE_SANDBOX_BROKER"):
+            self.leads(self.broker, self.sb.env["CLAUDE_SANDBOX_BROKER"])
+        return {"FAKE_DOCKER": str(self.sb.tmp / "fake-docker"), "DOCKER_HOST": f"unix://{self.engine}", "CLAUDE_SANDBOX_BROKER": str(self.broker)}
+
+    def close(self) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
 # --- where a secret must not be --------------------------------------------------------------------------------
 
 def holds(text: str, secret: str) -> bool:
@@ -1184,6 +1238,7 @@ class Pending:
         self.poll, self.credproxy, self.executor = None, None, None
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
+        self.docker = ServicesDocker(sb)
 
     @property
     def daemons(self) -> list:
@@ -1196,7 +1251,7 @@ class Pending:
         return [*self.daemons, *([self.executor] if self.executor is not None else [])]
 
     def start(self, wait: bool = False) -> None:
-        env = self.sb._env(self.extra)
+        env = self.sb._env({**self.docker.env(), **self.extra})
         home = Path(env["HOME"])
         apart(home, env)
         folder = data_folder(self.root)
@@ -1218,6 +1273,7 @@ class Pending:
     def stop(self) -> None:
         for d in self.processes:
             d.stop()
+        self.docker.close()
 
     def polling_again(self, env: dict) -> None:
         """The polling service and the user's job executor, which runs its jobs with its own environment (POLL-21), stopped

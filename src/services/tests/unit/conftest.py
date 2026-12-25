@@ -54,8 +54,13 @@ def serve(env, monkeypatch):
         threading.Thread(target=service.serve, daemon=True).start()
         return service
     yield start
+    def over(*args, **more):
+        raise Error("failed", "the test is over")
     for service in reversed(started):
         service.stop()
+        for name in ("ask", "_ask"):  # what still ends of its runs, a minute later in the middle of another test, asks this machine's Docker nothing
+            if hasattr(service, name):
+                setattr(service, name, over)
 
 
 class Played:

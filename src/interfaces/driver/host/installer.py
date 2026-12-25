@@ -334,7 +334,7 @@ def exec_start(command: str, args=()) -> str:
 
 
 def service_unit(name: str) -> str:
-    """The systemd user unit of the service `name`: the sandbox service's, until stage 4's part 4.3b; the others', which run in the
+    """The systemd user unit of the service `name`: the sandbox service's, until stage 4's part 4.3b2; the others', which run in the
     stack, an earlier version's (STK-12)."""
     return f"claude-sandbox-{name}.service"
 
@@ -466,7 +466,7 @@ def write(path: Path, text: str) -> bool:
     return True
 
 
-ON_HOST = "sandbox"  # the one service that is a user unit still, until stage 4's part 4.3b: the others are the stack's (STK-01)
+ON_HOST = "sandbox"  # the one service that is a user unit still, until stage 4's part 4.3b2: the others are the stack's (STK-01)
 STACK = "src/orchestration/host/stack.py"  # the runtime's part of the stack: the host image, and root's broker asked
 ANSWERING = "src/interfaces/driver/host/answering.py"  # whether each service answers (STK-06)
 EXECUTOR = {"name": "claude-sandbox-jobs.service", "after": [],  # JOB-03: the user's job executor, of no manifest

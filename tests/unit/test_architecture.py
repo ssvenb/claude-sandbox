@@ -465,7 +465,7 @@ def opened_containers(text: str) -> list[str]:
                 wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
             elif has.get(key) != wanted[key]:
                 wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
-    for name in sorted(set(file["services"]) ^ (set(wire.SERVICES) - {"sandbox"})):  # the sandbox service: from stage 4's part 4.3b on
+    for name in sorted(set(file["services"]) ^ (set(wire.SERVICES) - {"sandbox"})):  # the sandbox service: from stage 4's part 4.3b2 on
         wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
     if list(file["networks"]) != ["services"] or set(file["networks"]["services"]) != {"labels", "ipam"}:
         wrong.append(f"networks: {json.dumps(file['networks'])}: the stack is on the one network `services`, an ordinary one")

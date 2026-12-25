@@ -44,7 +44,7 @@ class TimedOut(Error):
 
 def look(service: str) -> str:
     """The commands that say more of a service that does not answer (SVC-08): of one of the stack, root's unit and the service's own
-    lines in the host's journal; of the sandbox service, until stage 4's part 4.3b, its user unit."""
+    lines in the host's journal; of the sandbox service, until stage 4's part 4.3b2, its user unit."""
     if service == "sandbox":
         return f"systemctl --user status claude-sandbox-{service}.service"
     return f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{service}"

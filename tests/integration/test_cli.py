@@ -111,8 +111,8 @@ import select  # noqa: E402
 import termios  # noqa: E402
 
 # The agent in its container, stood in for (fake docker's attached start): it says it is up, says
-# back what it is told, and leaves with status 5 when told "bye".
-AGENT = 'echo "agent up in $(stty size)"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
+# back what it is told, and leaves with status 5 when told "bye". The size of its terminal reaches it once it is attached to.
+AGENT = 'until [ "$(stty size)" != "0 0" ]; do sleep 0.02; done; echo "agent up in $(stty size)"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
 
@@ -281,6 +281,14 @@ class Held:
         self.asked.append(("terminal", args, how))
         return {"session": {"id": "sess0000", "run_id": how["run_id"], "exit": None}, "new": self.new}
 
+    def chat(self, args, **how):
+        self.asked.append(("chat", args, how))
+        return {"session": {"id": "sess0000", "run_id": how["run_id"], "exit": None}, "new": self.new}
+
+    def wait(self, sid):
+        self.asked.append(("wait", sid))
+        return 4
+
     def find(self, name):
         return sessions.Sessions.find(self, name)
 
@@ -321,7 +329,7 @@ def test_a_run_in_a_terminal_is_started_as_a_session_under_an_id_of_its_own_and_
     [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
     assert args == ["--project", "app", "--role", "coder", "--task", "fix it", "--run-id", "0a1b2c"]  # the id it is found by later
     assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100],
-                   "group": "", "parent": "", "sets": {}}
+                   "group": "", "parent": ""}
     assert at_a_terminal.attached == [("sess0000", {"redraw": False})] and at_a_terminal.ran == []
     assert at_a_terminal.held.asked[-1] == ("remove", "sess0000")  # its end was seen here
     assert capsys.readouterr().err == ""
@@ -346,9 +354,13 @@ def test_without_a_terminal_a_run_is_refused(at_a_terminal, argv, capsys):
     assert "run.sh needs a terminal" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["--project", "app", "--run-id", "0a1b2c", "--chat"]])
-def test_a_sessions_own_process_is_this_process_even_in_a_terminal(at_a_terminal, argv):
-    assert cli.main(argv) == 7 and at_a_terminal.ran == [argv] and at_a_terminal.held.asked == []
+@pytest.mark.parametrize("tty", [True, False])
+def test_INST_111_a_chat_is_a_session_nothing_is_attached_to(at_a_terminal, capsys, tty):
+    """In a terminal or not: its id printed, then waited for."""
+    at_a_terminal.tty = tty
+    assert cli.main(["--project", "app", "--run-id", "0a1b2c", "--chat"]) == 4
+    assert [a[0] for a in at_a_terminal.held.asked] == ["chat", "wait"] and at_a_terminal.attached == [] and at_a_terminal.ran == []
+    assert capsys.readouterr().out == "sess0000\n"
 
 
 def test_a_killed_runs_status_is_128_more_than_its_signal(at_a_terminal):

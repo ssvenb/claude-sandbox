@@ -121,7 +121,9 @@ def routes_of(run):
 
 
 def auth_file(sb, entries):
-    path = sb.tmp / "auth.json"
+    """In a settings directory of its own, beside HOME: nothing in it is read for an agent (USR-04)."""
+    path = sb.tmp / "settings/auth.json"
+    path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(entries))
     path.chmod(0o600)
     return path

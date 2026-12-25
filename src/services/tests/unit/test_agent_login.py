@@ -98,6 +98,7 @@ def test_AGS_08_nothing_is_written_by_who_does_not_hold_the_lock(svc):
             with pytest.raises(Error, match="does not hold the lock") as e:
                 who.agent_login_put(str(path), "claudeAiOauth", {"accessToken": "new"})
             assert e.value.kind == "refused"
+    assert until(lambda: not svc.service.locks, 10)
     with pytest.raises(Error, match="does not hold the lock"):  # nor by who has let it go
         svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
     assert json.loads(svc.login.read_text())["claudeAiOauth"] == {"accessToken": "old"}

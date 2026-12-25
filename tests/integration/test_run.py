@@ -32,11 +32,13 @@ BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth
 def run_sh(sb, short_tmp):
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
-    auth = sb.tmp / "auth.json"
+    settings = sb.tmp / "settings"  # the settings directory (SET-31), beside HOME: auth.json, and where sb.config writes
+    settings.mkdir()
+    auth = settings / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"},
                                 "max": {"type": "claude-token", "token": "oauth-tok"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # the settings directory (SET-31): auth.json, and where sb.config writes
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
     command = runs.command()
 
     def run(*args, config=BASE, timeout=60, **env):
@@ -90,7 +92,7 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run
-    assert calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
+    assert calls(done, "start") == [["start", f"{1:064x}"]]  # detached: what it prints is its log's (SBX-10, RTM-17)
     # A network of its own, not Docker's shared bridge (NET-04), and publishes nothing.
     assert re.fullmatch(rf"cs-{os.getuid()}-\S+-out", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
@@ -152,31 +154,31 @@ def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
 
 def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
     """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
-    import fcntl
-    lock = sb.home / ".local/state/claude-sandbox/build.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    held = open(lock, "w")
-    fcntl.flock(held, fcntl.LOCK_EX)
+    go = tmp_path / "go"
+    sb.docker(on_build=f'while [ ! -e "{go}" ]; do sleep 0.05; done\n')
     sb.config(BASE)
-    out = open(tmp_path / "out", "w")
-    proc = subprocess.Popen(runs.command(), cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
-    try:
-        for _ in range(300):
-            if "Waiting for another session's image build" in (tmp_path / "out").read_text():
-                break
+    docker, outs, procs = FakeDocker(sb.tmp / "fake-docker"), [tmp_path / "one", tmp_path / "two"], []
+
+    def until(test):
+        for _ in range(600):
+            if test():
+                return
             time.sleep(0.1)
-        else:
-            raise AssertionError((tmp_path / "out").read_text())
-        docker = FakeDocker(sb.tmp / "fake-docker")
-        assert docker.calls("build") == []
-        held.close()  # the other build is done
-        assert proc.wait(timeout=60) == 0, (tmp_path / "out").read_text()
+        raise AssertionError([out.read_text() for out in outs])
+    try:
+        for out in outs:
+            with open(out, "w") as f:
+                procs.append(subprocess.Popen(runs.command(), cwd=sb.cwd, env=sb._env({}), stdout=f, stderr=subprocess.STDOUT))
+            until(lambda out=out: "Building the image" in outs[0].read_text() and (out is outs[0] or "Waiting for another session's image build" in out.read_text()))
         assert len(docker.calls("build")) == 1
+        go.write_text("")  # the first build is done
+        assert [p.wait(timeout=60) for p in procs] == [0, 0], [out.read_text() for out in outs]
+        assert len(docker.calls("build")) == 1 and "Image up to date" in outs[1].read_text()  # the same image: there by then
     finally:
-        held.close()
-        if proc.poll() is None:
-            proc.kill()
-        out.close()
+        go.write_text("")
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
 
 
 def test_an_image_nothing_changed_for_is_not_built_again(sb, run_sh):
@@ -201,9 +203,9 @@ def test_the_container_exit_status_is_the_runs(sb, run_sh):
     assert run_sh().returncode == 5
 
 
-def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tmp):
-    """The web UI stops a session with a SIGHUP to its process group: the stage's exit hooks run
-    (the credential proxies stop), while `docker run` is left to the `docker rm` that follows."""
+def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
+    """A session that is stopped is hung up on, its process group and all: the stage's exit hooks run (the credential
+    proxies stop) though the container takes no notice of the signal, and it is removed with the run."""
     started = sb.tmp / "started"
     sb.docker(on_start=f'trap "" HUP; echo $$ >"{started}"; sleep 30\n')
     with socket.socket() as s:
@@ -213,9 +215,8 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
     config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
-    # Files, not pipes: the docker client, left running, would hold a pipe open past run.sh.
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -229,7 +230,7 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
         assert not any(os.path.exists(f) for f in route_sets)  # the stage's exit hooks stopped them
-        os.kill(int(started.read_text()), 0)  # the docker client is still there
+        assert ["rm", "--force", f"{1:064x}"] in FakeDocker(sb.tmp / "fake-docker").calls()
     finally:
         if started.exists() and started.read_text().strip():
             try:
@@ -246,7 +247,7 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     """`--project NAME`: projects/NAME.json of the settings directory (SET-31, CFG-01) is its config,
     and its repo (a git URL, its `repo`: CFG-04), not the directory run.sh was started in, is the one the
     agent works on."""
-    listing = sb.tmp / "projects"
+    listing = sb.tmp / "settings/projects"
     listing.mkdir(parents=True)
     # vs-code names its mirror after the repo; git-workspace, switched on, clones it (GW-01).
     plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"enabled": True}}
@@ -267,8 +268,8 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     (root / "token-auth").unlink()
     shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
     (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "ya29.for-$GCP_SERVICE_ACCOUNT"\n')
-    auth = json.loads((sb.tmp / "auth.json").read_text())
-    (sb.tmp / "auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
+    auth = json.loads((sb.tmp / "settings/auth.json").read_text())
+    (sb.tmp / "settings/auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
                                                                    "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
     config = json.loads(json.dumps(BASE))
     config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
@@ -405,9 +406,10 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["py-demo"] = {"enabled": True}
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes (SET-31)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp / "settings")  # auth.json, and where sb.config writes (SET-31)
     sb.config(config)
-    auth = sb.tmp / "auth.json"
+    auth = sb.tmp / "settings/auth.json"
+    auth.parent.mkdir(exist_ok=True)
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
@@ -465,9 +467,10 @@ def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the
     root = python_plugins(sb, **{"hung": {"plugin.py": HUNG.replace("BLOCK", BLOCKS[block])}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["hung"] = {"enabled": True}
-    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes (SET-31)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp / "settings")  # auth.json, and where sb.config writes (SET-31)
     sb.config(config)
-    auth = sb.tmp / "auth.json"
+    auth = sb.tmp / "settings/auth.json"
+    auth.parent.mkdir(exist_ok=True)
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
     env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
-from acceptance.services import needs_services
+from acceptance.services import hand_docker, handed_to_docker, needs_services
 from acceptance.services import settings_of
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
@@ -110,7 +110,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
+    sb.docker(on_start=handed_to_docker(sb) + f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
               on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
 
     def go(*names, popen=False, config=None, **env):
@@ -118,6 +118,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
         for name in ("log.jsonl", "seen.json", "built", "up"):
             (sb.tmp / name).unlink(missing_ok=True)
         sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        hand_docker(sb, env)
         argv = [*copy.command, "--run-id", sb.env["RUN_ID"]]  # the run's RUN_ID, which (with its directory's digest) its callers' identities name
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,

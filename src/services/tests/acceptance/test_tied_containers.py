@@ -1,17 +1,20 @@
-"""REQUIREMENTS.md › Services › The sandbox service, SBX-13..SBX-16: a container a plugin registers
+"""REQUIREMENTS.md › Services › The sandbox service, SBX-13..SBX-16, SBX-48: a container a plugin registers
 (`register_container`) is tied to its run's session, which the sandbox service removes it with. Asked at
 the service's address as a plugin of the run (runtime.py's Port, over a stand-in docker), the run's
 process's hold on it one the test lets go of; and in a run end to end (conftest.py's `cred`), whose plugin registers
 one from its hook and looks for it from its exit hook."""
+import json
 import os
+import re
 import signal
+import threading
 import time
 
 import pytest
 
-from support.harness import load
+from support.harness import fake_engine, load
 
-from acceptance.services import SANDBOX, Hold, until
+from acceptance.services import SANDBOX, STATE, Hold, close_run, until
 
 rt = load("src/services/tests/acceptance/runtime.py")
 
@@ -122,6 +125,108 @@ def test_SBX_16_a_container_for_a_run_whose_session_has_ended_is_refused(port):
     err = rt.failed(port.call("register_container", {"spec": demo("sandbox-demo-late")}), "register_container")
     assert err["kind"] == "refused", f"SBX-16: {err}"
     assert len(port.docker.created()) == created, "SBX-16: a container was started for an ended session"
+
+
+# --- SBX-48 --------------------------------------------------------------------------------------------
+
+STEPS = ["asked for", "made", "started", "answered"]
+
+
+class Stepping:
+    """A service that is killed (SIGKILL) as it has got to `step` with registering `name`: Docker is asked for the container and has not made it; has made it and is not asked to start it; has started it; the registration is answered.
+    `.there` what Docker has by then, whole, each by its ID; the call of the step hangs until the service is gone."""
+
+    def __init__(self, tmp_path, name: str, step: str, before: str):
+        self.name, self.step, self.hang, self.came = name, step, threading.Event(), threading.Event()
+        self.port = rt.Port(tmp_path, creating=self.creating)
+        docker = self.port.sb.bin / "docker"
+        wait = f'touch "{tmp_path}/came"; while [ ! -e "{tmp_path}/goes-on" ]; do sleep 0.02; done'
+        real = docker.read_text().replace("\nexec ", "\n", 1)
+        if step in ("made", "started"):
+            when = {"made": f"[ \"$1\" != start ] || {{ {wait}; exit 1; }}\n", "started": ""}[step]
+            after = f"\nstatus=$?\n[ \"$1\" != start ] || {{ {wait}; }}\nexit $status\n" if step == "started" else ""
+            docker.write_text("#!/bin/sh\n" + when + real.split("\n", 1)[1].rstrip("\n") + after)
+        self.tmp = tmp_path
+        if before == "another":
+            self.port.add(name)
+
+    def creating(self, name: str):
+        if self.step == "asked for" and name == self.name:
+            self.came.set()
+            self.hang.wait(30)
+            raise fake_engine.Answer(500, "Docker went")
+
+    def goes(self) -> None:
+        """The registration asked for, and the service killed at the step."""
+        threading.Thread(target=self._asks, daemon=True).start()
+        assert until(lambda: self.came.is_set() or (self.tmp / "came").exists() or self.step == "answered" and self.answered, 30, 0.01), f"never {self.step}"
+        self.port.daemon.kill()
+        self.hang.set()
+        (self.tmp / "goes-on").touch()
+        time.sleep(0.3)  # what the service had started goes with the step it hung in
+        self.there = self.now()
+
+    answered = None
+
+    def _asks(self) -> None:
+        try:
+            self.answered = self.port.call("register_container", {"spec": demo(self.name)})
+        except (OSError, AssertionError):
+            pass
+
+    def now(self) -> dict:
+        file = self.port.docker.dir / "containers.json"
+        return {c["Id"]: c for c in json.loads(file.read_text())} if file.exists() else {}
+
+
+@pytest.mark.parametrize("step, before", [*((step, "nothing") for step in STEPS), ("asked for", "another")])  # Docker makes no second container of a name
+def test_SBX_48_killed_at_any_step_of_starting_a_container_the_service_removes_its_own_alone_as_it_starts_again(tmp_path, step, before):
+    """SBX-48, SBX-15: the service killed as Docker is asked for a registered container, once it is made and not started, once it is started and the service has not heard so, and once the registration is answered; with no other container of the name there, and with
+    one that is the user's own (Docker then makes none). The run closes meanwhile: started again, the service removes the container it started, by its ID, and leaves the one that had the name, which it asks Docker nothing about."""
+    name = "sandbox-demo-0a1b2c"
+    it = Stepping(tmp_path, name, step, before)
+    try:
+        others = set(it.now())
+        it.goes()
+        mine = set(it.there) - others
+        assert len(mine) == (step != "asked for"), f"the check itself: {step}: {it.there}"
+        docker = it.port.sb.bin / "docker"
+        docker.write_text(re.sub(r'\[ "\$1" != start \] \|\| \{[^}]*\}', ":", docker.read_text()))
+        it.port.let_go()
+        calls = len(it.port.docker.calls())
+        it.port.daemon.start()
+        assert until(lambda: it.port.drive("run_plugins", run=rt.RUN) is None and not (it.port.sb.home / STATE / "sessions/runs" / rt.RUN).exists(), 60, 0.2), "SVC-37: the run, which nobody holds, is not closed"
+        assert until(lambda: not mine & set(it.now()), 20, 0.2), f"SBX-48: its own container, {step} as the service was killed, is left"
+        time.sleep(1)
+        assert set(it.now()) == others, f"SBX-48: removed though not the run's: {others - set(it.now())}"
+        asked = it.port.docker.calls()[calls:]
+        for cid in others:
+            assert not [c for c in asked if {cid, name} & {a for a in c if isinstance(a, str)}], f"SBX-48, SBX-43: Docker was asked about it: {asked}"
+        assert [c for c in asked if c[0] == "rm"] == [c for c in asked if c[0] == "rm" and c[-1] in mine], f"SBX-48: not removed by its ID: {asked}"
+    finally:
+        it.hang.set()
+        it.port.close()
+
+
+def test_SBX_48_a_container_that_took_the_name_of_one_that_is_gone_is_left_as_the_run_ends(port):
+    """SBX-48, SBX-14, SBX-43: a registered container is removed by somebody else, and another, not the run's, is there under its name: neither the run's end nor a restart of the service in between removes that one; nor does registering
+    the name again, which fails."""
+    port.open()
+    port.register(demo())
+    file = port.docker.dir / "containers.json"
+    file.write_text("[]")
+    port.add("sandbox-demo-0a1b2c", Id="f" * 64)  # an id of its own
+    there = file.read_text()
+    err = rt.failed(port.call("register_container", {"spec": demo()}), "register_container")
+    assert err["kind"] == "failed", f"SBX-13: {err}"
+    port.daemon.kill()
+    port.let_go()
+    port.daemon.start()
+    held = Hold(port.sb.home, rt.RUN, SANDBOX[1]).ok()
+    close_run(port.sb.home, rt.RUN, SANDBOX[1])
+    time.sleep(2)
+    held.let_go()
+    assert file.read_text() == there, "SBX-48: a container of the name that is not the run's was removed"
 
 
 # --- in a run end to end ---------------------------------------------------------------------------------

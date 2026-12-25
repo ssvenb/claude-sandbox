@@ -636,7 +636,8 @@ CONTAINER = f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"
 def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by):
     """WEB-110: the run's VS Code server, started on the first request for it while its session runs: its
     image claude-sandbox-vscode built, and the container started. WEB-142, SBX-42: the container sees only the
-    run's mirror, its volume of its own, its settings, its socket's directory and, read-only, /opt/vscode. WEB-114, PLG-70: the
+    run's mirror, its volume of its own, its settings, its socket's directory and, read-only, its own program at /opt/vscode, a secret too
+    (SBX-50: no directory of the checkout's is mounted). WEB-114, PLG-70: the
     settings, which keep workspace trust locked, are a secret its hook handed over, mounted read-only, that nothing mounted writable
     reaches (where in the container VS Code reads them from is not said here). WEB-116: its
     socket in a directory only the user may enter (0700). WEB-112: the container is tied to the run's
@@ -668,8 +669,11 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert [b for b in binds if b[1] == "/data" and b[0] in ours and b[2:] != ["ro"]], f"SBX-37: /data is no volume of the plugin's: {binds}"
     # What the hook handed over with pass_files: a secret of the sandbox service's (PLG-70, RTM-13).
     secrets = {b[0]: b[2:] for b in binds if ui.tmp / STATE / "sessions/secrets" in Path(b[0]).parents}
-    assert list(secrets.values()) == [["ro"]], f"WEB-114, PLG-70: its settings are no secret mounted once, read-only: {binds}"
-    [settings] = secrets
+    assert not [b for b in binds if Path(b[0]).is_relative_to(run.root)], f"SBX-50: a directory of the checkout's is mounted: {binds}"
+    assert list(secrets.values()) == [["ro"]] * 2, f"WEB-114, PLG-70: its settings and its program are no secrets mounted once each, read-only: {binds}"
+    [program] = [b[0] for b in binds if b[1] == "/opt/vscode"]
+    assert (Path(program) / "vscode.py").read_bytes() == (opt / "vscode.py").read_bytes(), "WEB-110: what is at /opt/vscode is not the plugin's program"
+    [settings] = set(secrets) - {program}
     locked = trust_locked(Path(settings))
     assert locked, f"WEB-114: no settings that lock workspace trust in {[p.name for p in Path(settings).iterdir()]}"
     reached = [b for b in binds if b[2:] != ["ro"] and (Path(b[0]) == Path(settings) or Path(b[0]) in Path(settings).parents or Path(settings) in Path(b[0]).parents)]
@@ -677,11 +681,10 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     [at] = [b[1] for b in binds if b[0] == settings]
     replaced = {name: ways for name in locked if (ways := ways_to_replace(os.path.normpath(f"{at}/{name}"), binds))}
     assert not replaced, f"WEB-114: the settings can be replaced from inside: {replaced}: {binds}"
-    assert set(sources) - ours - set(secrets) == {str(mirror), sockets, str(opt)} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
+    assert set(sources) - ours - set(secrets) == {str(mirror), sockets} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
     assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
     assert sources[str(mirror)].endswith(":rw")
     assert sources[sockets].startswith(f"{sockets}:{sockets}")
-    assert sources[str(opt)] == f"{opt}:/opt/vscode:ro"
     # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
     assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.

@@ -162,6 +162,36 @@ def test_SVC_06_the_running_sandbox_service_is_restarted_where_what_it_runs_chan
     assert (f"systemctl --user restart {SANDBOX_UNIT}" in done.log) is (folder is not None), done.log
 
 
+@pytest.mark.parametrize("unit", [SANDBOX_UNIT, EXECUTOR_UNIT], ids=["the sandbox service", "the job executor"])
+def test_SVC_06_JOB_03_a_new_service_key_restarts_a_host_unit_also_where_the_run_that_wrote_it_failed(host, unit):
+    """SVC-06 (until part 4.3b2), JOB-03, SVC-29: both units run with the service key of an hour ago; the key is gone, and install.sh writes a new one and then stops, the stack not coming up, before it comes to the units: the next run, which finds a key there, restarts them; one after
+    that, the units started since, does not."""
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    key = host.home / ".local/state/claude-sandbox/service.key"
+    old = time.time() - 7200
+    for f in (root / "src").rglob("*"):
+        if f.is_file():
+            os.utime(f, (old, old))  # nothing of the code is new: the key alone
+    running_since(host, time.time() - 3600)
+    first = key.read_bytes()
+    key.unlink()
+    host.stack.fails["stack.up"] = {"error": "port 17813 of 127.0.0.1, the plugin-data service's, is taken by another program"}
+    failed = host.install(root=root)
+    assert failed.returncode == 1 and key.read_bytes() != first, f"the check itself: {failed.stdout[-500:]}{failed.stderr[-1500:]}"
+    assert f"systemctl --user restart {unit}" not in failed.log, f"the check itself: it was restarted by the run that failed: {failed.log}"
+    del host.stack.fails["stack.up"]
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.log.count(f"systemctl --user restart {unit}") == 1, f"SVC-06, JOB-03: {unit} runs on with the key of before: {calls(done, 'systemctl --user restart')}"
+    time.sleep(1.1)  # systemd says a unit's start in whole seconds
+    running_since(host, time.time())
+    again = host.install(root=root)
+    assert again.returncode == 0 and f"systemctl --user restart {unit}" not in again.log, f"SVC-06, JOB-03: restarted though nothing changed: {again.log}"
+
+
 # --- SVC-29 ----------------------------------------------------------------------------------------
 
 def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_alone_and_keeps_it(host):

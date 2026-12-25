@@ -246,6 +246,31 @@ def test_SVC_07_STK_06_the_log_level_reaches_the_services_with_the_next_install(
         stack.install()
 
 
+def test_STK_06_a_new_service_key_reaches_every_service_with_the_install_after_the_one_that_brought_it_and_failed(stack):
+    """STK-06, SVC-29, SVC-06, JOB-03: the service key is gone; install.sh writes a new one, and the stack does not come up (a port of a service's is taken): exit status 1. Then, the port free again, install.sh, which finds a key there and the image of before: exit status 0, each service's
+    container made anew, though neither its image nor its definition changed, and every one, the sandbox service among them, answers a driver that has the new key; a run after that makes none anew."""
+    image, ids = host_image(stack), stack.ids()
+    old = stack.sh(f"sha256sum {STATE}/service.key", user=NAME)
+    stack.docker("rm", "--force", stack.service("plugin-data")["Id"])
+    stack.sh(f"setsid python3 -I -m http.server --bind 127.0.0.1 {PORTS['plugin-data']} >/dev/null 2>&1 </dev/null & echo $! >/tmp/taker")
+    try:
+        assert stack.until(lambda: stack.run(f"timeout 1 bash -c '</dev/tcp/127.0.0.1/{PORTS['plugin-data']}'").status == 0, 20), "the check itself: the port is not taken"
+        stack.sh(f"rm {STATE}/service.key", user=NAME)
+        failed = stack.install()
+        assert failed.status == 1 and str(PORTS["plugin-data"]) in failed.said, f"the check itself: {failed.said[-1500:]}"
+        assert stack.sh(f"sha256sum {STATE}/service.key", user=NAME) != old, "the check itself: no new key"
+    finally:
+        stack.run("kill $(cat /tmp/taker)")
+    done = stack.install()
+    assert done.status == 0, f"STK-06: {done.said[-3000:]}"
+    now = stack.ids()
+    assert host_image(stack) == image and set(now) == set(ids), now
+    kept = {name for name in now if now[name] == ids[name]}
+    assert not kept, f"STK-06: not made anew, though the service key is another: {kept}"
+    answering(stack)
+    assert stack.install().status == 0 and stack.ids() == now, "STK-06: made anew though nothing changed"
+
+
 # A session of the user's, its process one that waits: started by a driver, and what the sandbox service says of it.
 SESSION = """import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")

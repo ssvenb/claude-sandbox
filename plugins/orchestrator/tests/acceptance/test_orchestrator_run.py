@@ -67,7 +67,7 @@ def service(sb):
     """The user's delegation service and orchestrator driver, each as its container, or its systemd user unit, starts it
     (ORC-58, ORC-76) in the run's HOME, with the environment file and service key install.sh leaves
     there (acceptance/delegation_service.py's Delegating); `.root` the service's directory (ORC-59)."""
-    host_environment(sb.home, {"PATH": os.environ["PATH"]})
+    host_environment(sb.home, {"PATH": sb.env["PATH"]})  # the stand-in docker first on it: the services go by their own (RTM-02)
     env = {k: v for k, v in os.environ.items() if k != "SANDBOX_DELEGATION_DIR"}
     both = Delegating(sb.home, {**env, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")}, begin=False)
     both.root = sb.home / DELEGATION
@@ -118,7 +118,7 @@ def test_ORC_63_SVC_08_without_the_service_the_run_stops_naming_it_and_where_to_
 @pytest.fixture
 def alone(sb):
     """The delegation service alone, the orchestrator driver not started (`.orchestrator.start()` does)."""
-    host_environment(sb.home, {"PATH": os.environ["PATH"]})
+    host_environment(sb.home, {"PATH": sb.env["PATH"]})  # the stand-in docker first on it: the services go by their own (RTM-02)
     both = Delegating(sb.home, {**os.environ, "HOME": str(sb.home)}, begin=False)
     both.service.start()
     yield both
@@ -160,7 +160,7 @@ def test_ORC_87_SEC_98_what_is_not_the_users_delegation_service_stops_the_run_an
     with a key of its own or another service's: the run stops with an error message that names the service and its
     address and says that what answers there is not the user's service, before its container starts, having sent it
     nothing of a request."""
-    host_environment(sb.home, {"PATH": os.environ["PATH"]})
+    host_environment(sb.home, {"PATH": sb.env["PATH"]})  # the stand-in docker first on it: the services go by their own (RTM-02)
     sb.env["OF_THE_RUN"] = "a-secret-of-the-runs-environment"
     with StandIn(sb.home, DELEGATION_SERVICE, {"open_run": {"args": {}, "stream": False, "callers": ["driver"]}}, holds=holds) as theirs:
         done = run_sh("--group", "test", config=orchestrator())

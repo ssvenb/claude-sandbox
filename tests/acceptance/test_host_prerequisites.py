@@ -1,12 +1,12 @@
 """Acceptance tests of REQUIREMENTS.md › Installation and running › Host prerequisites, through run.sh
-(a session's own process, --chat: INST-111) against a stand-in docker."""
+(a chat session, --chat: INST-111) against a stand-in docker."""
 import json
 import os
 import shutil
 import subprocess
 
 from support.harness import REPO
-from acceptance.services import settings_of
+from acceptance.services import STATE, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
@@ -30,9 +30,13 @@ def setup(sb, config, runtimes="runc"):
 
 
 def chat(sb, path=None):
+    """run.sh --chat to its end: `.said`, what the session, whose id it printed, printed itself."""
     env = sb._env({"PATH": path} if path else {})
-    return subprocess.run([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=env, cwd=sb.cwd, input="",
+    done = subprocess.run([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=env, cwd=sb.cwd, input="",
                           capture_output=True, text=True, timeout=120)
+    assert done.stdout.split(), f"INST-111: no session's id printed: {done.stderr}"
+    done.said = (sb.home / STATE / "sessions" / done.stdout.split()[0] / "out").read_text(errors="replace")
+    return done
 
 
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
@@ -49,8 +53,8 @@ def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_on
             os.symlink(found, only / name)
     os.symlink(sb.bin / "docker", only / "docker")
     done = chat(sb, path=str(only))
-    assert done.returncode == 5, done.stdout + done.stderr  # the run went through, to its agent's own status
-    assert "agent up" in done.stdout
+    assert done.returncode == 5, done.said + done.stderr  # the run went through, to its agent's own status
+    assert "agent up" in done.said
 
 
 def test_INST_09_the_virtualization_docker_option_needs_sysbox_listed_among_dockers_runtimes(sb):
@@ -58,15 +62,15 @@ def test_INST_09_the_virtualization_docker_option_needs_sysbox_listed_among_dock
     config = {**BASE, "plugins": {"virtualization": {"docker": True}}}
     setup(sb, config, runtimes="io.containerd.runc.v2 runc")
     refused = chat(sb)
-    assert refused.returncode != 0 and "agent up" not in refused.stdout
-    assert "Sysbox" in refused.stdout + refused.stderr
+    assert refused.returncode != 0 and "agent up" not in refused.said
+    assert "Sysbox" in refused.said + refused.stderr
     setup(sb, config, runtimes="io.containerd.runc.v2 runc sysbox-runc")
     ran = chat(sb)
-    assert ran.returncode == 5, ran.stdout + ran.stderr
+    assert ran.returncode == 5, ran.said + ran.stderr
 
 
 def test_INST_09_off_by_default_needs_no_sysbox(sb):
     """INST-09: off by default, a Docker without Sysbox runs the run."""
     setup(sb, {**BASE, "plugins": {"virtualization": {"kvm": False}}}, runtimes="runc")
     done = chat(sb)
-    assert done.returncode == 5, done.stdout + done.stderr
+    assert done.returncode == 5, done.said + done.stderr

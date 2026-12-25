@@ -32,15 +32,16 @@ BRANCH = "fix/x"  # the branch the child run works on, with an open pull request
 ORCHESTRATOR, OTHER = "abc123", "def456"
 
 # A session's run: the driver interface's real run (which keeps the run's record), then the stand-in
-# agent (the stub) on the same arguments.
+# agent (the stub) on the same arguments; the run's plan, on the descriptor SANDBOX_PLAN_FD names (USR-02), is the real run's.
 WRAPPER = """
 import os, subprocess, sys
 args = [a for a in sys.argv[1:] if a != "--chat"]
+plan = [int(os.environ[n]) for n in ("SANDBOX_PLAN_FD",) if n in os.environ]
 with open(os.path.join(os.environ["STUB_DIR"], "real-runs.log"), "a") as log:
     log.write("$ " + " ".join(args) + "\\n"); log.flush()
     try:
         subprocess.run([sys.executable, %(real)r, *args], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                       timeout=90, check=False)
+                       pass_fds=plan, timeout=90, check=False)
     except subprocess.TimeoutExpired:
         log.write("(timed out)\\n")
 os.execv(sys.executable, [sys.executable, %(stub)r, *sys.argv[1:]])

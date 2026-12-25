@@ -9,8 +9,8 @@ GH = {"kind": "github-app", "auth": "coder"}
 REPO_TOKENS = lambda api: [r for r in api.minted() if r["body"] and r["body"].get("repositories")]  # noqa: E731
 
 
-def view_token(run, config):
-    said, answers = run.view(config, PROBE_ASK="github-app:repo")
+def view_token(run, config=None, write=True):
+    said, answers = run.view(config, write, PROBE_ASK="github-app:repo")
     [answer] = [a for a in answers if a["which"] == "repo"] or [None]
     assert answer and answer.get("token"), f"the view got no token: {said['notes']}"
     return answer["token"]
@@ -27,7 +27,7 @@ def test_TOK_73_CRED_12_TOK_58_a_views_reused_token_is_kept_in_memory_alone_neve
     not in HOME (the services' directories among it), not in TMPDIR, not in the test's own directory;
     the token-auth plugin keeps none itself."""
     token = view_token(run, run.tokens(**host_tokens()))
-    second = view_token(run, run.tokens(**host_tokens()))
+    second = view_token(run, write=False)  # nobody touched the files: one written again counts as changed (USR-05)
     assert second == token and len(REPO_TOKENS(github_api)) == 1, \
         f"TOK-73: minted {len(REPO_TOKENS(github_api))} times for two views ({token}, {second})"
     holding = []

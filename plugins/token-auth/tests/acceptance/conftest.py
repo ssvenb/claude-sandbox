@@ -269,11 +269,12 @@ def run(sb, short_tmp, own_checkout, github_api):
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         done = subprocess.run(argv, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
         return finished(sb, done)
-    def view(config=None, **env):
+    def view(config=None, write=True, **env):
         """The project's view, as the polling service composes it (its configuration without a role),
-        and the probe's answers there: (view, [answer…])."""
+        and the probe's answers there: (view, [answer…]); without `write` on the files as they are, untouched."""
         from support.plugins import view_env, view_of
-        probe_to_group(sb, sb.config(merge(BASE, config or {})))
+        if write:
+            probe_to_group(sb, sb.config(merge(BASE, config or {})))
         said = view_of(view_env(sb, env))
         answers = [json.loads(n[n.index("{"):]) for n in said["notes"] if n.endswith("}") and "\"which\"" in n]
         return said, answers

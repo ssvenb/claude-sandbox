@@ -4,7 +4,7 @@ jobs.py). Core code alone: they load no plugin's or agent's, and are handed no t
     user-files            a worker, as long as its service: files watched, each change told with the file's version (USR-05, USR-09), a file looked at
                           (POLL-48), an entry of the authentication file as it is now with what its files hold (UPX-29, USR-11)
     user-tree PATH NAME…  what is at PATH as `cp -a` sees it, less the names given (of what is in it itself, not deeper), as a tar whose names
-                          are relative to it: "." the directory (or the file, or the link) itself (AGS-03)
+                          are relative to it: "." the directory (or the file, or the link; PATH/. is what a link leads to) itself (AGS-03)
     user-login PATH       an agent's login file: the exclusive lock (flock) on its directory taken, waiting for whoever has it, then what it holds;
                           then each write it is told of, under that lock, which goes with the job (AGS-08, AGS-13)
 
@@ -150,6 +150,8 @@ def _add(tar: tarfile.TarFile, path: str, name: str) -> bool:
 
 def user_tree(path: str, *names: str) -> int:
     path = _not_the_sandboxs(path)
+    if os.path.basename(path) in ("", ".", ".."):  # what it leads to: walked by its real path, by which the sandbox's own places are known
+        path = os.path.realpath(path)
     if not os.path.lexists(path):
         say(f"there is no {path}", file=sys.stderr)
         return MISSING

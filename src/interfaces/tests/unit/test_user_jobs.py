@@ -200,6 +200,27 @@ def test_a_tree_that_holds_the_sandboxs_own_places_is_given_without_them(home):
         assert set(tar.getnames()) == {".", "./mine", "./.config", "./.local", "./.local/state"}
 
 
+@pytest.mark.parametrize("path", ["{home}/.config/foo/..", "{home}/.config/foo/../", "{home}/.config/.", "{home}/.config/foo/bar/../.."])
+def test_USR_04_a_tree_named_by_a_path_that_ends_in_dots_is_given_without_the_sandboxs_own_places_too(home, path):
+    """Regression: walked as ~/.config/foo/../claude-sandbox, the settings directory was not known again."""
+    (home / ".config/foo/bar").mkdir(parents=True)
+    code, out, err = tree(home, path.format(home=home))
+    assert code == 0, err
+    with tarfile.open(fileobj=io.BytesIO(out)) as tar:
+        assert set(tar.getnames()) == {".", "./foo", "./foo/bar"}
+
+
+def test_a_link_to_a_directory_is_given_as_a_link_and_with_a_dot_after_it_as_what_it_leads_to(home, tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real/f").write_text("f")
+    (tmp_path / "link").symlink_to("real")
+    for path, names in ((tmp_path / "link", ["."]), (f"{tmp_path}/link/.", [".", "./f"])):
+        code, out, err = tree(home, path)
+        with tarfile.open(fileobj=io.BytesIO(out)) as tar:
+            assert code == 0 and tar.getnames() == names and tar.getmember(".").issym() == (len(names) == 1), err
+    assert tree(home, f"{tmp_path}/none/.")[0] == user_jobs.MISSING
+
+
 # --- user-login --------------------------------------------------------------------------------------------
 
 def test_AGS_08_AGS_13_the_login_is_given_and_written_under_the_lock(home):

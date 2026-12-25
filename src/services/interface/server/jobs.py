@@ -33,6 +33,7 @@ import time
 
 from ..wire import Error
 
+AGAIN = 1.0  # seconds after which a worker user-files that ended by itself is started again
 CONNECT = 10.0  # seconds an executor has to be connected to the service (JOB-06), and may be away with a kept job (JOB-12)
 RESTARTED = 30.0  # seconds it may be away after the service's daemon started (JOB-12)
 LATE = 30.0  # seconds past its timeout after which a job its executor says nothing of is given up
@@ -424,7 +425,7 @@ class Worker(Talking):
 
 class UserFiles:
     """The user's own files, as a service may know of them (USR-04): the worker `user-files` of the user's executor looks at them, one
-    for the service, started once there is something to ask, and again as an executor connects. A file's version is the executor's to make and to
+    for the service, started once there is something to ask, and again as an executor connects or where it ended by itself. A file's version is the executor's to make and to
     compare; None: there is no such file.
 
         mark = files.mark()         asked before what reads files for the service (a job) begins; its answer gives the version of each as it
@@ -486,9 +487,14 @@ class UserFiles:
             elif said != {"ready": True}:
                 answers.put(said)
         with self.lock:
-            if self.worker is worker:
+            mine = self.worker is worker
+            if mine:
                 self.worker = None
         answers.put(why)
+        if mine and not self.jobs.service.stopping.wait(AGAIN):  # it ended by itself, or was given up: what changes meanwhile the next is told (`seen`)
+            with self.lock:
+                if self.worker is None and self.paths and USERS in self.jobs.executors:  # else connected() starts it
+                    self._started()
 
     # --- for the service --------------------------------------------------------------------------------------
 

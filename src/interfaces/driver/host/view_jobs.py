@@ -78,11 +78,11 @@ class Context:
 
 def read_from(name: str, environ_: dict | None = None) -> dict:
     """What project `name`'s configuration without a role is read from, the versions of each as they are now: None for one that is not there
-    (USR-09, POLL-27)."""
+    (USR-09, POLL-27). Each by the real path of its directory, as the service has the projects' (views.identity())."""
     env = dict(os.environ if environ_ is None else environ_)
     group = project_group(env, name)
     files = (projects_dir(env) / f"{name}.json", system_file(env), *([group_file(env, group)] if group else []))
-    return {str(f): versions.version(f) for f in files}
+    return {str(f): versions.version(f) for f in (file.parent.resolve() / file.name for file in files)}
 
 
 def cataloged(name: str) -> dict:

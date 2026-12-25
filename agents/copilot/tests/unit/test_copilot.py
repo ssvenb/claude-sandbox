@@ -218,6 +218,18 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
 
 
+def test_SET_68_a_copilot_home_that_is_a_link_to_a_directory_is_copied_as_that_directory(proxied):
+    """Regression: the link itself was copied, and the run stopped."""
+    sb = proxied
+    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
+    (sb.home / "dotfiles").mkdir()
+    (sb.home / "dotfiles/mcp-config.json").write_text("{}")
+    (sb.home / ".copilot").symlink_to("dotfiles")
+    seen = []
+    copilot(sb, lambda stage: seen.extend(p.name for p in (sb.home / COPY).iterdir()), COPILOT_AUTH="pat", SANDBOX_SETTINGS_DIR=file.parent).ok()
+    assert "mcp-config.json" in seen
+
+
 def test_copilot_registers_its_home_and_its_host_stage_and_no_forget_run_hook():
     """AGT-74: what register(api) registered is all the sandbox takes of the agent. SVC-50: no
     forget_run hook: the agent service drops the run's copies, the one kept before it too (AGS-05)."""

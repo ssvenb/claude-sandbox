@@ -318,7 +318,7 @@ class Agent(Service):
             fd, name = self._in_home(call, target, make=True)
         tmp = f".copy-{secrets.token_hex(6)}"
         try:
-            folder = self._copied(source, exclude, fd, tmp)
+            folder = self._copied(f"{source}/." if whole else source, exclude, fd, tmp)  # the directory itself, a link to one as well (SET-08, SET-68)
             if whole and not folder:
                 raise Error("bad_request", f"agent_home_copy: {source} is no directory")
             if whole:

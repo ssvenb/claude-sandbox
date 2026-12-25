@@ -325,8 +325,8 @@ def test_INST_147_a_refused_runs_session_that_is_stopped_or_deleted_meanwhile_le
     """Regression: a session that was stopped removed the container named after its run id, whoever's that was."""
     started(world)
     monkeypatch.setattr(sessions, "hold", lambda *args, **more: None)
-    refusing, go, looks = threading.Event(), threading.Event(), world.svc._runs
-    monkeypatch.setattr(world.svc, "_runs", lambda *args: (refusing.set(), go.wait(10), looks(*args))[-1])
+    refusing, go, claim = threading.Event(), threading.Event(), world.svc._claim
+    monkeypatch.setattr(world.svc, "_claim", lambda run: (refusing.set(), go.wait(10), claim(run))[-1])
     session, _ = world.svc.sessions.start(argv=["run"], cwd="/", run_id=RID, key=f"elsewhere/{RID}")
     said = []
     opening = threading.Thread(target=lambda: said.append(refused(lambda: world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a"))))
@@ -340,10 +340,12 @@ def test_INST_147_a_refused_runs_session_that_is_stopped_or_deleted_meanwhile_le
     assert said == [TAKEN] and world.docker.there == {NAME: "running"} and world.docker.removed == []
 
 
-def test_INST_147_of_two_that_opened_before_either_had_its_container_the_second_leaves_the_firsts(world, runs_on):
-    """Regression: the second was tied to the name before the runtime refused it, and its end took the first's container along."""
+def test_INST_147_a_run_that_asks_for_its_container_while_anothers_has_the_name_leaves_that_one(world, runs_on):
+    """Regression: the second was tied to the name before the runtime refused it, and its end took the first's container along. Two such runs do not
+    open any more (test_sandbox_runs.py); here they do, their claim to the run id forgotten."""
     world.open(OTHER)
     world.of(f"agent:a@{OTHER}").staged()
+    world.svc.claims.clear()
     started(world)
     said = [m["event"] for m in world.driver.run_container(OTHER, False) if "event" in m]
     assert said == [{"failed": {"kind": "refused", "message": TAKEN}}] and world.svc._tied(OTHER) == {}

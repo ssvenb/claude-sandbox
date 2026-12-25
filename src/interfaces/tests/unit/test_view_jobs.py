@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/view_jobs.py: the polling service's jobs (its catalog of a project, one source, one
 action, a status command, a view's token: POLL-04, POLL-10..POLL-12, POLL-21, POLL-25, POLL-44, CRED-11, SEC-30)."""
 import json
+import os
 import subprocess
 
 import pytest
@@ -53,6 +54,16 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings/settings.json"), str(sb.tmp / "settings/groups/test.json")}
     assert said["files"] == {f: versions.version(f) for f in said["files"]}
     assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}" and said["agent"] == "claude"
+
+
+def test_POLL_27_the_files_of_a_settings_directory_behind_a_link_are_named_as_the_service_names_them(sb, polled):
+    """Regression: they were named by the link, the project's file by what it leads to: that the file was gone was told of another."""
+    link = sb.tmp / "linked"
+    link.symlink_to(polled.file.parent.parent)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(link)
+    said = job(sb, "catalog", "project")["ok"]
+    assert f"{job(sb, 'paths')['ok']['projects_dir']}/project.json" in said["files"]
+    assert all(os.path.dirname(os.path.realpath(f)) == os.path.dirname(f) or f.endswith("/project.json") for f in said["files"])
 
 
 def test_a_project_not_of_the_projects_directory_has_no_catalog(sb, polled):

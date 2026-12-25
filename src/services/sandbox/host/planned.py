@@ -63,9 +63,9 @@ def take(run_dir: Path) -> None:
         os.rename(run_dir / NEXT, run_dir / FOLDER)
 
 
-def drop(run_dir: Path) -> None:
-    """The plan's directory gone, with what a hook may have left in it. Error where it is not."""
-    _gone(run_dir / FOLDER)
+def drop(run_dir: Path, waited: bool = False) -> None:
+    """The plan's directory gone, with what a hook may have left in it; `waited`: that of one that still waits for take(). Error where it is not."""
+    _gone(run_dir / (NEXT if waited else FOLDER))
 
 
 def _gone(folder: Path) -> None:

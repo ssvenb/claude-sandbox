@@ -291,6 +291,18 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
 
 
+def test_SET_08_a_claude_home_that_is_a_link_to_a_directory_is_copied_as_that_directory(sb, claude_home):
+    """Regression: the link itself was copied, and the run stopped: one kept in a dotfiles repository, say."""
+    real = sb.home / "dotfiles/claude"
+    real.parent.mkdir()
+    claude_home.rename(real)
+    claude_home.symlink_to(real)
+    seen = []
+    run = claude(sb, lambda stage: seen.extend(p.name for p in (sb.home / COPY).iterdir()), routes=True).ok()
+    assert "settings.json" in seen and ".credentials.json" not in seen and (real / ".credentials.json").is_file()
+    assert proxy_routes(sb, run)[0]["auth"]["options"]["source"] == "login"
+
+
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
     (claude_home / ".credentials.json").write_text(json.dumps({"mcpOAuth": {}}))
     died = claude(sb).dies("❌ Agent 'claude': the routes cannot be served")

@@ -1,6 +1,7 @@
 """src/services/interface/server/jobs.py's UserFiles: the user's own files as a service may know of them (USR-04, USR-05, USR-09), asked of a user's
 executor of the test's (acceptance/services.py's, whose worker user-files is played: `.files`)."""
 import threading
+import time
 import types
 
 import pytest
@@ -96,6 +97,36 @@ def test_POLL_48_a_file_is_looked_at_each_in_its_turn(world):
     for t in asking:
         t.join(10)
     assert sorted(said) == [("/a", 1), ("/none", None)]
+
+
+@pytest.mark.parametrize("how", ["killed", "it ended"])
+def test_USR_05_a_worker_that_ends_while_its_executor_stays_is_started_again(world, monkeypatch, how):
+    """Regression: nothing was watched any more until something else was asked: each change since went untold."""
+    monkeypatch.setattr(jobs, "AGAIN", 0.05)
+    e = world.executor({"/a": 1})
+    world.files.watch({"/a": 1})
+    until(lambda: e.files.watched == {"/a"})
+    e.files.becomes("/a", 2)
+    e.tell(e.files.starts[0]["id"], **({"error": {"kind": "failed", "message": "killed"}} if how == "killed" else {"exit": 0}), last=True)
+    until(lambda: world.told == [("/a", 2)])
+    assert len(e.files.starts) == 2 and e.files.seen == {"/a": 1}
+    e.files.changed("/a", 3)
+    until(lambda: world.told[-1] == ("/a", 3))
+
+
+def test_a_worker_is_started_again_for_no_service_that_watches_nothing_nor_without_an_executor(world, monkeypatch):
+    monkeypatch.setattr(jobs, "AGAIN", 0.05)
+    e = world.executor({"/a": 1})
+    assert world.files.look("/a") == 1
+    e.tell(e.files.starts[0]["id"], exit=0, last=True)
+    until(lambda: world.files.worker is None)
+    time.sleep(0.3)
+    assert len(e.files.starts) == 1
+    world.files.watch({"/a": 1})
+    until(lambda: len(e.files.starts) == 2)
+    world.gone(e)
+    time.sleep(0.3)
+    assert world.files.worker is None
 
 
 def test_a_question_nobody_answers_ends_and_its_late_answer_is_nobody_elses(world):

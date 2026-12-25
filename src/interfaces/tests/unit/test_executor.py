@@ -53,6 +53,13 @@ if kind == "worker":
     print("ready", flush=True)
     for line in sys.stdin:
         print(int(line) * "x", flush=True)
+elif kind == "page-command":
+    with open(f"{marks}/folder", "w") as f:
+        f.write(f"{os.getcwd()}|{os.listdir()}")
+    os.mkdir("left")
+    open("left/behind", "w").close()
+    if args[1]:
+        time.sleep(600)
 elif kind == "user-tree":
     left = int(args[0])
     while left:
@@ -166,6 +173,7 @@ def world(services_home, declared_ops, monkeypatch, tmp_path):
 
     class World:
         env = {**services_home.env, "MARKS": str(marks)}
+        kept = tmp_path / "marks"
 
         def __call__(self, identity="executor", name="poll", connected=True, **more):
             monkeypatch.setattr(executor, "RUNS" if "@" in identity else "USERS", (name,))
@@ -246,6 +254,33 @@ def test_JOB_09_a_kind_there_is_not_or_arguments_it_does_not_take_start_nothing(
     assert said["error"]["kind"] == "bad_request" and str(kind) in said["error"]["message"] and "exit" not in said
     assert not world.has(f"job-{kind}".replace("/", ""))
     assert service.over(service.start("suggest", "say", "0"))["exit"] == 0
+
+
+@pytest.mark.parametrize("identity, name, kind, args", [
+    ("executor", "sandbox", "user-tree", ["1"]), ("executor", "credproxy", "user-login", ["/x"]), ("executor", "poll", "mint", ["a", "b", "c"]),
+    (f"executor@{RUN}", "credentials", "stage", [RUN]), (f"executor@{RUN}", "sandbox", "gives", ["say", "0"]), (f"executor@{RUN}", "credentials", "catalog", ["p"])])
+def test_JOB_09_a_kind_that_is_another_services_or_the_other_executors_starts_nothing(world, identity, name, kind, args):
+    _, service = world(identity, name)
+    said = service.over(service.start(kind, *args))
+    assert said["error"]["kind"] == "bad_request" and kind in said["error"]["message"] and name in said["error"]["message"]
+    assert not world.has(f"job-{kind}")
+
+
+def test_every_kind_there_is_a_command_for_is_some_services_and_no_other():
+    """JOB-09: what the driver interface can run and what an executor takes are the same kinds."""
+    from interfaces.driver.host import jobs
+    assert set(executor.KINDS) == set(jobs.JOBS) and not set(executor.OF_A_RUN) & set(executor.OF_THE_USER)
+    assert all(set(how.of) <= set(executor.RUNS) for how in executor.OF_A_RUN.values()) and all(set(how.of) <= set(executor.USERS) for how in executor.OF_THE_USER.values())
+
+
+@pytest.mark.parametrize("timeout", [30, 0.5], ids=["that ends", "killed at its timeout"])
+def test_MIR_07_a_page_command_has_an_empty_directory_of_its_own_which_goes_with_it(world, timeout):
+    _, service = world(f"executor@{RUN}", "sandbox")
+    job = service.start("page-command", "leaves", "wait" if timeout < 1 else "", timeout=timeout)
+    said = service.over(job)
+    [folder, there] = (world.kept / "folder").read_text().split("|")
+    assert folder.startswith("/tmp/sandbox-job-") and there == "[]" and ("exit" in said) == (timeout > 1), said
+    assert until(lambda: not os.path.exists(folder), 10, 0.02)
 
 
 def test_a_job_that_cannot_be_started_fails_saying_why(world, monkeypatch):

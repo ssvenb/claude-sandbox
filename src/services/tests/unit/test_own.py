@@ -3,7 +3,6 @@ secrets are the port's own (its Docker adapter's folders, in this test's HOME); 
 import os
 import threading
 import time
-import types
 
 import pytest
 
@@ -11,7 +10,7 @@ from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, docker, runtime as port
-from services.sandbox.host import daemon as sandbox_daemon, sandbox, sessions
+from services.sandbox.host import daemon as sandbox_daemon, sessions
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 

@@ -29,6 +29,19 @@ def value(js, **env):
     return node(f"console.log(JSON.stringify(await ({js})));", **env)[1][0]
 
 
+def test_a_line_that_came_damaged_is_not_taken_though_it_can_be_read():
+    """SBX-44: a big prompt goes through the container's input in pieces, and one that came twice, not at all or in another's place in the middle of a text leaves JSON that can be read: it is told by its digest, and asked for again. The lines are
+    the service's own (sessions.line_of)."""
+    from services.sandbox.host.sessions import line_of
+    text = "".join(f"{i:05}" for i in range(4000))
+    line = line_of({"type": "prompt", "text": text, "n": 1}).decode()
+    a, b, c, d = line[:5000], line[5000:9000], line[9000:13000], line[13000:]
+    damaged = [a + b + b + c + d, a + c + d, a + c + b + d]
+    assert all(json.loads(one)["n"] == 1 and json.loads(one)["text"] != text for one in damaged)
+    events, out = node("await commands(c => console.log(c.n, c.text));", stdin="".join(damaged) + line)
+    assert out == [f"1 {text}"] and [e["n"] for e in events] == [0, 0, 0, 1]
+
+
 def test_an_event_is_one_line_of_json_led_by_a_record_separator():
     done = subprocess.run(["node", "--input-type=module", "-e",
                            f"import {{ emit }} from {json.dumps(str(REPO / 'src/services/sandbox/container/chat-wire.mjs'))};"

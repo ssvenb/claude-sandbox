@@ -66,13 +66,12 @@ def test_a_role_orchestrates_the_groups_its_orchestrates_names(tmp_path):
 
 # --- a run on the delegation service (ORC-61, ORC-87) --------------------------------------------
 
-def test_a_run_is_opened_and_held_where_the_service_answers_with_its_starters_environment(services_home, run_service, tmp_path):
+def test_a_run_is_opened_and_held_where_the_service_answers_with_its_starters_environment(services_home, run_service):
     """ORC-61, SVC-76: opened once, with what its sessions run with (its starter's), and held on a connection of its own
     until it is closed, once too."""
     service = run_service("delegation")
-    (tmp_path / "starter.json").write_text(json.dumps({"HOME": "/s"}))
-    env = {**services_home.env, "SANDBOX_STARTER_ENV": str(tmp_path / "starter.json")}
-    run = delegation.RunDelegation(env, "abc123-0f")
+    env = services_home.env
+    run = delegation.RunDelegation(env, "abc123-0f", {"HOME": "/s"})
     assert run.open() == {"dir": "/d"} and run.open() == {"dir": "/d"}  # once
     hold = run.hold
     run.close()
@@ -81,17 +80,6 @@ def test_a_run_is_opened_and_held_where_the_service_answers_with_its_starters_en
     [opened], [closed] = service.asked("open_run"), service.asked("close_run")
     assert opened["args"] == {"run": "abc123-0f", "env": env, "starter": {"HOME": "/s"}} and closed["args"] == {"run": "abc123-0f"}
     assert service.asked("hold_run")[0]["args"] == {"run": "abc123-0f"}
-
-
-def test_a_starter_that_cannot_be_had_is_none_never_the_runs_environment(tmp_path):
-    """ORC-67: missing, unreadable, empty or not a map of strings: None (the service then serves the
-    run no socket), never the run's own environment."""
-    env = {"HOME": str(tmp_path), "SANDBOX_STARTER_ENV": str(tmp_path / "none"), "A": "1"}
-    assert delegation.RunDelegation(env, "r").starter() is None
-    assert delegation.RunDelegation({"HOME": str(tmp_path)}, "r").starter() is None
-    for bad in ('{"A": 1}', "{}", "[]", "not json"):
-        (tmp_path / "bad").write_text(bad)
-        assert delegation.RunDelegation({**env, "SANDBOX_STARTER_ENV": str(tmp_path / "bad")}, "r").starter() is None
 
 
 @pytest.mark.parametrize("how", ["nothing there", "not the user's", "refuses"])

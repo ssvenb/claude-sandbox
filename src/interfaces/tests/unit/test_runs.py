@@ -1,27 +1,29 @@
 """src/interfaces/driver/host/runs.py: the command line, and the run around its stage and `docker`."""
+import base64
 import datetime
-import io
 import json
-import shutil
 import os
+import shutil
 import signal
 import subprocess
+import threading
 import types
+from pathlib import Path
 
 import pytest
 from support.records import keep
 
 from interfaces.driver.host.credentials import service_run
-from common.host import Die, refuse
+from common.host import Die, get_logger
 from support.harness import REPO, git
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import config, kept, runs, views
 from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
-from services.sandbox.host import sandbox
+from services.sandbox.host import planned, sandbox
 from services.sandbox.host.spec import Refused
 from interfaces.driver.host import stage
-from orchestration.host import docker as docker_adapter
+from services.interface.wire import Error
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
 NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
@@ -63,36 +65,34 @@ def orchestrate(sb, monkeypatch):
         st.spec.entries.append("env:FROM_STAGE=1")
         st.spec.build += ["--build-arg", "B=1"]
 
-    class Docker(docker_adapter.LocalDocker):
-        """This user's own Docker (what it sends is the broker's too), docker itself stood in for:
-        what it builds and starts in .calls (a create: ["create", name, its API body]), what it
-        looks up in .inspected."""
+    class Sandbox:
+        """The sandbox service as the run's container has it (sandbox.Carried), stood in for: each thing asked of the runtime port
+        in .asked, (operation, its fields); an image under a tag has the inputs .label ("": there is none), an image's build ends with
+        .codes["build"], the container with .codes["run"]."""
+        log = get_logger("sandbox service")
+        own = types.SimpleNamespace(network=lambda run_, name: name)
+        run_id_of = staticmethod(lambda run_: run.stages[-1].env["RUN_ID"])
 
-        def run(self, argv):
-            if argv[0] == "images" and "--filter" in argv:  # the images the sandbox's run built (run.built), for old ones
-                run.listed.append(argv)
-                return "".join(f"{i}\n" for i in run.built)
-            if argv[:2] == ["image", "inspect"] and argv[2] in run.built:
-                return json.dumps([run.built[argv[2]]])
-            if argv[0] == "images":  # the image, labelled with run.label
-                run.inspected.append(argv)
-                return "1" * 64 + "\n" if run.label else ""
-            if argv[:2] == ["image", "inspect"]:
-                return json.dumps([{"Id": "1" * 64, "RepoTags": [run.inspected[-1][-1]],
-                                    "Config": {"Labels": {"claude-sandbox.inputs": run.label}}}])
-            if argv[:3] == ["inspect", "--type", "container"]:
-                return json.dumps([{"Id": "c" * 64, "Config": {"Tty": run.calls[-1][0][2]["Tty"],
-                                                                 "Labels": {"claude-sandbox.owner": str(os.getuid())}}}])
-            run.calls.append((argv, self.env))
-            return "c" * 64 + "\n"
+        def __init__(self, known):
+            self.known = known
+            run.known = known
 
-        def engine_create(self, name, body):
-            run.calls.append((["create", name, body], self.env))
-            return "c" * 64
+        def staged_within(self, run_, wait):
+            return True
 
-        def stream(self, argv, tty, interactive, started=None):
-            run.calls.append((argv, self.env))
-            return run.codes["build" if argv[0] == "build" else "run"]
+        def save(self, run_):
+            pass
+
+        def start_agents(self, run_, workload):
+            self._ask(None, "workload.run", workload)
+
+        def _ask(self, env, op, args, said=None, gone=None):
+            run.asked.append((op, args))
+            if op == "workload.inspect":
+                raise Error("not_found", "none")
+            if op == "image.list":
+                return []
+            return {"exit": run.codes["build"], "output": ""} if op == "image.build" else Ended([{"exit": run.codes["run"]}])
 
     class Credentials:
         """The run on the credentials service, stood in for: what it was opened with and whether it
@@ -135,9 +135,11 @@ def orchestrate(sb, monkeypatch):
         Stage (as the job runs them: stages.host_stages, the agent and plugins loaded anew), its exit
         hooks once the run closes it."""
 
-        def __init__(self, env, run_, enabled, agent):
+        def __init__(self, env, run_, enabled, agent, files):
             self.stage, self.enabled, self.agent = run.made[-1], enabled, agent
-            self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False)
+            (laid := sb.tmp / f"laid-{len(list(sb.tmp.glob('laid-*')))}").mkdir()  # its plan's files, as the service lays them out (USR-03)
+            self.env = self.stage.record.env = {**env, **planned.lay(laid, files)[1]}
+            self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False, files=files)
 
         def open(self):
             self.stage.record.job.opened = True
@@ -156,9 +158,11 @@ def orchestrate(sb, monkeypatch):
         def go(self):
             self.stage.record.job.went = True
 
-        def container(self):
+        def stages(self):
             host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
-            return {"command": sandbox.command(), "entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build), "networks": []}
+
+        def container(self, tty, known, began):
+            return Container(self, tty, known)
 
         def close(self, why=None):
             self.stage.record.job.closed = True
@@ -166,31 +170,28 @@ def orchestrate(sb, monkeypatch):
             self.stage.finish()
 
     class Container:
-        """The container program run by the run's process, stood in for by the same in this one: what it was
-        handed (as the JSON it is) in .handed."""
+        """The run's container as its process has it, stood in for: the service's own Carried in this process."""
 
-        def __init__(self, command, asked):
-            assert command == sandbox.command()
-            self.asked = json.loads(json.dumps(asked))
-            run.handed.append(self.asked)
+        def __init__(self, job, tty, known):
+            of = types.SimpleNamespace(id=job.stage.record.job.run, args={"env": job.env}, state={}, lock=threading.RLock())
+            spec = types.SimpleNamespace(entries=job.stage.spec.entries, build=job.stage.spec.build)
+            self.carried = sandbox.Carried(Sandbox(known), of, spec, tty, None, {}, lambda: False)
 
         def wait(self):
-            asked = dict(self.asked)
-            [*job, kind, name] = asked.pop("current")
-            assert job == [*views.JOB, "still-there"]
+            for event in self.carried.events():
+                [(what, value)] = event.items()
+                if what == "build":
+                    print(base64.b64decode(value).decode(), end="")
+                elif what == "exit":
+                    return value
+                elif what == "failed":
+                    raise Die(value["message"])
+            raise AssertionError("it did not say how the container ended")
 
-            def current(owners):
-                monkeypatch.setattr(runs.sys, "stdin", io.StringIO(json.dumps(owners)))
-                return runs.still_there_job(kind, name)
-            try:
-                return sandbox.Container().run(asked.pop("run_id"), current=current, **asked)
-            except Die as e:  # the program's to say, and its status
-                return refuse(e, sandbox.COMPONENT)
-
-        def end(self, remove):
+        def end(self):
+            self.carried.end()
             run.over.append(self)
 
-    monkeypatch.setattr(runs, "Container", Container)
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
     monkeypatch.setattr(runs, "RunPluginData", PluginData)
@@ -206,19 +207,19 @@ def orchestrate(sb, monkeypatch):
     class Proxy(PluginData):
         """The run on the credential proxy, stood in for, in .proxies."""
 
-        def __init__(self, stage, run_):
-            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
+        def __init__(self, stage, run_, user):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False, user=user)
             run.proxies.append(self.record)
 
     monkeypatch.setattr(runs, "RunCredentialProxy", Proxy)
     monkeypatch.setattr(runs.run_job, "RunJob", Job)
     monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_: run.ready.append(run_))
-    monkeypatch.setattr(docker_adapter, "connect", lambda env: Docker(env))
+    monkeypatch.setattr(sandbox, "Runtime", lambda env: types.SimpleNamespace(describe=lambda: "a stand-in"))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], [], [], []
-        run.proxies, run.handed, run.over = [], [], []
+        run.stages, run.asked, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], []
+        run.proxies, run.over, run.known = [], [], None
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -228,25 +229,22 @@ def orchestrate(sb, monkeypatch):
         code = runs.main(list(argv), prog=prog)
         os.chdir(sb.cwd)
         return code
-    run.refuse, run.codes, run.label, run.built = "", {"build": 0, "run": 0}, "", {}
+    run.refuse, run.codes = "", {"build": 0, "run": 0}
     yield run
     for sig, handler in handlers.items():
         signal.signal(sig, handler)
 
 
-def docker(orchestrate, command):
-    """The docker argv of that command (build, create, start), as the run had it run; a create's
-    is ["create", name, the body Docker's API was sent]."""
-    return [argv for argv, _ in orchestrate.calls if argv[0] == command]
+class Ended(list):
+    """An attachment to a container that has ended."""
+
+    def close(self):
+        pass
 
 
-def env_of(create):
-    return dict(e.split("=", 1) for e in create[2]["Env"])
-
-
-def value(argv, flag):
-    """Each value of `flag` in a docker argv."""
-    return [argv[i + 1] for i, a in enumerate(argv[:argv.index("--")] if "--" in argv else argv) if a == flag]
+def asked(orchestrate, op):
+    """What the runtime port was asked for with that operation, each its fields."""
+    return [args for what, args in orchestrate.asked if what == op]
 
 
 # --- the command line ------------------------------------------------------------------------
@@ -267,7 +265,7 @@ def value(argv, flag):
 ])
 def test_parse_reads_the_options(argv, opts):
     default = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-               "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": ""}
+               "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": "", "planned": False}
     assert runs.parse(argv) == {**default, **opts}
 
 
@@ -308,7 +306,7 @@ def test_a_bad_command_line_says_why_and_how_and_starts_nothing(orchestrate, cap
     assert orchestrate(*argv, prog="/bin/claude-sandbox") == 1
     said, usage = capsys.readouterr().err.splitlines()
     assert message in said and usage.startswith("Usage: /bin/claude-sandbox [--project NAME | --group NAME]")
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    assert (orchestrate.stages, orchestrate.asked) == ([], [])
 
 
 def test_help_is_the_usage_and_success(orchestrate, capsys):
@@ -324,10 +322,10 @@ def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_r
     read-only at /run/credentials in its container, whatever its hooks mounted."""
     assert orchestrate() == 0
     [opened] = orchestrate.credentials
-    [create] = docker(orchestrate, "create")
-    assert opened.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))  # no --project: its directory
+    [create] = asked(orchestrate, "workload.run")
+    assert opened.run == service_run(create["env"]["RUN_ID"], str(sb.cwd))  # no --project: its directory
     assert opened.opened and opened.minted and opened.closed
-    assert f"{sb.tmp / 'credentials'}:/run/credentials:ro" in create[2]["HostConfig"]["Binds"]
+    assert create["mounts"] == [{"source": {"secret": f"credentials/{opened.run}"}, "target": "/run/credentials", "readonly": True}]
 
 
 def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept_with_its_record(sb, orchestrate):
@@ -337,10 +335,10 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     assert orchestrate() == 0
     [opened] = orchestrate.data
     [credentials] = orchestrate.credentials
-    [create] = docker(orchestrate, "create")
-    assert opened.run == credentials.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))
+    [create] = asked(orchestrate, "workload.run")
+    assert opened.run == credentials.run == service_run(create["env"]["RUN_ID"], str(sb.cwd))
     assert opened.opened and opened.closed
-    assert config.service_runs(sb._env({}), env_of(create)["RUN_ID"]) == [opened.run]
+    assert config.service_runs(sb._env({}), create["env"]["RUN_ID"]) == [opened.run]
     # And on the agent service (AGS-01) and the sandbox service, whose job ran its hooks (SBX-01), under that id.
     [agent] = orchestrate.agents
     [stage_] = orchestrate.stages
@@ -357,14 +355,14 @@ def test_a_run_is_opened_and_closed_on_the_credential_proxy_under_its_id(sb, orc
     assert opened.run == data.run and opened.opened and opened.closed
 
 
-def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, orchestrate, monkeypatch):
-    """ORC-61, ORC-216: the run opened on the delegation service (where it answers) under the id the other
-    services have it by, before its hooks run, and closed once it is over."""
+@pytest.fixture
+def delegated(monkeypatch):
+    """What each run was opened with on the delegation service, stood in for."""
     seen = []
 
     class Delegating:
-        def __init__(self, env, run_):
-            self.record = types.SimpleNamespace(run=run_, env=env, opened=False, closed=False)
+        def __init__(self, env, run_, starter):
+            self.record = types.SimpleNamespace(run=run_, env=env, starter=starter, opened=False, closed=False)
             seen.append(self.record)
 
         def open(self):
@@ -373,11 +371,17 @@ def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(sb, o
         def close(self):
             self.record.closed = True
     monkeypatch.setattr(runs, "RunDelegation", Delegating)
+    return seen
+
+
+def test_a_run_is_opened_and_closed_on_the_delegation_service_under_its_id(orchestrate, delegated):
+    """ORC-61, ORC-216: the run opened on the delegation service (where it answers) under the id the other
+    services have it by, before its hooks run, and closed once it is over."""
     assert orchestrate() == 0
-    [opened] = seen
+    [opened] = delegated
     [data] = orchestrate.data
     assert opened.run == data.run and opened.opened and opened.closed
-    assert opened.env["SANDBOX_STARTER_ENV"]  # what its sessions run with, read from there
+    assert opened.starter["HOME"] == opened.env["HOME"]  # what its sessions run with
 
 
 def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):
@@ -414,41 +418,30 @@ def test_a_run_its_host_stages_refuse_is_closed_on_the_credentials_service_unmin
 
 def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_over(sb, orchestrate, capsys):
     assert orchestrate() == 0
-    [(build, build_env), (create, run_env), (start, _)] = orchestrate.calls
-    image = build[3]
-    assert image == sandbox.image_tag("claude", "project", "project")  # the agent's and the project file's name
     # Old images looked for after the build and once the container ended (INST-46, INST-137).
-    assert orchestrate.listed == [["images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]] * 2
-    args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo",
-            "--build-arg", "B=1"]
-    assert build == ["build", "--pull", "--tag", image,
-                     "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
-                     "--label", "claude-sandbox.agent=claude", "--label", "claude-sandbox.kind=project",
-                     "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
-                     "--label", "claude-sandbox.arg.agent_version=1.2.3",  # kept for a run the registry names none (SET-72)
-                     "--label", f"claude-sandbox.owner={os.getuid()}",
-                     *args, "-"]  # its context, this checkout, packed on stdin
-    env = env_of(create)
+    assert [op for op, _ in orchestrate.asked] == ["workload.inspect", "image.list", "image.build", "image.list", "workload.run", "workload.attach", "image.list"]
+    [build], [create] = asked(orchestrate, "image.build"), asked(orchestrate, "workload.run")
+    image = build["name"]
+    assert image == sandbox.image_tag("claude", "project", "project")  # the agent's and the project file's name
+    assert build["args"] == {"AGENT": "claude", "AGENT_VERSION": "1.2.3", "ENABLED_PLUGINS": "demo", "B": "1"}
+    assert build["labels"] == {"claude-sandbox.inputs": sandbox.image_inputs(REPO, [x for k, v in build["args"].items() for x in ("--build-arg", f"{k}={v}")]),
+                               "claude-sandbox.agent": "claude", "claude-sandbox.kind": "project", "claude-sandbox.name": "project",
+                               "claude-sandbox.file": str(sb.tmp / "project.json"), "claude-sandbox.arg.agent_version": "1.2.3"}
+    env = create["env"]
     run_id = env["RUN_ID"]
     assert len(run_id) == 6 and int(run_id, 16) >= 0
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
     assert env == {"RUN_ID": run_id, "RUN_DATE": today, "RESUME": "0", "AGENT": "claude", "HOST_UID": str(os.getuid()),
                    "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1", "RUN_BRANCH": f"claude-code/{today}-{run_id}"}  # SET-78, SET-80
-    body = create[2]
-    assert create[1] == f"sandbox-{run_id}" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
-    assert body["OpenStdin"] and body["Tty"] and body["HostConfig"]["AutoRemove"]
-    assert body["HostConfig"]["ExtraHosts"] == ["host.docker.internal:host-gateway"]
-    assert body["Image"] == image and "Cmd" not in body
-    assert start == ["start", "--attach", "--interactive", "c" * 64]
-    # The container program runs in the run's process's own environment, with nothing the run resolved (SEC-91).
-    assert build_env == run_env and "SANDBOX_GROUP" not in run_env
+    assert (create["name"], create["image"], create["terminal"], create["input"]) == (f"sandbox-{run_id}", image, True, True)
     [host] = orchestrate.stages
     assert host.finished and host.host.agent.name == "claude" and [p.name for p in host.host.enabled] == ["demo"]
     assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
             host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
     assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
     # The token's name, not the token: the stage's proxy reads it from the authentications itself.
-    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_SETTINGS_DIR"] == str(sb.tmp)
+    assert host.env["CLAUDE_AUTH"] == "tok" and json.loads((Path(host.env["SANDBOX_SETTINGS_DIR"]) / "auth.json").read_text()) == {
+        "tok": {"type": "claude-token", "token": "t"}}
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
     for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agentVersion agents.claude.auth",
@@ -458,9 +451,9 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
 
 def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate(config={"agent": "copilot"}) == 0
-    [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-    assert build[3] == sandbox.image_tag("copilot", "project", "project") and "AGENT=copilot" in build
-    assert env_of(create)["AGENT"] == "copilot" and create[2]["Image"] == build[3]
+    [build], [create] = asked(orchestrate, "image.build"), asked(orchestrate, "workload.run")
+    assert build["name"] == sandbox.image_tag("copilot", "project", "project") and build["args"]["AGENT"] == "copilot"
+    assert create["env"]["AGENT"] == "copilot" and create["image"] == build["name"]
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
 
 
@@ -470,9 +463,9 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     and project has its own tag now, which a rebuild moves on, its old image removed."""
     def image(*argv, **kw):
         assert orchestrate(*argv, **kw) == 0
-        [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-        assert create[2]["Image"] == build[3] and orchestrate.listed  # old images looked for after the build
-        return build[3]
+        [build], [create] = asked(orchestrate, "image.build"), asked(orchestrate, "workload.run")
+        assert create["image"] == build["name"]
+        return build["name"]
     here = image()
     assert here == sandbox.image_tag("claude", "project", "project")  # PROJECT_CONFIG_FILE: its name (project.json)
     assert image(config={**BASE, "plugins": {"demo": {"enabled": False}}}) == here  # another plugin mix: replaced
@@ -482,109 +475,38 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     assert image("--group", "test") == sandbox.image_tag("claude", "group", "test")
 
 
-def test_INST_136_the_command_a_run_names_says_which_projects_there_still_are(sb, projects):
-    """The very command a run hands the container program (`current`), run as the program runs it: a process
-    of its own that answers one JSON list. Regression: views.py knew no such job, and no old image ever went."""
+def test_INST_136_a_run_says_which_projects_and_groups_there_are(sb, orchestrate, projects):
+    """INST-138: a project whose file is gone, a group taken out of the project groups; what cannot be read says nothing of any."""
     projects(None)  # app.json in the projects' directory
-    asking = sandbox.asking([*views.JOB, "still-there", "project", "gone"])
-    env, os.environ["SANDBOX_SETTINGS_DIR"] = os.environ.get("SANDBOX_SETTINGS_DIR"), str(sb.tmp)
-    try:
-        assert asking([("project", "app", ""), ("project", "gone", ""), ("project", "other", ""), ("group", "team", "")]) == \
-            [True, True, False, False]  # the second: the run's own
-    finally:
-        os.environ.pop("SANDBOX_SETTINGS_DIR") if env is None else os.environ.update(SANDBOX_SETTINGS_DIR=env)
+    sb.config(BASE)
 
-
-def test_old_images_are_those_of_a_project_or_group_no_longer_there_but_never_the_runs_own(sb, orchestrate, monkeypatch, projects):
-    """INST-138: a project whose file is gone, a group taken out of the project groups; the run's own
-    project (here PROJECT_CONFIG_FILE's, in no projects' directory) is there for as long as it runs."""
-    assert orchestrate() == 0
-    [kw] = orchestrate.handed
-    assert (kw["agent"], kw["kind"], kw["name"]) == ("claude", "project", "project")
-    assert kw["current"] == [*views.JOB, "still-there", "project", "project"]
-
-    def current(kind, name):
-        monkeypatch.setattr(runs.sys, "stdin", io.StringIO(json.dumps([[kind, name, ""]])))
-        [there] = runs.still_there_job("project", "project")
-        return there
-    assert current("project", "project")  # its own
-    projects(None)  # app.json in the projects' directory
-    assert current("project", "app") and not current("project", "gone") and not current("project", "../app")
-    assert current("group", "test") and not current("group", "team")
-    (sb.tmp / "settings.json").write_text("[]")  # settings that cannot be read: no group is taken for gone
-    assert current("group", "team")
-
-
-def test_a_project_whose_file_is_outside_the_projects_directory_keeps_its_image_while_the_file_is_there(sb, orchestrate, projects):
-    """Regression (INST-136, INST-138): a project run from PROJECT_CONFIG_FILE, outside the projects'
-    directory, had its image removed by the next session of another project, though its file was there."""
-    assert orchestrate() == 0  # PROJECT_CONFIG_FILE: sb.tmp/project.json
-    [build] = docker(orchestrate, "build")
-    labels = dict(build[i + 1].split("=", 1) for i, a in enumerate(build) if a == "--label")
-    image_id = "sha256:" + "9" * 64
-    orchestrate.built = {image_id: {"Id": image_id, "RepoTags": [build[3]], "Config": {"Labels": labels}}}
-    kept = sb.tmp / "kept-project.json"
-    (sb.tmp / "project.json").rename(kept)  # projects() writes the configuration there, then moves it
-    projects(None)
-    kept.rename(sb.tmp / "project.json")
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
-    assert docker(orchestrate, "rmi") == []  # its file is there
+    def there(kind, name, file=""):
+        return sandbox.still_there(orchestrate.known, kind, name, file)
+    assert orchestrate(config=None) == 0  # PROJECT_CONFIG_FILE: sb.tmp/project.json
+    assert there("project", "app") and not there("project", "gone") and not there("project", "../app")
+    assert there("group", "test") and not there("group", "team")
+    # A project run from a file elsewhere (a regression: its image went with the next session of another) is there as long as that is.
+    elsewhere = str(sb.tmp / "project.json")
+    assert there("project", "project", elsewhere)
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0 and there("project", "project", elsewhere)
     (sb.tmp / "project.json").unlink()
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
-    assert docker(orchestrate, "rmi") == [["rmi", image_id]] * 2  # gone: at the start and once the container ended
-
-
-def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatch):
-    """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
-    held = []
-
-    class Lock:
-        def __init__(self, path, say=None, wait=True):
-            self.path, self.wait = path, wait
-
-        def __enter__(self):
-            held.append(("taken", str(self.path), self.wait, len(orchestrate.calls)))
-            return True
-
-        def __exit__(self, *exc):
-            held.append(("released", len(orchestrate.calls)))
-    monkeypatch.setattr(sandbox, "build_lock", Lock)
-    assert orchestrate() == 0
-    # Around the build (and the removal of old images): taken before it, let go before the container
-    # starts; once it ended, tried again for the removal alone (INST-137).
-    path = str(sb.home / ".local/state/claude-sandbox/build.lock")
-    assert held == [("taken", path, True, 0), ("released", 1), ("taken", path, False, 3), ("released", 3)]
-    assert docker(orchestrate, "build") == [orchestrate.calls[0][0]]
-
-
-def test_an_image_whose_label_is_its_inputs_digest_is_not_built_again(orchestrate, capsys):
-    """Regression (#146): every session start ran `docker build`, though nothing it reads had changed."""
-    assert orchestrate() == 0
-    [build] = docker(orchestrate, "build")
-    image, label = build[3], build[5].removeprefix("claude-sandbox.inputs=")
-    assert orchestrate.inspected == [["images", "--quiet", "--no-trunc", image]]
-    orchestrate.label = label
-    assert orchestrate() == 0
-    assert docker(orchestrate, "build") == [] and docker(orchestrate, "create")[0][2]["Image"] == image
-    assert f"🧱 Image up to date: {image}" in capsys.readouterr().out
-    orchestrate.label = "0" * 64  # built from something else: built again
-    assert orchestrate() == 0 and len(docker(orchestrate, "build")) == 1
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0 and not there("project", "project", elsewhere)
 
 
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     orchestrate("--run-id", "0a1b2c")  # created first: it keeps its branch, so it may be resumed (SET-81)
     orchestrate("--resume", "0a1b2c", "--chat")
-    [create] = docker(orchestrate, "create")
+    [create] = asked(orchestrate, "workload.run")
     # A chat has no terminal: its stdio is the bridge's wire.
-    assert create[2]["OpenStdin"] and not create[2]["Tty"] and env_of(create)["AGENT_UI"] == "chat"
-    assert {"RUN_ID=0a1b2c", "RESUME=1"} <= set(create[2]["Env"]) and orchestrate.stages[0].env["RESUME"] == "1"
+    assert create["input"] and not create["terminal"] and create["env"]["AGENT_UI"] == "chat"
+    assert {"RUN_ID": "0a1b2c", "RESUME": "1"}.items() <= create["env"].items() and orchestrate.stages[0].env["RESUME"] == "1"
     orchestrate("--run-id", "0a1b2c", "--task", "Fix #7: it's \"broken\"")
-    [create] = docker(orchestrate, "create")
-    assert create[2]["OpenStdin"] and create[2]["Tty"]
-    assert {"RUN_ID=0a1b2c", "RESUME=0", "AGENT_TASK=Fix #7: it's \"broken\""} <= set(create[2]["Env"])
-    assert create[1] == "sandbox-0a1b2c"
+    [create] = asked(orchestrate, "workload.run")
+    assert create["input"] and create["terminal"]
+    assert {"RUN_ID": "0a1b2c", "RESUME": "0", "AGENT_TASK": "Fix #7: it's \"broken\""}.items() <= create["env"].items()
+    assert create["name"] == "sandbox-0a1b2c"
     orchestrate()
-    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=")) for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert not {"AGENT_TASK", "AGENT_UI"} & set(asked(orchestrate, "workload.run")[0]["env"])
 
 
 def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_whatever_its_group_and_role_say_now(sb, orchestrate, capsys):
@@ -628,17 +550,17 @@ def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
     """The run works on that existing branch (git-workspace): a resumed run is given it again."""
     for resume in ("--run-id", "--resume"):
         orchestrate(resume, "0a1b2c", "--branch", "fix/login")
-        assert env_of(docker(orchestrate, "create")[0])["RUN_BRANCH"] == "fix/login"
+        assert asked(orchestrate, "workload.run")[0]["env"]["RUN_BRANCH"] == "fix/login"
 
 
 def test_the_target_branch_reaches_the_container_as_the_cores(orchestrate):
     """targetBranch, the sandbox's own setting (the role's per project group): what several plugins
     read (git-workspace cuts from it, token-auth's gh aims pull requests at it) is the core's."""
     orchestrate(config={**BASE, "targetBranch": "develop"})
-    assert env_of(docker(orchestrate, "create")[0])["TARGET_BRANCH"] == "develop"
+    assert asked(orchestrate, "workload.run")[0]["env"]["TARGET_BRANCH"] == "develop"
     assert orchestrate.stages[0].env["TARGET_BRANCH"] == "develop"
     orchestrate()
-    assert not any(a.startswith("TARGET_BRANCH=") for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert "TARGET_BRANCH" not in asked(orchestrate, "workload.run")[0]["env"]
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
@@ -697,7 +619,7 @@ def test_SET_78_SET_80_a_new_run_names_its_own_branch_once_and_hands_it_every_st
     assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": "team"}) == 0
     env = orchestrate.stages[0].env
     assert (env["RUN_BRANCH"], env["BRANCH_PREFIX"]) == ("team/20261210-0a1b2c", "team")
-    assert {"RUN_BRANCH=team/20261210-0a1b2c", "BRANCH_PREFIX=team"} <= set(docker(orchestrate, "create")[0][2]["Env"])
+    assert {"RUN_BRANCH": "team/20261210-0a1b2c", "BRANCH_PREFIX": "team"}.items() <= asked(orchestrate, "workload.run")[0]["env"].items()
     assert config.kept_branch(sb._env({}), "0a1b2c") == "team/20261210-0a1b2c"
 
 
@@ -707,7 +629,7 @@ def test_SET_23_without_a_group_prefix_the_agents_own_and_no_BRANCH_PREFIX(orche
     assert orchestrate("--run-id", "0a1b2c", config={**BASE, "branchPrefix": " "}) == 0
     env = orchestrate.stages[0].env
     assert env["RUN_BRANCH"] == "claude-code/20261210-0a1b2c" and "BRANCH_PREFIX" not in env
-    assert not any(a.startswith("BRANCH_PREFIX=") for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert "BRANCH_PREFIX" not in asked(orchestrate, "workload.run")[0]["env"]
 
 
 def test_SET_79_SET_80_a_resumed_run_takes_its_kept_branch_and_branch_wins_over_it(orchestrate, monkeypatch):
@@ -773,7 +695,7 @@ def test_SET_81_a_run_that_kept_no_branch_is_not_resumed(sb, orchestrate, capsys
     for run_id in ("0d0d0d", "0e0e0e"):
         assert orchestrate("--resume", run_id, config=BASE) == 1
         assert "created before runs kept their branch, so it cannot be resumed" in capsys.readouterr().err
-    assert orchestrate.stages == [] and docker(orchestrate, "create") == []
+    assert orchestrate.stages == [] and asked(orchestrate, "workload.run") == []
 
 
 def test_ORC_222_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orchestrate):
@@ -781,16 +703,16 @@ def test_ORC_222_orchestrates_is_handed_as_ORCHESTRATES_1_and_false_as_none(orch
     for every stage; off: none."""
     assert orchestrate("--group", "test", config={**BASE, "orchestrates": True}) == 0
     assert orchestrate.stages[0].env["ORCHESTRATES"] == "1"
-    assert "ORCHESTRATES=1" in docker(orchestrate, "create")[0][2]["Env"]
+    assert asked(orchestrate, "workload.run")[0]["env"]["ORCHESTRATES"] == "1"
     assert orchestrate("--group", "test", config={**BASE, "orchestrates": False}) == 0
     assert "ORCHESTRATES" not in orchestrate.stages[0].env
-    assert not any(a.startswith("ORCHESTRATES=") for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert "ORCHESTRATES" not in asked(orchestrate, "workload.run")[0]["env"]
 
 
 def test_ORC_157_a_projects_run_as_a_role_that_orchestrates_its_group_is_refused_naming_the_groups_run(orchestrate, capsys):
     assert orchestrate(config={**BASE, "orchestrates": True}) == 1
     assert "start the group's run instead (run.sh --group test --role test)" in capsys.readouterr().err
-    assert orchestrate.stages == [] and docker(orchestrate, "create") == []
+    assert orchestrate.stages == [] and asked(orchestrate, "workload.run") == []
 
 
 def test_target_hands_the_stages_its_branch_as_target_branch_over_the_roles(orchestrate):
@@ -806,13 +728,13 @@ def test_target_hands_the_stages_its_branch_as_target_branch_over_the_roles(orch
 def test_the_exit_status_is_the_builds_or_the_containers_and_the_stage_is_let_go(orchestrate, build, run, code):
     orchestrate.codes.update(build=build, run=run)
     assert orchestrate() == code
-    assert len(orchestrate.calls) == (1 if build else 3) and orchestrate.stages[0].finished
+    assert len(asked(orchestrate, "workload.run")) == (0 if build else 1) and orchestrate.stages[0].finished
 
 
 def test_the_stage_is_let_go_however_the_run_ends(orchestrate, monkeypatch):
     def interrupted(*args, **kw):
         raise KeyboardInterrupt
-    monkeypatch.setattr(docker_adapter.LocalDocker, "op", interrupted)
+    monkeypatch.setattr(sandbox.Carried, "events", interrupted)
     assert orchestrate() == 130 and orchestrate.stages[0].finished
 
 
@@ -840,7 +762,7 @@ def test_a_refusal_is_said_once_and_starts_nothing(orchestrate, capsys, config, 
     assert orchestrate(*argv, config=config) == 1
     err = capsys.readouterr().err
     assert err.startswith("❌ sandbox: ") and message in err and err.count("\n") == 1  # LOG-03
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    assert (orchestrate.stages, orchestrate.asked) == ([], [])
 
 
 def test_the_core_runs_with_no_plugin_shipped(sb, orchestrate):
@@ -863,7 +785,7 @@ def test_a_refusing_stage_says_why_once_and_its_exit_hooks_run(orchestrate, caps
     nothing is built, and the stage is finished all the same (its exit hooks run)."""
     orchestrate.refuse = "Plugin 'demo': no routes"
     assert orchestrate() == 1
-    assert capsys.readouterr().err == "❌ demo: no routes\n" and orchestrate.calls == []
+    assert capsys.readouterr().err == "❌ demo: no routes\n" and orchestrate.asked == []
     assert orchestrate.stages[0].finished
     assert orchestrate.stages[0].job.why == "Plugin 'demo': no routes"  # the sandbox service logs why (LOG-18)
 
@@ -878,7 +800,7 @@ def test_an_agents_bash_host_side_is_refused_before_its_stage(sb, orchestrate, c
     assert orchestrate(config={"agent": "old"}) == 1
     assert ("Agent 'old' has a host.sh (agents/old/host.sh), which the sandbox does not run: "
             "an agent's host side is its agent.py.") in capsys.readouterr().err
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    assert (orchestrate.stages, orchestrate.asked) == ([], [])
 
 
 def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orchestrate, capsys):
@@ -893,7 +815,7 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     # Loaded in the run's job alone (SEC-28): no hook ran, the run opened on no other service, nothing started.
     [stage_] = orchestrate.stages
     assert not hasattr(stage_, "host") and not hasattr(stage_.job, "went") and stage_.job.closed
-    assert (orchestrate.credentials, orchestrate.calls) == ([], [])
+    assert (orchestrate.credentials, orchestrate.asked) == ([], [])
 
 
 def test_the_stages_are_handed_the_agents_registrations_and_the_loaded_plugins(sb, orchestrate):
@@ -912,7 +834,7 @@ def test_a_chat_needs_the_agents_bridge(sb, orchestrate, capsys):
     sb.roots(agents_dir=sb.tmp / "agents")
     assert orchestrate("--chat", config={"agent": "plain"}) == 1
     assert "The plain agent has no chat bridge (agents/plain/chat.mjs)" in capsys.readouterr().err
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    assert (orchestrate.stages, orchestrate.asked) == ([], [])
 
 
 def test_jq_is_required_on_the_host(sb, orchestrate, capsys, monkeypatch):
@@ -1004,36 +926,21 @@ def test_a_group_there_is_not_is_refused(orchestrate, capsys):
 
 def test_a_run_another_runs_agent_started_is_told_so_before_its_roles_briefing(orchestrate):
     assert orchestrate("--parent", "ffffff", config={**BASE, "briefing": "Review, never push."}) == 0
-    [create] = docker(orchestrate, "create")
-    briefing = env_of(create)["ROLE_BRIEFING"]
+    [create] = asked(orchestrate, "workload.run")
+    briefing = create["env"]["ROLE_BRIEFING"]
     assert briefing.startswith("This session was started by another agent (an orchestrator, run ffffff), not by a person.")
     assert briefing.endswith("\n\nReview, never push.")
     assert runs.started_by("") == ""
 
 
-def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_own_time(orchestrate):
-    """What a session this run's agent starts runs with (delegation_serve hands it over): the
-    environment the run started with, without its settings and before anything of the run."""
-    seen = {}
-    real = runs.Stage
-
-    def look(env):
-        path = runs.Path(env["SANDBOX_STARTER_ENV"])
-        seen.update(json.loads(path.read_text()), mode=oct(path.stat().st_mode & 0o777), path=str(path))
-        return real(env)
-    runs.Stage = look
-    try:
-        assert orchestrate("--group", "test", AGENT_EFFORT="max", SOMETHING_OF_YOURS="kept",
-                           **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT")}) == 0
-    finally:
-        runs.Stage = real
-    assert seen["SOMETHING_OF_YOURS"] == "kept" and seen["mode"] == "0o600"
-    # Nothing of the run (what runs.run adds for its stages), and no setting of yours (AGENT_EFFORT).
-    added = set(orchestrate.stages[0].env) - set(seen)
-    assert "AGENT_EFFORT" not in seen
-    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "REPO_URL", "PROJECT_CONFIG_JSON",
-            "ENABLED_PLUGINS", "SANDBOX_STARTER_ENV"} <= added
-    assert not runs.Path(seen["path"]).exists()  # gone with the run
+def test_ORC_61_a_runs_sessions_run_with_the_environment_it_was_started_with(orchestrate, delegated):
+    """What a session this run's agent starts runs with (the delegation service has it): the environment the run started with, without its settings and
+    before anything of the run; none of its stages', nor its container's."""
+    assert orchestrate("--group", "test", AGENT_EFFORT="max", SOMETHING_OF_YOURS="kept", **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT")}) == 0
+    [opened] = delegated
+    assert opened.starter["SOMETHING_OF_YOURS"] == "kept" and "AGENT_EFFORT" not in opened.starter
+    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "REPO_URL", "PROJECT_CONFIG_JSON", "ENABLED_PLUGINS", "SANDBOX_HOST_NAME"} \
+        <= set(orchestrate.stages[0].env) - set(opened.starter)
 
 
 def test_a_runs_push_paths_are_never_your_shells(orchestrate):
@@ -1042,41 +949,12 @@ def test_a_runs_push_paths_are_never_your_shells(orchestrate):
     assert not {"PUSH_PATHS", "PUSH_DENIED_PATHS"} & set(orchestrate.stages[0].env)
 
 
-def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp_path, monkeypatch):
-    monkeypatch.setattr(runs.tempfile, "tempdir", str(tmp_path))
-    orchestrate.refuse = "no"
-    assert orchestrate() == 1
-    assert list(tmp_path.glob("claude-sandbox-starter-*")) == []
-
-
-def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orchestrate, monkeypatch, capsys):
-    """#156: Docker is chosen once, from the stage's environment (CLAUDE_SANDBOX_BROKER), and said."""
-    assert orchestrate() == 0
-    assert "🐳 Docker: this user's own (docker)" in capsys.readouterr().out
-    asked = []
-
-    class Broker:
-        def __getattr__(self, name):
-            raise AssertionError("not reached")
-
-        def describe(self):
-            return "the broker at /run/claude-sandbox/broker.sock"
-
-        def op(self, op, args, **io):
-            raise docker_adapter.api.Refused("nothing more")
-    monkeypatch.setattr(docker_adapter, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
-    assert orchestrate(CLAUDE_SANDBOX_BROKER="/x.sock") == 1
-    out = capsys.readouterr()
-    assert set(asked) == {"/x.sock"} and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
-    assert "❌ sandbox: Docker: nothing more" in out.err  # a refusal ends the run, saying why
-
-
 # --- --role -------------------------------------------------------------------------------------
 
 def test_the_roles_briefing_reaches_the_container_and_its_name_the_stages(sb, orchestrate, capsys):
     assert orchestrate(config={**BASE, "briefing": "Review, never push."}) == 0
-    [create] = docker(orchestrate, "create")
-    env = env_of(create)
+    [create] = asked(orchestrate, "workload.run")
+    env = create["env"]
     assert env["ROLE_BRIEFING"] == "Review, never push."
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
     assert "🎭 Role: test" in capsys.readouterr().out
@@ -1112,12 +990,10 @@ def served_plugin(sb):
     ({"demo": True}, {"port": 3000}, False),  # the plugin is off
 ])
 def test_a_run_has_a_demo_where_its_role_and_a_plugins_settings_give_it_one(sb, orchestrate, role, served, demo):
-    """The stages are told (SANDBOX_DEMO), and a driver asking before it starts the run hears the same (runs.demo)."""
+    """The stages are told (SANDBOX_DEMO); the driver has it of the run's plan."""
     served_plugin(sb)
     assert orchestrate(config={**BASE, **role, "plugins": {**BASE["plugins"], "served": served}}) == 0
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == ("1" if demo else "0")
-    assert runs.demo() == (demo, "test" if role else "")  # the role the run takes: the first, where there is one
-    assert runs.demo(role="test", env=dict(os.environ))[0] == demo
 
 
 def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate):
@@ -1127,7 +1003,7 @@ def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate
     assert orchestrate("--run-id", "0a1b2c", config=config) == 0
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "0"
     assert orchestrate("--resume", "0a1b2c", config={**config, "demo": True}) == 0
-    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1" and runs.demo(run_id="0a1b2c", resume=True) == (True, "test")
+    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1"
 
 
 def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestrate):
@@ -1139,21 +1015,17 @@ def test_a_resumed_run_has_a_demo_by_its_projects_run_as_it_is_now(sb, orchestra
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1"
     off = {**config, "plugins": {**config["plugins"], "served": {"enabled": True, "port": 3000, "run": False}}}
     assert orchestrate("--resume", "0a1b2c", config=off) == 0
-    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "0" and runs.demo(run_id="0a1b2c", resume=True) == (False, "test")
+    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "0"
     assert orchestrate("--resume", "0a1b2c", config=config) == 0
     assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1"
 
 
 @pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
 def test_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
-    """DEV-76. A driver asking first hears of no demo: the run itself refuses, saying why."""
+    """DEV-76."""
     assert orchestrate(config={**BASE, "demo": value}) == 1
     assert f"Role 'test' in {sb.tmp / 'roles.json'}: .demo must be true or false" in capsys.readouterr().err
-    assert orchestrate.stages == [] and runs.demo() == (False, "")
-
-
-def test_a_run_of_a_project_there_is_not_has_no_demo_to_ask_about(sb, orchestrate):
-    assert runs.demo("nope") == (False, "") and runs.demo(role="coder") == (False, "coder")
+    assert orchestrate.stages == []
 
 
 # --- what a driver may ask without starting a run, and a run as a process of its own ---------------
@@ -1191,8 +1063,8 @@ def test_ORC_231_a_groups_run_on_a_project_has_its_repo_its_settings_and_its_ima
     assert env["PROJECT_CONFIG_FILE"].endswith("projects/app.json")
     said = capsys.readouterr().out
     assert "🗂️  Project group: test" in said and "📄 Project config: " in said
-    [build] = docker(orchestrate, "build")
-    assert build[3] == sandbox.image_tag("claude", "project", "app")
+    [build] = asked(orchestrate, "image.build")
+    assert build["name"] == sandbox.image_tag("claude", "project", "app")
     assert branches_made == [("app", "fix/x")]
     [opened] = orchestrate.credentials
     assert opened.run == service_run(env["RUN_ID"], "@test")  # the group's run still (ORC-232)
@@ -1225,7 +1097,7 @@ def test_CFG_24_a_groups_run_on_a_project_as_a_role_that_does_not_orchestrate_is
     projects("https://github.com/acme/app.git", orchestrates=False)
     assert orchestrate("--group", "test", "--role", "test", "--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 1
     assert "does not orchestrate the project group test" in capsys.readouterr().err
-    assert orchestrate.stages == [] and docker(orchestrate, "create") == [] and branches_made == []
+    assert orchestrate.stages == [] and asked(orchestrate, "workload.run") == [] and branches_made == []
 
 
 def test_ORC_157_the_refusal_names_the_groups_run_on_the_project_too(sb, orchestrate, projects, capsys):
@@ -1288,8 +1160,8 @@ def test_LOG_13_the_container_is_handed_the_runs_CLAUDE_SANDBOX_LOG_where_it_has
     else:
         sb.env.pop("CLAUDE_SANDBOX_LOG", None)
     assert orchestrate() == 0
-    [create] = docker(orchestrate, "create")
-    assert env_of(create).get("CLAUDE_SANDBOX_LOG") == value
+    [create] = asked(orchestrate, "workload.run")
+    assert create["env"].get("CLAUDE_SANDBOX_LOG") == value
 
 
 def test_SVC_70_a_run_being_deleted_for_good_is_not_resumed(sb, orchestrate, capsys):
@@ -1298,7 +1170,7 @@ def test_SVC_70_a_run_being_deleted_for_good_is_not_resumed(sb, orchestrate, cap
     keep(sb._env({}), "0e0e0e", rec)
     assert orchestrate("--resume", "0e0e0e", config=BASE) == 1
     assert "Run 0e0e0e is being deleted for good and cannot be resumed" in capsys.readouterr().err
-    assert orchestrate.stages == [] and docker(orchestrate, "create") == [] and kept.run(sb._env({}), "0e0e0e") == rec
+    assert orchestrate.stages == [] and asked(orchestrate, "workload.run") == [] and kept.run(sb._env({}), "0e0e0e") == rec
 
 
 def test_SVC_60_SVC_70_a_sweep_that_marks_the_run_as_it_is_resumed_wins(sb, orchestrate, capsys, monkeypatch):

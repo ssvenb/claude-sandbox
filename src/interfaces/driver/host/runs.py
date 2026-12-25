@@ -226,13 +226,14 @@ def starters(environ_: dict) -> dict:
     return env
 
 
-def plan_of(opts: dict, environ_: dict | None = None) -> dict:
+def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) -> dict:
     """The plan of the run `opts` (parse's) asks for, started with the environment `environ_` (this process's): its environment, its agent, its
-    plugins, the files it needs (plan.py), and what else carry_out() does with it. Die where there can be none, nothing started."""
+    plugins, the files it needs (plan.py), and what else carry_out() does with it. Die where there can be none, nothing started; `said` then has what
+    the run's user was to be told of it that far."""
     began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
     env = starters(os.environ if environ_ is None else environ_)
     starter = dict(env)
-    said: list = []  # what the run's user is told of it, by its process
+    said = [] if said is None else said  # what the run's user is told of it, by its process
     say = said.append
     # A resumed run whose record keeps a role runs as that role and with the parent run it keeps,
     # whatever the resume is given (SET-84); one whose record keeps none, as given (SET-85).
@@ -568,5 +569,14 @@ def main(argv=None, prog="run.sh") -> int:
 def run(opts: dict) -> int:
     """The run's process: what the plan it was handed says (--planned), whatever `opts` (its command line) would come to by now; without one, `opts`'
     own."""
-    return carry_out(plan.handed() if opts["planned"] else plan_of(opts))
+    if opts["planned"]:
+        return carry_out(plan.handed())
+    said: list = []
+    try:
+        planned = plan_of(opts, said=said)
+    except Die:
+        for line in said:
+            say(line)
+        raise
+    return carry_out(planned)
 

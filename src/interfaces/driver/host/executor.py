@@ -371,7 +371,7 @@ class Job:
 
     def _wrote(self, which: str, data: bytes) -> None:
         with self.changed:
-            if self.over is not None:
+            if self.over is not None or self.why is not None:  # it is being killed: what it still answers is no answer (SVC-43)
                 return
             self.wrote[which] += len(data)
             if self.wrote[which] > (limit := self.how.limit or LIMIT):

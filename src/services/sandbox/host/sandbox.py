@@ -11,7 +11,7 @@ import queue
 import threading
 import time
 
-from common.host import SANDBOX, Die, Repeated, warning
+from common.host import SANDBOX, Repeated, warning
 from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
                                       OWNER, inputs as image_inputs, tag as image_tag)
 from orchestration.host.runtime import NotFound, PortError, Runtime
@@ -39,16 +39,10 @@ def container_name(run_id: str) -> str:
     return f"sandbox-{run_id}"
 
 
-def remove(run_id: str) -> bool:
-    """Removes a run's container, running or not: what stops a session whose process cannot (it hands a
-    signal on rather than dying of it). Whether there was one."""
-    try:
-        return Runtime().ask("workload.remove", {"name": container_name(run_id)})
-    except PortError as e:
-        raise Die(e.message) from None
+def taken(name: str) -> Error:
+    """INST-147: why a run is refused while another run's container has the name."""
+    return Error("refused", f"the container {name} runs already: it is another run's")
 
-
-# --- the image ------------------------------------------------------------------------------------------------------
 
 def pairs(build_args: list[str]) -> list[tuple[str, str]]:
     """`--build-arg NAME=VALUE` pairs as (NAME, VALUE)."""
@@ -284,10 +278,9 @@ class Carried:
                 raise Gone()
         state, there = self.run.state.get("container"), self._there()
         if state is None or state == "starting" and (there is None or there["state"] == "waiting"):
+            if self.service.tied_elsewhere(self.run, self.name) or there is not None and there["state"] == "running":
+                raise taken(self.name)
             if there is not None:  # one that a run before left, or that was made as the daemon went and not started
-                if there["state"] == "running":  # left alone
-                    raise Error("failed", f"the container {self.name} already runs for another run of this id, in another directory or project: "
-                                          "stop that run first, or start this one under another run id")
                 self.ask("workload.remove", {"name": self.name})
             status = self._started()
             if status:

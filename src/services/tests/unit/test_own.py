@@ -17,10 +17,11 @@ RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 
 
 class Docker:
-    """Networks and containers the port was asked for; `.fails` {operation: its error}."""
+    """Networks and containers the port was asked for; `.fails` {operation: its error}; `.there` {name: the state of the container of that name},
+    `.removed` the names of those removed."""
 
     def __init__(self):
-        self.networks, self.ran, self.fails = {}, [], {}
+        self.networks, self.ran, self.fails, self.there, self.removed = {}, [], {}, {}, []
 
     def __call__(self, env=None):
         return Port(self, env)
@@ -46,12 +47,18 @@ class Port:
         elif op == "network.remove":
             return of.networks.pop(given["name"], None) is not None
         elif op == "workload.run":
+            if given["name"] in of.there:
+                raise Failed(f"the name {given['name']} is in use")
             of.ran.append(given)
+            of.there[given["name"]] = "running"
             return given["name"]
         elif op == "workload.remove":
-            return True
+            of.removed.append(given["name"])
+            return of.there.pop(given["name"], None) is not None
         elif op == "workload.inspect":
-            raise NotFound(f"no container {given['name']}")
+            if given["name"] not in of.there:
+                raise NotFound(f"no container {given['name']}")
+            return {"state": of.there[given["name"]]}
         elif op == "image.list":
             return []
         elif op == "image.build":
@@ -177,8 +184,7 @@ def test_a_mirror_a_run_that_was_ending_left_is_removed_by_the_next_daemon(world
     world.svc.stop()
     assert folder.exists() and secret.exists()
     world.start()
-    until(lambda: not folder.exists() and not secret.exists() and not world.svc.ending)
-    assert world.svc.store.ask("record.list", {"collection": "runs"}) == []
+    until(lambda: not folder.exists() and not secret.exists() and world.svc.store.ask("record.list", {"collection": "runs"}) == [])
 
 
 # --- volumes: whose (PLG-71, SBX-37, SBX-42) -----------------------------------------------------------------------------
@@ -268,6 +274,91 @@ def test_PLG_70_files_are_a_secret_of_their_own_which_goes_with_the_run(world):
         assert e.value.kind == "bad_request"
     world.driver.close_run(RUN)
     assert os.listdir(folder) == []
+
+
+# --- one run id, one agent container (INST-147) -----------------------------------------------------------------------------------
+
+OTHER, NAME = f"{RID}-1e1e1e1e", f"sandbox-{RID}"  # another run of the same run id: of another project, say
+TAKEN = f"the container {NAME} runs already: it is another run's"
+
+
+def started(world, run=RUN):
+    """The run opened and its container started: it runs until the test takes it from world.docker.there."""
+    world.open(run)
+    world.of(f"agent:a@{run}").staged()
+    stream = world.driver.run_container(run, False)
+    until(lambda: NAME in world.docker.there)
+    return stream
+
+
+@pytest.fixture
+def runs_on(monkeypatch):
+    """A container's attachment lasts until the test ends."""
+    over = threading.Event()
+
+    class Lasting(Ended):
+        def __iter__(self):
+            over.wait(30)
+            return iter([{"exit": 0}])
+    monkeypatch.setitem(globals(), "Ended", Lasting)
+    yield
+    over.set()
+
+
+def test_INST_147_a_run_is_refused_while_another_runs_container_has_the_name_and_leaves_that_alone(world, runs_on):
+    """Before its job starts or its plan is laid out; and regression: its end removed the container of the other, which it had been tied to."""
+    started(world)
+    before = list(world.docker.ran)
+    with pytest.raises(Error) as refused_:
+        world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a", executor=["/nowhere/no-executor"],
+                              plan={"files": [{"path": "settings/auth.json", "data": ""}], "paths": {}})
+    assert refused_.value.message == TAKEN and OTHER not in world.svc.runs
+    assert not (world.svc.dir / "runs" / OTHER / "plan").exists() and OTHER not in world.svc.stages
+    time.sleep(0.3)  # what its end would remove
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == [] and world.docker.ran == before
+    world.driver.close_run(RUN)
+    until(lambda: NAME not in world.docker.there)
+    world.open(OTHER)  # once the first has ended
+
+
+def test_INST_147_of_two_that_opened_before_either_had_its_container_the_second_leaves_the_firsts(world, runs_on):
+    """Regression: the second was tied to the name before the runtime refused it, and its end took the first's container along."""
+    world.open(OTHER)
+    world.of(f"agent:a@{OTHER}").staged()
+    started(world)
+    said = [m["event"] for m in world.driver.run_container(OTHER, False) if "event" in m]
+    assert said == [{"failed": {"kind": "refused", "message": TAKEN}}] and world.svc._tied(OTHER) == {}
+    world.driver.close_run(OTHER)
+    time.sleep(0.3)
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == []
+
+
+def test_a_container_that_does_not_start_is_tied_to_its_run_no_more(world):
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    world.docker.fails["workload.run"] = Failed("no such image")
+    [failed] = carried(world)
+    assert "no such image" in failed["failed"]["message"] and world.svc._tied(RUN) == {}
+
+
+def test_the_container_of_a_run_that_has_closed_is_waited_for(world, monkeypatch):
+    """Its removal goes by the name: the next run's would be taken with it."""
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    carried(world)
+    world.docker.fails["workload.remove"] = Failed("Docker is busy")
+    world.driver.close_run(RUN)
+    world.docker.there[NAME] = "ended"
+    world.open(OTHER)
+    world.of(f"agent:a@{OTHER}").staged()
+    said = []
+    asking = threading.Thread(target=lambda: said.extend(m for m in world.driver.run_container(OTHER, False)), daemon=True)
+    asking.start()
+    asking.join(0.5)
+    assert asking.is_alive() and len(world.docker.ran) == 1
+    del world.docker.fails["workload.remove"]
+    asking.join(10)
+    assert not asking.is_alive() and len(world.docker.ran) == 2 and {"event": {"exit": 0}} in said
 
 
 # --- networks ---------------------------------------------------------------------------------------------------------------------

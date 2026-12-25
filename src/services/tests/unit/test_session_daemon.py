@@ -149,12 +149,9 @@ def test_a_watcher_gets_every_summary_then_each_change_gathered_and_what_went(se
     assert messages[-1] == {"gone": o.id}
 
 
-def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served, monkeypatch):
-    removed = []
-    monkeypatch.setattr(sessions, "remove_container", removed.append)
+def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served):
     _, s = started(served)
     assert served.client.stop(s.id)["id"] == s.id
-    until(lambda: removed == ["0a1b2c"])
     assert s.ctl == [{"eof": True}, {"hangup": True}]
     s._end(0)
     assert served.client.remove(s.id) == {} and served.client.list() == [] and not s.dir.exists()

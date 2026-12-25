@@ -26,12 +26,12 @@ import threading
 import time
 from pathlib import Path
 
-from common.host import Die, Repeated, get_logger
+from common.host import Repeated, get_logger
 from orchestration.host.storage import PortError, Storage
 
 from services.interface import wire
 
-from . import sandbox, scope
+from . import scope
 
 LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 
@@ -183,14 +183,6 @@ def handed(plan):
     return file
 
 
-def remove_container(run_id):
-    """Removes a run's container: what stops a session whose process cannot."""
-    try:
-        sandbox.remove(run_id)
-    except Die as e:
-        LOG.warning(f"run {run_id}: could not remove {sandbox.container_name(run_id)}: {e}; its session is stopped all the same")
-
-
 # --- one session -------------------------------------------------------------------------------------
 
 class Session:
@@ -202,7 +194,7 @@ class Session:
 
     What it runs is its starter's business: `argv`, in `cwd`, with `env`. So is `meta` (which
     project, as which role), kept and handed back as it came. `run_id` names its sandbox's
-    container, which stop() removes; `key` is what makes two sessions the same run; `locks` are
+    container; `key` is what makes two sessions the same run; `locks` are
     what it holds while it runs, which no other running session may hold at once (Sessions.start).
 
     A terminal's (`ui` "terminal") is a run someone attaches their terminal to: bytes both ways,
@@ -690,14 +682,11 @@ class Session:
             return
         self._stopping()
         self._ctl({"eof": True})
-        self._ctl({"hangup": True})  # its process and that one's group, which the holder started
+        # Its process and that one's group, which the holder started: a run ends then and closes on this service, which removes the containers
+        # tied to it (SBX-14), its agent's among them. None is removed by its name here, which another run's may have (INST-147).
+        self._ctl({"hangup": True})
         with self.lock:
             self.save()  # a daemon started meanwhile hangs it up
-        # The docker client forwards SIGHUP rather than dying of it, and what the container does
-        # with it is the agent's business — so remove the run's container by its name. Before it
-        # is created there is none yet, and this is a no-op.
-        if self.run_id:
-            threading.Thread(target=remove_container, args=(self.run_id,), daemon=True).start()
 
     def _stopping(self):
         """Notes what it is doing as it stops, before its bridge's last words (idle, on its way out)

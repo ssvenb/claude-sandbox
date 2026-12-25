@@ -163,18 +163,13 @@ def test_a_session_runs_on_through_a_daemon_that_leaves_and_one_that_takes_its_p
     assert held.snapshot(s["id"])["events"][-1]["type"] == "exit"
 
 
-def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_nothing(held):
+def test_a_stopped_session_is_hung_up_and_a_removed_one_leaves_nothing(held):
     s = held.start_run()["session"]
     held.prompt(s["id"], "long")
     held.until(s["id"], lambda snap: snap["status"] == "working")
-    (held.tmp / "docker-hold").touch()  # its container's removal held until the session has ended
     held.stop(s["id"])
     ended = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
-    (held.tmp / "docker-hold").unlink()
-    # The removal is stop()'s own thread, done whenever Docker answers: waited for, not assumed done
-    # (its file is there, empty, before the line is in it).
-    calls = held.tmp / "docker-calls"
-    held.until(s["id"], lambda snap: calls.exists() and calls.read_text().splitlines() == ["rm --force sandbox-0a1b2c"])
+    assert not (held.tmp / "docker-calls").exists()  # no container is removed by its name: a run's go as it closes (SBX-14, INST-147)
     assert ended["status"] is None
     again = held.start_run(kind="--resume")  # resumed: it takes the ended one's place, and carries on
     assert again["new"] and [x["id"] for x in held.list()] == [again["session"]["id"]]

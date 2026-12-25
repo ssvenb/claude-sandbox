@@ -385,12 +385,6 @@ def carry_out(planned: dict) -> int:
     for which, line in mine["said"]:
         say(line, file=sys.stdout if which == "out" else sys.stderr)
     env = dict(mine["env"])
-    if mine["resume"]:
-        # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
-        if not records.resumed(env, env["RUN_ID"]):
-            raise not_resumable(env["RUN_ID"])
-    else:
-        pin(env, env["RUN_ID"], mine["record"])
     found = {p.name: p for p in discover(plugin_root())}
     return _run_staged(planned, resolve_agent(env), [found[name] for name in mine["plugins"] if name in found], env)
 
@@ -409,16 +403,23 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = mine["id"]
         plugin_data.ready(stage.env, run)  # each service it needs answers (SVC-09), the credentials service's first
-        # A group's run on a project: its branch made on the project's forge first (ORC-236..ORC-238).
-        if env.get("SANDBOX_PROJECT"):
-            # The polling service is named the settings directory the plan was read from, never the plan's (POLL-22).
-            create_branch({**env, "SANDBOX_SETTINGS_DIR": planned["user"]["settings_dir"]}, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
         # The run on the sandbox service first, its job started there (SBX-01; SVC-09: a service that does
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
-        # and says what they declare, then waits until the run is open on the services their hooks call.
+        # and says what they declare, then waits until the run is open on the services their hooks call. It refuses a run whose run id
+        # another run's container has (INST-147): nothing of the run's, its record or its branch, is made before.
         staged = run_job.RunJob(stage.env, run, enabled, agent, {"files": planned["files"], "paths": planned["paths"]})
         staged.open()
         stage.env = staged.env  # where the run's jobs find its plan's files
+        if mine["resume"]:
+            # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
+            if not records.resumed(env, env["RUN_ID"]):
+                raise not_resumable(env["RUN_ID"])
+        else:
+            pin(env, env["RUN_ID"], mine["record"])
+        # A group's run on a project: its branch made on the project's forge before its hooks run (ORC-236..ORC-238).
+        if env.get("SANDBOX_PROJECT"):
+            # The polling service is named the settings directory the plan was read from, never the plan's (POLL-22).
+            create_branch({**env, "SANDBOX_SETTINGS_DIR": planned["user"]["settings_dir"]}, env["SANDBOX_PROJECT"], env["RUN_BRANCH"])
         declared = staged.declarations()
         # The run on the credentials service, its /run/credentials (CRED-01); its timed credentials
         # minted once every host stage is done, before the image is built (TOK-09).

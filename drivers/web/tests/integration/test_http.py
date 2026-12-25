@@ -372,11 +372,10 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
         post(f"/api/sessions/{deleted.id}", "DELETE")  # still running: stopped first
         calls = tmp_path / "docker-calls"
         for _ in range(50):
-            if None not in (stopped.exit, deleted.exit) and len(calls.read_text().splitlines()) == 2 \
-                    and not deleted.dir.exists():
+            if None not in (stopped.exit, deleted.exit) and not deleted.dir.exists():
                 break
             time.sleep(0.1)
-        assert sorted(calls.read_text().splitlines()) == ["rm --force sandbox-0a1b2c", "rm --force sandbox-3d4e5f"]
+        assert None not in (stopped.exit, deleted.exit) and not calls.exists()  # no container goes by its name (INST-147)
         assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
         assert not deleted.dir.exists()  # what it held let go of once it had ended
     finally:

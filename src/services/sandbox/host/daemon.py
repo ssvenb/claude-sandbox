@@ -125,6 +125,7 @@ PORT = ("workload.run", "workload.exec", "workload.list", "workload.inspect", "w
         "image.remove", "runtime.info")
 AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or agent's identity
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
+LEAVING = 30  # seconds a run waits, at most, for the container of one of its run id that has closed to go
 UNTIES = 10  # tries to remove a tied container, UNTIE seconds apart
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
 
@@ -244,6 +245,7 @@ class Sandbox(Service):
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
+        self.naming = threading.Lock()  # over which run the name of an agent's container is tied to (INST-147)
         self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         session = dict(callers=("driver",))
         self.op("start", args={"argv": "array", "cwd": "string", "env": ("object", False), "ui": ("string", False),
@@ -565,6 +567,9 @@ class Sandbox(Service):
             executor = run.args.get("executor")
             if executor is not None and not (executor and all(isinstance(w, str) for w in executor)):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
+            name = sandbox.container_name(run_id_of(run))
+            if self._runs(run, name) and name not in self._tied(run.id):  # INST-147: before anything of the run is there; its own of before goes (SBX-26)
+                raise sandbox.taken(name)
             self.specs[run.id] = Spec()
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror=None, declared=None,
                              go=None, volumes={}, files=[], container=None, plan=None)
@@ -975,16 +980,49 @@ class Sandbox(Service):
                 with self.lock:
                     self.streams.pop(builtins.id(call), None)
 
+    def _runs(self, run, name: str) -> bool:
+        """Whether a container of that name runs. A runtime that does not answer has none that is known of: the run hears of it as it needs it."""
+        try:
+            return self._ask(run.args["env"], "workload.inspect", {"name": name})["state"] == "running"
+        except Error:
+            return False
+
+    def _others(self, run, name: str) -> list[str]:
+        """The other runs that a container of that name is tied to."""
+        return [found["key"][0] for found in self.kept("record.list", collection="tied")
+                if found["key"] != [run.id] and name in (found.get("value") or {})]
+
+    def tied_elsewhere(self, run, name: str) -> bool:
+        """Whether the container of that name is another run's. One that has closed is waited for until its container is gone, LEAVING seconds at the
+        most: what removes that goes by the name too."""
+        until = time.monotonic() + LEAVING
+        while others := self._others(run, name):
+            if any(other in self.runs for other in others) or run.closed.is_set() or time.monotonic() > until:
+                return True
+            time.sleep(0.1)
+        return False
+
     def start_agents(self, run, workload: dict) -> None:
         """The run's agent container started, tied to the run's session first as each other container of it is (register_container), so that
-        whatever becomes of this daemon meanwhile it goes with the run."""
-        with run.lock:
-            if run.closed.is_set():
-                raise Error("refused", "the run is over")
-            self._tie(run.id, {**self._tied(run.id), workload["name"]: AGENTS})
-        self._ask(run.args["env"], "workload.run", workload)
+        whatever becomes of this daemon meanwhile it goes with the run; one run's at a time (INST-147), and tied no more where it did not start:
+        what is tied to a run is removed with it."""
+        name = workload["name"]
+        with self.naming:
+            if self._others(run, name):
+                raise sandbox.taken(name)
+            with run.lock:
+                if run.closed.is_set():
+                    raise Error("refused", "the run is over")
+                self._tie(run.id, {**self._tied(run.id), name: AGENTS})
+        try:
+            self._ask(run.args["env"], "workload.run", workload)
+        except Error:
+            with run.lock:
+                if not run.closed.is_set():
+                    self._tie(run.id, {n: w for n, w in self._tied(run.id).items() if n != name})
+            raise
         if run.closed.is_set():  # it ended meanwhile, and may have found no container yet
-            self._ask(run.args["env"], "workload.remove", {"name": workload["name"]})
+            self._ask(run.args["env"], "workload.remove", {"name": name})
             raise Error("refused", "the run is over")
 
     # --- the runtime (layer 2): SBX-11..SBX-16 --------------------------------------------------------

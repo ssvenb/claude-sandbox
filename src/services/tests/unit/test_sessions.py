@@ -12,9 +12,8 @@ import pytest
 from support.locks import Watched
 from support.web import PNG
 
-from common.host import Die
 from services.interface import wire
-from services.sandbox.host import sandbox, sessions
+from services.sandbox.host import sessions
 from orchestration.host import PortError
 from storage import files
 
@@ -534,26 +533,24 @@ def test_a_resumed_chat_has_the_side_chats_its_agent_kept():
 
 # ---- stopped, ended, saved and taken back ------------------------------------------------------------
 
-def test_a_stopped_session_hangs_up_its_sandbox_and_removes_its_container(monkeypatch):
-    spawned = []
-    monkeypatch.setattr(sessions, "remove_container", spawned.append)
+def test_a_stopped_session_hangs_up_its_process_whose_run_takes_its_container_along(monkeypatch):
+    """SBX-14: the run closes then; nothing goes by the container's name, which another run's may have (INST-147)."""
     s = ready(start())
-    monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
     say(s, {"type": "status", "state": "working"})
     s.stop()
     assert s.ctl[-2:] == [{"eof": True}, {"hangup": True}]  # its holder's to do: no process is known here (SVC-82)
-    assert spawned == [s.run_id] and s.stopped_in == "working"
+    assert s.stopped_in == "working"
     say(s, {"type": "status", "state": "idle"})  # its bridge's last words
     s._end(0)
     assert s.stopped_in == "working"
+    told = len(s.ctl)
     s.stop()  # ended: nothing more to do
-    assert len(spawned) == 1
+    assert len(s.ctl) == told
 
 
 def test_a_session_stopped_while_no_holder_is_connected_is_hung_up_as_soon_as_one_is(monkeypatch):
     """SBX-27, by the daemon it was asked of or, where that went before it could tell the holder, by the next one."""
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)
-    monkeypatch.setattr(sessions, "remove_container", lambda name: None)
     s = start()
     s.stop()
     [back] = taken_back().sessions.values()
@@ -693,7 +690,6 @@ def test_SBX_28_a_session_whose_holder_stays_away_too_long_has_ended_and_not_bef
 
 
 def test_a_holder_that_goes_without_a_word_leaves_nothing_of_a_deleted_session(monkeypatch):
-    monkeypatch.setattr(sessions, "remove_container", lambda name: None)
     s = start()
     q, _ = s.held_by()
     ALL.remove(s)
@@ -953,29 +949,6 @@ def test_a_watcher_is_told_which_sessions_changed_and_which_went():
     assert told() == set() and ALL.watchers == []
 
 
-def test_removing_a_container_is_the_sandbox_services_and_says_what_failed(monkeypatch, capsys):
-    removed = []
-
-    def remove(run_id):
-        removed.append(run_id)
-        if run_id == "bad000":
-            raise Die("refused: no")
-    monkeypatch.setattr(sandbox, "remove", remove)
-    sessions.remove_container("0a1b2c")
-    sessions.remove_container("bad000")
-    assert removed == ["0a1b2c", "bad000"]
-    assert "could not remove sandbox-bad000: refused: no" in capsys.readouterr().err
-
-
-def test_a_session_that_is_no_runs_has_no_container_to_remove(monkeypatch):
-    removed = []
-    monkeypatch.setattr(sessions, "remove_container", removed.append)
-    monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
-    s, _ = ALL.start(argv=["x"], cwd="/")
-    s.stop()
-    assert removed == []
-
-
 def test_what_is_kept_of_the_sessions_follows_home_alone(tmp_path, monkeypatch):
     """INST-141: under this process's HOME, whatever XDG_STATE_HOME says; under another where one is named."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
@@ -1029,18 +1002,16 @@ def test_a_session_goes_into_a_scope_of_the_users_systemd_where_it_answers(spawn
     assert kw["env"] == {"XDG_RUNTIME_DIR": "/run/user/7", "A": "1", wire.TOKEN_VARIABLE: "t"}
 
 
-def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed(monkeypatch):
-    """Regression: deleting a running session (stop, then remove) removed its container twice."""
-    removed = []
-    monkeypatch.setattr(sessions, "remove_container", removed.append)
-    monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
+def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed():
+    """Regression: deleting a running session (stop, then remove) stopped it twice."""
     s = start("resume", "0a1b2c")
     s.stop()
+    told = len(s.ctl)
     ALL.remove(s)
-    assert removed == ["0a1b2c"] and ALL.sessions == {}
+    assert len(s.ctl) == told and ALL.sessions == {}
     other = start("resume", "ffffff")
     ALL.remove(other)  # still running: stopped first
-    assert removed == ["0a1b2c", "ffffff"]
+    assert {"hangup": True} in other.ctl
 
 
 def test_a_first_message_is_there_before_anything_the_session_prints_and_only_a_new_ones(monkeypatch):

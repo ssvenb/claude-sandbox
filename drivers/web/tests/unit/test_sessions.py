@@ -401,7 +401,6 @@ def test_a_sessions_events_are_its_snapshot_as_this_server_shows_it_then_what_fo
 
 
 def test_a_stopped_session_stays_listed_and_a_deleted_one_goes(holds, monkeypatch):
-    monkeypatch.setattr(service, "remove_container", lambda run_id: None)
     s, other = start("resume", "0a1b2c"), start("resume", "ffffff")
     s.stop()
     assert {"hangup": True} in holds.real(s).ctl and holds.real(s).stopped_in == "starting" and state.sessions.keys() == {s.id, other.id}
@@ -541,7 +540,6 @@ def test_a_terminal_sessions_page_says_where_it_runs_and_hears_of_its_end(holds)
 
 
 def test_a_terminal_session_takes_no_messages_from_the_page_but_is_stopped_and_deleted_there(holds, monkeypatch):
-    monkeypatch.setattr(service, "remove_container", lambda run_id: None)
     real, s = terminal(holds)
     with pytest.raises(errors.Conflict, match="runs in a terminal"):  # 409
         s.prompt("hi")

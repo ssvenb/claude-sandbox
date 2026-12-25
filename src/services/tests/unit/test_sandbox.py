@@ -13,7 +13,7 @@ from types import SimpleNamespace as NS
 import pytest
 from support.harness import REPO
 
-from common.host import Die, get_logger
+from common.host import get_logger
 from orchestration.host import Failed, NotFound, Refused
 from services.interface.wire import Error
 from services.sandbox.host import planned, sandbox
@@ -56,6 +56,7 @@ class Service:
     log = get_logger("sandbox service")
     own = NS(network=lambda run, name: f"net-of-{name}")
     run_id_of = staticmethod(lambda run: "0a1b2c")
+    elsewhere = False  # whether the container's name is another run's
 
     def __init__(self):
         self.calls, self.label, self.old, self.fails, self.there, self.attachments = [], "", [], {}, None, []
@@ -64,6 +65,9 @@ class Service:
 
     def staged_within(self, run, wait):
         return self.stages.wait(wait)
+
+    def tied_elsewhere(self, run, name):
+        return self.elsewhere
 
     def save(self, run):
         self.saved.append(run.state.get("container"))
@@ -308,11 +312,12 @@ def test_SBX_31_asked_for_again_there_is_one_container(service, state, there, do
     asked.gone.set()
 
 
-def test_INST_01_a_running_container_of_the_name_is_another_runs_and_left_alone(service):
-    """Refused in words that say what to do, before an image is built."""
-    service.there = "running"
-    [failed] = ended(service, a_run()).events
-    assert "sandbox-0a1b2c already runs for another run of this id" in failed["failed"]["message"] and service.names() == ["inspect"]
+@pytest.mark.parametrize("there, elsewhere", [("running", False), ("waiting", True), ("ended", True), (None, True)])
+def test_a_running_container_of_the_name_is_another_runs_and_left_alone(service, there, elsewhere):
+    """INST-147: one that this run's name is taken by meanwhile, whoever's it is: refused, before an image is built."""
+    service.there, service.elsewhere = there, elsewhere
+    assert ended(service, a_run()).events == [{"failed": {"kind": "refused", "message": "the container sandbox-0a1b2c runs already: it is another run's"}}]
+    assert service.names() == ["inspect"]
 
 
 def test_a_container_that_was_removed_has_ended_as_one_that_is_killed(service):
@@ -359,23 +364,6 @@ def test_one_who_asks_while_another_does_goes_on_once_that_one_is_over(service):
     second.until(lambda: len(service.attachments) == 2)
     assert service.names().count("run") == 1
     second.gone.set()
-
-
-def test_a_runs_container_is_named_by_its_run_id_and_removed_by_it(monkeypatch):
-    removed = []
-
-    class Removing:
-        def ask(self, op, args):
-            removed.append((op, args["name"]))
-            if args["name"] == "sandbox-bad000":
-                raise Refused("no")
-            return args["name"] != "sandbox-gone00"
-    monkeypatch.setattr(sandbox, "Runtime", Removing)
-    assert sandbox.container_name("0a1b2c") == "sandbox-0a1b2c"
-    assert sandbox.remove("0a1b2c") is True and sandbox.remove("gone00") is False  # whether there was one
-    with pytest.raises(Die, match="no"):
-        sandbox.remove("bad000")
-    assert removed == [("workload.remove", f"sandbox-{r}") for r in ("0a1b2c", "gone00", "bad000")]
 
 
 # --- a run's plan's files (planned.py) -----------------------------------------------------------------------------------

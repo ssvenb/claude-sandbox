@@ -33,7 +33,7 @@ NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": Tru
 def orchestrate(sb, monkeypatch):
     """main() in-process over the sandbox's environment, with the host stages and `docker` stood in
     for. Read back .stages (env, finished, spec, host: what the host stages were handed), .calls (each
-    docker command line, its env). Set .refuse to a message: the host stages refuse with it."""
+    docker command line, its env). Set .refuse to a message: the host stages refuse with it; .taken: the sandbox service refuses the run with it."""
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
@@ -82,6 +82,9 @@ def orchestrate(sb, monkeypatch):
 
         def save(self, run_):
             pass
+
+        def tied_elsewhere(self, run_, name):
+            return False
 
         def start_agents(self, run_, workload):
             self._ask(None, "workload.run", workload)
@@ -142,6 +145,8 @@ def orchestrate(sb, monkeypatch):
             self.stage.record.job = types.SimpleNamespace(run=run_, opened=False, closed=False, files=files)
 
         def open(self):
+            if run.taken:
+                raise Die(run.taken)
             self.stage.record.job.opened = True
 
         def declarations(self):
@@ -229,7 +234,7 @@ def orchestrate(sb, monkeypatch):
         code = runs.main(list(argv), prog=prog)
         os.chdir(sb.cwd)
         return code
-    run.refuse, run.codes = "", {"build": 0, "run": 0}
+    run.refuse, run.taken, run.codes = "", "", {"build": 0, "run": 0}
     yield run
     for sig, handler in handlers.items():
         signal.signal(sig, handler)
@@ -919,6 +924,21 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     assert orchestrate.stages[0].env["SANDBOX_GROUP"] == "test"
 
 
+@pytest.mark.parametrize("again", [False, True], ids=["new", "resumed"])
+def test_INST_147_a_run_the_sandbox_service_refuses_leaves_the_record_of_its_run_id_and_the_forge_alone(sb, orchestrate, projects, branches_made, capsys, again):
+    """Regression: its process wrote the record, and had its branch made, before it asked for the run."""
+    projects("https://github.com/acme/app.git", orchestrates=True)
+    args = ["--group", "test", "--role", "test", "--project", "app"]
+    assert orchestrate(*args, "--branch", "fix/x", "--run-id", "0a0b0c", config=None, PROJECT_CONFIG_FILE=None) == 0
+    before, branches = kept.run(sb._env({}), "0a0b0c"), list(branches_made)
+    orchestrate.taken = "the container sandbox-0a0b0c runs already: it is another run's"
+    capsys.readouterr()
+    assert orchestrate(*args, *(["--resume", "0a0b0c"] if again else ["--branch", "fix/y", "--run-id", "0a0b0c"]), config=None, PROJECT_CONFIG_FILE=None) == 1
+    assert capsys.readouterr().err == "❌ sandbox: the container sandbox-0a0b0c runs already: it is another run's\n"
+    assert kept.run(sb._env({}), "0a0b0c") == before and branches_made == branches
+    assert orchestrate.credentials == orchestrate.data == orchestrate.agents == [] and not hasattr(orchestrate.stages[0], "host")
+
+
 def test_a_group_there_is_not_is_refused(orchestrate, capsys):
     assert orchestrate("--group", "elsewhere") == 1
     assert "No project group 'elsewhere'" in capsys.readouterr().err and orchestrate.stages == []
@@ -1183,4 +1203,6 @@ def test_SVC_60_SVC_70_a_sweep_that_marks_the_run_as_it_is_resumed_wins(sb, orch
         return found
     monkeypatch.setattr(runs, "kept_branch", swept_meanwhile)
     assert orchestrate("--resume", "0a1b2c", config=BASE) == 1
-    assert "is being deleted for good" in capsys.readouterr().err and orchestrate.stages == []
+    assert "is being deleted for good" in capsys.readouterr().err
+    [opened] = orchestrate.stages  # on the sandbox service alone (INST-147), and closed again: no hook has run
+    assert opened.job.closed and not hasattr(opened, "host") and orchestrate.credentials == []

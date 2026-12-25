@@ -768,7 +768,14 @@ class ServicesDocker:
         made = sb.docker
 
         def docker(*args, **how):
-            fake = made(*args, **how)
+            for tries in range(100):
+                try:
+                    fake = made(*args, **how)
+                    break
+                except FileExistsError:  # what a service still has the one before do was written into its directory as it was cleared away
+                    if tries == 99:
+                        raise
+                    time.sleep(0.05)
             self.leads(self.engine, sb.env["DOCKER_HOST"].removeprefix("unix://"))
             return fake
         sb.docker, sb.services_docker = docker, self

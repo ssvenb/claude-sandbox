@@ -460,11 +460,15 @@ class Typing(threading.Thread):
 
 
 def test_SBX_44_prompts_typed_through_kills_at_any_moment_arrive_once_and_in_order(chat, sandbox):
-    """SBX-44: a driver types 120 prompts without a pause, each again until it is answered, while the service is killed or stopped eight times at moments of no plan, also between a prompt's being kept, sent and answered: each arrives once, in order."""
+    """SBX-44: a driver types 120 prompts without a pause, each again until it is answered, while the service is killed or stopped twelve times, by turns the moment one of them is answered and at moments of no plan, also between a prompt's being kept, sent and
+    answered: each arrives once, in order."""
     one, dice = chat().ready(), random.Random()
     typing = Typing(one, 120)
-    for n in range(8):
-        time.sleep(dice.uniform(0.05, 0.5))
+    for n in range(12):
+        time.sleep(dice.uniform(0.05, 0.3))
+        if n % 2:
+            answered = len(typing.texts)
+            until(lambda: len(typing.texts) > answered, 20, 0.0005)
         sandbox.kill() if n % 4 else sandbox.stop()
         sandbox.start()
     one.has(typing.done())

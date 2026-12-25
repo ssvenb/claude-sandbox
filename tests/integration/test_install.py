@@ -185,6 +185,17 @@ def test_install_host_says_the_build_cache_is_set_where_it_finds_no_way_to_resta
     assert "Docker's build cache is set" in done.stderr and "Docker was not restarted" in done.stderr
 
 
+def test_install_host_says_docker_is_down_where_its_restart_is_refused(host):
+    """INST-49 regression: systemd refused the restart, and install-host.sh said the build cache "is not set"; it is, and Docker is down."""
+    host.root()
+    host.cache("2GB")
+    host.stub("systemctl", 'case "$1 $2" in "restart docker") echo "start of the service was attempted too often" >&2; exit 1 ;; esac\n')
+    done = host.install_host()
+    assert done.keep == "40GB"
+    assert "Docker's build cache is not set" not in done.stderr
+    assert "Docker did not start and is down" in done.stderr and "Docker's build cache is set" in done.stderr
+
+
 def test_a_missing_sysbox_under_running_containers_is_left_said_and_the_run_goes_on(host):
     """INST-108, INST-15: unpinned too; the run goes on to what follows (the broker)."""
     host.root()

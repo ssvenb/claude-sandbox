@@ -41,13 +41,14 @@ class RunPluginData:
         self.env, self.run = dict(stage.env), run
         self.opened: dict | None = None
         self.hold: Hold | None = None
+        self.more: dict = {}  # what the service needs of the run besides
         self.service = globals()[self.SERVICE](None, self.env)
 
     def open(self) -> dict:
         """open_run, once (SVC-34), and the run held from then on; a service that does not answer stops the run (SVC-09)."""
         if self.opened is None:
             try:
-                self.opened = self.service.open_run(self.run, self.env)
+                self.opened = self.service.open_run(self.run, self.env, **self.more)
                 self.hold = Hold(self.service.client, self.run)
             except Error as e:
                 raise Die(e.message) from None
@@ -77,6 +78,11 @@ class RunCredentialProxy(RunPluginData):
     """The run on the credential proxy, as the driver (CPX-01): its plugins' and agent's route sets
     served from then until it closes."""
     SERVICE = "CredentialProxy"
+
+    def __init__(self, stage, run: str, user: dict | None = None):
+        """`user`: the user's own places, as the run's plan names them, for the entries its routes name (UPX-29)."""
+        super().__init__(stage, run)
+        self.more = {"user": user} if user is not None else {}
 
 
 SERVICES = (("credentials service", Credentials), ("plugin data service", PluginData), ("agent service", AgentService),

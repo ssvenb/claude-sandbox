@@ -23,7 +23,7 @@ run's executor (JOB-02) in a systemd scope of its own, and has the run's job for
 for the run, which runs its hooks and calls back, as each plugin and the agent of the run, the
 helpers below (SBX-02, SBX-08). What the job prints goes to the connection that holds the run (hold_run:
 {"out" | "err": base64}, SBX-20). The files of the run's plan (`plan`, USR-03: planned.py) lie in a directory of the run's for its
-jobs. Once the job's host stages are done (`host_stages`), the run's process asks for the run's container (`container`, SBX-03), which this service
+jobs. Once the job's host stages are done, the run's process asks for the run's container (`run_container`, SBX-03), which this service
 builds the image of, starts, and carries to it and back (sandbox.py); when the run closes (its close_run, once its container is gone, or its process's end: SVC-34) the job
 runs its on_exit hooks and ends (SBX-04), killed with what it started by its executor 60 s after (SBX-05);
 close_run answers once it has ended and all it printed was told. A run opened again meanwhile has its job
@@ -53,9 +53,10 @@ only then (SBX-26).
                                         a job of its executor's, started where none runs (SBX-23)
     host_stages(run, wait)              the driver's: true once they are done; None until then (within
                                         `wait` s), failed with why where a hook stopped it
-    container(run, asked, start?)       the driver's, a stream both ways, once they are: the run's image built and its container started, once
-                                        whoever asks how often (SBX-31), and what it prints from the bytes `start` ({out, err}) on, until
-                                        it has ended (SBX-10); sandbox.py's Carried says what goes over it
+    run_container(run, tty, size?, start?, known?)   the driver's, a stream both ways: the run's image built and its container started, once
+                                        whoever asks how often (SBX-31), as soon as the host stages are done, and what it prints from the bytes
+                                        `start` ({out, err}) on, until it has ended (SBX-10); sandbox.py's Carried says what goes over it.
+                                        `known`: which projects and project groups there are (INST-136)
     runtime_ready(env?), remove_container(container, env?)   the driver's, without a run: whether the
                                         runtime answers; a run's container removed
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
@@ -241,6 +242,7 @@ class Sandbox(Service):
         self.draining = False  # stop() reads what was sent, and no more
         self.own = Own(self)
         self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
+        self.known: dict = {}  # which projects and project groups there are, as a driver said last (INST-136)
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
         self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         session = dict(callers=("driver",))
@@ -301,7 +303,8 @@ class Sandbox(Service):
                 callers=("driver",))(self.page_command)
         self.op("page_server", args={"run": "string", "plugin": "string"}, callers=("driver",))(self.page_server)
         self.op("host_stages", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.host_stages)
-        self.op("container", args={"run": "string", "asked": "object", "start": ("object", False)}, callers=("driver",), stream=True)(self.container)
+        self.op("run_container", args={"run": "string", "tty": "boolean", "size": ("array", False), "start": ("object", False),
+                                       "known": ("object", False)}, callers=("driver",), stream=True)(self.run_container)
         self.op("runtime_ready", args={"env": ("object", False)}, callers=("driver",))(self.runtime_ready)
         self.op("remove_container", args={"container": "string", "env": ("object", False)}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
@@ -345,10 +348,10 @@ class Sandbox(Service):
             else:
                 open_.add(found["key"][0])
         super().restore()
-        for run_id, name in planned.left(self.dir / "runs"):
-            if name not in [found.state.get("plan") for found in (self.runs.get(run_id), self.ending.get(run_id)) if found is not None]:
+        for run_id in planned.left(self.dir / "runs"):  # what a crash left
+            if run_id not in self.runs and run_id not in self.ending:
                 with contextlib.suppress(Error):
-                    planned.drop(self.run_dir(run_id), name)
+                    planned.drop(self.run_dir(run_id))
         self.sessions = held.Sessions(self.dir, self.store, self.home, self.sign)
         self.sessions.restore()
         for run_id in sorted(tied - open_):
@@ -567,9 +570,10 @@ class Sandbox(Service):
                              go=None, volumes={}, files=[], container=None, plan=None)
             plan = run.args.pop("plan", None)  # laid out, and kept nowhere else
             if plan is not None:
-                run.state["plan"], found = planned.lay(run.dir, plan)
+                folder, found = planned.lay(run.dir, plan, waits=run.id in self.ending)
+                run.state["plan"] = True
                 run.args["env"] = {**run.args["env"], **found}
-                said = {"plan": found}
+                said = {"plan": folder}
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
         self.going[run.id] = threading.Event()
@@ -625,6 +629,7 @@ class Sandbox(Service):
             with run.lock:
                 if not run.closed.is_set():
                     run.state.pop("before", None)
+                    planned.take(run.dir)  # that of the run before is gone
                     self._start_job(run)
                     self.save(run)
         except Error as e:
@@ -925,34 +930,39 @@ class Sandbox(Service):
     def host_stages(self, call, run, wait):
         """Whether the run's job's host stages are done (SBX-03): None until then (`wait` s at most); failed with why where a
         hook stopped the run, or the job ended first."""
-        found = self._open(run, "host_stages")
-        if not self._waited(found, self.staged.get(run), wait):
-            return None
-        if found.state.get("error"):
-            raise Error("failed", found.state["error"])
+        return True if self.staged_within(self._open(run, "host_stages"), wait) else None
+
+    def staged_within(self, run, wait: float) -> bool:
+        if not self._waited(run, self.staged.get(run.id), wait):
+            return False
+        if run.state.get("error"):
+            raise Error("failed", run.state["error"])
         return True
 
     @staticmethod
     def run_id_of(run) -> str:
         return run_id_of(run)
 
-    def container(self, call, run, asked, start=None):
-        """The run's container, asked for by its process once its host stages are done (SBX-03, SBX-10): a Carried's events. One who asks
+    def run_container(self, call, run, tty, size=None, start=None, known=None):
+        """The run's container, asked for by its process (SBX-03, SBX-10): a Carried's events. One who asks
         while another does takes its place."""
-        found = self._open(run, "container")
-        if not self.staged[run].is_set() or found.state.get("error"):
-            raise Error("failed", f"container: the host stages of run {run} are not done")
+        found = self._open(run, "run_container")
+        for what, given, form in (("start", start or {}, lambda k, v: k in ("out", "err") and v >= 0), ("size", dict(enumerate(size or ())), lambda k, v: v > 0)):
+            if not all(isinstance(v, int) and not isinstance(v, bool) and form(k, v) for k, v in given.items()) or what == "size" and len(given) not in (0, 2):
+                raise Error("bad_request", f"run_container: {what} is {'{out, err}, each a count of bytes' if what == 'start' else 'a number of rows and one of columns'}")
         with self.lock:
+            if known is not None:
+                self.known = known
             before = self.carried.get(run)
             carried = self.carried[run] = sandbox.Carried(
-                self, found, self.specs[run], asked, start or {},
+                self, found, self.specs[run], tty, size, start or {},
                 lambda: call.closed.is_set() or self.stopping.is_set() or found.closed.is_set(), before)
             self.streams[builtins.id(call)] = call  # what its client sent is handed on as the daemon stops
         if before is not None:
             before.end()
         call.said = carried.heard
         try:
-            yield {}
+            yield {"name": carried.name}
             yield from carried.events()
         finally:
             carried.end()
@@ -964,8 +974,6 @@ class Sandbox(Service):
             finally:
                 with self.lock:
                     self.streams.pop(builtins.id(call), None)
-                    if self.carried.get(run) is carried and found.closed.is_set():
-                        del self.carried[run]
 
     def start_agents(self, run, workload: dict) -> None:
         """The run's agent container started, tied to the run's session first as each other container of it is (register_container), so that

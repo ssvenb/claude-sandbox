@@ -424,23 +424,26 @@ class Worker(Talking):
 
 class UserFiles:
     """The user's own files, as a service may know of them (USR-04): the worker `user-files` of the user's executor looks at them, one
-    for the service, started once there is something to ask and an executor to ask it, and again where that went.
+    for the service, started once there is something to ask, and again as an executor connects. A file's version is the executor's to make and to
+    compare; None: there is no such file.
 
-        files.watch(paths)          have it watch these too: `told(path)` as it says that one changed (USR-05)
-        files.since(paths)          what tells whether any of them has changed: equal as long as none has; None while they are not all
-                                    watched. What is derived from files is reused as long as `since`, asked before they were read, stays
-                                    what it was
-        files.get(name, timeout)    an entry of the authentication file as it is now, and what its files hold (UPX-29): (entry, {field:
-                                    bytes}); Error where it cannot be had
+        mark = files.mark()         asked before what reads files for the service (a job) begins; its answer gives the version of each as it
+        files.watch({path: version})    was read: they are watched from then on, a change since that read told too (USR-09)
+        files.fresh(paths, mark)    whether none of them is known to have changed since then: what was derived from them may be used again
+        files.look(path)            its version now (POLL-48)
+        files.get(name, …)          an entry of the authentication file as it is now, what its files hold, and the host files it needs
+                                    (UPX-29, USR-11): the worker's answer; Error where it cannot be had
 
-    `told` is called without a lock held; with None where the worker of before went: what was watched may have changed meanwhile."""
+    `told(path, version)` is called, no lock held, as the worker says that a file changed (USR-05). Without an executor nothing is told: the
+    service goes on with what it has, and hears of what changed meanwhile once one connects."""
 
-    def __init__(self, jobs: Jobs, told=lambda path: None):
+    def __init__(self, jobs: Jobs, told=lambda path, version: None):
         self.jobs, self.told = jobs, told
         self.lock = threading.RLock()  # over what follows; taken before jobs.changed, never after
-        self.paths: dict[str, int] = {}  # each path watched, and how often it has changed
+        self.paths: dict = {}  # each path watched: its version as last heard of; UNHEARD where it was not said
+        self.changes, self.changed = 0, {}  # how many changes were told; by path: which of them was its last
         self.worker: Talking | None = None
-        self.asking = threading.Lock()  # one entry asked for at a time
+        self.asking = threading.Lock()  # one question at a time
         self.answers: queue.Queue = queue.Queue()
 
     # --- the worker ----------------------------------------------------------------------------------------
@@ -457,13 +460,15 @@ class UserFiles:
             self.worker = worker = Talking(self.jobs, "user-files", [], None)
             self.answers = answers = queue.Queue()
             if self.paths:
-                worker.say(json.dumps({"watch": list(self.paths)}))
+                self._watched(self.paths)
             threading.Thread(target=self._read, args=(worker, answers), daemon=True, name="user-files").start()
         return self.worker
 
+    def _watched(self, paths) -> None:
+        self.worker.say(json.dumps({"watch": list(paths), "seen": {p: v for p in paths if (v := self.paths[p]) is not UNHEARD}}))
+
     def _read(self, worker: Talking, answers: queue.Queue) -> None:
         """What the worker says, until it ends."""
-        why = Error("failed", "the user's executor went")
         while True:
             try:
                 said = worker.line(float("inf"), "say what changed")
@@ -471,54 +476,71 @@ class UserFiles:
                 why = e
                 break
             if isinstance(said, dict) and isinstance(said.get("changed"), str):
+                path, version = said["changed"], said.get("version", UNHEARD)
                 with self.lock:
-                    if said["changed"] in self.paths:
-                        self.paths[said["changed"]] += 1
-                self.told(said["changed"])
+                    if path not in self.paths:
+                        continue
+                    self.changes += 1
+                    self.paths[path], self.changed[path] = version, self.changes
+                self.told(path, version)
             elif said != {"ready": True}:
                 answers.put(said)
         with self.lock:
-            mine = self.worker is worker
-            if mine:
+            if self.worker is worker:
                 self.worker = None
         answers.put(why)
-        if mine:
-            self.told(None)
 
     # --- for the service --------------------------------------------------------------------------------------
 
-    def watch(self, paths) -> None:
+    def mark(self) -> int:
         with self.lock:
-            new = [p for p in paths if p not in self.paths]
-            self.paths.update(dict.fromkeys(new, 0))
+            return self.changes
+
+    def watch(self, files: dict) -> None:
+        with self.lock:
+            new = {path: version for path, version in files.items() if path not in self.paths}
+            self.paths.update(new)
             if self.worker is not None and self.worker.alive:
                 if new:
-                    self.worker.say(json.dumps({"watch": new}))
+                    self._watched(new)
             elif self.paths and USERS in self.jobs.executors:  # else connected() starts it
                 self._started()
 
-    def since(self, paths):
+    def fresh(self, paths, mark: int) -> bool:
         with self.lock:
-            if self.worker is None or not self.worker.alive or not all(p in self.paths for p in paths):
-                return None
-            return self.worker.job.id, tuple((p, self.paths[p]) for p in sorted(paths))
+            return all(p in self.paths and self.changed.get(p, 0) <= mark for p in paths)
 
-    def get(self, name: str, timeout: float) -> tuple[dict, dict]:
+    def _asked(self, what: dict, timeout: float) -> dict:
+        """The worker's answer to `what`, in its turn."""
+        [(key, value)] = list(what.items())[:1]
         with self.asking:
             with self.lock:
                 worker, answers = self._started(), self.answers
-                worker.say(json.dumps({"get": name}))
+                worker.say(json.dumps(what))
             try:
                 said = answers.get(timeout=timeout + CONNECT)
             except queue.Empty:
                 worker.stop()  # its answer may come yet: it is to be nobody else's
-                raise Error("timeout", f"the user's executor did not read the authentication '{name}' within {timeout:g} s") from None
+                raise Error("timeout", f"the user's executor did not answer about {value} within {timeout:g} s") from None
         if isinstance(said, Error):
             raise said
-        try:
-            if said.get("get") != name or not isinstance(said["entry"], dict):
-                raise ValueError
-            return said["entry"], {field: base64.b64decode(data) for field, data in (said.get("files") or {}).items()}
-        except (AttributeError, KeyError, TypeError, ValueError):
-            raise Failed("failed", str(said["error"]) if isinstance(said, dict) and "error" in said
-                         else f"the user's executor gave no entry '{name}'") from None
+        if not isinstance(said, dict) or said.get(key) != value:
+            worker.stop()
+            raise Error("failed", f"the user's executor did not answer about {value}")
+        if "error" in said:
+            raise Failed("failed", str(said["error"]))
+        return said
+
+    def look(self, path: str, timeout: float = 10.0):
+        return self._asked({"look": path}, timeout).get("version")
+
+    def get(self, name: str, settings_dir: str | None = None, host_files: dict | None = None, timeout: float = 20.0) -> dict:
+        """{entry, files: {field: base64}, host_files: {variable: base64}}; `settings_dir`, `host_files`: where the run it is for has them."""
+        said = self._asked({"get": name, **({"settings_dir": settings_dir} if settings_dir else {}),
+                            **({"host_files": host_files} if host_files else {})}, timeout)
+        if not isinstance(said.get("entry"), dict):
+            raise Error("failed", f"the user's executor gave no authentication '{name}'")
+        return {"entry": said["entry"], "files": said.get("files") or {}, "host_files": said.get("host_files") or {}}
+
+
+UNHEARD = object()  # the version of a file whose change was told without one

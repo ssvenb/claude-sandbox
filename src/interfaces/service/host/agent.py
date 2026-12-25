@@ -112,11 +112,12 @@ class AgentService:
         self.client.call("agent_home_prune", keep=[str(k) for k in keep])
 
     def login_lock(self, path: str) -> Stream:
-        """`.first`: {"file": the login file's text as it is under the lock, None for none, "fixed"?: why it is not to be written}."""
+        """`.first`: {"file": the login file's text as it is under the lock, None for none, "version", "fixed"?: why it is not to be written}."""
         return self.client.stream("login_lock", path=str(path))
 
-    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None) -> None:
-        self.client.call("agent_login_put", path=str(path), key=key, value=value, entry=entry)
+    def agent_login_put(self, path: str, key: str, value: dict, entry: str | None = None) -> dict:
+        """{"version": the file's as it is then}; refused without its lock."""
+        return self.client.call("agent_login_put", path=str(path), key=key, value=value, entry=entry)
 
 
 # --- what a run's hook says to it and asks of it ---------------------------------------------------------

@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
-from interfaces.plugin.host.plugins import plugin_root
+from interfaces.plugin.host.plugins import host_files, plugin_root
 from common.host import Die
 
 from . import kept, scopes
@@ -654,6 +654,21 @@ def declared(env: dict) -> list[Owner]:
     return ([Owner((), sandbox)]
             + [Owner(("agents", p.parent.name), with_profiles(_read(p) or {}, sandbox)) for p in sorted(agent_root().glob("*/agent.json"))]
             + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root().glob("*/plugin.json"))])
+
+
+def host_files_of(types=None) -> list[dict]:
+    """The host files the core declares (kernel.json) for authentications of these types (USR-11; none given: of any), each {env, default, kind,
+    authType}."""
+    return [f for f in host_files((_read(KERNEL) or {}).get("hostFiles")) if types is None or f.get("authType") in types]
+
+
+def host_file(env: dict, declared: dict) -> Path:
+    """Where a declared host file is (USR-03): its variable's value, else its default, a `~` that begins it HOME."""
+    return expanded(env, env.get(declared["env"]) or declared.get("default") or "")
+
+
+def expanded(env: dict, path: str) -> Path:
+    return Path(env.get("HOME") or Path.home(), path[2:]) if path.startswith("~/") else Path(path)
 
 
 def owned_names(owners: list[Owner]) -> set[str]:

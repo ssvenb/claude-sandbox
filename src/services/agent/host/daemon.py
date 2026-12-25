@@ -19,10 +19,10 @@ that run alone (SVC-31):
                                      names stay; not_found where there is nothing at `source`
     agent_home_put(path, data), agent_home_remove(path), agent_home_prune(keep)
     login_lock(path)                 a stream: the user's login file `path` (the claude agent's .credentials.json) as it is once the
-                                     exclusive lock on its directory is the caller's, {"file": its text, null for none, "fixed"?: why it
-                                     is not to be written, where it is not}; the lock goes with the stream, however it ends (AGS-13)  (the agent's)
+                                     exclusive lock on its directory is the caller's, {"file": its text, null for none, "version": its version,
+                                     "fixed"?: why it is not to be written, where it is not}; the lock goes with the stream, however it ends (AGS-13)  (the agent's)
     agent_login_put(path, key, value, entry?)   that file with `value` as its `key` (or `key`'s `entry`),
-                                     its other keys kept, replaced in one step (AGS-08): refused from a caller that does not hold its
+                                     its other keys kept, replaced in one step (AGS-08), {"version": the new one's}: refused from a caller that does not hold its
                                      lock. What the agent's provider refreshed (a job of the credential proxy's, AGT-12, AGT-29)  (the agent's)
 
 The user's own files this service opens none of (USR-01): the user's executor does, in the jobs `user-tree` and `user-login`.
@@ -485,7 +485,7 @@ class Agent(Service):
                 raise Error("failed", f"login_lock: the user's executor did not say what {path} holds")
             with self.lock:
                 self.locks.append(lock)
-            yield {"file": said["file"], **({"fixed": str(said["fixed"])} if said.get("fixed") else {})}
+            yield {"file": said["file"], "version": said.get("version"), **({"fixed": str(said["fixed"])} if said.get("fixed") else {})}
             while not (call.closed.wait(LOOK) or run.closed.is_set() or self.stopping.is_set()):
                 if held.job.done:
                     raise held.job.error or Error("failed", f"login_lock: the lock of {path} was lost")
@@ -508,9 +508,9 @@ class Agent(Service):
         with lock.writing:
             lock.held.say(json.dumps({"write": {"key": key, "value": value, **({"entry": entry} if entry is not None else {})}}))
             said = lock.held.line(WRITTEN, "write the login")
-        if said != {"ok": True}:
+        if not isinstance(said, dict) or said.get("ok") is not True:
             raise Error("failed", f"agent_login_put: {said.get('error') if isinstance(said, dict) else 'the login was not written'}")
-        return None
+        return {"version": said.get("version")}
 
     # --- the run deleted for good (AGS-05) -----------------------------------------------------------
 

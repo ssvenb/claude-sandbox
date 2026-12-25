@@ -23,6 +23,7 @@ pointed at its route. host/routes.py works them out.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -58,15 +59,16 @@ def _home_mount(run) -> bool:
 
 
 def _config_dir(env) -> Path:
-    return Path(env.get("CLAUDE_HOME_DIR") or f"{env.get('HOME', '')}/.claude")
+    """Where your config is: a name for the services, which have it read (AGS-03, AGS-13); nothing here opens it."""
+    home = env.get("HOME", "")
+    configured = env.get("CLAUDE_HOME_DIR") or f"{home}/.claude"
+    return Path(home, configured[2:]) if configured.startswith("~/") else Path(configured)
 
 
 def home(run):
     if not _home_mount(run):
         return
     source = _config_dir(run.env)
-    if not source.is_dir():
-        run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
     # The run's copy is the agent service's (AGS-02): it makes it, and writes in it, through no link.
     copy = run.agent_home()
 
@@ -74,9 +76,12 @@ def home(run):
     # its conversations. Your credentials stay out, and so do your other projects' conversations; the
     # memory of /workspace comes in, and what the agent writes to it stays in the copy.
     run.agent_home_prune(["projects"])
-    for entry in sorted(source.iterdir()):
-        if entry.name not in KEPT_OUT:
-            run.agent_home_copy(entry, entry.name)
+    try:
+        run.agent_home_copy(source, ".", KEPT_OUT)
+    except Error as e:
+        if e.kind != "not_found":
+            raise
+        run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
     # The memory of a container before goes; and where the agent left something else than a directory on its way (a link out
     # of the copy, say), that goes first: the service writes and removes through none (AGS-10).
     for path in ("projects/-workspace/memory", "projects/-workspace", "projects"):
@@ -86,9 +91,11 @@ def home(run):
         except Error as e:
             if e.kind != "bad_request" or path == "projects":
                 raise
-    memory = source / "projects/-workspace/memory"
-    if memory.is_dir():
-        run.agent_home_copy(memory, "projects/-workspace/memory")
+    try:
+        run.agent_home_copy(source / "projects/-workspace/memory", "projects/-workspace/memory")
+    except Error as e:
+        if e.kind != "not_found":
+            raise
 
     run.pass_volume(copy, "/home/node/.claude")
     # Once the container is gone, the copy shrinks to the run's conversations.
@@ -147,8 +154,12 @@ def start(run):
 def _routes(run, args) -> str:
     """What host/routes.py prints for `args`; what it says on the way, said too; where it fails, the
     run stops with what it said."""
-    done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), *args], env=run.env, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, check=False)
+    fd = run.token_fd()  # it asks the agent service for your login and your config: AGS-13
+    try:
+        done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), *args, "--token-fd", str(fd)], env=run.env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, check=False, pass_fds=(fd,))
+    finally:
+        os.close(fd)
     if done.returncode:
         # Its refusal (❌ claude: …) said once, the agent named by the stage (AGT-80).
         run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("claude:").strip()

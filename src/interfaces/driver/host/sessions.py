@@ -93,7 +93,7 @@ def planned(args, env):
         plan = runs.plan_of(runs.parse([str(a) for a in args]), dict(env))
     except (Die, runs.Usage) as e:
         raise ValueError(str(e)) from None
-    return plan, plan["env"]["SANDBOX_DEMO"] == "1"
+    return plan, plan["run"]["env"]["SANDBOX_DEMO"] == "1"
 
 
 class Sessions(_client.Client):
@@ -138,7 +138,7 @@ class Sessions(_client.Client):
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                 **({"effort": effort} if effort else {}), **({"base": base} if base else {}),
                 **({"target": target} if target else {}), **({"demo": True} if demo else {})}
-        return self.start(argv=argv, cwd=Path.home(), plan=plan,
+        return self.start(argv=[*argv, "--planned"], cwd=Path.home(), plan=plan,
                           effort=picked.get("effort") or effort or None, model=model, env=env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None,
@@ -169,9 +169,9 @@ class Sessions(_client.Client):
         plan, demo = planned(args, os.environ)
         # Without --project, the project's file (PROJECT_CONFIG_FILE) names it.
         name = project or Path(os.environ.get("PROJECT_CONFIG_FILE") or "").stem
-        return self.start(argv=[*runs.command(), *args], cwd=where, env=dict(os.environ), ui=ui, run_id=run_id, plan=plan,
+        return self.start(argv=[*runs.command(), *args, "--planned"], cwd=where, env=dict(os.environ), ui=ui, run_id=run_id, plan=plan,
                           key=key(project or where, run_id, group), **more,
-                          meta={"project": project, "kind": kind, "role": role or plan["env"]["SANDBOX_ROLE"], "branch": branch, "cwd": where,
+                          meta={"project": project, "kind": kind, "role": role or plan["run"]["env"]["SANDBOX_ROLE"], "branch": branch, "cwd": where,
                                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                                 **({"demo": True} if demo else {})},
                           locks=demo_locks(name, run_id, branch) if demo and name and not group else None)

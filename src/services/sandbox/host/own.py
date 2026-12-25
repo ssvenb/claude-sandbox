@@ -203,7 +203,7 @@ class Own:
     def clear(self, run, said) -> None:
         """Each tried, whatever becomes of the others."""
         if run.state.get("plan"):
-            self._tried(run, "the files of its plan", lambda: planned.drop(self.service.run_dir(run.id), run.state["plan"]))
+            self._tried(run, "the files of its plan", lambda: planned.drop(self.service.run_dir(run.id)))
         for secret in run.state.get("files") or []:
             self._tried(run, "the files its hooks passed", lambda: self.ask(run, "secret.remove", {"name": secret}))
         if run.state.get("mirror"):

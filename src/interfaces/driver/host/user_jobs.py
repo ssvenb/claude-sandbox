@@ -1,24 +1,20 @@
 """The jobs by which the user's executor reads the user's own files for the services, which open none of them (USR-01, USR-04;
-jobs.py). Core code alone: they load no plugin's or agent's, and are handed no token.
+jobs.py). Core code alone: they load no plugin's or agent's, and are handed no token. ARCHITECTURE.md says what goes over them.
 
-    user-files            a worker, as long as its service: {"watch": [path, …]} on its input, then {"changed": path} on its output as each
-                          changes (USR-05); {"get": name}: that entry of the authentication file as it is now, with what its files hold
-                          (UPX-29): {"get": name, "entry": {…}, "files": {field: base64}}, or {"get": name, "error": why}
+    user-files            a worker, as long as its service: files watched, each change told with the file's version (USR-05, USR-09), a file looked at
+                          (POLL-48), an entry of the authentication file as it is now with what its files hold (UPX-29, USR-11)
     user-tree PATH NAME…  what is at PATH as `cp -a` sees it, less the names given (of what is in it itself, not deeper), as a tar whose names
                           are relative to it: "." the directory (or the file, or the link) itself (AGS-03)
-    user-login PATH       an agent's login file: the exclusive lock (flock) on its directory taken, waiting for whoever has it, then {"file": what
-                          it holds, null for none}, with "fixed": why it is not to be written, where it is not; {"write": {key, value,
-                          entry?}}: `value` put in it as `key` (or as `key`'s `entry`), its other keys kept, answered {"ok": true} or
-                          {"error": why}. The lock goes with the job (AGS-08, AGS-13)
+    user-login PATH       an agent's login file: the exclusive lock (flock) on its directory taken, waiting for whoever has it, then what it holds;
+                          then each write it is told of, under that lock, which goes with the job (AGS-08, AGS-13)
 
-What a file holds is said on this job's output alone, never in a message. A path is the agent's own to say (AGS-03, AGS-13), but none of the
-sandbox's own secrets is read for it: neither the authentication file with its files nor the services' keys and state."""
+What a file holds is said on this job's output alone, never in a message. The path of the last two is the agent's own to say (AGS-03, AGS-13), so none
+may lead into the settings directory, what the sandbox itself has there, or to the services' keys and state."""
 from __future__ import annotations
 
 import base64
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import select
@@ -27,18 +23,17 @@ import sys
 import tarfile
 import time
 from pathlib import Path
-from typing import NamedTuple
 
 from common.host import Die, say
 from interfaces.service.host.client import state_place
 
-from . import auth
+from . import auth, config, scopes, versions
 
 MISSING = 4  # user-tree's exit status where there is nothing at PATH (its service's NOTHING_THERE)
 LOOK = 0.4  # seconds between two looks at the files watched (USR-05: a change is told within 2 s)
-SETTLED = 50_000_000  # ns after a file's change in which another one may leave no trace in its times
 FILE_MAX = 1 << 20  # bytes of one file of an authentication
 LOGIN_MAX = 16 << 20  # and of a login file
+OWN = ("auth.json", "auth-files", "settings.json", "roles.json", "groups", "projects", "environment")  # the sandbox's, in the settings directory
 PIPE = 1 << 20  # bytes the pipe a tar goes through holds, where the kernel lets it
 
 
@@ -50,41 +45,22 @@ def _say(value) -> None:
 
 # --- user-files --------------------------------------------------------------------------------------------------
 
-class Seen(NamedTuple):
-    """A file as it was looked at: what of it a change changes (None where there is none), and, where it had changed just then, a digest of
-    what it held: what is written within the same tick of the clock leaves the times as they are."""
-    marks: tuple | None
-    held: str | None = None
-
-
-def _held(path: str) -> str | None:
-    try:
-        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest() if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
-    except OSError:
-        return None
-
-
-def look(path: str) -> Seen:
-    try:
-        st = os.stat(path)
-    except OSError:
-        return Seen(None)
-    just = time.time_ns() - st.st_ctime_ns < SETTLED
-    return Seen((st.st_dev, st.st_ino, st.st_size, st.st_mode, st.st_mtime_ns, st.st_ctime_ns), _held(path) if just else None)
-
-
-def changed(before: Seen, now: Seen, path: str) -> bool:
-    return now.marks != before.marks or before.held is not None and _held(path) != before.held
-
-
-def entry(name: str) -> dict:
-    """The entry `name` of the authentication file as it is now, and what the files in its place hold (AUTH-03)."""
-    env = dict(os.environ)
+def entry(name: str, settings_dir: str | None = None, files: dict | None = None) -> dict:
+    """The entry `name` of the authentication file as it is now, what the files in its place hold (AUTH-03), and the host file of its type where it
+    needs that one (USR-11), all in base64. `settings_dir`, `files` ({variable: path}): where a run has them, in place of this process's own."""
+    env = {**os.environ, **({"SANDBOX_SETTINGS_DIR": settings_dir} if settings_dir else {}), **(files or {})}
     found = auth.load(env).get(name)
     if found is None:
         raise Die(f"No authentication '{name}' in {auth.auth_file(env)}.")
-    return {"entry": found, "files": {field: base64.b64encode(data).decode() for field, data in auth.files_of(env, name, FILE_MAX).items()}}
+    held = {field: base64.b64encode(data).decode() for field, data in auth.files_of(env, name, FILE_MAX).items()}
+    host = {}
+    for declared in config.host_files_of([found.get("type")] if "credential" not in held else []):
+        path = config.host_file(env, declared)
+        with contextlib.suppress(OSError):
+            data = auth.read_file(path, FILE_MAX)
+            if data is not None:
+                host[declared["env"]] = base64.b64encode(data).decode()
+    return {"entry": found, "files": held, "host_files": host}
 
 
 def user_files() -> int:
@@ -99,36 +75,55 @@ def user_files() -> int:
             *lines, said = (said + data).split(b"\n")
             for line in lines:
                 asked = json.loads(line)
-                for path in asked.get("watch") or []:
-                    watched.setdefault(path, look(path))
-                if "get" in asked:
+                if "watch" in asked:
+                    _watch(watched, asked["watch"], asked.get("seen"))
+                elif "look" in asked:
+                    _say({"look": asked["look"], "version": versions.version(asked["look"])})
+                elif "get" in asked:
                     try:
-                        _say({"get": asked["get"], **entry(asked["get"])})
+                        _say({"get": asked["get"], **entry(asked["get"], asked.get("settings_dir"), asked.get("host_files"))})
                     except (Die, OSError) as e:
                         _say({"get": asked["get"], "error": str(e)})
         if time.monotonic() >= until:
             until = time.monotonic() + LOOK
-            for path, before in watched.items():
-                now = look(path)
-                watched[path] = now
-                if changed(before, now, path):
-                    _say({"changed": path})
+            for path in list(watched):
+                _told(watched, path)
+
+
+def _watch(watched: dict, paths: list, seen: dict | None) -> None:
+    """These files watched too: each as it is now, or, with `seen`, as it was when its service had it read, a difference told at once (USR-09)."""
+    for path in paths:
+        if seen is None:
+            watched[path] = versions.version(path)
+        elif path in seen:
+            watched[path] = seen[path]
+            _told(watched, path)
+        else:
+            watched[path] = versions.version(path)
+            _say({"changed": path, "version": watched[path]})
+
+
+def _told(watched: dict, path: str) -> None:
+    if not versions.same(watched[path], path):
+        watched[path] = versions.version(path)
+        _say({"changed": path, "version": watched[path]})
 
 
 # --- user-tree ---------------------------------------------------------------------------------------------------
 
 def _own_places() -> list[Path]:
-    """What of the sandbox's own no request is answered with."""
-    env = dict(os.environ)
-    return [Path(os.path.realpath(p)) for p in (auth.auth_file(env), auth.files_dir(env), state_place(env))]
+    """What of the sandbox's own no request is answered with: each file and folder that is its own in the settings directory (whatever else lies
+    there is not), and the services' state."""
+    settings = scopes.settings_dir(dict(os.environ))
+    return [Path(os.path.realpath(p)) for p in (state_place(), *(settings / name for name in OWN))]
 
 
 def _not_the_sandboxs(path: str) -> str:
-    """`path`, absolute; Die where it leads into a place of the sandbox's own."""
+    """`path`, absolute; Die where it leads into a place of the sandbox's own, or is the settings directory itself."""
     if not os.path.isabs(path):
         raise Die(f"{path} is not an absolute path")
     real = Path(os.path.realpath(path))
-    if any(real.is_relative_to(own) for own in _own_places()):
+    if real == Path(os.path.realpath(scopes.settings_dir(dict(os.environ)))) or any(real.is_relative_to(own) for own in _own_places()):
         raise Die(f"{path} is the sandbox's own: it is read for nobody")
     return path
 
@@ -247,14 +242,19 @@ def user_login(path: str) -> int:
     directory, name = os.path.split(path)
     if not name or name in (".", ".."):
         raise Die(f"{path} names no file")
-    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:  # no file, and nothing to lock
+        _say({"file": None, "version": None, "fixed": f"there is no {directory}"})
+        return 0
     fcntl.flock(folder, fcntl.LOCK_EX)
+    version = versions.version(path)  # before it is read (USR-09)
     data, fixed = _read(folder, name)
-    _say({"file": None if data is None else data.decode("utf-8", "replace"), **({"fixed": fixed} if fixed else {})})
+    _say({"file": None if data is None else data.decode("utf-8", "replace"), "version": version, **({"fixed": fixed} if fixed else {})})
     for line in sys.stdin:
         try:
             _write(folder, name, **json.loads(line)["write"])
-            _say({"ok": True})
+            _say({"ok": True, "version": versions.version(path)})
         except (Die, OSError) as e:
             _say({"error": f"{name}: {e.strerror}" if isinstance(e, OSError) else str(e)})
     return 0

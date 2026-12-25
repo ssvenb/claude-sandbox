@@ -2,7 +2,7 @@
 """The copilot agent's routes through the core credential proxy: run by agent.py on the HOST, it
 prints the JSON array credential_proxy_serve takes.
 
-    routes.py --port N (--token NAME | --login CONFIG)
+    routes.py --port N (--token NAME | --login CONFIG) [--token-fd FD]
 
 github        GitHub's API, its /copilot_internal endpoints alone (the account, its Copilot plan and
               endpoints, managed settings), at port N: COPILOT_DEBUG_GITHUB_API_URL in the container.
@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 import sys
 import urllib.parse
 import urllib.request
@@ -29,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 # The checkout's src/: common.host, and the credential proxy's core this loads (a script of its own).
 sys.path.insert(0, str(HERE.parents[2] / "src"))
 from common.host import Die, refuse, warn  # noqa: E402
+from interfaces.service.host.client import Error  # noqa: E402
 
 PROVIDER = str(HERE / "credentials.py")
 GITHUB_API = "https://api.github.com"
@@ -43,9 +43,9 @@ def load_module(path: Path, name: str):
     return module
 
 
-def load_core():
+def load_core(token_fd: int | None = None):
     from interfaces.service.host import provider as core  # noqa: PLC0415 - what a credential proxy's provider is given
-    core.AUTH_FILE = core.auth_file_in(os.environ)
+    core.for_a_hook(token_fd)
     return core
 
 
@@ -90,12 +90,15 @@ def main(argv=None) -> int:
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument("--token", help="the copilot-token authentication Copilot runs with")
     who.add_argument("--login", metavar="CONFIG", help="your Copilot CLI config.json, whose login it runs with")
+    ap.add_argument("--token-fd", type=int, help="the descriptor the run's agent's token is on, by which your login is asked for")
     args = ap.parse_args(argv)
     auth = {"source": "token", "credential": args.token} if args.token else {"source": "login", "config": args.login}
     try:
-        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core()).token()
+        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core(args.token_fd)).token()
     except ValueError as e:
         return refuse(Die(str(e)), "copilot")
+    except Error as e:
+        return refuse(Die(e.message), "copilot")
     print(json.dumps(plan(args.port, auth, token), separators=(",", ":")))
     return 0
 

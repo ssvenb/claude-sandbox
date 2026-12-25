@@ -9,7 +9,7 @@ run's plugin or agent code itself (SVC-83).
     staged.declarations()   what its plugins and agent declare, once the job has loaded them
     staged.go()             the job's hooks may run
     staged.stages()         returns once its host stages are done; Die with why where one stopped the run
-    staged.container(asked) the run's container, asked for of the sandbox service (SBX-03, container.py)
+    staged.container(tty, …)  the run's container, asked for of the sandbox service (SBX-03, container.py)
     staged.close()          the run over: its job runs its exit hooks and ends (SBX-04), then this returns
 """
 from __future__ import annotations
@@ -61,7 +61,8 @@ class RunJob:
         if self.opened is None:
             try:
                 self.opened = self.service.open_run(self.run, self.env, self.plugins, self.agent, EXECUTOR, self.files)
-                self.env.update(self.opened.get("plan") or {})
+                if self.files is not None:
+                    self.env.update({var: f"{self.opened['plan']}/{path}" for var, path in self.files["paths"].items()})
                 self.relay = Relay()
                 self.hold = Hold(self.service.client, self.run, self.relay.heard)
             except Error as e:
@@ -85,8 +86,8 @@ class RunJob:
         """Until the job's host stages are done (SBX-03); Die with what stopped them."""
         self._waiting(self.service.host_stages)
 
-    def container(self, asked: dict) -> Container:
-        return Container(self.service, self.run, asked)
+    def container(self, tty: bool, known: dict | None = None, began: float | None = None) -> Container:
+        return Container(self.service, self.run, tty, known, began)
 
     def _waiting(self, ask):
         """`ask(run, wait)`'s answer once it has one; Die with what the service failed with."""

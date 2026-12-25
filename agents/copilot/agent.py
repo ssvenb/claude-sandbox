@@ -20,11 +20,13 @@ token-auth mints are NOT accepted, hence its own authentication.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 from common.host import say, warn
+from interfaces.service.host.client import Error
 
 HERE = Path(__file__).resolve().parent
 # GitHub's API on this loopback port in the container, the Copilot API on the next.
@@ -49,31 +51,45 @@ def _home_mount(run) -> bool:
 
 
 def _config_dir(env) -> Path:
-    return Path(env.get("COPILOT_HOME_DIR") or f"{env.get('HOME', '')}/.copilot")
+    """Where your config is: a name for the services, which have it read (AGS-03, AGS-13); nothing here opens it."""
+    home = env.get("HOME", "")
+    configured = env.get("COPILOT_HOME_DIR") or f"{home}/.copilot"
+    return Path(home, configured[2:]) if configured.startswith("~/") else Path(configured)
+
+
+def _ran(run, script: str, *args):
+    """A program of host/ done, the run's agent's token on a descriptor its last argument names: by it your files are asked for (AGS-13)."""
+    fd = run.token_fd()
+    try:
+        return subprocess.run([sys.executable, str(HERE / "host" / script), *args, str(fd)], env=run.env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, check=False, pass_fds=(fd,))
+    finally:
+        os.close(fd)
 
 
 def home(run):
     if not _home_mount(run):
         return
     source = _config_dir(run.env)
-    if not source.is_dir():
-        run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
     # The run's copy is the agent service's (AGS-02, AGT-38): it makes it, and writes in it, through no link.
     copy = run.agent_home()
     run.agent_home_prune(["session-state"])  # all but the run's own sessions: the rest copied afresh (AGT-39)
-    for entry in sorted(source.iterdir()):
-        if entry.name not in KEPT_OUT:
-            run.agent_home_copy(entry, entry.name)
+    try:
+        run.agent_home_copy(source, ".", KEPT_OUT)
+    except Error as e:
+        if e.kind != "not_found":
+            raise
+        run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
     # Your settings, without the tokens a plain-text login keeps in them. One that cannot be read as
     # JSON is left out rather than copied whole.
     config = source / "config.json"
-    if config.is_file():
-        done = subprocess.run([sys.executable, str(HERE / "host/strip-config.py"), str(config), "-"], env=run.env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-        if done.returncode:
-            warn("copilot", f"{config} is not JSON this can read; the run starts without your settings.")
-        else:
-            run.agent_home_put("config.json", done.stdout)
+    done = _ran(run, "strip-config.py", str(config), "-")
+    if done.returncode == 0:
+        run.agent_home_put("config.json", done.stdout)
+    elif done.returncode == 1:
+        warn("copilot", f"{config} is not JSON this can read; the run starts without your settings.")
+    elif done.returncode != 3:  # there is none
+        run.die(_said(done, "strip-config.py"))
 
     run.pass_volume(copy, "/home/node/.copilot")
     run.on_exit(lambda: run.agent_home_prune(["session-state"]))
@@ -91,12 +107,14 @@ def start(run):
         run.die("Copilot needs credentials: pick a copilot-token authentication (a fine-grained PAT with the "
                 "'Copilot Requests' permission) for the copilot agent's profile (its auth), or switch its homeMount "
                 "(Mount ~/.copilot) on")
-    done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), "--port", str(PROXY_PORT), *args], env=env,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    done = _ran(run, "routes.py", "--port", str(PROXY_PORT), *args, "--token-fd")
     if done.returncode:
-        # Its refusal (❌ copilot: …) said once, the agent named by the stage (AGT-80).
-        run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("copilot:").strip()
-                or f"host/routes.py failed (exit status {done.returncode})")
+        run.die(_said(done, "routes.py"))
     if done.stderr:  # its warnings (⚠️  …), passed on as they are
         say(done.stderr.rstrip("\n"), file=sys.stderr)
     run.credential_proxy_serve("copilot", json.loads(done.stdout))
+
+
+def _said(done, script: str) -> str:
+    """The refusal (❌ copilot: …) of a program of host/, said once: the stage names the agent (AGT-80)."""
+    return done.stderr.strip().removeprefix("❌").strip().removeprefix("copilot:").strip() or f"host/{script} failed (exit status {done.returncode})"

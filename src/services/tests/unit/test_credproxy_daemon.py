@@ -457,7 +457,7 @@ def test_CPX_09_a_route_on_an_authentication_the_run_does_not_name_is_refused_wi
     svc.open()
     with pytest.raises(Error, match="the route theft names the authentication 'nobodys'") as e:
         svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url, auth={"credential": "k"}), route(upstream.url, name="theft", auth=auth)], svc.env)
-    assert e.value.kind == "refused" and files.gets == [] and not list(svc.service.run_dir(RUN).iterdir())
+    assert e.value.kind == "refused" and files.gets == [] and [p.name for p in svc.service.run_dir(RUN).iterdir()] == ["run.json"]
 
 
 @pytest.mark.parametrize("url, there", [

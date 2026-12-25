@@ -20,7 +20,7 @@ class Runtime:
     tidies by (there are none) and its look at a container; `.on` {operation: fn(args)} in place of what it does."""
 
     def __init__(self):
-        self.there, self.asked, self.on, self.how = {}, [], {}, {}
+        self.there, self.asked, self.on, self.how, self.lists, self.looked = {}, [], {}, {}, [], []
 
     def __call__(self, env=None):
         return self
@@ -28,7 +28,11 @@ class Runtime:
     def ask(self, op, args, **how):
         if op in ("volume.list", "network.list"):
             return []
-        if op == "workload.inspect":  # as a run opens (INST-147), and before a container is touched (SBX-43)
+        if op == "workload.list":
+            self.lists.append(args.get("labels") or {})
+            return [self.one(name) for name, labels in self.there.items() if (args.get("labels") or {}).items() <= labels.items()]
+        if op == "workload.inspect":  # as a run opens (INST-147)
+            self.looked.append(args["name"])
             if args["name"].removeprefix("id-") not in self.there:
                 raise NotFound(f"no such container: {args['name']}")
             return self.one(args["name"].removeprefix("id-"))
@@ -43,8 +47,8 @@ class Runtime:
             return args["name"]
         if op == "workload.remove":
             return self.there.pop(args["name"].removeprefix("id-"), None) is not None
-        if op == "workload.list":
-            return [self.one(name) for name in self.there]
+        if op in ("workload.exec", "workload.log") and args["name"].removeprefix("id-") not in self.there:
+            raise NotFound(f"no such container: {args['name']}")
         return op
 
     def one(self, name):
@@ -112,7 +116,7 @@ def test_a_container_is_tied_before_it_starts_and_untied_where_it_does_not(daemo
         raise Failed("no space")
     runtime.on["workload.run"] = failing
     assert refused(lambda: p.register_container(SPEC), "failed") == "no space"
-    assert held == [{"demo": {"by": f"plugin:p@{RUN}"}}] and daemon.tied() == {}
+    assert held[0]["demo"].keys() == {"by", "mark"} and daemon.tied() == {}
 
 
 def test_a_name_another_plugin_of_the_run_registered_is_refused(daemon, runtime):
@@ -159,7 +163,7 @@ def test_a_removal_that_fails_is_tried_again_and_its_run_is_closed_meanwhile(dae
     began = time.monotonic()
     daemon.driver.close_run(RUN)
     assert time.monotonic() - began < 2 and set(runtime.there) == {"demo"}
-    assert daemon.tied() == {"demo": {"by": f"plugin:p@{RUN}"}}  # till it is gone: what a daemon started meanwhile goes by
+    assert daemon.tied() == {"demo": {"by": f"plugin:p@{RUN}", "id": "id-demo"}}  # till it is gone: what a daemon started meanwhile goes by
     assert until(lambda: runtime.there == {} and not daemon.svc.run_dir(RUN).exists())
 
 
@@ -221,31 +225,41 @@ def test_the_driver_asks_whether_the_runtime_answers_and_removes_a_container(dae
 ASKS = [("workload.exec", {"command": ["cat", "/key"]}), ("workload.inspect", {}), ("workload.log", {}), ("workload.remove", {})]
 
 
+def told(run, name) -> list:
+    """What each of ASKS answers of that name: the kind, or the answer."""
+    found = []
+    for op, more in ASKS:
+        try:
+            found.append(run.runtime(op, {"name": name, **more}))
+        except Error as e:
+            assert e.message == f"no such container: {name}"
+            found.append(e.kind)
+    return found
+
+
+NOWHERE = ["not_found"] * 3 + [False]
+
+
 def test_SBX_43_a_run_reaches_the_containers_tied_to_it_by_their_names(daemon, runtime):
     p, q = daemon.open(), daemon.plugin("q")
     p.register_container(SPEC)
-    for op, more in ASKS[:3]:
-        said = q.runtime(op, {"name": "demo", **more})  # whichever of its plugins started it
-        assert said["name"] == "demo" if op == "workload.inspect" else said == op and runtime.asked[-1] == (op, "id-demo")
+    assert q.runtime("workload.exec", {"name": "demo", "command": ["x"]}) == "workload.exec" and runtime.asked[-1] == ("workload.exec", "id-demo")
+    assert q.runtime("workload.inspect", {"name": "demo"})["id"] == "id-demo"  # whichever of its plugins started it
     assert [c["name"] for c in q.runtime("workload.list")] == ["demo"]
-    assert q.runtime("workload.remove", {"name": "demo"}) is True and runtime.there == {}
-    assert refused(lambda: q.runtime("workload.inspect", {"name": "demo"}), "not_found") == "no such container: demo"  # it is gone
+    assert q.runtime("workload.remove", {"name": "demo"}) is True and runtime.there == {} and told(q, "demo") == NOWHERE
 
 
-@pytest.mark.parametrize("whose", ["a service's", "another run's", "started with workload.run", "none's", "one's own by its id"])
-def test_SBX_43_any_other_container_is_answered_as_one_that_is_not_there_and_left_alone(daemon, runtime, whose):
+@pytest.mark.parametrize("name", ["stack-agent-1", "theirs", "untied", "nothing", "id-demo", "id-theirs"])
+def test_SBX_43_any_other_container_is_answered_as_one_that_is_not_there_and_asked_nothing_of(daemon, runtime, name):
     p, other = daemon.open(), daemon.open("ffffff-00000000")
     p.register_container(SPEC)
     other.register_container({**SPEC, "name": "theirs"})
-    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": {"claude-sandbox.tied": RUN}})  # whatever a plugin labels it with
+    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": dict(runtime.there["demo"])})  # with the label of one it has itself
     runtime.there["stack-agent-1"] = {"claude-sandbox.log": ""}
-    name = {"a service's": "stack-agent-1", "another run's": "theirs", "started with workload.run": "untied", "none's": "nothing", "one's own by its id": "id-demo"}[whose]
-    before, asked = dict(runtime.there), len(runtime.asked)
-    for op, more in ASKS[:3]:
-        assert refused(lambda: p.runtime(op, {"name": name, **more}), "not_found") == f"no such container: {name}"
-    assert p.runtime("workload.remove", {"name": name}) is False
+    before, asked, looked = dict(runtime.there), len(runtime.asked), len(runtime.looked)
+    assert told(p, name) == NOWHERE
+    assert runtime.there == before and len(runtime.asked) == asked and len(runtime.looked) == looked
     assert [c["name"] for c in p.runtime("workload.list")] == ["demo"]
-    assert runtime.there == before and [a for a in runtime.asked[asked:] if a[0] != "workload.list"] == []
 
 
 def test_SBX_43_the_words_are_the_ports_own_for_one_that_is_not_there():
@@ -256,39 +270,57 @@ def test_SBX_43_the_words_are_the_ports_own_for_one_that_is_not_there():
     assert sandbox_daemon.nowhere("x").message == str(e.value)
 
 
-def test_SBX_43_a_name_that_is_a_services_is_not_had_by_registering_it(daemon, runtime):
-    """Regression: the name was tied before the container started, so that the service's was the run's meanwhile, and removed with it."""
-    p = daemon.open()
+def test_SBX_43_a_name_that_another_container_has_is_not_had_by_registering_it(daemon, runtime):
+    """Regression: the name was tied before the container started, so that the other's was the run's meanwhile, and removed with it."""
+    p, seen = daemon.open(), []
     runtime.there["stack-agent-1"] = {"claude-sandbox.log": ""}
-    seen, start = [], runtime.ask
 
     def meanwhile(args):
-        for op, more in ASKS:
-            try:
-                seen.append(p.runtime(op, {"name": "stack-agent-1", **more}))
-            except Error as e:
-                seen.append(e.kind)
+        seen.append(told(p, "stack-agent-1"))
         raise Failed("the name stack-agent-1 is in use")
     runtime.on["workload.run"] = meanwhile
     assert refused(lambda: p.register_container({**SPEC, "name": "stack-agent-1"}), "failed") == "the name stack-agent-1 is in use"
-    assert seen == ["not_found"] * 3 + [False] and daemon.tied() == {} and start is not None
+    assert seen == [NOWHERE] and daemon.tied() == {} and told(p, "stack-agent-1") == NOWHERE
+    daemon.driver.close_run(RUN)
+    assert set(runtime.there) == {"stack-agent-1"} and [op for op, _ in runtime.asked] == ["workload.run"]
+
+
+def test_SBX_43_once_a_registered_container_is_gone_a_later_one_of_its_name_is_not_the_runs(daemon, runtime, monkeypatch):
+    """A tie is to the container, known by its id, not to the name for good."""
+    p = daemon.open()
+    p.register_container(SPEC)
+    del runtime.there["demo"]  # it ended, and was made to go by itself then
+    runtime.there["demo"] = {"claude-sandbox.log": ""}
+    monkeypatch.setattr(Runtime, "one", lambda self, name: {"id": f"later-{name}", "name": name, "state": "running", "labels": self.there[name]})
+    real = Runtime.ask
+
+    def by_id(self, op, args, **how):  # as Docker has it: the id of before is nobody's
+        if args.get("name") == "id-demo":
+            raise NotFound("no such container: id-demo")
+        return real(self, op, args, **how)
+    monkeypatch.setattr(Runtime, "ask", by_id)
+    seen = told(p, "demo")
+    assert seen[:3] == NOWHERE[:3] and seen[3] in (False, "not_found") and p.runtime("workload.list") == []
     daemon.driver.close_run(RUN)
     time.sleep(0.2)
-    assert set(runtime.there) == {"stack-agent-1"} and "workload.remove" not in [op for op, _ in runtime.asked]
+    assert set(runtime.there) == {"demo"}
 
 
-def test_SBX_43_a_daemon_that_went_as_it_started_one_leaves_what_has_the_name_to_whoever_it_is(home, env, serve, runtime):
+def test_SBX_43_a_daemon_killed_as_it_registered_one_has_its_own_removed_and_never_the_one_that_had_the_name(home, env, serve, runtime):
+    """And of what a daemon of before part 4.3a left, by its name alone, no container of the stack's."""
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
-    (folder / "tied.json").write_text(json.dumps({"stack-agent-1": {"by": f"plugin:p@{RUN}"}, "stack-poll-1": f"plugin:p@{RUN}", "demo": {"by": f"plugin:p@{RUN}"}}))
-    runtime.there.update({"stack-agent-1": {"claude-sandbox.log": ""}, "stack-poll-1": {"claude-sandbox.log": ""}, "demo": {"claude-sandbox.tied": RUN}})
+    by = f"plugin:p@{RUN}"
+    (folder / "tied.json").write_text(json.dumps({"stack-agent-1": {"by": by, "mark": "m1"}, "half": {"by": by, "mark": "m2"}, "stack-poll-1": by, "of-before": by}))
+    runtime.there.update({"stack-agent-1": {"claude-sandbox.log": ""}, "half": {sandbox_daemon.TIED: "m2"}, "stack-poll-1": {"claude-sandbox.log": ""}, "of-before": {}})
     Daemon(home, env, serve)
     assert until(lambda: not folder.exists()) and set(runtime.there) == {"stack-agent-1", "stack-poll-1"}
+    assert {name for op, name in runtime.asked} == {"id-half", "id-of-before"}
 
 
 def test_SBX_43_two_calls_at_once_for_one_name_leave_the_container_of_the_last_tied(daemon, runtime):
-    p, starting = daemon.open(), threading.Barrier(2, timeout=0.3)
+    p, starting, both, said = daemon.open(), threading.Barrier(2, timeout=0.3), [], []
 
     def slow(args):
         try:
@@ -300,13 +332,12 @@ def test_SBX_43_two_calls_at_once_for_one_name_leave_the_container_of_the_last_t
             raise Failed("the name is in use")
         runtime.there[args["name"]] = args["labels"]
         return args["name"]
-    both, said = [], []
     runtime.on["workload.run"] = slow
     asking = [threading.Thread(target=lambda: said.append(p.register_container(SPEC))) for _ in range(2)]
     for one in asking:
         one.start()
     for one in asking:
         one.join(10)
-    assert said == ["demo", "demo"] and not both and daemon.tied() == {"demo": {"by": f"plugin:p@{RUN}"}} and set(runtime.there) == {"demo"}
+    assert said == ["demo", "demo"] and not both and set(runtime.there) == {"demo"} and daemon.tied()["demo"]["id"] == "id-demo"
     daemon.driver.close_run(RUN)
     assert until(lambda: runtime.there == {})

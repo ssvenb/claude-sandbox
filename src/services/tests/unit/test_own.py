@@ -60,6 +60,8 @@ class Port:
             if given["name"] not in of.there:
                 raise NotFound(f"no container {given['name']}")
             return {"id": given["name"], "name": given["name"], "state": of.there[given["name"]], "labels": of.labels.get(given["name"], {})}
+        elif op == "workload.list":
+            return [{"id": n, "name": n, "labels": of.labels.get(n, {})} for n in of.there if (given.get("labels") or {}).items() <= of.labels.get(n, {}).items()]
         elif op == "image.list":
             return []
         elif op == "image.build":

@@ -122,7 +122,7 @@ JOBS = {
     "page-command": (answer_job, run_jobs.page_command, False),
     "page-server": (None, run_jobs.page_server, False),
     "paths": (verdict_job, view_jobs.paths, False),
-    "catalog": (verdict_job, held(view_jobs.catalog), True),
+    "catalog": (answer_job, view_jobs.cataloged, True),
     "action": (verdict_job, held(view_jobs.action), True),
     "worker": (None, view_jobs.worker, True),
     "status": (None, view_jobs.status, True),

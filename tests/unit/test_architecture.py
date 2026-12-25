@@ -433,7 +433,7 @@ def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, line
 STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
     REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
-    SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO PLUGIN_NAME PLUGIN_DIR AGENT_DIR
+    SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO SANDBOX_HOST_NAME PLUGIN_NAME PLUGIN_DIR AGENT_DIR
     SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
     HOST_UID RUN_BRANCH TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
@@ -1358,7 +1358,7 @@ STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.
 # Each service's working files (ARCHITECTURE.md › What stays out of the port), under claude-sandbox; `**`: and
 # all below. The directories on the way to them are too.
 WORKING = {
-    "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**",
+    "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
                 "sessions/*/sock", "sessions/*/pid"),  # what a session's holder of a version before left, removed with the session
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
@@ -1646,6 +1646,151 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
 def test_STO_14_a_reach_past_the_storage_port_is_reported_with_its_line(path, text, lines):
     found = past_a_services_state(path, text)
     assert sorted({int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found}) == lines, found
+
+
+# --- USR-01: who opens the user's own files --------------------------------------------------------------------
+#
+# The settings directory (by its variable or at its place under HOME), what is in it, and a path a setting names are the drivers', install.sh's
+# and the user's executor's to open. Each path expression is worked out as for STO-14 (UserPlaces: a variable of an environment too). Held to it are
+# the services, but for the environment file (SVC-07); the run's process and its executor's jobs in the driver interface (OF_A_RUN), but what
+# is the plan's; and the plugins' and agents' host code, which finds the plan's files by the variables that the plan sets: SANDBOX_SETTINGS_DIR, and
+# those a manifest of its own declares in `hostFiles` (USR-03).
+
+SETTINGS_PLACE = re.compile(r"^~/+\.config/+claude-sandbox(?:/+(.*))?$", re.S)
+OF_A_RUN = {f"src/interfaces/driver/host/{name}.py" for name in (
+    "run_job", "stages", "stage", "container", "holds", "run_jobs", "credentials", "plugin_data", "executor")}
+# What reads the user's files for a driver, by the functions of the driver interface that do: called by none of OF_A_RUN, nor by what of runs.py
+# is the run's process's (carry_out and what it calls).
+READERS = {"config.load_project", "config.load_group_agent", "config.project_file", "config.project_group", "config.project_names", "config.projects_dir",
+           "scopes.load_system", "scopes.load_group", "scopes.load_roles", "auth.load", "auth.files_of", "auth.apply_auth", "auth.read_file",
+           "plan.gathered", "plan.known", "runs.plan_of"}
+IN_RUNS_PY = {"carry_out", "_run_staged"}
+# Files that open a path which whoever calls them names, so that no path of the user's is to be seen in them, each with why it may.
+OPENS_WHAT_IT_IS_NAMED = {
+    "src/services/credproxy/host/proxy.py": "as a program (--auth-file: a run's check of its routes, in the run's job, on its plan's file); its daemon asks "
+                                             "the user's executor instead, and names it no file",
+}
+
+
+class UserPlaces(Places):
+    """Places, a variable read from an environment being a place of its own: "/$NAME", HOME "~"."""
+
+    def _of(self, node) -> set:
+        name = None
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and self._environment(node.value):
+            name = node.slice.value
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) and (
+                isinstance(node.func, ast.Attribute) and node.func.attr == "get" and self._environment(node.func.value)
+                or _dotted(node.func, self.aliases) == "os.getenv"):
+            name = node.args[0].value
+        if isinstance(name, str):
+            return {"~" if name == "HOME" else f"/${name}"}
+        return super()._of(node)
+
+    @staticmethod
+    def _environment(node) -> bool:
+        return re.search(r"(?:^|\.)(?:env|environ|stage_env)$", ast.unparse(node)) is not None
+
+
+def users_file(text: str, kind: str, planned: set, named: set) -> str | None:
+    """What of the user's own the path `text` is, for code of that kind ("service", "run", "hook"); None: nothing, or what it may open. `planned`:
+    the variables the plan sets for it; `named`: those that hold a path a setting names."""
+    text = re.sub(r"(?<!^)/+", "/", text)
+    inside = SETTINGS_PLACE.match(text)
+    if inside is not None:
+        return None if kind == "service" and (inside[1] or "").split("/")[0] == "environment" else "the settings directory at its place"
+    variable = re.match(r"/\$(\w+)", text)
+    if variable is None or variable[1] in planned:
+        return None
+    return "the settings directory" if variable[1] == "SANDBOX_SETTINGS_DIR" else f"the path a setting names, {variable[1]}" if variable[1] in named else None
+
+
+def manifest_of(path: str) -> dict:
+    top, name, *_ = path.split("/")
+    file = REPO / top / name / {"plugins": "plugin.json", "agents": "agent.json"}[top]
+    return json.loads(file.read_text()) if file.is_file() else {}
+
+
+def named_paths(manifests: list[dict]) -> set[str]:
+    """The variables of the settings that name a path."""
+    return {s["env"] for m in manifests for s in m.get("settings") or [] if s.get("type") == "path" and s.get("env")}
+
+
+def opened_of_the_users(path: str, text: str, named: set, planned: set = frozenset()) -> list[str]:
+    """USR-01: each line of host code `path` that opens, lists or looks at one of the user's own files and may not: "path:line what"."""
+    tree, found = ast.parse(text), set()
+    places = UserPlaces(path, tree)
+    kind = "service" if path.startswith("src/services/") else "run" if path.startswith("src/") else "hook"
+    planned = {"SANDBOX_SETTINGS_DIR", *planned} if kind == "hook" else set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func, places.aliases)
+        by_method = isinstance(node.func, ast.Attribute) and not name.startswith(("os.", "shutil.", "glob.", "io."))
+        if not (_is_write(node, places.aliases) or name in READ_CALLS or name.startswith("shutil.") or by_method and node.func.attr in READ_METHODS):
+            continue
+        for place in {p for o in [*([node.func.value] if by_method else []), *node.args[:2]] for p in places.of(o)}:
+            what = users_file(place, kind, planned, named)
+            if what is not None:
+                found.add((node.lineno, f"opens {what}"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def reads_as_a_driver(path: str, text: str) -> list[str]:
+    """Each line of the run's own code in the driver interface that has the driver's work done anew: "path:line what it calls"."""
+    tree, found = ast.parse(text), set()
+    aliases = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                aliases[a.asname or a.name] = f"{(node.module or '').rsplit('.', 1)[-1]}.{a.name}" if node.module else a.name
+    module = Path(path).stem
+    parts = [tree] if path in OF_A_RUN else [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in IN_RUNS_PY]
+    for part in parts:
+        for node in ast.walk(part):
+            if isinstance(node, ast.Call):
+                name = _dotted(node.func, aliases)
+                name = name if "." in name else f"{module}.{name}"
+                if name in READERS:
+                    found.add((node.lineno, f"calls {name}, which reads the user's files"))
+    return [f"{path}:{line} {what}" for line, what in sorted(found)]
+
+
+def test_USR_01_no_service_no_runs_process_and_no_run_s_executor_opens_the_users_files():
+    host = [p for p in tracked() if is_host_program(p) and (p.startswith("src/services/") or p in OF_A_RUN or p.startswith(("plugins/", "agents/")))]
+    assert OF_A_RUN <= set(host) and all((REPO / p).is_file() for p in OPENS_WHAT_IT_IS_NAMED)
+    owners = {p.split("/", 2)[0] + "/" + p.split("/", 2)[1]: manifest_of(p) for p in host if p.startswith(("plugins/", "agents/"))}
+    named, wrong = named_paths(list(owners.values())), []
+    for path in host:
+        mine = owners.get("/".join(path.split("/")[:2]), {}) if not path.startswith("src/") else {}
+        planned = {f["env"] for f in mine.get("hostFiles") or [] if isinstance(f, dict) and f.get("env")}
+        wrong += opened_of_the_users(path, (REPO / path).read_text(), named, planned)
+    runs = "src/interfaces/driver/host/runs.py"
+    wrong += [w for path in sorted(OF_A_RUN | {runs}) for w in reads_as_a_driver(path, (REPO / path).read_text())]
+    assert IN_RUNS_PY <= set(re.findall(r"^def (\w+)", (REPO / runs).read_text(), re.M))
+    daemon = (REPO / "src/services/credproxy/host/daemon.py").read_text()
+    wrong += [f"src/services/credproxy/host/daemon.py:{n} names proxy.py a file of the user's" for n, line in enumerate(daemon.split("\n"), 1)
+              if re.search(r"\bauth_file\b|proxy\.(?:credential|credential_file|main)\b", line)]
+    assert not wrong, "The user's own files are the drivers' and the user's executor's to open (USR-01):\n  " + "\n  ".join(wrong)
+
+
+@pytest.mark.parametrize("path, text, lines", [
+    (SVC.format("poll"), 'import os\nopen(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "auth.json"))\nprint(os.path.join(os.environ["SANDBOX_SETTINGS_DIR"], "x"))\n', [2]),
+    (SVC.format("poll"), 'import os\nTOP = os.path.expanduser("~/.config/claude-sandbox")\ndef f():\n    return os.listdir(TOP + "/projects")\n', [4]),
+    (SVC.format("poll"), 'from pathlib import Path\n(Path.home() / ".config/claude-sandbox/environment").read_text()\n', []),
+    (SVC.format("agent"), 'def f(env):\n    return open(env.get("A_DIR") + "/x")\n', [2]),
+    ("src/interfaces/driver/host/stages.py", 'from pathlib import Path\ndef f(env):\n    (Path(env["SANDBOX_SETTINGS_DIR"]) / "auth.json").read_text()\n', [3]),
+    ("plugins/a/plugin.py", 'def start(run):\n    open(run.env["SANDBOX_SETTINGS_DIR"] + "/auth.json")\n    open(run.env["A_DIR"])\n    open(run.env["P_DIR"])\n', [3]),
+    ("plugins/a/host/x.py", 'import os\nfrom pathlib import Path\ndef f(run):\n    d = Path(run.env["HOME"], ".config/claude-sandbox")\n    d.exists()\n    str(d)\n', [5]),
+])
+def test_USR_01_a_user_s_file_opened_is_reported_with_its_line(path, text, lines):
+    found = opened_of_the_users(path, text, {"A_DIR", "P_DIR"}, {"P_DIR"})
+    assert [int(w.split(" ")[0].rsplit(":", 1)[1]) for w in found] == lines, found
+
+
+def test_USR_01_the_run_s_process_that_works_its_plan_out_again_is_reported():
+    text = "from .config import load_project\nfrom . import auth\ndef carry_out(p):\n    load_project(p)\ndef _run_staged(p):\n    auth.load(p)\ndef plan_of(o):\n    load_project(o)\n"
+    assert [w.split(" ")[0] for w in reads_as_a_driver("src/interfaces/driver/host/runs.py", text)] == [f"src/interfaces/driver/host/runs.py:{n}" for n in (4, 6)]
 
 
 # --- no process ID, no plugin code, no address, no key where it does not belong ------------------------

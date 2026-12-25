@@ -403,7 +403,7 @@ class Sandbox(Service):
         for one in carried:  # a build ends with the daemon that has it, its container goes on
             one.end()
         for one in carried:
-            one.over.wait(max(0.0, deadline - time.monotonic()))
+            one.finished.wait(max(0.0, deadline - time.monotonic()))
         for q, _ in typists:
             q.put(b"")  # wakes it
         for _, over in typists:

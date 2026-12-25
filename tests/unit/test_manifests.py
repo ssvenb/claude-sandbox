@@ -132,6 +132,51 @@ def test_every_scope_is_one_of_the_files(owner, path):
         assert scope in ("system", "group", "role", "project", "profile"), owner
 
 
+def host_file_faults(manifests: dict) -> list[str]:
+    """USR-08: what is wrong with the `hostFiles` of {path: manifest}: each entry names a variable, none that another manifest declares (in its own, or as a
+    setting's or what an authentication fills), and is a file or a directory; the manifest and the entry named."""
+    def variables(m):
+        fills = [v for s in config.expand_kinds(m.get("settings") or []) for v in (s.get("fills") or {}).values()]
+        return {*setting_vars(m.get("settings") or []), *fills}
+    declared: dict = {}
+    for path, m in manifests.items():
+        for var in {*variables(m), *(f.get("env") for f in m.get("hostFiles") or [] if isinstance(f, dict))}:
+            declared.setdefault(var, set()).add(path)
+    wrong = []
+    for path, m in manifests.items():
+        for entry in m.get("hostFiles") or []:
+            var = entry.get("env")
+            why = "names no variable" if not isinstance(var, str) or not var else \
+                f"is of the kind {entry.get('kind')!r}, neither file nor directory" if entry.get("kind") not in ("file", "directory") else \
+                f"names {var}, which {', '.join(sorted(declared[var] - {path}))} declares too" if declared[var] != {path} else None
+            if why:
+                wrong.append(f"{path}: hostFiles: the entry {json.dumps(entry)} {why}")
+    return wrong
+
+
+def test_USR_08_every_host_file_is_declared_once_by_its_variable_and_its_kind():
+    wrong = host_file_faults({str(path.relative_to(REPO)): json.loads(path.read_text()) for _, path in OWNERS})
+    assert not wrong, "\n".join(wrong)
+
+
+def test_USR_08_the_core_s_own_go_with_an_authentication_type_there_is():
+    """USR-11: a run gets one by an entry of that type."""
+    for entry in KERNEL["hostFiles"]:
+        assert entry["authType"] in AUTH_TYPES, entry
+    assert not [f for path in OWNERS[1:] for f in json.loads(path[1].read_text()).get("hostFiles") or [] if "authType" in f]
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"env": "A_FILE", "default": "~/a", "kind": "file"}, None), ({"default": "~/a", "kind": "file"}, "no variable"), ({"env": "", "kind": "file"}, "no variable"),
+    ({"env": "A_FILE", "kind": "socket"}, "neither file nor directory"), ({"env": "A_FILE"}, "neither file nor directory"),
+    ({"env": "B_DIR", "kind": "directory"}, "plugins/b/plugin.json declares too"), ({"env": "OWN_DIR", "kind": "directory"}, None),
+])
+def test_USR_08_a_host_file_that_is_none_is_named_with_its_manifest(entry, said):
+    a = {"settings": [{"key": "dir", "env": "OWN_DIR", "type": "path"}], "hostFiles": [entry]}
+    wrong = host_file_faults({"plugins/a/plugin.json": a, "plugins/b/plugin.json": {"settings": [{"key": "d", "env": "B_DIR", "type": "path"}]}})
+    assert (wrong == []) if said is None else (len(wrong) == 1 and wrong[0].startswith("plugins/a/plugin.json: hostFiles") and said in wrong[0]), wrong
+
+
 KERNEL = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
 CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
 

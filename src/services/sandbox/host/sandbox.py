@@ -190,7 +190,7 @@ class Carried:
         self.counts = {which: start.get(which, 0) for which in ("out", "err")}
         self.went = gone
         self.ended = threading.Event()  # no more is wanted of it
-        self.over = threading.Event()  # and nothing more is done
+        self.finished = threading.Event()  # and nothing more is done
         self.name = container_name(service.run_id_of(run))
         self.events_: queue.Queue = queue.Queue(AHEAD)
         self.changed = threading.Condition()  # over the next two
@@ -241,7 +241,7 @@ class Carried:
         last = None
         try:
             if self.before is not None:
-                self.before.over.wait()
+                self.before.finished.wait()
                 self.before = None
             if not self.gone():
                 self._carry()
@@ -254,7 +254,7 @@ class Carried:
             last = {"kind": "failed", "message": f"the run's container: {type(e).__name__}: {e}"}
         finally:
             with self.changed:
-                self.over.set()
+                self.finished.set()
                 self.changed.notify_all()
             try:
                 if last is not None:
@@ -387,7 +387,7 @@ class Carried:
             return
         while True:
             with self.changed:
-                self.changed.wait_for(lambda: self.attachment is not None or self.over.is_set() or self.ended.is_set(), LOOK)
+                self.changed.wait_for(lambda: self.attachment is not None or self.finished.is_set() or self.ended.is_set(), LOOK)
                 attachment = self.attachment
             if attachment is not None:
                 try:
@@ -399,7 +399,7 @@ class Carried:
                     self.service.log.debug(f"run {self.run.id}: its container did not get its {what}: {e.message}")
                     if self.ended.wait(LOOK):
                         return
-            elif self.over.is_set() or self.gone():
+            elif self.finished.is_set() or self.gone():
                 return
         if what == "in":
             self.took += 1

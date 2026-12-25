@@ -230,7 +230,7 @@ KINDS = {
     "agent-suggest": Kind((1,)), "agent-models": Kind((2,)), "agent-forget": Kind((2,)),
     "user-files": Kind((0,), lines=True), "user-tree": Kind(range(1, 1001), limit=4 << 30), "user-login": Kind((1,), lines=True),
 }
-USERS = ("poll", "credentials", "agent", "sandbox")  # the services with jobs for the user's executor
+USERS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the user's executor
 RUNS = ("sandbox", "credentials", "credproxy")  # and for a run's
 
 

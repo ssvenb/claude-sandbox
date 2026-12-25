@@ -28,7 +28,7 @@ import queue
 import threading
 
 from services.interface import connection
-from services.poll.host.daemon import STILL_COMPOSING, signature  # noqa: F401  what a driver reads a view with
+from services.poll.host.daemon import STILL_COMPOSING  # noqa: F401  what a driver reads a view with
 
 from . import client as interface
 from .client import Error, Gone

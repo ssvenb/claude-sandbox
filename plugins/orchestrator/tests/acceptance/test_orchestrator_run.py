@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Orchestrator runs and › Delegation service: a project
 group's run with the orchestrator plugin (`--group test`, as the session daemon starts a run, with
 `docker` stood in for: tests/stubs/fake_docker.py), the user's delegation service and orchestrator
-driver running (as their user units start them, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container finds on its
+driver running (as its container and its user unit start them, in the run's HOME: ORC-58, ORC-59, ORC-76) or not; what the run's container finds on its
 socket (ORC-216); and the agent's stage, which registers its MCP server."""
 import json
 import re
@@ -64,7 +64,7 @@ DELEGATION = ".local/state/claude-sandbox/delegation"  # ORC-59: the delegation 
 
 @pytest.fixture
 def service(sb):
-    """The user's delegation service and orchestrator driver, each as its systemd user unit starts it
+    """The user's delegation service and orchestrator driver, each as its container, or its systemd user unit, starts it
     (ORC-58, ORC-76) in the run's HOME, with the environment file and service key install.sh leaves
     there (acceptance/delegation_service.py's Delegating); `.root` the service's directory (ORC-59)."""
     host_environment(sb.home, {"PATH": os.environ["PATH"]})

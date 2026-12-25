@@ -1,6 +1,6 @@
 """upstream-proxy: when the sandbox runs the plugin, and which settings stop the run before its host
 proxy or its container starts (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-01, UPX-02, UPX-31,
-UPX-32, grants stopping a run only where the plugin runs; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
+UPX-32, grants stopping a run only where the plugin runs; › Services › The credential proxy: CPX-10; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
 import pytest
 
 MOUNT = "/run/credential-proxy/upstream-proxy"

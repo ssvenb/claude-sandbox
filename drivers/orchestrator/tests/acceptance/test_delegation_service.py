@@ -188,7 +188,7 @@ def raw(directory, line: bytes) -> dict:
 
 @pytest.fixture
 def served(short_tmp):
-    """HOME's delegation service and orchestrator driver as their systemd user units start them, each a
+    """HOME's delegation service as its container starts it and orchestrator driver as its user unit does, each a
     process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
     needs_services()
     home = short_tmp / "svc-home"  # short: a run's socket under it (ORC-59)
@@ -719,7 +719,7 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
 # --- the service as a process: ORC-161, SEC-59, ORC-77, ORC-64 ---------------------------------------
 
 def test_ORC_161_a_second_service_at_the_same_address_stops_with_status_1_leaving_the_first(delegation_home):
-    """ORC-161, SVC-74: both started as the user unit starts the service, in one HOME (their address the same): the
+    """ORC-161, SVC-74: both started as its container starts the service, in one HOME (their address the same): the
     second stops with an error message and exit status 1, the first answers on."""
     first = delegation_home.delegation()
     assert first.running(), f"ORC-59: nothing answers at {first.address}:\n{first.said()}"

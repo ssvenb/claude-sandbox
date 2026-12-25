@@ -1,7 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The plugin data service (DATA-01..DATA-09), PLG-53,
 SECURITY.md's DATA-11 and DATA-12, and the service-wide requirements (SVC-02, SVC-10, SVC-12, SVC-15,
 SVC-31, SVC-34..SVC-37) as they hold of the plugin data service: its daemon started as its
-unit starts it (service.json's command) and spoken to on its socket as any client would
+container starts it (service.json's command) and spoken to on its socket as any client would
 (acceptance/services.py), the run opened and closed by the driver (open_run, close_run, forget_run);
 and a run end to end (conftest.py's `cred`) whose plugins keep entries through `run.data`, read back
 by their sources through `view.data`.

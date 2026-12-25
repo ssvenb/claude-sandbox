@@ -2,7 +2,7 @@
 upstream-proxy plugin's route sets as they are the credential proxy's (UPX-24, UPX-25, UPX-41), and the
 service-wide requirements as they hold of it (SVC-02, SVC-41; SECURITY.md's SEC-81).
 
-The credential proxy's daemon is started as its unit starts it (src/services/credproxy/service.json's
+The credential proxy's daemon is started as its container starts it (src/services/credproxy/service.json's
 command), in a checkout of the test's own (acceptance/checkout.py: a plugin `prov` and an agent `mine`
 whose provider.py the routes name), and spoken to on its socket as any client would
 (acceptance/credproxy.py): a run opened by the driver (`open_run`), its route set served by a plugin or

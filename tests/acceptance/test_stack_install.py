@@ -43,6 +43,13 @@ def user(host):
     return host
 
 
+def built(user) -> dict:
+    """The one image the last install.sh had the broker build."""
+    found = user.stack.built
+    assert len(found) == 1 and found[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host", f"STK-05: install.sh had {len(found)} images built: {[b['args'] for b in found]}"
+    return found[0]
+
+
 def ok(done):
     assert done.returncode == 0, f"exit status {done.returncode}\n{done.stdout[-1500:]}{done.stderr[-2500:]}"
     return done
@@ -65,8 +72,8 @@ def test_STK_06_STK_05_install_sh_builds_the_host_image_then_brings_the_stack_up
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert [a["op"] for a in asked] == ["image.build", "stack.up"], f"STK-06: {[a['op'] for a in asked]}"
     assert asked[0]["args"]["tag"].partition(":")[0] == "claude-sandbox-host" and asked[1]["args"] == {}, asked
-    [built] = user.stack.built
-    assert "Dockerfile" in built["context"], built["context"][:20]
+    context = built(user)["context"]
+    assert "Dockerfile" in context, context[:20]
     for name in IN_THE_STACK:
         if name != "poll":
             folder = user.home / STATE / name
@@ -82,8 +89,7 @@ def test_STK_05_the_image_is_built_from_the_checkout_less_what_no_image_is_to_ha
     (user.root_ / "plugins/github/tests").mkdir()
     (user.root_ / "plugins/github/tests/test_x.py").write_text("SECRET")
     ok(user.go())
-    [built] = user.stack.built
-    texts = {n: t for n, t in built["files"].items() if t is not None}
+    texts = {n: t for n, t in built(user)["files"].items() if t is not None}
     assert [n for n in texts if n.endswith("src/services/agent/host/daemon.py")] and [n for n in texts if n.endswith("uv.lock")], f"STK-05: {sorted(texts)[:20]}"
     assert not [n for n, t in texts.items() if b"of-the-user" in t or b"of-the-repository" in t or n.endswith("tests/test_x.py")], "STK-05: a secret, .git or the tests are in the context"
     [store] = [p for p in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem") if os.path.isfile(p)][:1]
@@ -129,8 +135,8 @@ def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(use
     agent = user.root_ / "agents/deepseek/agent.json"
     agent.write_text(json.dumps({**json.loads(agent.read_text()), "hostPackages": ["package-of-an-agent"]}))
     ok(user.go())
-    [built] = user.stack.built
-    recipe = built["files"]["Dockerfile"].decode() + json.dumps(built["args"].get("build_args", {}))
+    image = built(user)
+    recipe = image["files"]["Dockerfile"].decode() + json.dumps(image["args"].get("build_args", {}))
     missing = [p for ps in [*declared.values(), ["package-of-an-agent"]] for p in ps if p not in recipe]
     assert not missing, f"STK-05: the recipe installs no {missing}"
 

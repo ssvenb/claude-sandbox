@@ -76,7 +76,7 @@ def server():
     started, daemons = [], []
 
     def start(home, *args, **kw):
-        # HOME's polling service, as its unit has it answer where the checkout has the unit (POLL-01:
+        # HOME's polling service, as its container has it answer where the checkout has the service (POLL-01:
         # no client starts one), its environment the file the test wrote (INST-90).
         from acceptance.services import POLL, service_daemon
         if not daemons:

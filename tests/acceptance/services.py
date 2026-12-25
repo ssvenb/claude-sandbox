@@ -443,7 +443,7 @@ def unsealed(address, root: Path = REPO) -> bool:
 
 
 class Daemon:
-    """A service's daemon, started as its unit would start it, in HOME `home`, with `env` (else this
+    """A service's daemon, started as its container would start it, in HOME `home`, with `env` (else this
     process's environment with HOME `home`): `name` its directory's (SVC-10), `folder` its folder's in
     src/services/ where that is another (the plugin data service's: data_folder())."""
 

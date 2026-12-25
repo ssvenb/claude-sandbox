@@ -2,7 +2,7 @@
 AGS-10, and the service-wide requirements as they hold of the agent service (SVC-02, SVC-10, SVC-15,
 SVC-27, SVC-31, SVC-36, SVC-37).
 
-Its daemon started as its unit starts it (src/services/agent/service.json's command, its directory
+Its daemon started as its container starts it (src/services/agent/service.json's command, its directory
 `agent`) and spoken to on its socket as any client would (acceptance/services.py); and a run end to
 end (conftest.py's `cred`) whose agent (`mine`, conftest.py's) asks for the run's home copy through the
 agent interface's helpers (`run.agent_home()`, `agent_home_copy`, `agent_home_put`,

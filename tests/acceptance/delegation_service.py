@@ -2,7 +2,7 @@
 interface, for acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216, ORC-295): HOME's
 service at its address (SVC-71), the driver's
 ops, and the service and the orchestrator driver (drivers/orchestrator, ORC-76) as two processes of
-their own (Delegating), as their units start them.
+their own (Delegating), as its container and its unit start them.
 
     open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
@@ -192,7 +192,7 @@ class OrchestratorDriver:
 
 
 class Delegating:
-    """HOME's delegation service and orchestrator driver, each a process of its own as its unit starts
+    """HOME's delegation service and orchestrator driver, each a process of its own as its container, or its unit, starts
     it, started with this process's environment: `.service` (acceptance/services.py's Daemon; None in a
     checkout whose driver's process is the service too), `.orchestrator` (an OrchestratorDriver),
     `.driver` the driver's side of the service. `command`, `set`: the driver's stand-ins;

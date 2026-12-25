@@ -152,7 +152,7 @@ def https(tmp_path):
 # --- the credential proxy on a run's routes --------------------------------------------------------
 
 class Upstream(ThreadingHTTPServer):
-    """An upstream of the test's: records each request, answers 200 {}."""
+    """An upstream of the test's, at an address the credential proxy reaches from its container (CPX-10): records each request, answers 200 {}."""
     daemon_threads = True
 
     def __init__(self):

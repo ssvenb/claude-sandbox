@@ -130,7 +130,7 @@ def wrapper(sb, creds):
 #
 # The github plugin's providers of `forge.create-branch` and `forge.merge` (PLG-55), as a driver asks for
 # them: the driver interface's `views.provided(project, name, arg)` (PLG-56, PLG-58), which has the
-# polling service of HOME (started as its unit starts it, from the test's checkout) run the one enabled
+# polling service of HOME (started as its container starts it, from the test's checkout) run the one enabled
 # provider as an action; token-auth's github-app minter answering HOST_TOKEN for the group's hostTokens
 # entry (TOK-56); and GitHub, a stand-in (RestGitHub) at GITHUB_API_URL, which answers GitHub's REST API,
 # these calls and no others (any other: 404 Not Found):

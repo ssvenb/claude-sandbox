@@ -7,7 +7,7 @@ and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01,
 POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
 Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
-on HOME's daemon and the user's job executor, started as their units start them (POLL-01, JOB-03;
+on HOME's daemon, started as its container starts it, and the user's job executor, as its unit does (POLL-01, JOB-03;
 the client starts neither, SVC-08), and its
 requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plugin.py ones of the
 test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
@@ -154,7 +154,7 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
                 monkeypatch.setenv(name, value)
             host_environment(sb.home, sb._env({}))
             if credentials_service is not None:
-                # HOME's polling daemon and the user's job executor started again now, as their units start them: with
+                # HOME's polling daemon and the user's job executor started again now: with
                 # the environment the test made by now and the environment file just written, whose settings directory
                 # they go by (INST-90, POLL-22), and with whose, the executor's, the jobs run (POLL-21).
                 credentials_service.polling_again(dict(os.environ))

@@ -1,5 +1,5 @@
 """REQUIREMENTS.md › Plugins › orchestrator › Delegation service (ORC-58, ORC-59, ORC-216) and ›
-Services (SVC-02, SVC-10, SVC-15, SVC-27): the delegation service as its systemd user unit starts it
+Services (SVC-02, SVC-10, SVC-15, SVC-27): the delegation service as its container starts it
 (the command src/services/delegation/service.json gives, run from /, in a HOME as
 install.sh leaves it: the environment file and the service key), spoken to at its address as any
 client of the service interface would (acceptance/services.py's Wire)."""

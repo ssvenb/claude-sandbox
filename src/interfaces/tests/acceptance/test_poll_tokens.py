@@ -1,5 +1,5 @@
 """Acceptance: a hand-edited, malformed `hostTokens` entry in a group's file (TOK-63), through the
-polling service (HOME's daemon, started as its unit starts it where the checkout has the unit, POLL-01;
+polling service (HOME's daemon, started as its container starts it where the checkout has the service, POLL-01;
 else the one the driver interface's client starts, views.connect()) and the project's view."""
 import json
 

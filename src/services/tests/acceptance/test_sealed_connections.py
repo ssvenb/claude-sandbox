@@ -1,6 +1,6 @@
 """Acceptance tests of the sealed connection at a service's address (SECURITY.md › Services: SEC-97, SEC-102, SEC-104; REQUIREMENTS.md
 › Services: SVC-23, SVC-28, SVC-75, SVC-86; ARCHITECTURE.md › The handshake), against each service's daemon, started as its
-unit starts it: a client that holds a caller's key, one that does not, one that speaks something else, and what a stranger on the way
+container starts it: a client that holds a caller's key, one that does not, one that speaks something else, and what a stranger on the way
 reads and may change. What a client does with a service that is not the user's is in src/interfaces' test_service_client_faults.py.
 
 Pinned here (ARCHITECTURE.md gives the rest): the key is the HMAC's 32 bytes, not their hexadecimal digits; a service answers what is

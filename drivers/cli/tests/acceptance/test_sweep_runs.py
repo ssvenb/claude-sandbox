@@ -255,7 +255,7 @@ def test_SVC_61_SVC_58_the_polling_service_not_answering_deletes_nothing_and_exi
 
 def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_does_not_answer(machine, credentials_service):
     """SVC-69 (SVC-08, SBX-17): the sandbox service, which keeps the runs' records, does not answer: run.sh
-    --sweep-runs fails, exit status 1, naming the service and its unit; the kept run with nothing on its branch
+    --sweep-runs fails, exit status 1, naming the service and where to look (its user unit, until part 4.3b); the kept run with nothing on its branch
     has its record, still marked deleted, and is not said deleted."""
     machine.say({"p": {}})
     run = machine.kept("e2e2e2", "--project", "p", "--role", "c", "--branch", "feature/e")

@@ -16,6 +16,7 @@ from support.harness import REPO
 
 from support.locks import Watched
 
+from acceptance.services import SANDBOX, Daemon, own_block, prepare  # noqa: F401
 from interfaces.service.host import sandbox as client
 from services.interface import wire
 from services.sandbox.host import daemon, sessions
@@ -274,7 +275,6 @@ def served(tmp_path, monkeypatch):
     different drivers ask it."""
     import shutil
     import tempfile
-    from acceptance.services import prepare
     path = f"{tmp_path}/bin:/usr/bin:/bin"
     monkeypatch.setenv("PATH", path)
     (tmp_path / "bin").mkdir()
@@ -350,3 +350,18 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
             break
         time.sleep(0.02)
     assert served.start_run(served.client(), "cccccc")["new"]  # the holder ended: the branch is free
+
+
+@pytest.mark.parametrize("spoil, message", [
+    (lambda f: f.unlink(), "environment is missing: run ./install.sh"),               # INST-91
+    (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
+])
+def test_without_a_safe_environment_file_the_sandbox_service_does_not_start(short_tmp, own_block, spoil, message):  # noqa: F811  the fixture, by name
+    """It is a process of the host, whose environment the file gives (until stage 4's part 4.3b); the services in containers take none of theirs from it."""
+    import re
+    prepare(short_tmp, {"PATH": os.environ["PATH"]})
+    spoil(short_tmp / ".config/claude-sandbox/environment")
+    d = Daemon(short_tmp, name=SANDBOX[1], folder=SANDBOX[0])
+    d.start(wait=False)
+    assert d.proc.wait(30) == 1
+    assert re.search("ERROR sandbox service: cannot start: .*" + message, d.said()), d.said()  # LOG-17

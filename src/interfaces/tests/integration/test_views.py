@@ -105,19 +105,6 @@ def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_wi
     assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False
 
 
-@pytest.mark.parametrize("spoil, message", [
-    (lambda f: f.unlink(), "environment is missing: run ./install.sh"),               # INST-91
-    (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
-])
-def test_without_a_safe_environment_file_the_service_does_not_start(service, sb, spoil, message):
-    """INST-91, INST-94: its unit (re)started without a safe file: it says why and exits 1."""
-    spoil(sb.home / ".config/claude-sandbox/environment")
-    d = service.daemon()
-    d.start(wait=False)
-    assert d.proc.wait(30) == 1
-    assert re.search("ERROR polling service: cannot start: .*" + message, d.said()), d.said()  # LOG-17
-
-
 # --- the view's token interface (PLG-34, TOK-54) -----------------------------------------------
 
 READER = """

@@ -1,4 +1,4 @@
-"""REQUIREMENTS.md › Runtime port (RTM-01..RTM-05), › Services › The sandbox service (SBX-11, SBX-12, SBX-40, SBX-41)
+"""REQUIREMENTS.md › Runtime port (RTM-01..RTM-05), › Services › The sandbox service (SBX-11, SBX-12, SBX-40, SBX-41; whose containers: SBX-43 in test_own_containers.py)
 and SECURITY.md › Runtime port (SEC-92): the operations, fields, answers and errors of the port's
 vocabulary (ARCHITECTURE.md › The runtime port), asked as a plugin of a run asks them (runtime.py: the
 sandbox service's `runtime`), over a stand-in docker or a stand-in Docker broker, whose side of each
@@ -18,6 +18,7 @@ rt = load("src/services/tests/acceptance/runtime.py")
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 IMAGE = "claude-sandbox-probe"  # an image's name the sandbox may use
+OWN = "sandbox-0a1b2c"  # the agent container of the open run (rt.RUN), one of the two kinds its plugins may name (SBX-43)
 WORKLOAD = {"id", "name", "image", "state", "exit", "started", "labels", "networks", "ports", "mounts"}  # `ports`: until stage 4's part 4.4
 BUILT = {"claude-sandbox.inputs": "d1"}  # what an image the sandbox's run built carries
 
@@ -92,12 +93,12 @@ def test_RTM_01_SBX_11_a_workloads_field_reaches_its_container(port, field):
 def test_RTM_01_inspect_answers_a_workload_in_the_ports_terms(port, status, state):
     """RTM-01: workload.inspect answers exactly {id, name, image, state, exit, started, labels, networks,
     ports, mounts}, its state one of waiting, running and ended, `exit` its exit status once it has ended, its ports as a workload's field gives them."""
-    port.add("sandbox-abc123", status, {"claude-sandbox.probe": "x"},
+    port.add(OWN, status, {"claude-sandbox.probe": "x"},
              State={"Status": status, "Running": status == "running", "StartedAt": "2026-12-23T10:00:00Z", "ExitCode": 7 if state == "ended" else 0},
              NetworkSettings={"Ports": {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49200"}]}})
-    said = port.ok("workload.inspect", name="sandbox-abc123")
+    said = port.ok("workload.inspect", name=OWN)
     assert isinstance(said, dict) and set(said) == WORKLOAD, f"RTM-01: {said}"
-    assert (said["name"], said["state"]) == ("sandbox-abc123", state), said
+    assert (said["name"], said["state"]) == (OWN, state), said
     assert said["exit"] == (7 if state == "ended" else None), f"RTM-01: {said}"
     assert said["networks"] == {}, said
     assert said["labels"].get("claude-sandbox.probe") == "x", said
@@ -105,29 +106,29 @@ def test_RTM_01_inspect_answers_a_workload_in_the_ports_terms(port, status, stat
 
 
 def test_RTM_01_list_answers_the_workloads_that_carry_the_labels(port):
-    """RTM-01: workload.list answers a list of the user's workloads as workload.inspect gives each; with
-    `labels`, those that carry them."""
-    port.add("sandbox-abc123", labels={"claude-sandbox.probe": "x"})
-    port.add("sandbox-def456")
+    """RTM-01, SBX-43: workload.list answers a list of the run's own workloads, its agent's container and one a plugin registered, as
+    workload.inspect gives each; with `labels`, those that carry them."""
+    port.add(OWN, labels={"claude-sandbox.probe": "x"})
+    port.register({"name": "sandbox-demo-0a1b2c", "image": IMAGE})
     every = port.ok("workload.list")
     assert isinstance(every, list) and all(set(w) == WORKLOAD for w in every), f"RTM-01: {every}"
-    assert sorted(w["name"] for w in every) == ["sandbox-abc123", "sandbox-def456"], every
-    assert [w["name"] for w in port.ok("workload.list", labels={"claude-sandbox.probe": "x"})] == ["sandbox-abc123"]
+    assert sorted(w["name"] for w in every) == [OWN, "sandbox-demo-0a1b2c"], every
+    assert [w["name"] for w in port.ok("workload.list", labels={"claude-sandbox.probe": "x"})] == [OWN]
 
 
 def test_RTM_01_log_answers_a_workloads_output_its_last_lines_with_tail(port):
     """RTM-01: workload.log answers the output as a text; with `tail` 2, its last two lines."""
-    port.add("sandbox-abc123")
-    assert port.ok("workload.log", name="sandbox-abc123").split() == ["one", "two", "three"]
-    assert port.ok("workload.log", name="sandbox-abc123", tail=2).split() == ["two", "three"]
+    port.add(OWN)
+    assert port.ok("workload.log", name=OWN).split() == ["one", "two", "three"]
+    assert port.ok("workload.log", name=OWN, tail=2).split() == ["two", "three"]
 
 
 def test_RTM_01_remove_answers_whether_there_was_one_ending_one_that_runs(port):
     """RTM-01: workload.remove of a running workload ends and removes it: true; again: false, no error."""
-    port.add("sandbox-abc123")
-    assert port.ok("workload.remove", name="sandbox-abc123") is True
+    port.add(OWN)
+    assert port.ok("workload.remove", name=OWN) is True
     assert port.containers() == []
-    assert port.ok("workload.remove", name="sandbox-abc123") is False
+    assert port.ok("workload.remove", name=OWN) is False
 
 
 # --- SBX-12: a command in a container -----------------------------------------------------------------
@@ -136,8 +137,8 @@ def test_SBX_12_RTM_01_exec_hands_the_command_its_input_and_answers_its_status_a
     """SBX-12: the input the call carries (`input`) is the command's standard input to its end; once it
     has ended, {exit, stdout, stderr}, the two apart; RTM-01: `command`, `user` and `workdir` as given."""
     port = make(on_exec='tr a-z A-Z; echo "to stderr" >&2; exit 7\n')
-    port.add("sandbox-abc123")
-    said = port.ok("workload.exec", name="sandbox-abc123", command=["cat", "-"], user="1000:1000", workdir="/workspace",
+    port.add(OWN)
+    said = port.ok("workload.exec", name=OWN, command=["cat", "-"], user="1000:1000", workdir="/workspace",
                    input="héllo\nyou")
     assert said == {"exit": 7, "stdout": "HéLLO\nYOU", "stderr": "to stderr\n"}, f"SBX-12: {said}"
     [asked] = port.docker.calls("exec")
@@ -149,9 +150,9 @@ def test_SBX_12_a_command_without_input_reads_the_end_of_it_at_once(make):
     """SBX-12: a call that carries no input: the command's standard input is at its end, not one it
     waits for; what it prints that is no UTF-8 comes as U+FFFD."""
     port = make(on_exec="cat; printf 'a\\377b'\n")
-    port.add("sandbox-abc123")
+    port.add(OWN)
     began = time.monotonic()
-    assert port.ok("workload.exec", name="sandbox-abc123", command=["cat"]) == {"exit": 0, "stdout": "a\ufffdb", "stderr": ""}
+    assert port.ok("workload.exec", name=OWN, command=["cat"]) == {"exit": 0, "stdout": "a\ufffdb", "stderr": ""}
     assert time.monotonic() - began < 15
 
 
@@ -160,8 +161,8 @@ def test_SBX_12_a_command_that_prints_more_than_64_MiB_is_ended_with_the_kind_to
     of the kind too_large."""
     pid = tmp_path / "pid"
     port = make(on_exec=f'echo $$ >"{pid}"; exec cat /dev/zero\n')
-    port.add("sandbox-abc123")
-    said = port.ask("workload.exec", name="sandbox-abc123", command=["yes"])
+    port.add(OWN)
+    said = port.ask("workload.exec", name=OWN, command=["yes"])
     assert isinstance(said, dict) and said.get("error", {}).get("kind") == "too_large", f"SBX-12: {str(said)[:300]}"
     assert until(lambda: not alive(int(pid.read_text())), 5), "SBX-12: the command runs on after too_large"
 
@@ -169,8 +170,8 @@ def test_SBX_12_a_command_that_prints_more_than_64_MiB_is_ended_with_the_kind_to
 def test_SBX_12_the_64_MiB_are_the_two_outputs_together(make):
     """SBX-12: 40 MiB on each output, neither more than 64 MiB by itself: the kind too_large."""
     port = make(on_exec="head -c 41943040 /dev/zero; head -c 41943040 /dev/zero >&2\n")
-    port.add("sandbox-abc123")
-    said = port.ask("workload.exec", name="sandbox-abc123", command=["print"])
+    port.add(OWN)
+    said = port.ask("workload.exec", name=OWN, command=["print"])
     assert isinstance(said, dict) and said.get("error", {}).get("kind") == "too_large", f"SBX-12: {str(said)[:300]}"
 
 
@@ -304,8 +305,8 @@ def test_RTM_03_what_the_vocabulary_has_not_is_refused_by_name_asking_the_backen
 
 @pytest.mark.parametrize("op, fields", [("workload.inspect", {}), ("workload.log", {}), ("workload.exec", {"command": ["true"]})])
 def test_RTM_04_a_workload_that_is_not_there_is_not_found(port, op, fields):
-    """RTM-04: no such workload: the kind `not_found`, with the backend's message."""
-    err = port.error(op, name="sandbox-ffffff", **fields)
+    """RTM-04: no such workload, the run's own container before it is there: the kind `not_found`, with the backend's message."""
+    err = port.error(op, name=OWN, **fields)
     assert err["kind"] == "not_found", f"RTM-04: {op}: {err}"
 
 

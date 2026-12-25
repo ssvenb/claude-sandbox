@@ -1,5 +1,5 @@
 """The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-13, STK-16, STK-17; ›
-Service daemons: SVC-01, SVC-04, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
+Service daemons: SVC-01, SVC-04, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The sandbox service: SBX-43; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
 SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116), for part 4.3a of stage 4: the six services in containers, the sandbox service a systemd user unit still.
 
 On a host of the test's own (stack_host.py), where install-host.sh has run as root and install.sh as the user NAME, once for the module; each test leaves the stack
@@ -246,6 +246,53 @@ def test_SVC_07_STK_06_the_log_level_reaches_the_services_with_the_next_install(
         stack.install()
 
 
+# A session of the user's, its process one that waits: started by a driver, and what the sandbox service says of it.
+SESSION = """import json, sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from interfaces.service.host.client import Client
+service, (what, *of) = Client("sandbox"), sys.argv[2:]
+if what == "start":
+    print(json.dumps(service.call("start", argv=of, cwd="/tmp", ui="terminal", run_id="0a1b2c", key="p/s", size=[24, 80])["session"]["id"]))
+elif what == "get":
+    print(json.dumps(service.call("get", id=of[0])))
+else:
+    service.call("stop", id=of[0]), service.call("remove", id=of[0])
+"""
+
+
+def test_STK_12_SVC_06_no_session_ends_by_an_install_that_moves_the_other_services_and_updates_the_sandbox_service(stack):
+    """STK-12, SVC-03, SVC-06, SBX-28, until part 4.3b: a session runs, the six units of an earlier version are there and run, and the sandbox service's code changed: install.sh ends the six and restarts the sandbox
+    service's unit, whose process is another then; the unit is enabled and active as before, and the session's process and the session run on."""
+    def said(*args):
+        return json.loads(stack.sh(f"{shlex.quote(stack.checkout)}/.venv/bin/python - {shlex.quote(stack.checkout)} {' '.join(args)}", user=NAME, input=SESSION) or "null")
+    pid_of = lambda: stack.run("pgrep -u nina -fx '/bin/sleep 3611'").said.split()  # noqa: E731
+    main = lambda: stack.sh(f"systemctl --user show -p MainPID --value {SANDBOX_UNIT}", user=NAME).strip()  # noqa: E731
+    units = f"{HOME}/.config/systemd/user"
+    session = said("start", "/bin/sleep", "3611")
+    try:
+        assert stack.until(lambda: len(pid_of()) == 1, 20), "the check itself: the session's process does not run"
+        process, service = pid_of(), main()
+        for unit in UNITS:
+            stack.sh(f"cat >{units}/{unit}", user=NAME, input="[Unit]\nDescription=of an earlier version\n[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n")
+        stack.sh(f"systemctl --user daemon-reload && systemctl --user enable --now {' '.join(UNITS)} 2>&1", user=NAME)
+        time.sleep(1.1)  # systemd says when a unit started in whole seconds
+        stack.sh(f"echo '# an update' >>{shlex.quote(stack.checkout)}/src/services/sandbox/host/daemon.py", user=NAME)
+        stack.committed("an update of the sandbox service")
+        done = stack.install()
+        assert done.status == 0, done.said[-3000:]
+        assert not stack.run("systemctl --user list-units --all --no-legend --plain " + " ".join(UNITS), user=NAME).said.strip(), "STK-12: a unit of an earlier version is there still"
+        assert stack.run(f"systemctl --user is-enabled {SANDBOX_UNIT} && systemctl --user is-active {SANDBOX_UNIT}", user=NAME).said.split() == ["enabled", "active"], "SVC-03"
+        assert main() != service, "SVC-06: the sandbox service runs on with the code of before"
+        answering(stack)
+        assert pid_of() == process, "STK-12: the session's process ended by the install"
+        found = said("get", session)
+        assert found["exit"] is None and not found["lost"], f"STK-12: the session ended by the install: {found}"
+    finally:
+        stack.run("pkill -u nina -fx '/bin/sleep 3611'")
+        stack.until(lambda: said("get", session)["exit"] is not None, 30)
+        said("remove", session)
+
+
 # --- STK-05, STK-16, NET-09: what is in the image, and what a container reaches -----------------------------------------------------------------------
 
 def inside(host, name: str, *command) -> str:
@@ -397,6 +444,77 @@ def test_SEC_96_SVC_33_another_user_of_the_machine_reads_no_key_no_token_and_ope
     assert stack.ask("stack.status", who=OTTO).get("unreached") is True, "SEC-111, STK-08: OTTO is answered by NAME's broker"
     said = stack.run(f"exec 3<>/dev/tcp/127.0.0.1/{PORTS['poll']}; echo '{{\"v\":2,\"op\":\"hello\",\"args\":{{}}}}' >&3; timeout 12 cat <&3", user=OTTO)
     assert "ok" not in said.said, f"SVC-75: {said.said}"
+
+
+# --- SBX-43: a run reaches no service's container ----------------------------------------------------------------------------------------------------------------
+
+# As a plugin of a run, over the checkout's client half: what `runtime` answers of each container named, and of one that never was; of the run's own; of its list; and of two registrations at once under a
+# service's container's name.
+AS_A_PLUGIN = """import hashlib, hmac, json, os, sys, threading
+checkout, home, others = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+sys.path.insert(0, checkout + "/src")
+from interfaces.service.host.client import Client, Error
+RUN = "c0c0c0-1a2b3c4d"
+key, who = open(home + "/.local/state/claude-sandbox/service.key", "rb").read(), "plugin:p@" + RUN
+driver, plugin = Client("sandbox"), Client("sandbox", who + "." + hmac.new(key, who.encode(), hashlib.sha256).hexdigest())
+def ask(what, /, **args):
+    try:
+        return {"ok": plugin.call(what, **args)}
+    except Error as e:
+        return {"kind": e.kind, "message": e.message}
+def runtime(op, **args):
+    return ask("runtime", op=op, args=args)
+key_file = home + "/.local/state/claude-sandbox/service.key"
+def answers(name):
+    said = {"exec": runtime("workload.exec", name=name, command=["cat", key_file]), "inspect": runtime("workload.inspect", name=name), "log": runtime("workload.log", name=name),
+            "remove": runtime("workload.remove", name=name)}
+    return json.loads(json.dumps(said).replace(name, "<name>"))
+driver.call("open_run", run=RUN, env={**os.environ, "RUN_ID": RUN[:6], "REPO_URL": "https://github.com/o/w.git", "AGENT": "mine"}, agent="mine", plugins=[{"name": "p", "sibling": False}])
+hold = driver.stream("hold_run", run=RUN)
+try:
+    waits = {"image": "claude-sandbox-host", "command": "sleep", "args": ["600"], "reaper": True}
+    said = {"registered": ask("register_container", spec={"name": "claude-sandbox-own", **waits}), "loose": runtime("workload.run", name="claude-sandbox-loose", **waits)}
+    said["own"] = runtime("workload.exec", name="claude-sandbox-own", command=["echo", "reached"])
+    said["never"] = answers("claude-sandbox-never")
+    said["others"] = {name: answers(name) for name in [*others, "claude-sandbox-loose"]}
+    said["list"] = sorted(w["name"] for w in runtime("workload.list")["ok"])
+    twice = []
+    calls = [threading.Thread(target=lambda: twice.append(ask("register_container", spec={"name": others[0], **waits}))) for _ in range(2)]
+    [c.start() for c in calls], [c.join() for c in calls]
+    said["twice"], said["after"] = twice, answers(others[0])
+finally:
+    driver.call("close_run", run=RUN)
+    hold.close()
+    driver.call("forget_run", run=RUN)
+print(json.dumps(said))
+"""
+
+
+def as_a_plugin(host, others: list) -> dict:
+    """AS_A_PLUGIN's answers of the containers named; the one it leaves, tied to nothing, removed."""
+    try:
+        return json.loads(host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(host.checkout)} {HOME} {shlex.quote(json.dumps(others))}", user=NAME, input=AS_A_PLUGIN))
+    finally:
+        host.run("docker rm --force claude-sandbox-loose claude-sandbox-own")
+
+
+def test_SBX_43_a_plugin_of_a_run_reaches_no_services_container_and_not_its_key(stack):
+    """SBX-43, SBX-11, SBX-13: as a plugin of a run, through the sandbox service and the broker: a command (reading the service key), a look, the output and a removal, of each service's container by its name and by its ID, and
+    of one started with workload.run: answered as of one that never was; the list has none of them; two registrations at once under a service's container's name both fail. The services' containers are those of before, running
+    since they did. A container the run registered is reached."""
+    ids = stack.ids()
+    since = {n: stack.service(n)["State"]["StartedAt"] for n in ids}
+    names = [stack.service(n)["Name"].lstrip("/") for n in ids]
+    said = as_a_plugin(stack, [*names, *ids.values()])
+    assert "ok" in said["registered"] and "ok" in said["loose"], f"SBX-13, SBX-11: {said['registered']}, {said['loose']}"
+    assert said["own"] == {"ok": {"exit": 0, "stdout": "reached\n", "stderr": ""}}, f"SBX-11: {said['own']}"
+    never = said["never"]
+    assert [never[op].get("kind") for op in ("exec", "inspect", "log")] == ["not_found"] * 3 and never["remove"] == {"ok": False}, f"RTM-04: {never}"
+    otherwise = {name: its for name, its in said["others"].items() if its != never}
+    assert not otherwise, f"SBX-43: answered otherwise than of a container that never was ({never}): {str(otherwise)[:1500]}"
+    assert said["list"] == ["claude-sandbox-own"], f"SBX-43: {said['list']}"
+    assert all("kind" in one for one in said["twice"]) and said["after"] == never, f"SBX-43: registered under a service's container's name: {said['twice']}, then {said['after']}"
+    assert stack.ids() == ids and {n: stack.service(n)["State"]["StartedAt"] for n in ids} == since, "SBX-43: a service's container is not the one of before"
 
 
 # --- STK-08, SEC-108, SEC-109: the broker's operations ----------------------------------------------------------------------------------------------------

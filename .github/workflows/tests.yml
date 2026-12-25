@@ -383,7 +383,8 @@ jobs:
   # out: the server's tests, the pages' web/tests/e2e/integration (minutes in a browser, the longest),
   # and the pages' other tests (`take` empty: what the other pages part does not take). Each part
   # installs for itself and is there only where its tests are to run, so a part never installs for
-  # nothing; the broker's check (a pull request's) is the server part's alone.
+  # nothing; the broker's check (a pull request's) is the server part's alone. The server's tests run in four pytest-xdist
+  # workers, each test file on one of them, as the pages' do: they mostly wait, so one after another they took three times as long.
   web:
     name: Web (${{ matrix.part }})
     needs: changes
@@ -463,7 +464,8 @@ jobs:
           ACCEPTANCE: ${{ needs.changes.outputs.server_acceptance }}
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
-          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
+          # Each file on one worker: its fixtures, and port 8787 (test_access.py alone takes it).
+          if [ $# -gt 0 ]; then uv run pytest -q -rs -n 4 --dist loadfile "$@"; fi
       # This part's share of the pages' tests (PART_TAKE's, or the rest's), as plugins-agents splits its own.
       # pytest-xdist (in the dev group): four workers, each test file on one (test_dev_server.py, the only
       # one on fixed ports, 5173 and 8787, stays on one worker); the slowest 25 shown.

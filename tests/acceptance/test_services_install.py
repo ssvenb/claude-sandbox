@@ -1,7 +1,7 @@
-"""The systemd user units install.sh registers of its own and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-04, SVC-05; the user's job
+"""The systemd user units install.sh registers of its own and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-03 to SVC-06; the user's job
 executor's, JOB-03; the orchestrator driver's ORC-76; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
 loginctl calls it makes. The services run in containers from stage 4's part 4.3a on (test_stack_install.py, test_stack.py), all but the sandbox service, which is a user unit
-until part 4.3b: for it alone what SVC-03 and SVC-06 said of every service still holds."""
+until part 4.3b: SVC-03 and SVC-06 are of its unit alone."""
 import os
 import shutil
 import stat
@@ -11,29 +11,36 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import EXECUTOR, EXECUTOR_UNIT, SANDBOX_UNIT, token
+from acceptance.services import EXECUTOR, EXECUTOR_UNIT, PORTS, SANDBOX_UNIT, token
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 
 # --- the sandbox service's unit (until part 4.3b) -------------------------------------------------------
 
-def test_SBX_07_install_sh_registers_the_sandbox_services_user_unit_enabled_and_started(host):
-    """SBX-07, for part 4.3a (its row in "Stage 4 of the restructuring"): the sandbox service's unit, claude-sandbox-sandbox.service, running its daemon in this checkout with install.sh's
-    PATH (as INST-69), enabled and started."""
+def test_SVC_03_install_sh_registers_the_sandbox_services_user_unit_and_no_other_services(host):
+    """SVC-03, until part 4.3b: the sandbox service's unit, claude-sandbox-sandbox.service, running its daemon in this checkout with install.sh's PATH (as INST-69), enabled and
+    started after the drivers' units (INST-68); no other service has one."""
     host.session()
     root = drivers(host)
     path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
     done = host.install(root=root, env={"PATH": path})
     assert done.returncode == 0, done.stdout + done.stderr
     unit = host.user_units() / SANDBOX_UNIT
-    assert unit.is_file(), f"4.3a: no {unit}"
+    assert unit.is_file(), f"SVC-03: no {unit}"
     lines = unit.read_text().splitlines()
     [start] = [it for it in lines if it.startswith("ExecStart=")]
     assert f"{root}/src/services/sandbox/" in start, start
     [env] = [it for it in lines if it.startswith("Environment=")]
     assert systemd_value(env, "Environment") == f"PATH={path}"
-    assert f"systemctl --user enable --now {SANDBOX_UNIT}" in calls(done, "systemctl --user enable"), done.log
+    enabled = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {SANDBOX_UNIT}" in enabled, done.log
+    mine = enabled.index(f"systemctl --user enable --now {SANDBOX_UNIT}")
+    for name in ("a.service", "b.service"):  # the drivers' (installers.py's)
+        assert [i for i, c in enumerate(enabled) if name in c.split() and i < mine], f"SVC-03: {name}, a driver's, is not started before it: {enabled}"
+    others = {f"claude-sandbox-{name}.service" for name in PORTS if name != "sandbox"}
+    there = {p.name for p in host.user_units().rglob("*")}
+    assert not others & there and not [c for c in enabled if others & set(c.split())], f"SVC-03: another service's unit is registered: {sorted(others & there)} {enabled}"
 
 
 ORC = "claude-sandbox-orchestrator.service"
@@ -99,7 +106,7 @@ def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_an
         f"SVC-05: not said that the services need systemd and no run starts without them:\n{done.stdout}{done.stderr}"
 
 
-# --- a daemon whose files changed (JOB-03, SBX-07) ------------------------------------------------------
+# --- a daemon whose files changed (SVC-06, JOB-03) ------------------------------------------------------
 
 def own_src(root):
     """The checkout's src/ a copy of its own (not a link to this one's), to change a service's file in."""
@@ -138,8 +145,8 @@ def running_since(host, started: float):
 
 
 @pytest.mark.parametrize("folder", ["src/services/sandbox", "src/services/interface", "src/storage", "src/orchestration", None], ids=lambda f: f or "unchanged")
-def test_SBX_07_the_running_sandbox_service_is_restarted_where_what_it_runs_changed_since_it_started(host, folder):
-    """SBX-07, for part 4.3a: an update that changes the sandbox service's code, or a port or the interface it runs on, after its daemon started: its unit is restarted; nothing changed since: left running."""
+def test_SVC_06_the_running_sandbox_service_is_restarted_where_what_it_runs_changed_since_it_started(host, folder):
+    """SVC-06, until part 4.3b: an update that changes the sandbox service's code, or a port or the interface it runs on, after its daemon started: its unit is restarted; nothing changed since: left running."""
     host.session()
     root = drivers(host)
     own_src(root)

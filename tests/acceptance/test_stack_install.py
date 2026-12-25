@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import time
 
 import pytest
 
@@ -13,6 +14,7 @@ from support.harness import REPO
 from acceptance.installers import EXECUTOR_UNIT, calls, drivers, tree
 from acceptance.services import SANDBOX_UNIT, where_to_look
 from acceptance.stack_stub import IN_THE_STACK, template_version
+from acceptance.test_services_install import running_since
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 OLD_UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # an earlier version's (STK-12)
@@ -142,7 +144,7 @@ def test_STK_05_every_manifests_host_packages_are_named_in_the_images_recipe(use
 
 
 def test_STK_12_JOB_03_an_earlier_versions_units_are_removed_before_the_stack_comes_up(user):
-    """STK-12, JOB-03, SVC-03 (removed): the six services' user units of an earlier version are stopped, disabled and removed, before `stack.up`, since they have the ports; the services' directories stay as they are; of the services the
+    """STK-12, JOB-03, SVC-03: the six services' user units of an earlier version are stopped, disabled and removed, before `stack.up`, since they have the ports; the services' directories stay as they are; of the services the
     sandbox service's unit alone is registered, and the user's executor's."""
     units = user.user_units()
     units.mkdir(parents=True)
@@ -162,10 +164,35 @@ def test_STK_12_JOB_03_an_earlier_versions_units_are_removed_before_the_stack_co
     for unit in OLD_UNITS:
         ended = [c for c in calls(done, "systemctl --user disable", "systemctl --user stop") if unit in c]
         assert [c for c in ended if "stop" in c or "--now" in c] and [c for c in ended if "disable" in c], f"STK-12: {unit}: {ended}"
-        assert not [c for c in calls(done, "systemctl --user enable", "systemctl --user restart", "systemctl --user start") if unit in c], f"SVC-03 is removed: {unit}"
+        assert not [c for c in calls(done, "systemctl --user enable", "systemctl --user restart", "systemctl --user start") if unit in c], f"SVC-03: {unit}, which is not the sandbox service's, was registered or started"
     assert (kept / "file").read_text() == "kept"
     for unit in (SANDBOX_UNIT, EXECUTOR_UNIT):
-        assert (units / unit).is_file() and f"systemctl --user enable --now {unit}" in done.log, f"4.3a: {unit} is not registered: {calls(done, 'systemctl --user enable')}"
+        assert (units / unit).is_file() and f"systemctl --user enable --now {unit}" in done.log, f"SVC-03, JOB-03: {unit} is not registered: {calls(done, 'systemctl --user enable')}"
+
+
+@pytest.mark.parametrize("since", ["an update", "nothing changed"])
+def test_STK_12_SVC_06_the_sandbox_services_unit_is_never_stopped_disabled_or_removed(user, since):
+    """STK-12, SVC-03, SVC-06, until part 4.3b: the sandbox service's unit runs, from an earlier version, beside the six that go: at no moment, the ones at which the image is built and the stack comes up among
+    them, is its file gone, and no command stops, kills, disables or masks it; what restarts it is an update alone, once, by `restart`."""
+    ok(user.go())
+    units = user.user_units()
+    for unit in OLD_UNITS:
+        (units / unit).write_text("[Service]\nExecStart=/of/an/earlier/version\n")
+    if since == "an update":
+        running_since(user, time.time() - 3600)
+        (user.root_ / "src/services/sandbox/host/daemon.py").open("a").write("\n# changed\n")
+    else:
+        time.sleep(1.1)  # systemd says a unit's start in whole seconds
+        running_since(user, time.time())
+    there, answer = {}, user.stack._answer
+    user.stack._answer = lambda op, *a: there.update({op: (units / SANDBOX_UNIT).is_file()}) or answer(op, *a)
+    done = ok(user.go())
+    assert "stack.up" in there, f"STK-06: the stack was not brought up: the broker was asked for {sorted(there)}"
+    assert all(there.values()) and (units / SANDBOX_UNIT).is_file(), f"STK-12: the sandbox service's unit was removed: {there}"
+    named = [c.split() for c in calls(done, "systemctl --user") if SANDBOX_UNIT in c or "claude-sandbox-*" in c]
+    ending = [c for c in named if {"stop", "kill", "disable", "mask", "revert", "try-restart", "reload-or-restart"} & set(c)]
+    assert not ending, f"STK-12: the sandbox service's unit was ended: {ending}"
+    assert len([c for c in named if "restart" in c]) == (since == "an update"), f"SVC-06: {named}"
 
 
 def test_STK_13_INST_135_earlier_host_images_go_but_one_that_is_used_and_no_other_image(user):
@@ -230,7 +257,6 @@ def test_STK_05_a_build_that_fails_stops_it_and_leaves_the_stack(user):
 
 def test_STK_06_SVC_08_services_that_do_not_answer_within_60_s_are_each_named(user):
     """STK-06: the stack is up, and two services answer no `ping`: after 60 s install.sh stops with exit status 1 and a message that names both, with the commands that say more of each, and no other service."""
-    import time
     for name in ("poll", "plugin-data"):
         user.stack.silent(name)
     began = time.monotonic()

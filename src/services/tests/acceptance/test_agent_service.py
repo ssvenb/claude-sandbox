@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import real_docker
-from acceptance.services import (agent_files, AGENT, EXECUTOR_UNIT, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
+from acceptance.services import (agent_files, AGENT, ENVIRONMENT, EXECUTOR_UNIT, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
                                  manifest_file, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -860,20 +860,26 @@ def test_AGS_05_SBX_47_what_a_containers_root_wrote_is_left_to_the_sandbox_servi
 
 
 def test_SBX_47_what_cannot_be_removed_is_failed_naming_the_directory_and_removed_another_time(rooted, sandbox, tmp_path):
-    """SBX-47: something of the home copy stays (Docker does not answer): the sandbox service answers `failed`, naming the directory; asked again once it can, it removes it."""
+    """SBX-47: something of the home copy stays (Docker does not answer): the sandbox service answers `failed`, naming the directory; asked again once it can, it removes it.
+    Which `docker` it finds is the PATH's of the user's environment file, which the sandbox service takes its environment from while it is a user unit (until part 4.3b); its process has the same one, as its container
+    will give it from then on (SVC-07)."""
     home, copy = rooted
     own = tmp_path / "bin"
     own.mkdir()
     (own / "docker").write_text("#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
     (own / "docker").chmod(0o755)
-    path = sandbox.env["PATH"]
-    sandbox.stop()
-    sandbox.start(PATH=f"{own}:{path}")
+    path, file = sandbox.env["PATH"], home / ENVIRONMENT
+
+    def again_with(path: str, answers: bool) -> None:
+        sandbox.stop()
+        file.write_text("".join(f"{ln}\n" for ln in file.read_text().splitlines() if not ln.startswith("PATH=")) + f"PATH={path}\n")
+        sandbox.start(PATH=path)
+        assert ok(ask(home, "runtime_ready", {}, name=SANDBOX[1]), "the check itself") is answers, f"the check itself: whether Docker answers the service is not {answers}"
+    again_with(f"{own}:{path}", False)
     err = error(ask(home, "forget_run", {"run": OPEN}, name=SANDBOX[1]), "failed")
     assert str(copy) in err["message"], f"SBX-47: {err}"
     assert (copy / "of-root").exists()
-    sandbox.stop()
-    sandbox.start(PATH=path)
+    again_with(path, True)
     ok(ask(home, "forget_run", {"run": OPEN}, name=SANDBOX[1]), "SBX-47")
     assert not copy.exists()
 

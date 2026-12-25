@@ -3,7 +3,7 @@ Plugins jobs into parts, only the parts with tests to run started; faketime only
 tests run; the image's layers cached per agent and day, with the agent's latest CLI. Proposals 2 and
 5: the Unit, Core, Plugins and Across jobs' tests in four pytest-xdist workers (each job's XDIST,
 which set empty runs them one after another), the image's and the model check's serial. Issue #510:
-the Web job's pages in a browser in four workers too (-n 4 --dist loadfile)."""
+the Web job's pages in a browser in four workers too (-n 4 --dist loadfile), and since then its server's tests."""
 import importlib.util
 import json
 import re
@@ -187,18 +187,36 @@ def _step(text, name):
     return rest[:following.start() + 1] if following else rest
 
 
-def test_the_web_jobs_browser_pages_run_in_four_workers_by_file_and_its_server_step_serial():
-    """Issue #510 (lifting #461 proposal 2's serial Web jobs): the pages in a browser in four
-    pytest-xdist workers, each file on one (test_dev_server.py's fixed ports on one worker), the
-    slowest 25 shown; drivers/web's server tests still one after another."""
+def test_the_web_jobs_pages_and_its_server_run_in_four_workers_by_file():
+    """Issue #510 (lifting #461 proposal 2's serial Web jobs): the pages in a browser in four pytest-xdist workers, each file on one (test_dev_server.py's
+    fixed ports on one worker), the slowest 25 shown; drivers/web's server tests, which took 584 s one after another, too."""
     text = job_text("web")
-    pages = [line for line in _step(text, "The pages in a browser").splitlines() if "pytest" in line]
-    assert len(pages) == 1, pages
-    assert re.search(r"pytest [^\n|;]*-n 4 --dist loadfile", pages[0]), pages[0]
-    assert "--durations=25" in pages[0], pages[0]
-    server = _step(text, "The server")
-    assert "pytest" in server and not re.search(r"( -n |--numprocesses|--dist|XDIST)", server), server
-    assert text.count("-n 4") == 1 and text.count("--dist") == 1, "xdist anywhere but the pages' step"
+    for name in ("The pages in a browser", "The server"):
+        runs = [line for line in _step(text, name).splitlines() if "uv run pytest" in line]
+        assert len(runs) == 1 and re.search(r"pytest [^\n|;]*-n 4 --dist loadfile", runs[0]), f"{name}: {runs}"
+    assert "--durations=25" in _step(text, "The pages in a browser")
+    assert text.count("-n 4") == 2 and text.count("--dist") == 2, "xdist anywhere but those two steps"
+
+
+def _collected(*args) -> list[str]:
+    done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *args], cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    return sorted(line for line in done.stdout.splitlines() if "::" in line)
+
+
+def test_every_test_of_the_web_server_is_run_by_its_step_and_by_no_other():
+    """The step's folders on a pull request (ci.py's), handed to one pytest whose four workers share them out: they hold each integration and acceptance test under
+    drivers/web/tests, once; no part of another job takes drivers/web, and no file but one takes the port 8787, which workers side by side would meet on."""
+    step = _step(job_text("web"), "The server")
+    asked = re.search(r"ci\.py (folders [^)]*)\)", step)
+    assert asked, step
+    given = subprocess.run([sys.executable, "-I", str(SCRIPT), *asked[1].split()], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
+    ran, there = _collected(*given), _collected("drivers/web/tests", "--ignore=drivers/web/tests/unit")
+    assert ran == there and len(set(ran)) == len(ran) > 0, f"not run, or twice: {sorted(set(there) ^ set(ran))[:10]}"
+    assert not [p["part"] for p in ci.PARTS["core"] if "drivers/web" in ci.expand(p["components"].split(), REPO)]
+    assert ci.job("drivers/web/tests/acceptance") == "server"
+    on_it = [f.name for folder in given for f in (REPO / folder).glob("test_*.py") if re.search(r"\(?[\"', ]8787\)", f.read_text())]
+    assert on_it == ["test_access.py"], f"on the fixed port 8787: {on_it}"
 
 
 def _run_cross_step(tmp_path, xdist):

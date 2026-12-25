@@ -6,7 +6,7 @@ and the service interface's wire spoken as any client would (SVC-14, SVC-23): on
 over TCP to the service's address (SVC-71), inside a TLS 1.3 connection whose key both make from the caller's
 token (SEC-97: sealed.py). A run's container speaks it on its run socket without (SVC-26, until stage 4's part 4.4).
 
-    service.json        {"name": "<unit>", "description": "…", "command": "<path in src/services/<name>/>",
+    service.json        {"name": "<the service's name: sandbox, agent, …, SVC-71>", "description": "…", "command": "<path in src/services/<name>/>",
                         "port": <its port where CLAUDE_SANDBOX_SERVICES gives no address, SVC-73>}
     a request           {"v": 2, "op": <name>, "args": {…}}, no token (SVC-14): its caller is the connection's (SVC-25)
     hello's answer      {"ok": {"service": <name>, "v": 2, "ops": {<op>: {"args": {<arg>: {"type": <JSON

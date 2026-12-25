@@ -226,7 +226,7 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     monkeypatch.setattr(sb.svc, "_ask", ask)
     monkeypatch.setattr(sandbox_daemon, "UNTIE", 10)
     sb.open(executor=None)
-    sb.svc._tie(RUN, {"web": "plugin:p"})
+    sb.svc._tie(RUN, {"web": {"by": "plugin:p", "id": "c1"}})
     asking = closing(sb)
     assert going.wait(10)
     asking.join(0.3)

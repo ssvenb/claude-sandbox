@@ -20,6 +20,7 @@ from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
+from services.interface import wire
 from services.sandbox.host import daemon as session_daemon_
 from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon
 
@@ -48,7 +49,7 @@ def ui(tmp_path, ui_dist):
     host_environment(tmp_path, env)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
-    # And its polling service, as its unit has it answer (POLL-01: no client starts one).
+    # And its polling service, as its container has it answer (POLL-01: no client starts one).
     polling = service_daemon(tmp_path, POLL, env)
     # And the agent service, which has the agents' commands run (AGS-11).
     agents = service_daemon(tmp_path, AGENT, env)
@@ -105,7 +106,9 @@ def session_daemon(monkeypatch, request):
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
     served = session_daemon_.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]})
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
+    served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
+    served.start(env)
     monkeypatch.setenv("HOME", str(home))
     served.all = served.sessions
     served.of = lambda s: served.all.get(s.id)

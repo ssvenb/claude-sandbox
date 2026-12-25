@@ -78,7 +78,7 @@ def test_DEV_66_DEV_103_SBX_42_the_demo_mounts_the_mirror_what_the_siblings_pass
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Probe CA", "-days", "1", "-keyout", sb.tmp / "ca.key",
                     "-out", certs / "probe.crt"], check=True, capture_output=True)
     binds = demo_binds({"dev-server": {**DEMO, "agentHome": True}, "data-mounts": {"enabled": True}, "ca-certs": {"enabled": True, "dir": str(certs)},
-                        "upstream-proxy": {"routes": [{"name": "one", "port": 47811, "upstream": "http://127.0.0.1:9"}]}},
+                        "upstream-proxy": {"routes": [{"name": "one", "port": 47811, "upstream": "http://192.0.2.1:9"}]}},
                        home_mount=True)
     copy = sb.home / f"{STATE}/agent/homes/claude/{sb.env['RUN_ID']}"
     sockets, given = binds.pop("/run/credential-proxy/upstream-proxy", None), binds.pop("/opt/ca-certs", None)

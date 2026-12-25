@@ -318,6 +318,18 @@ def test_INST_111_chat_in_a_terminal_does_the_same(cli, sb):
         hold.touch()
 
 
+def test_INST_111_a_chat_whose_run_fails_prints_why_after_its_id(cli):
+    """INST-111, WEB-87: the run ends before its agent is up (its image's build fails): run.sh, which printed the session's id as it started, prints once it has ended what the run said outside its conversation,
+    the build's own words among it, and exits with the run's status."""
+    (cli.docker.dir / "on-build").write_text("echo 'no space left on the test device' >&2; exit 17\n")
+    done = cli.script("--run-id", "0a1b2c", "--chat")
+    said = done.stdout + done.stderr
+    assert done.returncode not in (0, None), f"INST-111: exit {done.returncode}:\n{said}"
+    first = done.stdout.split()[0]
+    assert cli.held.get(first)["exit"] == done.returncode, f"INST-111: the first word is no session's id, or the status is not the run's: {said}"
+    assert "no space left on the test device" in done.stdout[done.stdout.index(first):], f"INST-111: it does not print why:\n{said}"
+
+
 def test_INST_07_a_run_without_a_terminal_is_refused_with_status_1(cli):
     """INST-07: a run's arguments without --chat, from a script."""
     done = cli.script("--run-id", "0a1b2c")

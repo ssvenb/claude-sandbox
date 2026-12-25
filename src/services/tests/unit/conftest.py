@@ -12,15 +12,22 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import ADDRESSES, Executor, drop_block, drop_holds, new_block, prepare
-from services.interface import server
+from services.interface import server, wire
 from services.interface.wire import Error
 
 
 @pytest.fixture(autouse=True)
-def ports():
+def ports(monkeypatch):
     """The test's own block of ports (acceptance/services.py), in this process's environment: `ports.value` what
-    CLAUDE_SANDBOX_SERVICES says of it."""
+    CLAUDE_SANDBOX_SERVICES says of it; a daemon started in this process listens there, where its callers look for it, and not at its
+    manifest's port (SVC-71)."""
     block = new_block()
+    real = server.Service.start
+
+    def start(self, environ=None):
+        self.address = self.address or wire.address(self.name, environ)
+        real(self, environ)
+    monkeypatch.setattr(server.Service, "start", start)
     yield block
     drop_holds()
     drop_block(block)

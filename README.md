@@ -17,7 +17,8 @@ token — and each run works on its own
 ./install.sh              # once: checks the host, creates the uv environment, installs every driver
                           # under drivers/ as its driver.json declares: builds the web UI, links
                           # `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin, registers
-                          # the web UI's and the orchestrator's systemd user services
+                          # the web UI's and the orchestrator's systemd user services; and builds the
+                          # image of the sandbox's services and brings them up in containers
                           # (./install.sh --help: --skip DRIVER, --bind HOST, ...)
 # every project is part of a project group, defined in this machine's settings, beside each agent's
 # profiles (what it runs with: its token, version)
@@ -51,21 +52,26 @@ claude-sandbox --attach a1b2c3                     # this terminal on one of the
 claude-sandbox --stop a1b2c3                       # stop one, and forget it
 ```
 
-The host needs Docker Engine 28.0 or later (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
-plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
-`sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest:
+The host needs Docker Engine 28.0 or later with its compose plugin (and [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
+plugin's `docker` option), systemd, `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
+`sudo ./install-host.sh --user NAME` sets up the machine for NAME, an ordinary user, `./install.sh` (as NAME) the rest:
 every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
 has the web UI's service listen on HOST without a login, and a later run without it puts it back
 on loopback, with its login). `install.sh` never runs `install-host.sh`: it names what is missing,
 with the command. The containers' networks get their addresses from `10.213.0.0/16`; where a route of the
-host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`. The sandbox's services (the delegation service among them) and the drivers' (the web UI's,
-the orchestrator driver) are NAME's systemd user units, which `install.sh` registers; a system unit of one an older
-`install-host.sh` registered is stopped, disabled and removed.
+host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`. 
+The sandbox's services run in containers of their own, of one image that `install.sh` builds from this checkout: a change of
+the checkout takes effect for them with the next `./install.sh`. What they are is root's to say, in `/etc/claude-sandbox/compose.yml`,
+which `install-host.sh` writes; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
+come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
+journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` one of `agent`, `credentials`, `plugin-data`, `credproxy`, `delegation` and `poll`. The
+sandbox service, which holds the sessions, the job executor and the drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user
+units, which `install.sh` registers.
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
-authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver, the job executor and the services take those from it
-whoever starts them, and refuse to start without it: run `./install.sh` again after changing them.
+authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver, the job executor and the sandbox service take those from it
+whoever starts them, and refuse to start without it (the services in containers take of it only whether they write debug lines): run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 
 How it works, how to configure it, its plugins, agents, web UI and security model:
@@ -100,13 +106,16 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
+- **The sandbox's services run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating. The first sets up
+  the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes. Running sessions go on.
+  - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
+    stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
+  - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.
+  - A run's plugins and agent reach the run's own containers alone. `install-host.sh --user root` is refused.
 - **The services answer over TCP on loopback, and plugin and agent code runs under a job executor**: run
   `./install.sh` after updating (it writes the tokens and registers `claude-sandbox-jobs.service`), and
   **stop your running sessions first** (`claude-sandbox --list`, then `--stop <id>`): the new session daemon takes
-  back none started before the update. The services take the ports 17810 to 17816 of `127.0.0.1`; to move
-  them (a second user of one machine needs others), set
-  `CLAUDE_SANDBOX_SERVICES=sandbox=127.0.0.1:27810,agent=127.0.0.1:27811,…` in the shell you run `./install.sh`
-  in, and in every shell you run `run.sh` in.
+  back none started before the update. The services take the ports 17810 to 17816 of `127.0.0.1`.
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and
   nothing reads or migrates the old keys: **edit your files by hand**. In each project's file, move
   `.plugins["git-workspace"].repo` to a top-level `"repo"` and switch git-workspace on there

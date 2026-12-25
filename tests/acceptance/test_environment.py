@@ -1,7 +1,7 @@
 """The host services' environment (REQUIREMENTS.md and SECURITY.md › Installation and running ›
 The host services' environment): the file install.sh writes, and how the host services (the web UI
-server, the delegation service, the session daemon, the polling service) and the orchestrator driver
-(ORC-301) start from it; each started as its unit or its driver starts it."""
+server, the orchestrator driver, ORC-301, and the user's job executor, JOB-04) start from it; each started as its unit starts
+it. The services of layer 3 take nothing of it but whether they write debug lines (SVC-07: src/services' test_service_interface.py)."""
 import os
 import secrets
 import shutil
@@ -14,23 +14,19 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import DELEGATION, OrchestratorDriver, needs_split
+from acceptance.delegation_service import OrchestratorDriver, needs_split
 from acceptance.installers import drivers
-from acceptance.services import (ADDRESSES, EXECUTOR, KEY, POLL, PORTS, SANDBOX, Daemon, StandIn, UsersExecutor,
-                                 addresses, drop_block, has_executor, host_environment, new_block, service_name, shown,
-                                 until, write_tokens)
+from acceptance.services import (ADDRESSES, EXECUTOR, KEY, StandIn, UsersExecutor,
+                                 drop_block, has_executor, host_environment, new_block, until, write_tokens)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
 FILE = ".config/claude-sandbox/environment"
-SERVICES = ["web UI server", "delegation service", "session daemon", "polling service", "orchestrator driver", "job executor"]
-# the orchestrator driver: ORC-301; the user's job executor: JOB-04
-# What a service took from the file shows where it can be seen: the web UI server says what it serves,
-# a service daemon's environment (the session daemon's, the polling service's, the delegation service's)
-# is in /proc; what the orchestrator driver took (ORC-301) shows in the triggers it keeps
-# (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor took (JOB-04), in its jobs
-# (src/services/tests/acceptance/test_job_executor.py).
-TAKES = ["web UI server", "session daemon", "polling service", "delegation service"]
+SERVICES = ["web UI server", "orchestrator driver", "job executor"]
+# What one took from the file shows where it can be seen: the web UI server says what it serves; what the orchestrator driver
+# took (ORC-301), in the triggers it keeps (drivers/orchestrator/tests/acceptance/test_orchestrator_driver.py); what the job executor
+# took (JOB-04), in the environment it hands its jobs (src/services/tests/acceptance/test_job_executor.py).
+TAKES = ["web UI server"]
 
 
 def env_file(home: Path) -> Path:
@@ -43,7 +39,7 @@ def test_inst_88_install_sh_writes_path_and_the_sandboxs_settings_each_character
     """INST-88: PATH, and SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES (SVC-71) where install.sh's environment sets
     them, one NAME=VALUE line each, as they are; no other variable, not those the sandbox no longer honours (SET-31), nor
     SANDBOX_DELEGATION_DIR (part 4: the delegation service's directory is HOME's, ORC-59)."""
-    host.session()
+    host.no_systemd()  # no stack to look for at those addresses
     root = drivers(host)
     odd, elsewhere = "/p a/b=c $HOME 'q' \"d\" %h \\e", "sandbox=127.0.0.1:27810,poll=localhost:27816"
     done = host.install(root=root, env={"SANDBOX_SETTINGS_DIR": odd, ADDRESSES: elsewhere, "SANDBOX_DELEGATION_DIR": "/not/this",
@@ -58,7 +54,7 @@ def test_inst_88_install_sh_writes_path_and_the_sandboxs_settings_each_character
 
 def test_inst_88_a_setting_install_sh_s_environment_lacks_is_not_written(host):
     """INST-88: PATH alone where neither SANDBOX_SETTINGS_DIR nor CLAUDE_SANDBOX_SERVICES is set."""
-    host.session()
+    host.no_systemd()
     done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout + done.stderr
     assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
@@ -66,7 +62,7 @@ def test_inst_88_a_setting_install_sh_s_environment_lacks_is_not_written(host):
 
 def test_inst_89_install_sh_keeps_no_line_of_the_file_it_replaces(host):
     """INST-89."""
-    host.session()
+    host.no_systemd()
     env_file(host.home).parent.mkdir(parents=True)
     env_file(host.home).write_text("SANDBOX_AUTH_FILE=/old\nPATH=/old\nOTHER=1\n# a comment\n")
     env_file(host.home).chmod(0o600)
@@ -119,13 +115,13 @@ def test_inst_140_a_line_break_in_a_value_stops_install_sh_naming_it_leaving_the
 def test_inst_140_a_line_break_in_SANDBOX_DELEGATION_DIR_stops_nothing_as_it_is_not_written(host):
     """INST-140, INST-88 (part 4): SANDBOX_DELEGATION_DIR is no value install.sh writes, so a line
     break in it stops nothing, and the file has no line of it."""
-    host.session()
+    host.no_systemd()
     done = host.install(root=drivers(host), env={"SANDBOX_DELEGATION_DIR": "/x\nPATH=/evil"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
 
 
-# --- the four services' start ----------------------------------------------------------------------
+# --- the host services' start ----------------------------------------------------------------------
 
 @pytest.fixture
 def home():
@@ -142,10 +138,8 @@ def environ_of(pid: int) -> dict:
 
 
 def start(service: str, home: Path, inherited: dict) -> dict:
-    """`service` started in HOME `home` with `inherited` over this process's environment, as its
-    driver starts it (the web UI server) or as its user unit does (the delegation service, ORC-58;
-    the orchestrator driver, ORC-76; the session daemon, INST-142; the polling service, POLL-01; the user's job executor,
-    JOB-03): {"env": its environment} once it runs,
+    """`service` started in HOME `home` with `inherited` over this process's environment, as its user unit does (the web UI server,
+    WEB-210; the orchestrator driver, ORC-76; the user's job executor, JOB-03): {"env": its environment} once it runs,
     or {"status", "said"} where it does not start. The web UI server's "env" is what it says it
     serves too, and its environment as it was exec'd (what it took from the file is not in /proc's
     copy)."""
@@ -168,16 +162,11 @@ def start(service: str, home: Path, inherited: dict) -> dict:
                 proc.wait(10)
             proc.stdout.close()
             proc.stderr.close()
-    if service == "delegation service":
-        needs_split()
-        return unit_started(home, env, DELEGATION)
     if service == "orchestrator driver":
         needs_split()
         return driver_started(home, env)
-    if service == "job executor":
-        assert has_executor(), f"JOB-01, JOB-04: there is no {EXECUTOR}"
-        return unit_started(home, env, None)
-    return unit_started(home, env, {"session daemon": SANDBOX, "polling service": POLL}[service])
+    assert has_executor(), f"JOB-01, JOB-04: there is no {EXECUTOR}"
+    return executor_started(home, env)
 
 
 def service_key(home: Path) -> None:
@@ -207,15 +196,11 @@ def driver_started(home: Path, env: dict) -> dict:
         driver.stop()
 
 
-def unit_started(home: Path, env: dict, which=SANDBOX) -> dict:
-    """The session daemon (the sandbox service's), the polling service or the delegation service (`which`), or, for
-    None, the user's job executor (JOB-04), started as its unit starts it (INST-142, POLL-01, SVC-07: no process of the
-    sandbox starts it): {"env": its environment (or that of the process its command execs)} once it answers (an
-    executor: once it is connected to a stand-in polling service), {"status", "said"} where it does not start."""
+def executor_started(home: Path, env: dict) -> dict:
+    """The user's job executor (JOB-04) started as its unit starts it: {"env": its environment (or that of the process its command execs)}
+    once it is connected to a stand-in polling service, {"status", "said"} where it does not start."""
     service_key(home)
-    d = Daemon(home, env, name=which[1], folder=which[0]) if which else UsersExecutor(home, env)
-    if which:
-        return watched(d, d.answers)
+    d = UsersExecutor(home, env)
     with StandIn(home, "poll", JOBS, answer=lambda request: [{"ok": {}}]) as poll:
         return watched(d, lambda: poll.asked("jobs"))
 
@@ -225,7 +210,7 @@ JOBS = {"jobs": {"args": {"running": {"type": "array", "required": False}}, "str
 
 
 def watched(d, runs) -> dict:
-    """The daemon `d` started: as unit_started() says it, once `runs()`."""
+    """`d` started: as executor_started() says it, once `runs()`."""
     d.start(wait=False)
     try:
         until(lambda: d.proc.poll() is not None or runs(), 20, 0.2)
@@ -258,31 +243,8 @@ def test_inst_90_each_service_takes_the_files_settings_over_those_it_inherited(h
     got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited"), ADDRESSES: "poll=127.0.0.1:1"})
     assert "env" in got, got
     env = got["env"]
-    if service == "web UI server":  # what it serves, and hands its runs: the file's settings directory's projects
-        assert f"(projects: {theirs / 'projects'})" in env["_said"], env["_said"]
-    else:  # its environment, as the file made it
-        assert env["PATH"] == path
-        assert env["SANDBOX_SETTINGS_DIR"] == str(theirs)
-        assert env[ADDRESSES] == os.environ[ADDRESSES], f"INST-90: {env[ADDRESSES]}"
-
-
-@pytest.mark.parametrize("which", [SANDBOX, POLL, DELEGATION], ids=["session daemon", "polling service", "delegation service"])
-def test_inst_90_a_service_leaves_CLAUDE_SANDBOX_SERVICES_unset_where_the_file_lacks_it(home, which):
-    """INST-90, SVC-71: the variable inherited but not in the file: unset, so that the service takes 127.0.0.1 and its
-    manifest's port: seen in the address it names, as it serves there or, where that is in use, as it refuses
-    (SVC-74), so that the test needs the port for neither; never the inherited one."""
-    file = environment_file(home, {"PATH": os.environ["PATH"]})
-    file.write_text(f"PATH={os.environ['PATH']}\n")
-    service_key(home)
-    mine = service_name(which[1])
-    d = Daemon(home, {**os.environ, "HOME": str(home)}, name=which[1], folder=which[0])
-    d.start(wait=False)
-    try:
-        default, inherited = f"127.0.0.1:{PORTS[mine]}", shown(addresses(os.environ[ADDRESSES])[mine])
-        assert until(lambda: default in d.said(), 30), f"INST-90: {default} is not named:\n{d.said()}"
-        assert inherited not in d.said(), f"INST-90: the inherited address is used:\n{d.said()}"
-    finally:
-        d.stop()
+    # What it serves, and hands its runs: the file's settings directory's projects.
+    assert f"(projects: {theirs / 'projects'})" in env["_said"], env["_said"]
 
 
 @pytest.mark.parametrize("service", TAKES)
@@ -294,10 +256,7 @@ def test_inst_90_each_service_leaves_unset_the_settings_the_file_lacks(home, ser
     got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited")})
     assert "env" in got, got
     env = got["env"]
-    if service == "web UI server":
-        assert f"(projects: {home / '.config/claude-sandbox/projects'})" in env["_said"], env["_said"]
-    else:
-        assert "SANDBOX_SETTINGS_DIR" not in env, env
+    assert f"(projects: {home / '.config/claude-sandbox/projects'})" in env["_said"], env["_said"]
 
 
 def unsafe(home: Path, how: str):
@@ -344,7 +303,7 @@ def test_inst_94_an_unsafe_file_stops_each_service_naming_it(home, service, how)
 
 def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
     """INST-95: neither the user units install.sh writes (this repository's drivers, a flag's drop-in
-    among them) nor the units install-host.sh writes (the broker's)."""
+    among them) nor the units install-host.sh writes (the broker's, the stack's) have systemd read it, nor does the compose file name it as `env_file`."""
     host.session()
     host.node()
     done = host.install("--bind", "box")
@@ -354,8 +313,11 @@ def test_inst_95_no_unit_has_systemd_read_the_environment_file(host):
     assert system.returncode == 0, system.stdout + system.stderr
     units = [p for p in [*host.user_units().rglob("*"), *host.units.rglob("*")] if p.is_file()]
     assert {p.name for p in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service", "bind.conf",
-                                       "claude-sandbox-broker.service", "claude-sandbox-delegation.service"}
+                                       "claude-sandbox-broker.service", "claude-sandbox-stack.service", "claude-sandbox-jobs.service"}
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
+    compose = host.compose / "compose.yml"
+    assert compose.is_file(), f"STK-02: install-host.sh wrote no {compose}"
+    assert "env_file" not in compose.read_text(), "INST-95: compose reads a file as root"
 
 
 # --- INST-92 ---------------------------------------------------------------------------------------
@@ -377,7 +339,7 @@ def test_inst_92_run_sh_does_not_read_the_environment_file(home, how):
 def test_inst_88_install_sh_writes_CLAUDE_SANDBOX_LOG_debug_where_its_environment_sets_it(host):
     """INST-88 (LOG-12): install.sh's environment sets CLAUDE_SANDBOX_LOG=debug: the file has the line
     `CLAUDE_SANDBOX_LOG=debug` besides PATH."""
-    host.session()
+    host.no_systemd()
     done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": "debug"})
     assert done.returncode == 0, done.stdout + done.stderr
     lines = env_file(host.home).read_text().split("\n")
@@ -389,40 +351,16 @@ def test_inst_88_install_sh_writes_CLAUDE_SANDBOX_LOG_debug_where_its_environmen
 def test_inst_88_install_sh_writes_no_CLAUDE_SANDBOX_LOG_of_another_value(host, value):
     """INST-88: CLAUDE_SANDBOX_LOG set to anything but `debug` (which leaves debug off, LOG-12): not
     written."""
-    host.session()
+    host.no_systemd()
     done = host.install(root=drivers(host), env={"CLAUDE_SANDBOX_LOG": value})
     assert done.returncode == 0, done.stdout + done.stderr
     assert env_file(host.home).read_text() == f"PATH={host.stubs}:{host.system}\n"
 
 
-# What a service took of CLAUDE_SANDBOX_LOG is seen in its environment (/proc).
-LOGS = [s for s in TAKES if s != "web UI server"]
-
-
-@pytest.mark.parametrize("service", LOGS)
-def test_inst_90_each_service_takes_CLAUDE_SANDBOX_LOG_from_the_file_over_the_inherited_one(home, service):
-    """INST-90: CLAUDE_SANDBOX_LOG=debug in the file, another value inherited: the file's."""
-    environment_file(home, {"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_LOG": "debug"})
-    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
-    got = start(service, home, {"CLAUDE_SANDBOX_LOG": "info"})
-    assert "env" in got, got
-    assert got["env"].get("CLAUDE_SANDBOX_LOG") == "debug", f"INST-90: {got['env'].get('CLAUDE_SANDBOX_LOG')!r}"
-
-
-@pytest.mark.parametrize("service", LOGS)
-def test_inst_90_each_service_leaves_CLAUDE_SANDBOX_LOG_unset_where_the_file_lacks_it(home, service):
-    """INST-90: CLAUDE_SANDBOX_LOG=debug inherited but not in the file: unset (debug off, LOG-12)."""
-    environment_file(home, {"PATH": os.environ["PATH"]})
-    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
-    got = start(service, home, {"CLAUDE_SANDBOX_LOG": "debug"})
-    assert "env" in got, got
-    assert "CLAUDE_SANDBOX_LOG" not in got["env"], f"INST-90: {got['env'].get('CLAUDE_SANDBOX_LOG')!r}"
-
-
 # --- LOG-17: a service that cannot start logs why ------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["missing", "world-writable"])
-@pytest.mark.parametrize("service", [s for s in SERVICES if s != "job executor"])  # LOG-17 names the services' daemons
+@pytest.mark.parametrize("service", ["web UI server"])  # LOG-17 names it and the services' daemons (SVC-74: test_addresses.py)
 def test_LOG_17_a_service_that_cannot_start_logs_one_error_line_naming_why(home, service, how):
     """LOG-17 (INST-91, INST-94): the environment file missing or refused: the service logs one error
     line of its diagnostics naming why (the file) before it exits with a status other than 0. Its

@@ -1,16 +1,16 @@
 """Layer 4, the delegation service's typed wrappers on the service interface's client half (SVC-48: Delegation,
 a function per op of its daemon), and what a host stage's hook gives its run's agent the delegation
-contract (the service's contract.py) with. What serves it is one daemon of this user's (its own systemd
-user unit, ORC-58), never started by a run. The driver interface opened the run on it (open_run, where it
+contract (the service's contract.py) with. What serves it is one daemon of this user's (in its container of
+the stack, ORC-58), never started by a run. The driver interface opened the run on it (open_run, where it
 answers); this asks it, as the plugin of the run (plugin:<name>@<run>, ORC-216), for a socket of the
 run's own (`delegation_serve`), and mounts the directory holding it read-only into the container at
 /run/delegation. The socket is the run's capability: only its container has it, and everything asked on
 it is checked.
 
-    delegation_serve(helpers, max_sessions=3, roles=("coder",), how_to_start="...")
+    delegation_serve(helpers, max_sessions=3, roles=("coder",))
 
-`roles`: those its agent may start ([]: any but its own); `how_to_start`: what the run's refusal says
-to start the service, where it does not answer (ORC-63). The sessions its agent starts run with the
+`roles`: those its agent may start ([]: any but its own). Where the service does not answer, the run stops with the client half's message
+(ORC-63, SVC-08). The sessions its agent starts run with the
 run's starter's environment, which the driver handed the service with open_run (ORC-67). The socket
 is closed once the run is over (an exit hook, ORC-62), or by the service once the run is (SVC-35).
 """
@@ -20,12 +20,11 @@ import json
 
 from services.delegation.host import contract
 from services.delegation.host.contract import BRANCH, CONTAINER_DIR, OPS, SOCKET, Refused, check  # noqa: F401  the contract's names
-from .client import WAIT, Client, Error, Stream, Unreachable, token_of
+from .client import WAIT, Client, Error, Stream, look, token_of
 
 SERVICE = "delegation"  # its name (SVC-71)
 PART = 100_000  # characters of an answer sent at once: a request's line is at most 1 MiB (SVC-22), escapes included
 STATE = "delegation"  # the run whose socket is open, in the run's spec's state
-START = "start the delegation service's systemd user unit, which ./install.sh registers"  # its caller names the unit
 
 
 class Delegation:
@@ -69,7 +68,7 @@ class Delegation:
         return self.client.call("delegation_serve", run=run, max_sessions=max_sessions, roles=roles, close=close)
 
 
-def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) -> None:
+def delegation_serve(helpers, max_sessions=None, roles=None) -> None:
     """Opens the run's socket, with the caller's limits, and mounts it."""
     env = helpers.env
     if not env.get("SANDBOX_GROUP"):
@@ -88,15 +87,12 @@ def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) 
     for r in roles:
         if not isinstance(r, str) or not contract.NAME.fullmatch(r):
             helpers.die(f"delegation: roles: a list of role names, not {r!r}")
-    start = how_to_start or START
     try:
         service = Delegation(token_of(helpers.identity(), env), env)
         served = service.delegation_serve(max_sessions=most, roles=roles)["dir"]
     except Error as e:
         if e.kind == "refused" and "is not open on the" in e.message:  # the service came up after the run opened
-            helpers.die(f"delegation: the delegation service did not answer when the run started: {start}")
-        if isinstance(e, Unreachable):  # it does not answer (SVC-08)
-            helpers.die(f"delegation: {e.message}: {start}")
+            helpers.die(f"delegation: the delegation service did not answer when the run started: see {look(SERVICE)}")
         helpers.die(f"delegation: {e.message}")
     helpers.spec.state[STATE] = helpers.identity()
 

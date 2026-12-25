@@ -629,6 +629,19 @@ def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, mon
     assert (s.info["model"], holds.real(s).info.get("effort")) == ("gpt-a", None)
 
 
+def test_WEB_218_a_pick_is_held_to_what_the_daemon_has_of_the_session_and_not_to_what_was_heard_of_it(holds, monkeypatch, tmp_path):
+    """Its agent has just said that it is ready, and nothing followed the daemon since (no sync); and one that lists another than it did."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = start()
+    say(holds.real(s), {"type": "ready", **COPILOT})
+    assert not s.info.get("models")
+    s.pick("model", "gpt-b")
+    assert sent(holds.real(s)) == [{"type": "model", "id": "gpt-b"}]
+    say(holds.real(s), {"type": "ready", **COPILOT, "models": [{"id": "gpt-c"}]})
+    with pytest.raises(ValueError, match="it offers: gpt-c"):
+        s.pick("model", "gpt-a")
+
+
 def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypatch, tmp_path):
     """SET-75: its agent never ran on it, so neither does its resumption: 409, nothing kept."""
     monkeypatch.setenv("HOME", str(tmp_path))

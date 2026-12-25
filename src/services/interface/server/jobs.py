@@ -502,7 +502,8 @@ class UserFiles:
         with self.lock:
             return self.changes
 
-    def watch(self, files: dict) -> None:
+    def watch(self, files: dict) -> bool:
+        """Whether one of them was watched already: of its changes before now nothing is told any more."""
         with self.lock:
             new = {path: version for path, version in files.items() if path not in self.paths}
             self.paths.update(new)
@@ -511,6 +512,7 @@ class UserFiles:
                     self._watched(new)
             elif self.paths and USERS in self.jobs.executors:  # else connected() starts it
                 self._started()
+            return len(new) < len(files)
 
     def fresh(self, paths, mark: int) -> bool:
         with self.lock:
@@ -541,12 +543,23 @@ class UserFiles:
         return self._asked({"look": path}, timeout).get("version")
 
     def get(self, name: str, settings_dir: str | None = None, host_files: dict | None = None, timeout: float = 20.0) -> dict:
-        """{entry, files: {field: base64}, host_files: {variable: base64}}; `settings_dir`, `host_files`: where the run it is for has them."""
-        said = self._asked({"get": name, **({"settings_dir": settings_dir} if settings_dir else {}),
-                            **({"host_files": host_files} if host_files else {})}, timeout)
+        """{entry, files: {field: base64}, host_files: {variable: base64}, more: {path: base64}, the further files a federated Google credential among these
+        names (USR-12)}; `settings_dir`, `host_files`: where the run it is for has them."""
+        said = self._get(name, settings_dir, host_files, timeout)
         if not isinstance(said.get("entry"), dict):
             raise Error("failed", f"the user's executor gave no authentication '{name}'")
-        return {"entry": said["entry"], "files": said.get("files") or {}, "host_files": said.get("host_files") or {}}
+        return {"entry": said["entry"], "files": said.get("files") or {}, "host_files": said.get("host_files") or {}, "more": said.get("more") or {}}
+
+    def planned(self, name: str, settings_dir: str | None = None, host_files: dict | None = None, timeout: float = 20.0) -> dict:
+        """{path in a run's plan: base64}: the entry's credential and its further files as a plan made now would have them (USR-13)."""
+        found = self._get(name, settings_dir, host_files, timeout, plan=True).get("plan_files")
+        if not isinstance(found, dict):
+            raise Error("failed", f"the user's executor gave no files of the authentication '{name}'")
+        return found
+
+    def _get(self, name: str, settings_dir, host_files, timeout: float, **more) -> dict:
+        return self._asked({"get": name, **({"settings_dir": settings_dir} if settings_dir else {}),
+                            **({"host_files": host_files} if host_files else {}), **more}, timeout)
 
 
 UNHEARD = object()  # the version of a file whose change was told without one

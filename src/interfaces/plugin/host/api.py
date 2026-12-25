@@ -549,9 +549,9 @@ class Run(Helpers):
         """The core credential proxy for these routes (a list, or its JSON): its directory."""
         return credproxy.credential_proxy_serve(self, instance, routes)
 
-    def delegation_serve(self, max_sessions=None, roles=None, how_to_start=None) -> None:
+    def delegation_serve(self, max_sessions=None, roles=None) -> None:
         """The delegation contract for the run's agent (the delegation service's)."""
-        delegation.delegation_serve(self, max_sessions, roles, how_to_start)
+        delegation.delegation_serve(self, max_sessions, roles)
 
     def agent_auth_provide(self) -> None:
         """Says the plugin brings the agent's credentials: the agent's own host stage asks for none."""

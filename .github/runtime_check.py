@@ -2,8 +2,9 @@
 """The runtime port on a real Docker, through the broker install-host.sh set up (tests.yml, "Docker
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build, a container with and without a
-mount, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged, and what is refused; before it, that every service install.sh started answers at its address and the user's job
-executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+mount, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged, what is refused, and that no container but the run's own is reached,
+a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, six of them in the containers of the stack (STK-01, STK-06, STK-08) and the sandbox
+service as a systemd user unit (until stage 4's part 4.3b), and the user's job executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
     runtime_check.py CONTEXT     a build context whose Dockerfile makes an image with /seen, a file holding
@@ -67,15 +68,34 @@ def ask(op, args, identity="driver", keep=False):
     return said
 
 
+def broker(op, **args):
+    """What the Docker broker install-host.sh set up answers its user."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("/run/claude-sandbox/broker.sock")
+        s.sendall(json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n")
+        return json.loads(s.makefile("rb").readline())
+
+
 def installed():
-    """What install.sh registered runs: each service answers at its address with its proof, and so does the user's job
-    executor's unit (JOB-03), which listens nowhere."""
+    """What install.sh started runs: each service answers at its address with its proof; the stack has every one but the sandbox service, whose systemd user unit runs, as does the user's job
+    executor's (JOB-03), which listens nowhere."""
     for manifest in sorted(SERVICES.glob("*/service.json")):
         connected(manifest.parent.name)[0].close()
         print(f"{manifest.parent.name}: answers at {address(manifest.parent.name)}", flush=True)
-    unit = subprocess.run(["systemctl", "--user", "is-active", "claude-sandbox-jobs.service"], capture_output=True, text=True,
-                          env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
-    assert unit.stdout.strip() == "active", f"claude-sandbox-jobs.service is {unit.stdout.strip()}{unit.stderr}"
+    for name in ("claude-sandbox-sandbox.service", "claude-sandbox-jobs.service"):
+        unit = subprocess.run(["systemctl", "--user", "is-active", name], capture_output=True, text=True,
+                              env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
+        assert unit.stdout.strip() == "active", f"{name} is {unit.stdout.strip()}{unit.stderr}"
+    said = broker("stack.status")
+    print(f"stack.status: {said}", flush=True)
+    running = {name for name, its in said.get("result", {}).get("services", {}).items() if its["running"]}
+    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} - {"sandbox"}
+    assert running == wanted, f"STK-01: in the stack run {sorted(running)}, not {sorted(wanted)}: {said}"
+
+
+def there():
+    """The names of the user's containers there are, as the broker has them, the stack's own among them."""
+    return sorted(c["name"] for c in broker("sandbox.list")["result"])
 
 
 def runtime(op, **args):
@@ -90,13 +110,9 @@ def ok(op, **args):
 
 
 def printed(name, *command, **more):
-    """What a container of the image prints: started, awaited, its output, then removed."""
-    ok("workload.run", name=name, image=IMAGE, args=list(command), **more)
-    end = time.monotonic() + 60
-    while ok("workload.inspect", name=name)["state"] != "ended":
-        assert time.monotonic() < end, f"{name} did not end"
-        time.sleep(0.5)
-    said = ok("workload.log", name=name)
+    """What a container of the image prints: registered, so that the plugin reaches it (SBX-43), awaited, its output, then removed."""
+    as_plugin("register_container", spec={"name": name, "image": IMAGE, "args": list(command), **more})
+    said = ended(name)
     assert ok("workload.remove", name=name) is True
     return said
 
@@ -129,13 +145,30 @@ def volume_and_network() -> None:
         assert (said, len(on)) == (("out\n", 1) if outbound else ("kept\n", 0)), f"{name} printed {said!r}, on {on}"
 
 
+def out_of_reach(others: list) -> None:
+    """SBX-43: each container of the user's that is not the run's, the services' in the stack: a command in it, a look at it, its output and its removal are answered as of one that never was, and the
+    plugin's list has none of them."""
+    def answers(name):
+        said = [runtime(op, name=name, **more) for op, more in (("workload.exec", {"command": ["true"]}), ("workload.inspect", {}), ("workload.log", {}), ("workload.remove", {}))]
+        return json.dumps(said).replace(name, "<name>")
+    never = answers("claude-sandbox-ci-never")
+    for name in others:
+        said = answers(name)
+        print(f"{name}, which is not the run's: {said[:300]}", flush=True)
+        assert said == never, f"SBX-43: {name} is answered otherwise than one that never was: {said}, not {never}"
+    assert ok("workload.list") == [], "SBX-43: the list has a container that is not the run's"
+    assert there() == others, "SBX-43: one of them is gone"
+
+
 def main(context: str) -> None:
     installed()
     said = ask("open_run", {"run": RUN, "env": {**os.environ, "RUN_ID": RUN[:6]}, "agent": "ci", "plugins": [{"name": "ci", "sibling": False}]})
     assert "ok" in said, f"open_run: {said}"
     held, connection = ask("hold_run", {"run": RUN}, keep=True)  # as a run's process does (SVC-76)
     assert "ok" in held, f"hold_run: {held}"
+    before = there()
     try:
+        out_of_reach(before)
         built = ok("image.build", name=IMAGE, context=context)
         assert built["exit"] == 0, built["output"]
         assert printed("claude-sandbox-ci-1", "cat", "/seen") == "hello\n"
@@ -146,7 +179,7 @@ def main(context: str) -> None:
             refused = runtime("workload.run", name="claude-sandbox-ci-3", **args)
             print(f"{what}: {refused}", flush=True)
             assert refused.get("error", {}).get("kind") == "refused", f"{what} was not refused: {refused}"
-        assert ok("workload.list") == [], "a container is left"
+        assert there() == before, "a container is left"
         volume_and_network()
     finally:
         ask("close_run", {"run": RUN})

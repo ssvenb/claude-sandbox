@@ -2,7 +2,7 @@
 whichever driver asks, on the service interface's client half (client.py), the standard library alone.
 Every connection says hello, by which the service proves itself, and then again with the client's settings
 and projects directories, which must be the service's (POLL-22); daemon.py says what goes over it. It never
-starts a service: the one of its systemd user unit answers (POLL-01, SVC-08).
+starts a service: the one of its container answers (POLL-01, SVC-08).
 
     c = Client(hello={settings_dir, projects_dir}, env=…)
                                      the polling service at its address in `env` (SVC-71), as the driver

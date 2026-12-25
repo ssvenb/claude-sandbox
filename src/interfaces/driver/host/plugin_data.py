@@ -73,6 +73,11 @@ class RunAgent(RunPluginData):
     """The run on the agent service, as the driver (AGS-01): its home copy kept past it (AGS-06)."""
     SERVICE = "AgentService"
 
+    def __init__(self, stage, run: str, files: list | None = None):
+        """`files`: what of the user's the run's agent declares (USR-17), as the run's plan names it."""
+        super().__init__(stage, run)
+        self.more = {"agent_files": files} if files is not None else {}
+
 
 class RunCredentialProxy(RunPluginData):
     """The run on the credential proxy, as the driver (CPX-01): its plugins' and agent's route sets
@@ -80,7 +85,7 @@ class RunCredentialProxy(RunPluginData):
     SERVICE = "CredentialProxy"
 
     def __init__(self, stage, run: str, user: dict | None = None):
-        """`user`: the user's own places, as the run's plan names them, for the entries its routes name (UPX-29)."""
+        """`user`: the user's own places, as the run's plan names them, for the entries its routes name (UPX-29), and which those are (CPX-09)."""
         super().__init__(stage, run)
         self.more = {"user": user} if user is not None else {}
 

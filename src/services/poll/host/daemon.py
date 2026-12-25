@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Layer 3, the polling service, host side: one daemon per user, its systemd user unit's (POLL-01),
+"""Layer 3, the polling service, host side: one daemon per user, in a container of its own (POLL-01),
 on the service interface (src/services/interface), which runs the sources of the enabled plugins of
 every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
 It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call,
@@ -68,7 +68,7 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, failed_command, get_logger  # noqa: E402

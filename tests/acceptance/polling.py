@@ -1,5 +1,5 @@
 """A polling service over a world of the test's own (tests/support/poll.py's World: what each catalog, source and action
-answers, whose job command stands in for the driver interface's): the service's daemon as its unit starts it
+answers, whose job command stands in for the driver interface's): the service's daemon as its container starts it
 (acceptance/services.py), and beside it a job executor of the test's own (JOB-01, JOB-05) that starts each job it is sent
 with the world's job command in place of the driver interface's, but for the worker `user-files` (USR-04), which is the real one: the world's files are.
 

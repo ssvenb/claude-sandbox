@@ -12,7 +12,7 @@ from support.poll import until
 from acceptance.services import StandIn, Wire, address_of, drop_block, new_block, token
 from interfaces.service.host.client import Client, own_token, token_of
 from services.interface import connection
-from services.interface.connection import Gone, TimedOut, Unreachable, greet, unit
+from services.interface.connection import Gone, TimedOut, Unreachable, greet, look
 from services.interface.wire import Error
 
 NAME = "credentials"
@@ -55,7 +55,7 @@ def test_SVC_08_a_service_that_is_not_there_is_tried_for_its_wait_then_named_wit
     with pytest.raises(Unreachable) as e:
         client.call("put", name="x")
     assert time.monotonic() - began >= 0.5 and not isinstance(e.value, Gone) and e.value.kind == "failed"
-    assert shown(home) in e.value.message and "systemctl --user status claude-sandbox-credentials.service" in e.value.message
+    assert shown(home) in e.value.message and "sudo journalctl -t claude-sandbox-credentials" in e.value.message
     with pytest.raises(OSError):  # and none was started
         Wire(address_of(home, NAME), token(home, WHO))
 
@@ -166,9 +166,9 @@ def test_a_connection_goes_where_the_callers_own_environment_says(home, env):
         drop_block(other)
 
 
-def test_a_services_unit_is_its_manifests_and_one_that_is_none_is_named_all_the_same():
-    assert unit("credentials") == connection.unit("credentials") == "claude-sandbox-credentials.service"
-    assert unit("plugin-data") == "claude-sandbox-plugin-data.service" and unit("nothing") == "claude-sandbox-nothing.service"
+def test_SVC_08_where_to_look_is_roots_unit_and_the_services_lines_in_the_journal_and_of_the_sandbox_service_its_user_unit():
+    assert look("plugin-data") == "systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-plugin-data"
+    assert look("sandbox") == "systemctl --user status claude-sandbox-sandbox.service"
 
 
 # --- whose token a process has -----------------------------------------------------------------------------

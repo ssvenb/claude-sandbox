@@ -75,7 +75,7 @@ def test_a_plugin_data_service_that_does_not_answer_stops_the_run_and_a_failed_c
     """SVC-09: its message, the run stopped; a close that fails is said, the run over all the same."""
     run = plugin_data.RunPluginData(types.SimpleNamespace(env=services_home.env), "0a1b2c-00000000")
     run.service.client.wait = 0
-    with pytest.raises(Die, match="the plugin-data service does not answer at .*systemctl --user status"):
+    with pytest.raises(Die, match="the plugin-data service does not answer at .*sudo journalctl -t claude-sandbox-plugin-data"):
         run.open()
     assert run.opened is None and run.hold is None
     run_service("plugin-data", fails={"close_run": Error("failed", "its disk is full")})
@@ -171,11 +171,11 @@ def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_
     def hello(self):
         asked.append(self.service)
         if self.service in away:
-            raise Error("failed", f"the {self.service} service does not answer: see systemctl --user status claude-sandbox-{self.service}.service")
+            raise Error("failed", f"the {self.service} service does not answer: see sudo journalctl -t claude-sandbox-{self.service}")
         return real[self.service]
     monkeypatch.setattr(Client, "hello", hello)
     env = {"HOME": str(tmp_path)}
-    with pytest.raises(Die, match="claude-sandbox-agent.service"):
+    with pytest.raises(Die, match="sudo journalctl -t claude-sandbox-agent"):
         plugin_data.ready(env, "0a1b2c-00000000")
     assert asked == ["credentials", "plugin-data", "agent"]
     away.clear()

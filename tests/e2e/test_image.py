@@ -219,7 +219,7 @@ def on_the_service(short_tmp, own_block):  # noqa: F811  the fixture, by name
 
     def go(run_id, plugin):
         run = f"{run_id}-00000000"
-        said = open_run(short_tmp, run, env, SANDBOX[1], agent=AGENT, plugins=[{"name": plugin, "sibling": False}])
+        said = open_run(short_tmp, run, {**env, "RUN_ID": run_id}, SANDBOX[1], agent=AGENT, plugins=[{"name": plugin, "sibling": False}])
         assert "ok" in said, said
         return {**env, "WEB_RUN_ID": run_id, TOKEN_VARIABLE: token(short_tmp, f"plugin:{plugin}@{run}")}
     yield go

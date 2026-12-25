@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the credential proxy's daemon (REQUIREMENTS.md › Services › The credential proxy): one per
-user, its systemd user unit's command (service.json), on the service interface (services/interface).
+user, its container's command (service.json), on the service interface (services/interface).
 Its control is on the service interface, its data plane stays HTTP over unix sockets (UPX-03, AGT-10):
 
     serve(name, routes, env)   a run's plugin or agent: the route set `name` of the caller's run
@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.credproxy.host import proxy  # noqa: E402
@@ -121,6 +121,11 @@ def _write(path: Path, text: str, mode: int) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _unreachable(route: str, what: str, url: str) -> Error:
+    return Error("refused", f"serve: the route {route}: {what}, {proxy.bare_url(url)}, is on this machine's loopback, which the credential proxy's container does "
+                            "not reach: have that service listen on an address of Docker's bridge too, and name it as host.docker.internal")
 
 
 class CredentialProxy(Service):
@@ -226,6 +231,27 @@ class CredentialProxy(Service):
         user = run.args.get("user") or {}
         return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 
+    def _allowed(self, run: Run, parsed: list) -> None:
+        """CPX-09, CPX-10: refused where a route names an authentication that the run's configuration does not, or leads to the host's loopback, which
+        this service's container does not reach, itself or by the `tokenUrl` of its authentication. The user's executor is asked for that alone, once every route is
+        one the run may have."""
+        entries = (run.args.get("user") or {}).get("entries") or []
+        for r in parsed:
+            for name in r.auth_names():
+                if name not in entries:
+                    raise Error("refused", f"serve: the route {r.name} names the authentication '{name}', which the run's configuration does not name")
+        for r in parsed:
+            if proxy.on_loopback(r.upstream):
+                raise _unreachable(r.name, "its upstream", r.upstream)
+        given = self._given(run)
+        for r in [r for r in parsed if r.injector.name]:  # a provider's says itself where it goes
+            try:
+                url = given(r.injector.name)["entry"].get("tokenUrl")
+            except Error:  # what is wrong with it a request on the route is told (CPX-06)
+                continue
+            if isinstance(url, str) and proxy.on_loopback(url):
+                raise _unreachable(r.name, f"the tokenUrl of its authentication '{r.injector.name}'", url)
+
     def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, folder: str | None = None) -> dict:
         """The route set `name` of `run` served anew (one it had stopped first), in its directory
         `folder` of the run's (one made anew where None): its directories."""
@@ -236,6 +262,8 @@ class CredentialProxy(Service):
         names = [r.name for r in parsed]
         if len(set(names)) != len(names):
             raise Error("bad_request", f"serve: two routes of '{name}' have one name")
+        if folder is None:  # else it was let have them as it first asked, by the service before this one, one of before stage 4's part 4.3a maybe
+            self._allowed(run, parsed)
         with self.sets_lock:
             old = self.sets.pop((run.id, name), None)
         if old is not None:

@@ -2,7 +2,7 @@
 Polling service: POLL-01, POLL-10, POLL-11, POLL-31..POLL-38, POLL-02 removed; › Services ›
 Jobs: SVC-41; SECURITY.md: SEC-30, SEC-81, SVC-43 for a source's job worker).
 
-The polling service started as its systemd user unit starts it (src/services/poll/service.json's
+The polling service started as its container starts it (src/services/poll/service.json's
 command, acceptance/services.py's Daemon), in a checkout of the test's own (acceptance/checkout.py)
 with plugin.py plugins of the test's own, its settings directory named in HOME's environment file
 (INST-88, INST-90), and the user's job executor beside it (JOB-01, JOB-03), of the same checkout, which runs its jobs;
@@ -229,15 +229,6 @@ def lasting(poll, plugin, source="s", calls=2) -> int:
 
 
 # --- POLL-01, POLL-02 (removed) ----------------------------------------------------------------------
-
-def test_POLL_01_the_polling_service_declares_its_user_unit_in_its_own_service_json():
-    """POLL-01, SVC-02: src/services/poll/service.json names its user unit, a description and a command."""
-    found = manifest(POLL[0])
-    assert found is not None, f"POLL-01: {manifest_file(POLL[0])} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
 
 def test_POLL_01_its_ops_are_for_the_driver_alone(poll):
     """POLL-01 (SVC-15, SVC-27): hello lists the ops get, subscribe, want, refresh, action, status and suggest, each

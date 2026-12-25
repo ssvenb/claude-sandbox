@@ -23,7 +23,7 @@ MINTING = 30  # seconds a look may take besides, minting the run's three tokens 
 WAIT = 2 * TICK + 30  # how long this test waits for what the next look does
 NAMES = ("github-token", "github-token-all", "github-permissions")
 STAMPED = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d) (ERROR|WARNING|INFO|DEBUG) credentials: (.*)$")
-JOURNAL = "journalctl --user -u claude-sandbox-credentials.service"
+JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # STK-11: the service runs in the stack, its lines in the host's journal
 
 
 def until(test, within, every=0.2):

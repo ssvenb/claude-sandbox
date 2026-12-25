@@ -78,26 +78,27 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
 SCRIPT = REPO / "src/orchestration/host/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True, running="", service=True):
+def _configure(tmp_path, content, systemd=True, running="", service=True, stubs=True):
     """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
-    and its restart stood in for (`service`: whether there is one)."""
+    and its restart stood in for (`service`: whether there is one); `stubs` off: by the stand-ins that are there."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "restarts"
-    (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
-    (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
-    (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
-    for stub in ("systemctl", "service", "docker"):
-        (bin_dir / stub).chmod(0o755)
-    if not service:
-        (bin_dir / "service").unlink()
+    if stubs:
+        (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
+        (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
+        (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
+        for stub in ("systemctl", "service", "docker"):
+            (bin_dir / stub).chmod(0o755)
+        if not service:
+            (bin_dir / "service").unlink()
     path = tmp_path / "etc/docker/daemon.json"
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
-    done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
+    done.path, done.restarts = path, [c for c in log.read_text().splitlines() if "restart" in c] if log.exists() else []
     return done
 
 
@@ -128,6 +129,51 @@ def test_a_daemon_json_it_cannot_read_is_left_alone_with_a_status_of_its_own(tmp
     assert done.returncode == 2 and "could not be read" in done.stderr and str(done.path) in done.stderr
     assert done.path.read_text() == content and done.restarts == []
     assert not (done.path.parent / "daemon.json.bak").exists()
+
+
+def _systemd(tmp_path, *, starts=True):
+    """A systemd whose docker.service was started too often: it refuses to start it, leaving it failed, until
+    `reset-failed`; with `starts` off it never starts."""
+    state = tmp_path / "docker.state"
+    stub = tmp_path / "bin/systemctl"
+    stub.write_text(f"""#!/bin/sh
+echo "systemctl $*" >>"{tmp_path}/restarts"
+case "$1" in
+  reset-failed) echo reset >"{state}" ;;
+  show) sed s/reset/inactive/ "{state}" ;;
+  restart) if [ {int(starts)} = 1 ] && grep -q reset "{state}"; then echo active >"{state}"
+           else echo failed >"{state}"; echo "start of the service was attempted too often" >&2; exit 1; fi ;;
+esac
+""")
+    return state
+
+
+def test_docker_is_restarted_though_systemd_has_seen_it_start_too_often(tmp_path):
+    """INST-49 regression: Sysbox's package had just restarted Docker, systemd refused one more start, and Docker stayed down."""
+    _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}')  # makes the stand-ins
+    state = _systemd(tmp_path)
+    state.write_text("active\n")
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', stubs=False)
+    assert done.returncode == 0, done.stderr
+    assert state.read_text() == "active\n" and "and Docker restarted" in done.stdout
+
+
+def test_a_docker_that_does_not_start_again_is_said_and_the_next_run_starts_it(tmp_path):
+    """INST-49 regression: the failed restart was said as a build cache that is not set, and the next run, finding it set,
+    left Docker down."""
+    _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}')
+    state = _systemd(tmp_path, starts=False)
+    state.write_text("active\n")
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', stubs=False)
+    assert done.returncode == 3 and "Docker did not start and is down" in done.stderr
+    assert json.loads(done.path.read_text())["builder"]["gc"]["defaultKeepStorage"] == "40GB"
+    still = _configure(tmp_path, None, stubs=False)
+    assert still.returncode == 3 and "Docker did not start and is down" in still.stderr
+    _systemd(tmp_path)
+    again = _configure(tmp_path, None, stubs=False)
+    assert again.returncode == 0, again.stderr
+    assert state.read_text() == "active\n" and "keeps 40GB or more" in again.stdout
+    assert _configure(tmp_path, None, stubs=False).restarts == again.restarts  # a running one is left alone
 
 
 def test_with_no_way_to_restart_docker_the_file_is_set_with_a_status_of_its_own(tmp_path):

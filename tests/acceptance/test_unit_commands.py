@@ -1,7 +1,7 @@
-"""SVC-52: the sandbox's CI fails, naming the unit and the file, if a file the `ExecStart` command of a
-systemd unit declared by a service manifest (src/services/*/service.json, SVC-02) or a driver manifest
-(drivers/*/driver.json, ORC-76) names is missing from the tree or is not executable there; and so for the user's job
-executor's unit (JOB-03), which install.sh registers beside them.
+"""SVC-52: the sandbox's CI fails, naming the unit or the service and the file, if a file that the `ExecStart` command of a
+systemd unit declared by a driver manifest (drivers/*/driver.json, ORC-76), or the command a service manifest (src/services/*/service.json, SVC-02)
+declares, names is missing from the tree or is not executable there; and so for the user's job
+executor's unit (JOB-03), which install.sh registers itself.
 
 "The tree" is what git holds (`git ls-files -s`): a file executable only in one's working copy is not.
 CI runs this file on every push (.github/workflows/tests.yml, the "Unit commands" job)."""
@@ -22,12 +22,12 @@ def tree() -> dict[str, str]:
 
 
 def declared_units() -> list[tuple[str, str]]:
-    """(unit, the file its ExecStart command names, from the repository's root) of every manifest."""
+    """(the unit, or `the <name> service`, the file its command names, from the repository's root) of every manifest."""
     units = []
     for manifest in sorted(REPO.glob("src/services/*/service.json")):
         m = json.loads(manifest.read_text())
         if "command" in m:
-            units.append((m["name"], manifest.parent / m["command"].split()[0]))
+            units.append((f"the {manifest.parent.name.replace('_', '-')} service", manifest.parent / m["command"].split()[0]))
     for manifest in sorted(REPO.glob("drivers/*/driver.json")):
         for u in json.loads(manifest.read_text()).get("units", []):
             units.append((u["name"], manifest.parent / u["command"].split()[0]))
@@ -39,11 +39,10 @@ UNITS = declared_units()
 
 
 def test_SVC_52_the_manifests_declare_units():
-    """SVC-52: the check has something to check: the services' units, the delegation service's among them
-    (ORC-58), and the drivers' (ORC-76)."""
+    """SVC-52: the check has something to check: each service's command (SVC-02), and the drivers' units (ORC-76)."""
     names = {n for n, _ in UNITS}
-    assert {"claude-sandbox-agent.service", "claude-sandbox-orchestrator.service"} <= names, names
-    assert "claude-sandbox-delegation.service" in names, f"ORC-58, SVC-02: no manifest declares the delegation service's unit: {names}"
+    assert {f"the {n} service" for n in ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")} <= names, names
+    assert "claude-sandbox-orchestrator.service" in names, names
 
 
 @pytest.mark.parametrize(("unit", "file"), UNITS, ids=[n for n, _ in UNITS])

@@ -15,11 +15,11 @@ import pytest
 from support.poll import until
 
 from acceptance import sealed
-from acceptance.services import KEY, Wire, address_of, new_block, drop_block, token
+from acceptance.services import KEY, Wire, address_of, token
 from services.interface import server, wire
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
-from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, hung_up, prepare_directories,
+from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, hung_up, prepare_directories,
                                        read_environment, read_key)
 
 NAME = "credentials"  # whose name, address and namespace the test's service has
@@ -176,27 +176,46 @@ def test_the_key_is_read_and_refused_where_unsafe(home):
         read_key(home)
 
 
-# --- its address (SVC-71, SVC-72, SVC-74, SEC-96) --------------------------------------------------------
-
-@pytest.mark.parametrize("value, why", [
-    ("credentials=127.0.0.1", "the entry 'credentials=127.0.0.1' is not <service>=<host>:<port>"),
-    ("credentials=0.0.0.0:{port}", "is no loopback address"), ("credentials=192.0.2.1:{port}", "is no loopback address"),
-    ("credentials=[::]:{port}", "is no loopback address"), ("credentials=no-such-host.invalid:{port}", "is no address of this machine")])
-def test_SEC_96_an_address_that_is_none_or_not_loopback_stops_the_daemon_which_listens_nowhere(home, env, ports, monkeypatch, value, why):
-    real = socket.getaddrinfo
-
-    def looked_up(host, *args, **how):  # asks no name server
-        if host.endswith(".invalid"):
-            raise socket.gaierror(-2, "Name or service not known")
-        return real(host, *args, **how)
-    monkeypatch.setattr(socket, "getaddrinfo", looked_up)
+@pytest.mark.parametrize("said, asked", [("CLAUDE_SANDBOX_LOG=debug", True), ("PATH=/a\nCLAUDE_SANDBOX_LOG=debug", True), ("CLAUDE_SANDBOX_LOG=info", False),
+                                         ("CLAUDE_SANDBOX_LOG=debug\nCLAUDE_SANDBOX_LOG=", False), ("PATH=/a", False), (None, False)])
+def test_SVC_07_the_environment_file_says_whether_debug_lines_are_wanted_and_may_be_missing(home, said, asked):
     file = home / ".config/claude-sandbox/environment"
-    file.write_text(f"CLAUDE_SANDBOX_SERVICES={value.format(port=ports.ports[NAME])}\n")
-    service = Probe()
-    with pytest.raises((Refused, Error)) as e:
-        service.start(env)
-    said = str(e.value)
-    assert why in said and "CLAUDE_SANDBOX_SERVICES" in said and service.server is None
+    file.unlink()
+    if said is not None:
+        file.write_text(said + "\n")
+    assert debug_asked(home) is asked
+
+
+def test_SVC_07_what_is_no_file_of_variables_asks_for_no_debug_lines(home):
+    file = home / ".config/claude-sandbox/environment"
+    file.unlink()
+    os.mkfifo(file)  # nobody writes to it: it is not waited for
+    assert debug_asked(home) is False
+    file.unlink()
+    file.symlink_to(home / "elsewhere")
+    (home / "elsewhere").write_text("CLAUDE_SANDBOX_LOG=debug\n")
+    assert debug_asked(home) is False
+
+
+def test_LOG_20_the_version_is_the_commit_beside_the_code_and_a_checkouts_own_where_there_is_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SANDBOX", tmp_path / "claude-sandbox")
+    assert server.version() == "unknown"  # no repository there
+    (tmp_path / "claude-sandbox.commit").write_text("0123456789abcdef0123456789abcdef01234567\n")
+    assert server.version() == "0123456789ab"
+
+
+# --- its port (SVC-12, SVC-71, SVC-74, SEC-96) ------------------------------------------------------------
+
+@pytest.mark.parametrize("on_host, ip", [(False, "0.0.0.0"), (True, "127.0.0.1")])
+def test_SVC_12_SEC_96_a_daemon_listens_on_every_address_of_its_container_and_one_of_the_host_on_loopback_alone(env, serve, ports, monkeypatch, on_host, ip):
+    monkeypatch.setattr(Probe, "ON_HOST", on_host)
+    assert serve(Probe()).server.getsockname() == (ip, ports.ports[NAME])
+
+
+def test_SEC_96_the_sandbox_service_alone_is_a_process_of_the_host():
+    from services.agent.host.daemon import Agent
+    from services.sandbox.host.daemon import Sandbox
+    assert Sandbox.ON_HOST and not Service.ON_HOST and not Agent.ON_HOST
 
 
 def test_SVC_74_an_address_in_use_is_tried_for_a_while_then_the_daemon_refuses_to_start(home, env, serve, monkeypatch):
@@ -204,41 +223,13 @@ def test_SVC_74_an_address_in_use_is_tried_for_a_while_then_the_daemon_refuses_t
     monkeypatch.setattr(server, "IN_USE", 0.3)
     where = address_of(home, NAME)
     other = socket.create_server(where)
-    with pytest.raises(Refused, match=f"{where[0]}:{where[1]} is in use.*CLAUDE_SANDBOX_SERVICES"):
+    with pytest.raises(Refused, match=f"port {where[1]} is in use"):
         Probe().start(env)
     with socket.create_connection(where, timeout=5):
         pass  # it still listens
     monkeypatch.setattr(server, "IN_USE", 30.0)
     threading.Timer(0.3, other.close).start()
     assert lines(serve(Probe()), HELLO)[0]["ok"]["service"] == NAME
-
-
-def test_SVC_74_a_host_of_two_addresses_is_in_use_where_one_of_them_is(home, env, monkeypatch):
-    """A client may reach the other program first."""
-    monkeypatch.setattr(server, "IN_USE", 0.2)
-    host, port = address_of(home, NAME)
-    monkeypatch.setattr(server, "loopback", lambda address: ["127.0.0.2", host])
-    with socket.create_server(("127.0.0.2", port)):
-        with pytest.raises(Refused, match="is in use"):
-            Probe().start(env)
-    service = Probe()
-    monkeypatch.setattr(server, "loopback", lambda address: ["192.0.2.1", host])  # one this machine does not have
-    service.start(env)
-    assert service.server.getsockname() == (host, port)
-    service.stop()
-
-
-def test_a_daemon_listens_where_the_environment_file_says_whatever_its_own_environment_does(home, env, serve):
-    """SVC-07, SVC-71."""
-    other = new_block()
-    try:
-        serve(Probe(), CLAUDE_SANDBOX_SERVICES=other.value)
-        with socket.create_connection(address_of(home, NAME), timeout=5):  # the file's
-            pass
-        with pytest.raises(OSError):
-            socket.create_connection(("127.0.0.1", other.ports[NAME]), timeout=5)
-    finally:
-        drop_block(other)
 
 
 # --- a request's answer --------------------------------------------------------------------------------
@@ -538,7 +529,7 @@ def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
     finally:
         proc.kill()
         said = proc.communicate()[0].decode(errors="replace")
-    assert "listening on %s:%s" % address_of(home, NAME) in said, said
+    assert "serving (version" in said and "stops on SIGTERM" in said, said
 
 
 # --- whether a request's asker hung up -------------------------------------------------------------------

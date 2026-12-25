@@ -34,7 +34,7 @@ def test_inst_57_inst_58_install_host_installs_nothing_the_manifests_do_not_decl
     root = drivers(host)
     done = host.install_host(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert sorted(p.name for p in host.units.iterdir() if not p.name.startswith("claude-sandbox-broker")) == []
+    assert sorted(p.name for p in host.units.iterdir() if not p.name.startswith(("claude-sandbox-broker", "claude-sandbox-stack"))) == []
     assert calls(done, "hook ") == []
 
 

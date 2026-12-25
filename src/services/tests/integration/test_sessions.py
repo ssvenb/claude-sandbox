@@ -16,7 +16,9 @@ from support.harness import REPO
 
 from support.locks import Watched
 
+from acceptance.services import SANDBOX, Daemon, own_block, prepare  # noqa: F401
 from interfaces.service.host import sandbox as client
+from services.interface import wire
 from services.sandbox.host import daemon, sessions
 
 STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events
@@ -197,9 +199,9 @@ def holder_of(sid) -> int:
 
 
 # The daemon, but that it gives a session's holder 1 s, not 30, to be back after it started (SBX-28).
-IMPATIENT = f"""
+IMPATIENT = """
 import sys
-sys.path.insert(0, {str(REPO / "src")!r})
+sys.path.insert(0, sys.argv[1])
 from services.sandbox.host import daemon, sessions
 sessions.RESTARTED = 1.0
 sys.exit(daemon.Sandbox().main())
@@ -223,7 +225,7 @@ def test_a_session_killed_with_the_machine_is_ended_and_lost_for_its_starter_to_
         except ProcessLookupError:
             break
     assert not (folder / "exit").exists()
-    monkeypatch.setattr(held.daemon, "argv", lambda: [sys.executable, "-c", IMPATIENT])
+    monkeypatch.setattr(held.daemon, "argv", lambda: [sys.executable, "-c", IMPATIENT, str(held.daemon.place() / "src")])
     held.daemon.start()
     back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]  # the next daemon waited for its holder
     assert (back["exit"], back["lost"], back["title"]) == (-1, True, "long")
@@ -273,7 +275,6 @@ def served(tmp_path, monkeypatch):
     different drivers ask it."""
     import shutil
     import tempfile
-    from acceptance.services import prepare
     path = f"{tmp_path}/bin:/usr/bin:/bin"
     monkeypatch.setenv("PATH", path)
     (tmp_path / "bin").mkdir()
@@ -283,6 +284,7 @@ def served(tmp_path, monkeypatch):
     home = Path(tempfile.mkdtemp(prefix="sv-", dir="/tmp"))
     prepare(home, {"PATH": path})
     held = daemon.Sandbox()
+    held.address = wire.address("sandbox")  # the test's own port, not its manifest's (SVC-71)
     held.start({"HOME": str(home), "PATH": path})
     threading.Thread(target=held.serve, daemon=True).start()
     env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
@@ -348,3 +350,18 @@ def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_b
             break
         time.sleep(0.02)
     assert served.start_run(served.client(), "cccccc")["new"]  # the holder ended: the branch is free
+
+
+@pytest.mark.parametrize("spoil, message", [
+    (lambda f: f.unlink(), "environment is missing: run ./install.sh"),               # INST-91
+    (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
+])
+def test_without_a_safe_environment_file_the_sandbox_service_does_not_start(short_tmp, own_block, spoil, message):  # noqa: F811  the fixture, by name
+    """It is a process of the host, whose environment the file gives (until stage 4's part 4.3b); the services in containers take none of theirs from it."""
+    import re
+    prepare(short_tmp, {"PATH": os.environ["PATH"]})
+    spoil(short_tmp / ".config/claude-sandbox/environment")
+    d = Daemon(short_tmp, name=SANDBOX[1], folder=SANDBOX[0])
+    d.start(wait=False)
+    assert d.proc.wait(30) == 1
+    assert re.search("ERROR sandbox service: cannot start: .*" + message, d.said()), d.said()  # LOG-17

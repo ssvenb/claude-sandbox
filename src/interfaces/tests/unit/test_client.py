@@ -92,7 +92,7 @@ def test_SVC_49_a_call_the_service_does_not_list_so_is_not_sent(service, driver,
     service is of another version than this checkout: its unit named."""
     with pytest.raises(Error, match=says) as e:
         driver.call(op, **args)
-    assert e.value.kind == "failed" and "restart claude-sandbox-agent.service" in e.value.message
+    assert e.value.kind == "failed" and "run ./install.sh" in e.value.message
     assert [r["op"] for r in service.heard] == ["hello"]
 
 
@@ -109,7 +109,7 @@ def test_several_calls_go_in_their_order_on_one_connection_each_checked(service,
 def test_a_service_that_is_not_there_is_told_from_one_that_goes_before_it_answers(services_home, driver):
     """SVC-08: Unreachable, naming its address and unit: nothing was sent. SVC-80: Gone: the op may have been carried out, and it
     is asked once."""
-    with pytest.raises(Unreachable, match="systemctl --user status claude-sandbox-agent.service") as e:
+    with pytest.raises(Unreachable, match="sudo journalctl -t claude-sandbox-agent") as e:
         driver.call("put", name="a")
     assert "%s:%s" % address_of(services_home.path, "agent") in e.value.message and not isinstance(e.value, Gone)
     with StandIn(services_home.path, "agent", OPS, answer=lambda r: None) as service:

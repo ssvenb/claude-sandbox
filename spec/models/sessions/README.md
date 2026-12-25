@@ -23,12 +23,13 @@ stateDiagram-v2
     Call --> Attached: run, its session live (INST-116)
     Call --> Attached: --attach of a known session (INST-03)
     Call --> Exit0: --list prints the sessions (INST-110), an orchestrator's run on a project with that project (INST-143)
-    Call --> ExitRun: --chat (INST-111)
-    Call --> ExitRun: --chat, refused, another run's container has the run id's name (INST-147)
+    Call --> ExitRun: --chat, prints the session's id, then what the run said outside its conversation (INST-111)
+    Call --> ExitRun: --chat, refused, another run of the run id is open (INST-147)
     Call --> Removed: --stop of a known session (INST-06)
 
     Started --> Attached: attaches the terminal (INST-01)
-    Started --> Ended: refused, another run's container has the run id's name (INST-147)
+    Started --> Ended: refused, another run of the run id is open (INST-147)
+    Started --> Started: another run of the run id still ends, the first hook waits for that (INST-148)
     Attached --> Running: user detaches, Ctrl-P Ctrl-Q (INST-02)
     Attached --> Running: terminal closed (INST-02)
     Running --> Exit0: on detach, says how to attach again (INST-115)
@@ -46,4 +47,4 @@ stateDiagram-v2
 
 A closed terminal may take `run.sh` with it; the requirements give no exit status there.
 
-Every call above reaches the one session daemon, at the sandbox service's address (INST-141, SVC-71), the sandbox service's systemd user unit, which no process starts itself (INST-142). Neither has a transition of its own: the model takes the session daemon as one.
+Every call above reaches the one session daemon, at the sandbox service's address (INST-141, SVC-71), the sandbox service's own, in its container, which no process starts itself (INST-142). Neither has a transition of its own: the model takes the session daemon as one.

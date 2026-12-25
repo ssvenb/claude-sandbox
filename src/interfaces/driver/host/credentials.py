@@ -21,7 +21,7 @@ from interfaces.service.host.credentials import Credentials, Error
 from .holds import Hold
 
 TARGET = "/run/credentials"
-JOURNAL = "journalctl --user -u claude-sandbox-credentials.service"  # where its refreshes are logged (TOK-17, TOK-74)
+JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # where its refreshes are logged (TOK-17, TOK-74)
 
 
 def declarations(agent_api, loaded: dict) -> list[dict]:

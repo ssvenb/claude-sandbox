@@ -1,5 +1,5 @@
 {
-  "name": "claude-sandbox-sandbox.service",
+  "name": "sandbox",
   "description": "claude-sandbox sandbox service (the session daemon: every session, and every run's host stage in its run's job)",
   "command": "host/daemon.py",
   "port": 17810,

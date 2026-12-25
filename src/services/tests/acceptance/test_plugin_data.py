@@ -1,7 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The plugin data service (DATA-01..DATA-09), PLG-53,
 SECURITY.md's DATA-11 and DATA-12, and the service-wide requirements (SVC-02, SVC-10, SVC-12, SVC-15,
 SVC-31, SVC-34..SVC-37) as they hold of the plugin data service: its daemon started as its
-unit starts it (service.json's command) and spoken to on its socket as any client would
+container starts it (service.json's command) and spoken to on its socket as any client would
 (acceptance/services.py), the run opened and closed by the driver (open_run, close_run, forget_run);
 and a run end to end (conftest.py's `cred`) whose plugins keep entries through `run.data`, read back
 by their sources through `view.data`.
@@ -23,8 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_go, manifest, manifest_file, open_run,
-                                 pairs, run_entries, until)
+from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_go, manifest_file, open_run, pairs, run_entries, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -72,17 +71,6 @@ def args_of(op, key="k"):
 
 
 # --- SVC-02, SVC-10, SVC-12, SVC-15 -------------------------------------------------------------------
-
-def test_SVC_02_the_plugin_data_service_declares_its_user_unit_in_its_own_service_json():
-    """SVC-02: src/services/plugin_data/service.json gives the unit's name, description and command."""
-    found = manifest(data_folder())
-    assert found is not None, f"SVC-02: {manifest_file(data_folder())} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    assert found["name"] != (manifest() or {}).get("name"), "SVC-02: the credentials service's unit"
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
-
 
 def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_plugins_and_polling_jobs(data):
     """SVC-15: hello names the service (plugin-data); PLG-53: its ops put, get, list, remove, append

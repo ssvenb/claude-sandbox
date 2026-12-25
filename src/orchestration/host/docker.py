@@ -89,6 +89,12 @@ class Docker:
         raise NotImplementedError
 
 
+def stack(op, env=None):
+    """The broker's `stack.up` or `stack.status` (ARCHITECTURE.md › The stack): install.sh's alone (stack.py)."""
+    with _errors():
+        return connect(env).op(f"stack.{op}", {})
+
+
 # --- local: docker itself --------------------------------------------------------------------------
 
 class LocalDocker(Docker, api.Executor):

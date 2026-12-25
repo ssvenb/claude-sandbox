@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from support.harness import FakeDocker
+
 from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -452,6 +454,114 @@ def test_SBX_26_a_run_started_again_waits_for_the_job_of_before_to_have_ended(cr
             f"SBX-26: two jobs of the run at once: the second's hook ran {exited['time'] - again['time']:.1f} s before the first's end"
     finally:
         over(first)
+
+
+# --- INST-147, INST-148: another run with the same run id ----------------------------------------------------------------
+
+TAKEN = "the container sandbox-%s runs already: it is another run's"  # INST-147's words
+WAITS = COMMON + '''
+def register(api):
+    api.on_start(start)
+    api.on_exit(tidy)
+
+def start(run):
+    log("start", run=run.env.get("WHOSE"))
+    run.plugin_volume("kept")
+    while os.environ.get("GO") and not os.path.exists(os.environ["GO"]):
+        time.sleep(0.05)
+
+def tidy(run):
+    log("exit", run=run.env.get("WHOSE"))
+    while os.environ.get("TIDY") and not os.path.exists(os.environ["TIDY"]):
+        time.sleep(0.05)
+    log("exited", run=run.env.get("WHOSE"))
+'''
+
+
+class Two:
+    """Two runs with one run id, each from a directory of its own, so of two identities on the services: `.go(whose, **env)` one started, whose hooks log for `whose`; `.logged(what, whose)`."""
+
+    def __init__(self, cred):
+        self.cred, self.procs = cred, []
+        cred.plugin("waits", WAITS)
+        cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {"waits": {"enabled": True}}})
+        self.dirs = {"first": cred.sb.cwd, "second": cred.sb.tmp / "elsewhere"}
+        self.dirs["second"].mkdir()
+
+    def go(self, whose: str, **env):
+        extra = {"WHOSE": whose, "UP": str(self.cred.sb.tmp / f"up-{whose}"), "SEEN": str(self.cred.sb.tmp / f"seen-{whose}.json"), **env}
+        proc = subprocess.Popen([*self.cred.copy.command, "--run-id", self.cred.sb.env["RUN_ID"]], cwd=self.dirs[whose], env=self.cred.sb._env(extra), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.procs.append(proc)
+        return proc
+
+    def logged(self, what: str, whose: str) -> list[dict]:
+        return [e for e in entries(self.cred, what) if e["run"] == whose]
+
+    def reached(self, what: str, whose: str, proc, within: float = 90) -> dict:
+        assert until(lambda: self.logged(what, whose) or proc.poll() is not None, within) and self.logged(what, whose), \
+            f"the {whose} run never came to `{what}`: {proc.communicate(timeout=30) if proc.poll() is not None else 'it goes on'}"
+        return self.logged(what, whose)[0]
+
+
+@pytest.fixture
+def two(cred):
+    made = Two(cred)
+    yield made
+    for name in ("go", "tidy", "build-goes-on"):
+        (cred.sb.tmp / name).touch()
+    for proc in made.procs:
+        over(proc)
+
+
+@pytest.mark.parametrize("while_", ["its-hooks-run", "its-image-is-built"])
+def test_INST_147_a_second_run_of_a_run_id_is_refused_before_the_first_has_a_container(two, while_):
+    """INST-147: another run with the same run id is refused from the moment the first is open, long before its container runs: while its hooks run, and while its image is built; it ends with exit status 1
+    and the message, no hook of its own having run, no image built for it; the first goes on to its container and ends well."""
+    tmp, go = two.cred.sb.tmp, two.cred.sb.tmp / "go"
+    docker = FakeDocker(tmp / "fake-docker")
+    if while_ == "its-image-is-built":
+        go.touch()
+        (docker.dir / "on-build").write_text(f'touch "{tmp}/building"; while [ ! -e "{tmp}/build-goes-on" ]; do sleep 0.05; done\n')
+    first = two.go("first", GO=str(go))
+    two.reached("start", "first", first)
+    if while_ == "its-image-is-built":
+        assert until(lambda: (tmp / "building").exists() or first.poll() is not None, 60) and first.poll() is None, "the first run's image is never built"
+    assert not [c for c in docker.calls() if c[0] == "create"], "the check itself: the first run's container is made already"
+    built = len([c for c in docker.calls() if c[0] == "build"])
+    second = two.go("second")
+    out, err = second.communicate(timeout=60)
+    assert second.returncode == 1 and TAKEN % two.cred.sb.env["RUN_ID"] in out + err, f"INST-147: exit {second.returncode}\n{out}\n{err}"
+    assert not two.logged("start", "second"), "INST-147: a hook of the refused run ran"
+    assert len([c for c in docker.calls() if c[0] == "build"]) == built, "INST-147: an image was built for it"
+    go.touch()
+    (tmp / "build-goes-on").touch()
+    out, err = first.communicate(timeout=120)
+    assert first.returncode == 0, f"INST-147: the first run did not go on: exit {first.returncode}\n{out}\n{err}"
+
+
+@pytest.mark.parametrize("service", ["runs-on", "restarts"])
+def test_INST_148_a_run_opened_while_another_of_its_run_id_still_ends_waits_for_it(two, service):
+    """INST-148: the first run has closed and its on_exit hook runs still: another run with the same run id is opened, not refused, and none of its hooks runs until the first has ended, also where the sandbox service's
+    daemon is killed and started again meanwhile; then it goes on to its container and ends well."""
+    tidy = two.cred.sb.tmp / "tidy"
+    first = two.go("first", TIDY=str(tidy))
+    two.reached("exit", "first", first)
+    second = two.go("second")
+    time.sleep(3)
+    if service == "restarts":
+        two.cred.service.sandbox.kill()
+        time.sleep(1)
+        two.cred.service.sandbox.start()
+    time.sleep(4)
+    assert second.poll() is None, f"INST-148: it did not wait: exit {second.returncode}\n{second.communicate(timeout=30)}"
+    assert not two.logged("start", "second"), "INST-148: its hook runs beside the other's on_exit hook"
+    assert not two.logged("exited", "first"), "the check itself"
+    tidy.touch()
+    out, err = second.communicate(timeout=120)
+    assert second.returncode == 0, f"INST-148: exit {second.returncode}\n{out}\n{err}"
+    [start], [exited] = two.logged("start", "second"), two.logged("exited", "first")
+    assert start["time"] >= exited["time"], "INST-148: its hook ran before the other had ended"
 
 
 # --- SBX-21 ----------------------------------------------------------------------------------------------------------

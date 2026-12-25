@@ -42,12 +42,12 @@ class TimedOut(Error):
         super().__init__("timeout", message)
 
 
-def unit(service: str) -> str:
-    """The service's systemd user unit (its service.json's name, SVC-02)."""
-    try:
-        return str(wire.manifest(service)["name"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return f"claude-sandbox-{service}.service"
+def look(service: str) -> str:
+    """The commands that say more of a service that does not answer (SVC-08): of one of the stack, root's unit and the service's own
+    lines in the host's journal; of the sandbox service, until stage 4's part 4.3b, its user unit."""
+    if service == "sandbox":
+        return f"systemctl --user status claude-sandbox-{service}.service"
+    return f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{service}"
 
 
 class Connection:
@@ -130,7 +130,7 @@ def _greeted(service: str, token: str, where: wire.Address, timeout: float | Non
             conn = sealed.client(conn, service, token, until)
         except OSError as e:  # SEC-98: nothing of a request was sent
             raise Unreachable("failed", f"what answers at {where} is not the user's {service} service: it does not do the handshake "
-                                        f"that proves it ({e.strerror or e}); see systemctl --user status {unit(service)}") from None
+                                        f"that proves it ({e.strerror or e}); see {look(service)}") from None
         conn.sendall(wire.request("hello", {}))
         lines = wire.Lines(conn)
         line = lines.readline(16 * wire.MAX_LINE, until)
@@ -146,8 +146,8 @@ def _greeted(service: str, token: str, where: wire.Address, timeout: float | Non
             conn.close()
         if isinstance(e, OSError):
             raise Unreachable("failed", f"the {service} service does not answer at {where} ({e.strerror or e}): "
-                                        f"see systemctl --user status {unit(service)}") from None
+                                        f"see {look(service)}") from None
         if isinstance(e, Exception) and not isinstance(e, Unreachable):  # the user's own, by its key: of another version, say
             raise Unreachable("failed", f"the {service} service at {where} does not say hello as this checkout's does "
-                                        f"({ascii(str(e)[:200])}): see systemctl --user status {unit(service)}") from None
+                                        f"({ascii(str(e)[:200])}): see {look(service)}") from None
         raise

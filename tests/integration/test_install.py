@@ -3,97 +3,39 @@ without root, which never calls sudo nor runs install-host.sh.
 Every command either touches is stood in for, so nothing here changes the machine."""
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
 from support.harness import REPO
 
-from acceptance.installers import drivers_units, service_units
+from acceptance import installers
+from acceptance.installers import drivers_units, service_units, tree
+from acceptance.services import BLOCKS, drop_block, new_block
+from acceptance.stack_stub import Stack
 
 from interfaces.driver.host import installer
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="needs a user that is not root")
 
-# What the tests stand in for or take away; every other command is the system's.
-CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
-              "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 HOST_CMD = f"{REPO}/install-host.sh --user {ME}"
 
 
-class Host:
-    """A host of stand-ins: `stub` writes one, logging each call; `run` runs a script over them."""
+class Host(installers.Host):
+    """The acceptance tests' host of stand-ins, with what install.sh finds of the services' stack on one that root has set up (stack_stub.py): a Docker
+    broker, and services that answer."""
 
     def __init__(self, tmp_path):
-        self.tmp = tmp_path
-        self.system = tmp_path / "system"
-        self.system.mkdir()
-        for d in ("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
-            for name in os.listdir(d) if os.path.isdir(d) else []:
-                if name not in CONTROLLED and not (self.system / name).exists() and os.access(f"{d}/{name}", os.X_OK):
-                    (self.system / name).symlink_to(f"{d}/{name}")
-        (self.system / "id").symlink_to(subprocess.run(["sh", "-c", "command -v id"], capture_output=True,
-                                                       text=True, check=True).stdout.strip())  # root() stands in
-        self.stubs = tmp_path / "stubs"
-        self.stubs.mkdir()
-        self.logfile = tmp_path / "log"
-        self.daemon = tmp_path / "daemon.json"
-        self.groups = tmp_path / "groups"  # the service user's groups, as `id -nG` says them
-        self.groups.write_text("svc")
-        for tool in ("git", "jq", "curl", "sysbox-runc", "usermod", "gpasswd", "apt-get", "dpkg"):
-            self.stub(tool)
-        # A systemd host: the broker's units go to `units`, its code to `broker`.
-        self.systemd = tmp_path / "run-systemd"
-        self.systemd.mkdir()
-        self.units = tmp_path / "units"
-        self.units.mkdir()
-        self.broker = tmp_path / "broker"
-        self.stub("usermod", f'echo "svc docker" >"{self.groups}"\n')
-        self.stub("dpkg", 'echo amd64\n')
-        self.sysbox = tmp_path / "sysbox-version"  # sysbox-ce's version, as dpkg-query says it
-        self.stub("dpkg-query", f'cat "{self.sysbox}" 2>/dev/null || exit 1\n')
-        self.docker()
-        # Its socket is active once enabled.
-        self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active" ] ;; enable) touch "{tmp_path}/active" ;; esac\n')
-        self.stub("uv", '[ "$1" != --version ] || echo "uv 0.0.0"\n')
-        # sudo refusing as it does for a user without it, without a terminal.
-        self.stub("sudo", 'echo "sudo: a password is required" >&2\nexit 1\n')
-        self.cache("40GB")
-
-    def stub(self, name, body=""):
-        (self.stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{self.logfile}"\n{body}')
-        (self.stubs / name).chmod(0o755)
-
-    def docker(self, running=""):
-        # An Engine new enough, with no network of the sandbox's (install-host.sh asks both). `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
-        # install.sh's runtime port does.
-        self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
-                            'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
-                            ' "version --format"*) echo 28.0.4 ;;'
-                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
-
-    def root(self):
-        """`id` as root sees itself, with a service user `svc`."""
-        self.stub("id", f'case "$1" in -u) echo 0 ;; -un) echo root ;; -nG) cat "{self.groups}" ;;'
-                        ' svc) echo "uid=1001(svc)" ;; *) exit 1 ;; esac\n')
-
-    def cache(self, keep):
-        self.daemon.write_text(json.dumps({"builder": {"gc": {"enabled": True, "defaultKeepStorage": keep}}}))
+        super().__init__(tmp_path)
+        self.stack = Stack(self.home, BLOCKS[-1].value)
 
     def run(self, *args, missing=(), env=None):
-        for tool in missing:
-            (self.stubs / tool).unlink()
-        self.logfile.write_text("")
-        env = {**(env or {}), "HOME": str(self.tmp / "home"), "PATH": (env or {}).get("PATH", f"{self.stubs}:{self.system}"),
-               "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
-               "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
-               "SANDBOX_BROKER_DIR": str(self.broker)}
-        done = subprocess.run(["bash", *map(str, args)], env=env, capture_output=True, text=True, timeout=120,
-                              check=False, stdin=subprocess.DEVNULL)
-        done.log = self.logfile.read_text().splitlines()
+        self.without(*missing)
+        done = super().run(*args, env=env)
         try:
-            done.keep = json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
-        except (ValueError, KeyError, TypeError):  # no JSON object, or no size in it
+            done.keep = self.keep()
+        except AttributeError:  # daemon.json is no JSON object
             done.keep = None
         return done
 
@@ -103,34 +45,14 @@ class Host:
     def install_host(self, *args, root=REPO):
         return self.run(root / "install-host.sh", "--user", "svc", *args)
 
-    def checkout(self, name="checkout", **drivers):
-        """A checkout of this repo's installers and core with drivers of its own: name → (its
-        manifest: a dict, a string as the file's text, or None for none; {file: script body})."""
-        root = self.tmp / name
-        root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src"):
-            (root / link).symlink_to(REPO / link)
-        for driver, (manifest, files) in drivers.items():
-            d = root / "drivers" / driver
-            d.mkdir(parents=True)
-            if manifest is not None:
-                (d / "driver.json").write_text(manifest if isinstance(manifest, str) else json.dumps(manifest))
-            for file, body in files.items():
-                (d / file).write_text(f"#!/bin/sh\n{body}")
-                (d / file).chmod(0o755)
-        (root / "drivers").mkdir(exist_ok=True)
-        return root
-
-    def user_units(self):
-        return self.tmp / "home/.config/systemd/user"
-
-    def bin(self):
-        return self.tmp / "home/.local/bin"
-
 
 @pytest.fixture
 def host(tmp_path):
-    return Host(tmp_path)
+    block = new_block()
+    found = Host(tmp_path)
+    yield found
+    found.close()
+    drop_block(block)
 
 
 def calls(done, *prefixes):
@@ -157,7 +79,7 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     assert done.keep == "40GB" and calls(done, "systemctl restart") == ["systemctl restart docker"]
     # The broker, not the docker group (#154): root's copy of it, on a socket only svc may open.
     assert calls(done, "usermod", "gpasswd") == []
-    for name in ("broker.py", "sandbox_api.py"):  # the broker, and the API it shares with the client
+    for name in ("broker.py", "sandbox_api.py", "mounts.py", "stack.py"):  # the broker, the API it shares with the client, and the services' stack
         assert (host.broker / name).read_bytes() == (REPO / "src/broker" / name).read_bytes()
     socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
     assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
@@ -171,6 +93,30 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
                  "systemctl try-restart", "curl") == []
     assert "Docker's build cache keeps 40GB or more" in again.stdout
     assert "(installed" not in again.stdout and "added to" not in again.stdout and "set up" not in again.stdout
+
+
+def test_INST_16_install_host_leaves_nothing_in_the_checkout_it_runs_from(host):
+    """Regression: root's bytecode of what it ran (__pycache__) lay in the user's checkout, who could neither remove nor renew it."""
+    root = host.tmp / "of the user"
+    shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "web", "research"))
+    before = tree(root)
+    host.root()
+    host.cache("2GB")
+    for args in ((), ("--network-range", "10.77.0.0/16")):
+        done = host.install_host(*args, root=root)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert tree(root) == before
+    assert host.install_host("--network-range", "nonsense", root=root).returncode == 1 and tree(root) == before
+
+
+def test_STK_02_a_link_in_the_compose_files_place_is_replaced_and_what_it_leads_to_left(host):
+    host.root()
+    (host.compose).mkdir()
+    (host.tmp / "elsewhere").write_text("not the stack's")
+    (host.compose / "compose.yml").symlink_to(host.tmp / "elsewhere")
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.compose / "compose.yml").is_symlink() and (host.tmp / "elsewhere").read_text() == "not the stack's"
 
 
 def test_install_host_takes_the_user_out_of_the_docker_group_only_when_asked(host):
@@ -199,7 +145,7 @@ def test_install_host_without_systemd_falls_back_on_the_docker_group(host):
 def test_a_docker_that_does_not_answer_is_said_and_holds_nothing_up(host):
     """INST-146: whether it is too old is then not known."""
     host.root()
-    host.stub("docker", "exit 1\n")
+    host.stub("docker", '[ "$1" = compose ]\n')  # the plugin needs no daemon to say its version
     done = host.install_host()
     assert done.returncode == 0 and "Docker does not say its version" in done.stderr, done.stdout + done.stderr
 
@@ -237,6 +183,17 @@ def test_install_host_says_the_build_cache_is_set_where_it_finds_no_way_to_resta
     assert done.keep == "40GB"
     assert "Docker's build cache is not set" not in done.stderr
     assert "Docker's build cache is set" in done.stderr and "Docker was not restarted" in done.stderr
+
+
+def test_install_host_says_docker_is_down_where_its_restart_is_refused(host):
+    """INST-49 regression: systemd refused the restart, and install-host.sh said the build cache "is not set"; it is, and Docker is down."""
+    host.root()
+    host.cache("2GB")
+    host.stub("systemctl", 'case "$1 $2" in "restart docker") echo "start of the service was attempted too often" >&2; exit 1 ;; esac\n')
+    done = host.install_host()
+    assert done.keep == "40GB"
+    assert "Docker's build cache is not set" not in done.stderr
+    assert "Docker did not start and is down" in done.stderr and "Docker's build cache is set" in done.stderr
 
 
 def test_a_missing_sysbox_under_running_containers_is_left_said_and_the_run_goes_on(host):
@@ -384,7 +341,7 @@ def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_san
                          "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
     file = environment_file(host)
-    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'"]
+    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'", f"CLAUDE_SANDBOX_SERVICES={BLOCKS[-1].value}"]
     assert oct(file.stat().st_mode & 0o777) == "0o600"
     assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
 
@@ -407,7 +364,7 @@ def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(
     environment_file(host).chmod(0o666)
     again = host.install()
     assert again.returncode == 0, again.stdout + again.stderr
-    assert environment_file(host).read_text() == f"PATH={host.stubs}:{host.system}\n"
+    assert environment_file(host).read_text() == f"PATH={host.stubs}:{host.system}\nCLAUDE_SANDBOX_SERVICES={BLOCKS[-1].value}\n"
     assert oct(environment_file(host).stat().st_mode & 0o777) == "0o600"
 
 

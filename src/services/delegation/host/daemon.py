@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the delegation service's daemon (REQUIREMENTS.md › Plugins › orchestrator › Delegation
-service): one per user, its systemd user unit's command (service.json), on the service interface
+service): one per user, its container's command (service.json), on the service interface
 (services/interface). It keeps the orchestrator runs' sockets, checks the shape of what comes on them
 (contract.py) and hands it to the orchestrator driver, which does what is asked and answers it (ORC-295):
 no service calls another (SVC-01), so this one starts no session, asks no forge and reads no settings.
@@ -39,7 +39,7 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402

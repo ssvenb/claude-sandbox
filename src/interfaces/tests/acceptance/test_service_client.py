@@ -1,7 +1,7 @@
 """REQUIREMENTS.md › Services › The client half (SVC-47, SVC-48): the service client, layer 4's base
 (src/interfaces/service, ARCHITECTURE.md › Layers): where it is, what it loads, and that it offers every op
 each service's `hello` lists as a function of its own; and what a client does with a service that is not there, not
-the user's, gone or slow (SVC-08, SVC-80, SVC-81, SEC-98, SEC-100). The services are started as their units start
+the user's, gone or slow (SVC-08, SVC-80, SVC-81, SEC-98, SEC-100). The services are started as their containers start
 them, and stood in for (acceptance/services.py)."""
 import ast
 import json

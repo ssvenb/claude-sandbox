@@ -19,12 +19,14 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from support.harness import FakeDocker, load
 
+from acceptance import google_stub
 from acceptance.services import SANDBOX, STATE, Processes, StandIn, ask, holds, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -231,10 +233,10 @@ def test_USR_02_a_run_takes_its_configuration_from_the_plan_handed_with_the_star
 def test_USR_02_USR_03_the_start_has_the_plan_as_an_argument_of_its_own(planned):
     """USR-02, USR-03, SEC-91: the driver's `start` has the plan in `plan` (ARCHITECTURE.md, A run's plan): `run`; `files`, each file by its path in the plan's directory, its
     content in base64: the authentication file with the entries the run names, an entry's file, the host file and what the host directory holds; `paths`, each
-    variable that names a path there, by that path; `user`, where the user's settings directory is, resolved. `argv` says that there is one (`--planned`), and has nothing of it."""
+    variable that names a path there, by that path; `user`, where the user's settings directory is, resolved, and the names of the entries (CPX-09); `follow`, the files to be watched: none here. `argv` says that there is one (`--planned`), and has nothing of it."""
     asked = planned.captured()
     plan = asked.get("plan")
-    assert isinstance(plan, dict) and set(plan) == {"run", "files", "paths", "user"}, f"USR-02: the start's plan is {plan and sorted(plan)}"
+    assert isinstance(plan, dict) and set(plan) == {"run", "files", "paths", "user", "follow"}, f"USR-02: the start's plan is {plan and sorted(plan)}"
     assert "--planned" in asked["argv"], asked["argv"]
     assert all(set(f) == {"path", "data"} for f in plan["files"]), [sorted(f) for f in plan["files"]]
     files = {f["path"]: base64.b64decode(f["data"], validate=True).decode() for f in plan["files"]}
@@ -245,6 +247,8 @@ def test_USR_02_USR_03_the_start_has_the_plan_as_an_argument_of_its_own(planned)
     assert plan["paths"] == {"SANDBOX_SETTINGS_DIR": "settings", "WIDGET_PEM_FILE": "settings/auth-files/w1/pem", "READER_FILE": "host/READER_FILE",
                              "READER_DIR": "host/READER_DIR"}, plan["paths"]
     assert plan["user"]["settings_dir"] == str(planned.dir.resolve()), plan["user"]
+    assert sorted(plan["user"].get("entries") or []) == ["tok", "w1", "w3"], f"CPX-09: what the credential proxy is to take from the run: {plan['user'].get('entries')}"
+    assert plan["follow"] == [], f"USR-13: no file of this plan is ever put anew: {plan['follow']}"
     argv = json.dumps(asked["argv"])
     for secret in (KEY, PEM, FILE, DEEP, AGENTS):
         assert not holds(argv, secret), "SEC-91: something of the plan is in the run's argv"
@@ -450,6 +454,19 @@ def test_USR_11_a_run_that_names_a_google_entry_has_the_users_google_login_in_it
     assert not holds("\n".join([*seen.lines, *seen.environs, said]), LOGIN), "USR-11: the login is on a command line, in an environment or in a log"
 
 
+@pytest.mark.parametrize("variable", ["unset", "names-a-file"])
+def test_USR_11_the_default_place_is_in_the_directory_CLOUDSDK_CONFIG_names(planned, variable):
+    """USR-11: gcloud's directory moved by CLOUDSDK_CONFIG: the user's application default credentials are looked for there, not in ~/.config/gcloud, where others lie; what GOOGLE_APPLICATION_CREDENTIALS names goes before both."""
+    with_google(planned).write_text("of ~/.config/gcloud")
+    moved = planned.file(planned.sb.tmp / "moved/application_default_credentials.json", LOGIN)
+    env = {"CLOUDSDK_CONFIG": str(moved.parent)}
+    if variable == "names-a-file":
+        moved.write_text("of the moved directory")
+        env[GOOGLE] = str(planned.file(planned.sb.tmp / "elsewhere/adc.json", LOGIN))
+    found = planned.run(**env)
+    assert found["at"].get(GOOGLE) and found["at"][GOOGLE][1] == LOGIN, f"USR-11: the hook finds {found['at'].get(GOOGLE)}"
+
+
 @pytest.mark.parametrize("why", ["no-entry-named", "a-credential-file-in-place"])
 def test_USR_11_a_run_that_does_not_need_the_users_google_login_has_none_of_it(planned, why):
     """USR-11: the authentication file has a `gcp-service-account` entry the run does not name, or one it names whose credentialFile is in place: neither the start nor
@@ -471,6 +488,228 @@ def test_USR_11_where_the_file_is_not_there_the_variable_stays_as_the_users_envi
     with_google(planned).unlink()
     found = planned.run(**{GOOGLE: configured_as})
     assert found["env"].get(GOOGLE) == configured_as, f"USR-11: {GOOGLE} is {found['env'].get(GOOGLE)}"
+
+
+# --- USR-12, USR-13, USR-14: a federated Google credential ----------------------------------------------------------------------
+
+# A hook that mints by whatever Google credential the plan has, with Google's own library, as token-auth's and gcp-vm's do: once, or again and again until $UNTIL is there. It says each token, and each place it found the credential to name.
+MINTS = '''
+import json, os, time
+
+def places(found):
+    if isinstance(found, dict):
+        for key, value in found.items():
+            if key in ("file", "certificate_config_location", "trust_chain_path", "cert_path", "key_path"):
+                yield value
+                if key == "certificate_config_location":
+                    yield from places(json.load(open(value)))
+            yield from places(value)
+
+def register(api):
+    api.on_start(start)
+
+def start(run):
+    import google.auth
+    import google.auth.transport.requests
+    own = os.path.join(run.env["SANDBOX_SETTINGS_DIR"], "auth-files/g/credential")
+    file = own if os.path.exists(own) else run.env.get("GOOGLE_APPLICATION_CREDENTIALS", "")
+    said = None
+    while True:
+        try:
+            credential = google.auth.load_credentials_from_file(file, scopes=["https://www.googleapis.com/auth/cloud-platform"])[0]
+            credential.refresh(google.auth.transport.requests.Request())
+            token = credential.token
+        except Exception as e:
+            token = f"{type(e).__name__}: {e}"
+        now = {"token": token, "places": sorted(set(places(json.load(open(file))))), "one": open(run.env["READER_FILE"]).read()}
+        if now != said:
+            said = now
+            with open(os.environ["MINTED"], "a") as f:
+                f.write(json.dumps({**now, "time": time.time()}) + "\\n")
+        if not os.environ.get("UNTIL") or os.path.exists(os.environ["UNTIL"]):
+            return
+        time.sleep(0.5)
+'''
+
+
+@pytest.fixture
+def federal():
+    g = google_stub.Google()
+    yield g
+    g.close()
+
+
+class Federated:
+    """The run names an entry `g` whose credential, its credentialFile or the user's Google login (`held`), is a federated one of `kind`, its further files in gcloud's directory; its hook mints by it: `.minted()` what it said."""
+
+    def __init__(self, planned, federal, kind: str, held: str = "its-credential-file"):
+        self.planned, self.log = planned, planned.sb.tmp / "minted.jsonl"
+        login = with_google(planned)
+        login.unlink()
+        self.folder = login.parent
+        self.fed = google_stub.Federated(kind, self.folder, federal)
+        self.credential = planned.dir / "auth-files/g/credential" if held == "its-credential-file" else login
+        self.write(self.fed.credential)
+        planned.copy.plugin("minter", {"title": "minter", "priority": 70, "scope": "project", "settings": []}, MINTS)
+        more = planned.more
+
+        def with_minter():
+            more()
+            planned.configured.projects["p"]["plugins"]["minter"] = {"enabled": True}
+        planned.more = with_minter
+        planned.write()
+        planned.sb.env["MINTED"] = str(self.log)
+
+    def write(self, credential: str) -> None:
+        self.planned.file(self.credential, credential)
+
+    def in_the_plan(self) -> None:
+        """What was minted by lay in the run's plan each time, and was none of the user's own files."""
+        users = [p for said in self.minted() for p in said["places"] if p.startswith(str(self.folder))]
+        assert not users, f"USR-12, USR-13: the hook was led to the user's own files: {users}"
+
+    def minted(self) -> list[dict]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
+@pytest.mark.parametrize("kind", google_stub.KINDS)
+def test_USR_12_a_runs_hook_mints_with_a_federated_google_credential(planned, federal, kind, held):
+    """USR-12, USR-03: the run's plan has, with a federated Google credential, each further file it names (its subject token's; its certificate configuration, named or gcloud's default one, with the certificate, the key and the trust chain), and the credential names each at its place in the plan: Google's own library mints by it in the run's hook, by the user's current files, and opens none of the user's own. `follow` names each
+    for the sandbox service to have watched (USR-13), by its path on the host and its entry."""
+    run = Federated(planned, federal, kind, held)
+    plan = planned.captured()["plan"]
+    texts = [base64.b64decode(f["data"]).decode() for f in plan["files"]]
+    keys = [text for path, text in run.fed.files.items() if path != str(run.fed.config)]
+    assert all(text in texts for text in keys), f"USR-12: not every further file is in the plan: {[f['path'] for f in plan['files']]}"
+    assert sorted((f["entry"], f["path"]) for f in plan["follow"]) == sorted(("g", path) for path in run.fed.files), f"USR-13: `follow` is {plan['follow']}"
+    assert all(set(f) == {"entry", "path", "version"} and f["version"] is not None for f in plan["follow"]), plan["follow"]
+    found = planned.run()
+    [said] = run.minted()
+    assert said["token"] == google_stub.token_of(run.fed.subject()), f"USR-12: the hook's mint: {said['token']}"
+    assert said["places"] and all(p.startswith(found["settings"].removesuffix("settings")) for p in said["places"]), f"USR-12: the credential names places out of the plan: {said['places']}"
+
+
+@pytest.mark.parametrize("kind", ["a-token-file", "a-named-certificate"])
+def test_USR_13_what_is_renewed_while_the_run_is_open_is_used_within_12_s_and_nothing_else_changes(planned, federal, kind):
+    """USR-13: while the run is open the user's subject token, or its certificate and key, are renewed, twice: within 12 s the run's hook mints by the new ones, and never by a half of them once it did; another file of the plan, changed at the same time, stays as it was at
+    the run's start."""
+    run = Federated(planned, federal, kind)
+    until_ = planned.sb.tmp / "until"
+    planned.sb.env["UNTIL"] = str(until_)
+    done = planned.drive()
+    try:
+        assert done.returncode == 0, done.stderr
+        session = json.loads(done.stdout.splitlines()[-1])["id"]
+        first = google_stub.token_of(run.fed.subject())
+        assert until(lambda: run.minted(), 60) and run.minted()[0]["token"] == first, f"USR-12: {run.minted() or planned.printed(session)[-2000:]}"
+        for _ in range(2):
+            run.fed.renew()
+            planned.file(planned.one, "changed since the start")
+            renewed, new = time.time(), google_stub.token_of(run.fed.subject())
+            assert until(lambda: run.minted()[-1]["token"] == new, 40, 0.1), f"USR-13: the hook goes on with {run.minted()[-1]['token']}"
+            took = run.minted()[-1]["time"] - renewed
+            assert took <= 12 + 1.5, f"USR-13: used after {took:.1f} s"  # the hook looks each half second, and has its mint to do
+        assert {said["one"] for said in run.minted()} == {FILE}, "USR-13: another file of the plan was put anew"
+        run.in_the_plan()
+    finally:
+        until_.touch()
+    assert planned.ended(session)["exit"] == 0, planned.printed(session)[-2000:]
+
+
+def test_USR_13_what_was_renewed_before_the_service_had_it_watched_or_while_it_was_away_counts_too(planned, federal):
+    """USR-13, USR-09: the subject token is renewed once the driver has read it for the plan and before the run is open, and again while the sandbox service's daemon is down: the run mints by the file's content as it is, within 12 s of the
+    service's being there."""
+    run = Federated(planned, federal, "a-token-file")
+    until_ = planned.sb.tmp / "until"
+    planned.sb.env["UNTIL"] = str(until_)
+    asked = planned.captured()
+    try:
+        run.fed.renew()
+        said = ask(planned.sb.home, "start", asked, name=SANDBOX[1])
+        assert "ok" in said, said
+        session = said["ok"]["session"]["id"]
+        assert until(lambda: run.minted() and run.minted()[-1]["token"] == google_stub.token_of(run.fed.subject()), 40, 0.1), f"USR-09: renewed before its watch, and never used: {run.minted()}"
+        planned.service.sandbox.kill()
+        run.fed.renew()
+        time.sleep(1)
+        planned.service.sandbox.start()
+        assert until(lambda: run.minted()[-1]["token"] == google_stub.token_of(run.fed.subject()), 40, 0.1), f"USR-13: renewed while the service was away, and never used: {run.minted()}"
+        run.in_the_plan()
+    finally:
+        until_.touch()
+    planned.ended(session)
+
+
+WRONG = {"a-program": "/opt/idp/print-token", "no-such-file": "subject-token", "an-unreadable-file": "subject-token", "no-such-key": "leaf.key", "no-certificate-configuration": "certificate"}
+
+
+@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
+@pytest.mark.parametrize("wrong", WRONG)
+def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_whose_and_what(planned, federal, wrong, held):
+    """USR-14: the credential takes its subject token from a program, or names a further file that is not there or that the user cannot read: the driver stops the start with a message that names the authentication, or the application default
+    credentials, and the program or the file; its process ends with exit status 1; the program is not run, no hook runs, no session is left and no container started. (An address on the host's loopback is part 4.3b's.)"""
+    run = Federated(planned, federal, "a-token-file" if "file" in wrong or wrong == "a-program" else "the-default-certificate" if wrong == "no-certificate-configuration" else "a-named-certificate", held)
+    ran = planned.sb.tmp / "the-program-ran"
+    named = WRONG[wrong]
+    if wrong == "a-program":
+        program = planned.sb.stub("print-token", f"touch {ran}\necho '{{}}'\n") or "/opt/idp/print-token"
+        found = json.loads(run.fed.credential)
+        named = str(program) if isinstance(program, (str, Path)) else named
+        found["credential_source"] = {"executable": {"command": f"{named} --audience x", "timeout_millis": 5000}}
+        run.write(json.dumps(found))
+    elif wrong == "an-unreadable-file":
+        run.fed.token.chmod(0)
+    else:
+        {"no-such-file": run.fed.token, "no-such-key": run.fed.key, "no-certificate-configuration": run.fed.config}[wrong].unlink()
+    whose = "g" if held == "its-credential-file" else "application default credentials"
+    env = planned.sb._env({"GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES": "1"})
+    own = subprocess.run([*planned.copy.command, "--project", "p", "--role", "r", "--run-id", RUN_ID], cwd=planned.sb.cwd, env=env, capture_output=True, text=True, timeout=120)
+    asked = planned.drive()
+    for done in (own, asked):
+        said = done.stdout + done.stderr
+        assert done.returncode == 1 if done is own else done.returncode != 0, f"USR-14: exit status {done.returncode}\n{said[-2000:]}"
+        assert re.search(rf"\b{whose}\b", said, re.I) and named in said, f"USR-14: not named: {whose}, {named}:\n{said[-2000:]}"
+    assert not run.minted() and not planned.log.exists() and not planned.created() and not ran.exists(), "USR-14: something of the run was started"
+    assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-14: a session runs"
+
+
+# --- USR-17: what the agent's code may have of the user's own agent's files ------------------------------------------------------------
+
+def agents_open_run(planned, kind="run", **env) -> tuple[dict, dict]:
+    """(the plan the driver asks for a start with, the args the run's process then opens the run with on the agent service)."""
+    plan = planned.captured(kind)["plan"]
+    with planned.service.agent.wire() as w:
+        ops = w.call("hello")["ok"]["ops"]
+    planned.service.agent.stop()
+    with StandIn(planned.sb.home, "agent", ops, answer=lambda r: [{"ok": {}}] if r["op"] == "hold_run" else {"ok": {}}) as agent:
+        done = planned.drive(kind, **env)
+        assert done.returncode == 0, done.stderr
+        assert until(lambda: agent.asked("open_run"), 60), "the run was not opened on the agent service"
+        return plan, agent.asked("open_run")[0]["args"]
+
+
+@pytest.mark.parametrize("where", ["by-default", "configured", "a-link"])
+def test_USR_17_the_agent_service_is_handed_the_paths_of_the_agents_userFiles_and_the_plan_has_nothing_of_them(planned, where):
+    """USR-17: the driver works out where the files and directories of the user's own agent are that the run's agent declares in `userFiles`: at their default place under HOME, or where its setting has them, as written: a ~/.claude that is a link is named, not
+    where it leads; with the kind and what may be written. The run's process hands them to the agent service with the run (`agent_files`); neither the start nor anything the hook finds holds what they hold."""
+    home, login, config = planned.sb.home, f"secret-{os.urandom(12).hex()}", f"secret-{os.urandom(12).hex()}"
+    folder = home / ".claude"
+    if where == "a-link":
+        (home / "dotfiles/claude").mkdir(parents=True)
+        folder.symlink_to(home / "dotfiles/claude")
+    elif where == "configured":
+        folder = planned.sb.tmp / "claude-elsewhere"
+        planned.configured.system["agents"]["claude"]["homeDir"] = str(folder)
+        planned.write()
+    planned.file(folder / ".credentials.json", json.dumps({"claudeAiOauth": {"accessToken": login}}))
+    planned.file(home / ".claude.json", json.dumps({"mcpServers": {"x": {"env": {"KEY": config}}}}))
+    plan, opened = agents_open_run(planned)
+    wanted = [{"path": str(folder), "kind": "directory", "writes": [".credentials.json"]}, {"path": str(home / ".claude.json"), "kind": "file", "writes": []}]
+    assert plan["user"].get("agent_files") == wanted, f"USR-17: the plan's `user` has {plan['user'].get('agent_files')}"
+    assert opened.get("agent_files") == wanted, f"USR-17: the agent service is handed {opened.get('agent_files')}"
+    for secret in (login, config):
+        assert not holds(json.dumps(plan), secret) and not holds(json.dumps(opened), secret), "USR-17: the plan holds what the user's agent's files do"
 
 
 # --- POLL-22 ---------------------------------------------------------------------------------------------------------------

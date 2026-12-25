@@ -414,7 +414,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     w.said, w.until = said, until
 
     def restart_polling():
-        """HOME's polling daemon started again, as its unit starts it, with the environment the test
+        """HOME's polling daemon started again, as its container starts it, with the environment the test
         has made by now (a GITHUB_API_URL it set, say), and the user's job executor, with whose its actions run (POLL-21)."""
         if daemon is not None and daemon.poll is not None:
             daemon.polling_again(dict(os.environ))
@@ -429,10 +429,10 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     gh.close()
 
 
-# --- the delegation service as its user unit starts it (ORC-58, ORC-59) -----------------------------------
+# --- the delegation service as its container starts it (ORC-58, ORC-59) -----------------------------------
 
 class Delegation:
-    """The delegation service started as its unit starts it, in HOME `home` with `env`: its service.json's
+    """The delegation service started as its container starts it, in HOME `home` with `env`: its service.json's
     command (ORC-58, SVC-02), or, in a checkout whose orchestrator driver is the service still, the
     driver's. Its output in a file, its process group ended by stop()."""
 

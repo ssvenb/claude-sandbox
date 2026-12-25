@@ -32,6 +32,7 @@ from services.sandbox.host.spec import workload
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 RUN, HOME = "claude-sandbox.run", "claude-sandbox.home"  # a network's labels: whose it is, of which HOME's service
+TIED = "claude-sandbox.tied"  # a container's: the run to whose session the service started it tied (SBX-13)
 KEEPS = ("job", "mirror", "files", "plan")  # what a closing run's record keeps of its state: what is still to end, and to remove
 
 
@@ -153,10 +154,11 @@ class Own:
         return volume
 
     def forget(self, run_id: str) -> None:
-        """SBX-37: every volume of the run's plugins gone; Error, once each was tried, where one is left."""
+        """Every volume of the run's plugins gone (SBX-37), and what the agent service left of its home copy, whoever wrote it (SBX-47); Error, once each
+        was tried, where one is left."""
         plain, left = run_id.split("-", 1)[0], []
         for volume in [v["name"] for v in self.ask(None, "volume.list", {})]:
-            if volume.startswith("plugin/") and volume.split("/")[2] == plain:
+            if volume.startswith(("plugin/", "home/")) and volume.split("/")[2] == plain:
                 try:
                     self.ask(None, "volume.remove", {"name": volume})
                 except Error as e:

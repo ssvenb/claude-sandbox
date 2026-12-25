@@ -1,0 +1,102 @@
+# The services' stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml, which install-host.sh
+# writes for the one user its broker serves (stack.py render: @UID@, @GID@, @HOME@, @SUBNET@) and which root's stack.py alone
+# brings up. A change of this file counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
+x-claude-sandbox-version: 1
+name: claude-sandbox
+
+# What each service's container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to
+# another (SEC-107). Its log level is stack.py's to say, from the user's environment file: another one makes it anew (SVC-07). So
+# does another service key or directory of its own, which a container that runs has not: a digest of what it has mounted says which.
+x-service: &service
+  image: claude-sandbox-host
+  pull_policy: never
+  user: "@UID@:@GID@"
+  environment: {HOME: "@HOME@"}
+  labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.log: "${CLAUDE_SANDBOX_LOG:-}"}
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp"]
+  init: true
+  sysctls: {net.ipv4.ip_forward: "0", net.ipv4.conf.all.rp_filter: "1", net.ipv4.conf.default.rp_filter: "1"}
+  restart: unless-stopped
+  networks: [services]
+
+# What is mounted, each at its place on the host: the sources are what stack.py opened of it, as the broker opens a mount's, and
+# mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's.
+x-key: &key {type: bind, source: /run/claude-sandbox-stack/service.key, target: "@HOME@/.local/state/claude-sandbox/service.key", read_only: true, bind: {create_host_path: false}}
+x-environment: &environment {type: bind, source: /run/claude-sandbox-stack/environment, target: "@HOME@/.config/claude-sandbox/environment", read_only: true, bind: {create_host_path: false}}
+
+services:
+  agent:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_AGENT:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/agent/host/daemon.py]
+    ports: ["127.0.0.1:17811:17811"]
+    logging: {driver: journald, options: {tag: claude-sandbox-agent}}
+    volumes:
+      - *key
+      - *environment
+      - {type: bind, source: /run/claude-sandbox-stack/agent, target: "@HOME@/.local/state/claude-sandbox/agent", bind: {create_host_path: false}}
+
+  credentials:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDENTIALS:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credentials/host/daemon.py]
+    ports: ["127.0.0.1:17812:17812"]
+    logging: {driver: journald, options: {tag: claude-sandbox-credentials}}
+    volumes:
+      - *key
+      - *environment
+      - {type: bind, source: /run/claude-sandbox-stack/credentials, target: "@HOME@/.local/state/claude-sandbox/credentials", bind: {create_host_path: false}}
+
+  plugin-data:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_PLUGIN_DATA:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/plugin_data/host/daemon.py]
+    ports: ["127.0.0.1:17813:17813"]
+    logging: {driver: journald, options: {tag: claude-sandbox-plugin-data}}
+    volumes:
+      - *key
+      - *environment
+      - {type: bind, source: /run/claude-sandbox-stack/plugin-data, target: "@HOME@/.local/state/claude-sandbox/plugin-data", bind: {create_host_path: false}}
+
+  # Its routes may lead to a service of the host that listens on more than loopback (NET-09, CPX-10).
+  credproxy:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDPROXY:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credproxy/host/daemon.py]
+    ports: ["127.0.0.1:17814:17814"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    logging: {driver: journald, options: {tag: claude-sandbox-credproxy}}
+    volumes:
+      - *key
+      - *environment
+      - {type: bind, source: /run/claude-sandbox-stack/credproxy, target: "@HOME@/.local/state/claude-sandbox/credproxy", bind: {create_host_path: false}}
+
+  delegation:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_DELEGATION:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/delegation/host/daemon.py]
+    ports: ["127.0.0.1:17815:17815"]
+    logging: {driver: journald, options: {tag: claude-sandbox-delegation}}
+    volumes:
+      - *key
+      - *environment
+      - {type: bind, source: /run/claude-sandbox-stack/delegation, target: "@HOME@/.local/state/claude-sandbox/delegation", bind: {create_host_path: false}}
+
+  poll:
+    <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_POLL:-}"}
+    command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/poll/host/daemon.py]
+    ports: ["127.0.0.1:17816:17816"]
+    logging: {driver: journald, options: {tag: claude-sandbox-poll}}
+    volumes:
+      - *key
+      - *environment
+
+# The services alone, with a way out; its block is the last of the range the broker takes the runs' networks from (INST-144).
+networks:
+  services:
+    labels: {claude-sandbox.owner: "@UID@"}
+    ipam: {config: [{subnet: "@SUBNET@"}]}

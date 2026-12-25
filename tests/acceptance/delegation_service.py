@@ -2,7 +2,7 @@
 interface, for acceptance tests (REQUIREMENTS.md › Plugins › orchestrator, ORC-216, ORC-295): HOME's
 service at its address (SVC-71), the driver's
 ops, and the service and the orchestrator driver (drivers/orchestrator, ORC-76) as two processes of
-their own (Delegating), as their units start them.
+their own (Delegating), as its container and its unit start them.
 
     open_run {run, env, starter}                   the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
@@ -110,7 +110,6 @@ def run_env(base: dict, group: str = "work", role: str = "lead", **more) -> dict
 # --- the two processes: the delegation service and the orchestrator driver --------------------------
 
 DELEGATION = ("delegation", "delegation")  # the service's folder in src/services/ (SVC-02), its directory (SVC-10)
-SERVICE_UNIT = "claude-sandbox-delegation.service"  # ORC-58
 DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # ORC-76
 DRIVER_FOLDER = REPO / "drivers/orchestrator"
 STAND_INS = Path(__file__).resolve().parent / "orchestrator_driver.py"
@@ -193,7 +192,7 @@ class OrchestratorDriver:
 
 
 class Delegating:
-    """HOME's delegation service and orchestrator driver, each a process of its own as its unit starts
+    """HOME's delegation service and orchestrator driver, each a process of its own as its container, or its unit, starts
     it, started with this process's environment: `.service` (acceptance/services.py's Daemon; None in a
     checkout whose driver's process is the service too), `.orchestrator` (an OrchestratorDriver),
     `.driver` the driver's side of the service. `command`, `set`: the driver's stand-ins;

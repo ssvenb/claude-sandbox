@@ -126,8 +126,12 @@ def addresses(value: str) -> dict:
 
 def address(service: str, env=None) -> Address:
     """Where the service of that name is (SVC-71)."""
-    found = addresses((os.environ if env is None else env).get(ADDRESSES) or "").get(service)
-    return found if found is not None else Address(HOST, int(manifest(service)["port"]))
+    return addresses((os.environ if env is None else env).get(ADDRESSES) or "").get(service) or default(service)
+
+
+def default(service: str) -> Address:
+    """Where it is on the host unless ADDRESSES says otherwise: its manifest's port, published on loopback (STK-10). The daemon's own port, always."""
+    return Address(HOST, int(manifest(service)["port"]))
 
 
 def kept_alive(conn: socket.socket) -> socket.socket:

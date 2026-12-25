@@ -397,17 +397,18 @@ def test_TOK_18_each_token_is_a_file_of_its_own_in_a_directory_only_the_user_can
 
 # --- TOK-17: where the refreshes are logged --------------------------------------------------------------
 
-JOURNAL = "journalctl --user -u claude-sandbox-credentials.service"
+JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # STK-11: the service runs in the stack
 
 
 def test_TOK_17_LOG_04_the_run_names_the_credentials_services_journal_when_it_first_mints_its_tokens(run):
     """TOK-17, LOG-04: the line the run shows when it first mints its tokens names its credentials
-    and `journalctl --user -u claude-sandbox-credentials.service`, where its refreshes are logged; no
-    refresh log any more."""
+    and `sudo journalctl -t claude-sandbox-credentials`, where its refreshes are logged now that the service runs
+    in the stack (STK-11), not the journal of a user unit there is no more (STK-12); no refresh log any more."""
     done = run.ok(run(config=run.tokens(GH, github=True), PROBE_ASK=""))
     named = [line for line in done.stdout.splitlines() if JOURNAL in line]
     assert len(named) == 1, f"TOK-17: no one line naming `{JOURNAL}`:\n{done.stdout}"
     assert "github-token" in named[0], named[0]
+    assert "journalctl --user" not in done.stdout + done.stderr, f"TOK-17: a user unit's journal is named: {done.stdout}"
     assert "refresh log" not in done.stdout + done.stderr and "refresh.log" not in done.stdout + done.stderr
 
 

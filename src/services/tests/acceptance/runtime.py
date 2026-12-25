@@ -1,5 +1,5 @@
 """The runtime port (REQUIREMENTS.md › Runtime port, ARCHITECTURE.md › The runtime port) as a plugin of a
-run reaches it, for the acceptance tests of RTM-01..RTM-05, SBX-11..SBX-16, SBX-40..SBX-42 and SEC-92: the sandbox
+run reaches it, for the acceptance tests of RTM-01..RTM-05, SBX-11..SBX-16, SBX-40..SBX-43 and SEC-92: the sandbox
 service's `runtime` and `register_container`, spoken to on the service's socket as plugin:p@<run>.
 
     runtime {"op": <operation>, "args": {<field>: …}}     its answers, on the wire:
@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from support.harness import REPO, FakeDocker, Sandbox
+from support.harness import REPO, FakeDocker, Sandbox, fake_engine
 
 from acceptance.broker_stub import Broker  # noqa: F401  the tests'
 from acceptance.services import SANDBOX, Daemon, ask, let_go, open_run, prepare
@@ -62,11 +62,16 @@ os.execv(sys.executable, [sys.executable, %r, *args])
 class Port:
     """The sandbox service's daemon in a HOME of its own, over a stand-in docker (`.docker`), with run
     RUN open on it (this process holds it, as its run's process): `.ask(op, **fields)` the port's answer as the
-    wire gives it, to plugin:p@RUN; `.ok(…)` its result, `.error(…)` its error, asserted to be one."""
+    wire gives it, to plugin:p@RUN; `.ok(…)` its result, `.error(…)` its error, asserted to be one. `creating(name)`: called as Docker
+    is asked to make a container of that name, before it does; it may take its time."""
 
-    def __init__(self, tmp: Path, *, environ: dict | None = None, open_: bool = True, **docker):
+    def __init__(self, tmp: Path, *, environ: dict | None = None, open_: bool = True, creating=None, **docker):
         self.sb = Sandbox(tmp)
         self.docker: FakeDocker = self.sb.docker(**docker)
+        if creating is not None:
+            fake_engine.stop(self.sb.env["DOCKER_HOST"])
+            self.sb.env["DOCKER_HOST"] = fake_engine.serve(
+                lambda name, body: creating(name) or fake_engine.fake_docker_create(self.docker.dir, name, body), self.docker.dir)
         (tmp / "docker.py").write_text(DOCKER % str(REPO / "tests/stubs/fake_docker.py"))
         self.sb.stub("docker", f'exec "{sys.executable}" "{tmp / "docker.py"}" "$@"\n')
         self.env = self.sb._env(environ or {})

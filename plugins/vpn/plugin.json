@@ -4,6 +4,7 @@
   "description": "Connects the container to private networks through VPN services, each listed in Services with its type: a NetBird mesh (the container enrols as a peer of its own with a single-use setup key minted on the host from a netbird-pat, which never enters the sandbox) or a Cisco AnyConnect server such as vpn.thm.de (the host logs in with an anyconnect-password and hands the container only the session cookie; split tunnel only, the session logged out when the run ends).",
   "scope": "project",
   "priority": 5,
+  "hostPackages": ["openconnect"],
   "enabledBy": "settings",
   "requiredEnv": [],
   "authTypes": {

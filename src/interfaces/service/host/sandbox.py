@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 
 from services.sandbox.host.holder import PLAN_VARIABLE  # noqa: F401  where a run's process finds its plan
+from services.sandbox.host.planned import FURTHER, HERE  # noqa: F401  what a plan's text says for its directory; where in it what is renewed lies
 from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
                                             pictures)  # hears a refusal as, and checks a first message with
 
@@ -210,7 +211,7 @@ class RunSandbox:
                  executor: list | None = None, plan: dict | None = None) -> dict:
         """Opens the run (SVC-34), its job executor started where `executor` names the driver interface's
         command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory, "plan"?: where the files of
-        the run's plan, `plan` ({files, paths}: USR-03), lie for the run's jobs}."""
+        the run's plan, `plan` ({files, paths, follow?, user?}: USR-03, USR-13), lie for the run's jobs}."""
         return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor, plan=plan)
 
     def hold_run(self, run: str) -> interface.Stream:

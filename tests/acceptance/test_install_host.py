@@ -51,6 +51,20 @@ def test_inst_10_install_host_refuses_to_run_without_root(host):
     assert file_hosts(host) == before
 
 
+@pytest.mark.parametrize("user", ["root", "toor"])
+def test_INST_10_install_host_for_a_user_whose_uid_is_0_refuses_and_changes_nothing(host, user):
+    """INST-10: `--user root`, and another name for uid 0: exit status 1, a message that says to name an ordinary user, and nothing changed, not even the packages: the sandbox's containers
+    run as that user (SEC-110)."""
+    host.root()
+    host.cache("2GB")
+    host.without("jq")
+    before = file_hosts(host)
+    done = host.install_host(user=user)
+    assert done.returncode == 1, f"INST-10: exit status {done.returncode}\n{done.stdout}{done.stderr}"
+    assert re.search(r"❌ install-host\.sh: .*ordinary user", done.stderr), f"INST-10: {done.stderr}"
+    assert changes(done) == [] and file_hosts(host) == before, f"INST-10: it changed something: {changes(done)}"
+
+
 # --- INST-11 ---------------------------------------------------------------------------------------
 
 def test_inst_11_install_host_installs_what_the_sandbox_needs_for_name(host, tmp_path):

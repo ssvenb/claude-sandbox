@@ -3,7 +3,7 @@ Services › SVC-53..SVC-56, SVC-66, Agents › AGT-79, and Settings › SET-86 
 where its record keeps none).
 
 Through the web UI's delete of a run's last session (DELETE /api/sessions/{id}, WEB-104), in a HOME of
-the test's own where the services run as their units start them (the polling service among them, from
+the test's own where the services run as their containers start them (the polling service among them, from
 a checkout of the test's own holding a plugin `lister` whose source lists what the test says): the run
 itself was created by the driver interface's run of that checkout (on the stand-in docker), which
 leaves its record at ~/.local/state/claude-sandbox/runs/<RUN_ID>.json; its session in the web server

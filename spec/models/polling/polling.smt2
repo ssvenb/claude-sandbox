@@ -273,7 +273,7 @@
 (clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
 (clause POLL-27@a31a6a2f0f34 (= ev e-gone) (view dropped) (subscribers told-gone))
 (not-modelled POLL-04@42c98eed80b0 "which configuration a catalog reads (without a role): the tokens model's configuration of a view (SPEC-32), no outcome here")
-(clause POLL-05@5148e8a266a3 (= ev e-change) (catalog-anew before-calls))
+(clause POLL-05@fe2032b94874 (= ev e-change) (catalog-anew before-calls))
 (clause POLL-06@3e3378edfbe6 wanted-sooner (every wanted))
 (clause POLL-06@3e3378edfbe6 (and in-sched (not wanted-sooner)) (every own))
 (clause POLL-07@789f7b855c82 (and in-sched want-made conn-open) (want lasts))

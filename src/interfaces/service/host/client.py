@@ -9,7 +9,7 @@ the sandbox's code reaches a service (SVC-47), the standard library alone.
 Each call is a connection of its own to the service's address (SVC-71), sealed with the key the caller's token gives
 there, by which the service proves that it is the user's (SEC-97, SEC-98): hello first, whose ops are checked against
 the call (SVC-49), then the request and its answer. A service that does not answer there within 10 s of the first try fails the call,
-naming the service, its address and its systemd user unit; the client never starts a daemon itself (SVC-08).
+naming the service, its address and where to look (look); the client never starts a daemon itself (SVC-08).
 One that goes before it answers fails it too, and it is not asked again (SVC-80). Each service offers typed
 wrappers on it, a function per op (SVC-48: the modules beside this one).
 
@@ -22,8 +22,8 @@ import os
 from pathlib import Path
 
 from services.interface import wire
-from services.interface.connection import WAIT, Connection, Gone, TimedOut, Unreachable, greet, result, unit  # noqa: F401  what a caller tells one that does not answer by
-from services.interface.wire import ADDRESSES, RUN_ID, TOKEN_VARIABLE, Error  # noqa: F401  the variable the services' addresses are in, what a
+from services.interface.connection import WAIT, Connection, Gone, TimedOut, Unreachable, greet, look, result  # noqa: F401  what a caller tells one that does not answer by
+from services.interface.wire import ADDRESSES, RUN_ID, SERVICES, TOKEN_VARIABLE, Error  # noqa: F401  the services' names, the variable the services' addresses are in, what a
 # caller checks a run's id with, and what it finds its token in
 
 TIMEOUT = 600.0  # seconds a call's answer may take, at most (SVC-81)
@@ -116,13 +116,13 @@ class Client:
         found = ops.get(op) if isinstance(ops, dict) else None
         if not isinstance(found, dict):
             raise Error("failed", f"the {self.service} service has no op {op} (its hello does not list it): "
-                                  f"it is of another version than this checkout; restart {unit(self.service)}")
+                                  f"it is of another version than this checkout: run ./install.sh")
         declared = found.get("args") or {}
         wrong = [a for a, v in args.items() if a not in declared or not _typed(v, declared[a].get("type"))]
         wrong += [a for a, d in declared.items() if d.get("required") and a not in args]
         if wrong:
             raise Error("failed", f"the {self.service} service's op {op} takes other args than this checkout's "
-                                  f"({', '.join(sorted(set(wrong)))}): restart {unit(self.service)}")
+                                  f"({', '.join(sorted(set(wrong)))}): run ./install.sh")
 
 
 class Line:

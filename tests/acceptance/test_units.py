@@ -64,6 +64,7 @@ def other_checkouts(host, system_unit=False):
     (dropins := host.user_units() / "a.service.d").mkdir()
     (dropins / "a-opt.conf").write_text("[Service]\nExecStart=\nExecStart=/elsewhere/drivers/a/serve.sh --opt v\n")
     system = 'case "$1 $2" in "cat a.service") exit 0 ;; esac\n' if system_unit else ""
+    host.session()  # root's part, and the services' stack, are there
     host.stub("systemctl", system + 'case "$1" in cat) exit 1 ;; esac\n')
     return unit, dropins / "a-opt.conf"
 
@@ -106,6 +107,7 @@ def test_inst_71_a_unit_whose_command_is_unchanged_is_not_restarted(host):
 
 def test_inst_74_no_user_session_each_unit_is_said_not_registered_and_the_run_goes_on(host):
     """INST-74: every unit, whatever its driver declares (no unit stops the run any more)."""
+    host.session()  # root's part, and the services' stack, are there
     no_systemd_user_session(host)
     root = drivers(host)
     done = host.install(root=root)

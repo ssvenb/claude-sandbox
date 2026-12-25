@@ -19,8 +19,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, manifest_file, new_block,
-                                 prepare, shown, strays)
+from acceptance.services import (ADDRESSES, SANDBOX, SANDBOX_UNIT, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays)
 
 FOLDER = ".local/state/claude-sandbox/sessions"
 
@@ -127,16 +126,9 @@ def test_INST_141_a_held_sessions_folder_is_under_HOME_whatever_XDG_STATE_HOME_s
 
 # --- INST-142 --------------------------------------------------------------------------------------
 
-def unit() -> str:
-    """The sandbox service's unit, as its service.json names it (SVC-02, SBX-07)."""
-    found = manifest(SANDBOX[0])
-    assert found is not None, f"SBX-07, SVC-02: {manifest_file(SANDBOX[0])} is missing: the session daemon is no unit"
-    return found["name"]
-
-
 def named(said: str) -> None:
     """SVC-08: the error names the sandbox service, its address and its unit."""
-    assert f"systemctl --user status {unit()}" in said, f"SVC-08: the error does not name the unit:\n{said}"
+    assert f"systemctl --user status {SANDBOX_UNIT}" in said, f"SVC-08: the error does not name the unit:\n{said}"
     where = shown(addresses(os.environ[ADDRESSES])["sandbox"])
     assert where in said, f"SVC-08: the error does not name the address {where}:\n{said}"
 
@@ -187,7 +179,6 @@ def test_INST_142_processes_of_one_HOME_with_different_XDG_STATE_HOME_reach_the_
     """INST-142: with the sandbox service's daemon answering for HOME, processes with other
     XDG_STATE_HOMEs (and one with none) use that one: a session one of them started is listed by the
     others, and no second session daemon runs."""
-    unit()
     user.serve()
     s = user.ask("start", user.home, "0a1b2c", xdg=elsewhere(user, "xdg-a"))
     for xdg in (elsewhere(user, "xdg-b"), None):

@@ -662,12 +662,35 @@ def host_files_of(types=None) -> list[dict]:
     return [f for f in host_files((_read(KERNEL) or {}).get("hostFiles")) if types is None or f.get("authType") in types]
 
 
+def user_files(env: dict, manifest: dict) -> list[dict]:
+    """USR-17: what the manifest of a run's agent declares in `userFiles`, as this run has it: [{path, kind, writes}], each path as it is written, with no
+    link on its way followed, since the agent's code names it so too. ValueError where it is not of that shape."""
+    found = []
+    for declared in manifest.get("userFiles") or []:
+        if not isinstance(declared, dict) or declared.get("kind") not in ("file", "directory") or not isinstance(declared.get("writes", []), list):
+            raise ValueError
+        path = env.get(declared.get("env") or "") or declared.get("default")
+        if path:
+            found.append({"path": str(expanded(env, path)), "kind": declared["kind"], "writes": list(declared.get("writes", []))})
+    return found
+
+
 def host_file(env: dict, declared: dict) -> Path:
     """Where a declared host file is (USR-03): its variable's value, else its default, a `~` that begins it HOME."""
     return expanded(env, env.get(declared["env"]) or declared.get("default") or "")
 
 
+DIRECTORY = re.compile(r"\$\{([A-Z_]+):-([^}]*)\}")  # what a declared place may begin with: a variable's directory, else the one named
+GCLOUD = "${CLOUDSDK_CONFIG:-~/.config/gcloud}"  # gcloud's
+
+
+def gcloud_dir(env: dict) -> Path:
+    return expanded(env, GCLOUD)
+
+
 def expanded(env: dict, path: str) -> Path:
+    """A path as it is written: a directory's variable (DIRECTORY) that begins it that one's, then a `~` that does HOME."""
+    path = DIRECTORY.sub(lambda m: env.get(m[1]) or m[2], path) if DIRECTORY.match(path) else path
     return Path(env.get("HOME") or Path.home(), path[2:]) if path.startswith("~/") else Path(path)
 
 

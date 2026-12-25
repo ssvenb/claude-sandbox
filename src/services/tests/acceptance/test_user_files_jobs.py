@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from acceptance import google_stub
+
 from support.harness import load
 
 from acceptance.services import ENVIRONMENT, Processes, UsersExecutor, alive, has_executor, holds, until
@@ -137,7 +139,7 @@ def replaced(path: Path, text: str) -> None:
 def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_and_of_no_other(executor, poll, tmp_path):
     """USR-05: a worker `user-files`, `ready`, is told to watch files (`{"watch": [path, …]}`), one of which is not there yet, nor its directory: each time
     one is written in place, replaced, removed or made, `{"changed": path, "version": …}` comes, naming that file, within 2 s, its version that of the
-    file as it is then, null where it is gone; of a file that is not watched, or that nobody touches, nothing is said."""
+    file as it is then, null where it is gone; one written or replaced again with what it held before counts as changed too; of a file that is not watched, or that nobody touches, nothing is said."""
     job = files_worker(poll)
     kept, still, late, other = tmp_path / "p.json", written(tmp_path / "still.json", "{}"), tmp_path / "made/later.json", tmp_path / "other.json"
     written(kept, "0")
@@ -149,7 +151,9 @@ def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_a
     assert until(lambda: written(kept, str(time.monotonic())) and times(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
     time.sleep(WITHIN + 0.5)  # what is still to come of those has
     steps = {"written in place": lambda: written(kept, "in place"), "replaced": lambda: replaced(kept, "replaced"), "removed": kept.unlink,
-             "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept), "made, and its directory": lambda: written(late, "x")}
+             "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept),
+             "written again with what it held": lambda: written(kept, kept.read_text()), "replaced by one that holds the same": lambda: replaced(kept, kept.read_text()),
+             "made, and its directory": lambda: written(late, "x")}
 
     def same_size(path):
         before = path.stat()
@@ -353,6 +357,37 @@ def test_USR_04_USR_11_a_get_looks_where_the_service_says_the_runs_driver_had_it
         assert (said["entry"]["serviceAccount"], said["host_files"]) == (account, {ADC: b64(f"{account} login")}), said
         said = asked(poll, job, {"get": "f", **given})
         assert (said["entry"]["serviceAccount"], said["files"]) == (account, {"credential": b64(f"file of {account}")}), said
+
+
+@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
+@pytest.mark.parametrize("kind", google_stub.KINDS)
+def test_USR_12_USR_04_a_federated_google_credential_comes_with_the_further_files_it_names(home, settings, poll, tmp_path, kind, held):
+    """USR-12, USR-04: a `gcp-service-account` entry whose credential (its credentialFile, or the user's application default credentials) is a federated one: with the entry, `more` has what each further file holds, in base64 by the path it is
+    named by: the subject token's; the certificate configuration, the named one or the one in gcloud's directory, with the certificate and the key it names and the trust chain; the same for one that goes on to a service account.
+    Asked again once they are renewed, the new ones. None of it is on a command line, in an environment or in what the executor says."""
+    google = google_stub.Google()
+    fed = google_stub.Federated(kind, tmp_path / "gcloud", google)
+    entry = {"type": "gcp-service-account"}
+    written(settings / "auth.json", json.dumps({"g": entry, "k": {"type": "api-key", "key": "k"}}))
+    if held == "its-credential-file":
+        written(settings / "auth-files/g/credential", fed.credential)
+    else:
+        written(tmp_path / "gcloud/application_default_credentials.json", fed.credential)
+    try:
+        with executing(home, poll, CLOUDSDK_CONFIG=str(tmp_path / "gcloud")) as ex, Processes() as seen:
+            job = files_worker(poll)
+            secrets = []
+            for _ in range(2):
+                said = asked(poll, job, {"get": "g"})
+                assert (said.get("files"), said.get("host_files")) == (({"credential": b64(fed.credential)}, {}) if held == "its-credential-file" else ({}, {ADC: b64(fed.credential)})), said
+                assert said.get("more") == {path: b64(text) for path, text in fed.files.items()}, f"USR-12: `more` has {sorted(said.get('more') or {})}, not {sorted(fed.files)}"
+                secrets.append(fed.secret)
+                fed.renew()
+            assert not asked(poll, job, {"get": "k"}).get("more"), "USR-12: an entry of another type comes with further files"
+            everywhere = "\n".join([*seen.lines, *seen.environs, ex.said()])
+        assert not [x for x in secrets if holds(everywhere, x)], "USR-12: a further file's secret is on a command line, in an environment or in a log"
+    finally:
+        google.close()
 
 
 # --- user-tree (AGS-03, SVC-43) ------------------------------------------------------------------------------------------

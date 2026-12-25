@@ -143,7 +143,7 @@ def test_UPX_29_an_entry_with_its_files_and_why_there_is_none(world):
     e = world.executor()
     e.files.gives = lambda name: {"get": name, "entry": {"type": "t"}, "files": {"credential": "eA=="}} if name == "k" else \
         {"get": name, "error": "no such entry"} if name == "none" else {"get": name}
-    assert world.files.get("k", "/settings", {"V": "/v"}) == {"entry": {"type": "t"}, "files": {"credential": "eA=="}, "host_files": {}}
+    assert world.files.get("k", "/settings", {"V": "/v"}) == {"entry": {"type": "t"}, "files": {"credential": "eA=="}, "host_files": {}, "more": {}}
     assert e.files.asked == [{"get": "k", "settings_dir": "/settings", "host_files": {"V": "/v"}}]
     with pytest.raises(jobs.Failed, match="no such entry"):
         world.files.get("none")

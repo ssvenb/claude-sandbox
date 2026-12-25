@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the plugin data service's daemon (REQUIREMENTS.md › Services › The plugin data service):
-one per user, its systemd user unit's command (service.json). It keeps what plugins keep on the host
+one per user, its container's command (service.json). It keeps what plugins keep on the host
 (the web UI's items they list, their own state) as entries, each a key and its data, each plugin's
 apart, in one of two scopes (DATA-01):
 
@@ -46,7 +46,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.interface import wire  # noqa: E402

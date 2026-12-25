@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the credentials service's daemon (REQUIREMENTS.md › Services › The credentials service):
-one per user, its systemd user unit's command (service.json). It hands each run's container its
+one per user, its container's command (service.json). It hands each run's container its
 short-lived credentials as a secret of the runtime port, `credentials/<run>`, each a value of it, which the driver
 interface has mounted read-only at /run/credentials (CRED-01), and answers the token interface (PLG-33).
 
@@ -36,7 +36,7 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import Repeated, get_logger, now_stamp  # noqa: E402

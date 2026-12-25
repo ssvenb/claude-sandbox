@@ -2,9 +2,10 @@
 # Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
-# units. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
-# install-host.sh's, run as root: this names what is missing and the command, and never runs it
-# nor calls sudo.
+# units; builds the image of the sandbox's services from this checkout and brings them up in containers
+# (install-host.sh set them up), and waits until each answers. What the host needs machine-wide
+# (packages, Docker, Sysbox, Docker's build cache) is install-host.sh's, run as root: this names what
+# is missing and the command, and never runs it nor calls sudo.
 #
 #   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
 #
@@ -27,7 +28,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"

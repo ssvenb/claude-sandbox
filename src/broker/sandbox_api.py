@@ -253,6 +253,10 @@ OPS = {
     # never one a container, running or stopped, uses (docker refuses that removal).
     "image.remove": {"ids": (_list(_str(IMAGE_ID, "image id")), REQUIRED)},
     "host.info": {},
+    # The services' stack (SEC-108): root's own compose file, and nothing of the caller's but the name of a service in it.
+    "stack.up": {},
+    "stack.restart": {"service": (_str(NAME, "service"), REQUIRED)},
+    "stack.status": {},
 }
 # The ops that stream: the caller's input in, the output out, then an exit status.
 STREAMS = {"sandbox.start", "sandbox.exec", "sandbox.logs", "image.build"}
@@ -468,7 +472,8 @@ INSPECT_CONTAINERS = ["inspect", "--type", "container"]
 INSPECT_IMAGES = ["image", "inspect"]
 INFO = ["info", "--format", "{{json .}}"]
 def images_argv(a):
-    return ["images", "--quiet", "--no-trunc", *(["--filter", f"label={INPUTS}"] if a["built"] else []),
+    # --all: an image that has lost its tag is among them, which Docker 29 leaves out otherwise (STK-13, INST-136).
+    return ["images", "--all", "--quiet", "--no-trunc", *(["--filter", f"label={INPUTS}"] if a["built"] else []),
             *([a["reference"]] if a["reference"] else [])]
 
 
@@ -1200,6 +1205,9 @@ class Executor:
     def removed(self, cid):
         pass
 
+    def stack(self):  # the services' stack (stack.py), which root's broker alone brings up
+        raise Refused("the services' stack is the Docker broker's, which install-host.sh sets up")
+
     def docker_inspect(self, cid):  # docker's own JSON of a container (not Docker.inspect, the API's)
         return json.loads(self.run([*INSPECT_CONTAINERS, cid]))[0]
 
@@ -1401,4 +1409,6 @@ class Executor:
             return {"removed": removed}
         if op == "host.info":
             return info(json.loads(self.run(INFO)))
+        if op.startswith("stack."):
+            return getattr(self.stack(), op.removeprefix("stack."))(**a)
         raise Refused(f"no operation {op!r}")

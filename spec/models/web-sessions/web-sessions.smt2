@@ -339,7 +339,7 @@
 (clause WEB-215@cf4eebcfc5bb (and (= event e-layout) (not lists)) (dropdown left-out))
 (clause WEB-216@b50baf24d261 (and pick pick-listed) (pick-answer applied))
 (clause WEB-217@ab88096fafe3 pick (roles-json unchanged))
-(clause WEB-218@c06632a8bac4 (and pick (not pick-listed)) (pick-answer refused-400))
+(clause WEB-218@ec909ff8c6a2 (and pick (not pick-listed)) (pick-answer refused-400))
 (clause WEB-219@5e22b596c9b8 (and resume (not offered)) (model-warning names-model))
 (clause WEB-219@5e22b596c9b8 (and resume (not offered) role-model) (runs-on role-model))
 (clause WEB-219@5e22b596c9b8 (and resume (not offered) (not role-model)) (runs-on agent-default))
@@ -361,6 +361,7 @@
 
 (not-modelled WEB-86@32dc3cd96549 "when the chat is shown: a standalone fact, cannot conflict")
 (not-modelled WEB-87@a5a374129b6b "what the boot shows: a standalone fact, cannot conflict")
+(not-modelled WEB-333@92e9ece4ed17 "how the chat marks a message that has not reached the agent: a standalone fact; that it reaches it is WEB-88's and the sandbox service's (SBX-44)")
 (clause WEB-88@ae0bfed3493a (and (= event e-early) chat) (early-input reaches-agent))
 
 ; --- › Side chats ------------------------------------------------------------------------------------------

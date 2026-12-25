@@ -25,6 +25,7 @@ from domain import (
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
 from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
+from support import plans
 from support.harness import REPO, checkout
 from support.harness import load
 from support.records import put_beside
@@ -346,7 +347,9 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
                       f'echo "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(held, "command", lambda *_: ["sleep", "30"])  # what a session's process is
+    (tmp_path / "run").write_text("exec sleep 30\n")
+    monkeypatch.setattr(held, "command", lambda *_: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
+    plans.stand_in(monkeypatch)  # of no project there is
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     listing = configured(tmp_path, monkeypatch)
     monkeypatch.setenv("HOME", str(session_daemon.home))  # whose sandbox service keeps the runs' records

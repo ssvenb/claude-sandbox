@@ -305,6 +305,8 @@ def fake_docker_create(directory, name, body):
         if os.path.exists(state):
             with open(state) as f:
                 kept = json.load(f)
+        if taken := next((c for c in kept if c["Name"] == "/" + name), None):
+            raise Answer(409, f'Conflict. The container name "/{name}" is already in use by container "{taken["Id"]}".')
         made = os.path.join(directory, "containers-made")  # an id is none of one before, removed or not
         number = int(open(made).read()) + 1 if os.path.exists(made) else len(kept) + 1
         with open(made, "w") as f:

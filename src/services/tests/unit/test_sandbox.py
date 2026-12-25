@@ -308,10 +308,11 @@ def test_SBX_31_asked_for_again_there_is_one_container(service, state, there, do
     asked.gone.set()
 
 
-def test_a_running_container_of_the_name_is_another_runs_and_left_alone(service):
-    """Whether there can be a second one of a name is the runtime's to say, and is said."""
-    service.there, service.fails = "running", {"workload.run": Failed("the name sandbox-0a1b2c is taken")}
-    assert "is taken" in ended(service, a_run()).events[-1]["failed"]["message"] and "remove" not in service.names()
+def test_INST_01_a_running_container_of_the_name_is_another_runs_and_left_alone(service):
+    """Refused in words that say what to do, before an image is built."""
+    service.there = "running"
+    [failed] = ended(service, a_run()).events
+    assert "sandbox-0a1b2c already runs for another run of this id" in failed["failed"]["message"] and service.names() == ["inspect"]
 
 
 def test_a_container_that_was_removed_has_ended_as_one_that_is_killed(service):

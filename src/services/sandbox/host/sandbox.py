@@ -284,9 +284,10 @@ class Carried:
                 raise Gone()
         state, there = self.run.state.get("container"), self._there()
         if state is None or state == "starting" and (there is None or there["state"] == "waiting"):
-            # One that a run before left, or that was made as the daemon went and not started; not one that runs, which is another run's: the
-            # runtime says that the name is taken.
-            if there is not None and there["state"] != "running":
+            if there is not None:  # one that a run before left, or that was made as the daemon went and not started
+                if there["state"] == "running":  # left alone
+                    raise Error("failed", f"the container {self.name} already runs for another run of this id, in another directory or project: "
+                                          "stop that run first, or start this one under another run id")
                 self.ask("workload.remove", {"name": self.name})
             status = self._started()
             if status:

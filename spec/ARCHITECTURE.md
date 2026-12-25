@@ -516,6 +516,12 @@ it made the container; one that is there is started or attached to, and one that
 service went: the run's process asks again each second, with what it has of each output. It hands on no end of input ([why](#no-end-of-input)). The op takes the place of `container`,
 the container program and its lock.
 
+**One run id, one agent container.** The agent's container is named `sandbox-<RUN_ID>` after the run id alone, while a run is its run id and its project, project
+group or directory (INST-01). So two runs with one run id are two runs, each with a session and an id on the services of its own, but they never run at the same time: while the
+container of one runs, the sandbox service refuses the other, before its job starts, with `the container sandbox-<RUN_ID> runs already: it is another run's` (INST-147).
+A refused run owns no container of that name: neither its end nor a stop of its session removes the one that runs. The volumes and the run's record
+are named after the run id alone too, which is why the refusal comes before any of them is touched.
+
 **What the driver asks for beside the sessions and the run**: six more ops of the driver alone, each with its wrapper in the service client.
 
 | Op | Takes → answers |

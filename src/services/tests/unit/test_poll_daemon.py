@@ -437,7 +437,7 @@ def test_no_service_answering_fails_naming_its_unit_and_starts_none(env, home):
     c = poll_client.Client(env=env)
     c.wait = 0.5
     began = time.monotonic()
-    with pytest.raises(poll_client.Failed, match="systemctl --user status claude-sandbox-poll.service") as e:
+    with pytest.raises(poll_client.Failed, match="sudo journalctl -t claude-sandbox-poll") as e:
         c.get("p")
     assert time.monotonic() - began >= 0.5 and "%s:%s" % address_of(home, "poll") in str(e.value)
     with pytest.raises(OSError):

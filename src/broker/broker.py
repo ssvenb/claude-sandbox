@@ -23,6 +23,8 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     (SEC-105): an address block of its own from --network-range, no IPv6, and closed to all but its members unless it
     is to be open; read back before the broker answers, and removed where it is not so. No container is made
     on Docker's shared bridge.
+  - The services' stack (stack.up, stack.restart, stack.status): root's compose file alone, with nothing of the caller's
+    but a service's name (stack.py, SEC-108).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
   - Mounts (SOURCES): an absolute, normalized path under one of the allowed roots (the caller's
@@ -34,18 +36,15 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned: the host's CA
     certificates) is mounted read-only, whoever owns it.
 
-It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it and
-sandbox_api.py to a root-owned directory, so nothing the user may write is ever run as root.
+It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
+sandbox_api.py, mounts.py and stack.py to a root-owned directory, so nothing the user may write is ever run as root.
 """
 from __future__ import annotations
 
 import argparse
-import ctypes
-import errno
 import fcntl
 import json
 import os
-import posixpath
 import pwd
 import queue
 import secrets
@@ -59,8 +58,10 @@ import termios
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sandbox_api, root's copy beside it
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 import sandbox_api as api  # noqa: E402
+import stack  # noqa: E402
+from mounts import Sources, bind, unbind  # noqa: E402
 from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noqa: E402
 
 SOCKET = "/run/claude-sandbox/broker.sock"
@@ -70,88 +71,6 @@ SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.
 
 
 # --- mount sources ----------------------------------------------------------------------------
-
-def normalized(path):
-    if not path.startswith("/") or "\0" in path:
-        raise Refused(f"mount source {path!r}: not an absolute path")
-    norm = posixpath.normpath(path)
-    if norm.startswith("//") or norm not in (path, path.rstrip("/")):
-        raise Refused(f"mount source {path!r}: not a normalized path")
-    return norm
-
-
-def open_nofollow(path):
-    """`path` opened O_PATH, component by component, refusing a symlink anywhere on the way. The
-    caller's renames after this do not matter: the descriptor is the file that was found."""
-    fd = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-    parts = [p for p in path.split("/") if p]
-    try:
-        for n, part in enumerate(parts):
-            last = n == len(parts) - 1
-            try:
-                nfd = os.open(part, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (0 if last else os.O_DIRECTORY),
-                              dir_fd=fd)
-            except OSError as e:
-                raise Refused(f"mount source {path!r}: {os.strerror(e.errno)}"
-                              + (" (a symlink on the way)" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "")) from None
-            os.close(fd)
-            fd = nfd
-        if stat.S_ISLNK(os.fstat(fd).st_mode):
-            raise Refused(f"mount source {path!r}: a symlink")
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
-
-
-def within(path, root):
-    return path == root or path.startswith(root.rstrip("/") + "/")
-
-
-class Sources:
-    """Where a caller may mount from: `roots` as spelled → as they really are (resolved once, by
-    root), and `read_only`, exact root-owned paths mounted read-only."""
-
-    def __init__(self, roots, read_only=()):
-        self.roots = {r: os.path.realpath(r) for r in roots}
-        self.read_only = {posixpath.normpath(p): os.path.realpath(p) for p in read_only}
-
-    def open(self, path, uid):
-        """(descriptor, read-only?) of an allowed source, or Refused."""
-        norm = normalized(path)
-        if norm in self.read_only:
-            return open_nofollow(self.read_only[norm]), True
-        for spelled, real in self.roots.items():
-            if within(norm, spelled):
-                fd = open_nofollow(real + norm[len(spelled.rstrip("/")):])
-                st = os.fstat(fd)
-                kind = stat.S_IFMT(st.st_mode)
-                if st.st_uid != uid or kind not in (stat.S_IFDIR, stat.S_IFREG, stat.S_IFSOCK):
-                    os.close(fd)
-                    raise Refused(f"mount source {path!r}: " + ("not yours" if st.st_uid != uid
-                                                                  else "not a directory, file or socket"))
-                return fd, False
-        raise Refused(f"mount source {path!r}: outside the directories the broker mounts from "
-                      f"({', '.join(sorted(self.roots))})")
-
-
-libc = None
-
-
-def bind(fd, target):
-    """The open file `fd` bind-mounted onto `target`: through /proc/self/fd, which the kernel
-    follows to that very file, never to a path."""
-    global libc
-    libc = libc or ctypes.CDLL(None, use_errno=True)
-    if libc.mount(f"/proc/self/fd/{fd}".encode(), target.encode(), None, 4096, None) != 0:  # MS_BIND
-        raise Refused(f"cannot stage a mount: {os.strerror(ctypes.get_errno())}")
-
-
-def unbind(target):
-    global libc
-    libc = libc or ctypes.CDLL(None, use_errno=True)
-    libc.umount2(target.encode(), 2)  # MNT_DETACH
-
 
 class Stage:
     """One sandbox.create's staged mounts, under the root-only stage directory: what docker is
@@ -434,6 +353,9 @@ class Connection(api.Executor):
     def removed(self, cid):
         self.broker.release_for(cid)
 
+    def stack(self):
+        return self.broker.stack(self.owner)
+
     # the request
     def serve(self):
         try:
@@ -477,11 +399,15 @@ def peer_uid(conn):
 
 class Broker:
     def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET,
-                 network_range=api.RANGE):
+                 network_range=api.RANGE, stack_file=stack.FILE):
         self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
         self.stage_dir, self.binding = stage_dir, binding
         self.network_range = api.network_range(network_range)
+        self.stack_file = stack_file
         self.lock = threading.Lock()
+
+    def stack(self, uid):
+        return stack.Stack(uid, file=self.stack_file, docker=self.docker)
 
     def prepare(self):
         """The stage directory: root's alone, and emptied of what a broker before this one left."""

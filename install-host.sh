@@ -4,7 +4,7 @@
 #   sudo ./install-host.sh --user NAME [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
 #                          [--network-range CIDR]
 #
-#   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
+#   --user NAME           who runs the sandboxes, an ordinary user: through Docker's broker, set up for them
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #                         (running containers leave Sysbox as it is, and that is said)
@@ -12,11 +12,13 @@
 #   --network-range CIDR  where the containers' networks get their addresses: IPv4, /12 to /20, no route of this
 #                         host in it. Without it: the range an earlier run set, else 10.213.0.0/16
 #
-# It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
+# It installs git, jq, curl and python3 with the system's package manager, Docker Engine and its compose plugin with
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
-# (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
-# NAME runs sandboxes through it rather than the docker group. A Docker Engine older than 28.0 stops it.
+# (src/broker/, copied to a root-owned directory, on a systemd socket only NAME may open): NAME runs sandboxes
+# through it rather than the docker group. It writes the compose file of the services' stack for NAME
+# (/etc/claude-sandbox/compose.yml) and a system unit that brings the stack up at each boot; ./install.sh builds the
+# image the stack runs. A Docker Engine older than 28.0 stops it.
 # It restarts Docker only right after finding no container running: with some, Sysbox and the build
 # cache are left as they are, and said.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
@@ -27,7 +29,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
@@ -55,6 +57,8 @@ WARNED=0
 [ "$(id -u)" = 0 ] || die "install-host.sh needs root: sudo $0 --user ${USER_NAME:-$(id -un)}"
 [ -n "$USER_NAME" ] || { echo "--user is required." >&2; usage 1 >&2; }
 id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
+# The sandbox's containers run as NAME: as root, what gets out of one would be root on this host (INST-10, SEC-110).
+[ "$(id -u "$USER_NAME")" != 0 ] || die "--user $USER_NAME is root (uid 0): name an ordinary user, whom the sandboxes' containers run as."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
 
@@ -62,7 +66,8 @@ id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 # runs here (INST-81). Read with the system's python3, which a host without it gets in the packages
 # below first.
 installer="$here/src/interfaces/driver/host/installer.py"
-read_manifests() { python3 -I "$installer" check "$here" || exit 1; }
+# -B: root leaves no bytecode in NAME's checkout, where NAME could not remove or renew it (INST-16).
+read_manifests() { python3 -I -B "$installer" check "$here" || exit 1; }
 if have python3; then read_manifests; manifests_read=1; else manifests_read=0; fi
 
 step "Packages"
@@ -92,6 +97,13 @@ else
   curl -fsSL https://get.docker.com | sh && have docker || die "Docker's install script failed: see the error above."
   ok "docker (installed)"
 fi
+# The services' stack is a compose project (INST-08).
+if docker compose version >/dev/null 2>&1; then ok "docker compose"
+else
+  { ! have apt-get || apt-get update -q; } && pkg_install docker-compose-plugin && docker compose version >/dev/null 2>&1 ||
+    die "Docker's compose plugin is missing (docker compose version), which the sandbox's services need: install Docker's package docker-compose-plugin (https://docs.docker.com/compose/install/linux/) and run this again."
+  ok "docker compose (installed)"
+fi
 # Nothing but packages is changed yet: what stops it here leaves the host as it was (INST-145, INST-146).
 engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || engine=
 if ! [[ "$engine" =~ ^[0-9]+ ]]; then
@@ -103,7 +115,7 @@ fi
 
 step "The address range of the containers' networks"
 unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
-range=$(python3 -I "$here/src/broker/network_range.py" "$unit_dir/claude-sandbox-broker.service" ${NETWORK_RANGE+"$NETWORK_RANGE"}) || exit 1
+range=$(python3 -I -B "$here/src/broker/network_range.py" "$unit_dir/claude-sandbox-broker.service" ${NETWORK_RANGE+"$NETWORK_RANGE"}) || exit 1
 ok "$range"
 
 # The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
@@ -187,12 +199,9 @@ write_if_changed() {
   local tmp
   tmp=$(mktemp)
   cat >"$tmp"
-  if cmp -s "$tmp" "$1"; then rm -f "$tmp"; else mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
+  if [ ! -L "$1" ] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; else mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
 }
-if [ "$USER_NAME" = root ]; then
-  ok "root runs Docker itself: no broker"
-  range_unset
-elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
   warn "No systemd here, so no Docker broker: $USER_NAME needs the docker group, which is root on this host."
   range_unset
   if in_docker_group; then ok "$USER_NAME is in the docker group"
@@ -201,8 +210,7 @@ elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ];
 else
   CHANGED=0
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
-  write_if_changed "$broker_dir/broker.py" <"$here/src/broker/broker.py"
-  write_if_changed "$broker_dir/sandbox_api.py" <"$here/src/broker/sandbox_api.py"
+  for file in broker.py sandbox_api.py mounts.py stack.py; do write_if_changed "$broker_dir/$file" <"$here/src/broker/$file"; done
   write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
 # install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.
 [Unit]
@@ -239,6 +247,42 @@ UNIT
     systemctl is-active --quiet claude-sandbox-broker.socket || systemctl enable --now claude-sandbox-broker.socket
     ok "Docker broker for $USER_NAME"
   fi
+
+  # The services' stack (ARCHITECTURE.md, The stack): root's compose file for NAME, written anew from this copy's template,
+  # and the unit that brings it up at each boot (STK-02, STK-03). It is not brought up here: ./install.sh builds its image.
+  CHANGED=0
+  compose_dir=${SANDBOX_COMPOSE_DIR:-/etc/claude-sandbox}
+  user_home=$(getent passwd "$USER_NAME" | cut -d: -f6)
+  compose=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$user_home" "$range") ||
+    die "the compose file of the services' stack could not be made (see above)."
+  mkdir -p "$compose_dir" && chmod 755 "$compose_dir"
+  write_if_changed "$compose_dir/compose.yml" <<<"$compose"
+  COMPOSE_CHANGED=$CHANGED CHANGED=0
+  write_if_changed "$unit_dir/claude-sandbox-stack.service" <<UNIT
+# install-host.sh's: claude-sandbox's services (src/broker/stack.py), in containers, for $USER_NAME.
+[Unit]
+Description=claude-sandbox's services, for $USER_NAME
+Requires=docker.service
+After=docker.service remote-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$(command -v python3) -I $broker_dir/stack.py up
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if [ "$CHANGED" = 1 ]; then
+    systemctl daemon-reload
+    systemctl enable claude-sandbox-stack.service
+  else
+    systemctl is-enabled --quiet claude-sandbox-stack.service || systemctl enable claude-sandbox-stack.service
+  fi
+  if [ "$CHANGED$COMPOSE_CHANGED" = 00 ]; then ok "The services' stack for $USER_NAME ($compose_dir/compose.yml)"
+  else ok "The services' stack for $USER_NAME (set up: $compose_dir/compose.yml; ./install.sh brings it up)"
+  fi
+
   if ! in_docker_group; then ok "$USER_NAME is not in the docker group"
   elif [ "$REMOVE_FROM_DOCKER_GROUP" = 1 ]; then
     gpasswd -d "$USER_NAME" docker >/dev/null && ok "$USER_NAME taken out of the docker group (it applies at their next login)"

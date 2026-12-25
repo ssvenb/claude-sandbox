@@ -175,7 +175,7 @@ def test_a_run_is_ready_where_each_service_answers_its_open_run_the_credentials_
         return real[self.service]
     monkeypatch.setattr(Client, "hello", hello)
     env = {"HOME": str(tmp_path)}
-    with pytest.raises(Die, match="claude-sandbox-agent.service"):
+    with pytest.raises(Die, match="sudo journalctl -t claude-sandbox-agent"):
         plugin_data.ready(env, "0a1b2c-00000000")
     assert asked == ["credentials", "plugin-data", "agent"]
     away.clear()

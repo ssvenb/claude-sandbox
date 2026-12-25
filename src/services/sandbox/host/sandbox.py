@@ -12,7 +12,7 @@ import threading
 import time
 
 from common.host import SANDBOX, Repeated, warning
-from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
+from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, HOST_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
                                       OWNER, inputs as image_inputs, tag as image_tag)
 from orchestration.host.runtime import NotFound, PortError, Runtime
 from services.interface.wire import Error
@@ -153,6 +153,8 @@ def remove_old(ask, env: dict, known: dict, tell) -> None:
             labels = i["labels"]
             if labels.get(OWNER, mine) != mine:
                 continue  # another user's
+            if HOST_LABEL in labels:
+                continue  # the services' own: install.sh's to remove (STK-13)
             owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))
             if None in owner or image_tag(*owner) not in i["names"] \
                     or owner[1:] != owner_of(env)[1:3] and not still_there(known, *owner[1:], labels.get(FILE_LABEL, "")):

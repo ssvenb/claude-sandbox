@@ -75,7 +75,7 @@ def test_an_agent_service_that_does_not_answer_is_a_hook_failed_naming_its_unit(
     from interfaces.service.host.client import Client
     monkeypatch.setattr(Client, "__init__", lambda self, service, token=None, env=None, wait=0, timeout=600.0, _real=Client.__init__:
                         _real(self, service, token, env, 0, timeout))
-    with pytest.raises(agents.HookFailed, match="systemctl --user status claude-sandbox-agent.service"):
+    with pytest.raises(agents.HookFailed, match="sudo journalctl -t claude-sandbox-agent"):
         agents.signed_in("a", services_home.env)
 
 

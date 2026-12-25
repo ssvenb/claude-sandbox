@@ -1,5 +1,5 @@
 {
-  "name": "claude-sandbox-credproxy.service",
+  "name": "credproxy",
   "description": "claude-sandbox credential proxy (each run's route sets, their credentials added on the host)",
   "command": "host/daemon.py",
   "port": 17814,

@@ -83,7 +83,7 @@ def test_a_refusal_is_raised_as_a_driver_catches_it(service, kind, raised):
 def test_a_service_that_is_not_there_is_failed_and_one_that_goes_before_it_answers_hung(services_home, stand_in):
     client = poll.Client(HELLO, services_home.env)
     client.wait = 0
-    with pytest.raises(poll.Failed, match="systemctl --user status claude-sandbox-poll.service") as e:
+    with pytest.raises(poll.Failed, match="sudo journalctl -t claude-sandbox-poll") as e:
         client.get("p")
     assert not isinstance(e.value, poll.Hung)
     stand_in("poll", lambda request: None)

@@ -223,6 +223,8 @@ class Printed:
 class Sandbox(Service):
     """The sandbox service: the sessions, and each open run's spec and job."""
 
+    ON_HOST = True  # it starts a run's processes, in systemd scopes: a user unit until stage 4's part 4.3b
+
     def __init__(self):
         super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False), "executor": ("array", False),
                                              "plan": ("object", False)},

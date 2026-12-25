@@ -1,5 +1,5 @@
 {
-  "name": "claude-sandbox-agent.service",
+  "name": "agent",
   "description": "claude-sandbox agent service (what a plugin has for the agent and the agent for a plugin, per run; the agents' per-run home copies)",
   "command": "host/daemon.py",
   "port": 17811,

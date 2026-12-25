@@ -13,7 +13,8 @@ set -euo pipefail
 python=$1 file=${2:-/etc/docker/daemon.json}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-new=$("$python" -I "$here/image.py" configure-cache "$file") || exit 2
+# -B: root leaves no bytecode in the checkout it runs from (INST-16).
+new=$("$python" -I -B "$here/image.py" configure-cache "$file") || exit 2
 if [ -z "$new" ]; then
   echo "Docker's build cache keeps 40GB or more ($file)"
   exit 0

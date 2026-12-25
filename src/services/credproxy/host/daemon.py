@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the credential proxy's daemon (REQUIREMENTS.md › Services › The credential proxy): one per
-user, its systemd user unit's command (service.json), on the service interface (services/interface).
+user, its container's command (service.json), on the service interface (services/interface).
 Its control is on the service interface, its data plane stays HTTP over unix sockets (UPX-03, AGT-10):
 
     serve(name, routes, env)   a run's plugin or agent: the route set `name` of the caller's run
@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from services.credproxy.host import proxy  # noqa: E402

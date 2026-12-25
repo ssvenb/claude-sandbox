@@ -241,8 +241,3 @@ def test_DATA_13_a_plugin_is_told_its_runs_and_whether_each_is_open_nothing_of_a
     with pytest.raises(Error, match="it is a plugin's") as e:  # DATA-11: an agent of a plugin's name has no entries
         svc.as_("agent:keeper").runs()
     assert e.value.kind == "refused"
-
-
-def test_the_client_names_the_plugin_data_services_unit_from_its_folder():
-    assert service_client.unit("plugin-data") == "claude-sandbox-plugin-data.service"
-    assert service_client.unit("credentials") == "claude-sandbox-credentials.service"

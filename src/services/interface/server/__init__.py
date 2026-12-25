@@ -8,13 +8,13 @@ the callers that may call it, and has `serve()` do the rest:
     def put(call, name, data):        # call.caller: who asks (Caller); call.run: their run (Run)
         ...                           # return the result, or raise Error(kind, message)
 
-    service.main()                    # the environment file, the directories, the key; then serves
+    service.main()                    # the directories, the key; then serves
 
 What it does for every service:
 
-  - starts only where the host services' environment file (SVC-07), its directory and the state
-    directory above it (SVC-11) and the user's service key (SVC-30) are safe, and listens on its
-    address alone (SVC-71, SVC-12), a loopback one (SEC-96) that nothing else uses (SVC-74);
+  - starts only where its directory and the state directory above it (SVC-11) and the user's service key (SVC-30) are
+    safe, and listens at its manifest's port alone (SVC-71), on its own container's networks (SVC-12), where nothing
+    else does (SVC-74);
   - does each connection's handshake with the key of the caller it names (SEC-97, sealed.py), and ends one that does none
     within 10 s (SEC-102), begins none (SVC-75) or has a key that is not that caller's (SVC-28), unanswered;
   - answers a connection's requests in their order, hello first (SVC-14, SVC-15), ping (SVC-16), a request that
@@ -34,7 +34,6 @@ Plugin or agent code it starts none of: jobs.py hands each such call to a job ex
 from __future__ import annotations
 
 import errno
-import ipaddress
 import json
 import os
 import shutil
@@ -47,7 +46,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from common.host import SANDBOX, get_logger
+from common.host import DEBUG_ENV, SANDBOX, get_logger
 
 from .. import sealed, wire
 from ..wire import Error
@@ -60,13 +59,14 @@ WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
 RESTARTED = 30.0  # seconds it does after the daemon started (SVC-37)
 KNOWN = 10.0  # seconds a connection has to do its handshake (SEC-102)
-IN_USE = 5.0  # seconds an address that is in use is tried for (SVC-74)
+IN_USE = 5.0  # seconds a port that is in use is tried for (SVC-74)
+EVERY = "0.0.0.0"  # every address of the container a service runs in: a name leads its callers to one of its networks (SVC-12)
 LOOK = 0.2  # seconds between two looks of a stream at whether its client or its run is gone
 RUNS = {"runs": ("record", 1)}  # the open runs, by id, in the namespace of each service that keeps something (SVC-37)
 
 
 class Refused(Exception):
-    """Why a service daemon does not start (SVC-07, SVC-11, SVC-30)."""
+    """Why a service daemon does not start (SVC-11, SVC-30, SVC-74)."""
 
 
 class Ending(Error):
@@ -191,8 +191,14 @@ def hung_up(conn) -> bool:
 
 
 def version() -> str:
-    """LOG-20: the commit of the checkout the daemon runs from (`unknown` where git cannot say)."""
+    """LOG-20: the commit the host image was built from, which lies beside its code (STK-05); of a daemon that runs from a
+    checkout itself, the checkout's (`unknown` where git cannot say)."""
     import subprocess
+    try:
+        if built := Path(f"{SANDBOX}.commit").read_text().strip():
+            return built[:12]
+    except (OSError, ValueError):
+        pass
     try:
         done = subprocess.run(["git", "-C", str(SANDBOX), "rev-parse", "--short=12", "HEAD"], capture_output=True,
                               text=True, timeout=10, stdin=subprocess.DEVNULL)
@@ -202,6 +208,18 @@ def version() -> str:
 
 
 # --- the checks before it listens ----------------------------------------------------------------------
+
+def debug_asked(home: Path) -> bool:
+    """SVC-07: whether the user's environment file asks for debug lines (LOG-12), all a service in a container takes of it: one that
+    is not there, or no file, asks for none."""
+    try:
+        fd = os.open(home / ENVIRONMENT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:
+            said = [line.partition(b"=")[2] for line in f.read().split(b"\n") if line.startswith(DEBUG_ENV.encode() + b"=")]
+    except OSError:
+        return False
+    return said[-1:] == [b"debug"]
+
 
 def read_environment(home: Path) -> dict:
     """The host services' environment file's names (INST-90): Refused where it is missing (INST-91),
@@ -236,8 +254,8 @@ def read_environment(home: Path) -> dict:
 
 
 def take_environment(home: Path, environ=None) -> dict:
-    """SVC-07 (as INST-90): the file's PATH and settings over those inherited; a setting the file
-    lacks unset."""
+    """The file's PATH and settings over those inherited (as INST-90), a setting the file lacks unset: of a service that is a
+    process of the host (ON_HOST)."""
     environ = os.environ if environ is None else environ
     values = read_environment(home)
     for name in ENVIRONMENT_NAMES[1:]:
@@ -291,17 +309,6 @@ def read_key(home: Path) -> bytes:
         raise Refused(str(e)) from None
 
 
-def loopback(address: wire.Address) -> list[str]:
-    """SEC-96: what the address's host is or resolves to, loopback addresses alone; Refused otherwise."""
-    try:
-        found = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(address.host, address.port, type=socket.SOCK_STREAM)))
-    except OSError as e:
-        raise Refused(f"{address} ({wire.ADDRESSES}) is no address of this machine: {e.strerror or e}") from None
-    if not all(ipaddress.ip_address(ip.partition("%")[0]).is_loopback for ip in found):
-        raise Refused(f"{address} ({wire.ADDRESSES}) is no loopback address: a service listens on this machine's own alone")
-    return found
-
-
 # --- the service ---------------------------------------------------------------------------------------
 
 class Service:
@@ -311,6 +318,8 @@ class Service:
     subclasses it, or sets `opened`, `closing` and `forgetting`, to act on a run's opening (or its taking
     back after a restart: `restored`), its closing (SVC-35) and its deletion for good (SVC-36). What it keeps
     it keeps in its `namespace`, asked through `kept`; one with `has_jobs` has a job executor run them (`jobs`)."""
+
+    ON_HOST = False  # a process of the host, not of a container of the stack: the sandbox service, until stage 4's part 4.3b
 
     def __init__(self, name: str, run_args: dict | None = None, log=None, has_jobs: bool = False):
         self.name = name
@@ -323,7 +332,7 @@ class Service:
         self.key = b""
         self.home = wire.home()
         self.dir: Path | None = None
-        self.address: wire.Address | None = None
+        self.address: wire.Address | None = None  # its manifest's port, unless whoever serves it in their own process (a test) gives another
         self.store = None  # its namespace of the storage port, once it starts (namespace)
         self.server: socket.socket | None = None
         self.stopping = threading.Event()
@@ -828,45 +837,39 @@ class Service:
     # --- the daemon -------------------------------------------------------------------------------
 
     def bind(self) -> None:
-        """SVC-12, SVC-74: the service's address alone taken, tried for IN_USE seconds where something else listens
+        """SVC-12, SVC-74: the port taken, on every address of the service's own container, whose published port is on loopback alone
+        (STK-10); of a process of the host, on loopback (SEC-96). Tried for IN_USE seconds where something else listens
         there; nobody is answered there before listen()."""
         until = time.monotonic() + IN_USE
-        hosts = loopback(self.address)
         while True:
-            for host in hosts:
-                server = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
-                try:
-                    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # what a daemon before it left closing is no use of it
-                    server.bind((host, self.address.port))
-                    self.server = server
-                    return
-                except OSError as e:
-                    server.close()
-                    why = e
-                    if e.errno == errno.EADDRINUSE:  # not to be had on its other address: a client may reach this one first
-                        break
-            if why.errno != errno.EADDRINUSE:
-                raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {why.strerror}")
+            server = socket.socket()
+            try:
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # what a daemon before it left closing is no use of it
+                server.bind((wire.HOST if self.ON_HOST else EVERY, self.address.port))
+                self.server = server
+                return
+            except OSError as e:
+                server.close()
+                if e.errno != errno.EADDRINUSE:
+                    raise Refused(f"it cannot listen at port {self.address.port}: {e.strerror}") from None
             if time.monotonic() >= until:
-                raise Refused(f"{self.address} is in use: end what listens there, or give the {self.name} service another "
-                              f"address in {wire.ADDRESSES} (./install.sh writes it for every service)")
+                raise Refused(f"port {self.address.port} is in use: end what listens there, and the {self.name} service starts")
             time.sleep(0.1)
 
     def start(self, environ=None) -> None:
-        """The checks of SVC-07, SVC-11, SVC-30, SVC-72 and SEC-96, then its address and its runs taken back."""
+        """The checks of SVC-11 and SVC-30, then its port (its manifest's, whatever the services' addresses say: they are its
+        callers', SVC-71) and its runs taken back."""
         self.home = wire.home(environ)
-        take_environment(self.home, environ)
         self.dir = prepare_directories(self.home, self.name)
         self.key = read_key(self.home)
-        self.address = wire.address(self.name, environ)
-        loopback(self.address)
+        self.address = self.address or wire.default(self.name)
         self.store = self.namespace({"HOME": str(self.home)})
         self.bind()
         self.restore()  # before anybody is answered: a run's process or executor finds the run there (JOB-13)
         try:
             self.server.listen(128)
         except OSError as e:
-            raise Refused(f"it cannot listen on {self.address} ({wire.ADDRESSES}): {e.strerror}") from None
+            raise Refused(f"it cannot listen at port {self.address.port}: {e.strerror}") from None
 
     def serve(self) -> None:
         """Until stop(): a thread per connection, and the runs watched."""
@@ -898,19 +901,24 @@ class Service:
 
     def listening(self) -> str:
         """The line the daemon logs once it listens (LOG-20): its version and its address."""
-        return f"serving (version {version()}), listening on {self.address}"
+        return f"serving (version {version()}), at {self.address}"
 
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.
-        Its environment is the environment file's (SVC-07): where that differs from what it was
-        started with, it runs itself again with it (what /proc shows of it is then the file's)."""
+        Its environment is its container's, but for debug lines (SVC-07). A process of the host's is the environment file's:
+        where that differs from what it was started with, it runs itself again with it (what /proc shows of it is then the file's)."""
         os.umask(0o077)
         try:
-            taken = dict(os.environ)
-            take_environment(wire.home(), taken)
-            if taken != dict(os.environ):
-                sys.stdout.flush()
-                os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], taken)
+            if self.ON_HOST:
+                taken = dict(os.environ)
+                take_environment(wire.home(), taken)
+                if taken != dict(os.environ):
+                    sys.stdout.flush()
+                    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], taken)
+            else:
+                os.environ.pop(DEBUG_ENV, None)
+                if debug_asked(wire.home()):
+                    os.environ[DEBUG_ENV] = "debug"
             self.start()
         except (Refused, Error) as e:  # Error: what it keeps cannot be read at all
             self.log.error(f"cannot start: {e}")  # LOG-17

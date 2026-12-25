@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Layer 3, the agent service's daemon (REQUIREMENTS.md › Services › The agent service): one per user,
-its systemd user unit's command (service.json), on the service interface (services/interface). What
+its container's command (service.json), on the service interface (services/interface). What
 a plugin has for the agent and the agent for a plugin, per open run (AGS-01), and the files an agent
 keeps on the host: each run's home copy (AGS-02..AGS-06, AGS-10).
 
@@ -61,7 +61,7 @@ import tarfile
 import threading
 from pathlib import Path
 
-if __name__ == "__main__":  # as its unit runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its container runs it: the core's packages, from this checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import get_logger  # noqa: E402

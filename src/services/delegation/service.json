@@ -1,5 +1,5 @@
 {
-  "name": "claude-sandbox-delegation.service",
+  "name": "delegation",
   "description": "claude-sandbox delegation service (the orchestrator runs' sockets: their requests checked and handed to the orchestrator driver)",
   "command": "host/daemon.py",
   "port": 17815,

@@ -568,7 +568,7 @@ class Sandbox(Service):
             if executor is not None and not (executor and all(isinstance(w, str) for w in executor)):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
             name = sandbox.container_name(run_id_of(run))
-            if self._runs(run, name) and name not in self._tied(run.id):  # INST-147: before anything of the run is there; its own of before goes (SBX-26)
+            if self._others(run, name) and self._runs(run, name):  # INST-147: before anything of the run is there
                 raise sandbox.taken(name)
             self.specs[run.id] = Spec()
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror=None, declared=None,

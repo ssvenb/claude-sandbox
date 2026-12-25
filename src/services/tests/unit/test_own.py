@@ -11,7 +11,7 @@ from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, docker, runtime as port
-from services.sandbox.host import daemon as sandbox_daemon, sandbox
+from services.sandbox.host import daemon as sandbox_daemon, sandbox, sessions
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 
@@ -321,6 +321,25 @@ def test_INST_147_a_run_is_refused_while_another_runs_container_has_the_name_and
     world.open(OTHER)  # once the first has ended
 
 
+def test_INST_147_a_refused_runs_session_that_is_stopped_or_deleted_meanwhile_leaves_the_others_container(world, runs_on, monkeypatch):
+    """Regression: a session that was stopped removed the container named after its run id, whoever's that was."""
+    started(world)
+    monkeypatch.setattr(sessions, "hold", lambda *args, **more: None)
+    refusing, go, looks = threading.Event(), threading.Event(), world.svc._runs
+    monkeypatch.setattr(world.svc, "_runs", lambda *args: (refusing.set(), go.wait(10), looks(*args))[-1])
+    session, _ = world.svc.sessions.start(argv=["run"], cwd="/", run_id=RID, key=f"elsewhere/{RID}")
+    said = []
+    opening = threading.Thread(target=lambda: said.append(refused(lambda: world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a"))))
+    opening.start()
+    assert refusing.wait(10)
+    session.stop()  # while the service is still at it
+    go.set()
+    opening.join(10)
+    world.svc.sessions.remove(session)
+    time.sleep(0.3)
+    assert said == [TAKEN] and world.docker.there == {NAME: "running"} and world.docker.removed == []
+
+
 def test_INST_147_of_two_that_opened_before_either_had_its_container_the_second_leaves_the_firsts(world, runs_on):
     """Regression: the second was tied to the name before the runtime refused it, and its end took the first's container along."""
     world.open(OTHER)
@@ -331,6 +350,17 @@ def test_INST_147_of_two_that_opened_before_either_had_its_container_the_second_
     world.driver.close_run(OTHER)
     time.sleep(0.3)
     assert world.docker.there == {NAME: "running"} and world.docker.removed == []
+
+
+def test_a_running_container_of_the_name_that_is_no_runs_here_is_left_alone_too(world):
+    """Whose it is nobody can say: the run opens, and is refused as it asks for its container, none asked of the runtime."""
+    world.docker.there[NAME] = "running"
+    world.open()
+    world.of(f"agent:a@{RUN}").staged()
+    assert carried(world) == [{"failed": {"kind": "refused", "message": TAKEN}}]
+    world.driver.close_run(RUN)
+    time.sleep(0.3)
+    assert world.docker.there == {NAME: "running"} and world.docker.removed == [] and world.docker.ran == []
 
 
 def test_a_container_that_does_not_start_is_tied_to_its_run_no_more(world):

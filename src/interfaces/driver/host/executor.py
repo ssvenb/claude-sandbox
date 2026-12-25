@@ -204,6 +204,7 @@ SUPERVISOR = [sys.executable, "-I", "-S", str(Path(__file__).resolve()), "superv
 TOKENS_FD = "SANDBOX_SERVICE_TOKENS_FD"  # where the run's job finds the descriptor its several tokens are on (SVC-45)
 LIMIT = 64 << 20  # bytes a job may write to its standard output, or error (SVC-43)
 PART = 512 << 10  # bytes of it sent at once: a request's line is at most 1 MiB (SVC-22), base64 included
+HELD = 8 << 20  # bytes of a job's output not told yet, past which it waits to write more: a copy is passed on, never held (SVC-43)
 AWAY = 1 << 20  # bytes of a kept job's output kept while its service is away (SBX-20)
 EXIT_HOOKS = 60.0  # seconds a run's job has for its exit hooks once the run is over (SBX-05)
 AGAIN = 0.5  # seconds between two tries to reach a service (JOB-05: at least one a second)
@@ -214,10 +215,11 @@ log = get_logger("job executor")
 
 class Kind(NamedTuple):
     """What the executor knows of a kind of job: how many arguments it takes, whether it outlives its service's
-    connection (JOB-08), and whether it reads lines from its service (`say`)."""
-    args: tuple
+    connection (JOB-08), whether it reads lines from its service (`say`), and how many bytes it may write (SVC-43)."""
+    args: tuple | range
     kept: bool = False
     lines: bool = False
+    limit: int = LIMIT
 
 
 KINDS = {
@@ -226,6 +228,7 @@ KINDS = {
     "paths": Kind((0,)), "catalog": Kind((1,)), "action": Kind((4,)), "worker": Kind((3,), lines=True), "status": Kind((2,)),
     "suggest": Kind((2,)), "agents": Kind((0,)), "agent-signed-in": Kind((1,)), "agent-sign-in": Kind((1,), lines=True),
     "agent-suggest": Kind((1,)), "agent-models": Kind((2,)), "agent-forget": Kind((2,)),
+    "user-files": Kind((0,), lines=True), "user-tree": Kind(range(1, 1001), limit=4 << 30), "user-login": Kind((1,), lines=True),
 }
 USERS = ("poll", "credentials", "agent", "sandbox")  # the services with jobs for the user's executor
 RUNS = ("sandbox", "credentials", "credproxy")  # and for a run's
@@ -335,7 +338,10 @@ class Job:
             now = time.monotonic()
             if self.until is not None and now >= self.until and self.why is None:
                 self.kill(self.why_then)
-            ready, _, _ = select.select(list(streams), [], [], 0.1)
+            full = self.size > HELD and not self.how.kept and not self.told.is_set()
+            ready, _, _ = select.select([fd for fd, which in streams.items() if which == "control" or not full], [], [], 0.1)
+            if full and drained is not None:  # it ended, and there is more of it to read
+                drained = max(drained, now + 1.0)
             read = any(streams[fd] != "control" for fd in ready)
             if drained is not None and not read and now >= drained:  # all it wrote is in; what it left may hold its streams on
                 self._over(status)
@@ -368,7 +374,7 @@ class Job:
             if self.over is not None:
                 return
             self.wrote[which] += len(data)
-            if self.wrote[which] > LIMIT:
+            if self.wrote[which] > self.how.limit:
                 over = True
             else:
                 over = False
@@ -379,7 +385,8 @@ class Job:
             self.changed.notify_all()
         if over:
             what = "answered" if which == "out" else "wrote to its standard error"
-            self.kill(Error("too_large", f"the job {what} more than {LIMIT >> 20} MiB, and was killed"))
+            most = f"{self.how.limit >> 30} GiB" if self.how.limit >= 1 << 30 else f"{self.how.limit >> 20} MiB"
+            self.kill(Error("too_large", f"the job {what} more than {most}, and was killed"))
 
     def _over(self, status: int | None) -> None:
         with self.changed:
@@ -500,7 +507,8 @@ class Link(threading.Thread):
         if how is None:
             why = Error("bad_request", f"there is no job of the kind {kind!r}")
         elif not isinstance(args, list) or len(args) not in how.args or not all(isinstance(a, str) and "\0" not in a for a in args):
-            why = Error("bad_request", f"a job of the kind {kind} takes {' or '.join(map(str, how.args))} arguments, not {args!r}"[:1000])
+            takes = f"{how.args[0]} or more" if isinstance(how.args, range) else " or ".join(map(str, how.args))
+            why = Error("bad_request", f"a job of the kind {kind} takes {takes} arguments, not {args!r}"[:1000])
         elif kind == "stage" and self.executor.stage is not None:  # SBX-26
             why = Error("failed", "a job of the run is still ending")
         if why is None:

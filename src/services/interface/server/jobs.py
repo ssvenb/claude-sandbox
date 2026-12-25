@@ -12,6 +12,7 @@ ended (JOB-05).
     job = jobs.begin(…, kept=True); jobs.expect(id, kind, run)
                                               one that outlives the executor's connection (JOB-08): the run's
                                               job, a page server; and one from before the daemon started again
+    files = UserFiles(jobs, told)             the user's own files, looked at by the user's executor (USR-04, USR-05)
 
 A job of a run (`run`) goes to that run's executor with the run's environment (SVC-44), any other to the
 user's, whose own environment it has; `caller` is who it runs as, whose token goes with it (SVC-45). One that
@@ -59,6 +60,7 @@ class Job:
         self.at: Connected | None = None  # the executor's connection that has it
         self.handed = False
         self.unwanted = False  # told to end: its executor is told again as it connects anew
+        self.said: list = []  # the lines said to it before an executor had it
         self.since = time.monotonic()
         self.out, self.err = bytearray(), bytearray()
         self.exit: int | None = None
@@ -135,9 +137,12 @@ class Jobs:
         return value_of(job, answers)
 
     def say(self, job: Job, line: str) -> None:
-        """A line for a job that reads its standard input."""
+        """A line for a job that reads its standard input, once an executor has it."""
         with self.changed:
-            self._tell(job, {"say": {"id": job.id, "line": line}})
+            if job.handed:
+                self._tell(job, {"say": {"id": job.id, "line": line}})
+            else:
+                job.said.append(line)
 
     def end(self, job: Job) -> None:
         """The job no longer wanted: its executor kills it; nobody hears of its end unless it is kept. An executor that
@@ -183,6 +188,8 @@ class Jobs:
     def _hand(self, job: Job, to: Connected) -> None:
         job.at, job.handed, job.since = to, True, time.monotonic()
         to.told.put({"start": job.start})
+        for line in job.said:
+            to.told.put({"say": {"id": job.id, "line": line}})
         if job.unwanted:
             to.told.put({"end": job.id})
 
@@ -264,19 +271,23 @@ class Jobs:
             job = self.jobs.get(id)
             if job is None or job.identity != call.caller.identity:
                 raise Error("not_found", f"job: {call.caller.identity} runs no job {id}")
-            for which, data in (("out", out), ("err", err)):
-                if not data:
-                    continue
+        parts = []
+        for which, data in (("out", out), ("err", err)):
+            if data:
                 try:
-                    raw = base64.b64decode(data, validate=True)
+                    parts.append((which, base64.b64decode(data, validate=True)))
                 except (binascii.Error, ValueError):
                     raise Error("bad_request", f"job: {which} is base64") from None
-                if job.sink is not None:
-                    job.sink(which, raw)
-                elif which == "out":
-                    job.out += raw
-                else:
-                    job.err += raw[:SAID - len(job.err)]
+        if job.sink is not None:  # without `changed`: one that takes its time (a copy, SVC-43) holds up this job's parts alone,
+            for which, raw in parts:  # which come one after the other on their executor's one connection (JOB-05)
+                job.sink(which, raw)
+        with self.changed:
+            if job.sink is None:
+                for which, raw in parts:
+                    if which == "out":
+                        job.out += raw
+                    else:
+                        job.err += raw[:SAID - len(job.err)]
             if exit is not None:
                 job.exit = exit
             if error is not None:
@@ -303,14 +314,19 @@ def value_of(job: Job, answers: bool = True):
         raise Error("failed", first_line(job.err) or "the job printed no answer") from None
 
 
+def NOBODY() -> bool:
+    """Nobody may go meanwhile."""
+    return False
+
+
 class Talking:
     """A job that lives for a while and answers by lines, each a JSON value (or, one that is none, a text): what it is sent
     (`say`) and what it prints (`line`)."""
 
-    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str):
+    def __init__(self, jobs: Jobs, kind: str, args: list[str], caller: str | None, timeout: float | None = None):
         self.jobs = jobs
         self.dead = False
-        self.job = jobs.begin(kind, args, callers=[caller])
+        self.job = jobs.begin(kind, args, callers=[caller] if caller else [], timeout=timeout)
 
     @property
     def alive(self) -> bool:
@@ -329,13 +345,17 @@ class Talking:
         self.job.err.clear()
         self.jobs.say(self.job, line)
 
-    def line(self, timeout: float, what: str):
-        """Its next line's value, within `timeout` s of now, or of its being handed out: Error otherwise, it killed."""
+    def line(self, timeout: float, what: str, gone=NOBODY):
+        """Its next line's value, within `timeout` s of now, or of its being handed out: Error otherwise, it killed; and once
+        `gone()`, who asked: it is wanted no more."""
         job, asked, looked = self.job, time.monotonic(), 0
         with self.jobs.changed:
             while job.out.find(b"\n", looked) < 0:
                 looked = len(job.out)
                 now = time.monotonic()
+                if gone():
+                    self.stop()
+                    raise Error("failed", f"nobody waits for it to {what} any more")
                 if not job.handed and now >= job.since + CONNECT:
                     self.jobs._finish(job, self.jobs.absent(job.identity))
                 if job.done:
@@ -344,7 +364,7 @@ class Talking:
                 if job.handed and now >= until:
                     self.stop()
                     raise Error("timeout", f"it did not {what} within {timeout:g} s, and was killed")
-                self.jobs.changed.wait(until - now)
+                self.jobs.changed.wait(min(until - now, LOOK if gone is not NOBODY else LATE))
             line, _, rest = bytes(job.out).partition(b"\n")
             job.out[:] = rest
         text = line.decode("utf-8", "replace")
@@ -393,3 +413,105 @@ class Worker(Talking):
                 raise Error("failed", str(said["error"]))
             self.stop()
             raise Error("failed", "the job worker answered no verdict")
+
+
+class UserFiles:
+    """The user's own files, as a service may know of them (USR-04): the worker `user-files` of the user's executor looks at them, one
+    for the service, started once there is something to ask and an executor to ask it, and again where that went.
+
+        files.watch(paths)          have it watch these too: `told(path)` as it says that one changed (USR-05)
+        files.since(paths)          what tells whether any of them has changed: equal as long as none has; None while they are not all
+                                    watched. What is derived from files is reused as long as `since`, asked before they were read, stays
+                                    what it was
+        files.get(name, timeout)    an entry of the authentication file as it is now, and what its files hold (UPX-29): (entry, {field:
+                                    bytes}); Error where it cannot be had
+
+    `told` is called without a lock held; with None where the worker of before went: what was watched may have changed meanwhile."""
+
+    def __init__(self, jobs: Jobs, told=lambda path: None):
+        self.jobs, self.told = jobs, told
+        self.lock = threading.RLock()  # over what follows; taken before jobs.changed, never after
+        self.paths: dict[str, int] = {}  # each path watched, and how often it has changed
+        self.worker: Talking | None = None
+        self.asking = threading.Lock()  # one entry asked for at a time
+        self.answers: queue.Queue = queue.Queue()
+
+    # --- the worker ----------------------------------------------------------------------------------------
+
+    def connected(self) -> None:
+        """The user's executor is connected: what is watched is watched again."""
+        with self.lock:
+            if self.paths:
+                self._started()
+
+    def _started(self) -> Talking:
+        """The worker, started where none runs, and told of all that is watched. Called with `lock` held."""
+        if self.worker is None or not self.worker.alive:
+            self.worker = worker = Talking(self.jobs, "user-files", [], None)
+            self.answers = answers = queue.Queue()
+            if self.paths:
+                worker.say(json.dumps({"watch": list(self.paths)}))
+            threading.Thread(target=self._read, args=(worker, answers), daemon=True, name="user-files").start()
+        return self.worker
+
+    def _read(self, worker: Talking, answers: queue.Queue) -> None:
+        """What the worker says, until it ends."""
+        why = Error("failed", "the user's executor went")
+        while True:
+            try:
+                said = worker.line(float("inf"), "say what changed")
+            except Error as e:
+                why = e
+                break
+            if isinstance(said, dict) and isinstance(said.get("changed"), str):
+                with self.lock:
+                    if said["changed"] in self.paths:
+                        self.paths[said["changed"]] += 1
+                self.told(said["changed"])
+            elif said != {"ready": True}:
+                answers.put(said)
+        with self.lock:
+            mine = self.worker is worker
+            if mine:
+                self.worker = None
+        answers.put(why)
+        if mine:
+            self.told(None)
+
+    # --- for the service --------------------------------------------------------------------------------------
+
+    def watch(self, paths) -> None:
+        with self.lock:
+            new = [p for p in paths if p not in self.paths]
+            self.paths.update(dict.fromkeys(new, 0))
+            if self.worker is not None and self.worker.alive:
+                if new:
+                    self.worker.say(json.dumps({"watch": new}))
+            elif self.paths and USERS in self.jobs.executors:  # else connected() starts it
+                self._started()
+
+    def since(self, paths):
+        with self.lock:
+            if self.worker is None or not self.worker.alive or not all(p in self.paths for p in paths):
+                return None
+            return self.worker.job.id, tuple((p, self.paths[p]) for p in sorted(paths))
+
+    def get(self, name: str, timeout: float) -> tuple[dict, dict]:
+        with self.asking:
+            with self.lock:
+                worker, answers = self._started(), self.answers
+                worker.say(json.dumps({"get": name}))
+            try:
+                said = answers.get(timeout=timeout + CONNECT)
+            except queue.Empty:
+                worker.stop()  # its answer may come yet: it is to be nobody else's
+                raise Error("timeout", f"the user's executor did not read the authentication '{name}' within {timeout:g} s") from None
+        if isinstance(said, Error):
+            raise said
+        try:
+            if said.get("get") != name or not isinstance(said["entry"], dict):
+                raise ValueError
+            return said["entry"], {field: base64.b64decode(data) for field, data in (said.get("files") or {}).items()}
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise Failed("failed", str(said["error"]) if isinstance(said, dict) and "error" in said
+                         else f"the user's executor gave no entry '{name}'") from None

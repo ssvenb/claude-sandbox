@@ -243,7 +243,7 @@ class Sandbox(Service):
                                "run_id": ("string", False), "key": ("string", False), "meta": ("object", False),
                                "info": ("object", False), "prompt": ("object", False), "title": ("string", False),
                                "size": ("array", False), "effort": ("string", False), "model": ("string", False),
-                               "locks": ("object", False)}, **session)(_session(self.start_session))
+                               "locks": ("object", False), "plan": ("object", False)}, **session)(_session(self.start_session))
         self.op("list", **session)(_session(lambda call: self.sessions.list()))
         self.op("get", args={"id": "string"}, **session)(_session(lambda call, id: self._summary(self.sessions.get(id))))
         self.op("snapshot", args={"id": "string"}, **session)(
@@ -401,9 +401,9 @@ class Sandbox(Service):
             return s.summary()
 
     def start_session(self, call, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None,
-                      title="", size=None, effort=None, model=None, locks=None):
+                      title="", size=None, effort=None, model=None, locks=None, plan=None):
         s, new = self.sessions.start(argv=argv, cwd=cwd, env=env, ui=ui, run_id=run_id, key=key, meta=meta, info=info,
-                                     prompt=prompt, title=title, size=size, effort=effort, model=model, locks=locks)
+                                     prompt=prompt, title=title, size=size, effort=effort, model=model, locks=locks, plan=plan)
         with self.sessions.lock:
             return {"session": s.summary(), "new": new}
 
@@ -491,6 +491,8 @@ class Sandbox(Service):
                 q, start = s.held_by()
         except (held.NotFound, held.Conflict) as e:
             raise Error("refused", f"{call.caller.identity} may not call hold_session: {e}") from None
+        except PortError as e:
+            raise Error(e.kind, f"hold_session: {e.message}") from None
         call.said = lambda message: s.heard(q, message)
         try:
             yield {"from": start}
@@ -501,6 +503,8 @@ class Sandbox(Service):
                     continue
                 if message is None:
                     return
+                if isinstance(message, PortError):  # what the holder said last could not be kept
+                    raise Error(message.kind, message.message)
                 yield message
         finally:
             s.let_go(q)

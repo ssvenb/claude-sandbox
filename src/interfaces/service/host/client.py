@@ -19,6 +19,7 @@ wrappers on it, a function per op (SVC-48: the modules beside this one).
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from services.interface import wire
 from services.interface.connection import WAIT, Connection, Gone, Unreachable, greet, result, unit  # noqa: F401  what a caller tells one that does not answer by
@@ -42,6 +43,11 @@ def file_token(identity: str, env=None) -> str:
         return wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()
     except wire.Unsafe as e:
         raise Error("failed", str(e)) from None
+
+
+def state_place(env=None) -> Path:
+    """Where the services' state and keys are: what whoever reads a path for another keeps away from."""
+    return wire.state(env)
 
 
 def hold(tokens: dict) -> None:

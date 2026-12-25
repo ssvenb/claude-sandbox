@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from common.host import Die, get_logger
+from common.host import Die, Repeated, get_logger
 from orchestration.host.storage import PortError, Storage
 
 from services.interface import wire
@@ -37,7 +37,7 @@ LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 # What is kept of a session, each by its id: who it is, what the daemon knows of it (a chat's conversation
-# folded), what its process printed and how it ended (its holder's to put).
+# folded), what its process printed and how it ended, as its holder said it.
 KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1), "exits": ("record", 1)}
 WORKING = ("log", "sock", "pid")  # in its directory: what the holder itself says; the others a holder of a version before left
 AWAY = 10.0  # seconds a session's holder may hold no connection before the session has ended (SBX-28)
@@ -48,6 +48,7 @@ SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting"
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming")  # of a chat
 
 UIS = ("chat", "terminal")  # what a session's stdio is: a chat bridge's wire, or a terminal someone attaches theirs to
+PIECE = 1 << 20  # bytes of what a session printed taken in at once from its log
 TAIL = 1 << 16  # bytes of what a terminal session printed last that someone attaching is shown
 SIZE = (24, 80)  # a terminal's rows and columns until it is told
 RUN_ID = re.compile(r"[0-9a-f]{6}")
@@ -158,19 +159,28 @@ def fold(e, events, blocks, tools):
 
 # --- a session's process, under its holder ---------------------------------------------------------
 
-def hold(home, folder, token, argv, cwd, env=None, size=None):
+def hold(folder, token, argv, cwd, env=None, size=None, plan=None):
     """Starts a session's process under holder.py, which outlives this daemon, in a systemd scope of its
-    own (SVC-38): on pipes, or with `size` (rows, columns) on a terminal of its own. `home` is this daemon's HOME,
-    where the holder keeps what the process prints, `folder` the session's directory, named by its id, `token` the
-    holder's (SVC-32)."""
+    own (SVC-38): on pipes, or with `size` (rows, columns) on a terminal of its own. `folder` is the session's directory, named
+    by its id, `token` the holder's (SVC-32), `plan` the run's plan (USR-02), which holds secrets: it goes over the holder's standard
+    input to the process, in memory alone (SEC-91)."""
     terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
     words = scope.words()
     env = {**(scope.bus() if words else {}), **(os.environ if env is None else env), wire.TOKEN_VARIABLE: token}
-    with open(folder / "log", "ab") as log:  # what the holder itself says, should it fail
-        holder = subprocess.Popen([*words, sys.executable, str(HOLDER), str(home), os.environ.get(wire.ADDRESSES, ""), folder.name,
-                                   *terminal, "--", *argv], cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=log)
+    with open(folder / "log", "ab") as log, handed(plan) as given:  # the log: what the holder itself says, should it fail
+        holder = subprocess.Popen([*words, sys.executable, str(HOLDER), os.environ.get(wire.ADDRESSES, ""), folder.name,
+                                   *terminal, "--", *argv], cwd=cwd, env=env, start_new_session=True, stdin=given, stdout=log, stderr=log)
     threading.Thread(target=holder.wait, daemon=True).start()  # reaped as it ends
+
+
+def handed(plan):
+    """The plan as a file of memory alone, to be read from its start; none: nothing to read."""
+    if plan is None:
+        return open(os.devnull, "rb")
+    file = open(os.memfd_create("claude-sandbox-plan"), "w+b")
+    file.write(json.dumps(plan).encode())
+    file.seek(0)
+    return file
 
 
 def remove_container(run_id):
@@ -196,9 +206,9 @@ class Session:
     what it holds while it runs, which no other running session may hold at once (Sessions.start).
 
     A terminal's (`ui` "terminal") is a run someone attaches their terminal to: bytes both ways,
-    nothing of them understood, and what it printed kept by its holder alone."""
+    nothing of them understood, and what it printed kept in its log alone."""
 
-    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None, locks=None):
+    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None, locks=None, plan=None):
         self.all, self.lock = sessions, sessions.lock
         self.id = secrets.token_hex(4)
         self.ui, self.run_id, self.key = ui, run_id, key
@@ -212,10 +222,11 @@ class Session:
         self.dir.mkdir(mode=0o700, parents=True)
         try:
             self._ask("record.put", "sessions", value={k: getattr(self, k) for k in META})
-            hold(sessions.home, self.dir, sessions.sign(f"holder@{self.id}"), argv, cwd, env,
+            self._ask("log.append", "output", data=b"")  # there from the start, though its process prints nothing
+            hold(self.dir, sessions.sign(f"holder@{self.id}"), argv, cwd, env, plan=plan,
                  **({"size": size or SIZE} if ui == "terminal" else {}))
         except (OSError, PortError):
-            self.forget()  # a holder that comes up yet finds its session given up, and ends (holder.py)
+            self.forget()  # a holder that comes up yet is refused, and ends its process (SBX-29)
             raise
 
     def _ask(self, op, collection, **fields):
@@ -244,6 +255,7 @@ class Session:
         on), what waited for it told first. Conflict for a session that has ended. Caller holds `lock`."""
         if self.exit is not None:
             raise Conflict(f"session {self.id} has ended")
+        self._catch_up()
         if self.holder is not None:  # the one connection of it before, whose end is not heard of yet
             self.holder.put(None)
         self.holder, waiting, self.waiting_for_it = queue.Queue(), self.waiting_for_it, []
@@ -251,25 +263,45 @@ class Session:
             self.holder.put(message)
         if self.stopped_in is not None and {"hangup": True} not in waiting:  # stopped, and the daemon went before it was told
             self.holder.put({"hangup": True})
-        self.offset, self.partial = self._resume_from(), b""
-        return self.holder, self.offset
+        return self.holder, self.have
 
     def heard(self, q, message):
-        """What its holder says on the connection `q`: a part of what its process printed, or how it ended."""
+        """What its holder says on the connection `q`: a part of what its process printed, put into its log before anybody is shown it
+        or the holder told that it is had, or how it ended. Where it cannot be put, the connection ends: the holder, which has it still, says it
+        again on the next."""
         with self.lock:
             if self.holder is not q or self.exit is not None:
                 return
-            if "o" in message:
-                self._data(base64.b64decode(message["o"]))
-            elif isinstance(message.get("exit"), int):
-                self.ended(message["exit"])
-                q.put(None)
+            try:
+                if "o" in message:
+                    data, at = base64.b64decode(message["o"]), self.have
+                    self.have = self._ask("log.append", "output", data=data)
+                    self._data(data[max(0, self.offset + len(self.partial) - at):])
+                    q.put({"have": self.have})
+                    self.keeping.succeeded()
+                elif isinstance(message.get("exit"), int):
+                    self._ask("record.put", "exits", value=message["exit"])
+                    self.ended(message["exit"])
+                    q.put(None)
+            except PortError as e:
+                self.keeping.failed(str(e), "its holder keeps it and says it again")
+                self._away()
+                q.put(e)
+
+    def _catch_up(self):
+        """What is in its log and was not taken in yet (a daemon that went in between, an append cut short) taken in. Caller holds `lock`."""
+        while (found := self._ask("log.read", "output", start=self.offset + len(self.partial), most=PIECE)) and found["data"]:
+            self._data(found["data"])
+        self.have = found["end"] if found else 0
+
+    def _away(self):
+        self.holder, self.until = None, time.monotonic() + AWAY
 
     def let_go(self, q):
         """The holder's connection `q` ended: another within AWAY s, or it is gone (SBX-28)."""
         with self.lock:
             if self.holder is q:
-                self.holder, self.until = None, time.monotonic() + AWAY
+                self._away()
                 if self.exit is None and self.id not in self.all.sessions:  # deleted: its holder is refused, and ends it
                     self.forget()
 
@@ -290,20 +322,19 @@ class Session:
             self.save()
 
     def lost(self):
-        """Its holder is gone: what it kept of its end, if it ended in order; else it went without a word, killed with
+        """Its holder is gone: it said how its process ended; else it went without a word, killed with
         the machine (a reboot): resumed by its starter (`lost`, WEB-37). Caller holds `lock`."""
         said, code = self._exited()
         self.revive = not said
+        self._take_in()
+        self.ended(code)
+
+    def _take_in(self):
+        """_catch_up(), for a daemon that goes on without what cannot be read."""
         try:
-            printed = self._ask("log.read", "output", start=max(0, self._resume_from()))
+            self._catch_up()
         except PortError as e:
             LOG.warning(f"session {self.id}: the last of what it printed cannot be read: {e}; it is left out")
-            printed = None
-        self.partial = b""
-        if printed:
-            self.offset = printed["start"]
-            self._data(printed["data"])
-        self.ended(code)
 
     def _exited(self):
         """How its holder said it ended: (whether it said so, the exit status). -1 where it did not, or
@@ -339,6 +370,8 @@ class Session:
         s._load(saved)
         s.exit = saved.get("exit")
         s.until = time.monotonic() + RESTARTED
+        if s.exit is None:
+            s._take_in()
         return s
 
     def _fresh(self):
@@ -356,6 +389,8 @@ class Session:
         self.cost, self.context, self.sent = None, None, 0
         self.blocks, self.tools, self.boot = {}, {}, None  # where streamed text, results and boot lines go
         self.offset, self.partial = 0, b""  # how much of its output `events` has taken in, and the line it is in
+        self.have = 0  # up to which byte its output is in its log
+        self.keeping = Repeated(LOG, f"session {self.id}: keeping what its process says")  # a repeated operation (LOG-34)
         # Its side chats, where the run's conversation is asked about beside it: id → {id, title,
         # state, events}, the ids counted up (`sided`), and where each one's streamed text and results go.
         self.sides, self.sided, self.side_maps = {}, 0, {}
@@ -381,11 +416,8 @@ class Session:
                                 {e.get("id"): e for e in side["events"] if e["type"] == "tool"})
                           for sid, side in self.sides.items()}
 
-    def _resume_from(self):
-        return self.offset
-
     def _data(self, data):
-        if self.ui == "terminal":  # bytes for whoever is attached, and nothing kept: its holder has them
+        if self.ui == "terminal":  # bytes for whoever is attached, and nothing kept: its log has them
             with self.lock:
                 self.offset += len(data)
                 for q in self.listeners:
@@ -545,7 +577,7 @@ class Session:
             self._ctl({"size": [rows, cols]})
 
     def printed(self, most=TAIL, since=None):
-        """The last of what a terminal session printed, as its holder kept it (all of it with
+        """The last of what a terminal session printed, as its log has it (all of it with
         `most` None), or what it printed from its byte `since` on (someone attaching anew, who saw
         the rest). Caller holds `lock`: up to what was handed on so far, and not a byte more."""
         start = 0 if most is None else max(0, self.offset - most)
@@ -796,7 +828,7 @@ class Sessions:
             return [s for s in self.sessions.values() if s.exit is None]
 
     def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None, model=None, locks=None):
+              effort=None, model=None, locks=None, plan=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
@@ -806,6 +838,8 @@ class Sessions:
         (rows, columns) to start with. `effort` and `model` are a chat's reasoning effort and model,
         named before its agent is ready (an orchestrator's start_session, what a resumed run last ran
         with): they reach its agent ahead of the first message, the model first.
+
+        `plan` is a run's (USR-02): its process's to read, and nothing to this service.
 
         `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
         as it runs: a start that would hold one a running session of another key holds is refused
@@ -849,7 +883,7 @@ class Sessions:
                 ended = ended or s
                 self.drop(s)
             s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
-                        title=" ".join(title.split()), size=tuple(size) if size else None, locks=locks)
+                        title=" ".join(title.split()), size=tuple(size) if size else None, locks=locks, plan=plan)
             if ended:
                 s.carry(ended)
             if model is not None:  # over one carried from the ended session: the last pick wins

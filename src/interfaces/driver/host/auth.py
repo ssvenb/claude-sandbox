@@ -34,7 +34,9 @@ the web UI (readable by you alone).
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
@@ -114,6 +116,29 @@ def file_path(env: dict, name: str, field: str) -> Path:
     if not NAME.fullmatch(name or ""):
         raise Die(f"Authentication '{name}': a name with a file takes letters, digits, '_', '-' and '.' only.")
     return files_dir(env) / name / field.removesuffix("File")
+
+
+def files_of(env: dict, name: str, most: int) -> dict[str, bytes]:
+    """What the files in the entry `name`'s place hold (AUTH-03), {the field's name without File: its bytes}: none for a name that
+    has no place. Die for one of more than `most` bytes, which it names."""
+    found = {}
+    folder = files_dir(env) / name if NAME.fullmatch(name) else None
+    for path in sorted(folder.iterdir()) if folder is not None and folder.is_dir() else ():
+        data = read_file(path, most)
+        if data is not None:
+            found[path.name] = data
+    return found
+
+
+def read_file(path: Path, most: int) -> bytes | None:
+    """What the regular file at `path` holds, None for anything else (a fifo would never end). Die for more than `most` bytes."""
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
+        data = f.read(most + 1)
+    if len(data) > most:
+        raise Die(f"{path} is more than {most >> 10} KiB")
+    return data
 
 
 def auth_file(env: dict) -> Path:

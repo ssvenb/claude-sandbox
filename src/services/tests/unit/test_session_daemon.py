@@ -15,7 +15,7 @@ from services.sandbox.host import daemon, sessions
 @pytest.fixture
 def served(monkeypatch, env, serve):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`, the driver's."""
-    monkeypatch.setattr(sessions, "hold", lambda home, folder, token, argv, cwd, env=None, size=None: None)
+    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: None)
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)
     served = serve(daemon.Sandbox())

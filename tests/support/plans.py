@@ -4,10 +4,11 @@ from interfaces.driver.host import runs, sessions
 
 def stand_in(monkeypatch):
     """sessions.planned stood in for: `.asked` what each plan was asked of (runs.parse's options, its environment), `.demo` whether the runs have a
-    demo, `.role` the one a run takes that names none."""
+    demo, `.role` the one a run takes that names none; `.real` the function itself, for a test with projects of its own."""
     class Asked(list):
         demo, role = False, ""
     asked = Asked()
+    asked.real = sessions.planned
 
     def planned(args, env):
         opts = runs.parse([str(a) for a in args])

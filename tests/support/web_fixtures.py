@@ -136,9 +136,10 @@ def chat(tmp_path, monkeypatch, session_daemon):
     docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
     monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
-    plans.stand_in(monkeypatch)  # of no project there is
+    planned = plans.stand_in(monkeypatch).real  # of no project there is
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
+    monkeypatch.setenv("STUB_SRC", str(REPO / "src"))
     started = []
 
     def start(kind="run", run_id=None, task=None):
@@ -156,7 +157,7 @@ def chat(tmp_path, monkeypatch, session_daemon):
                     return real
             time.sleep(0.02)
         raise AssertionError(f"still {real and real.status()}: {real and real.events[-3:]}")
-    start.until, start.tmp, start.real, start.daemon = until, tmp_path, session_daemon.of, session_daemon
+    start.until, start.tmp, start.real, start.daemon, start.planned = until, tmp_path, session_daemon.of, session_daemon, planned
     yield start
     live = session_daemon.all.live()
     for real in live:

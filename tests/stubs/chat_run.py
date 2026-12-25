@@ -59,7 +59,8 @@ run_id, resumed = args[1], args[0] == "--resume"
 def keep_the_record():
     """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by."""
     fd = os.environ.pop("SANDBOX_PLAN_FD", None)
-    src = next((p for p in (Path(__file__).resolve().parents[2] / "src", *Path(__file__).resolve().parents) if (p / "interfaces/driver/host").is_dir()), None)
+    near = Path(__file__).resolve().parents  # its checkout's sources, which STUB_SRC names where it was copied away from them
+    src = next((p for p in (Path(os.environ.get("STUB_SRC") or "/nowhere"), *(p / "src" for p in near), *near) if (p / "interfaces/driver/host").is_dir()), None)
     if fd is None or src is None:
         return
     with os.fdopen(int(fd), "rb") as f:

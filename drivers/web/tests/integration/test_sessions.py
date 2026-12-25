@@ -187,6 +187,7 @@ def demos(chat, monkeypatch):
     (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp))  # projects/, settings.json, roles.json, groups/ (SET-31)
+    monkeypatch.setattr(held, "planned", chat.planned)  # it is a project there is
     return chat
 
 

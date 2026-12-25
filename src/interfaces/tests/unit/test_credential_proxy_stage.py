@@ -11,7 +11,7 @@ from interfaces.service.host.credproxy import Error
 from interfaces.service.host.helpers import Helpers, Refused
 from interfaces.driver.host.stage import Stage
 
-ROUTE = {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox"}
+ROUTE = {"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9", "containers": "sandbox"}
 
 
 class Proxy:

@@ -116,7 +116,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))
     config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
-                                                       "upstream": "http://127.0.0.1:9"}]}
+                                                       "upstream": "http://192.0.2.1:9"}]}
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
@@ -212,7 +212,7 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
+    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://192.0.2.1:9"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
@@ -311,10 +311,10 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
 
 
 def test_without_the_delegation_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
-    """ORC-63: its unit and ./install.sh named."""
+    """ORC-63, SVC-08: where to look is named."""
     done = run_sh("--group", "test", config={**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}})
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
-    assert "claude-sandbox-delegation.service" in done.stderr and "./install.sh" in done.stderr
+    assert "sudo journalctl -t claude-sandbox-delegation" in done.stderr and "systemctl status claude-sandbox-stack.service" in done.stderr
     assert calls(done, "run") == []
 
 

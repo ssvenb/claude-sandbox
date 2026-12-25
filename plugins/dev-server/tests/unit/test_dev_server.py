@@ -236,7 +236,7 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
 def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_not(sb, hosted, short_tmp):
     """upstream-proxy's routes for siblings reach the demo container, those for the sandbox the
     sandbox, and neither plugin knows the other: the contract's sibling_pass and plugin_spec."""
-    route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
+    route = {"port": 18080, "upstream": "http://192.0.2.1:9"}
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
         {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
@@ -265,7 +265,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     """#84: a value the plugins pass the demo container (upstream-proxy's containerEnv, a token) was
     in the argv of jq and of the docker client, which every user on the host may read."""
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
-        {"port": 18080, "upstream": "http://127.0.0.1:9", "name": "demo", "containers": "siblings",
+        {"port": 18080, "upstream": "http://192.0.2.1:9", "name": "demo", "containers": "siblings",
          "containerEnv": {"API_KEY": "s3cret-value"}}]}}})
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")

@@ -31,7 +31,7 @@ def mounted(run) -> str:
 
 
 def routes(port=18080, **extra):
-    return [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9", **extra}]
+    return [{"name": "api", "port": port, "upstream": "http://192.0.2.1:9", **extra}]
 
 
 def test_upstream_proxy_without_routes_does_nothing(proxy_sb):
@@ -101,10 +101,10 @@ def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
     """containers: the sandbox gets the sockets and env of its routes alone, and a sibling (the
     demo) through sibling_pass those of its own — two routes may share a port, one per side."""
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": [
-        {"name": "shared", "port": 18081, "upstream": "http://127.0.0.1:9", "containerEnv": {"S": "1"}},
-        {"name": "agent", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox",
+        {"name": "shared", "port": 18081, "upstream": "http://192.0.2.1:9", "containerEnv": {"S": "1"}},
+        {"name": "agent", "port": 18080, "upstream": "http://192.0.2.1:9", "containers": "sandbox",
          "containerEnv": {"API_URL": "agent"}, "credentialEnv": ["AGENT_KEY"]},
-        {"name": "demo", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "siblings",
+        {"name": "demo", "port": 18080, "upstream": "http://192.0.2.1:9", "containers": "siblings",
          "containerEnv": {"API_URL": "demo"}, "credentialEnv": ["DEMO_KEY"]}]}}})
     run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(*stage.spec.spec_of("upstream-proxy"), sep="\n")).ok()
     proxy_dir = mounted(run).removesuffix("/sandbox")
@@ -141,7 +141,7 @@ def test_upstream_proxy_takes_a_routes_credential_methods_and_paths(proxy_sb):
         auth={"credential": "api", "header": "x-api-key"}, allowMethods=["GET"], allowPaths=["/v1/"])}}})
     run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(open(f"{proxy_dirs(proxy_sb)[0]}/routes.json").read()),
                           SANDBOX_SETTINGS_DIR=file.parent).ok()
-    assert json.loads(run.out.splitlines()[-1]) == [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9",
+    assert json.loads(run.out.splitlines()[-1]) == [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9",
                                                      "auth": {"credential": "api", "header": "x-api-key"},
                                                      "allowMethods": ["GET"], "allowPaths": ["/v1/"]}]
     assert run.env == {}
@@ -167,7 +167,7 @@ def test_upstream_proxy_refuses_a_route_whose_auth_is_more_than_a_credential(pro
     assert proxy_dirs(proxy_sb) == []
 
 
-@pytest.mark.parametrize("route", ["api", {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "auth": []}])
+@pytest.mark.parametrize("route", ["api", {"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9", "auth": []}])
 def test_upstream_proxy_refuses_a_route_that_is_not_an_object_or_whose_auth_is_not(proxy_sb, route):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": [route]}}})
     proxy_sb.plugin("upstream-proxy").dies("holds only credential, header and accessBoundary")
@@ -177,7 +177,7 @@ def test_upstream_proxy_refuses_a_route_that_is_not_an_object_or_whose_auth_is_n
 @pytest.mark.parametrize("route", [
     '{"name": "api", "port": 18080, "upstream": "https://é.example/${X}", "auth": false, '
     '"containerEnv": {"A": "1 2", "B": "\\t\\"q\\"", "DEL": "x\\u007fy", "RAW": "x\u007fy"}, "maxBodyBytes": 1000}',
-    '{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "maxBodyBytes": 1.000, "z": 1E+3, "e": 1e-2}'])
+    '{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9", "maxBodyBytes": 1.000, "z": 1E+3, "e": 1e-2}'])
 def test_upstream_proxy_hands_the_proxy_the_routes_as_jq_writes_them(route):
     """The proxy is keyed on the routes' text, which a project's runs share it by: the very text
     jq -c writes over PROJECT_CONFIG_JSON, U+007F escaped and

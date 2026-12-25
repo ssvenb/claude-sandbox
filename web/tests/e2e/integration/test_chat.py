@@ -3,6 +3,7 @@ web/tests/e2e/conftest.py (`board`)."""
 import json
 
 from support.browser import new_session, opens_tab, state
+from support.poll import until
 
 
 def test_a_chat_draws_what_the_agent_says_and_does(board):
@@ -51,6 +52,8 @@ def test_a_chat_offers_the_agents_commands_models_and_efforts_and_can_interrupt_
     assert (tab.input_value("#model"), tab.input_value("#effort")) == ("fable", "medium")
     assert tab.locator("#model option").all_inner_texts() == ["Fable (Fable 5.2)", "Opus (Opus 5.5)"]
     assert tab.locator("#effort option").all_inner_texts() == ["low", "medium", "high"]
+    # The page heard its models as the agent said them; the server, which checks a pick against them, gathers changes for a moment first.
+    assert until(lambda: state(board)[0]["model"] == "fable"), "the server never had what the agent offers"
     tab.select_option("#model", "opus")
     tab.wait_for_selector("header .who span:has-text('claude, opus')")  # the agent took it
     tab.select_option("#effort", "high")

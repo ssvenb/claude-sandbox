@@ -256,10 +256,17 @@ class Agent(Service):
 
     # --- what of the user's an agent's code may name (USR-17, AGS-14, AGS-15) ----------------------------------------------------
 
+    def opened(self, run, restored: bool) -> None:
+        if not restored:
+            run.state["files"] = [f for f in run.args.get("agent_files") or [] if isinstance(f, dict) and os.path.isabs(str(f.get("path")))]
+
     def _handed(self, call, path: str) -> None:
         """Refused where `path`, as it is written, is none the driver handed for the run and lies below no directory it handed: where a link on the way
         leads is the user's own affair, but `..` may be on none."""
-        for one in self._files(call) if os.path.isabs(path) and ".." not in path.split("/") and "\0" not in path else ():
+        sound = os.path.isabs(path) and ".." not in path.split("/") and "\0" not in path
+        if sound and self._of_before(call):
+            return
+        for one in self._files(call) if sound else ():
             if path == one["path"] or one.get("kind") == "directory" and path.startswith(one["path"].rstrip("/") + "/"):
                 return
         raise Error("refused", f"{call.op}: '{path}' is none of the files of yours that the run's agent declares (its manifest's userFiles)")
@@ -267,13 +274,17 @@ class Agent(Service):
     def _written(self, call, path: str) -> None:
         """The same where none of what it handed says that the file `path` may be written."""
         self._handed(call, path)
-        if not any(path == (f"{one['path'].rstrip('/')}/{name}" if one.get("kind") == "directory" else one["path"])
+        if not self._of_before(call) and not any(path == (f"{one['path'].rstrip('/')}/{name}" if one.get("kind") == "directory" else one["path"])
                    for one in self._files(call) for name in one.get("writes") or []):
             raise Error("refused", f"{call.op}: '{path}' is not to be written: the run's agent does not declare it so (the writes of its manifest's userFiles)")
 
     def _files(self, call) -> list[dict]:
-        found = self._run(call).args.get("agent_files") or []
-        return [f for f in found if isinstance(f, dict) and isinstance(f.get("path"), str) and os.path.isabs(f["path"])]
+        return self._run(call).state.get("files") or []
+
+    def _of_before(self, call) -> bool:
+        """Whether the run was opened by a service of before stage 4's part 4.3a, which was handed no such files: its session runs on through the update, and
+        its login is still refreshed, by the rules it was started under."""
+        return "files" not in self._run(call).state
 
     # --- what a plugin says for the agent, and the agent for a plugin (AGS-01) ----------------------
 

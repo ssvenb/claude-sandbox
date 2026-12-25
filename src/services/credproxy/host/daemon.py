@@ -231,10 +231,10 @@ class CredentialProxy(Service):
         user = run.args.get("user") or {}
         return lambda name: self.files.get(name, user.get("settings_dir"), user.get("host_files"))
 
-    def _allowed(self, run: Run, parsed: list, again: bool) -> None:
+    def _allowed(self, run: Run, parsed: list) -> None:
         """CPX-09, CPX-10: refused where a route names an authentication that the run's configuration does not, or leads to the host's loopback, which
         this service's container does not reach, itself or by the `tokenUrl` of its authentication. The user's executor is asked for that alone, once every route is
-        one the run may have; not of routes served `again` after a restart, whose authentications it was asked for as they were first."""
+        one the run may have."""
         entries = (run.args.get("user") or {}).get("entries") or []
         for r in parsed:
             for name in r.auth_names():
@@ -244,7 +244,7 @@ class CredentialProxy(Service):
             if proxy.on_loopback(r.upstream):
                 raise _unreachable(r.name, "its upstream", r.upstream)
         given = self._given(run)
-        for r in [] if again else [r for r in parsed if r.injector.name]:  # a provider's says itself where it goes
+        for r in [r for r in parsed if r.injector.name]:  # a provider's says itself where it goes
             try:
                 url = given(r.injector.name)["entry"].get("tokenUrl")
             except Error:  # what is wrong with it a request on the route is told (CPX-06)
@@ -262,7 +262,8 @@ class CredentialProxy(Service):
         names = [r.name for r in parsed]
         if len(set(names)) != len(names):
             raise Error("bad_request", f"serve: two routes of '{name}' have one name")
-        self._allowed(run, parsed, again=folder is not None)
+        if folder is None:  # else it was let have them as it first asked, by the service before this one, one of before stage 4's part 4.3a maybe
+            self._allowed(run, parsed)
         with self.sets_lock:
             old = self.sets.pop((run.id, name), None)
         if old is not None:

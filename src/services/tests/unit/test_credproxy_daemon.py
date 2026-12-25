@@ -473,3 +473,19 @@ def test_CPX_10_a_refusal_says_where_the_route_leads_and_no_password_in_it(svc):
     with pytest.raises(Error, match="host.docker.internal") as e:
         svc.as_(f"plugin:p@{RUN}").serve("up", [route("http://me:hunter2@127.0.0.1:9/v1?key=hunter2")], svc.env)
     assert "http://127.0.0.1:9/v1" in e.value.message and "hunter2" not in e.value.message
+
+
+def test_a_route_set_that_was_served_is_served_again_after_an_update_that_would_refuse_it_now(svc, upstream):
+    """STK-12: a session runs on through the update that brings CPX-09 and CPX-10: its record names no authentications."""
+    svc.open()
+    said = svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url)], svc.env)
+    at = {"collection": "runs", "key": [RUN]}
+    record = svc.service.store.ask("record.get", at)["value"]
+    svc.service.stop()
+    del record["args"]["user"]
+    record["state"]["sets"]["up"]["routes"] += [route("http://127.0.0.1:9", name="local"), route(upstream.url, name="k", auth={"credential": "k"})]
+    svc.service.store.ask("record.put", {**at, "value": record})
+    svc.start()
+    assert get(f"{said['sandbox']}/api.sock")[0] == 200 and Path(f"{said['sandbox']}/k.sock").is_socket()
+    with pytest.raises(Error, match="does not name"):
+        svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url, auth={"credential": "k"})], svc.env)

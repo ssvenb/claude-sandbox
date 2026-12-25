@@ -1106,8 +1106,10 @@ class Sandbox(Service):
             self._its_own(call, "runtime: workload.run", args)
         env, how = call.run.args["env"], {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
         if op == "workload.list":  # SBX-43: the run's own alone
-            own, agents = {e["id"] for e in self._tied(call.run.id).values() if isinstance(e, dict) and e.get("id")}, sandbox.container_name(self._plain(call.run))
-            return [c for c in self._ask(env, op, args or {}) if c["id"] in own or c["name"] == agents or isinstance(self._tied(call.run.id).get(c["name"]), str)]
+            own, agents = {}, sandbox.container_name(self._plain(call.run))
+            for name, entry in self._tied(call.run.id).items():
+                own.update(dict.fromkeys([entry["id"]] if isinstance(entry, dict) and entry.get("id") else self._ids(env, name, entry) if isinstance(entry, str) else []))
+            return [c for c in self._ask(env, op, args or {}) if c["id"] in own or c["name"] == agents]
         if op not in REACH:
             return self._ask(env, op, args, **how)
         name = args["name"]

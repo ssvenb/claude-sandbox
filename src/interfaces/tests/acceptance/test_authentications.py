@@ -442,6 +442,7 @@ def test_AUTH_19_a_setting_without_fills_sets_only_its_own_variable_to_the_entry
     assert not holding, f"variables hold the entry's values: {holding}"
 
 
+@pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host (VPN-06)")
 def test_AUTH_19_AUTH_02_the_vpn_plugin_reads_its_entry_from_the_authentication_file_in_the_settings_directory(sb, authed):
     """AUTH-19: a vpn service's auth has no fills, so the vpn plugin reads the entry itself, from the
     authentication file in the settings directory (AUTH-02), not from SANDBOX_AUTH_FILE's nor the
@@ -457,10 +458,6 @@ def test_AUTH_19_AUTH_02_the_vpn_plugin_reads_its_entry_from_the_authentication_
         (sb.home / ".config/claude-sandbox").unlink()
         authed.auth(pat(home), at=sb.home / ".config/claude-sandbox/auth.json")
         decoy = authed.auth(pat(elsewhere), at=sb.tmp / "elsewhere/auth.json")
-        # This host may have no tun device: the copy's vpn plugin is pointed at a stand-in for it.
-        (sb.tmp / "tun").write_text("")
-        for code in (authed.checkout / "plugins/vpn").rglob("*.py"):
-            code.write_text(code.read_text().replace('"/dev/net/tun"', f'"{sb.tmp / "tun"}"'))
         sb.config({**BASE, "plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "groups": ["sandboxes"]}]}}})
         done = subprocess.run([sys.executable, str(authed.checkout / "src/interfaces/driver/host/__main__.py")], cwd=sb.cwd,
                               env=sb._env({"SANDBOX_AUTH_FILE": str(decoy)}), capture_output=True, text=True, timeout=120)

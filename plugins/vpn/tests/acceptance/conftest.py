@@ -43,6 +43,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO, FakeDocker, load
 
+from acceptance.broker_stub import broker  # noqa: F401
 from acceptance.services import run_credentials
 
 HERE = Path(__file__).resolve().parent

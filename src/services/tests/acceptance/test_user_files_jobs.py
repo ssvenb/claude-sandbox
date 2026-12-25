@@ -1,10 +1,12 @@
 """Acceptance tests of the jobs by which the user's executor reads the user's own files for the services (REQUIREMENTS.md › Services › A run's
-plan and the user's own files: USR-04, USR-05; › Jobs: SVC-41; SECURITY.md: SVC-43; the jobs' kinds, arguments and lines are ARCHITECTURE.md's, Jobs and
+plan and the user's own files: USR-04, USR-05, USR-09, USR-11; › Jobs: SVC-41; SECURITY.md: SVC-43; the jobs' kinds, arguments and lines are ARCHITECTURE.md's, Jobs and
 their executors), for part 4.2 of stage 4: `user-files` (files watched, an entry of the authentication file), `user-tree` (a directory as
 a tar) and `user-login` (an agent's login file, locked).
 
 The user's executor is the real one, a process of its own; the service that hands it the jobs is the test's (test_job_executor.py's Service). What
 the services do with these jobs is in test_user_files.py."""
+import base64
+import contextlib
 import fcntl
 import io
 import json
@@ -67,15 +69,54 @@ def poll(home):
         yield service
 
 
+@contextlib.contextmanager
+def executing(home, service, **env):
+    """The user's executor of this checkout, with `env` besides, connected to the stand-in."""
+    assert has_executor()
+    ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home), **env})
+    try:
+        ex.start()
+        assert service.connected(), f"JOB-05: the executor did not connect:\n{ex.said()}"
+        yield ex
+    finally:
+        ex.stop()
+
+
 @pytest.fixture
 def executor(home, settings, poll):
-    """The user's executor of this checkout, connected to the stand-in."""
-    assert has_executor()
-    ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)})
-    ex.start()
-    assert poll.connected(), f"JOB-05: the executor did not connect:\n{ex.said()}"
-    yield ex
-    ex.stop()
+    with executing(home, poll) as ex:
+        yield ex
+
+
+def files_worker(service) -> str:
+    """A worker `user-files`, ready."""
+    job = service.start("user-files")
+    service.line(job, lambda said: said == {"ready": True})
+    return job
+
+
+def asked(service, job: str, line: dict, within: float = 10) -> dict:
+    """What the worker answers to a `look` or a `get`: its next line of that kind."""
+    [kind] = {"look", "get"} & set(line)
+    after = len(service.lines(job))
+    service.say(job, line)
+    said = service.line(job, lambda said: kind in said, within, after)
+    assert said.get(kind) == line[kind], f"USR-04: asked {line}, the worker answers {said}"
+    return said
+
+
+def version(service, job: str, path) -> object:
+    """The file's version, as `{"look": path}` is answered."""
+    said = asked(service, job, {"look": str(path)})
+    assert set(said) == {"look", "version"}, f"USR-04: a look is answered with the path and its version alone: {said}"
+    return said["version"]
+
+
+def told(service, job: str, path) -> list:
+    """The version of each `{"changed": path, "version": …}` that came of the file."""
+    found = [said for said in service.lines(job) if said.get("changed") == str(path)]
+    assert all(set(said) == {"changed", "version"} for said in found), f"USR-05: told with {found}"
+    return [said["version"] for said in found]
 
 
 def written(path: Path, text: str) -> Path:
@@ -95,18 +136,17 @@ def replaced(path: Path, text: str) -> None:
 
 def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_and_of_no_other(executor, poll, tmp_path):
     """USR-05: a worker `user-files`, `ready`, is told to watch files (`{"watch": [path, …]}`), one of which is not there yet, nor its directory: each time
-    one is written in place, replaced, removed or made, `{"changed": path}` comes, naming that file, within 2 s; of a file that is not
-    watched, or that nobody touches, nothing is said."""
-    job = poll.start("user-files")
-    poll.line(job, lambda said: said == {"ready": True})
+    one is written in place, replaced, removed or made, `{"changed": path, "version": …}` comes, naming that file, within 2 s, its version that of the
+    file as it is then, null where it is gone; of a file that is not watched, or that nobody touches, nothing is said."""
+    job = files_worker(poll)
     kept, still, late, other = tmp_path / "p.json", written(tmp_path / "still.json", "{}"), tmp_path / "made/later.json", tmp_path / "other.json"
     written(kept, "0")
     poll.say(job, {"watch": [str(kept), str(still), str(late)]})
 
-    def told(path) -> int:
-        return len([said for said in poll.lines(job) if said.get("changed") == str(path)])
+    def times(path) -> int:
+        return len(told(poll, job, path))
     # Whether it watches yet is not said: the file is changed until a change is told, and only then is anything measured.
-    assert until(lambda: written(kept, str(time.monotonic())) and told(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
+    assert until(lambda: written(kept, str(time.monotonic())) and times(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
     time.sleep(WITHIN + 0.5)  # what is still to come of those has
     steps = {"written in place": lambda: written(kept, "in place"), "replaced": lambda: replaced(kept, "replaced"), "removed": kept.unlink,
              "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept), "made, and its directory": lambda: written(late, "x")}
@@ -118,11 +158,14 @@ def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_a
     took = {}
     for what, step in steps.items():
         path = late if path_is_late(what) else kept
-        before, began = told(path), time.monotonic()
+        before, began = times(path), time.monotonic()
         step()
         written(other, what)
-        assert until(lambda: told(path) > before, 20, 0.02), f"USR-05: {path.name} {what}: not told: {poll.lines(job)}"
+        assert until(lambda: times(path) > before, 20, 0.02), f"USR-05: {path.name} {what}: not told: {poll.lines(job)}"
         took[what] = time.monotonic() - began
+        last = told(poll, job, path)[-1]
+        assert (last is None) == (what == "removed"), f"USR-05: {path.name} {what}: told with the version {last}"
+        assert until(lambda: told(poll, job, path)[-1] == version(poll, job, path), 10, 0.1), f"USR-05: {path.name} {what}: the version told is not the file's"
         time.sleep(0.3)
     quick = [t for t in took.values() if t <= WITHIN + 0.3]
     assert len(quick) >= len(took) - 1, f"USR-05: told after {took} s"  # one may have met a slow machine's stall
@@ -134,33 +177,182 @@ def path_is_late(what: str) -> bool:
     return what == "made, and its directory"
 
 
+def test_USR_04_a_look_answers_a_version_that_is_another_once_the_file_is_and_null_where_there_is_none(executor, poll, tmp_path):
+    """USR-04: `{"look": path}` is answered at once with the file's version as it is now: the same each time while nobody touches it; null where there is no
+    file; another once the file is, also where it is written in place with as many bytes just after the look, which its times may not show."""
+    job = files_worker(poll)
+    file = tmp_path / "p.json"
+    assert version(poll, job, file) is None, "USR-04: a file that is not there has a version"
+    written(file, "0" * 8)
+    before = version(poll, job, file)
+    assert before is not None and version(poll, job, file) == before, "USR-04: a file nobody touches has another version"
+    time.sleep(0.2)  # its last change is no more a moment ago
+    assert version(poll, job, file) == version(poll, job, file)
+    for n in range(1, 30):
+        before = version(poll, job, file)
+        with open(file, "r+") as f:
+            f.write(f"{n:08d}")
+        assert version(poll, job, file) != before, f"USR-04: written in place (the {n}. time), its version is the one before"
+    file.unlink()
+    assert version(poll, job, file) is None
+
+
+@pytest.mark.parametrize("failing", [False, True], ids=["a-catalog", "one-that-fails"])
+def test_USR_09_a_catalogs_files_come_with_the_versions_the_worker_compares_with(executor, poll, settings, failing):
+    """USR-09: the job `catalog` answers the files it read, each with its version as it was before it was read, also where it fails, and what comes of it
+    is what the worker makes of the same file: handed on as `seen`, nothing is told of it; and the file of a project that is gone has null."""
+    written(settings / "settings.json", json.dumps({"groups": ["g"]}))
+    written(settings / "groups/g.json", "{}")
+    written(settings / "auth.json", "{}")
+    project = written(settings / "projects/p.json", "no JSON" if failing else json.dumps({"group": "g"}))
+
+    def catalog(name) -> dict:
+        said = poll.over(poll.start("catalog", name))
+        answer = json.loads(said["out"])
+        assert ("error" in answer) == (failing or name == "gone"), f"{answer}: {said['err'][-500:]}"
+        files = (answer if "error" in answer else answer["ok"]).get("files")
+        assert isinstance(files, dict), f"USR-09: a catalog that fails does not say which files it read: {answer}"
+        return files
+    files, job = catalog("p"), files_worker(poll)
+    assert str(project) in files and (failing or str(settings / "groups/g.json") in files and str(settings / "settings.json") in files), files
+    assert files == {path: version(poll, job, path) for path in files}, "USR-09: the catalog's versions are not the worker's"
+    poll.say(job, {"watch": list(files), "seen": files})
+    time.sleep(1.5)
+    assert not [said for said in poll.lines(job) if "changed" in said], f"USR-09: told of files that are as they were: {poll.lines(job)}"
+    assert catalog("gone").get(str(settings / "projects/gone.json"), "missing") is None, "USR-09: a project's file that is gone is not null"
+
+
+def test_USR_09_a_watch_begins_with_what_is_not_as_it_was_seen(executor, poll, tmp_path):
+    """USR-09: `{"watch": […], "seen": {path: version}}`: told at once of each path whose version is not the one given (changed since, gone since, or made since)
+    and of one `seen` lacks, each with the version it has now; of one that is as it was, and of one that is still not there, nothing. A change after that is told as
+    ever; a watch without `seen` tells of later changes alone."""
+    job = files_worker(poll)
+    names = ("same", "old", "gone", "made", "lacking", "still-none", "plain")
+    same, old, gone, made, lacking, none, plain = files = [tmp_path / n for n in names]
+    for file in (same, old, gone, lacking, plain):
+        written(file, "as read")
+    seen = {str(f): version(poll, job, f) for f in (same, old, gone, made, none)}
+    replaced(old, "as it is")
+    gone.unlink()
+    written(made, "made")
+    now = {f.name: version(poll, job, f) for f in files}
+    poll.say(job, {"watch": [str(f) for f in files if f != plain], "seen": seen})
+    poll.say(job, {"watch": [str(plain)]})
+    began = time.monotonic()
+    changed = {"old", "gone", "made", "lacking"}
+    assert until(lambda: all(told(poll, job, tmp_path / n) for n in changed), 20, 0.02), f"USR-09: a file that is not as it was seen is not told: {poll.lines(job)}"
+    took = time.monotonic() - began
+    time.sleep(1)
+    assert {f.name: told(poll, job, f) for f in files} == {n: [now[n]] if n in changed else [] for n in names}, f"USR-09: {poll.lines(job)}"
+    assert took < WITHIN + 1, f"USR-09: told only after {took:.1f} s"
+    for file in (same, none, plain):
+        written(file, "changed later")
+        assert until(lambda: told(poll, job, file) == [version(poll, job, file)], 20, 0.05), f"USR-05: {file.name}: told {told(poll, job, file)}"
+
+
+def test_USR_09_a_change_while_no_executor_was_connected_is_told_once_one_is_back(home, settings, poll, tmp_path):
+    """USR-09: a file is watched; the executor goes, and the file changes with nobody looking; another executor's worker, handed the version the service had last,
+    tells of it at once."""
+    file, still = written(tmp_path / "p.json", "before"), written(tmp_path / "still.json", "still")
+    with executing(home, poll):
+        job = files_worker(poll)
+        poll.say(job, {"watch": [str(file), str(still)]})
+        seen = {str(f): version(poll, job, f) for f in (file, still)}
+    replaced(file, "meanwhile")
+    assert len(poll.asked("jobs")) == 1
+    ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
+    try:
+        assert poll.connected(2), ex.said()
+        job = files_worker(poll)
+        poll.say(job, {"watch": [str(file), str(still)], "seen": seen})
+        assert until(lambda: told(poll, job, file), 20, 0.02), "USR-09: a change made with no executor connected goes untold"
+        assert told(poll, job, file) == [version(poll, job, file)] and not told(poll, job, still)
+    finally:
+        ex.stop()
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
 def test_USR_04_UPX_29_the_worker_gives_an_entry_of_the_authentication_file_as_it_is_with_its_files_and_nothing_else(executor, poll, settings):
-    """USR-04, UPX-29: asked `{"get": <name>}`, the worker answers that entry of the authentication file as it is then, with what its files (AUTH-03)
-    hold, and no other entry; asked again once the file has changed, the new one. An entry that is not there, or a file that others may read
-    (AUTH-05), it says so, giving none. UPX-07: none of it is on a command line, in an environment or in what the executor says."""
+    """USR-04, UPX-29: asked `{"get": <name>}`, the worker answers that entry of the authentication file as it is then, with what each of its files (AUTH-03)
+    that is in place holds, in base64 by its field's name without `File`, and no other entry; asked again once the file has changed, the new one. An entry that is
+    not there, or a file that others may read (AUTH-05), it says so (`error`), giving none. UPX-07: none of it is on a command line, in an environment
+    or in what the executor says."""
     key, pem, new, other = (f"secret-{os.urandom(12).hex()}" for _ in range(4))
-    file = written(settings / "auth.json", json.dumps({"k": {"type": "api-key", "key": key, "credentialFile": "nowhere"}, "o": {"type": "api-key", "key": other}}))
+    entry = {"type": "api-key", "key": key, "credentialFile": "nowhere"}
+    file = written(settings / "auth.json", json.dumps({"k": entry, "o": {"type": "api-key", "key": other}}))
     written(settings / "auth-files/k/credential", pem)
-    job = poll.start("user-files")
-    poll.line(job, lambda said: said == {"ready": True})
+    job = files_worker(poll)
     with Processes() as seen:
-        poll.say(job, {"get": "k"})
-        said = json.dumps(poll.line(job, lambda said: holds(json.dumps(said), key)))
-        assert holds(said, pem), "UPX-29: the entry comes without what its file holds"
-        assert "k" in said and not holds(said, other), "USR-04: another entry comes with it"
+        assert asked(poll, job, {"get": "k"}) == {"get": "k", "entry": entry, "files": {"credential": b64(pem)}, "host_files": {}}
         written(file, json.dumps({"k": {"type": "api-key", "key": new}, "o": {"type": "api-key", "key": other}}))
-        poll.say(job, {"get": "k"})
-        poll.line(job, lambda said: holds(json.dumps(said), new))
+        assert asked(poll, job, {"get": "k"})["entry"] == {"type": "api-key", "key": new}, "UPX-29: not the entry as it is now"
         for wrong in ("nobody", "mode"):
             if wrong == "mode":
                 file.chmod(0o644)
-            after = len(poll.lines(job))
-            poll.say(job, {"get": "nobody" if wrong == "nobody" else "k"})
-            said = json.dumps(poll.line(job, lambda said: "changed" not in said, after=after))
-            assert "error" in said and not holds(said, new), f"AUTH-05, UPX-34: {wrong}: {said}"
+            said = asked(poll, job, {"get": "nobody" if wrong == "nobody" else "k"})
+            assert set(said) == {"get", "error"} and said["error"].strip() and not holds(json.dumps(said), new), f"AUTH-05, UPX-34: {wrong}: {said}"
+        written(file, f"no JSON {new}")
+        said = asked(poll, job, {"get": "k"})
+        assert set(said) == {"get", "error"} and not holds(json.dumps(said), new), "USR-04: an authentication file that is no JSON"
     everywhere = "\n".join([*seen.lines, *seen.environs, executor.said()])
     for secret in (key, pem, new, other):
         assert not holds(everywhere, secret), "UPX-07: a secret of the authentication file is on a command line, in an environment or in a log"
+
+
+ADC = "GOOGLE_APPLICATION_CREDENTIALS"
+
+
+@pytest.mark.parametrize("where", ["its-default-place", "its-variable"])
+def test_USR_11_USR_04_an_entry_of_google_comes_with_the_users_application_default_credentials_unless_it_has_its_own(home, settings, poll, tmp_path, where):
+    """USR-11, USR-04: a `gcp-service-account` entry without its `credentialFile` in place comes with what the user's application default credentials hold (`host_files`,
+    by their variable), found at the variable in the executor's environment, else at their place under HOME; with a `credentialFile` in place it comes with
+    that alone, and an entry of another type never with them; where there are none, `host_files` is empty. What they hold is on no command line, in no
+    environment, and in nothing the executor says."""
+    adc, mine = (json.dumps({"type": "authorized_user", "refresh_token": f"secret-{os.urandom(12).hex()}"}) for _ in range(2))
+    env = {}
+    default = home / ".config/gcloud/application_default_credentials.json"
+    file = written(default, adc)
+    if where == "its-variable":
+        written(default, "not this one")
+        file = written(tmp_path / "elsewhere/adc.json", adc)
+        env[ADC] = str(file)
+    google = {"type": "gcp-service-account", "serviceAccount": "sa@p.iam.gserviceaccount.com"}
+    written(settings / "auth.json", json.dumps({"login": google, "own": {**google, "credentialFile": "x"}, "k": {"type": "api-key", "key": "k"}}))
+    written(settings / "auth-files/own/credential", mine)
+    with executing(home, poll, **env) as ex, Processes() as seen:
+        job = files_worker(poll)
+        assert asked(poll, job, {"get": "login"}) == {"get": "login", "entry": google, "files": {}, "host_files": {ADC: b64(adc)}}, "USR-11"
+        said = asked(poll, job, {"get": "own"})
+        assert (said["files"], said["host_files"]) == ({"credential": b64(mine)}, {}), "USR-11: an entry with its credentialFile comes with the user's login too"
+        assert asked(poll, job, {"get": "k"})["host_files"] == {}, "USR-11: an entry of another type comes with the user's Google login"
+        file.unlink()
+        said = asked(poll, job, {"get": "login"})
+        assert said.get("host_files") == {} and "error" not in said, f"USR-11, USR-07: with no such file: {sorted(said)}"
+        everywhere = "\n".join([*seen.lines, *seen.environs, ex.said()])
+    for text in (adc, mine):
+        assert not holds(everywhere, json.loads(text)["refresh_token"]), "USR-11: the user's Google login is on a command line, in an environment or in a log"
+
+
+def test_USR_04_USR_11_a_get_looks_where_the_service_says_the_runs_driver_had_its_files(executor, poll, home, settings, tmp_path):
+    """USR-04, UPX-29, USR-11: `settings_dir` and `host_files` in a `get`: the entry and its files are those of that settings directory, and the user's Google login the file
+    named there; without them, the next one again, the executor's own."""
+    google = {"type": "gcp-service-account"}
+    other = tmp_path / "other"
+    for folder, account in ((settings, "own"), (other, "other")):
+        written(folder / "auth.json", json.dumps({"g": {**google, "serviceAccount": account}, "f": {**google, "serviceAccount": account}}))
+        written(folder / "auth-files/f/credential", f"file of {account}")
+    written(home / ".config/gcloud/application_default_credentials.json", "own login")
+    named = written(tmp_path / "adc.json", "other login")
+    job = files_worker(poll)
+    more = {"settings_dir": str(other), "host_files": {ADC: str(named)}}
+    for account, given in (("own", {}), ("other", more), ("own", {})):
+        said = asked(poll, job, {"get": "g", **given})
+        assert (said["entry"]["serviceAccount"], said["host_files"]) == (account, {ADC: b64(f"{account} login")}), said
+        said = asked(poll, job, {"get": "f", **given})
+        assert (said["entry"]["serviceAccount"], said["files"]) == (account, {"credential": b64(f"file of {account}")}), said
 
 
 # --- user-tree (AGS-03, SVC-43) ------------------------------------------------------------------------------------------
@@ -321,6 +513,57 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
     everywhere = "\n".join([*seen.lines, *seen.environs, executor.said()])
     assert not holds(everywhere, old) and not holds(everywhere, new), "AGS-13: the login is on a command line, in an environment or in a log"
     assert stat.S_IMODE(file.stat().st_mode) == 0o600 and alive(executor.proc.pid)
+
+
+def test_AGS_08_AGS_13_user_login_answers_the_file_with_its_version_and_each_write_with_the_new_one(executor, poll, home):
+    """AGS-08, AGS-13, USR-09: `user-login` answers `{"file": <text>, "version": …}`, the version a watch compares with, and null for both where there is no file;
+    told `{"write": {key, value, entry?}}` it answers `{"ok": true, "version": …}`, the new file's; a file that is a link, or no JSON object, it leaves as
+    it is, answering `{"error": why}`, which says nothing of what it holds."""
+    file, looking = written(home / ".claude/.credentials.json", '{"other": 1}'), files_worker(poll)
+    for there in (True, False):
+        if not there:
+            file.unlink()
+        job = poll.start("user-login", str(file), timeout=60)
+        first = poll.line(job, lambda said: "file" in said)
+        assert first == {"file": '{"other": 1}' if there else None, "version": version(poll, looking, file)}, f"AGS-13: {first}"
+        for n, entry in enumerate((None, "docs|1")):
+            poll.say(job, {"write": {"key": "login", "value": {"n": n}, **({"entry": entry} if entry else {})}})
+            said = poll.line(job, lambda said: True, after=1 + n)
+            assert said == {"ok": True, "version": version(poll, looking, file)}, f"AGS-08: a write is answered {said}"
+        assert json.loads(file.read_text()) == {**({"other": 1} if there else {}), "login": {"n": 0, "docs|1": {"n": 1}}}
+        poll.send({"end": job})
+    secret = f"secret-{os.urandom(12).hex()}"
+    for how in ("a-link", "no-object"):
+        file.unlink()
+        elsewhere = written(home / "elsewhere.json", json.dumps({"login": secret}))
+        file.symlink_to(elsewhere) if how == "a-link" else written(file, f'["{secret}"]')
+        before = file.read_text()
+        job = poll.start("user-login", str(file), timeout=60)
+        first = poll.line(job, lambda said: "file" in said)
+        assert how != "a-link" or first.get("fixed", "").strip(), f"AGS-08: not said that a link is not written: {sorted(first)}"
+        poll.say(job, {"write": {"key": "login", "value": {}}})
+        said = poll.line(job, lambda said: "file" not in said)
+        assert set(said) == {"error"} and not holds(said["error"], secret) and file.read_text() == before, f"AGS-08: {how}: {sorted(said)}"
+        poll.send({"end": job})
+
+
+@pytest.mark.parametrize("through", ["itself", "a-link"])
+def test_USR_04_user_tree_and_user_login_give_nothing_of_the_sandboxs_own_places(executor, poll, home, settings, tmp_path, through):
+    """USR-04 (SVC-41): the paths are an agent's code's to say: one in the settings directory or among the services' keys and state, by itself or through a
+    link, is refused by both jobs: they end with another status than 0, and what is there is in nothing they print."""
+    secret = f"secret-{os.urandom(12).hex()}"
+    state = home / ".local/state/claude-sandbox"
+    for folder in (settings, state):
+        file = written(folder / "one/kept.json", json.dumps({"k": secret})).parent
+        if through == "a-link":
+            link = tmp_path / f"to-{folder.name}-{folder.parent.name}"
+            link.symlink_to(file)
+            file = link
+        for kind, path in (("user-tree", f"{file}/." if through == "a-link" else file), ("user-login", file / "kept.json")):
+            job = poll.start(kind, str(path), timeout=30)
+            assert until(lambda: poll.told.get(job, {}).get("last") or b"kept" in poll.told.get(job, {}).get("out", b""), 20, 0.05), f"{kind} {path} goes on"
+            said = poll.told[job]
+            assert said.get("exit") not in (0, None) and secret.encode() not in said["out"] + said["err"], f"USR-04: {kind} gives {path}: {said}"
 
 
 def test_AGS_13_the_lock_goes_with_an_executor_that_is_killed(executor, poll, home):

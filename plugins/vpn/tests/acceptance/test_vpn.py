@@ -3,8 +3,8 @@
 a project file's `.plugins["netbird"]` is neither read nor migrated. See test_netbird.py and
 test_anyconnect.py for the stand-ins.
 
-The host stage needs /dev/net/tun (VPN-06): its tests run where the host has it (CI's runners), and
-VPN-06's where it has not."""
+The host stage needs a host with /dev/net/tun (VPN-06): its tests run where this one has it (CI's runners), but for
+VPN-06's, whose runtime port says what the test has it say (acceptance/broker_stub.py)."""
 import json
 import os
 
@@ -159,12 +159,15 @@ def test_VPN_05_the_container_gets_net_admin_and_the_tun_device(sb, api, nb_pat,
 
 # --- VPN-06 ----------------------------------------------------------------------------------------
 
-@pytest.mark.skipif(os.path.exists("/dev/net/tun"), reason="this host has /dev/net/tun")
-@pytest.mark.parametrize("kind", ["netbird", "anyconnect"])
-def test_VPN_06_with_no_tun_device_on_the_host_the_run_stops_naming_it(sb, api, nb_pat, ac, ac_pass, services,
-                                                                       make_netbird, make_anyconnect, kind):
-    """VPN-06: the host has no /dev/net/tun: the run stops, the error naming /dev/net/tun; nothing is
-    minted and no login made for a run that does not start."""
+KINDS = pytest.mark.parametrize("kind", ["netbird", "anyconnect"])
+
+
+@KINDS
+def test_VPN_06_with_no_tun_device_by_the_runtimes_answer_the_run_stops_naming_it(sb, api, nb_pat, ac, ac_pass, services,
+                                                                                 make_netbird, make_anyconnect, broker, kind):
+    """VPN-06: the runtime port answers that the host has no /dev/net/tun (the feature `tun`, RTM-05): the run stops, the error naming /dev/net/tun, also
+    where the machine its hooks run on has one; nothing is minted and no login made for a run that does not start."""
+    broker(tun=False)
     nb_pat(api)
     ac_pass()
     services(make_netbird() if kind == "netbird" else make_anyconnect(ac))
@@ -172,6 +175,20 @@ def test_VPN_06_with_no_tun_device_on_the_host_the_run_stops_naming_it(sb, api, 
     assert run.code != 0
     assert "/dev/net/tun" in run.err, run.err
     assert not api.requests and not ac.logins
+
+
+@KINDS
+def test_VPN_06_with_a_tun_device_by_the_runtimes_answer_the_run_goes_on(sb, api, nb_pat, ac, ac_pass, services,
+                                                                        make_netbird, make_anyconnect, broker, kind):
+    """VPN-06 (its other side), VPN-05: the runtime port answers that the host has one: the run goes on with the feature `tun`, also where the machine its
+    hooks run on has none."""
+    asked = broker(tun=True)
+    nb_pat(api)
+    ac_pass()
+    services(make_netbird() if kind == "netbird" else make_anyconnect(ac))
+    run = sb.plugin("vpn").ok()
+    assert "tun" in run.features, run.spec
+    assert "host.info" in asked.asked, "RTM-05: the runtime port was not asked"
 
 
 # --- VPN-07 ----------------------------------------------------------------------------------------

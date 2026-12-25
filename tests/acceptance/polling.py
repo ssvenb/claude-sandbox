@@ -1,7 +1,7 @@
 """A polling service over a world of the test's own (tests/support/poll.py's World: what each catalog, source and action
 answers, whose job command stands in for the driver interface's): the service's daemon as its unit starts it
 (acceptance/services.py), and beside it a job executor of the test's own (JOB-01, JOB-05) that starts each job it is sent
-with the world's job command in place of the driver interface's.
+with the world's job command in place of the driver interface's, but for the worker `user-files` (USR-04), which is the real one: the world's files are.
 
     served = Served(tmp, monkeypatch, env)    `.world`, in `env`'s HOME (a driver's, whose views.connect() reaches it);
                                               `.client()` a client of it, `.stop()`, `.start()`"""
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from support.poll import World
 
-from acceptance.services import EXECUTOR, POLL, Daemon, Executor, has_executor, prepare
+from acceptance.services import EXECUTOR, POLL, Daemon, Executor, has_executor, job_command, prepare
 
 
 class Stand(threading.Thread):
@@ -26,7 +26,7 @@ class Stand(threading.Thread):
         super().__init__(daemon=True)
         self.home, self.command, self.env, self.procs, self.over = home, list(command), dict(env), {}, threading.Event()
         self.telling = threading.Lock()  # one `job` request at a time
-        self.executor = Executor(home, POLL[1]).ok()
+        self.executor = Executor(home, POLL[1], plays_files=False).ok()
         self.start()
 
     def run(self) -> None:
@@ -50,10 +50,11 @@ class Stand(threading.Thread):
 
     def begin(self, job: dict) -> None:
         env = {**self.env, "SANDBOX_SERVICE_TOKEN": next(iter(job["tokens"].values()), "")}
-        proc = subprocess.Popen([*self.command, job["kind"], *job["args"]], env=env, cwd="/", stdin=subprocess.PIPE,
+        command = job_command() if job["kind"] == "user-files" else self.command
+        proc = subprocess.Popen([*command, job["kind"], *job["args"]], env=env, cwd="/", stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         self.procs[job["id"]] = proc
-        if job["kind"] != "worker":
+        if job["kind"] not in ("worker", "user-files"):
             proc.stdin.close()
         threading.Thread(target=self.relay, args=(job["id"], proc), daemon=True).start()
 

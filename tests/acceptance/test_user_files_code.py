@@ -4,7 +4,7 @@ manifest and the entry:
 
     USR-01   code of a service, of a run's process or of a run's executor (its job: the plugins' and the agent's hooks) that
              reads the settings directory, the projects directory or a path a setting names, other than in its plan
-    USR-08   a `hostFiles` entry without a variable, of another kind than `file` and `directory`, or of a variable that
+    USR-08   a `hostFiles` entry, of a manifest or of the core's kernel.json, without a variable, of another kind than `file` and `directory`, or of a variable that
              another manifest declares
 
 Read through the checks themselves, as test_service_contracts.py reads SVC-82's: a copy of this checkout (architecture.py) with
@@ -24,6 +24,8 @@ import subprocess
 import sys
 
 import pytest
+
+from support.harness import REPO
 
 from acceptance import architecture as arch
 
@@ -177,7 +179,16 @@ ENTRIES = {
     "another-kind": {"env": "STAND_IN_SOCKET", "default": "/stand-in/another-kind", "kind": "socket"},
     "no-kind": {"env": "STAND_IN_NO_KIND", "default": "/stand-in/no-kind"},
     "another-plugins-host-file": {"env": "STAND_IN_SHARED", "default": "/stand-in/another-plugins-host-file", "kind": "file"},
+    "the-cores-host-file": {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "/stand-in/the-cores-host-file", "kind": "file"},
     "another-agents-setting": {"env": "CLAUDE_HOME_DIR", "default": "/stand-in/another-agents-setting", "kind": "directory"},
+}
+
+
+# And entries of the core's own (USR-11's file is declared there), each of which is none.
+KERNEL = "src/interfaces/driver/host/kernel.json"
+CORES = {
+    "no-variable": {"default": "/stand-in/kernel/no-variable", "kind": "file"},
+    "another-kind": {"env": "STAND_IN_KERNEL_SOCKET", "default": "/stand-in/kernel/another-kind", "kind": "socket"},
 }
 
 
@@ -203,6 +214,9 @@ def manifests(tmp_path_factory):
     root = arch.copy_checkout(tmp_path_factory.mktemp("manifests"))
     with_host_files(root, "usr08-owner", {"env": "STAND_IN_SHARED", "default": "/stand-in/owner", "kind": "file"})
     placed = {key: with_host_files(root, f"usr08-{key}", entry) for key, entry in ENTRIES.items()}
+    kernel = json.loads((root / KERNEL).read_text())
+    kernel["hostFiles"] = [*kernel.get("hostFiles", []), *CORES.values()]
+    (root / KERNEL).write_text(json.dumps(kernel))
     return placed, check_manifests(root)
 
 
@@ -220,7 +234,7 @@ def test_USR_08_the_check_passes_on_entries_of_both_kinds_and_on_a_setting_of_th
 @pytest.mark.parametrize("key", ENTRIES)
 def test_USR_08_an_entry_that_is_none_fails_the_check_naming_the_manifest_and_the_entry(key, manifests):
     """USR-08: an entry that names no variable, a kind other than `file` and `directory`, or a variable another manifest
-    declares (in its `hostFiles`, or as a setting's): the check fails, naming the manifest and the entry (its variable, or the
+    declares (in its `hostFiles`, the core's kernel.json among them, or as a setting's): the check fails, naming the manifest and the entry (its variable, or the
     default path of one that has none)."""
     placed, verdict = manifests
     entry, name = ENTRIES[key], f"usr08-{key}"
@@ -228,3 +242,26 @@ def test_USR_08_an_entry_that_is_none_fails_the_check_naming_the_manifest_and_th
     found = [s for s in verdict.out.splitlines() if name in s and (entry["default"] in s or entry.get("env") and entry["env"] in s)]
     assert found, f"USR-08: no line of the check names {placed[key]} and its entry {entry}:\n" \
         + "\n".join(s for s in verdict.out.splitlines() if name in s)[-3000:]
+
+
+@pytest.mark.parametrize("key", CORES)
+def test_USR_08_an_entry_of_the_cores_that_is_none_fails_the_check_naming_it(key, manifests):
+    """USR-08: the core's kernel.json is one of the manifests: an entry of its `hostFiles` that names no variable, or another kind, fails the check, naming the
+    kernel and the entry."""
+    _, verdict = manifests
+    entry = CORES[key]
+    assert verdict.code != 0, f"USR-08: the check passes, though {KERNEL} has the entry {entry}"
+    found = [s for s in verdict.out.splitlines() if "kernel" in s.replace(entry["default"], "") and (entry["default"] in s or entry.get("env") and entry["env"] in s)]
+    assert found, f"USR-08: no line of the check names the kernel and its entry {entry}:\n" \
+        + "\n".join(s for s in verdict.out.splitlines() if "/stand-in/kernel" in s)[-3000:]
+
+
+def test_USR_11_USR_08_the_core_alone_declares_googles_application_default_credentials():
+    """USR-11: the core's kernel.json declares the file once, with the type of the entry that has a run get it; no plugin's or agent's manifest does."""
+    declared = json.loads((REPO / KERNEL).read_text()).get("hostFiles", [])
+    assert [e for e in declared if e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS"] == [
+        {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "~/.config/gcloud/application_default_credentials.json", "kind": "file",
+         "authType": "gcp-service-account"}], f"USR-11: {KERNEL} declares {declared}"
+    others = [str(f.relative_to(REPO)) for kind in ("plugins/*/plugin.json", "agents/*/agent.json") for f in REPO.glob(kind)
+              if any(e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS" for e in json.loads(f.read_text()).get("hostFiles", []))]
+    assert not others, f"USR-11: declared by {others} too"

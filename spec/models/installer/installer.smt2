@@ -34,7 +34,7 @@
 ; Shared by both scripts.
 (declare-const root Bool)            ; run as root
 (declare-const manifest-bad Bool)    ; a driver's manifest is not valid JSON or does not match the schema
-(declare-const containers Bool)      ; containers are running
+(declare-const containers Bool)      ; containers other than the services' are running (INST-15, INST-39, INST-41, INST-108)
 
 ; /etc/docker/daemon.json: what it keeps of the build cache (no file, or an empty one, keeps the default, less than 40 GB).
 (declare-datatype Cache ((low) (enough) (gc-off) (unreadable)))
@@ -50,6 +50,10 @@
 (declare-const remove-group Bool)    ; --remove-from-docker-group
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
+(declare-const services-run Bool)    ; the services' containers are running (STK-01)
+(declare-datatype Docker ((d-runs) (d-failed) (d-stopped)))
+(declare-const docker Docker)        ; Docker's unit before the run: it runs (or gets installed), systemd says it has failed, or somebody stopped it
+(declare-const start-fails Bool)     ; a start of Docker that install-host.sh asks for does not succeed (INST-149)
 (declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
 (declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but those of a prefix of /0 or /1 (its default one, a VPN's two halves) and the sandbox's own networks' (INST-145)
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
@@ -86,6 +90,7 @@
 (declare-const rerun Bool)           ; INST-25's re-run: same arguments, checkout, environment, unchanged host since a run with status 0
 
 (assert (=> bind web-flag))
+(assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
 (assert (=> no-python3 tools-missing))
 (assert (=> (not user-unit-file) (not other-checkout)))
 (assert (=> user-session systemd-runs))
@@ -107,8 +112,12 @@
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not daemon-bad)))
 
+; INST-150: a Docker that has failed, which no change of daemon.json has started anew.
+(define-fun ih-starts-docker () Bool (and ih-checks-pass (= docker d-failed) (or (= cache enough) (= cache gc-off))))
+
 ; INST-18's re-run: the previous run, with the same arguments on this unchanged host, exited 0, so
-; none of its stops applied, and it did what the requirements say: what it would change is as it left it.
+; none of its stops applied, and it did what the requirements say: what it would change is as it left it,
+; but for a Docker that did not start again (INST-149), which ends with status 0 too.
 (assert (=> ih-rerun (and ih ih-no-stop
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
@@ -158,7 +167,9 @@
 (outcome sysbox-said (left-as-is) false)
 (outcome daemon (set as-was) (and ih-checks-pass (not daemon-bad)))
 (outcome daemon-said (unchanged-containers) false)
-(outcome docker-restart (yes no) false)
+(outcome docker-restart (yes no) false)       ; Docker started or restarted by the run
+(outcome docker-said (is-down) false)
+(outcome stack (brought-up) false)            ; the services' containers stopped before, and up again after
 (outcome docker-group (removed as-was) (and ih-checks-pass remove-group in-group))
 (outcome ih-changes (none some) false)
 (outcome ih-stops (yes no) false)
@@ -195,11 +206,12 @@
 (clause INST-11@5528aad09b83 (and ih-checks-pass (not sysbox-ok) (not containers)) (sysbox installed) (ih-changes some))
 (clause INST-12@bc425acfe32f (and ih-checks-pass pin (not sysbox-ok) (not containers))
   (sysbox installed) (sysbox-version pinned) (ih-changes some))
-(clause INST-15@c16bd5855e06 (and ih containers) (docker-restart no))
+(clause INST-15@8cbb3f618026 (and ih containers) (docker-restart no))
 (not-modelled INST-16@912467247af3 "a standalone fact (no home directory touched): no other requirement has install-host.sh write in one")
-(clause INST-108@652b06ceed98 (and ih-checks-pass (not sysbox-ok) containers) (sysbox as-was) (sysbox-said left-as-is))
-(clause INST-18@3af3136ba5a1 ih-rerun
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was)
+(clause INST-108@c2c02383c5fc (and ih-checks-pass (not sysbox-ok) containers) (sysbox as-was) (sysbox-said left-as-is))
+(clause INST-18@9643eb3a9498 ih-rerun
+  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was))
+(clause INST-18@9643eb3a9498 (and ih-rerun (not ih-starts-docker))
   (docker-restart no) (ih-changes none))
 
 (clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
@@ -285,11 +297,15 @@
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 
-(clause INST-39@a618bb644af8 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
+(clause INST-39@a0e3bc06f835 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
 (not-modelled INST-40@c16ef6750fb1 "what the changed file keeps, not whether it changes")
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
-(clause INST-49@5e288d47cec8 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))
+(clause INST-49@a9151ebef752 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))
+(clause INST-149@b4f1ecdb54aa (and ih-checks-pass (= cache low) (not containers) start-fails) (daemon set) (docker-said is-down))
+(clause INST-150@2f2ed2e24375 ih-starts-docker (docker-restart yes) (ih-changes some))
+(clause INST-150@2f2ed2e24375 (and ih-checks-pass (= docker d-stopped) (or (= cache enough) (= cache gc-off))) (docker-restart no))
+(clause INST-151@2de5d38b3ff2 (and ih-checks-pass services-run (not containers) (not start-fails) (or (= cache low) (not sysbox-ok))) (stack brought-up))
 (clause INST-104@498d0dfb063a (and ih daemon-bad) (daemon as-was))
-(clause INST-41@2d3500d7989d (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
+(clause INST-41@2c0507c6f0bf (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
 (clause INST-42@82e99c9dc4c3 (and ih (or (= cache enough) (= cache gc-off))) (daemon as-was))
 (clause INST-43@a79e3fa85678 (and is (= cache low)) (cache-hint named))

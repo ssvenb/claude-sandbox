@@ -12,7 +12,7 @@ stateDiagram-v2
     RootCheck --> [*]: not root / refused, nothing changed (INST-10)
     RootCheck --> [*]: --user names root / says to name an ordinary user, status 1, nothing changed (INST-10)
     RootCheck --> Rerun: same arguments, host unchanged since a status 0 run (INST-18)
-    Rerun --> [*]: changes nothing (INST-18)
+    Rerun --> [*]: changes nothing (INST-18), but starts a Docker that has failed (INST-150)
     RootCheck --> Packages: root, --user an ordinary user, no python3 (INST-59)
     RootCheck --> Checks: root, --user an ordinary user, python3 present
     Packages --> Checks: packages installed (INST-11)
@@ -23,10 +23,15 @@ stateDiagram-v2
     Range --> [*]: Docker Engine older than 28.0 / status 1, no more changed (INST-146)
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
-    Sysbox --> DockerGroup: Sysbox missing, no containers: install, pinned with --sysbox-version (INST-11, INST-12) · containers running: left as is, said (INST-108)
+    Sysbox --> DockerGroup: Sysbox missing, no containers but the services': those stopped, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
-    DaemonJson --> [*]: cache under 40 GB, no containers: set, Docker restarted (INST-39, INST-49) · containers: unchanged, said (INST-41) · enough or GC off: unchanged (INST-42), status 0
+    DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those stopped, Docker restarted (INST-15, INST-39, INST-49, INST-151)
+    DaemonJson --> [*]: cache under 40 GB, others running / unchanged, said (INST-41), status 0
+    DaemonJson --> Docker: enough or GC off - unchanged (INST-42), Docker's unit has failed - started (INST-150)
+    DaemonJson --> [*]: enough or GC off, Docker runs or somebody stopped it / left as it is (INST-42, INST-150), status 0
+    Docker --> [*]: Docker runs, the services' containers brought up again (INST-151), status 0
+    Docker --> [*]: Docker did not start / said that it is down (INST-149), status 0
 ```
 
 ## install.sh

@@ -247,18 +247,23 @@ The web UI server and the orchestrator driver are user units, each declared in i
 user's executor one that install.sh registers itself (JOB-03), as it does the sweep's timer (hourly: `run.sh --sweep-runs`
 → `sweep_deleted_runs`: for each project a kept run names, poll's refresh; each kept run with no open item on its branch and no
 kept child forgotten on every service; a project whose refresh failed skipped). They stay on the host until stage 5. No service
-has a user unit any more but, until part 4.3b, the sandbox service. A client never starts a service (SVC-08).
+has a user unit any more but, until part 4.3b2, the sandbox service. A client never starts a service (SVC-08).
 
-**Part 4.3 comes in two pull requests**, since the sandbox service is the one service that starts processes for a run: in a container it can
-start none on the host, so it moves together with them. Every other service only answers, and its callers reach it on
+**Part 4.3 comes in three pull requests.** The sandbox service is the one service that starts processes for a run: in a container it can
+start none on the host, so it, the holders, the runs' processes, their executors and the networks all of these meet on move in one step (4.3b2), which
+cannot be cut further: a run's container could not reach a sandbox service that listens on the host's loopback, nor would a service in a container find an executor to
+start. What does not need that step comes first, while everything runs where it did (4.3b1). Every other service only answers, and its callers reach it on
 `127.0.0.1` as before.
 
-| | After 4.3a | After 4.3b |
-|---|---|---|
-| in the stack | agent, credentials, plugin-data, credproxy, delegation, poll | the sandbox service too |
-| the sandbox service | its user unit `claude-sandbox-sandbox.service`, from the checkout, which install.sh registers and restarts where its code changed (SVC-03, SVC-06), with the environment file for its environment; a client that does not reach it names that unit (SVC-08). Of the services it alone uses the broker | its container, with the broker's socket |
-| holders, the runs' processes, their executors | processes of the host in systemd scopes, from the checkout | containers from the host image, on the run's networks |
-| what the agent's container is handed | as after 4.2: volumes, secrets and the services' run sockets, by their place on the host | the same |
+| | After 4.3a | After 4.3b1 | After 4.3b2 |
+|---|---|---|---|
+| in the stack | agent, credentials, plugin-data, credproxy, delegation, poll | the same | the sandbox service too |
+| the sandbox service | its user unit `claude-sandbox-sandbox.service`, from the checkout, which install.sh registers and restarts where its code changed or the service key is newer than its start (SVC-03, SVC-06), with the environment file for its environment; a client that does not reach it names that unit (SVC-08). Of the services it alone uses the broker | the same | its container, with the broker's socket |
+| holders, the runs' processes, their executors | processes of the host in systemd scopes, from the checkout | the same | containers from the host image, on the run's networks |
+| what the agent's container is handed | as after 4.2: volumes, secrets and the services' run sockets, by their place on the host | the same | the same |
+| what a plugin may ask of the runtime port | its run's own containers (SBX-43); any `host_path`, image name and label | [what a container of its own may have](#what-a-plugin-may-ask) (SBX-46, SBX-50, SBX-51) | the same, now a boundary (SVC-33) |
+| a prompt the service accepted | lost where the service stops before it is handed on | [reaches the agent once](#a-prompt-on-its-way) (SBX-44) | the same |
+| to update to it | `install-host.sh`, then `install.sh`; sessions run on | `install.sh`; sessions run on | `install-host.sh`, then `install.sh`, which [ends the sessions](#the-update-to-part-43b2) |
 
 <a id="the-stack"></a>
 ### The stack
@@ -268,7 +273,7 @@ from its template (`src/broker/compose.yml`, beside root's `stack.py`) for the o
 `SANDBOX_COMPOSE_DIR` has install-host.sh write it to another directory, for the installers' tests alone: neither the broker nor `stack.py` goes by it (SEC-108).
 
 The template has a line of its own, `x-claude-sandbox-version: <integer>`, which the rendered file keeps: its version, raised with each change of
-the template (STK-09). Its services are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), each runs the image `claude-sandbox-host`, and all
+the template (STK-09); `tests/unit/test_architecture.py` holds each container of it to a list of keys and values, so that whatever is not listed fails (STK-14). Its services are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), each runs the image `claude-sandbox-host`, and all
 are on its one network, `services`.
 
 | | |
@@ -277,8 +282,10 @@ are on its one network, `services`.
 | **Restart and update without the `docker` group** | `./install.sh` builds the host image through the broker as the user, then asks it for `stack.up`; `stack.restart` makes one service anew. Both run root's `stack.py` on root's file and take a service's name at most (SEC-108) |
 | **A change of the stack itself** (a service, a mount, a network) | needs `sudo ./install-host.sh --user NAME` again: `./install.sh` compares the template's version with `stack.status` and says so (STK-09) |
 | **Image** | [`claude-sandbox-host`](#the-host-image). The services and a run's own containers run it, and nothing mounts the checkout, so an edit takes effect with the next `./install.sh` (STK-07) |
-| **Order** | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 30 s they keep a run that nobody holds (SVC-37) |
-| **What makes a container anew** | its image's ID, its definition, or the label in which `stack.py` puts the log level it read from the environment file (SVC-07, STK-06): the file is mounted as it was when the container was made |
+| **Order** (4.3b2) | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 90 s they keep a run that nobody holds (SVC-37). The stack's unit comes after `claude-sandbox-broker.socket`, whose directory the sandbox service has mounted |
+| **What makes a container anew** (STK-06) | its image's ID, its definition, or one of the two labels `stack.py` fills in: the log level it read from the environment file (`claude-sandbox.log`, SVC-07), and a digest of what the service has mounted, the key file's digest and its directory's inode (`claude-sandbox.mounted`). Compose compares them with those the container was made with. So a new service key or a replaced directory takes effect with the next `up` whichever attempt mounted it, also after one that failed or a `restart` between; the digest gives nothing of the key away |
+| **The host's two units and a new key** | install.sh restarts the user's executor and, until part 4.3b2, the sandbox service where the key file is newer than their start (JOB-03, SVC-06): each read its key, or its token, as it started |
+| **Which container is which service's** (4.3b2) | the label `claude-sandbox.service: <name>`, by which the sandbox service finds and watches them (NET-06); the broker lets no caller give it (SEC-119) |
 | **Each container** | the user's uid and gid, no capability, `no-new-privileges`, a read-only root file system with a `/tmp`, an init process, `HOME` the user's (SEC-110); `ip_forward=0` and `rp_filter=1` (SEC-107) |
 | **Network** | `services`: an outbound network with the services of the stack alone, its subnet inside the range of the runs' networks (INST-144), which holds their ports published on `127.0.0.1` (STK-10). The runs' networks are connected later, by the sandbox service. The credential proxy's container has the name `host.docker.internal` for the host (NET-09) |
 | **Diagnostics** | the journal: `sudo journalctl -t claude-sandbox-<name>` (STK-11) |
@@ -286,16 +293,39 @@ are on its one network, `services`.
 | Service's container | Mounts, each at its path on the host |
 |---|---|
 | each | read-only: the service key, the environment file (for `CLAUDE_SANDBOX_LOG` alone) |
-| sandbox | `sessions/`, `runs/` and `agent/homes/` of `~/.local/state/claude-sandbox`; `~/.agent-workspaces`; `~/.local/share/claude-sandbox`; `/run/claude-sandbox`, the broker's socket |
+| sandbox (4.3b2) | `sessions/`, `runs/`, `volumes/` and `agent/homes/` of `~/.local/state/claude-sandbox`; `~/.agent-workspaces`; `~/.local/share/claude-sandbox`; read-only `/run/claude-sandbox`, the directory of the broker's socket and not the socket, which is another file after the socket unit's restart |
 | agent, credentials, plugin-data, credproxy, delegation | its own directory of `~/.local/state/claude-sandbox` |
 | poll | nothing more |
 
 The compose file names no path of the user's directly. NAME could put a link in place of a directory of theirs, and Docker,
 as root, would follow it. So `stack.py` opens each source as the broker opens a mount's (no link on the way, NAME's
 own), bind-mounts what it opened under `/run/claude-sandbox-stack/`, and the file names those places, with
-`create_host_path: false` (SEC-109). A directory that is missing neither Docker nor the service can make there, so install.sh makes each first, as the user
+`create_host_path: false` (SEC-109). `/run/claude-sandbox` alone is named as it is: it is root's, and `stack.py` checks that it is and that nobody else can write on the way to it. A directory that is missing neither Docker nor the service can make there, so install.sh makes each first, as the user
 (STK-06). After a boot, Docker's own restart of the containers therefore fails until the unit has run;
 the unit then starts them.
+
+**One user of a machine** (STK-18). Before 4.3a a second user could move the ports by hand (`CLAUDE_SANDBOX_SERVICES`) and use the `docker` group. Now root's part is there once: the ports
+of the manifests, the broker's socket and units, `/etc/claude-sandbox/compose.yml`, the project `claude-sandbox`, `/run/claude-sandbox-stack`, the services' block of addresses (the last of the range),
+the journal's identifiers and the image `claude-sandbox-host`, which holds the user's name, IDs and home. Ports made from the uid would lift one of these alone, so part 4.3b2 does not do it:
+the ports go in stage 5, and each of the others needs the user's name or uid in it before two can share a machine.
+
+**Docker's own restart** (INST-15, INST-49, INST-149..INST-151). `configure-build-cache.sh` resets the start count of Docker's unit before it restarts it, since Sysbox's package has just restarted it too and systemd
+refuses a unit started too often. Where Docker does not come up all the same, install-host.sh says that Docker is down, not that the build cache is not set, and goes on; the next run starts a Docker that systemd
+says has failed, and leaves one that somebody stopped. The services' containers always run, so from part 4.3b2 on they alone hold back neither the build cache nor Sysbox: install-host.sh stops them, does its work and has `stack.py up` bring them back.
+A run's container still holds both back.
+
+<a id="what-the-sandbox-service-can-reach"></a>
+**What the sandbox service can reach** (SEC-111; from part 4.3b2 on). It is the one container that can have others started. No plugin or agent code runs in it, and it takes what comes from a run's containers as hostile (SEC-08, SEC-120). Were it
+taken over all the same, it would have:
+
+| | |
+|---|---|
+| through the broker | containers of the user's from the sandbox's images, with the features a plugin may ask for, a way out to the internet, and mounts from the sandbox's own directories alone (SEC-118); every run's containers, networks and images, which it could end or run commands in |
+| through its mounts | the sessions, the runs' records, the mirrors, home copies, projects' data and plugins' volumes, and the secrets of the runs |
+| through the service key, which each service has | every identity at every service: as the driver, the agents' login refresh, the credential proxy and what the other services keep; and so, over the jobs of the user's executor, the user's authentications and the files its jobs read (`user-files`, `user-tree`, `user-login`) |
+| not | root on the host, `privileged`, a namespace, a device beyond the features, Docker's socket or a mount of the host's own (SEC-105, SEC-118); another user's containers and networks (SEC-106); the stack's definition, or a command in another service's container (SEC-108, SEC-119) |
+
+So it is worth the user's account, as it was as a user unit, and not the host. Taking the key's reach apart, and the user's executor out of the user's session, is stage 5's.
 
 <a id="the-host-image"></a>
 ### The host image
@@ -305,12 +335,12 @@ Dockerfile, so install.sh lays one out: the recipe, the checkout less what the a
 
 | In it | Where, and why |
 |---|---|
-| the checkout's code | `/opt/claude-sandbox`, whatever the checkout's own place is. It holds all that the agent's image is built from, since the sandbox service builds that one from here (`Dockerfile`, `src/`, `agents/`, `plugins/`), and nothing else, so that its digest is the checkout's; the commit it was built from is beside it, `/opt/claude-sandbox.commit`: a daemon reads the version it logs (LOG-20) from `<code>.commit`, `<code>` being the directory its code lies in. The sandbox service, which runs from the checkout until part 4.3b, has no such file beside it there and asks git for the checkout's commit, as before |
+| the checkout's code | `/opt/claude-sandbox`, whatever the checkout's own place is. It holds all that the agent's image is built from, since the sandbox service builds that one from here (`Dockerfile`, `src/`, `agents/`, `plugins/`), and nothing else, so that its digest is the checkout's; the commit it was built from is beside it, `/opt/claude-sandbox.commit`: a daemon reads the version it logs (LOG-20) from `<code>.commit`, `<code>` being the directory its code lies in. The sandbox service, which runs from the checkout until part 4.3b2, has no such file beside it there and asks git for the checkout's commit, as before |
 | the Python environment | `/opt/venv`, Python 3.13 with the packages of `uv.lock`, never the checkout's `.venv` (lab/022) |
 | programs | `jq`, `git`, `curl`, `ca-certificates`, and every manifest's `hostPackages`; `PATH` includes `/usr/sbin`, where Debian has openconnect |
 | a user | NAME's name, uid, gid and home in `/etc/passwd`: ssh starts for no uid without an entry (lab/021) |
 | the home directory | NAME's own, 0700 and empty, with `.local/state/claude-sandbox` and the other directories on the way to a mount. Were they missing, the runtime would make them as root, and the services refuse a state directory that is not the user's (SVC-11, SEC-94) |
-| the host's certificates (STK-16) | added to Debian's bundle: the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` name the bundle in every container from the image. A run's own such variables do not count (USR-16, USR-18), for the credential proxy either |
+| the host's certificates (STK-16) | added to Debian's bundle: the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`. `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` name the bundle in every container from the image. A run's own such variables do not count (USR-16, USR-18): for the credential proxy since part 4.3a, for a run's hooks and mints from part 4.3b2 on |
 
 The commands of a run's containers name programs of the image, never of the checkout a driver runs from: `runs.command()` is
 `/opt/venv/bin/python /opt/claude-sandbox/src/interfaces/driver/host/__main__.py`, and the executor's command likewise, which the run's process names from there. A driver of another
@@ -347,6 +377,8 @@ Two ops of each service that has jobs, the executors' alone:
 | `jobs` | `running?`: the ids of the jobs it kept while the service was away (JOB-08), left out where there are none → a stream, whose events are `{"start": {id, kind, args, input?, env?, tokens, timeout?}}`, `{"say": {id, line}}` and `{"end": <id>}`; `refused` where they name a run's job the service has given up (JOB-14); `conflict` where one of its identity is connected (JOB-10) |
 | `job` | `id`, and any of `out`, `err` (a part of what it printed, in base64), `exit` (its status, an integer; -N: killed by signal N) or `error` (`{kind, message}`: killed at its timeout, `timeout`; past 64 MiB, `too_large`; not started, `bad_request`), and `last` (`true`: the job is over) → nothing |
 
+An executor takes from a service the kinds that the table below gives that service, and answers any other `bad_request` (JOB-09, from part 4.3b1 on): of the user's executor the sandbox service has `user-files` alone.
+
 `args` is a list of texts and `input` a text, the job's standard input; `tokens` is `{identity: token}`; `env` is there for a
 run's job alone; `timeout` is in seconds, left out for what lasts. An executor starts `views.py job KIND ARGS…`. The `job`
 requests go in their order over a second connection.
@@ -365,7 +397,7 @@ requests go in their order over a second connection.
 | `suggest PLUGIN GROUP`, the setting's value its input (POLL-45) | poll | the user's | `plugin:<name>` | 60 s |
 | `worker PROJECT PLUGIN SOURCE`: a source's job worker (POLL-10) | poll | the user's | `plugin:<name>` | while a want names the source |
 | `agent-signed-in AGENT`, `agent-suggest AGENT`, `agent-models AGENT GROUP`, `agent-forget AGENT RUN_ID` (AGS-11, AGS-12) | agent | the user's | `agent:<name>` | 60 s |
-| `user-files`, without arguments: a worker of core code that [watches files and gives entries](#the-user-files-worker) (USR-05, USR-09, UPX-29) | poll, credentials, credproxy | the user's | nobody: no token, no environment | as long as the service |
+| `user-files`, without arguments: a worker of core code that [watches files and gives entries](#the-user-files-worker) (USR-05, USR-09, UPX-29) | poll, credentials, credproxy, sandbox (USR-13) | the user's | nobody: no token, no environment | as long as the service |
 | `user-tree PATH NAME…`: the path, then the names to leave out: a directory (or a file, or a link) as `cp -a` sees it, less the names (those in the path itself, not deeper), as a tar on its output, up to 4 GiB, passed on as it comes (AGS-03); a link is given as a link, `PATH/.` is the directory it leads to; exit status 4, the path on its standard error, where nothing is there | agent | the user's | nobody: no token, no environment | 600 s |
 | `user-login PATH`: takes the exclusive lock (`flock`) on the file's directory, waiting for it, then prints the file; it replaces the file as it is told and [keeps the lock as long as it lives](#the-lock-of-a-refreshed-login) (AGS-08, AGS-13) | agent | the user's | nobody: no token, no environment | 60 s |
 | `agent-sign-in AGENT`: prints the link, takes the code as a `say`, then runs the after-sign-in hooks (AGS-11) | agent | the user's | `agent:<name>` | until its code came, or another sign-in |
@@ -476,7 +508,7 @@ changed or gone, it gives the same run.
 | Field of `plan` | Holds |
 |---|---|
 | `run` | what the run's process needs of the configuration: `id` (the run's on the services), `env` (its environment, with `SANDBOX_HOST_NAME`, USR-10), `agent`, `plugins`, `resume`, `chat`, `record` (a new run's, SET-82), `starter` (the starter's environment, ORC-61), `known` (the projects and project groups there are, INST-136), `said` (what the run's user is told of how it was worked out) and `began` (for LOG-26). The driver interface's own, which the service does not interpret |
-| `files` | `[{path, data}]`: each file of the plan by its path in the plan's directory, its content in base64: `settings/auth.json` with the entries the run names alone, `settings/auth-files/<entry>/<field>`, `host/<VAR>` for a declared file, `host/<VAR>/…` for what a declared directory holds |
+| `files` | `[{path, data}]`: each file of the plan by its path in the plan's directory, its content in base64: `settings/auth.json` with the entries the run names alone, `settings/auth-files/<entry>/<field>`, `host/<VAR>` for a declared file, `host/<VAR>/…` for what a declared directory holds, `further/…` for the [further files of a Google credential](#federated-google-credentials). Such a credential names them by their place in the plan's directory, which until part 4.3b2 neither the driver nor the user's executor knows: they write `@the-plan-of-the-run@` for it, which the sandbox service replaces as it lays the plan out or puts a file anew. From part 4.3b2 on the place is `/tmp/plan` in every executor's container, and is written at once |
 | `paths` | `{VAR: path}`: each variable that is to name a path in the plan's directory: `SANDBOX_SETTINGS_DIR`: `settings`, the variables an entry's files fill, those of `hostFiles` |
 | `user` | the user's own paths as the driver had them, resolved: `settings_dir`, and `host_files` (`{VAR: path}`, of USR-11's file). Texts to name a place by: nothing of the run opens them, and the run's job is not handed them. From part 4.3a on also `entries` (the names of the authentications the run's configuration names, CPX-09) and `agent_files` (what the agent's `userFiles` come to, `[{path, kind, writes}]`, each path as written, not resolved: USR-17) |
 | `follow` | from part 4.3a on: `[{entry, path, version}]`: each further file of a Google credential (USR-12) by its path on the host, with its version as it was read, for the sandbox service to have watched (USR-13) |
@@ -499,19 +531,19 @@ changed or gone, it gives the same run.
 
   | Who | Has them |
   |---|---|
-  | a run's jobs (token-auth's mint, gcp-vm's broker) | in the plan, beside the credential, whose paths name them there. The sandbox service has the files of `follow` watched (`user-files`, with `seen`), and once told `changed` asks `get` with `plan` and puts each value anew: `secret.put`, or, until part 4.3b, a file replaced by a rename. Nothing else in a plan is ever put anew |
+  | a run's jobs (token-auth's mint, gcp-vm's broker) | in the plan, beside the credential, whose paths name them there. The sandbox service has the files of `follow` watched (`user-files`, with `seen`), and once told `changed` asks `get` with `plan` and puts each value anew: `secret.put`, or, until part 4.3b2, a file replaced by a rename. Nothing else in a plan is ever put anew: where `get` answers another credential than the run has, the service puts nothing and logs it. From part 4.3b2 on it cannot read what it put, so it keeps with the run a digest of each file of the plan that is not under `further/` |
   | the credential proxy | in `more`, with each `get`. It writes them and the credential to a directory of its own under `/tmp` for the length of one mint, since Google's library takes paths alone |
   | a job without a run | where they lie: it is the user's executor's |
 
   A credential whose token a program gives (`executable`) stops the run's start: no container has the program, and running it on the host for a run would be a new door.
-- **Where the files lie.** Until part 4.3b the sandbox service writes them as the run is opened (`open_run` takes the plan's `files` and `paths`) under its directory of the
+- **Where the files lie.** Until part 4.3b2 the sandbox service writes them as the run is opened (`open_run` takes the plan's `files` and `paths`) under its directory of the
   run, `sessions/runs/<run>/plan`: each directory 0700, each file 0600, made so. It answers that directory as `plan`, sets the variables of `paths` in the job's
   environment, and the run's process sets them in the environment it opens the run with on the other services. It removes the directory once the run's job has ended, and one a crash left as it starts.
   A run opened again while its job of before still ends has its plan in `plan.next`, which takes the place of `plan` once that job has ended, and goes with the run if it is closed before.
-- **How the run's process gets it.** Until part 4.3b the service hands it to the holder, the holder to the process, on an inherited descriptor that `SANDBOX_PLAN_FD` names.
+- **How the run's process gets it.** Until part 4.3b2 the service hands it to the holder, the holder to the process, on an inherited descriptor that `SANDBOX_PLAN_FD` names.
   `argv` says with `--planned` that there is one. Without it, `runs.command()` stays what it was: a process of its own that a driver may start, itself the driver, which works the
   plan out, does the run and exits with the run's exit status, 1 where the plan is refused (USR-06). No driver of the sandbox starts one so; its tests do.
-- <a id="what-a-runs-containers-are-handed"></a>**From part 4.3b on** the service takes the plan apart as the session starts, and keeps none of it itself:
+- <a id="what-a-runs-containers-are-handed"></a>**From part 4.3b2 on** the service takes the plan apart as the session starts, and keeps none of it itself:
 
   | Container, named by the session (SBX-32) | Mounted read-only at `/run/claude-sandbox` | Holds |
   |---|---|---|
@@ -521,6 +553,8 @@ changed or gone, it gives the same run.
   A secret is flat, a plan is not. So the executor, as it starts, makes the plan's directory at `/tmp/plan` (0700), each file in it a link to its value, so that a value put anew
   (USR-13) is what the next reader finds. The variables of `paths` name places there, in the environment of the run's jobs, which the run's process sets before it opens the run anywhere. A
   file is one value, at most 640 KiB, as all of them together are (USR-06). `open_run` then takes no `plan`, and there is no `plan.next`: the containers and secrets of a resumed run are another session's.
+  What the run's own containers write themselves (a holder's or an executor's diagnostics) goes to the journal, `sudo journalctl -t claude-sandbox-run` (STK-11): the broker gives a container of the kinds `run`, `executor` and `plugin` Docker's `journald` driver, from which `workload.log` still reads the
+  last 20 lines SBX-35 wants. What a run's process prints is none of it: that goes over the holder's connection.
   `start` takes no `cwd` and no `env` for a run any more: its environment is the plan's, less what the image sets (USR-16).
 - **Which settings directory a run's process names to the polling service** (POLL-22): the plan's `user.settings_dir`, in its `hello`. The run needs that service to make
   its branch (ORC-236). The name gives nobody anything: the service compares it with its own and opens nothing by it, so whoever names another is refused, and
@@ -535,17 +569,51 @@ from the byte it had reached in each output (SBX-10, RTM-16). A build that was c
 Images are built one at a time by the one daemon, so there is no lock file. Which projects and project groups there still are, which
 decides what images are old (INST-136), the driver says with each start.
 
+<a id="a-services-container-made-anew"></a>
+**A service's container made anew** (SVC-38, NET-06; from part 4.3b2 on). No container of a run is the stack's, so none ends with a service's. A container the runtime starts again after a crash keeps its networks; one that is made anew
+is on `services` alone, until the sandbox service has connected it:
+
+```mermaid
+sequenceDiagram
+    participant D as Docker (stack)
+    participant S as sandbox service
+    participant X as another service
+    participant R as a run's containers
+    D->>S: started first (depends_on)
+    S->>S: connects itself to the networks of each run open or ending
+    Note over S: only now its 30 s begin (SBX-28, SVC-37, JOB-12)
+    D->>X: started
+    S->>X: sees it start (workload.watch, 2 s), connects it (at most 10 s)
+    loop every 0.5 s
+        R-->>S: holder, hold_run, jobs of the executor
+        R-->>X: hold_run, jobs of the executor
+    end
+    Note over X: a run nobody has held for 90 s is closed (SVC-37)
+```
+
+| Who | Reconnects to | What waits meanwhile |
+|---|---|---|
+| a session's holder | the sandbox service | up to 64 MiB of output; then the process waits (SBX-27) |
+| the run's process | each service it holds the run open on; the sandbox service for the agent's container (SBX-10) | its place in each output, and the input not taken yet |
+| the run's executor | sandbox, credentials, credproxy | the run's job and page servers run on (JOB-08); a mint or provider job is lost with its call and asked for again |
+| the drivers and the user's executor | every service, at `127.0.0.1` | as before |
+
+- **The numbers fit together.** Docker starts a crashed container again after 0.1 s, twice as long each time it fails within 10 s, and at most after 60 s (STK-04). A service's own absence closes nothing: its time begins with its start. What could close a run is
+  another service waiting for a sandbox service that is away: 60 s until that starts, 10 s to connect, so the others wait 90 s. The sandbox service's own 30 s begin once it is on the runs' networks.
+- **A client in a run's containers** waits 30 s for a service in place of 10 s (SVC-08), and the run's process 90 s for the sandbox service while it starts its run: a hook's call then outlasts an update. One already under way when the service goes fails as ever (SVC-80).
+- **A holder or an executor that has never connected** is no lost one: starting a container takes longer than 10 s on a slow disk. SBX-35 gives it 30 s from its start.
+
 **Is a run alive?** Two signals, side by side. The connection its processes hold is the first: it is there without asking the
 runtime, and it ends within 0.03 s of their container (lab/033). `workload.watch` is the second, for what a connection cannot say: that a
 container never came up (SBX-35), with which status it ended (SBX-34), and, as the service starts, which runs' containers still run,
-without waiting 30 s for each to connect. Neither notices a process that hangs while its container runs; the user stops that session.
+without waiting 30 s for each to connect: after a reboot none does, and the chats are resumed at once (WEB-37). Neither notices a process that hangs while its container runs; the user stops that session.
 
 **A run that ends.** The run closes, but its job still has its `on_exit` hooks to run. So the service keeps the run's record,
 marked as closing, until the job has ended or is taken as ended (JOB-12), and until then takes `jobs` and `job` from the run's
 executor, and `exit_wait`, `runtime` and `register_container` from the run's agent and plugins (SVC-31); every other op about
 the run is refused. A daemon that restarts meanwhile takes the closing run back with the open ones, for its executor to
 connect to, but does not open it again: `hold_run` answers `not_found`. `close_run` answers once the job has ended.
-A run may be resumed meanwhile: that is another session, whose job waits (SBX-26), but whose container, network and secrets are there at once. So from part 4.3b on all of these are named and labelled by
+A run may be resumed meanwhile: that is another session, whose job waits (SBX-26), but whose container, network and secrets are there at once. So from part 4.3b2 on all of these are named and labelled by
 the session (`claude-sandbox.session`, beside the run and the `HOME`), and what the end of one session removes is never the next one's (SBX-33, NET-07).
 
 **A session's holder** has the token of `holder@<session>` in a secret of the run's container, which it reads before it starts
@@ -559,7 +627,7 @@ holder hang up its process: the run's process then closes the run, which takes t
 holders of the sessions it keeps, and shows those sessions as running meanwhile (SBX-28).
 
 <a id="a-prompt-on-its-way"></a>
-**A prompt on its way to the agent** (SBX-44, SBX-45; part 4.3b). Until then a service that stops drops what it had queued for a holder. The way has five
+**A prompt on its way to the agent** (SBX-44, SBX-45; part 4.3b1). Until then a service that stops drops what it had queued for a holder. The way has five
 hops (service, holder, the run's process, the service again, the agent's container), so the two ends settle it between them, and no hop in between has to:
 
 | | |
@@ -569,6 +637,12 @@ hops (service, holder, the run's process, the service again, the agent's contain
 | the service sends again | every line not confirmed, from the first on: as the holder connects anew, as a `got` says that one is missing, and after 10 s without one while the agent is ready |
 | the page is told | a `user` event has `queued` until its line is confirmed, as one written before the agent was ready has it now (WEB-333) |
 | the session ends | what was not confirmed is not delivered, and says so. The run's next session takes it over with the prompts that waited (`carry()`), under numbers of its own |
+
+- **Which bridge confirms.** A bridge says so in its `hello`, `"confirms": true`, which `chat-wire.mjs` adds for every agent (`ready` may come before a bridge reads its first line). The service numbers the lines of such a one alone. One that does not, in an agent's container started before part 4.3b1, gets them as before: it would never
+  confirm, and get every line again and again.
+- **A line cut short** by a service that went is one the bridge cannot read, with what follows on it: it drops that, and what is missing is sent again.
+- **The one gap.** Where a run's process is killed, a `got` its agent's container had printed may never come through: the prompt then counts as not delivered though the agent had just taken it, and a resumed session gives it once more.
+  SBX-44 leaves this open ("unless the session ends first"): a prompt twice is better than one lost.
 
 `got` comes with the process's output, which is never lost (SBX-27), so a line is confirmed for good. What is typed into a terminal session has no bridge: a service that stops hands a holder what it has for it before it ends the connection.
 
@@ -617,7 +691,7 @@ A refused run owns nothing of that name: neither its end nor a stop of its sessi
 | `go` | `run` → nothing: the run is open on the services its hooks call, which may run now (SBX-01) |
 | `host_stages` | `run`, `wait` → `true` once the job's host stages are done, `null` until then; `failed` with why where a hook stopped the run. The run's process asks for it before the first mints, which come after the host stages and before the image's build (TOK-09) |
 | `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's, INST-136: `{projects, groups, projects_dir, files}`: the names there are, `null` for those that cannot be read, where the projects' files are, and of a project whose file is elsewhere whether it is there; the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
-| `runtime_ready` | `env?` → whether the runtime answers (after a boot it may take a while). From part 4.3b on without `env`: the runtime is the service's own to choose (RTM-02) |
+| `runtime_ready` | `env?` → whether the runtime answers (after a boot it may take a while). From part 4.3b1 on without `env`: the runtime is the service's own to choose (RTM-02) |
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
 | `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23); until part 4.4 `{"unix": path}` |
 
@@ -653,18 +727,28 @@ identity, may mount what its hook was handed. `sibling_pass` refuses what the he
 | Who | Mounts |
 |---|---|
 | dev-server's demo | the mirror; what the sibling plugins pass (ca-certs' certificates, the project's data read-only; upstream-proxy's route sockets, a `host_path` until part 4.4); with `agentHome`, the home copy |
-| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a `host_path` until part 4.3b, then a second secret the hook passes, since the plugin's directory is then in the host image and no longer on the host; the page server's socket, a `host_path` until part 4.4 |
+| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a `host_path` until part 4.3b1, then a second secret the hook passes, since from part 4.3b2 on the plugin's directory is in the host image and nowhere on the host; the page server's socket, a `host_path` until part 4.4 |
 | gcp-vm, git-workspace, data-mounts, virtualization, the agents | none: they start no container. gcp-vm passes its socket, data-mounts the project's data and an agent its home copy to the run's container (`pass_socket`, `pass_data_dir`, `pass_volume`); git-workspace asks for `workload.exec`, virtualization for `runtime.info` |
 
-Until part 4.4 a mount's source may still be a `host_path`, which these rules do not look at: one that names a volume's or a secret's place on the host gets
-past them. They hold by name now, and altogether from part 4.4 on. That needs no rule of its own: RTM-19 takes `host_path` out of the port's
-vocabulary, so the port refuses it (RTM-03), and SVC-88 has the tests fail on host code that names a path of the host as a mount's source.
+Until part 4.4 a mount's source may still be a `host_path`. SBX-42 does not look at it, so one that names a volume's or a secret's place on the host gets past it. That changes nothing while hooks run on the host as the user. Once
+they are in a container it would be a way out of it: to the service key, to the user's home. So part 4.3b1 takes from a plugin only a `host_path` that a service made for that run's sockets (SBX-50): below `sessions/runs/<run>/sockets` and `…/pages`
+(or the short directory in `/tmp` a page server's socket is given until part 4.3b2), `credproxy/runs/<run>/` and `delegation/run-<run>/`, and what `plugin_spec` answered. It goes by the place alone and looks at none: the other services' directories are not in its container. The broker holds the sandbox service to its own directories besides (SEC-118).
+Part 4.4 takes `host_path` out of the port's vocabulary (RTM-19), and SVC-88 has the tests fail on host code that names a path of the host as a mount's source.
+
+Three more doors that were none on the host are closed with it (SBX-51, SBX-46): a plugin builds an image from a `recipe` alone, since a `context` is a directory the *service* sees, the service key's among them; under no name of the sandbox's
+(`claude-sandbox-host`, which the services run after the next boot, `claude-agent`); and removes none (INST-135). It gives no container a name or a label by which the sandbox finds its own:
+
+| | The sandbox's own |
+|---|---|
+| names of containers | `sandbox-<RUN_ID>` (6 hexadecimal digits, and nothing after them); `claude-sandbox-run-…`, `claude-sandbox-executor-…`, `claude-sandbox-plugin-…`; `claude-sandbox-<service>-<n>` |
+| labels | `claude-sandbox.` followed by `owner`, `kind`, `service`, `session`, `run`, `home`, `container`, `tied`, `log`, `mounted`; on images `inputs`, `agent`, `name`, `file`, `host-image` and `arg.…` |
 
 From part 4.3a on, when six services are containers of the user's too, a plugin or the agent also reaches its own run's containers alone (SBX-43): the agent's container, `sandbox-<RUN_ID>`, and those tied to the
 session, whichever plugin registered them. The sandbox service knows both by name and compares before it asks the port, so a container's ID in place of its name
-finds nothing. A name is tied by the container the service started under it, not by the asking: `register_container` with the name of a container that is there and that the plugin
-did not register (a service's, say) fails, reaches it at no moment and removes nothing. Any other is answered as one that is not there, since a refusal would say that it is. Among the others are the services'
-containers, which hold the service key, and, from part 4.3b on, the run's container and its executor's: they hold the driver's token and the plugins'. So is a container started with `runtime("workload.run", …)`, which is tied to nothing:
+finds nothing. A tie is to the container the service started, known by its ID, not to the name for good: once that container is gone, a later one of its name is not the run's. `register_container` with the name of a container that the plugin
+did not register (a service's, say), there before or come just as Docker is asked for the new one, fails, reaches it at no moment and removes nothing (SBX-13). While a container is being started the record has, in place of the ID, a random label it is started with (`claude-sandbox.tied`), so that a
+service that was killed meanwhile finds and removes its own half-started one, and never the one that had the name (SBX-48). Of any other container Docker is asked nothing that names it, not even an inspect. Any other is answered as one that is not there, since a refusal would say that it is. Among the others are the services'
+containers, which hold the service key, and, from part 4.3b2 on, the run's container and its executor's: they hold the driver's token and the plugins'. So is a container started with `runtime("workload.run", …)`, which is tied to nothing:
 one that is to be asked for later is started with `register_container`. Today's callers stay within it:
 
 | Who | Asks | Of |
@@ -673,11 +757,11 @@ one that is to be asked for later is started with `register_container`. Today's 
 | dev-server | `workload.inspect` | its run's agent container, until it runs; its demo, which it registered |
 | VS Code's `vscode.py` | `workload.inspect` | the container it registered; it takes `not_found` as ended |
 
-**Containers tied to a session** (SBX-13..SBX-16, SBX-38): VS Code's, dev-server's demo and gcp-vm's broker. A plugin registers one with
+**Containers tied to a session** (SBX-13..SBX-16, SBX-38, SBX-48): VS Code's, dev-server's demo and gcp-vm's broker. A plugin registers one with
 `register_container(spec)`, from a hook or from a page command or server of the run (SVC-67), or starts a program of its own in one with `start_process`;
 the service starts it, keeps its name with the run, and removes it when the session ends, or as it starts again where
-the session ended meanwhile. A name is tied to one run at a time, whoever asks for it: of the agent's container under the lock over the names (INST-147), and, from part 4.3b on, of every
-other (SBX-46), so that a removal by name, which is what the port has, never finds another run's container. A program that lasts as long as its container (`vscode.py`) asks for it with
+the session ended meanwhile. A name is tied to one run at a time, whoever asks for it: of the agent's container under the lock over the names (INST-147), and, from part 4.3b1 on, of every
+other (SBX-46). What is removed is asked for by its ID (SBX-48), the agent's container too. A program that lasts as long as its container (`vscode.py`) asks for it with
 `runtime("workload.inspect", …)` until it has ended.
 
 ### The delegation service and the orchestrator driver
@@ -739,7 +823,7 @@ manifest's port on every address of its own container, since a name leads to one
 | `plugin-data` | 17813 | | | |
 
 This name is `name` in the service's `service.json` (SVC-02); what is called after the service is made from it: its key in the compose file, `claude-sandbox-<name>` in
-the journal (STK-11), and the sandbox service's unit, `claude-sandbox-<name>.service`, until part 4.3b.
+the journal (STK-11), and the sandbox service's unit, `claude-sandbox-<name>.service`, until part 4.3b2.
 
 **A connection** begins with the handshake, then `hello`. The answer is `{service, v, ops}`: `ops` gives each op's `args`
 (each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. The polling service's
@@ -772,7 +856,7 @@ requests readable, and `open_run` carries the run's secrets.
 
 | Op | Takes → answers |
 |---|---|
-| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `plan?` (`{files, paths}`), and it answers `plan`, the plan's directory ([a run's plan](#a-runs-plan)). Until part 4.3b alone; from then on `session`, the run's, by which the service knows its containers. Credential proxy: `user?`, the plan's `user`, by which it asks for entries, and for none but `entries` (CPX-09). Agent service: `agent_files?` (USR-17). Delegation: `starter?`, the environment the run's sessions get |
+| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `plan?` (`{files, paths}`), and it answers `plan`, the plan's directory ([a run's plan](#a-runs-plan)). Until part 4.3b2 alone; from then on `session`, the run's, by which the service knows its containers. Credential proxy: `user?`, the plan's `user`, by which it asks for entries, and for none but `entries` (CPX-09). Agent service: `agent_files?` (USR-17). Delegation: `starter?`, the environment the run's sessions get |
 | `hold_run` | `run` → a stream that holds the run open as long as the connection lasts (SVC-76); `not_found` where the run is not open (SVC-78). The sandbox service's events are the run's job's output, `{"out": <base64>}` and `{"err": <base64>}` (SBX-20) |
 | `close_run` | `run`, `why?` (the run's start was abandoned, and why: logged once, LOG-18) → nothing |
 | `forget_run` | `run` → nothing; the agent service's: a list of what failed, `<agent>: <why>` each (AGS-12) |
@@ -787,7 +871,7 @@ The other ops of the services that have no table of their own here:
 | | `has_token`, a run's plugin or agent | `type` → whether a provider would answer, minting nothing |
 | plugin data, a plugin with or without a run | `put`, `append` | `scope` (`run` or `plugin`), `key`, `run?`, and `data` or `line` → nothing (DATA-02, DATA-03) |
 | | `get`, `list`, `remove` | `scope`, `key`, `run?` → the data, a text, or `null`; `scope`, `prefix?`, `run?` → the keys, or `{<run>: [keys]}` for a plugin without a run that names none; as `get` → nothing |
-| | `path`, until part 4.3b | as `get` → where a working copy of the entry lies on the host |
+| | `path`, until part 4.3b2 | as `get` → where a working copy of the entry lies on the host |
 | | `runs` | nothing → `{<run>: <whether it is open>}` (DATA-13) |
 | credential proxy, a run's plugin or agent | `serve` | `name`, `routes`, `env` → until part 4.4 `{dir, sandbox?, siblings?}`, the directories of the route set's sockets (CPX-01) |
 | | `stop` | `name` → nothing |
@@ -898,25 +982,56 @@ The inventory stage 4 was cut from: every host path, socket, port and process of
 | the container program, `build.lock`, the starter's environment in `/tmp` | the run's process | the sandbox service builds and starts; the plan | 4.2 |
 | `/dev/net/tun`, `/dev/kvm` and its group, looked at by vpn and virtualization | the host's devices | `runtime.info` (RTM-05, there since 4.1), which the hooks ask (VPN-06, VIRT-06, VIRT-09) | 4.2 |
 | the host's name in the gcp-vm broker's label | `gethostname()` | `SANDBOX_HOST_NAME`, a variable of the plan (USR-10), so that VMs of before are still found (VM-83) | 4.2 |
-| holders, the run's process, executors: processes in systemd scopes | the sandbox service's daemon | the run's containers | 4.3b |
-| `openssl`, `ssh`, `openconnect` of the host | hooks and mints | `hostPackages` of the host image | 4.3a the image, 4.3b its use |
-| the services on `127.0.0.1`, for containers | `wire.HOST`, SEC-96 | their names on the run's networks | 4.3b |
+| holders, the run's process, executors: processes in systemd scopes | the sandbox service's daemon | the run's containers | 4.3b2 |
+| `openssl`, `ssh`, `openconnect` of the host | hooks and mints | `hostPackages` of the host image | 4.3a the image, 4.3b2 its use |
+| the services on `127.0.0.1`, for containers | `wire.HOST`, SEC-96 | their names on the run's networks | 4.3b2 |
 | `/run/credential-proxy/<set>` | the route sets' sockets | tunnels; the forwarder listens on the same loopback ports | 4.4 |
 | `/run/delegation` | the delegation service's socket | the agent's network | 4.4 |
 | `/run/gcp-vm/vm.sock`, and the broker, a child of the run's job | `pass_socket`, `token_fd` | `start_process(serves=…)` | 4.4 |
-| `/opt/vscode`, the plugin's own directory, mounted into VS Code's container | the checkout | a second secret the plugin's hook passes with `sibling_pass("pass_files", …)`: in the executor's container the directory is the image's, which the host has nowhere | 4.3b |
+| `/opt/vscode`, the plugin's own directory, mounted into VS Code's container | the checkout | a second secret the plugin's hook passes with `sibling_pass("pass_files", …)`: in the executor's container the directory is the image's, which the host has nowhere | 4.3b1 |
 | the page server's socket, mounted into VS Code's container | `sessions/runs/<run>/pages` | a port on VS Code's network with a secret | 4.4 |
 | the demo's port, published on the web UI's address | `ports` | the web UI server relays (WEB-330, WEB-331) | 4.4 |
 | `pass_port`, which no plugin uses | `ports` | removed | 4.4 |
-| `data.path`, for ssh | the plugin data service's working copies | the broker, a process of the run's executor's container, writes the file under that container's `/tmp`; from part 4.4 on under its own's | 4.3b |
-| git-workspace's `changes.py`, run in the mirror | the run's executor | in the executor's container, without the mirror: it runs git in the agent's container (SEC-12) | 4.3b |
+| `data.path`, for ssh | the plugin data service's working copies | the broker, a process of the run's executor's container, writes the file under that container's `/tmp`; from part 4.4 on under its own's | 4.3b2 |
+| git-workspace's `changes.py`, run in the mirror | the run's executor | in the executor's container, without the mirror: it runs git in the agent's container (SEC-12); from part 4.3b1 on in an empty directory, on the host still (MIR-07) | 4.3b1, 4.3b2 |
 | a loopback port in the agent's container: the forwarder, the metadata server, `dnsmasq` | the container's own | stays | |
 | `host.docker.internal` | the host's own services | stays: the agent's use of the host's services is wanted (DEV-68) | |
 
-**Between 4.3b and 4.4** two directories of the run on the host are still mounted into its executor's container, by their path and nothing beside them: `sessions/runs/<run>/sockets` and
+<a id="the-update-to-part-43b2"></a>
+**The update to part 4.3b2** (STK-12, STK-19, STK-20, SBX-49). A session of before has its holder, its run's process and its executor in systemd scopes of the host, started by the old service from the checkout: none of it can move into a container. The user decided that
+`./install.sh` ends such sessions itself, at this one update, without a question or a flag, and that what an agent has not pushed from `/workspace` is lost with them, as with every session's end.
+
+```mermaid
+flowchart TD
+  check["checks: broker, compose file of this version (STK-09), Docker (STK-15)"] --> build["the host image is built; the old service serves on"]
+  build --> say["one line: N sessions end, what is not pushed from /workspace is lost (STK-20)"]
+  say --> stop["the old service stops each, all at once: on_exit hooks, tied containers, agent's container, mirror, networks, plan (STK-19)"]
+  stop -->|"all ended, or 120 s"| unit["the unit stopped, disabled, removed (STK-12)"]
+  unit --> up["stack.up: the sandbox service's container first"]
+  up --> left["the new service ends what is left of before (SBX-49)"]
+  left --> named["each session named, with its id: it can be resumed (STK-20)"]
+```
+
+| Of a session that ran | Becomes |
+|---|---|
+| its conversation, its log, the run's record, the agent's home copy, its plugins' data and volumes | kept where they are, and read there by the new service (STO-12): the session is listed as ended and can be resumed |
+| its `on_exit` hooks (a VM deleted, a VPN's session logged out) | run by the version that started it, for at most 60 s |
+| its agent's container, tied containers, networks, mirror, credentials and plan | removed by the old service as at each end; what is left after 120 s by the new one as it starts |
+| its holder, run's process and executor | end with it; one still there finds the new service at the same address, is refused, and ends itself (SBX-29, JOB-13) |
+| `/workspace` as its agent had not pushed it | lost |
+
+It is a stop, so the web UI resumes none by itself (WEB-37 is for a session whose holder went without a word). Where the old service does not answer, or a session starts between its stop and the unit's, the new service alone does it, without the exit hooks: the refused executor still
+gives what the run's job started a SIGTERM and 5 s (JOB-13, JOB-11), in which the gcp-vm broker sends its VM's deletion.
+
+**Sessions of before part 4.3a** ran on through that update by the rules they were started under, since their records lack what 4.3a added: a container tied by its name alone is looked up once by it, leaving out the stack's; a route set is served again
+in the directory and with the authentications it had, without CPX-09; the login of a run without `agent_files` is refreshed as before, without AGS-14 and AGS-15. A run opened since gets none of this. After the update to 4.3b2 no such session is left, so this code goes with that part, and with it
+what a holder of before left in its session's directory (`pid`, `sock`).
+
+**Between 4.3b2 and 4.4** two directories of the run on the host are still mounted into its executor's container, by their path and nothing beside them: `sessions/runs/<run>/sockets` and
 `…/pages`, which the sandbox service makes as the run opens. The run's hooks make the socket of `pass_socket` there and a page server its own, for the agent's container, VS Code's and the web UI server to connect to, as now.
-Never the run's directory itself, whose records are the service's. A socket's address has room for 107 bytes: where the path is longer, whoever binds or connects goes through a descriptor of its directory
-(`/proc/self/fd/<n>/socket`), since a link in `/tmp` leads nowhere from another container.
+Never the run's directory itself, whose records are the service's: the log of a page server lies beside `pages`, in `page-logs/<plugin>`, since a file in there could be a link. For whoever is outside, what lies in the two is the run's code's to have put there (SEC-120): the sandbox service
+and the web UI server open it component by component, following no link, and connect to a socket through the descriptor they so got. A socket's address has room for 107 bytes: where the path is longer, whoever binds or connects goes through a descriptor of its directory
+(`/proc/self/fd/<n>/socket`), since a link in `/tmp` leads nowhere from another container. VS Code's own program takes a path alone, so its container has the directory mounted at a short one.
 
 Hosts' tools that a job without a run uses (`claude auth login`, `jq`) stay on the host with the user's executor.
 
@@ -927,6 +1042,8 @@ Hosts' tools that a job without a run uses (`claude auth login`, `jq`) stay on t
 | the web UI server, the orchestrator driver, run.sh and the sweep on the host, as user units and a timer; lingering | they become containers of the stack, run.sh a thin client. The compose file, the image and the broker's `stack.*` are there |
 | the user's executor on the host | with the drivers: it has to have the user's settings, logins and keys mounted, among them directories a setting names |
 | the services' ports on `127.0.0.1` | the drivers are then on the stack's networks; what run.sh needs is the sandbox service's alone |
+| one user of a machine (STK-18): beside the ports the broker's socket and units, the compose file, project, stage and image, the services' addresses and the journal's identifiers, each there once | they take the user's name or uid into theirs in one go, with the ports; until then a second user has no sandbox |
+| the service key in every service, and the user's executor, by which [whoever has the sandbox service](#what-the-sandbox-service-can-reach) has the user's account | a key for each service, and an executor with nothing mounted but what its jobs read, need the drivers in containers first |
 | `host_access` of VS Code's network, and the web UI server's way to a demo over its outbound network | the web UI's container joins the run's networks |
 | the web UI's **Update and restart** restarts user units and looks up its own in its cgroup (WEB-280) | it restarts itself under systemd |
 | the environment file, the token files, `service.key` in the user's directory | secrets of the stack |
@@ -958,7 +1075,7 @@ a driver (run.sh, the web UI, the orchestrator → the driver interface, src/int
   │    │  token, add to the run's spec in the sandbox service over the wire
   │    ├─ runs what they left for after (after_host_stages), in the order registered
   │    └─ asks the npm registry for the agent's latest version, where none is pinned (SET-02), and passes it on as the build arg AGENT_VERSION: from
-  │         part 4.3b on the run's own container has no way out to ask it (NET-04)
+  │         part 4.3b2 on the run's own container has no way out to ask it (NET-04)
   ├─ the credentials service mints the timed credentials (each mint a job; asking the token interface's
   │  providers, each a job too, where a plugin's mint asks for a token another provides) and refreshes them;
   │  a plugin puts and removes others at any time (put_credential, remove_credential)
@@ -1446,8 +1563,8 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 | Op | Takes | Checked beyond the fields' types and the caller's uid |
 |---|---|---|
-| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` (SEC-107, SEC-110; part 4.3b). **Gone**: `network` with Docker's shared `bridge`, and in part 4.4 `ports` |
-| `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before |
+| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities`, a read-only root, no feature, and gets `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11; part 4.3b2); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and in part 4.4 `ports` |
+| `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before; from part 4.3b2 on of the stack's containers `inspect`, `list` and `watch` alone, and the two `network` operations (SEC-119): the sandbox service has no command to run in another service |
 | `sandbox.attach` | id, `start` | `start` as the port's, `{out, err}`; your own. Docker's log and its live attach stream, both read through Docker's API, whose frames say which output a piece is of, [joined for each output by its count](#an-attachment-on-docker). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
 | `network.create` | name, labels, `outbound`, `host_access` (not both) | everything else is the broker's: the owner's label, Docker's name `cs-<uid>-<name>`, a `/28` from its range (INST-144), `EnableIPv6: false`; isolated: `Internal`, both gateway modes `isolated`; `host_access`: `Internal`. Read back before it answers: these options, and no address of the host's on an isolated bridge. Never by the recorded gateway, which some engines leave empty for an open network too (lab/030). At most 1024 networks for a user (SEC-105) |
@@ -1455,6 +1572,16 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 | `stack.up`, `stack.restart`, `stack.status` | `restart`: `{service}`, a service's name; the other two nothing | root's compose file alone, the name one of its services (SEC-108); the sources opened as a mount's (SEC-109); a port of `127.0.0.1` that another program has is `failed`, naming it (STK-17). `up` and `restart` answer nothing. `status` answers `{template, docker, services: {<name>: {running, since, image}}}`: the version of the file's template (an integer), Docker's version, and of each service's container whether it runs, when it started and its image's ID |
 | `image.build` | tag, build_args, labels, target; the build context as a tar | as before |
 | `image.list`, `image.remove`, `host.info` | — | `host.info` answers `{runtimes, version, tun, kvm}`: `tun` `true` or `false`, `kvm` the ID of the device's group or `false` |
+
+**Where a mount may come from** (SEC-118). Until part 4.3b2 the caller's whole home, `/tmp`, `/var/tmp` and `/run/user/<uid>`. From then on, since the caller is a container that has no business in the rest, only what lies below, in the home the broker's unit was made for:
+
+| Directory | For |
+|---|---|
+| `~/.agent-workspaces`, `~/.local/share/claude-sandbox` | mirrors; projects' data and plugins' volumes |
+| `~/.local/state/claude-sandbox/sessions`, `…/agent/homes`, `…/credentials/runs` | the sandbox service's secrets and, until part 4.4, the runs' sockets; home copies; the runs' credentials |
+| `…/credproxy/runs`, `…/delegation` | until part 4.4 the route sets' and the delegation service's sockets |
+
+The tests give a broker of their own more with `--allow-root`, as before. The template's version goes up with this part, so nobody keeps a broker of before (STK-09).
 
 **The networks' range** (INST-144). install-host.sh writes `--network-range CIDR` into the command of the broker's unit. Without a broker the
 adapter makes the networks with the user's own `docker` by the same rules, from the range `CLAUDE_SANDBOX_NETWORK_RANGE` gives in the same form, by
@@ -1487,7 +1614,7 @@ A restart of the broker ends the attachments over it. Their clients attach again
 the log does not have yet: the log's bytes up to the count are left out, in that output alone.
 
 <a id="the-containers-log"></a>
-**A container's log.** Each container is made with Docker's `local` log driver, whatever the host's default, and
+**A container's log.** Each container but the sandbox's own of a run (kinds `run`, `executor` and `plugin`, whose log is the journal: [above](#what-a-runs-containers-are-handed)), to which nobody attaches, is made with Docker's `local` log driver, whatever the host's default, and
 `max-size=8000000t`, `max-file=1`, `compress=false`, `mode=blocking`; without a broker too. `json-file` cannot meet RTM-16: it keeps text, so it spoils bytes
 that are none and a character that lies across two of its 16 KiB pieces. `local` keeps every byte. (Both measured on Engine 29.10.2.)
 

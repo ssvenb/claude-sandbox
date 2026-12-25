@@ -432,7 +432,7 @@ HOME_, STAGED = "@HOME@", "/run/claude-sandbox-stack"
 # What a container of the stack is, key by key (SEC-107, SEC-110, STK-02, STK-04): a key that is not here opens it, and so does another value.
 SERVICE_IS = {
     "image": "claude-sandbox-host", "pull_policy": "never", "user": "@UID@:@GID@", "environment": {"HOME": HOME_}, "cap_drop": ["ALL"],
-    "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}"}, "security_opt": ["no-new-privileges:true"], "read_only": True,
+    "security_opt": ["no-new-privileges:true"], "read_only": True,
     "tmpfs": ["/tmp"], "init": True, "restart": "unless-stopped", "networks": ["services"],
     "sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"},
 }
@@ -453,7 +453,8 @@ def opened_containers(text: str) -> list[str]:
         manifest = wire.manifest(name) if name in wire.SERVICES else {}
         own = wire.DIRECTORIES.get(name)
         wanted = {
-            **SERVICE_IS, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
+            **SERVICE_IS, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}",
+                                     "claude-sandbox.mounted": f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"}, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
             "ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"], "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
             "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), bound("environment", ".config/claude-sandbox/environment", True),
                         *([bound(own, f"{state}/{own}", False)] if own else [])],

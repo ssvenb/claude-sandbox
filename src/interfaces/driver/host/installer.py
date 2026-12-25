@@ -505,6 +505,7 @@ class Install:
         self.drivers = [d for d in drivers if d.manifest and d.name not in a.skip]
         home = Path(os.environ["HOME"])
         self.bin = home / ".local/bin"
+        self.key = home / ".local/state/claude-sandbox/service.key"
         self.units = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "systemd/user"
         self.has_systemctl = shutil.which("systemctl") is not None
         self.systemd_runs = Path(os.environ.get("SYSTEMD_RUNTIME_DIR") or "/run/systemd/system").is_dir()
@@ -541,11 +542,9 @@ class Install:
     def service_key(self):
         """SVC-29: the user's service key, 32 random bytes for the user alone, where it is missing;
         one that is there kept as it is. SEC-99: the driver's and the user's executor's tokens beside it."""
-        state = Path(os.environ["HOME"]) / ".local/state/claude-sandbox"
-        key = state / "service.key"
+        key, state = self.key, self.key.parent
         wrote = []
-        self.new_key = not (key.exists() or key.is_symlink())
-        if self.new_key:
+        if not (key.exists() or key.is_symlink()):
             state.mkdir(mode=0o700, parents=True, exist_ok=True)
             own_file(key, secrets.token_bytes(32))
             wrote.append(key)
@@ -652,9 +651,9 @@ class Install:
                     raise Refused(f"{unit['name']} did not start: see journalctl --user -u {unit['name']}")
             if changed and was:  # another command than the one it runs (another checkout's, INST-70)
                 restart(unit["name"])
-            elif not changed and (self.new_key and was or self.updated(unit["name"], loads)):
+            elif not changed and ((new := was and self.rekeyed(unit["name"])) or self.updated(unit["name"], loads)):
                 restart(unit["name"])
-                ok(f"{unit['name']} (restarted: {'the services have a new key' if self.new_key else 'its files changed since it started'})")
+                ok(f"{unit['name']} (restarted: {'the services have a new key' if new else 'its files changed since it started'})")
                 continue
             ok(f"{unit['name']} (user service)")
 
@@ -680,6 +679,15 @@ class Install:
             if not systemctl("--user", "enable", "--now", SWEEP_TIMER):
                 raise Refused(f"{SWEEP_TIMER} did not start: see journalctl --user -u {SWEEP_TIMER}")
         ok(f"{SWEEP_TIMER} (hourly: {self.root}/run.sh --sweep-runs)")
+
+    def rekeyed(self, unit: str) -> bool:
+        """Whether the service key was put there since the unit's daemon started, which has the one of before (its token's, the job executor's): by this
+        install or by one that was stopped before it came this far."""
+        started = unit_started(unit)
+        try:
+            return started is not None and self.key.stat().st_ctime > started
+        except OSError:
+            return False  # the services say what is wrong with it (SVC-30)
 
     def updated(self, unit: str, loads: list[str]) -> bool:
         """SVC-06: whether the unit's daemon runs and a file of the folders it loads its code from (started_from)

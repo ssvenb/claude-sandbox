@@ -306,9 +306,9 @@ def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path
     i.service_key()
     key = tmp_path / "home/.local/state/claude-sandbox/service.key"
     first = key.read_bytes()
-    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600" and i.new_key
+    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600"
     i.service_key()
-    assert key.read_bytes() == first and not i.new_key
+    assert key.read_bytes() == first
 
 
 def test_SEC_99_the_drivers_and_the_executors_tokens_lie_beside_the_key_each_the_users_alone(tmp_path, monkeypatch, capsys):
@@ -362,6 +362,7 @@ def units(tmp_path, monkeypatch):
     i = install_of(tmp_path, monkeypatch, {"sandbox": SERVICE, "poll": {**SERVICE, "name": "poll"}})
     i.register_services = lambda systemd: i.service_units(systemd, i.service_manifests())
     i.calls, i.active, i.changed, i.new_key = [], set(), set(), False
+    monkeypatch.setattr(installer.Install, "rekeyed", lambda self, unit: i.new_key)
 
     def systemctl(*a):
         i.calls.append(a[1:])
@@ -458,6 +459,49 @@ def test_STK_09_a_step_that_fails_ends_the_install_and_the_units_of_before_serve
     with pytest.raises(installer.Stopped):
         stack.run()
     assert stack.calls[-1] == ("program", *failing) and (stack.units / OLD).exists() is left and not (stack.units / UNIT).exists()
+
+
+def test_a_new_key_reaches_the_host_units_though_the_install_that_wrote_it_was_stopped(stack, monkeypatch, tmp_path):
+    """Regression: that the key is new was known to the install that wrote it alone; the next found one there, and left both on the key of before for good."""
+    key = tmp_path / "home/.local/state/claude-sandbox/service.key"
+    monkeypatch.undo()  # but for what this test needs: the key is written as it is
+    for name, value in {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    calls, active, started, fails = [], set(), {}, set()
+
+    def systemctl(*a):
+        calls.append(a[1:])
+        if a[1] in ("enable", "restart"):
+            active.add(a[-1])
+            started[a[-1]] = installer.time.time()
+        return a[-1] in active if a[1] == "is-active" else True
+
+    def run(argv, **how):
+        return Completed(returncode=1 if argv[-2] in fails else 0) if "-I" in argv else Completed("me")
+    monkeypatch.setattr(installer, "systemctl", systemctl)
+    monkeypatch.setattr(installer, "unit_started", started.get)
+    monkeypatch.setattr(installer, "inside", lambda unit: False)
+    monkeypatch.setattr(installer.subprocess, "run", run)
+    monkeypatch.setattr(installer.Install, "lingering", lambda self: None)
+    monkeypatch.setattr(installer.Install, "systemd", lambda self: True)
+
+    def install():
+        calls.clear()
+        installer.Install(tmp_path, [], installer.parse([], [])).run()
+        return [c[-1] for c in calls if c[0] == "restart"]
+    assert install() == [] and active == {UNIT, JOBS, installer.SWEEP_TIMER}
+    installer.time.sleep(0.05)
+    assert install() == []  # nothing is new
+    key.unlink()
+    fails.add("up")
+    with pytest.raises(installer.Stopped):
+        install()
+    assert key.is_file()
+    installer.time.sleep(0.05)
+    fails.clear()
+    assert install() == [UNIT, JOBS]
+    assert install() == []
 
 
 def test_SVC_05_without_systemd_none_of_the_installs_programs_for_the_stack_runs(stack, capsys):

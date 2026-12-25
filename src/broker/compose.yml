@@ -5,13 +5,14 @@ x-claude-sandbox-version: 1
 name: claude-sandbox
 
 # What each service's container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to
-# another (SEC-107). Its log level is stack.py's to say, from the user's environment file: another one makes it anew (SVC-07).
+# another (SEC-107). Its log level is stack.py's to say, from the user's environment file: another one makes it anew (SVC-07). So
+# does another service key or directory of its own, which a container that runs has not: a digest of what it has mounted says which.
 x-service: &service
   image: claude-sandbox-host
   pull_policy: never
   user: "@UID@:@GID@"
   environment: {HOME: "@HOME@"}
-  labels: {claude-sandbox.owner: "@UID@", claude-sandbox.log: "${CLAUDE_SANDBOX_LOG:-}"}
+  labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.log: "${CLAUDE_SANDBOX_LOG:-}"}
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   read_only: true
@@ -29,6 +30,7 @@ x-environment: &environment {type: bind, source: /run/claude-sandbox-stack/envir
 services:
   agent:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_AGENT:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/agent/host/daemon.py]
     ports: ["127.0.0.1:17811:17811"]
     logging: {driver: journald, options: {tag: claude-sandbox-agent}}
@@ -39,6 +41,7 @@ services:
 
   credentials:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDENTIALS:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credentials/host/daemon.py]
     ports: ["127.0.0.1:17812:17812"]
     logging: {driver: journald, options: {tag: claude-sandbox-credentials}}
@@ -49,6 +52,7 @@ services:
 
   plugin-data:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_PLUGIN_DATA:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/plugin_data/host/daemon.py]
     ports: ["127.0.0.1:17813:17813"]
     logging: {driver: journald, options: {tag: claude-sandbox-plugin-data}}
@@ -60,6 +64,7 @@ services:
   # Its routes may lead to a service of the host that listens on more than loopback (NET-09, CPX-10).
   credproxy:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDPROXY:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credproxy/host/daemon.py]
     ports: ["127.0.0.1:17814:17814"]
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -71,6 +76,7 @@ services:
 
   delegation:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_DELEGATION:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/delegation/host/daemon.py]
     ports: ["127.0.0.1:17815:17815"]
     logging: {driver: journald, options: {tag: claude-sandbox-delegation}}
@@ -81,6 +87,7 @@ services:
 
   poll:
     <<: *service
+    labels: {<<: *labels, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_POLL:-}"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/poll/host/daemon.py]
     ports: ["127.0.0.1:17816:17816"]
     logging: {driver: journald, options: {tag: claude-sandbox-poll}}

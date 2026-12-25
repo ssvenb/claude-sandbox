@@ -146,7 +146,7 @@ def test_STK_08_up_is_composes_with_roots_file_and_nothing_of_the_callers(world,
     [(argv, env, cwd)] = world.calls()
     assert argv == ["compose", "--project-name", "claude-sandbox", "--project-directory", str(world.file.parent), "--file", str(world.file),
                     "up", "--detach", "--no-build", "--pull", "never", "--remove-orphans"]
-    assert set(env) - {"LC_CTYPE"} == {"PATH", "HOME", "LANG", "DOCKER_CLI_HINTS", "CLAUDE_SANDBOX_LOG"} and env["CLAUDE_SANDBOX_LOG"] == "" and cwd == "/"
+    assert set(env) - {"LC_CTYPE"} == {"PATH", "HOME", "LANG", "DOCKER_CLI_HINTS", "CLAUDE_SANDBOX_LOG", "CLAUDE_SANDBOX_MOUNTED_AGENT", "CLAUDE_SANDBOX_MOUNTED_POLL"} and env["CLAUDE_SANDBOX_LOG"] == "" and cwd == "/"
 
 
 @pytest.mark.parametrize("text, level", [("CLAUDE_SANDBOX_LOG=debug\n", "debug"), ("CLAUDE_SANDBOX_LOG=$(evil)\n", ""), ("CLAUDE_SANDBOX_LOG=debug\nCLAUDE_SANDBOX_LOG=x\n", ""),
@@ -237,19 +237,64 @@ def test_SEC_109_what_was_opened_is_mounted_where_the_file_says_and_stays_there(
     assert os.stat(on.stage_dir).st_mode & 0o777 == 0o700 and os.path.isdir(f"{on.stage_dir}/agent") and os.path.isfile(f"{on.stage_dir}/service.key")
     before = dict(mounted)
     world.stack(binding=True).up()
-    assert mounted == before and "--force-recreate" not in world.calls()[-1][0]
+    first, second = world.calls()
+    assert mounted == before and not made_anew(second, first, "agent") and not made_anew(second, first, "poll")
 
 
-def test_a_new_environment_file_makes_no_container_anew_and_a_new_key_each(world, mounted):
+def test_a_new_environment_file_makes_no_container_anew_and_a_new_key_each_and_the_label_gives_nothing_of_it_away(world, mounted):
     """install.sh writes the file anew each time, and its log level is a label's; a container goes on with the key it was started with."""
     world.stack(binding=True).up()
     for file, anew in ((world.environment, False), (world.state / "service.key", True)):
-        new = file.with_name("new")
-        new.write_text("other")
-        os.replace(new, file)
+        replaced(file)
         world.stack(binding=True).up()
+        before, now = world.calls()[-2:]
         assert mounted[f"{world.tmp}/stage/{'environment' if file == world.environment else 'service.key'}"].st_ino == file.stat().st_ino
-        assert ("--force-recreate" in world.calls()[-1][0]) is anew
+        assert made_anew(now, before, "agent") is made_anew(now, before, "poll") is anew
+    import hashlib
+    said = now[1]["CLAUDE_SANDBOX_MOUNTED_POLL"]
+    assert len(said) == 64 and "another" not in said and hashlib.sha256(b"another").hexdigest() not in json.dumps(now)
+
+
+def replaced(path):
+    """Another file or directory in the place of `path`, as install.sh writes a new key, or makes a directory that was removed."""
+    new = path.with_name("new")
+    new.mkdir() if path.is_dir() else new.write_text("another")
+    path.rename(path.with_name(f"{path.name}.aside"))
+    new.rename(path)
+
+
+def made_anew(call, before, service) -> bool:
+    """Whether Compose, told `call`, makes the service's container anew that it made when told `before`: by force, or as its definition is another."""
+    name = f"CLAUDE_SANDBOX_MOUNTED_{service.upper()}"
+    return "--force-recreate" in call[0] or call[1].get(name) != before[1].get(name)
+
+
+@pytest.mark.parametrize("meanwhile", ["the port of a service is taken", "compose fails", "one service is restarted"])
+def test_a_new_key_reaches_every_service_though_the_first_attempt_after_it_did_not(world, mounted, meanwhile):
+    """Regression: that the key is another was known in the one attempt that mounted it: the next left the containers on the key of before for good."""
+    world.stack(binding=True).up()
+    [before] = world.calls()
+    replaced(world.state / "service.key")
+    if meanwhile == "one service is restarted":
+        world.stack(binding=True).restart("agent")
+    elif meanwhile == "compose fails":
+        world.says["up"] = (1, "", "no space left on device")
+        refused(world.stack(binding=True).up, api.DockerFailed)
+        world.says.clear()
+    else:
+        with socket.create_server(("127.0.0.1", int(world.config["services"]["poll"]["ports"][0]["published"]))):
+            refused(world.stack(binding=True).up, api.DockerFailed)
+    world.stack(binding=True).up()
+    now = world.calls()[-1]
+    assert made_anew(now, before, "poll") and made_anew(now, before, "agent")
+
+
+def test_a_directory_that_is_another_reaches_its_own_service_alone(world, mounted):
+    world.stack(binding=True).up()
+    replaced(world.state / "agent")
+    world.stack(binding=True).up()
+    before, now = world.calls()
+    assert made_anew(now, before, "agent") and not made_anew(now, before, "poll")
 
 
 def test_SEC_109_a_directory_for_what_is_mounted_that_is_not_roots_is_refused(world):

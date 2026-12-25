@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -26,6 +27,7 @@ import socket
 import stat
 import subprocess
 import sys
+from types import MappingProxyType
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # root's copies beside it
 from mounts import Sources, bind, unbind  # noqa: E402
@@ -115,14 +117,14 @@ class Stack:
         return int(found[1]) if found else None, config, int(user)
 
     # docker
-    def env(self, log=""):
-        """What Docker Compose is started with: nothing of a caller's."""
+    def env(self, said):
+        """What Docker Compose is started with, `said` among it (mount): nothing of a caller's."""
         return {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "HOME": os.environ.get("HOME", "/root"),
-                "LANG": "C.UTF-8", "DOCKER_CLI_HINTS": "false", LOG: log}
+                "LANG": "C.UTF-8", "DOCKER_CLI_HINTS": "false", **said}
 
-    def run(self, argv, log=""):
+    def run(self, argv, said=MappingProxyType({})):
         try:
-            done = subprocess.run([self.docker, *argv], env=self.env(log), cwd="/", stdin=subprocess.DEVNULL, capture_output=True,
+            done = subprocess.run([self.docker, *argv], env=self.env(said), cwd="/", stdin=subprocess.DEVNULL, capture_output=True,
                                   text=True, errors="replace", timeout=WAIT, check=False)
         except subprocess.TimeoutExpired:
             raise DockerFailed(f"docker {argv[0]} took more than {WAIT} s") from None
@@ -132,8 +134,8 @@ class Stack:
             raise DockerFailed("\n".join(done.stderr.strip().splitlines()[-5:]) or f"docker {argv[0]} failed")
         return done.stdout
 
-    def compose(self, *argv, log=""):
-        return self.run(["compose", "--project-name", PROJECT, "--project-directory", os.path.dirname(self.file), "--file", self.file, *argv], log)
+    def compose(self, *argv, said=MappingProxyType({})):
+        return self.run(["compose", "--project-name", PROJECT, "--project-directory", os.path.dirname(self.file), "--file", self.file, *argv], said)
 
     def containers(self):
         """{service: its container, as Docker gives it}."""
@@ -160,11 +162,13 @@ class Stack:
 
     def mount(self, config, user, services):
         """What these services have mounted, opened, all of it, and then put under STAGE: a path that is not the user's, or
-        leads elsewhere, stops it before anything is another. Answers the log level the user's environment file asks for, and whether
-        something a running container has mounted is another now (a new service key): it goes on with the one of before."""
-        opened, log, renewed = {}, "", False
+        leads elsewhere, stops it before anything is another. Answers what the file's labels say of it, as Compose's variables: the
+        log level the user's environment file asks for, and of each service which key and which directory it has mounted. A container
+        goes on with those it was started with, and Compose makes one anew whose labels are others, whichever attempt mounted them."""
+        opened, are, said = {}, {}, {LOG: ""}
         try:
             for service in services:
+                its = []
                 home = config["services"][service]["environment"]["HOME"]
                 sources = Sources([home])
                 for m in config["services"][service].get("volumes") or []:
@@ -173,34 +177,36 @@ class Stack:
                     name = os.path.relpath(m["source"], STAGE)
                     if not re.fullmatch(r"[a-z][a-z.-]*", name):
                         raise Refused(f"{self.file} mounts {m['source']}, which is not under {STAGE}: run install-host.sh again")
+                    its.append(name)
                     if name in opened:
                         continue
                     opened[name], _ = sources.open(m["target"], user)  # each at its place on the host
-                    kind = os.fstat(opened[name]).st_mode
-                    if not (stat.S_ISDIR(kind) or stat.S_ISREG(kind)):
+                    st = os.fstat(opened[name])
+                    if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
                         raise Refused(f"mount source {m['target']!r}: not a directory or file")
-                    if m["target"] == os.path.join(home, ENVIRONMENT) and stat.S_ISREG(kind):
-                        log = asked(opened[name])
+                    if m["target"] == os.path.join(home, ENVIRONMENT) and stat.S_ISREG(st.st_mode):
+                        said[LOG] = asked(opened[name])  # all that counts of it: install.sh writes it anew each time
+                    else:
+                        are[name] = st.st_ino if stat.S_ISDIR(st.st_mode) else digest(opened[name])
+                said[variable(service)] = hashlib.sha256(json.dumps([(n, are[n]) for n in its if n in are]).encode()).hexdigest()
             for name, fd in opened.items():
-                if self.put(name, fd) and name != "environment":  # install.sh writes that file anew each time: its log level is the label's
-                    renewed = True
+                self.put(name, fd)
         finally:
             for fd in opened.values():
                 os.close(fd)
-        return log, renewed
+        return said
 
     def put(self, name, fd):
-        """The open file `fd` mounted at its place under STAGE, unless it is there already; whether another was."""
+        """The open file `fd` mounted at its place under STAGE, unless it is there already."""
         if not self.binding:
-            return False
+            return
         target, st = os.path.join(self.stage_dir, name), os.fstat(fd)
         with contextlib.suppress(FileNotFoundError):
             there = os.lstat(target)
             if (there.st_dev, there.st_ino) == (st.st_dev, st.st_ino):
-                return False
-        mounted = 0
+                return
         while unbind(target):  # one on another, had a program of root's been cut short
-            mounted += 1
+            pass
         with contextlib.suppress(FileNotFoundError):  # the mount point alone, empty: the kernel lets go of no mounted one
             os.rmdir(target) if stat.S_ISDIR(os.lstat(target).st_mode) else os.unlink(target)
         if stat.S_ISDIR(st.st_mode):
@@ -208,19 +214,18 @@ class Stack:
         else:
             os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_CLOEXEC, 0o600))
         bind(fd, target)
-        return mounted > 0
 
     # what it does
     def up(self):
-        """STK-06, STK-08: every service's container there and running, one whose image, definition or log level is another made anew."""
+        """STK-06, STK-08: every service's container there and running, one whose image, definition, log level or mounts are others made anew."""
         with self.alone():
             _, config, user = self.read()
-            log, renewed = self.mount(config, user, config["services"])
+            said = self.mount(config, user, config["services"])
             running = {name for name, c in self.containers().items() if c["State"]["Running"]}
             for service, port in ports(config):
                 if service not in running and in_use(port):
                     raise DockerFailed(taken(port, service))
-            self.start(config, log, "--remove-orphans", *(["--force-recreate"] if renewed else []))
+            self.start(config, said, "--remove-orphans")
 
     def restart(self, service):
         """STK-08: that service's container made anew, and no other touched."""
@@ -228,11 +233,11 @@ class Stack:
             _, config, user = self.read()
             if service not in config["services"]:
                 raise Refused(f"the stack has no service {service!r} (it has: {', '.join(sorted(config['services']))})")
-            self.start(config, self.mount(config, user, [service])[0], "--no-deps", "--force-recreate", service)
+            self.start(config, self.mount(config, user, [service]), "--no-deps", "--force-recreate", service)
 
-    def start(self, config, log, *argv):
+    def start(self, config, said, *argv):
         try:
-            self.compose("up", "--detach", "--no-build", "--pull", "never", *argv, log=log)
+            self.compose("up", "--detach", "--no-build", "--pull", "never", *argv, said=said)
         except DockerFailed as e:
             for service, port in ports(config):  # taken meanwhile, or by a program that this process does not see (STK-17)
                 if re.search(rf"\b127\.0\.0\.1:{port}\b", str(e)) and re.search("already (in use|allocated)", str(e)):
@@ -252,6 +257,17 @@ class Stack:
             services[name] = {"running": False, "since": None, "image": None} if c is None else \
                 {"running": bool(c["State"]["Running"]), "since": c["State"]["StartedAt"], "image": c["Image"]}
         return {"template": version, "docker": self.run(["version", "--format", "{{.Server.Version}}"]).strip(), "services": services}
+
+
+def variable(service):
+    """The variable by which the file's label of the service is told what it has mounted."""
+    return f"CLAUDE_SANDBOX_MOUNTED_{service.upper().replace('-', '_')}"
+
+
+def digest(fd):
+    """Of what the file open as `fd` holds, a key: it gives nothing of it away."""
+    with open(f"/proc/self/fd/{fd}", "rb") as f:
+        return hashlib.sha256(f.read(1 << 20)).hexdigest()
 
 
 def asked(fd):

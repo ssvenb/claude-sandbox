@@ -153,10 +153,11 @@ class Host:
 
     def checkout(self, name="checkout", **drivers):
         """A checkout of this repo's installers and core with drivers of its own: name → (its
-        manifest: a dict, a string as the file's text, or None for none; {file: script body})."""
+        manifest: a dict, a string as the file's text, or None for none; {file: script body}); and what the host image is made of (STK-05), and the Python
+        environment `uv sync`, a stand-in here, would have made."""
         root = self.tmp / name
         root.mkdir()
-        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock"):
+        for link in ("install.sh", "install-host.sh", "src", "pyproject.toml", "uv.lock", "agents", "plugins", "Dockerfile", ".dockerignore", ".venv"):
             (root / link).symlink_to(REPO / link)
         (root / "drivers").mkdir()
         for driver, (manifest, files) in drivers.items():

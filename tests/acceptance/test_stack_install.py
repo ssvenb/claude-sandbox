@@ -25,14 +25,14 @@ def user(host):
     """The host with a user session of systemd, a broker and a stack; `.root` a checkout whose src/ and plugins/ are its own; `.go(**env)` install.sh run there."""
     host.session()
     host.root_ = drivers(host)
-    (host.root_ / "src").unlink()
+    for name in ("src", "agents", "plugins", "Dockerfile", ".dockerignore"):
+        (host.root_ / name).unlink()
     ignore = shutil.ignore_patterns("tests", "__pycache__", "node_modules", "web")
     shutil.copytree(REPO / "src", host.root_ / "src", ignore=ignore)
     for name in ("agents", "plugins"):
         shutil.copytree(REPO / name, host.root_ / name, ignore=ignore)
     for name in ("Dockerfile", ".dockerignore"):
         shutil.copy2(REPO / name, host.root_ / name)
-    (host.root_ / ".venv").symlink_to(REPO / ".venv")  # what `uv sync`, a stand-in here, would have made
     host.stack.template = template_version(host.root_) or 1
 
     def go(**env):

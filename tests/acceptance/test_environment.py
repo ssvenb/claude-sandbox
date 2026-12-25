@@ -39,7 +39,7 @@ def test_inst_88_install_sh_writes_path_and_the_sandboxs_settings_each_character
     """INST-88: PATH, and SANDBOX_SETTINGS_DIR and CLAUDE_SANDBOX_SERVICES (SVC-71) where install.sh's environment sets
     them, one NAME=VALUE line each, as they are; no other variable, not those the sandbox no longer honours (SET-31), nor
     SANDBOX_DELEGATION_DIR (part 4: the delegation service's directory is HOME's, ORC-59)."""
-    host.session()
+    host.no_systemd()  # no stack to look for at those addresses
     root = drivers(host)
     odd, elsewhere = "/p a/b=c $HOME 'q' \"d\" %h \\e", "sandbox=127.0.0.1:27810,poll=localhost:27816"
     done = host.install(root=root, env={"SANDBOX_SETTINGS_DIR": odd, ADDRESSES: elsewhere, "SANDBOX_DELEGATION_DIR": "/not/this",

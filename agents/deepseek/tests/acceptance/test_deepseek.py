@@ -60,7 +60,7 @@ def test_agt88_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agent
 
 @pytest.mark.parametrize("api_url, upstream", [(None, "https://api.deepseek.com"),
                                                ("https://gateway.example.com/deepseek", "https://gateway.example.com/deepseek"),
-                                               ("http://127.0.0.1:8080/", "http://127.0.0.1:8080")],
+                                               ("http://192.0.2.1:8080/", "http://192.0.2.1:8080")],
                          ids=["default", "a path prefix", "http"])
 def test_agt60_agt61_the_deepseek_route_goes_to_the_profiles_api_url(machine, api_url, upstream):
     """AGT-60, AGT-61: an api-key: a deepseek route to the profile's apiUrl (default

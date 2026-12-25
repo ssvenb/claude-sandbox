@@ -62,7 +62,8 @@ def test_ORC_76_install_sh_registers_the_orchestrator_driver_as_a_user_unit_enab
 def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install_host(host):
     """ORC-76, INST-74: where install.sh cannot register the orchestrator driver's user unit, it says
     so and goes on (exit 0), naming no `sudo ./install-host.sh`."""
-    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # no user session
+    host.session()  # root's part, and the stack, are there
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')  # but no user session of systemd
     root = with_the_orchestrator_driver(host)
     done = host.install(root=root)
     said = done.stdout + done.stderr
@@ -172,6 +173,7 @@ def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_
     other = host.tmp / "home2"  # another user's HOME (Host.env's HOME is host.home): a key of its own
     other.mkdir()
     first_home, host.home = host.home, other
+    host.no_systemd()  # the stack that is there is the first HOME's
     try:
         done = host.install(root=root)
     finally:

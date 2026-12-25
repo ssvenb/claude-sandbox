@@ -13,7 +13,8 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
       .reboot()              systemd shuts down cleanly and boots anew
       .close()               all of it gone, its Docker's images and volumes with it
 
-Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart."""
+Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart; and
+the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13)."""
 from __future__ import annotations
 
 import contextlib
@@ -43,9 +44,9 @@ IMAGE = "claude-sandbox-test-host:1"
 LABEL = "claude-sandbox.test-host"
 
 RECIPE = f'''
-FROM docker:29-dind AS engine
-FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
-FROM debian:trixie
+FROM docker:29-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c AS engine
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+FROM debian:trixie@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd procps iptables iproute2 \\
       ca-certificates openssl python3 git jq curl util-linux && rm -rf /var/lib/apt/lists/* \\
  && systemctl mask getty.target console-getty.service systemd-firstboot.service systemd-networkd-wait-online.service
@@ -63,7 +64,8 @@ STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 '''
 FILES = {"Dockerfile": RECIPE,
-         "daemon.json": json.dumps({"runtimes": {"sysbox-runc": {"path": "/usr/local/bin/runc"}}, "builder": {"gc": {"enabled": True, "defaultKeepStorage": "40GB"}}}),
+         "daemon.json": json.dumps({"runtimes": {"sysbox-runc": {"path": "/usr/local/bin/runc"}}, "builder": {"gc": {"enabled": True, "defaultKeepStorage": "40GB"}},
+                                    "features": {"containerd-snapshotter": False}}),
          "docker.socket": "[Unit]\nDescription=Docker's API\n[Socket]\nListenStream=/run/docker.sock\nSocketMode=0660\nSocketGroup=docker\n[Install]\nWantedBy=sockets.target\n",
          "docker.service": "[Unit]\nDescription=Docker Engine\nAfter=docker.socket network.target\nRequires=docker.socket\n[Service]\nType=notify\n"
                            "ExecStart=/usr/local/bin/dockerd -H fd://\nDelegate=yes\nKillMode=process\nLimitNOFILE=infinity\n[Install]\nWantedBy=multi-user.target\n"}

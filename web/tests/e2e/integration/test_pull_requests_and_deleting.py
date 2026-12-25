@@ -13,7 +13,7 @@ from support.browser import (
     delete,
     opens_tab,
 )
-from support.poll import write_whole
+from support.poll import until, write_whole
 
 
 def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projects_panel(board):
@@ -55,8 +55,11 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     """WEB-32, WEB-229..WEB-231: what a plugin publishes for a running session stays on its window; its
     demo (marked `demo`, as dev-server writes it) goes on its branch's heading, and nowhere while its
     branch is not known."""
-    board.unrecord(RUN)  # no record of its run: its branch not known yet
     board.resume()
+    file = board.checkout.parents[1] / f".local/state/claude-sandbox/runs/{RUN}.json"
+    until(lambda: "services" in json.loads(file.read_text()))  # its run has written what it does there
+    board.unrecord(RUN)  # no record of its run: its branch not known yet
+    board.reload()
     port = board.base.rsplit(":", 1)[1]
     # `{host}` is whatever name the page was opened by.
     board.publish([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",

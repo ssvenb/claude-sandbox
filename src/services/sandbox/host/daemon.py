@@ -329,7 +329,7 @@ class Sandbox(Service):
         remove: still closing (SBX-04). `state`: what its record kept of it (KEEPS)."""
         closing = Run(run.id, run.args, run.dir, dict(state))
         closing.closed.set()
-        closing.untied, closing.over = threading.Event(), threading.Event()
+        closing.untied, closing.finished = threading.Event(), threading.Event()
         with self.lock:
             self.claims.setdefault(self._plain(closing), []).append(closing)
         job = state.get("job")
@@ -567,7 +567,7 @@ class Sandbox(Service):
         said = None
         self.printed[run.id] = Printed()
         run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14); first: closing() needs it
-        run.over = threading.Event()  # and once nothing of it is still to end
+        run.finished = threading.Event()  # and once nothing of it is still to end
         others = self._claim(run)
         if restored:
             self.specs[run.id] = Spec.load(run.state["spec"]) if run.state.get("spec") else Spec()
@@ -609,7 +609,7 @@ class Sandbox(Service):
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
                 run.state["before"] = {k: self.ending[run.id].state.get(k) for k in KEEPS}
-            waits = [*([before] if before is not None else []), *(o.over for o in others if o.id != run.id)]
+            waits = [*([before] if before is not None else []), *(o.finished for o in others if o.id != run.id)]
             if not waits:
                 self._start_job(run)
             else:  # SBX-26, INST-147
@@ -718,7 +718,7 @@ class Sandbox(Service):
         if job is None and run.id in self.ending:  # it waited for the job before it, which is still ending (SBX-26)
             printed.end()
             self._untie(run.id, run.args.get("env"), run.untied)
-            self._over(run)
+            self._finished(run)
             planned.drop(run.dir, waited=True)
             return
         self.jobs.close(run, but=job)
@@ -753,7 +753,7 @@ class Sandbox(Service):
                     except Error as e:
                         self.log.warning(f"run {run.id}: its record could not be removed: {e}; it is taken for a closing run as the service starts")
             ended.set()
-            self._over(run)
+            self._finished(run)
         threading.Thread(target=end, daemon=True, name=f"end {run.id}").start()
 
     # --- one run of a run id at a time (INST-147) ----------------------------------------------------------
@@ -776,14 +776,14 @@ class Sandbox(Service):
             self.claims[self._plain(run)] = [*others, run]
             return others
 
-    def _over(self, run) -> None:
+    def _finished(self, run) -> None:
         with self.lock:
             left = [o for o in self.claims.get(self._plain(run), []) if o is not run]
             if left:
                 self.claims[self._plain(run)] = left
             else:
                 self.claims.pop(self._plain(run), None)
-        run.over.set()
+        run.finished.set()
 
     def run_of(self, run_id: str, op: str):
         """A run whose session has ended is one still for its job's exit hooks: what they ask the runtime

@@ -19,14 +19,21 @@ from pathlib import Path
 from services.interface import wire
 
 NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)})-[0-9]+")
-LABEL = re.compile(r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\..*)", re.DOTALL)
+KEPT = r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\.)"
+LABEL = re.compile(rf"{KEPT}(?:(?<=arg\.).*)?", re.DOTALL)
 IMAGES = ("claude-sandbox-host", "claude-agent")
 # What reads a recipe: Docker's own; another could give the image any label, whatever the recipe says.
 READER = re.compile(r"(?:#|//)\s*syntax\s*=(.*)", re.IGNORECASE | re.DOTALL)
 DOCKERS = re.compile(r"(?:docker\.io/)?docker/dockerfile(?:-upstream)?(?:[:@][\w.:-]+)?")
+# A recipe is read here as Docker's reader does (BuildKit's frontend/dockerfile/parser, whose names are in brackets), whose spaces are Go's.
+SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+SPACES = SPACE.replace("\u2000-\u200a", "".join(map(chr, range(0x2000, 0x200b))))
+MARK = "\ufeff"  # a file's byte order mark
 GIVES = re.compile(r"(?:ONBUILD\s+)?LABEL\s+", re.IGNORECASE)
-WORD = re.compile(r"\S+")
 QUOTES = re.compile(r"[\"'\\`]")
+GOES_ON = {e: re.compile(rf"(?:^|(?<=[^{re.escape(e)}])){re.escape(e)}[ \t]*$") for e in "\\`"}  # [lineContinuationRegex]
+WORDS = {e: re.compile(rf"""(?:'[^']*+(?:'|\Z)|"(?:{re.escape(e)}.|[^"{re.escape(e)}])*+(?:"|{re.escape(e)}?\Z)|{re.escape(e)}(?:.|\Z)|[^'"{re.escape(e)}{SPACE}])++""", re.DOTALL)
+         for e in "\\`"}  # [parseWords]
 
 
 def taken(name: str) -> bool:
@@ -47,16 +54,15 @@ def joined(recipe: str, escape: str):
     begins with one of them. Which it is may be in doubt (a here-document, another escape character), so none is left out."""
     text, begins = [], []
     size = 0
-    for line in recipe.replace("\ufeff", "").split("\n"):
-        bare = line.strip()
+    for line in recipe.split("\n"):
+        line = line.rstrip("\r")
+        bare = line.strip(SPACES)
         if text and (not bare or bare.startswith("#")):
             continue  # within an instruction these are nothing
-        goes_on = line.rstrip().endswith(escape)
-        if bare:
-            begins.append(size + len(line) - len(line.lstrip()))
-        text.append(line.rstrip()[:-1] if goes_on else line)
+        begins.append(size + len(line) - len(line.lstrip(SPACES + MARK)))
+        text.append(GOES_ON[escape].sub("", line))
         size += len(text[-1])
-        if not goes_on:
+        if text[-1] == line:
             yield "".join(text), begins
             text, begins, size = [], [], 0
     if text:
@@ -64,20 +70,30 @@ def joined(recipe: str, escape: str):
 
 
 def labelled(recipe: str) -> str | None:
-    """The first label the recipe gives that is not a plugin's to give, or may be none: one put together from a variable. What only looks like
-    one, in a label's value say, counts too."""
-    for escape in "\\`":
+    """The first label the recipe gives that is not a plugin's to give, or may be none: one whose name is put together from a variable."""
+    for escape in WORDS:
         for text, begins in joined(recipe, escape):
             found = [m.end() for m in (GIVES.match(text, at) for at in begins) if m]
-            if not found:
-                continue
-            words = QUOTES.sub("", text[found[0]:]).split()
-            names = {QUOTES.sub("", m[0]) for m in (WORD.match(text, at) for at in found) if m}  # `LABEL name value`, the older form
-            for word in (*names, *words):
-                name, given, _ = word.partition("=")
-                if LABEL.fullmatch(name) or "$" in name and (given or word in names):
-                    return name
+            if len(found) > 1:  # one within another, or within something else: whatever looks like one counts
+                rest = QUOTES.sub("", text[found[0]:])
+                if m := re.search(rf"{KEPT}|\$", rest):
+                    return m[0]
+            elif found:
+                rest = text[found[0]:]
+                names = [word.partition("=")[0] for word in WORDS[escape].findall(rest) if "=" in word]
+                for name in (re.split(r"[\t\v\f\r ]", rest, maxsplit=1)[0], *names):  # `LABEL name value` is the older form
+                    name = QUOTES.sub("", name)
+                    if "$" in name or LABEL.fullmatch(name):
+                        return name
     return None
+
+
+def another_reader(recipe: str) -> bool:
+    """Whether the recipe names what is to read it, and that is not Docker's own [DetectSyntax]."""
+    text = recipe.removeprefix(MARK)
+    if text.startswith("#!"):
+        text = text.partition("\n")[2]
+    return text.lstrip().startswith("{") or any((m := READER.fullmatch(line.strip())) and not DOCKERS.fullmatch(m[1].strip()) for line in text.split("\n"))
 
 
 def refused(op: str, args: dict) -> str | None:
@@ -94,9 +110,9 @@ def refused(op: str, args: dict) -> str | None:
     if "BUILDKIT_SYNTAX" in (args.get("args") or {}):
         return "args: BUILDKIT_SYNTAX: a recipe is read by Docker's own reader"
     recipe = args["recipe"]
-    if recipe.lstrip("\ufeff \t\r\n").startswith("{") or any((m := READER.fullmatch(line.strip())) and not DOCKERS.fullmatch(m[1].strip()) for line in recipe.split("\n")):
+    if another_reader(recipe):
         return "recipe: it is read by Docker's own reader, and names no other (syntax=)"
-    if label := labelled(recipe):
+    if label := labelled(recipe.removeprefix(MARK)):
         return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label else 'is one'} the sandbox keeps for itself"
     return None
 

@@ -53,6 +53,14 @@ GIVEN = {
     "part of it from a variable": "ARG S=service\nLABEL claude-sandbox.$S x",
     "on build of another": f"ONBUILD   LABEL a=b {L}=x",
     "a kept build argument's": "LABEL claude-sandbox.arg.anything=x",
+    "from a variable whose default is a space, in quotes": f'ARG A={L}\nLABEL x=1 "${{A:- }}"=agent',
+    "after a variable that gives nothing, with a space in it": f'LABEL x=1 "${{A:+ }}{L}"=agent',
+    "from a variable, a space after it in quotes": 'ARG A=claude-sandbox.arg.x\nLABEL x=1 "$A b"=agent',
+    "from a variable, an escaped space after it": 'ARG A=claude-sandbox.arg.x\nLABEL x=1 $A\\ b=agent',
+    "after a value whose quotes are escaped": f'ARG A={L}\nLABEL x="a \\" b" "${{A:- }}"=agent',
+    "in the older form, past a space that is none there": 'LABEL x\u00a0$A y',
+    "on a line that is no comment to Docker": f"LABEL a=b \\\n\x1c#=1 {L}=x",
+    "on one with a mark that is not the file's first": f"LABEL a=b \\\n\ufeff#=1 {L}=x",
 }
 
 
@@ -64,20 +72,22 @@ def test_a_label_the_recipe_gives_is_found_however_it_is_written(how):
 
 @pytest.mark.parametrize("recipe", [
     "FROM debian\nLABEL maintainer=me version=$V\nRUN echo claude-sandbox.run=1 \\\n  && true\n", "FROM x\nCOPY LABEL claude-sandbox.run\nENV LABEL=claude-sandbox.run\n", "# syntax=docker/dockerfile:1\nFROM x\n",
-    "# syntax = docker.io/docker/dockerfile:1.7-labs\nFROM x\n", "FROM x\nLABEL description costs $5\n"])
+    "# syntax = docker.io/docker/dockerfile:1.7-labs\nFROM x\n", "FROM x\nLABEL description costs $5\n",
+    'FROM x\nARG REV\nLABEL description="Built from $REV, not claude-sandbox.run=1" mine=\'$5 a=b\'\n', "\ufeff# syntax=docker/dockerfile:1\nFROM x\n", "#!/usr/bin/env docker\nFROM x\n"])
 def test_a_recipe_that_gives_none_is_built(recipe):
     assert reach.refused("image.build", {"name": "claude-sandbox-x", "recipe": recipe, "args": {"V": "1"}}) is None
 
 
 @pytest.mark.parametrize("args, field", [
     ({"recipe": "# syntax=evil/reader\nFROM x"}, "recipe"), ({"recipe": "#syntax = docker/dockerfile.evil/x\nFROM x"}, "recipe"), ({"recipe": "// syntax=evil/reader\nFROM x"}, "recipe"),
-    ({"recipe": ' {"syntax": "evil/reader"}'}, "recipe"), ({"recipe": "FROM x", "args": {"BUILDKIT_SYNTAX": "evil/reader"}}, "args")])
+    ({"recipe": ' {"syntax": "evil/reader"}'}, "recipe"), ({"recipe": "\ufeff# syntax=evil/reader\nFROM x"}, "recipe"), ({"recipe": '\ufeff{"syntax": "evil/reader"}'}, "recipe"),
+    ({"recipe": '#!/bin/x\n{"syntax": "evil/reader"}'}, "recipe"), ({"recipe": "#!/bin/x\n# syntax=evil/reader\nFROM x"}, "recipe"), ({"recipe": "# syntax=docker/dockerfile:1 evil\nFROM x"}, "recipe"), ({"recipe": "FROM x", "args": {"BUILDKIT_SYNTAX": "evil/reader"}}, "args")])
 def test_a_recipe_is_read_by_dockers_own_reader_alone(args, field):
     """SBX-51: any other gives the image what labels it likes."""
     assert reach.refused("image.build", {"name": "claude-sandbox-x", **args}).startswith(f"{field}: ")
 
 
-@pytest.mark.parametrize("recipe", ["LABEL \\\n" * 60000, "\\\n" * 400000, "ONBUILD \\\n" * 60000, " " * 900000 + "\\\n" * 1000, "# syntax=" + " a" * 400000, "LABEL " + "$a " * 200000])
+@pytest.mark.parametrize("recipe", ["LABEL \\\n" * 60000, "\\\n" * 400000, "ONBUILD \\\n" * 60000, " " * 900000 + "\\\n" * 1000, "# syntax=" + " a" * 400000, "LABEL " + "$a " * 200000, "LABEL a=" + "'" * 900000, 'LABEL a="' + "\\" * 900000, "LABEL a=" + "b\\ " * 300000])
 def test_a_recipe_made_to_take_long_does_not(recipe):
     """A request may be 1 MiB, and the service answers nobody else meanwhile."""
     began = time.monotonic()

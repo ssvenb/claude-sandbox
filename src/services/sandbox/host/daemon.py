@@ -22,9 +22,9 @@ its agent `agent`, and `executor`, the command of the driver interface's job exe
 run's executor (JOB-02) in a systemd scope of its own, and has the run's job for it (SBX-01), one process
 for the run, which runs its hooks and calls back, as each plugin and the agent of the run, the
 helpers below (SBX-02, SBX-08). What the job prints goes to the connection that holds the run (hold_run:
-{"out" | "err": base64}, SBX-20). The run's process asks for the run's container once the job's host stages are
-done (`container`, SBX-03) and is answered the command of the container program (sandbox.py), the spec to
-hand it and the network made for the container (NET-04); when the run closes (its close_run, once its container is gone, or its process's end: SVC-34) the job
+{"out" | "err": base64}, SBX-20). The files of the run's plan (`plan`, USR-03: planned.py) lie in a directory of the run's for its
+jobs. Once the job's host stages are done (`host_stages`), the run's process asks for the run's container (`container`, SBX-03), which this service
+builds the image of, starts, and carries to it and back (sandbox.py); when the run closes (its close_run, once its container is gone, or its process's end: SVC-34) the job
 runs its on_exit hooks and ends (SBX-04), killed with what it started by its executor 60 s after (SBX-05);
 close_run answers once it has ended and all it printed was told. A run opened again meanwhile has its job
 only then (SBX-26).
@@ -51,9 +51,11 @@ only then (SBX-26).
                                         a job of its executor's (SBX-22)
     page_server(run, plugin)            the driver's: where the plugin's page server for the run listens ({unix: path}),
                                         a job of its executor's, started where none runs (SBX-23)
-    container(run, wait)                the driver's: once staged, {command, entries, build}: the container
-                                        program's command and the run's spec; None until then (within
+    host_stages(run, wait)              the driver's: true once they are done; None until then (within
                                         `wait` s), failed with why where a hook stopped it
+    container(run, asked, start?)       the driver's, a stream both ways, once they are: the run's image built and its container started, once
+                                        whoever asks how often (SBX-31), and what it prints from the bytes `start` ({out, err}) on, until
+                                        it has ended (SBX-10); sandbox.py's Carried says what goes over it
     runtime_ready(env?), remove_container(container, env?)   the driver's, without a run: whether the
                                         runtime answers; a run's container removed
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
@@ -94,7 +96,7 @@ from common.host import Die, get_logger  # noqa: E402
 from orchestration.host.runtime import Overflow, PortError, Runtime, check  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
-from services.sandbox.host import sandbox, scope  # noqa: E402
+from services.sandbox.host import planned, sandbox, scope  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, Own, run_id_of  # noqa: E402
 from services.sandbox.host.spec import FILE, Passing, Spec, bad_project_name, data_volume, project_name, secret_entry, unpacked, volume_entry  # noqa: E402
@@ -120,6 +122,7 @@ DRIVERS = {"run-records": ("record", 1), "offers": ("record", 1)}  # what it kee
 # secrets are the service's to make, and to hand by name; a stream has no end a call could wait for.
 PORT = ("workload.run", "workload.exec", "workload.list", "workload.inspect", "workload.log", "workload.remove", "image.build", "image.list",
         "image.remove", "runtime.info")
+AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or agent's identity
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
 UNTIES = 10  # tries to remove a tied container, UNTIE seconds apart
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
@@ -219,7 +222,8 @@ class Sandbox(Service):
     """The sandbox service: the sessions, and each open run's spec and job."""
 
     def __init__(self):
-        super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False), "executor": ("array", False)},
+        super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False), "executor": ("array", False),
+                                             "plan": ("object", False)},
                          log=get_logger("sandbox service"), has_jobs=True)
         self.sessions: held.Sessions | None = None
         self.specs: dict[str, Spec] = {}
@@ -236,6 +240,7 @@ class Sandbox(Service):
         self.typists: dict = {}  # of those whose client typed something: its queue, and an event set once it is over
         self.draining = False  # stop() reads what was sent, and no more
         self.own = Own(self)
+        self.carried: dict[str, sandbox.Carried] = {}  # by run: the latest asking for its container
         self.swept: dict[str, threading.Event] = {}  # by run: the mirrors of runs that are over are gone (MIR-11)
         self.sweeping = False  # whether a driver holds the sweep of the kept runs (SBX-19)
         session = dict(callers=("driver",))
@@ -295,7 +300,8 @@ class Sandbox(Service):
         self.op("page_command", args={"run": "string", "plugin": "string", "name": "string", "arg": ("string", False)},
                 callers=("driver",))(self.page_command)
         self.op("page_server", args={"run": "string", "plugin": "string"}, callers=("driver",))(self.page_server)
-        self.op("container", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.container)
+        self.op("host_stages", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.host_stages)
+        self.op("container", args={"run": "string", "asked": "object", "start": ("object", False)}, callers=("driver",), stream=True)(self.container)
         self.op("runtime_ready", args={"env": ("object", False)}, callers=("driver",))(self.runtime_ready)
         self.op("remove_container", args={"container": "string", "env": ("object", False)}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
@@ -339,6 +345,10 @@ class Sandbox(Service):
             else:
                 open_.add(found["key"][0])
         super().restore()
+        for run_id, name in planned.left(self.dir / "runs"):
+            if name not in [found.state.get("plan") for found in (self.runs.get(run_id), self.ending.get(run_id)) if found is not None]:
+                with contextlib.suppress(Error):
+                    planned.drop(self.run_dir(run_id), name)
         self.sessions = held.Sessions(self.dir, self.store, self.home, self.sign)
         self.sessions.restore()
         for run_id in sorted(tied - open_):
@@ -386,6 +396,11 @@ class Sandbox(Service):
             call.closed.wait(max(0.0, deadline - time.monotonic()))
         with self.lock:
             typists = list(self.typists.values())
+            carried = list(self.carried.values())
+        for one in carried:  # a build ends with the daemon that has it, its container goes on
+            one.end()
+        for one in carried:
+            one.over.wait(max(0.0, deadline - time.monotonic()))
         for q, _ in typists:
             q.put(b"")  # wakes it
         for _, over in typists:
@@ -538,6 +553,7 @@ class Sandbox(Service):
     # --- a run: its job (SBX-01, SBX-04, SBX-05) -------------------------------------------------------
 
     def opened(self, run, restored: bool):
+        said = None
         self.printed[run.id] = Printed()
         run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14); first: closing() needs it
         if restored:
@@ -548,7 +564,12 @@ class Sandbox(Service):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
             self.specs[run.id] = Spec()
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror=None, declared=None,
-                             go=None, volumes={}, files=[])
+                             go=None, volumes={}, files=[], container=None, plan=None)
+            plan = run.args.pop("plan", None)  # laid out, and kept nowhere else
+            if plan is not None:
+                run.state["plan"], found = planned.lay(run.dir, plan)
+                run.args["env"] = {**run.args["env"], **found}
+                said = {"plan": found}
         self.staged[run.id] = threading.Event()
         self.loaded[run.id] = threading.Event()
         self.going[run.id] = threading.Event()
@@ -575,7 +596,7 @@ class Sandbox(Service):
                 self._start_job(run)
             else:  # SBX-26
                 threading.Thread(target=self._start_after, args=(run, before), daemon=True, name=f"start {run.id}").start()
-        return None
+        return said
 
     def said(self, run, printed):
         """Tells the run's user, on the output its process relays (SBX-20), a line at a time."""
@@ -665,6 +686,10 @@ class Sandbox(Service):
         its page servers and commands ended at once (SBX-24); its sockets go with the run's directory."""
         for of in (self.specs, self.staged, self.loaded, self.going, self.swept):
             of.pop(run.id, None)
+        with self.lock:
+            carried = self.carried.pop(run.id, None)
+        if carried is not None:
+            carried.end()
         job, printed = self.stages.pop(run.id, None), self.printed.pop(run.id)
         for key in [k for k in self.pages if k[0] == run.id]:
             del self.pages[key]
@@ -897,19 +922,62 @@ class Sandbox(Service):
         # SBX-14: once the containers tied to the session are gone, or have had their time.
         return call.run.untied.wait(max(0.0, deadline - time.monotonic()))
 
-    def container(self, call, run, wait):
-        """Asked for the run's container, once its job's host stages are done (SBX-03): the command of
-        the container program, which the run's process runs (SBX-10), and what it hands it: the run's spec and the container's
-        own outbound network (NET-04), made now; None until then (`wait` s at most); failed with why where a hook stopped the
-        run, the job ended first, or there is no network to be had, before the container is made (NET-08)."""
-        found = self._open(run, "container")
+    def host_stages(self, call, run, wait):
+        """Whether the run's job's host stages are done (SBX-03): None until then (`wait` s at most); failed with why where a
+        hook stopped the run, or the job ended first."""
+        found = self._open(run, "host_stages")
         if not self._waited(found, self.staged.get(run), wait):
             return None
         if found.state.get("error"):
             raise Error("failed", found.state["error"])
-        spec = self.specs[run]
-        network = self.own.network(found, sandbox.container_name(run_id_of(found)))
-        return {"command": sandbox.command(), "entries": list(spec.entries), "build": list(spec.build), "networks": [{"name": network}]}
+        return True
+
+    @staticmethod
+    def run_id_of(run) -> str:
+        return run_id_of(run)
+
+    def container(self, call, run, asked, start=None):
+        """The run's container, asked for by its process once its host stages are done (SBX-03, SBX-10): a Carried's events. One who asks
+        while another does takes its place."""
+        found = self._open(run, "container")
+        if not self.staged[run].is_set() or found.state.get("error"):
+            raise Error("failed", f"container: the host stages of run {run} are not done")
+        with self.lock:
+            before = self.carried.get(run)
+            carried = self.carried[run] = sandbox.Carried(
+                self, found, self.specs[run], asked, start or {},
+                lambda: call.closed.is_set() or self.stopping.is_set() or found.closed.is_set(), before)
+            self.streams[builtins.id(call)] = call  # what its client sent is handed on as the daemon stops
+        if before is not None:
+            before.end()
+        call.said = carried.heard
+        try:
+            yield {}
+            yield from carried.events()
+        finally:
+            carried.end()
+            try:
+                if self.draining and call.closed.is_set():
+                    self._send(call.conn, {"event": {"took": carried.took}})
+            except OSError:
+                pass  # its client is gone
+            finally:
+                with self.lock:
+                    self.streams.pop(builtins.id(call), None)
+                    if self.carried.get(run) is carried and found.closed.is_set():
+                        del self.carried[run]
+
+    def start_agents(self, run, workload: dict) -> None:
+        """The run's agent container started, tied to the run's session first as each other container of it is (register_container), so that
+        whatever becomes of this daemon meanwhile it goes with the run."""
+        with run.lock:
+            if run.closed.is_set():
+                raise Error("refused", "the run is over")
+            self._tie(run.id, {**self._tied(run.id), workload["name"]: AGENTS})
+        self._ask(run.args["env"], "workload.run", workload)
+        if run.closed.is_set():  # it ended meanwhile, and may have found no container yet
+            self._ask(run.args["env"], "workload.remove", {"name": workload["name"]})
+            raise Error("refused", "the run is over")
 
     # --- the runtime (layer 2): SBX-11..SBX-16 --------------------------------------------------------
 

@@ -10,7 +10,7 @@ a network for each of its containers that has a way out.
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
     own.files(run, files)              the secret that holds them (PLG-70)
     own.network(run, container)        an outbound network for that container alone (NET-04)
-    own.clear(run, said)               the run is over: its files, its mirror (MIR-04) and its networks (NET-07) gone
+    own.clear(run, said)               the run is over: its plan's files, its files, its mirror (MIR-04) and its networks (NET-07) gone
     own.sweep_networks(is_open)        as the service starts: those of runs that are not open (NET-07)
 
 `said(which, text)` tells the run's user (SBX-20). What a run's record keeps of it is its state's: `volumes`, `answered`, `mirror`, `files`.
@@ -27,11 +27,12 @@ import threading
 from common.host import warning
 from orchestration.host.runtime import DATE, REPO
 from services.interface.wire import Error
+from services.sandbox.host import planned
 from services.sandbox.host.spec import workload
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 RUN, HOME = "claude-sandbox.run", "claude-sandbox.home"  # a network's labels: whose it is, of which HOME's service
-KEEPS = ("job", "mirror", "files")  # what a closing run's record keeps of its state: what is still to end, and to remove
+KEEPS = ("job", "mirror", "files", "plan")  # what a closing run's record keeps of its state: what is still to end, and to remove
 
 
 def run_id_of(run) -> str:
@@ -201,6 +202,8 @@ class Own:
 
     def clear(self, run, said) -> None:
         """Each tried, whatever becomes of the others."""
+        if run.state.get("plan"):
+            self._tried(run, "the files of its plan", lambda: planned.drop(self.service.run_dir(run.id), run.state["plan"]))
         for secret in run.state.get("files") or []:
             self._tried(run, "the files its hooks passed", lambda: self.ask(run, "secret.remove", {"name": secret}))
         if run.state.get("mirror"):

@@ -382,22 +382,23 @@ def kept_branch(env: dict, run_id: str) -> str:
     return found if isinstance(found, str) else ""
 
 
-def pin(env: dict, run_id: str, project: Project, branch: str = "", on: dict | None = None,
-        record: dict | None = None) -> None:
-    """Keeps the agent, the profile, the model and the effort a new run starts with (its record),
+def new_record(env: dict, project: Project, branch: str = "", on: dict | None = None, record: dict | None = None) -> dict:
+    """What a new run's record keeps (pin): the agent, the profile, the model and the effort it starts with,
     the day it is created (its RUN_DATE), its own branch's name (`branch`, SET-78), the project and
-    the branch a project group's run was started on (`on`, ORC-235), what its composer picked
-    meanwhile, if anything, and `record`: the run's project, the branch it works on, its role, its
+    the branch a project group's run was started on (`on`, ORC-235), and `record`: the run's project, the branch it works on, its role, its
     parent run (SET-82, SET-83) and when it was started (SET-87)."""
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
+    return {"agent": project.agent, "profile": project.profile, **taken,
+            **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+            **({"branch": branch} if branch else {}), **({"on": on} if on else {}), **(record or {})}
 
+
+def pin(env: dict, run_id: str, kept_: dict) -> None:
+    """A new run's record: what new_record() said, with what its composer picked meanwhile and the ids it has on the services, if any."""
     def change(rec):
         picked, services = _picked(rec or {}), _services(rec or {})
-        return {"agent": project.agent, "profile": project.profile, **taken,
-                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
-                **({"branch": branch} if branch else {}), **({"on": on} if on else {}),
-                **({"picked": picked} if picked else {}), **({"services": services} if services else {}), **(record or {})}
+        return {**({"picked": picked} if picked else {}), **({"services": services} if services else {}), **kept_}
     kept.change_run(env, run_id, change)
 
 

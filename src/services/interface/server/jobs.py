@@ -234,25 +234,32 @@ class Jobs:
             self.changed.notify_all()
         self.service.log.debug(f"{identity} is connected")
         self.service.connected(identity)
+        going = None  # what is on its way to the executor: a stream that ends there has not sent it
         try:
             yield {}
             while not self.service.stopping.is_set() and not call.closed.is_set():
                 try:
-                    told = me.told.get(timeout=LOOK)
+                    going = me.told.get(timeout=LOOK)
                 except queue.Empty:
                     continue
-                if told is None:
+                if going is None:
                     return
-                yield told
+                yield going
+                going = None
         finally:
             with self.changed:
                 if self.executors.get(identity) is me:
                     del self.executors[identity]
+                unsent = [what for what in (going, *me.told.queue) if what is not None]
+                started = {what["start"]["id"] for what in unsent if "start" in what}
                 for job in [j for j in self.jobs.values() if j.at is me]:
+                    if job.id in started:  # it never had it: the next one's (JOB-06)
+                        job.at, job.handed, job.since = None, False, time.monotonic()
+                        job.said = [what["say"]["line"] for what in unsent if "say" in what and what["say"]["id"] == job.id]
                     if job.kept:
                         job.at = None
                         self.away[identity] = time.monotonic() + CONNECT
-                    else:  # JOB-07
+                    elif job.handed:  # JOB-07
                         self._finish(job, Error("failed", f"{identity} went before the job {job.start['kind']} ended: it may have been carried out"))
                 self.changed.notify_all()
 

@@ -36,6 +36,7 @@ class Plugin:
     sibling: bool = False                         # what it hands the sandbox fits a container beside it too (plugin_siblings)
     operations: dict = field(default_factory=dict)  # the operations it provides: {name: {takes, answers}} (PLG-68)
     events: dict = field(default_factory=dict)      # each events source's event names: {source: [name, …]} (PLG-68)
+    host_files: list = field(default_factory=list)  # the user's files its hooks read: [{env, default, kind}] (USR-03)
 
 
 def workspace_mirrors(env: dict) -> str:
@@ -74,7 +75,7 @@ def discover(root: Path) -> list[Plugin]:
                                 list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)], demo,
                                 (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True,
-                                operations(m.get("operations")), events(m.get("events"))))
+                                operations(m.get("operations")), events(m.get("events")), host_files(m.get("hostFiles"))))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))
@@ -112,6 +113,16 @@ def events(value) -> dict:
             for k, v in value.items()):
         raise ValueError
     return {k: list(v) for k, v in value.items()}
+
+
+def host_files(value) -> list[dict]:
+    """A manifest's `hostFiles` (USR-03), a plugin's or an agent's: [{env, default?, kind}]; ValueError where it is not of that shape."""
+    found = value or []
+    if not isinstance(found, list) or not all(
+            isinstance(f, dict) and isinstance(f.get("env"), str) and f["env"] and f.get("kind") in ("file", "directory")
+            and isinstance(f.get("default", ""), str) for f in found):
+        raise ValueError
+    return found
 
 
 def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugin]:

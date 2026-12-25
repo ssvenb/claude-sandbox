@@ -12,7 +12,7 @@ jobs.py). Core code alone: they load no plugin's or agent's, and are handed no t
                           {"error": why}. The lock goes with the job (AGS-08, AGS-13)
 
 What a file holds is said on this job's output alone, never in a message. A path is the agent's own to say (AGS-03, AGS-13), but none of the
-sandbox's own places is read for it: neither the settings directory, with every authentication, nor the services' keys and state."""
+sandbox's own secrets is read for it: neither the authentication file with its files nor the services' keys and state."""
 from __future__ import annotations
 
 import base64
@@ -32,7 +32,7 @@ from typing import NamedTuple
 from common.host import Die, say
 from interfaces.service.host.client import state_place
 
-from . import auth, scopes
+from . import auth
 
 MISSING = 4  # user-tree's exit status where there is nothing at PATH (its service's NOTHING_THERE)
 LOOK = 0.4  # seconds between two looks at the files watched (USR-05: a change is told within 2 s)
@@ -118,8 +118,9 @@ def user_files() -> int:
 # --- user-tree ---------------------------------------------------------------------------------------------------
 
 def _own_places() -> list[Path]:
-    """What of the sandbox's own no other's request is answered with."""
-    return [Path(os.path.realpath(p)) for p in (scopes.settings_dir(dict(os.environ)), state_place())]
+    """What of the sandbox's own no request is answered with."""
+    env = dict(os.environ)
+    return [Path(os.path.realpath(p)) for p in (auth.auth_file(env), auth.files_dir(env), state_place(env))]
 
 
 def _not_the_sandboxs(path: str) -> str:
@@ -173,13 +174,13 @@ def user_tree(path: str, *names: str) -> int:
         return MISSING
     with contextlib.suppress(OSError):
         fcntl.fcntl(1, fcntl.F_SETPIPE_SZ, PIPE)
-    own = _own_places()
+    own, path = _own_places(), os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
     with os.fdopen(os.dup(1), "wb", buffering=0) as out, tarfile.open(fileobj=out, mode="w|", bufsize=1 << 18) as tar:
         tar.copybufsize = 1 << 18
         looking = [(path, ".")]
         while looking:
             at, name = looking.pop()
-            if own and name != "." and Path(at) in own or not _add(tar, at, name):
+            if Path(at) in own or not _add(tar, at, name):
                 continue
             for one in sorted(os.listdir(at), reverse=True):
                 if name != "." or one not in names:

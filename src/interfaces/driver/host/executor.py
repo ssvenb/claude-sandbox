@@ -215,11 +215,11 @@ log = get_logger("job executor")
 
 class Kind(NamedTuple):
     """What the executor knows of a kind of job: how many arguments it takes, whether it outlives its service's
-    connection (JOB-08), whether it reads lines from its service (`say`), and how many bytes it may write (SVC-43)."""
+    connection (JOB-08), whether it reads lines from its service (`say`), and how many bytes it may write (SVC-43; none: LIMIT)."""
     args: tuple | range
     kept: bool = False
     lines: bool = False
-    limit: int = LIMIT
+    limit: int | None = None
 
 
 KINDS = {
@@ -374,7 +374,7 @@ class Job:
             if self.over is not None:
                 return
             self.wrote[which] += len(data)
-            if self.wrote[which] > self.how.limit:
+            if self.wrote[which] > (limit := self.how.limit or LIMIT):
                 over = True
             else:
                 over = False
@@ -385,7 +385,7 @@ class Job:
             self.changed.notify_all()
         if over:
             what = "answered" if which == "out" else "wrote to its standard error"
-            most = f"{self.how.limit >> 30} GiB" if self.how.limit >= 1 << 30 else f"{self.how.limit >> 20} MiB"
+            most = f"{limit >> 30} GiB" if limit >= 1 << 30 else f"{limit >> 20} MiB"
             self.kill(Error("too_large", f"the job {what} more than {most}, and was killed"))
 
     def _over(self, status: int | None) -> None:

@@ -1,5 +1,4 @@
-"""The sandbox's image, on the host side: its tag, whether it needs building at all, one build
-at a time, and how much build cache Docker keeps for it.
+"""The sandbox's image, on the host side: its tag, whether it needs building at all, and how much build cache Docker keeps for it.
 
 Standard library only, and no imports from the package: configure-build-cache.sh (install-host.sh's)
 runs this file as a script (`python image.py configure-cache`) to give Docker a build cache big
@@ -7,11 +6,8 @@ enough for the image, and install.sh to check it does.
 """
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -72,34 +68,6 @@ def inputs(sandbox: Path, build_args: list[str]) -> str:
         h.update(b"file\0" + rel.encode() + b"\0" + oct(path.stat().st_mode & 0o777).encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()
-
-
-def lock_file(env: dict) -> Path:
-    state = env.get("XDG_STATE_HOME") or str(Path(env.get("HOME") or Path.home()) / ".local/state")
-    return Path(state) / "claude-sandbox/build.lock"
-
-
-@contextlib.contextmanager
-def build_lock(path: Path, say=print, wait: bool = True):
-    """One image build (and removal of old images) at a time on this host: two cold builds at once
-    starve each other and every running sandbox, and the second could mostly have reused the first
-    one's layers. Held for as long as the block runs, which it is handed whether it holds it: with
-    `wait` False, it is not waited for (False when another session holds it). The kernel lets go of
-    it however this process ends."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if not wait:
-                yield False
-                return
-            say("⏳ Waiting for another session's image build to finish")
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        yield True
-    finally:
-        os.close(fd)
 
 
 DAEMON_JSON = Path("/etc/docker/daemon.json")

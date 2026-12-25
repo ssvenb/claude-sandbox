@@ -275,11 +275,14 @@ class Runtime:
         """Which backend it is, to say."""
         return self.backend.describe()
 
-    def ask(self, op: str, args: dict | None = None, limit: int | None = None, gone=None):
+    def ask(self, op: str, args: dict | None = None, limit: int | None = None, gone=None, said=None):
         """Operation `op` with the fields `args`: its answer. Of workload.exec: `limit`, the bytes its two
         outputs may hold together (past it the command is ended: Overflow), and `gone()`, whether its
-        caller went meanwhile (the command is ended then too)."""
+        caller went meanwhile (the command is ended then too). Of image.build: `said(which, data)`, handed what it prints
+        ("out" or "err") as it prints it, its answer's `output` then empty, and `gone()` as well."""
         given = check(op, {} if args is None else args)
+        if op == "image.build" and said is not None:
+            return self.backend.build(given, said, gone)
         if op == "workload.exec":
             return self.backend.execute(given, limit, gone)
         return getattr(self.backend, op.replace(".", "_"))(given)

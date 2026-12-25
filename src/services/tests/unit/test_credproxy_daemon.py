@@ -412,7 +412,10 @@ def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch,
     """The driver interface's job (views.py job credential-provider PATH OPTIONS): the provider loaded
     there, with the run's authentications file, its headers and its reuse()."""
     from interfaces.driver.host import jobs as kinds, run_jobs as job
+    from interfaces.service.host import provider
     from support.harness import REPO
+    for name in ("AUTH_FILE", "GIVEN", "login", "in_job"):  # what the job sets for its process: as it was again after this test
+        monkeypatch.setattr(provider, name, getattr(provider, name))
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat"}}))
     auth.chmod(0o600)

@@ -344,8 +344,10 @@ def test_ORC_296_a_plugins_serve_waits_for_a_driver_then_fails_naming_its_unit_a
         daemon.plugin().delegation_serve()
     assert e.value.kind == "failed" and not (daemon.svc.dir / "run-abc123").exists()
     late = []
-    threading.Timer(0.3, lambda: late.append(Driver(daemon))).start()
+    coming = threading.Timer(0.3, lambda: late.append(Driver(daemon)))
+    coming.start()
     assert daemon.plugin().delegation_serve()["dir"]
+    coming.join(10)
     late[0].close()
 
 

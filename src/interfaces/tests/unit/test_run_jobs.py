@@ -108,11 +108,12 @@ def test_a_routes_provider_is_handed_its_options_as_data(monkeypatch, given):
 
 @pytest.fixture
 def page(sb, monkeypatch):
-    """page(name, *arg): plugin "p"'s page command `name` for run abc123, in a mirror of the test's; its commands: `say`
+    """page(name, *arg): plugin "p"'s page command `name` for run abc123, in an empty directory as its executor gives the job (`page.folder`); its commands: `say`
     (which prints what it was run with), `with-arg` (the same, taking an argument), and `sh …` ones that fail."""
-    root, mirror = sb.tmp / "plugins", sb.tmp / "mirror"
+    root, folder = sb.tmp / "plugins", sb.tmp / "empty"
     (root / "p/host").mkdir(parents=True)
-    mirror.mkdir()
+    folder.mkdir()
+    monkeypatch.chdir(folder)
     (root / "p/plugin.json").write_text("{}")
     (root / "p/plugin.py").write_text("""
 def register(api):
@@ -131,22 +132,20 @@ def register(api):
     monkeypatch.setenv("OF_THE_RUN", "yes")
 
     def run(name, *arg, plugin="p"):
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"mirror": str(mirror)})))
         return run_jobs.page_command(plugin, name, *arg)
-    run.mirror = str(mirror)
+    run.folder = str(folder)
     return run
 
 
-def test_a_page_command_runs_in_the_runs_mirror_and_answers_the_json_it_prints(page):
-    """SBX-22, MIR-07: in the mirror the job's input names, with the run's environment and its id in WEB_RUN_ID; what it
-    reads is nothing of the job's input."""
-    assert page("say") == {"ok": [["plain"], page.mirror, "abc123", "yes"]}
+def test_a_page_command_runs_where_its_job_does_and_answers_the_json_it_prints(page):
+    """SBX-22, MIR-07: with the run's environment and its id in WEB_RUN_ID; it has nothing to read."""
+    assert page("say") == {"ok": [["plain"], page.folder, "abc123", "yes"]}
     assert page("reads") == {"ok": 0}
 
 
 @pytest.mark.parametrize("arg", ["src/a b.py", "--exec=x; $(touch y)", ""])
 def test_a_page_commands_argument_takes_the_place_of_its_arg_as_data(page, arg):
-    assert page("with-arg", arg) == {"ok": [[arg], page.mirror, "abc123", "yes"]}
+    assert page("with-arg", arg) == {"ok": [[arg], page.folder, "abc123", "yes"]}
 
 
 def test_MIR_13_a_command_there_is_not_or_an_argument_it_does_not_take_runs_nothing(page):

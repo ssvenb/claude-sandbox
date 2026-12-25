@@ -123,6 +123,17 @@ def test_WEB_270_a_failed_pull_or_install_restarts_nothing_and_answers_the_comma
         assert not any(c.startswith("install.sh") for c in calls), calls
 
 
+def test_STK_09_WEB_64_what_install_sh_stops_with_for_want_of_root_is_what_the_user_is_shown(checkout):
+    """STK-09, WEB-64: the update brings another template of the compose file: install.sh, which says much before it, stops with the command root has to run: **Update and restart** is answered with that message, and nothing is
+    restarted, the services' stack going on as it was."""
+    needed = "the compose file is of an older version than this checkout: run: sudo /srv/sandbox/install-host.sh --user nina"
+    before = "".join(f"  ✓ step {i}\n" for i in range(400))
+    status, body, _ = checkout(install=f"cat <<'EOF'\n{before}EOF\necho '❌ install.sh: {needed}' >&2\nexit 1")
+    shown = body if isinstance(body, str) else " ".join(str(v) for v in (body or {}).values())
+    assert status >= 400 and needed in shown, f"STK-09: {status}: {shown[-400:]}"
+    assert not [c for c in settle(checkout) if c.startswith("systemctl") and " restart " in c]
+
+
 def test_WEB_271_WEB_64_not_under_systemd_the_update_runs_install_sh_and_restarts_nothing(checkout):
     """WEB-271 (the server's part), WEB-64: no systemd: install.sh runs, nothing restarts, and the
     answer says the server is not restarting (the page then says to restart it by hand)."""

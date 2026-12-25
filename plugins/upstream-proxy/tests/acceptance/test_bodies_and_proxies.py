@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from acceptance.services import reachable
+
 OCTETS = {"Content-Type": "application/octet-stream"}
 
 
@@ -159,7 +161,7 @@ def direct():
             self.end_headers()
             self.wfile.write(body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer((reachable(), 0), Handler)  # not loopback's, which the proxy refuses (CPX-10)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     server.seen = seen
     yield server
@@ -195,23 +197,23 @@ def test_upx_41_an_https_upstream_is_reached_through_HTTPS_PROXY(proxy_sb, upx, 
 
 
 @pytest.mark.parametrize("name", ["NO_PROXY", "no_proxy"])
-@pytest.mark.parametrize("value", ["127.0.0.1", "localhost,127.0.0.1,.example.org"])
+@pytest.mark.parametrize("value", ["{host}", "localhost,{host},.example.org"])
 def test_upx_41_an_upstream_NO_PROXY_names_is_reached_directly(proxy_sb, upx, net, direct, name, value):
     """UPX-41: NO_PROXY (or no_proxy) names the upstream's host: the request goes to the upstream
     directly, not through HTTP_PROXY."""
-    upstream = f"http://127.0.0.1:{direct.server_address[1]}"
+    upstream = "http://%s:%s" % direct.server_address[:2]
     _, [answer] = upx.serve(proxy_sb, upx.route(upstream=upstream), asks=[{"target": "/v1/x"}],
-                            **only(net, HTTP_PROXY=True, http_proxy=True, **{name: value}))
+                            **only(net, HTTP_PROXY=True, http_proxy=True, **{name: value.format(host=direct.server_address[0])}))
     assert answer.status == 200, answer.body[:300]
     assert direct.seen == [("GET", "/v1/x")]
     assert net.seen == [], "went through the proxy NO_PROXY excludes it from"
 
 
 def test_upx_41_an_upstream_NO_PROXY_does_not_name_goes_through_the_proxy(proxy_sb, upx, net, direct):
-    """UPX-41: NO_PROXY naming other hosts only: the request to 127.0.0.1's upstream still goes through
+    """UPX-41: NO_PROXY naming other hosts only: the request to this upstream still goes through
     HTTP_PROXY."""
-    upstream = f"http://127.0.0.1:{direct.server_address[1]}"
+    upstream = "http://%s:%s" % direct.server_address[:2]
     upx.serve(proxy_sb, upx.route(upstream=upstream), asks=[{"target": "/v1/x"}],
               **only(net, HTTP_PROXY=True, NO_PROXY="example.org,10.0.0.1"))
-    assert [(s.host, s.target) for s in net.seen] == [("127.0.0.1", "/v1/x")]
+    assert [(s.host, s.target) for s in net.seen] == [(direct.server_address[0], "/v1/x")]
     assert direct.seen == []

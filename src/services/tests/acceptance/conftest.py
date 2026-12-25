@@ -10,6 +10,7 @@
 The credentials service is the one service part 1 of the services' redesign moves onto the service
 interface: the interface's wire, callers, runs and jobs are seen through it.
 """
+import json
 import os
 import shutil
 import tempfile
@@ -204,6 +205,8 @@ def mine(cred):
         target = cred.copy.agents / "mine"
         if not target.exists():
             shutil.copytree(cred.copy.agents / "claude", target, ignore=shutil.ignore_patterns("agent.py", "tests"))
+            manifest = json.loads((target / "agent.json").read_text())  # what of the user's its code may have copied: the directory a test names (USR-17, AGS-14)
+            (target / "agent.json").write_text(json.dumps({**manifest, "userFiles": [{"env": "USER_SRC", "kind": "directory"}]}))
         (target / "agent.py").write_text(agent_py)
         return target
     add.config = {"agent": "mine"}

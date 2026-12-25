@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from acceptance.services import reachable
+
 METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND", "PURGE"]
 
 
@@ -122,10 +124,10 @@ def test_upx_33_a_request_not_permitted_is_a_403_whatever_its_body(proxy_sb, upx
 def test_upx_35_an_upstream_the_proxy_cannot_reach_is_a_502(proxy_sb, upx):
     """UPX-35: the upstream cannot be reached: 502."""
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind((host := reachable(), 0))
         closed = s.getsockname()[1]  # nothing listens there once it is closed
-    _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://127.0.0.1:{closed}"), asks=[{"target": "/v1"}],
-                            no_proxy="127.0.0.1", NO_PROXY="127.0.0.1")
+    _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://{host}:{closed}"), asks=[{"target": "/v1"}],
+                            no_proxy=host, NO_PROXY=host)
     assert answer.status == 502
 
 

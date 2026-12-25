@@ -7,7 +7,7 @@ command), in a checkout of the test's own (acceptance/checkout.py: a plugin `pro
 whose provider.py the routes name), and spoken to on its socket as any client would
 (acceptance/credproxy.py): a run opened by the driver (`open_run`), its route set served by a plugin or
 the agent of the run (`serve` {name, routes, env}) and stopped (`stop` {name}); then HTTP requests over
-the sockets `serve` made, to upstreams and an HTTP proxy of the test's on 127.0.0.1.
+the sockets `serve` made, to upstreams and an HTTP proxy of the test's.
 
 A provider is a route's `auth.provider` (a .py file of an agent's or a plugin's, with `auth.options`),
 as today's routes name it: `provider(options, core)` returning what has `headers()`. The test's provider
@@ -22,7 +22,7 @@ import pytest
 
 from acceptance.credproxy import (Upstream, call, close_run, declared, missing, ok, open_run, request, serve,
                                   served, sockets)
-from acceptance.services import CREDPROXY, EXECUTOR, STATE, Daemon, RunsExecutor, has_executor, manifest
+from acceptance.services import CREDPROXY, EXECUTOR, STATE, Daemon, Executor, RunsExecutor, has_executor, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -255,12 +255,12 @@ def test_CPX_02_UPX_41_the_daemons_own_proxy_variables_are_never_used(home, tree
 
 
 def test_UPX_41_NO_PROXY_of_the_serving_run_naming_the_upstreams_host_goes_direct(proxyd, upstream):
-    """UPX-41: the serving run's HTTP_PROXY and NO_PROXY naming the upstream's host (127.0.0.1): the
+    """UPX-41: the serving run's HTTP_PROXY and NO_PROXY naming the upstream's host: the
     request goes to the upstream itself."""
     via = Upstream(b'{"via": "proxy"}')
     try:
         home = up(proxyd).home
-        more = {"HTTP_PROXY": via.url, "http_proxy": via.url, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        more = {"HTTP_PROXY": via.url, "http_proxy": via.url, "NO_PROXY": upstream.server_address[0], "no_proxy": upstream.server_address[0]}
         opened(proxyd, RUN, **more)
         sock = served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route(upstream=upstream.url)],
                       run_env(home, **more))["api"]
@@ -268,6 +268,95 @@ def test_UPX_41_NO_PROXY_of_the_serving_run_naming_the_upstreams_host_goes_direc
         assert [s["path"] for s in upstream.seen] == ["/direct"] and via.seen == []
     finally:
         via.close()
+
+
+# --- CPX-09: which authentications a run's routes may use ----------------------------------------------------------------
+
+def refused(said, *named) -> str:
+    """`serve` refused with a message that names all of `named`."""
+    assert isinstance(said, dict) and isinstance(said.get("error"), dict), f"served: {said}"
+    message = said["error"]["message"]
+    assert said["error"]["kind"] == "refused" and all(n in message for n in named), f"not refused naming {named}: {said}"
+    return message
+
+
+@pytest.fixture
+def users(home, proxyd):
+    """The user's executor, the test: it has the authentications `.entries`, whatever a run may use of them; `.files.gets` which it was asked for."""
+    with Executor(home, CREDPROXY[1]) as ex:
+        ex.entries = {"mine": {"type": "api-key", "key": "of-the-run"}, "nobodys": {"type": "api-key", "key": "of-another-project"}}
+        ex.files.gives = lambda name: {"get": name, "entry": ex.entries[name], "files": {}, "host_files": {}} if name in ex.entries else {"get": name, "error": "none"}
+        yield ex
+
+
+@pytest.mark.parametrize("by", ["credential", "provider"])
+@pytest.mark.parametrize("who", [f"plugin:prov@{RUN}", f"agent:mine@{RUN}"])
+def test_CPX_09_a_route_on_an_authentication_the_runs_configuration_does_not_name_is_refused(home, tree, proxyd, users, upstream, by, who):
+    """CPX-09, SVC-33: the run was opened with the one authentication its configuration names (`user.entries`). Its code asks to serve a route that names another one of the user's, by `auth.credential` or in its provider's
+    options, beside a sound route: refused, naming the route and the entry; none of the routes is served, and the user's executor is asked for nothing; the sound route alone is served."""
+    env = run_env(home)
+    open_run(up(proxyd).home, RUN, env, entries=["mine"])
+    auth = {"credential": "nobodys"} if by == "credential" else {"provider": str(tree.agents / "mine/provider.py"), "options": {"credential": "nobodys", "log": "/dev/null"}}
+    sound = route("sound", upstream.url, auth={"credential": "mine"})
+    for routes in ([sound, route("theft", upstream.url, port=18081, auth=auth)], [route("theft", upstream.url, auth=auth)]):
+        said, made = serve(home, who, "upstream-proxy", routes, env)
+        refused(said, "theft", "nobodys")
+        assert made == {} and sockets(home) == set(), f"CPX-09: served though refused: {made}"
+    assert "nobodys" not in users.files.gets, f"CPX-09: the user's executor was asked for it: {users.files.gets}"
+    sock = served(home, who, "upstream-proxy", [sound], env)["sound"]
+    assert request(sock).status == 200 and upstream.seen[-1]["headers"]["authorization"] == "Bearer of-the-run"
+
+
+def test_CPX_09_a_run_whose_configuration_names_none_may_use_none(home, proxyd, users, upstream):
+    """CPX-09: a run opened without a word of the user's authentications, or with none, or another run with the entry in its own: a route on an entry is refused to it."""
+    env = run_env(home)
+    from acceptance.services import open_run as opened_as
+    ok(opened_as(up(proxyd).home, RUN, env, CREDPROXY[1]), "open_run")
+    open_run(home, OTHER, env, entries=["mine"])
+    routes = [route("api", upstream.url, auth={"credential": "mine"})]
+    refused(serve(home, f"plugin:prov@{RUN}", "upstream-proxy", routes, env)[0], "api", "mine")
+    assert users.files.gets == []
+    served(home, f"plugin:prov@{OTHER}", "upstream-proxy", routes, env)
+
+
+def test_CPX_09_the_limit_holds_after_a_restart_of_the_service(home, proxyd, users, upstream):
+    """CPX-09, SVC-37: the daemon killed and started again: the run it takes back may use what it might before, and no more."""
+    env = run_env(home)
+    open_run(up(proxyd).home, RUN, env, entries=["mine"])
+    proxyd.kill()
+    proxyd.start()
+    refused(serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("theft", upstream.url, auth={"credential": "nobodys"})], env)[0], "theft", "nobodys")
+
+
+# --- CPX-10: what the proxy's container does not reach -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("address, host", [("http://127.0.0.1:9", "127.0.0.1"), ("http://127.8.9.10:9/v1", "127.8.9.10"), ("http://localhost:9", "localhost"), ("https://LocalHost", "ocal"),
+                                           ("http://app.localhost:9", "app.localhost"), ("http://[::1]:9", "::1"), ("http://${WHERE}:${AT}", "127.0.0.1")])
+def test_CPX_10_an_upstream_on_the_hosts_loopback_is_refused_with_the_remedy(home, proxyd, upstream, address, host):
+    """CPX-10: a route whose upstream, its ${VAR}s expanded from the run's environment, is an address on the host's loopback, beside a sound one: refused, naming the route and the address, saying to have that service listen on an
+    address of Docker's bridge too and to name it as host.docker.internal; none of the routes is served."""
+    env = run_env(home, WHERE="127.0.0.1", AT="9")
+    opened(proxyd, RUN, WHERE="127.0.0.1", AT="9")
+    said, made = serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("sound", upstream.url), route("local", address, port=18081)], env)
+    refused(said, "local", host, "host.docker.internal", "bridge")
+    assert made == {} and sockets(home) == set(), f"CPX-10: served though refused: {made}"
+
+
+def test_CPX_10_an_authentication_whose_tokenUrl_is_on_the_hosts_loopback_is_refused(home, proxyd, users, upstream):
+    """CPX-10: the authentication a route names mints its token at a `tokenUrl` on the host's loopback: refused with the remedy, naming the route and the address, and nothing of the entry's secret."""
+    env = run_env(home)
+    users.entries["minting"] = {"type": "oauth2-client", "tokenUrl": "http://localhost:8099/token", "clientId": "c", "clientSecret": "s3cr3t-of-the-entry"}
+    open_run(up(proxyd).home, RUN, env, entries=["minting"])
+    said, made = serve(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("api", upstream.url, auth={"credential": "minting"})], env)
+    message = refused(said, "api", "localhost:8099", "host.docker.internal", "bridge")
+    assert made == {} and "s3cr3t" not in message + proxyd.said()
+
+
+@pytest.mark.parametrize("address", ["http://host.docker.internal:9", "http://localhost.example.org", "http://10.127.0.0:9", "https://notlocalhost"])
+def test_CPX_10_an_upstream_elsewhere_is_served(home, proxyd, address):
+    """CPX-10's other side: a service of the host's by the name NET-09 gives it, and names and addresses that only look like loopback's: served."""
+    opened(proxyd, RUN)
+    served(home, f"plugin:prov@{RUN}", "upstream-proxy", [route("api", address)], run_env(home))
 
 
 # --- CPX-03, CPX-05, SVC-41, SEC-81: a provider as a job -------------------------------------------------

@@ -19,7 +19,7 @@ def mount_targets(create) -> list:
 def test_upx_01_a_run_with_routes_runs_the_plugin_whichever_agent_runs(run_sh, agent):
     """UPX-01: routes that are not empty run the plugin, for any agent: its host proxy's sockets
     reach the container."""
-    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9"}]})
+    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9"}]})
     assert done.returncode == 0, done.stderr
     assert "upstream-proxy" in plugins_of(create)
     assert MOUNT in mount_targets(create)
@@ -68,7 +68,7 @@ def test_upx_02_upx_32_grants_without_routes_do_not_run_the_plugin_and_the_run_g
 @pytest.mark.parametrize("agent", ["claude", "deepseek"])
 def test_upx_32_grants_beside_routes_stop_the_run_whichever_agent_runs(run_sh, agent):
     """UPX-32: grants beside routes stop the run a session starts (run.sh's), whichever agent runs."""
-    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9"}],
+    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9"}],
                                   "grants": [{"route": "api", "allowMethods": ["GET"]}]})
     said = done.stdout + done.stderr
     assert done.returncode != 0, f"the run went on:\n{said[-2000:]}"
@@ -137,3 +137,21 @@ def test_sec_38_a_routes_auth_holds_a_credential_header_and_access_boundary_alon
     run = proxy_sb.plugin("upstream-proxy")
     assert run.code != 0 and "❌" in run.err
     assert upx.dirs(proxy_sb) == []  # no host proxy
+
+
+# --- what the credential proxy reaches no more from its container (CPX-10) ------------------------------------------------
+
+@pytest.mark.parametrize("upstream", ["http://127.0.0.1:9", "http://localhost:9/v1"])
+def test_CPX_10_a_run_whose_route_leads_to_the_hosts_loopback_stops_before_its_container_with_the_remedy(run_sh, upstream):
+    """CPX-10: a route of the project's whose upstream is a service on the host's loopback, which the credential proxy's container does not reach: the run stops with the route, the address and what to do: have that
+    service listen on an address of Docker's bridge too, and name it as host.docker.internal; no container was made."""
+    done, create = run_sh("claude", {"routes": [{"name": "local", "port": 18080, "upstream": upstream}]})
+    said = done.stdout + done.stderr
+    assert done.returncode == 1 and create is None, f"CPX-10: exit {done.returncode}, container {create is not None}:\n{said[-1500:]}"
+    assert "local" in said and upstream.split("/")[2] in said and "host.docker.internal" in said and "bridge" in said, f"CPX-10: {said[-1500:]}"
+
+
+def test_CPX_10_NET_09_a_route_to_a_service_of_the_host_by_its_name_is_served(run_sh):
+    """CPX-10's other side, NET-09: the same service named as host.docker.internal: the run goes on to its container."""
+    done, create = run_sh("claude", {"routes": [{"name": "local", "port": 18080, "upstream": "http://host.docker.internal:9"}]})
+    assert done.returncode == 0 and create is not None, done.stderr[-1500:]

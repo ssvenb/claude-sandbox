@@ -66,9 +66,16 @@ def ok(said, what=""):
     return said["ok"]
 
 
-def open_run(home, run: str, env: dict, service: str = NAME):
-    """open_run as the driver (SVC-34), the run held open from then on as its process holds it (SVC-76)."""
-    return ok(services.open_run(home, run, env, service), f"open_run {run} on {service}")
+def open_run(home, run: str, env: dict, service: str = NAME, entries=()):
+    """open_run as the driver (SVC-34), the run held open from then on as its process holds it (SVC-76); on the credential proxy with `entries`, the names of the
+    authentications the run's configuration names, which its routes alone may name (`user.entries`: CPX-09)."""
+    return ok(services.open_run(home, run, env, service, **({"user": {"entries": list(entries)}} if service == NAME else {})), f"open_run {run} on {service}")
+
+
+def entries_of(routes: list) -> list:
+    """The authentications the routes name: as `auth.credential`, or in their provider's options."""
+    auths = [r.get("auth") or {} for r in routes]
+    return list(dict.fromkeys(n for a in auths for n in (a.get("credential"), (a.get("options") or {}).get("credential")) if n))
 
 
 def close_run(home, run: str, service: str = NAME):
@@ -148,8 +155,8 @@ class Proxy:
         self.home, self.run = home, run
         for r in routes:
             r["upstream"] = upstream.url
-        open_run(home, run, env, service=services.AGENT[1])
-        open_run(home, run, env)
+        ok(services.open_run(home, run, env, services.AGENT[1], **services.agent_files(home, *[(Path(home) / f".{agent}", "directory", [])] if agent != "claude" else [])), "open_run on the agent service")
+        open_run(home, run, env, entries=entries_of(routes))
         ok(services.open_run(home, run, env, services.SANDBOX[1], agent=agent, plugins=[]), "open_run on the sandbox service")
         # The run's job executor, which the sandbox service starts where open_run names its command (JOB-02): it does not here.
         self.executor = services.RunsExecutor(home, run, env).start()
@@ -173,20 +180,20 @@ class Proxy:
 
 
 class Upstream(ThreadingHTTPServer):
-    """An upstream of the test's on 127.0.0.1: records each request (`seen`), answers 200 `answer`.
+    """An upstream of the test's, at an address of this machine that is not loopback's, which no service in a container reaches (CPX-10): records each request (`seen`), answers 200 `answer`.
     Also a plain HTTP proxy: a request with an absolute target is recorded with the host it names."""
     daemon_threads = True
 
     def __init__(self, answer: bytes = b"{}"):
         self.seen: list[dict] = []
         self.answer = answer
-        super().__init__(("127.0.0.1", 0), self.Handler)
+        super().__init__((services.reachable(), 0), self.Handler)
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
         self.thread.start()
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.server_address[1]}"
+        return "http://%s:%s" % self.server_address[:2]
 
     def close(self):
         self.shutdown()

@@ -230,15 +230,6 @@ def lasting(poll, plugin, source="s", calls=2) -> int:
 
 # --- POLL-01, POLL-02 (removed) ----------------------------------------------------------------------
 
-def test_POLL_01_the_polling_service_declares_its_user_unit_in_its_own_service_json():
-    """POLL-01, SVC-02: src/services/poll/service.json names its user unit, a description and a command."""
-    found = manifest(POLL[0])
-    assert found is not None, f"POLL-01: {manifest_file(POLL[0])} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
-
 def test_POLL_01_its_ops_are_for_the_driver_alone(poll):
     """POLL-01 (SVC-15, SVC-27): hello lists the ops get, subscribe, want, refresh, action, status and suggest, each
     callable by the driver alone; a polling job's caller (`plugin:<name>`) is refused them."""

@@ -165,13 +165,17 @@ OPENS = {"network_mode": "host", "pid": "host", "ipc": "host", "privileged": "tr
 
 @pytest.fixture(scope="module")
 def copy(tmp_path_factory):
-    root = arch.copy_checkout(tmp_path_factory.mktemp("stk14") / "checkout")
-    assert (root / TEMPLATE).is_file(), f"STK-02: there is no template {TEMPLATE}"
-    return root
+    return arch.copy_checkout(tmp_path_factory.mktemp("stk14") / "checkout")
+
+
+def template(copy) -> str:
+    assert (copy / TEMPLATE).is_file(), f"STK-02: there is no template {TEMPLATE}"
+    return (copy / TEMPLATE).read_text()
 
 
 def test_STK_14_the_check_passes_on_the_template_as_it_is(copy):
     """STK-14: tests/unit/test_architecture.py passes on the checkout's own template, so what it fails on below is what was opened."""
+    template(copy)
     verdict = arch.run_check(copy)
     assert verdict.code == 0, verdict.out[-3000:]
 
@@ -180,8 +184,7 @@ def test_STK_14_the_check_passes_on_the_template_as_it_is(copy):
 def test_STK_14_a_template_that_opens_a_container_fails_the_check_naming_the_container_and_the_key(copy, key, value):
     """STK-14: the agent service given the host's network, PID or IPC namespace, `privileged`, a capability, a device, Docker's socket, the broker's, a mount or a port beside those listed for it: the check fails, naming the
     container and the key."""
-    file = copy / TEMPLATE
-    kept = file.read_text()
+    file, kept = copy / TEMPLATE, template(copy)
     file.write_text(opened(kept, "agent", key, value))
     try:
         verdict = arch.run_check(copy)

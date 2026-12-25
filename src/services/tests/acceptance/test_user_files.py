@@ -20,7 +20,7 @@ import pytest
 
 from support.harness import load
 
-from acceptance import services
+from acceptance import google_stub, services
 from acceptance.checkout import checkout
 from acceptance.credproxy import Upstream, ok, open_run, request, served
 from acceptance.services import (CREDPROXY, EXECUTOR_UNIT, POLL, Daemon, Executor, Processes, RunsExecutor, UsersExecutor, address_of, greeted, holds, state_dir,
@@ -445,7 +445,7 @@ class Routed:
         self.home, self.upstream = home, upstream
         auth_file(tmp / "plan", {"k": {"type": "api-key", "key": stale}})
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp / "plan")}
-        open_run(home, RUN, env)
+        open_run(home, RUN, env, entries=["k"])
         self.sock = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
 
@@ -555,7 +555,7 @@ def mine(home, upstream, tmp_path):
 
         def __call__(self, run=True, **options) -> "Mine":
             self.given.write_text("first")
-            open_run(home, RUN, env)
+            open_run(home, RUN, env, entries=[options["credential"]] if "credential" in options else [])
             if run:
                 runs_own.start()
             self.sock = served(home, f"agent:mine@{RUN}", "mine", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {
@@ -723,14 +723,14 @@ def test_USR_04_the_proxy_asks_for_an_entry_where_the_runs_driver_had_it(home, p
     env = {"HOME": str(home), "PATH": os.environ["PATH"]}
     with Executor(home, CREDPROXY[1]) as users:
         users.files.gives = lambda name: {"get": name, "entry": {"type": "api-key", "key": "the-drivers"}, "files": {}, "host_files": {}}
-        for run, more in ((RUN, {"user": user}), ("0d1e2f-5e6f7a8b", {})):
-            ok(services.open_run(home, run, env, CREDPROXY[1], **more), "open_run")
+        for run, theirs in ((RUN, user), ("0d1e2f-5e6f7a8b", {})):
+            ok(services.open_run(home, run, env, CREDPROXY[1], user={**theirs, "entries": ["k"]}), "open_run")
             sock = served(home, f"plugin:p@{run}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "k"}}], env)["api"]
             before = len(users.files.asked)
             assert request(sock, "GET", "/v1").status == 200 and upstream.seen[-1]["headers"].get("authorization") == "Bearer the-drivers"
             asked = [said for said in users.files.asked[before:] if "get" in said]
-            assert asked and all(said == {"get": "k", **more.get("user", {})} for said in asked), f"USR-04: asked for with {asked}"
+            assert asked and all(said == {"get": "k", **theirs} for said in asked), f"USR-04: asked for with {asked}"
 
 
 class Google(http.server.ThreadingHTTPServer):
@@ -786,7 +786,7 @@ def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and
         with Executor(home, CREDPROXY[1]) as users:
             users.files.gives = lambda name: {"get": name, "entry": entry, "files": {},
                                               "host_files": {ADC: base64.b64encode(key.encode()).decode()} if given else {}}
-            open_run(home, RUN, env)
+            open_run(home, RUN, env, entries=["g"])
             sock = served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox",
                                                                       "auth": {"credential": "g"}}], env)["api"]
             if given:
@@ -803,3 +803,78 @@ def test_USR_11_USR_01_a_google_routes_login_is_what_the_users_executor_gave_and
         d.stop()
         google.shutdown()
         google.server_close()
+
+
+# --- a federated Google credential in the credential proxy (USR-12; part 4.3a) -----------------------------------------------------
+
+@pytest.fixture
+def federal():
+    """Google, whose tokens last less than the proxy keeps one for: each request has one minted anew."""
+    g = google_stub.Google(lifetime=60)
+    yield g
+    g.close()
+
+
+def on_google(home, upstream, **env) -> Path:
+    """A run whose route is on the entry `g`: the route's socket."""
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], **env}
+    open_run(home, RUN, env, entries=["g"])
+    return served(home, f"plugin:p@{RUN}", "upstream-proxy", [{"name": "api", "port": 18080, "upstream": upstream.url, "containers": "sandbox", "auth": {"credential": "g"}}], env)["api"]
+
+
+@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
+@pytest.mark.parametrize("kind", google_stub.KINDS)
+def test_USR_12_UPX_13_the_proxy_mints_with_a_federated_credential_by_the_further_files_as_they_are_now(home, upstream, federal, tmp_path, kind, held):
+    """USR-12, USR-04, UPX-13: a route on an entry whose credential is a federated one, both the user's: the credential proxy, handed the further files with the entry, mints by them, whichever they are: the token goes upstream; renewed, the next mint
+    goes by the new ones. gcloud's directory is where the user's executor has it (CLOUDSDK_CONFIG), which the proxy knows nothing of. UPX-07: the token or the key lies in no file of the proxy's after the mint and in no log."""
+    fed = google_stub.Federated(kind, tmp_path / "gcloud", federal)
+    settings = home / ".config/claude-sandbox"
+    auth_file(settings, {"g": {"type": "gcp-service-account"}})
+    file = settings / "auth-files/g/credential" if held == "its-credential-file" else tmp_path / "gcloud/application_default_credentials.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(fed.credential)
+    file.chmod(0o600)
+    env = {"HOME": str(home), "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"}
+    own = tmp_path / "of-the-proxy"
+    own.mkdir()
+    d = Daemon(home, {**env, "TMPDIR": str(own)}, name=CREDPROXY[1], folder=CREDPROXY[0]).start()
+    executor = UsersExecutor(home, {**env, "CLOUDSDK_CONFIG": str(tmp_path / "gcloud")}).start()
+    try:
+        sock, secrets = on_google(home, upstream), []
+        for times in ("first", "renewed"):
+            assert until(lambda: request(sock, "GET", "/v1", timeout=60).status == 200, 30, 0.5), f"USR-12: no token, the {times} time: {d.said()[-1500:]}"
+            went = upstream.seen[-1]["headers"].get("authorization")
+            assert went == f"Bearer {google_stub.token_of(fed.subject())}", f"USR-12: the {times} time minted by another subject than the files hold: {federal.subjects[-1][:80]}"
+            secrets.append(fed.secret)
+            fed.renew()
+        left = [p for place in (own, state_dir(home, CREDPROXY[1])) for p in place.rglob("*") if p.is_file()]
+        kept = "\n".join([d.said(), executor.said(), *(p.read_text(errors="replace") for p in left)])
+        assert not [x for x in secrets if holds(kept, x)], f"UPX-07: a further file's secret is in a log or a file of the proxy's: {left}"
+    finally:
+        executor.stop()
+        d.stop()
+
+
+def test_USR_12_USR_01_the_proxy_opens_none_of_the_further_files_itself(home, upstream, federal, tmp_path):
+    """USR-12, USR-01: the further file is nowhere on this machine: what the user's executor gave of it (`more`, by the path the credential names) is what the proxy mints by; and where it gives none, though a file lies there that would do, no
+    token is minted: 502, nothing relayed."""
+    fed = google_stub.Federated("a-token-file", tmp_path / "of-the-user", federal)
+    nowhere = json.loads(fed.credential)
+    nowhere["credential_source"]["file"] = "/nonexistent-of-the-user/subject-token"
+    given = {"nowhere": (json.dumps(nowhere), {"/nonexistent-of-the-user/subject-token": google_stub.b64("subject-given")}), "there": (fed.credential, {})}
+    now = "nowhere"
+    path = f"{Path(sys.executable).parent}:{os.environ['PATH']}"
+    d = Daemon(home, {"PATH": path}, name=CREDPROXY[1], folder=CREDPROXY[0]).start()
+    try:
+        with Executor(home, CREDPROXY[1]) as users:
+            users.files.gives = lambda name: {"get": name, "entry": {"type": "gcp-service-account"}, "files": {"credential": google_stub.b64(given[now][0])}, "host_files": {},
+                                              **({"more": given[now][1]} if given[now][1] else {})}
+            sock = on_google(home, upstream)
+            assert request(sock, "GET", "/v1").status == 200, f"USR-12: {d.said()[-1500:]}"
+            assert upstream.seen[-1]["headers"]["authorization"] == f"Bearer {google_stub.token_of('subject-given')}"
+            now = "there"
+            before = len(upstream.seen)
+            assert request(sock, "GET", "/v1").status == 502 and len(upstream.seen) == before, "USR-01: the proxy read the user's own file"
+            assert fed.subject() not in federal.subjects
+    finally:
+        d.stop()

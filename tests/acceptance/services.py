@@ -703,6 +703,21 @@ def open_run(home, run: str, env: dict | None = None, name: str = "credentials",
     return said
 
 
+def takes(home, name: str, op: str, arg: str) -> bool:
+    """Whether the service's op takes that arg, as its hello says (SVC-15)."""
+    with greeted(address_of(home, name), token(home, "driver")) as w:
+        return arg in w.call("hello")["ok"]["ops"][op]["args"]
+
+
+def agent_files(home, *more: tuple) -> dict:
+    """What a driver hands the agent service with a run of claude's (`agent_files` of its open_run: USR-17), as claude's `userFiles` come to in `home`, and `more` (path, kind, writes):
+    {} where the service takes none (before stage 4's part 4.3a)."""
+    if not takes(home, AGENT[1], "open_run", "agent_files"):
+        return {}
+    found = [(f"{home}/.claude", "directory", [".credentials.json"]), (f"{home}/.claude.json", "file", []), *more]
+    return {"agent_files": [{"path": str(path), "kind": kind, "writes": list(writes)} for path, kind, writes in found]}
+
+
 def let_go(home, run: str, name: str = "credentials") -> None:
     """The run's process gone: the connection that held `run` open on the service ended."""
     found = HOLDS.pop((str(home), name, run), None)

@@ -4,8 +4,8 @@ manifest and the entry:
 
     USR-01   code of a service, of a run's process or of a run's executor (its job: the plugins' and the agent's hooks) that
              reads the settings directory, the projects directory or a path a setting names, other than in its plan
-    USR-08   a `hostFiles` entry, of a manifest or of the core's kernel.json, without a variable, of another kind than `file` and `directory`, or of a variable that
-             another manifest declares
+    USR-08   a `hostFiles` or `userFiles` entry, of a manifest or of the core's kernel.json, without a variable (a `userFiles` entry with a `default` may leave it out), of
+             another kind than `file` and `directory`, or of a variable that another manifest's `hostFiles` declares, or a `userFiles` entry whose `writes` lead out of it
 
 Read through the checks themselves, as test_service_contracts.py reads SVC-82's: a copy of this checkout (architecture.py) with
 stand-ins, and the check run on it. Two copies for each check, made once for the module:
@@ -180,7 +180,17 @@ ENTRIES = {
     "no-kind": {"env": "STAND_IN_NO_KIND", "default": "/stand-in/no-kind"},
     "another-plugins-host-file": {"env": "STAND_IN_SHARED", "default": "/stand-in/another-plugins-host-file", "kind": "file"},
     "the-cores-host-file": {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "/stand-in/the-cores-host-file", "kind": "file"},
-    "another-agents-setting": {"env": "CLAUDE_HOME_DIR", "default": "/stand-in/another-agents-setting", "kind": "directory"},
+}
+# {id: the `userFiles` entry of an agent's manifest}: what an agent's code may have copied, read under a lock or written of the user's own agent's (USR-17).
+USERS = {
+    "neither-variable-nor-default": {"kind": "directory", "writes": ["stand-in-of-nowhere"]},
+    "another-kind-of-users": {"env": "STAND_IN_USERS_SOCKET", "default": "/stand-in/another-kind-of-users", "kind": "socket"},
+    "no-kind-of-users": {"default": "/stand-in/no-kind-of-users"},
+    "a-host-files-variable": {"env": "STAND_IN_SHARED", "default": "/stand-in/a-host-files-variable", "kind": "file"},
+    "the-cores-variable": {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "/stand-in/the-cores-variable", "kind": "file"},
+    "writes-an-absolute-path": {"env": "STAND_IN_ABSOLUTE", "default": "/stand-in/absolute", "kind": "directory", "writes": ["ok.json", "/etc/passwd"]},
+    "writes-out-of-it": {"env": "STAND_IN_OUT", "default": "/stand-in/out", "kind": "directory", "writes": ["../.bashrc"]},
+    "writes-out-of-it-within": {"env": "STAND_IN_WITHIN", "default": "/stand-in/within", "kind": "directory", "writes": ["a/../../b"]},
 }
 
 
@@ -192,9 +202,18 @@ CORES = {
 }
 
 
-def with_host_files(root, name: str, *entries: dict, settings=(), kind: str = "plugins") -> str:
-    """A stand-in plugin (or, `kind` "agents", an agent) whose manifest is well formed but for `entries`, its `hostFiles`: its path."""
-    rel = f"{kind}/{name}/{'plugin' if kind == 'plugins' else 'agent'}.json"
+OWNER = "agents/deepseek/agent.json"  # an agent that declares none itself
+
+
+def users_files(root, *entries: dict) -> None:
+    """OWNER with `entries`, its `userFiles`: a shipped agent's manifest, since the check holds the agents there are to what each of them takes."""
+    found = json.loads((root / OWNER).read_text())
+    (root / OWNER).write_text(json.dumps({**found, "userFiles": list(entries)}))
+
+
+def with_host_files(root, name: str, *entries: dict, settings=()) -> str:
+    """A stand-in plugin whose manifest is well formed but for `entries`, its `hostFiles`: its path."""
+    rel = f"plugins/{name}/plugin.json"
     arch.write(root / rel, json.dumps({"name": name, "title": f"Stand-in {name}", "description": "A stand-in (USR-08).", "priority": 50,
                                        "settings": list(settings), "hostFiles": list(entries)}))
     return rel
@@ -214,6 +233,7 @@ def manifests(tmp_path_factory):
     root = arch.copy_checkout(tmp_path_factory.mktemp("manifests"))
     with_host_files(root, "usr08-owner", {"env": "STAND_IN_SHARED", "default": "/stand-in/owner", "kind": "file"})
     placed = {key: with_host_files(root, f"usr08-{key}", entry) for key, entry in ENTRIES.items()}
+    users_files(root, *USERS.values())
     kernel = json.loads((root / KERNEL).read_text())
     kernel["hostFiles"] = [*kernel.get("hostFiles", []), *CORES.values()]
     (root / KERNEL).write_text(json.dumps(kernel))
@@ -222,19 +242,22 @@ def manifests(tmp_path_factory):
 
 def test_USR_08_the_check_passes_on_entries_of_both_kinds_and_on_a_setting_of_the_manifests_own(tmp_path):
     """USR-08: a manifest whose `hostFiles` declare a file and a directory, one by the variable of a setting of its own (the user
-    says where it is, as ca-certs' directory), passes."""
+    says where it is, as ca-certs' directory), passes; and so does an agent's whose `userFiles` name a file by a default place alone, a directory by a variable alone, or by both, with what
+    may be written in it."""
     root = arch.copy_checkout(tmp_path / "sound")
     with_host_files(root, "usr08-sound", {"env": "STAND_IN_FILE", "default": "~/.config/stand-in.json", "kind": "file"},
                     {"env": "STAND_IN_DIR", "default": "/usr/share/stand-in", "kind": "directory"},
                     settings=[{"key": "dir", "env": "STAND_IN_DIR", "type": "path", "label": "Directory"}])
+    users_files(root, {"default": "~/.stand-in.json", "kind": "file"}, {"env": "STAND_IN_HOME", "kind": "directory"},
+                {"env": "STAND_IN_BOTH", "default": "~/.stand-in", "kind": "directory", "writes": ["login.json", "a/b..c.json"]})
     verdict = check_manifests(root)
     assert verdict.code == 0, verdict.out[-6000:]
 
 
 @pytest.mark.parametrize("key", ENTRIES)
 def test_USR_08_an_entry_that_is_none_fails_the_check_naming_the_manifest_and_the_entry(key, manifests):
-    """USR-08: an entry that names no variable, a kind other than `file` and `directory`, or a variable another manifest
-    declares (in its `hostFiles`, the core's kernel.json among them, or as a setting's): the check fails, naming the manifest and the entry (its variable, or the
+    """USR-08: an entry that names no variable, a kind other than `file` and `directory`, or a variable another manifest's
+    `hostFiles` declare, the core's kernel.json's among them: the check fails, naming the manifest and the entry (its variable, or the
     default path of one that has none)."""
     placed, verdict = manifests
     entry, name = ENTRIES[key], f"usr08-{key}"
@@ -242,6 +265,25 @@ def test_USR_08_an_entry_that_is_none_fails_the_check_naming_the_manifest_and_th
     found = [s for s in verdict.out.splitlines() if name in s and (entry["default"] in s or entry.get("env") and entry["env"] in s)]
     assert found, f"USR-08: no line of the check names {placed[key]} and its entry {entry}:\n" \
         + "\n".join(s for s in verdict.out.splitlines() if name in s)[-3000:]
+
+
+@pytest.mark.parametrize("key", USERS)
+def test_USR_08_a_userFiles_entry_that_is_none_fails_the_check_naming_the_manifest_and_the_entry(key, manifests):
+    """USR-08, USR-17: an agent's `userFiles` entry that names neither a variable nor a default place, another kind, a variable some manifest's `hostFiles` declare (whose file would be in the plan), or in `writes` a path that is
+    absolute or holds `..`: the check fails, naming the manifest and the entry (its variable, its default place, or what it says it writes)."""
+    _, verdict = manifests
+    entry = USERS[key]
+    assert verdict.code != 0, f"USR-08: the check passes, though {OWNER} has the entry {entry}"
+    by = [entry.get("env"), entry.get("default"), *entry.get("writes", [])]
+    found = [s for s in verdict.out.splitlines() if "deepseek" in s and any(b in s for b in by if b)]
+    assert found, f"USR-08: no line of the check names {OWNER} and its entry {entry}:\n" + "\n".join(s for s in verdict.out.splitlines() if "deepseek" in s)[-3000:]
+
+
+def test_USR_17_AGS_14_AGS_15_the_shipped_agents_declare_what_of_the_users_they_use():
+    """USR-17, AGS-15 (ARCHITECTURE.md, `userFiles`): claude its config directory, in which its login alone may be written, and ~/.claude.json; copilot its config directory, in which nothing may be; deepseek nothing."""
+    declared = {f.parent.name: json.loads(f.read_text()).get("userFiles", []) for f in REPO.glob("agents/*/agent.json")}
+    assert declared["claude"] == [{"env": "CLAUDE_HOME_DIR", "default": "~/.claude", "kind": "directory", "writes": [".credentials.json"]}, {"default": "~/.claude.json", "kind": "file"}], declared
+    assert declared["copilot"] == [{"env": "COPILOT_HOME_DIR", "default": "~/.copilot", "kind": "directory"}] and declared["deepseek"] == [], declared
 
 
 @pytest.mark.parametrize("key", CORES)
@@ -259,9 +301,9 @@ def test_USR_08_an_entry_of_the_cores_that_is_none_fails_the_check_naming_it(key
 def test_USR_11_USR_08_the_core_alone_declares_googles_application_default_credentials():
     """USR-11: the core's kernel.json declares the file once, with the type of the entry that has a run get it; no plugin's or agent's manifest does."""
     declared = json.loads((REPO / KERNEL).read_text()).get("hostFiles", [])
-    assert [e for e in declared if e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS"] == [
-        {"env": "GOOGLE_APPLICATION_CREDENTIALS", "default": "~/.config/gcloud/application_default_credentials.json", "kind": "file",
-         "authType": "gcp-service-account"}], f"USR-11: {KERNEL} declares {declared}"
+    mine = [e for e in declared if e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS"]  # where its default leads: src/interfaces' test_run_plan.py
+    assert len(mine) == 1 and mine[0]["default"].endswith("/application_default_credentials.json") and (mine[0]["kind"], mine[0]["authType"]) == ("file", "gcp-service-account"), \
+        f"USR-11: {KERNEL} declares {declared}"
     others = [str(f.relative_to(REPO)) for kind in ("plugins/*/plugin.json", "agents/*/agent.json") for f in REPO.glob(kind)
               if any(e.get("env") == "GOOGLE_APPLICATION_CREDENTIALS" for e in json.loads(f.read_text()).get("hostFiles", []))]
     assert not others, f"USR-11: declared by {others} too"

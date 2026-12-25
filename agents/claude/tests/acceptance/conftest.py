@@ -24,7 +24,7 @@ import pytest
 
 from acceptance.credproxy import Proxy
 from acceptance.test_agent_settings import machine  # noqa: F401 — the fixture, as it is
-from acceptance.services import needs_services
+from acceptance.services import needs_services, reachable
 
 
 # --- HTTPS servers of the test's, behind a proxy of its own ---------------------------------------
@@ -159,12 +159,12 @@ class Upstream(ThreadingHTTPServer):
 
     def __init__(self):
         self.seen = []
-        super().__init__(("127.0.0.1", 0), self.Handler)
+        super().__init__((reachable(), 0), self.Handler)  # not loopback's: CPX-10
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
     def url(self):
-        return f"http://127.0.0.1:{self.server_address[1]}"
+        return "http://%s:%s" % self.server_address[:2]
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"

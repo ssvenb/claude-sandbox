@@ -352,6 +352,12 @@ def test_INST_147_of_two_that_opened_before_either_had_its_container_the_second_
     assert world.docker.there == {NAME: "running"} and world.docker.removed == []
 
 
+def test_a_run_opens_whatever_its_run_id_is_as_long_as_it_asks_for_nothing_named_after_it(world):
+    """Regression: the look for another run's container (INST-147) refused one that is not 6 hex characters."""
+    world.open("old111-0f0f0f0f")
+    assert "old111-0f0f0f0f" in world.svc.runs
+
+
 def test_a_running_container_of_the_name_that_is_no_runs_here_is_left_alone_too(world):
     """Whose it is nobody can say: the run opens, and is refused as it asks for its container, none asked of the runtime."""
     world.docker.there[NAME] = "running"

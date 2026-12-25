@@ -567,7 +567,7 @@ class Sandbox(Service):
             executor = run.args.get("executor")
             if executor is not None and not (executor and all(isinstance(w, str) for w in executor)):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
-            name = sandbox.container_name(run_id_of(run))
+            name = sandbox.container_name((run.args.get("env") or {}).get("RUN_ID") or run.id.split("-", 1)[0])
             if self._others(run, name) and self._runs(run, name):  # INST-147: before anything of the run is there
                 raise sandbox.taken(name)
             self.specs[run.id] = Spec()

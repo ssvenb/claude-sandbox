@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import stages
+from interfaces.driver.host import auth, config, stages
 from interfaces.driver.host.credentials import RunCredentials, service_run
 from interfaces.driver.host.holds import Hold
 from interfaces.driver.host.run_job import Relay
@@ -98,11 +98,16 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     credentials.daemon = None
     data = credentials.data = RunPluginData(stage, run)
     data.daemon = None
-    agent = credentials.agent = RunAgent(stage, run)
+    # What a run's plan names for the two (USR-17, CPX-09); every authentication there is, since no configuration's names are worked out here.
+    try:
+        chosen = agents.resolve_agent(stage.env).manifest
+    except Die:
+        chosen = {}  # none there is: no stage of one runs
+    agent = credentials.agent = RunAgent(stage, run, config.user_files(stage.env, chosen))
     agent.daemon = None
     sandbox = credentials.sandbox = Opened(RunSandbox(None, stage.env), run, stage.env)
     sandbox.daemon = None
-    proxy = credentials.credproxy = RunCredentialProxy(stage, run)
+    proxy = credentials.credproxy = RunCredentialProxy(stage, run, {"entries": list(auth.load(stage.env))})
     proxy.daemon = None
 
     names = [f"plugin:{name}@{run}" for name in loaded] + [f"agent:{stage.env.get('AGENT') or 'claude'}@{run}"]

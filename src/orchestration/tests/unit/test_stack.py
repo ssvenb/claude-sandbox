@@ -1,0 +1,188 @@
+"""src/orchestration/host/stack.py: install.sh's part of the services' stack over the runtime port, the broker stood in for: what the host image is made
+of (STK-05, STK-16), when it is built and which images go (STK-13), and what stops it (STK-09, STK-15)."""
+import json
+import os
+import shutil
+import types
+from pathlib import Path
+
+import pytest
+from support.harness import REPO
+
+from common.host import Die
+from orchestration.host import Failed, Refused, image, stack
+
+ME = str(os.getuid())
+
+
+@pytest.fixture
+def root(tmp_path):
+    """A checkout of what the image is made of, small."""
+    root = tmp_path / "a checkout"
+    for file, text in {"Dockerfile": "FROM x\n", "src/a/host/x.py": "1\n", "src/a/tests/unit/test_x.py": "t\n", "src/a/host/__pycache__/x.pyc": "c\n", "plugins/p/plugin.json": '{"hostPackages": ["openssl", "jq"]}',
+                       "plugins/p/tests/test_p.py": "t\n", "plugins/p/.env.local": "SECRET\n", "plugins/p/k.private-key.pem": "SECRET\n", "plugins/q/plugin.json": "{}",
+                       "agents/a/agent.json": '{"hostPackages": ["openssl", "git"]}', "web/x.ts": "w\n", "uv.lock": "l\n", "pyproject.toml": "p\n", ".git/config": "SECRET\n", ".env": "SECRET\n",
+                       "src/broker/compose.yml": (REPO / "src/broker/compose.yml").read_text()}.items():
+        (root / file).parent.mkdir(parents=True, exist_ok=True)
+        (root / file).write_text(text)
+    shutil.copy(REPO / ".dockerignore", root / ".dockerignore")
+    (root / "plugins/p/link").symlink_to("plugin.json")
+    return root
+
+
+class Port:
+    """The runtime port: `.images` as image.list answers them, `.built` each image.build with the files of its context, `.removed` ids, `.status` a build's."""
+
+    def __init__(self):
+        self.images, self.built, self.removed, self.status, self.fails = [], [], [], 0, None
+
+    def ask(self, op, args):
+        if self.fails:
+            raise self.fails
+        if op == "image.list":
+            return [i for i in self.images if "name" not in args or any(n.startswith(args["name"] + ":") for n in i["names"])]
+        assert op == "image.remove"
+        self.removed += args["ids"]
+
+    def attached(self, op, args):
+        context = Path(args["context"])
+        self.built.append({**args, "files": {str(p.relative_to(context)): p.read_bytes() if not p.is_symlink() else os.readlink(p) for p in context.rglob("*") if p.is_symlink() or p.is_file()}})
+        if not self.status:
+            for i in self.images:
+                i["names"] = []
+            self.images.append({"id": f"i{len(self.images)}", "names": [f"{args['name']}:latest"], "labels": {**args["labels"], image.OWNER: ME}})
+        return self.status
+
+
+@pytest.fixture
+def port(monkeypatch):
+    port = Port()
+    monkeypatch.setattr(stack.runtime, "Runtime", lambda: port)
+    return port
+
+
+def test_STK_05_the_image_is_made_of_the_checkouts_code_its_lock_the_hosts_certificates_and_the_manifests_packages(root, port, monkeypatch, tmp_path):
+    (tmp_path / "ca.crt").write_text("CERTIFICATES")
+    monkeypatch.setattr(stack, "STORES", ("/nonexistent", str(tmp_path / "ca.crt"), str(root / "uv.lock")))
+    stack.build(root)
+    [built] = port.built
+    assert built["args"]["HOST_PACKAGES"] == "git jq openssl" and built["args"]["USER_UID"] == ME and built["labels"][image.HOST_LABEL]
+    code = {f.removeprefix("checkout/") for f in built["files"] if f.startswith("checkout/")}
+    assert code == {"Dockerfile", ".dockerignore", "src/a/host/x.py", "src/broker/compose.yml", "plugins/p/plugin.json", "plugins/p/link", "plugins/q/plugin.json", "agents/a/agent.json"}
+    assert {k: v for k, v in built["files"].items() if not k.startswith("checkout/") and k != "Dockerfile"} == {
+        "environment/uv.lock": b"l\n", "environment/pyproject.toml": b"p\n", "certificates/host.crt": b"CERTIFICATES", "commit": b"unknown\n"}
+    assert built["files"]["Dockerfile"] == stack.RECIPE.read_bytes() and b"SECRET" not in b"".join(v for v in built["files"].values() if isinstance(v, bytes))
+
+
+def test_STK_05_it_is_kept_while_nothing_it_is_made_of_changes_and_built_for_each_that_does(root, port, monkeypatch):
+    stack.build(root)
+    for file, anew in (("src/a/tests/unit/test_x.py", False), ("web/x.ts", False), (".git/config", False), ("src/a/host/x.py", True), ("uv.lock", True), ("agents/a/agent.json", True)):
+        before = len(port.built)
+        if file != "agents/a/agent.json":
+            (root / file).write_text("another\n")
+        else:
+            (root / file).write_text('{"hostPackages": ["curl"]}')
+        stack.build(root)
+        assert len(port.built) - before == anew, file
+    (root / "src/a/host/x.py").chmod(0o755)  # which an agent's image goes by, too
+    before = len(port.built)
+    stack.build(root)
+    os.utime(root / "src/a/host/x.py", (1, 1))
+    monkeypatch.setattr(stack, "commit", lambda root: "another")
+    stack.build(root)
+    assert len(port.built) == before + 1
+
+
+def test_the_code_in_the_image_gives_an_agents_image_the_digest_the_checkout_does(tmp_path):
+    """ARCHITECTURE.md, The host image: the sandbox service is to build the agents' images from there."""
+    stack.lay_out(REPO, tmp_path)
+    assert image.inputs(tmp_path / "checkout", ["A=1"]) == image.inputs(REPO, ["A=1"])
+
+
+def test_a_build_that_fails_stops_it(root, port):
+    port.status = 3
+    with pytest.raises(Die, match="was not built .exit status 3.*run on as they are"):
+        stack.build(root)
+
+
+@pytest.mark.parametrize("packages", ['"openssl"', '["a b"]', '["$(x)"]', '[1]', '["-y"]'])
+def test_a_manifests_packages_that_are_none_are_refused_naming_it(root, packages):
+    (root / "plugins/q/plugin.json").write_text(f'{{"hostPackages": {packages}}}')
+    with pytest.raises(Die, match="plugins/q/plugin.json: hostPackages"):
+        stack.packages(root)
+
+
+def test_STK_13_INST_135_the_users_earlier_host_images_go_and_no_other(port):
+    def one(name, **labels):
+        return {"id": name, "names": [f"{name}:latest"] if name == image.HOST_REPOSITORY else [], "labels": {image.LABEL: "x", image.OWNER: ME, **labels}}
+    port.images = [one("old", **{image.HOST_LABEL: "1"}), one(image.HOST_REPOSITORY, **{image.HOST_LABEL: "1"}), one("an agents"), one("anothers", **{image.HOST_LABEL: "1", image.OWNER: "0"})]
+    stack.tidy()
+    assert port.removed == ["old"]
+    port.images, port.removed = [one("old", **{image.HOST_LABEL: "1"})], []  # the one there is lost its name: none is known to be the stack's
+    stack.tidy()
+    assert port.removed == []
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    """The broker: `.said` what `stack.status` answers, or raises; `.ops` what it was asked."""
+    b = types.SimpleNamespace(said=None, ops=[], there="/run/x.sock")
+
+    def ask(op, env=None):
+        b.ops.append(op)
+        if isinstance(b.said, Exception):
+            raise b.said
+        return b.said if op == "status" else None
+    monkeypatch.setattr(stack.docker, "stack", ask)
+    monkeypatch.setattr(stack.docker, "broker_socket", lambda env=None: b.there)
+    return b
+
+
+VERSION = int(stack.VERSION.search((REPO / "src/broker/compose.yml").read_text())[1])
+
+
+def test_STK_09_without_a_broker_a_file_or_this_versions_it_says_what_root_is_to_run(root, broker):
+    for there, said, why in ((None, None, "no Docker broker"), ("/x", Refused("refused: there is no compose file /etc/x"), "there is no compose file"),
+                             ("/x", {"template": VERSION + 1, "docker": "28.0.4"}, f"version {VERSION + 1}"), ("/x", {"template": None, "docker": "28.0.4"}, "version None")):
+        broker.there, broker.said = there, said
+        with pytest.raises(Die, match=why) as e:
+            stack.check(root)
+        assert f"sudo '{root}/install-host.sh' --user " in str(e.value)
+    broker.said = {"template": VERSION, "docker": "28.0.4"}
+    stack.check(root)
+
+
+@pytest.mark.parametrize("version, old", [("27.5.1", True), ("20.10.24", True), ("", True), ("28.0.0", False), ("28.0.0-rc.1", False), ("29.1", False), ("100.0.0", False)])
+def test_STK_15_the_engine_is_28_0_or_later(root, broker, version, old):
+    broker.said = {"template": VERSION, "docker": version}
+    if old:
+        with pytest.raises(Die, match=f"Docker Engine {version} is too old: .*28.0"):
+            stack.check(root)
+    else:
+        stack.check(root)
+
+
+def test_STK_06_each_directory_the_stack_mounts_is_made_before_it_comes_up_and_one_there_is_kept(root, broker, port, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    state = tmp_path / "home/.local/state/claude-sandbox"
+    (state / "agent").mkdir(parents=True)
+    (state / "agent/kept").write_text("x")
+    (state / "credproxy").symlink_to("/nonexistent/elsewhere")  # root's program is to say what is wrong with it
+    port.fails = Failed("Docker is busy")
+    stack.up(root)
+    assert sorted(p.name for p in state.iterdir()) == ["agent", "credentials", "credproxy", "delegation", "plugin-data"] and broker.ops == ["up"]
+    assert (state / "credentials").stat().st_mode & 0o777 == 0o700 and (state / "agent/kept").exists() and (state / "credproxy").is_symlink()
+    assert "earlier host images not removed: Docker is busy" in capsys.readouterr().err
+
+
+def test_what_fails_is_said_as_install_shs(root, broker, capsys):
+    broker.said = Failed("port 17813 of 127.0.0.1 is taken")
+    assert stack.main(["check", str(root)]) == 1 and capsys.readouterr().err == "❌ install.sh: port 17813 of 127.0.0.1 is taken\n"
+    assert stack.main(["x"]) == 2
+
+
+def test_the_adapter_asks_the_broker_and_without_one_says_there_is_no_stack(monkeypatch):
+    from orchestration.host import docker
+    with pytest.raises(Refused, match="Docker broker's"):
+        docker.stack("up", {"CLAUDE_SANDBOX_BROKER": "", "PATH": ""})
+    assert json.dumps(sorted(docker.api.OPS)).count('"stack.') == 3

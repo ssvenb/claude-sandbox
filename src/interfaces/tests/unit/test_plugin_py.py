@@ -345,7 +345,7 @@ def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
     host({"p": {"py": py}}, agent_py=agent_py).finish()
     assert lines(host.log) == ["/tmp/p", "True"]
     assert asked == [("proxy", "Plugin 'p'", "mine", [{"name": "r", "port": 1}]),
-                     ("delegation", "Plugin 'p'", 2, ["a", "b"], "start it"), ("delegation", "Plugin 'p'", None, None, None)]
+                     ("delegation", "Plugin 'p'", 2, ["a", "b"]), ("delegation", "Plugin 'p'", None, None)]
 
 
 def test_the_later_hooks_run_in_the_order_they_were_registered_the_agents_among_the_plugins(host):

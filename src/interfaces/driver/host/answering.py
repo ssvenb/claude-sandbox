@@ -16,29 +16,29 @@ from interfaces.service.host.client import SERVICES, Client, Error, look  # noqa
 WITHIN = 60.0  # seconds they have
 
 
-def silent(within: float = WITHIN) -> dict[str, str]:
-    """The services that do not answer within that time, each with why."""
-    why = {name: "it did not answer in time" for name in SERVICES}
+def silent(within: float = WITHIN) -> list[str]:
+    """The services that do not answer within that time."""
+    left = list(SERVICES)
 
     def ask(name: str) -> None:
         try:
             Client(name, wait=within, timeout=10.0).call("ping")
-            why.pop(name)
-        except Error as e:
-            why[name] = e.message
+            left.remove(name)
+        except Error:
+            pass
     asking = [threading.Thread(target=ask, args=(name,), daemon=True) for name in SERVICES]
     for one in asking:
         one.start()
     for one in asking:
         one.join(within + 30)
-    return why
+    return left
 
 
 def main() -> int:
-    why = silent()
-    if why:
+    left = silent()
+    if left:
         return refuse(Die(f"not every service of the sandbox's answers within {WITHIN:.0f} s:" + "".join(
-            f"\n   {name}: see {look(name)}" for name in SERVICES if name in why)), "install.sh")
+            f"\n   {name}: see {look(name)}" for name in SERVICES if name in left)), "install.sh")
     ok(", ".join(SERVICES))
     return 0
 

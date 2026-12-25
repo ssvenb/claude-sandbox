@@ -17,6 +17,7 @@ import pytest
 
 from acceptance.services import ADDRESSES, prepare
 from interfaces.driver.host import sessions, terminal
+from services.interface import wire
 from services.sandbox.host import daemon as session_daemon
 
 
@@ -53,7 +54,9 @@ def held(monkeypatch):
     home = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     served = session_daemon.Sandbox()
-    served.start({"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]})
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
+    served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
+    served.start(env)
     threading.Thread(target=served.serve, daemon=True).start()
     held = sessions.Sessions(env={**os.environ, "HOME": str(home)})
     held.served = served

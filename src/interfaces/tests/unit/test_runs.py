@@ -203,8 +203,8 @@ def orchestrate(sb, monkeypatch):
     class Agent(PluginData):
         """The run on the agent service, stood in for, in .agents."""
 
-        def __init__(self, stage, run_):
-            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
+        def __init__(self, stage, run_, files):
+            self.record = types.SimpleNamespace(run=run_, files=files, opened=False, closed=False)
             run.agents.append(self.record)
 
     monkeypatch.setattr(runs, "RunAgent", Agent)

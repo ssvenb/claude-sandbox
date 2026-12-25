@@ -12,7 +12,7 @@ that thinks, runs tools and answers. What the prompt says picks the turn:
     "background"  it leaves two tasks running in the background, until each is stopped
     "exit"  the sandbox goes away with status 3
 
-With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the agent speaks.
+A new run's record is kept as its plan has it. With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the agent speaks.
 
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
 resumed run has one from before.
@@ -54,6 +54,23 @@ def say(block, text, **more):
 BOOT = float(os.environ.get("STUB_BOOT", "0.05"))
 PACE = float(os.environ.get("STUB_PACE", "0"))
 run_id, resumed = args[1], args[0] == "--resume"
+
+
+def keep_the_record():
+    """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by."""
+    fd = os.environ.pop("SANDBOX_PLAN_FD", None)
+    src = next((p for p in (Path(__file__).resolve().parents[2] / "src", *Path(__file__).resolve().parents) if (p / "interfaces/driver/host").is_dir()), None)
+    if fd is None or src is None:
+        return
+    with os.fdopen(int(fd), "rb") as f:
+        run = json.loads(f.read())["run"]
+    if run.get("record"):
+        sys.path.insert(0, str(src))
+        from interfaces.driver.host import config
+        config.pin(run["env"], run_id, run["record"])
+
+
+keep_the_record()
 for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1 [internal] load build definition",
              "#2 [5/9] RUN npm install -g @anthropic-ai/claude-code", "#3 exporting to image", "🔐 gh auth login",
              f"📥 Cloning into /workspace on claude-code/20261113-{run_id}"):

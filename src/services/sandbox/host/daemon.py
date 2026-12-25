@@ -765,7 +765,10 @@ class Sandbox(Service):
 
     def _claim(self, run) -> list:
         """The run's id its own from here on: refused while another run of it is open. The runs of it that have closed and still end, which
-        this one's hooks wait for: what they still remove, its mirror say, is named by the run id alone."""
+        this one's hooks wait for: what they still remove, its mirror say, is named by the run id alone. One opened without an executor has no job
+        and runs no hook: it claims nothing."""
+        if not run.args.get("executor"):
+            return []
         with self.lock:
             others = self.claims.get(self._plain(run), [])
             if any(o.id != run.id and not o.closed.is_set() for o in others):

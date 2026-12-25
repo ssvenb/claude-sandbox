@@ -334,6 +334,12 @@ def test_INST_147_a_run_is_refused_from_the_moment_another_of_its_run_id_is_open
     assert not made.exists()
 
 
+def test_runs_that_have_no_job_may_be_open_side_by_side(sb):
+    sb.open(executor=None)
+    sb.driver.open_run(ANOTHER, {"RUN_ID": "0a1b2c"}, plugins=[], agent="a")
+    assert set(sb.svc.runs) == {RUN, ANOTHER}
+
+
 def test_INST_147_of_two_runs_of_one_run_id_that_open_at_once_one_does(sb):
     said = []
 

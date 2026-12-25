@@ -81,7 +81,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 45. **No host path, unix socket, published port or process ID crosses a container's boundary.** A container gets files as a volume or a secret of the runtime port, reaches a service over a network with its own key, and is known by its name (SVC-88, RTM-19). The one exception is the Docker backend's own door: the broker's socket, in the sandbox service's container and no other (SEC-111).
 46. **One network, one kind of client.** Who may reach a service is decided by the networks its container is on: a run's own, its agent's, one for each container beside it ([networks](#the-runs-networks)). No container of a run shares a network with another run's (NET-05).
-47. **Nobody but the drivers, install.sh and the user's executor opens the user's own files.** A run gets what it needs of them in its plan, a service by a job (USR-01..USR-04).
+47. **Nobody but the drivers, install.sh and the user's executor opens the user's own files.** A run gets what it needs of them in its plan, a service by a job (USR-01..USR-05).
 48. **A token proves, it never travels.** Client and service each prove that they hold it in a TLS 1.3 handshake, and everything after it is encrypted (SEC-97, SEC-104), on every network, loopback included.
 
 ## Layers
@@ -202,7 +202,8 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
 | something a container has to reach | an op of a service on that container's network, or a tunnel (SVC-87); never a socket or a published port |
 | something a service needs of the user's own files | a job of the user's executor ([jobs](#jobs-and-their-executors)) |
 | a host program a plugin or an agent needs | a Debian package in its manifest's `hostPackages`, which the host image gets (STK-05) |
-| a file of the user's a plugin's or an agent's hook reads | its manifest's `hostFiles`, which the run's plan carries (USR-03) |
+| a file of the user's a plugin's or an agent's hook reads | its manifest's `hostFiles`, which the run's plan carries (USR-03); one several plugins need, with an authentication's type: the core's `kernel.json` (USR-11) |
+| what a hook has to know of the host: a device, its name | `runtime.info` (RTM-05); `SANDBOX_HOST_NAME` of the plan (USR-10); never a look at the host itself |
 | a program of a plugin's that outlives its hook | `run.start_process`: a container of its own (SBX-38) |
 | a service's container, its mounts or networks | the compose file's template ([the stack](#the-stack)), and its version |
 | something a plugin needs of its run's sandbox (a new `pass_*`) | an op of the sandbox service, for a run's plugins and agent |
@@ -318,24 +319,51 @@ requests go in their order over a second connection.
 | `mint plugin\|agent OWNER CREDENTIAL` (CRED-06) | credentials | the run's | `plugin:<name>@<run>`, `agent:<name>@<run>` | its timeout |
 | `provide PLUGIN TYPE WHICH`, `gives PLUGIN TYPE` (CRED-11) | credentials | the run's | `plugin:<name>@<run>` | 30 s |
 | `view-provide PROJECT PLUGIN TYPE WHICH`, and the `catalog` it needs | credentials | the user's | `plugin:<name>` | 30 s |
-| `credential-provider PATH OPTIONS` (CPX-03), `OPTIONS` as JSON | credproxy | the run's | whoever served the route | 30 s |
+| `credential-provider PATH OPTIONS` (CPX-03), `OPTIONS` as JSON; its input the [authentication its options name](#a-providers-authentication), if any | credproxy | the run's | whoever served the route | 30 s |
 | `paths`, `catalog PROJECT` (POLL-46, POLL-10) | poll | the user's | nobody: no token | 30 s |
 | `action PROJECT PLUGIN NAME ARG` (POLL-10) | poll | the user's | `plugin:<name>` | 30 s |
 | `status PROJECT PLUGIN`, the change as JSON its input (POLL-44) | poll | the user's | `plugin:<name>` | 60 s |
 | `suggest PLUGIN GROUP`, the setting's value its input (POLL-45) | poll | the user's | `plugin:<name>` | 60 s |
 | `worker PROJECT PLUGIN SOURCE`: a source's job worker (POLL-10) | poll | the user's | `plugin:<name>` | while a want names the source |
 | `agent-signed-in AGENT`, `agent-suggest AGENT`, `agent-models AGENT GROUP`, `agent-forget AGENT RUN_ID` (AGS-11, AGS-12) | agent | the user's | `agent:<name>` | 60 s |
-| `user-files`: a worker of core code. `{"watch": [path, …]}` → `{"changed": path}` as each changes (USR-05); `{"get": name}` → that entry of the authentication file with what its files hold (UPX-29) | poll, credentials, credproxy | the user's | nobody: no token | as long as the service |
-| `user-tree PATH NAME…`: a directory as `cp -a` sees it, less the names, as a tar on its output, up to 4 GiB, passed on as it comes (AGS-03) | agent | the user's | nobody: no token | 600 s |
-| `user-login PATH`: takes the exclusive lock on the file's directory and prints the file; `{"write": …}` replaces it; the lock goes with the job (AGS-08, AGS-13) | agent | the user's | nobody: no token | 60 s |
+| `user-files`, without arguments: a worker of core code that [watches files and gives entries](#the-user-files-worker) (USR-05, USR-09, UPX-29) | poll, credentials, credproxy | the user's | nobody: no token, no environment | as long as the service |
+| `user-tree PATH NAME…`: the path, then the names to leave out: a directory (or a file, or a link) as `cp -a` sees it, less the names, as a tar on its output, up to 4 GiB, passed on as it comes (AGS-03); a status other than 0, the path on its standard error, where it is not there | agent | the user's | nobody: no token, no environment | 600 s |
+| `user-login PATH`: takes the exclusive lock (`flock`) on the file's directory, waiting for it, then prints the file; it replaces the file as it is told and [keeps the lock as long as it lives](#the-lock-of-a-refreshed-login) (AGS-08, AGS-13) | agent | the user's | nobody: no token, no environment | 60 s |
 | `agent-sign-in AGENT`: prints the link, takes the code as a `say`, then runs the after-sign-in hooks (AGS-11) | agent | the user's | `agent:<name>` | until its code came, or another sign-in |
 
 A worker prints `{"ready": true}` once its plugin is loaded, then one line for each line it is sent (`say`). What only the
 service knows of a page server's job (the port it is to listen on and its secret, SEC-114) it hands as JSON in the job's `input`; the
 server says where it listens with a line `{"host", "port"}`, since VS Code's listens in a container of its own.
 
-- **What a job is given.** A run's job gets the run's environment with the `start`, and finds the files of the run's plan (USR-03) in its
-  container, `SANDBOX_SETTINGS_DIR` pointing at a settings directory there that holds the plan's entries of `auth.json` alone; a job without a run the executor's own,
+<a id="the-user-files-worker"></a>
+**The worker `user-files`.** One for each service that has asked for one, started at its first need and again as an executor
+connects. Each line either way is one JSON object:
+
+| The service says | The worker prints |
+|---|---|
+| | `{"ready": true}`, first |
+| `{"watch": [path, …], "seen"?: {path: version}}`: watches these files too, on top of those it watches already | `{"changed": path, "version": version}` each time one changes, is made, is replaced or goes. With `seen`, also at once for each path of `watch` whose version is not the one given, or that `seen` lacks; without it, for later changes alone |
+| `{"look": path}` | `{"look": path, "version": version}`: the file as it is now, at once |
+| `{"get": name, "settings_dir"?: path, "host_files"?: {VAR: path}}` | `{"get": name, "entry": {…}, "files": {field: base64}, "host_files": {VAR: base64}}`: the entry as `auth.json` has it now; what each of its files that is in place holds, by the field's name without `File` (AUTH-03); the file of USR-11, where the entry needs it and it is there. Else `{"get": name, "error": why}`: no such entry, a file that others may read (AUTH-05), no JSON |
+
+- **A file's version** is a JSON value that is another once the file is another: its device, inode, size, mode and times (mtime, ctime), and a digest of what it holds where it
+  changed so lately that a further write may leave those as they are; `null` where there is no file, which is how a service learns that one is gone. One function of the
+  driver interface makes it, for `catalog` as for the jobs here, and only the executor's jobs make and compare one; a service hands it on as it got it.
+- **No change goes untold between a read and its watch** (USR-09). Whatever job reads a file for a service answers its version as it was
+  *before* it was read: `catalog` in its `files`, also where it fails (`{"error": why, "files": {…}}`), a provider in its `files` (from
+  `login_lock`), `user-login` with the file. The service hands these on as `seen` when it has the file watched, and drops what it derived once
+  told `changed`. That it does so at once for a file that changed meanwhile closes the gap; a second read after the watch is not needed.
+  A file the worker watches already the service does not have watched anew: whatever changed since the worker's last look at it is told as ever.
+- **A job under way when a change is told** may have read the earlier content: its answer is not reused, and it is run again (USR-05).
+- **The executor away.** The service cannot know of a change then. It goes on with what it has, and watches again with `seen` as soon as
+  one connects, which tells it of what changed meanwhile.
+- **Where `get` looks**: in the executor's own settings directory, and for the file of USR-11 at its variable in the executor's own environment, else its
+  default, unless the service hands it `settings_dir` or `host_files`. Only the credential proxy does, and only what the driver gave it with the run
+  ([a run's plan](#a-runs-plan)), so that a run of another settings directory keeps to its own authentications.
+- A `get` is answered in its turn; nothing of what it gives is written to a log.
+
+- **What a job is given.** A run's job gets the run's environment with the `start`, and finds the files of [the run's plan](#a-runs-plan) (USR-03) in its
+  container, `SANDBOX_SETTINGS_DIR` pointing at a settings directory there that holds the plan's entries of `auth.json` alone (AUTH-24); a job without a run the executor's own,
   from the environment file, so no setting or secret of another crosses the wire (SVC-44). What a job reads of the
   configuration (a group's settings for `agent-models`, a kind's authentication for `suggest`) it works out itself, in
   its own process: the service and the driver pass names and values alone.
@@ -399,6 +427,43 @@ server says where it listens with a line `{"host", "port"}`, since VS Code's lis
 
 There are two kinds of session: a *chat* (on pipes, conversation understood) and a *terminal* (raw bytes, kept by the holder).
 
+<a id="a-runs-plan"></a>
+**A run's plan** (USR-02, USR-03). The driver interface works it out in the driver's own process and hands it over as `plan`, an object, one of the
+arguments of `start`, beside `argv`, which holds none of it (SEC-91). A `start` carries everything the run needs: sent later, once the user's files have
+changed or gone, it gives the same run.
+
+| Field of `plan` | Holds |
+|---|---|
+| `run` | what the run's process needs of the configuration: the run's options, its environment, its agent, its enabled plugins, the starter's environment (ORC-61), the names of the projects and project groups there are (INST-136), and `SANDBOX_HOST_NAME` (USR-10). The driver interface's own, which the service does not interpret |
+| `files` | `[{path, data}]`: each file of the plan by its path in the plan's directory, its content in base64: `settings/auth.json` with the entries the run names alone, `settings/auth-files/<entry>/<field>`, `host/<VAR>` for a declared file, `host/<VAR>/…` for what a declared directory holds |
+| `paths` | `{VAR: path}`: each variable that is to name a path in the plan's directory: `SANDBOX_SETTINGS_DIR`: `settings`, the variables an entry's files fill, those of `hostFiles` |
+| `user` | the user's own paths as the driver had them, resolved: `settings_dir`, and `host_files` (`{VAR: path}`, of USR-11's file). Texts to name a place by: nothing of the run opens them, and the run's job is not handed them |
+
+- **What counts as named**: every setting of type `auth` with a value in the run's configuration, wherever it is declared: one of its own, a field of
+  an object, an entry of a list (a route's, a VPN service's, a `tokens` entry's), the agent's profile's, one given by `--set`.
+- **`hostFiles`**: `{env, default, kind}`. The path is the variable's value (a setting's of the same manifest, which may be the one that names it,
+  else the driver's environment's), else `default`. A `~` that begins it is the `HOME` of the driver's environment. One that is not there or cannot be read is left out, its
+  variable the path as configured (USR-07).
+- **Google's application default credentials** (USR-11) are declared once, in the core's `kernel.json`: `{"env": "GOOGLE_APPLICATION_CREDENTIALS",
+  "default": "~/.config/gcloud/application_default_credentials.json", "kind": "file", "authType": "gcp-service-account"}`. No manifest declares them: token-auth's
+  mint, gcp-vm's broker and upstream-proxy's routes all need them, each through an entry of that type, so the entry decides. A run gets them where it names
+  such an entry without a `credentialFile` in place, and its code finds them by the variable, as Google's library does; the credential proxy gets them with
+  the entry (`get`), and where there are none asks the host's metadata server alone, never Google's library to look for a file (USR-01); a job without a run (a view's token) finds the user's own, being the user's executor's. The variable stays
+  unset where the user set none and the file is not there, so that a host whose identity is its metadata server, or a gcloud directory moved by
+  `CLOUDSDK_CONFIG`, works as before for as long as the run's executor is a process of the host. So does a credential configuration that
+  names further files (a federation's token or certificate): the plan does not carry those, and part 4.3 has to say what becomes of them.
+- **Where the files lie.** Until part 4.3 the sandbox service writes them as the run is opened (`open_run` takes the plan's `files` and `paths`) under its directory of the
+  run, `sessions/runs/<run>/plan`: each directory 0700, each file 0600, made so. It answers that directory as `plan`, sets the variables of `paths` in the job's
+  environment, and the run's process sets them in the environment it opens the run with on the other services. It removes the directory once the run's job has ended, and one a crash left as it starts. From part 4.3 on
+  it is a secret of the run's containers.
+- **How the run's process gets it.** The service hands it to the holder, the holder to the process, on an inherited descriptor that `SANDBOX_PLAN_FD` names (part 4.3: a secret).
+  `argv` says with `--planned` that there is one. Without it, `runs.command()` stays what it was: a process of its own that a driver may start, itself the driver, which works the
+  plan out, does the run and exits with the run's exit status, 1 where the plan is refused (USR-06).
+- **Which settings directory a run's process names to the polling service** (POLL-22): the plan's `user.settings_dir`, in its `hello`. The run needs that service to make
+  its branch (ORC-236). The name gives nobody anything: the service compares it with its own and opens nothing by it, so whoever names another is refused, and
+  whoever names the service's own is served what every client is.
+- **`run.sh --chat`** (INST-111) starts such a session as every driver does, prints its id as soon as the service has answered the `start`, on a line of its own, and stays until the session has ended.
+
 **Why the run's process asks, and does not start the container itself.** Whoever starts a container needs the runtime's door, the
 broker's socket. So the sandbox service alone does it (SEC-111). A restart of the service still ends no session: the agent's
 container runs on, its input stays open, the runtime keeps what it prints, and the run's process asks again and goes on
@@ -436,13 +501,29 @@ server outlives a restart of the web UI server.
 **The mirrors of runs that are over** (MIR-11) the sandbox service removes itself as it opens a run: it knows which runs have a
 session. `volume.remove` takes what a user of the agent's own containers wrote there too (RTM-11).
 
-**What the driver asks for beside the sessions and the run**: five more ops of the driver alone, each with its wrapper in the service client.
+<a id="asking-for-the-runs-container"></a>
+**Asking for the run's container.** `run_container` answers `{"ok": {"name": …}}` at once and then sends what comes, in its order:
+
+| The service's events | The run's process's lines |
+|---|---|
+| `{"build": <base64>}`: what the image's build prints, as it prints it | `{"in": <base64>}` |
+| `{"started": true}`: the container is there, started now or before | `{"size": [rows, columns]}` |
+| `{"out": <base64>}`, `{"err": <base64>}`: its outputs, each from its own byte of `start` on; a terminal's one output is `out` | `{"signal": <number>}` |
+| `{"exit": <status>}` or `{"failed": {kind, message}}` (a hook stopped the run, the build or the start failed), then the stream's end | |
+
+It waits for the job's host stages itself. Asked again, it does what is still to be done: nothing is built or started twice, since the service keeps with the run that
+it made the container; one that is there is started or attached to, and one that ended is heard to its end. A stream that ends without `exit` or `failed` means that the
+service went: the run's process asks again each second, with what it has of each output. It hands on no end of input ([why](#no-end-of-input)). The op takes the place of `container`,
+the container program and its lock.
+
+**What the driver asks for beside the sessions and the run**: six more ops of the driver alone, each with its wrapper in the service client.
 
 | Op | Takes → answers |
 |---|---|
 | `records` | `op`, `args`: a `record.*` operation of the [storage port](#the-storage-port) with its fields, passed through as `runtime` passes the runtime port's, for the collections `run-records` and `offers` alone → the port's answer, or its error's kind and message; any other collection or operation is `refused` (SBX-17, SBX-18) |
 | `sweep` | nothing → a stream: its first answer says that the caller holds the sweep, until its connection ends; a second caller meanwhile gets `conflict` (SBX-19) |
 | `run_plugins` | `run` (a run's id on the services) → the names of the plugins the run started with, from the `ENABLED_PLUGINS` its `open_run` was given, or `null` where no such run is open; nothing else of the run's environment, which holds its secrets (WEB-305) |
+| `run_container` | `run`, `tty` (whether the run's process is on a terminal), `size?` (`[rows, columns]`), `start?` (`{out, err}`: the bytes it has of each output, as `workload.attach` takes them), `known?` (the plan's `{projects, groups}`, INST-136: the service goes by the last it was told) → [a stream both ways](#asking-for-the-runs-container) (SBX-03, SBX-10, SBX-31) |
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
 | `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23) |
 
@@ -588,7 +669,7 @@ requests readable, and `open_run` carries the run's secrets.
 
 | Op | Takes → answers |
 |---|---|
-| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job. Delegation: `starter?`, the environment the run's sessions get |
+| `open_run` | `run`, `env`, and what the service needs of the run → `{dir, …}`; no process ID and no job command. Credentials: `credentials` (`[{owner, name, interval, timeout}]`), `providers` (`[{plugin, type, answers, gives}]`), and it answers `credentials`, the run's directory of them. Sandbox: `agent`, `plugins` (`[{name, sibling}]`), and `executor?`, the argv of the run's executor, which the driver interface names; without it the run gets no executor (tests) and no job; `plan?` (`{files, paths}`), and it answers `plan`, the plan's directory ([a run's plan](#a-runs-plan)). Credential proxy: `user?`, the plan's `user`, by which it asks for entries. Delegation: `starter?`, the environment the run's sessions get |
 | `hold_run` | `run` → a stream that holds the run open as long as the connection lasts (SVC-76); `not_found` where the run is not open (SVC-78). The sandbox service's events are the run's job's output, `{"out": <base64>}` and `{"err": <base64>}` (SBX-20) |
 | `close_run` | `run` → nothing |
 | `forget_run` | `run` → nothing; the agent service's: a list of what failed, `<agent>: <why>` each (AGS-12) |
@@ -683,15 +764,15 @@ The inventory stage 4 was cut from: every host path, socket, port and process of
 | the agents' homes: `/home/node/.claude`, `.copilot`, `.dsh` | the agent service's directory | a volume, `pass_volume` | 4.1 |
 | `/workspace` | the mirror in `~/.agent-workspaces`, made by the run's job | a volume, made and removed by the sandbox service | 4.1 |
 | `/data`, in the demo too | `~/.local/share/claude-sandbox/data/<project>` | a volume | 4.1 |
-| `/opt/ca-certs` | the host's directory of certificates | `pass_files`; read for the plan (`hostFiles`) | 4.1, 4.2 |
+| `/opt/ca-certs` | the host's directory of certificates | `pass_files`; read for the plan (`hostFiles`, USR-03) | 4.1, 4.2 |
 | VS Code's data and `settings.json` | the plugin's own directory | a volume of the plugin's (SBX-37), `pass_files` | 4.1 |
 | the agent's, the demo's network: Docker's shared `bridge` | containers of all runs and users reached each other | an outbound network each | 4.1 |
-| `auth.json`, its files, `~/.claude.json`, the logins, application default credentials, read by hooks, mints, providers and the proxy | the user's own files | the run's plan; jobs of the user's executor | 4.2 |
+| `auth.json`, its files, `~/.claude.json`, the logins, application default credentials, read by hooks, mints, providers and the proxy | the user's own files | the run's plan (USR-03, USR-11); jobs of the user's executor (USR-04) | 4.2 |
 | the catalog's files (poll, credentials), looked at for changes | the settings and projects directories | `user-files`, a worker of the user's executor | 4.2 |
 | the holder's writes to its session's log and exit | the sandbox service's namespace | over the holder's connection | 4.2 |
 | the container program, `build.lock`, the starter's environment in `/tmp` | the run's process | the sandbox service builds and starts; the plan | 4.2 |
-| `/dev/net/tun`, `/dev/kvm` and its group, looked at by vpn and virtualization | the host's devices | `runtime.info` (RTM-05) | 4.2 |
-| the host's name in the gcp-vm broker's label | `gethostname()` | the host's name, a variable of the plan, so that VMs of before are still found | 4.2 |
+| `/dev/net/tun`, `/dev/kvm` and its group, looked at by vpn and virtualization | the host's devices | `runtime.info` (RTM-05, there since 4.1), which the hooks ask (VPN-06, VIRT-06, VIRT-09) | 4.2 |
+| the host's name in the gcp-vm broker's label | `gethostname()` | `SANDBOX_HOST_NAME`, a variable of the plan (USR-10), so that VMs of before are still found (VM-83) | 4.2 |
 | holders, the run's process, executors: processes in systemd scopes | the sandbox service's daemon | the run's containers | 4.3 |
 | `openssl`, `ssh`, `openconnect` of the host | hooks and mints | `hostPackages` of the host image | 4.3 |
 | the services on `127.0.0.1`, for containers | `wire.HOST`, SEC-96 | their names on the run's networks | 4.3 |
@@ -800,7 +881,7 @@ ops of the driver alone, beside the runs' four:
 | `web/index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back (WEB-282, WEB-283) |
 | `web/package.json`, `web/package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the core's `web/package.json`, and the pages load nothing of them from elsewhere (WEB-289..WEB-291, SEC-85) |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-05), `hostFiles` (the user's files its hooks read, each `{env, default, kind}`, USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-05), `hostFiles` (the user's files its hooks read, each `{env, default, kind}`, [in the run's plan](#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
 
 ### `plugin.py` — `register(api)`
 
@@ -954,7 +1035,16 @@ An item's `on_delete` is `{action, arg, option?, ask?}`: `option` is the label o
 A route set lives from its run's `serve` until `stop` or the run's close; its `${VAR}`s and proxy variables come
 from the run's environment handed with `serve` (CPX-02). `auth.credential` the proxy takes from the
 authentication file as it is at each request, through the user's executor (UPX-29, USR-05); only `auth.provider` is plugin or agent code, and runs as a job.
+So a changed `auth.credential` goes with the very next request, since it is asked for with each, and a changed login within 2 s, since its file is watched
+(AGT-13, CPX-03): asking for the file with each request would take the login's lock each time.
 
+<a id="a-providers-authentication"></a>
+**A provider's authentication.** A provider whose `options` name one (`credential`: a `claude-token`, a `copilot-token`) may not open the authentication file, and finding it in the run's plan would leave a
+running run on the token of its start. So the proxy asks for the entry with each request, as for `auth.credential`, hands the job
+what `get` answered on its standard input, where the provider's `core.credential` finds it, and reuses the job's answer only while the entry is the same.
+A provider's `files` are `{path: version}`, or a list of paths, which it is then asked for once more as they are first watched.
+
+<a id="the-lock-of-a-refreshed-login"></a>
 **The lock of a refreshed login.** The provider asks for it, the user's executor takes it (AGS-08, AGS-13):
 
 ```
@@ -963,9 +1053,19 @@ authentication file as it is at each request, through the user's executor (UPX-2
    │ ◄─ a stream: the file, read under the lock │ ◄──────────────────────────────  │ whoever has it (the user's own CLI, too)
    │ refreshed meanwhile? then use that, and let go
    │ refresh it at the login's server
-   │ ── agent_login_put {key, value, entry?} ►  │ ──────────────────────────────►  │ replaces the file, keeping its other keys
+   │ ─ agent_login_put {path, key, value, entry?} ► ──────────────────────────────►  │ replaces the file, keeping its other keys
    ▼ the stream ends, or the provider's job does ─────────────────────────────────►  │ the lock goes with the job
 ```
+
+| | Takes → answers |
+|---|---|
+| `login_lock`, a stream, the agent of a run's alone | `path` → `{"ok": {"file": <the file's text, or null where there is none>, "version": <its version>}}` once the lock is had; no event follows, and the lock goes as the stream ends |
+| `agent_login_put`, the agent of a run's alone | `path`, `key`, `value`, `entry?` → `{"ok": {"version": <the new file's>}}`; `refused` where the caller's identity holds no lock on `path` by an open `login_lock`; `failed` where the file is a link or no JSON object, which it leaves as it is, saying nothing of what it holds |
+| the job `user-login`, on its output | `{"file": …, "version": …, "fixed"?: why it is not to be written}`, then for each write `{"ok": true, "version": <the new file's>}` or `{"error": why}` |
+| the same, on its input (`say`) | `{"write": {key, value, entry?}}` |
+
+A provider also reads its login so (Copilot's `config.json` and Claude's `.claude.json` among them): it takes the lock, reads and lets go, since nothing in a run's executor may open the file (USR-01).
+The paths of `user-login` and `user-tree` are the agent's code's to say, so both jobs refuse one that leads into the settings directory or the services' keys and state.
 
 Nobody waits in a circle: a provider waits only for the lock, the service and the executor for no provider, and a provider that hangs is
 killed after 30 s, its stream and so the lock going with it (CPX-04).
@@ -1007,7 +1107,17 @@ service asks with a job, `paths`, and that needs the user's executor, which conn
 first and asks then: it answers `hello`, `ping`, `jobs` and `job` at once, and holds each request that needs its directories
 until it has them (POLL-46). With no executor for 10 s, or a `paths` that fails, it answers those `failed` with why, goes on,
 and asks again with the next one or as an executor connects (POLL-47). A client of another settings directory is refused at its
-`hello` where the service knows its own, else at its first request held (POLL-22).
+`hello` where the service knows its own, else at its first request held (POLL-22). A run's process names the directory its driver had ([a run's plan](#a-runs-plan)).
+
+**Whether a project's file is there** the service cannot look up itself (USR-01). The user's executor says so, a version `null` meaning that it is not:
+
+| When | By |
+|---|---|
+| a request names a project the service does not poll (POLL-48) | the worker `user-files`: `{"look": <the project file's path>}`, the path made of `paths`' `projects_dir` and the name, once that is a sound one. `null`: refused (POLL-25), and nothing else runs for the name. Without an executor for 10 s: `failed` (JOB-06) |
+| the service polls the project (POLL-27) | the same worker's `{"changed": path, "version": null}` for the project's file; for the group's or this machine's settings that is a change like any other |
+| a catalog is made meanwhile (POLL-27) | the job `catalog`, also as it fails: `null` for the project's file in its `files`. That is a project gone, not a catalog that failed (POLL-30) |
+
+A project that is polled needs no `look`, so `get` is answered from memory as ever (POLL-14); one that is gone is polled no longer, so the next request that names it asks anew.
 
 ## The web server
 

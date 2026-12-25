@@ -195,7 +195,7 @@
 (clause VPN-03@332d806c5fad bad-entry (startup stops))
 (clause VPN-04@5e9a6582b774 auth-bad (startup stops))
 (clause VPN-05@ed7d99c0f0dc (and vpn up) (tun-device added))
-(clause VPN-06@6670a98ff250 (and vpn (not tun)) (startup stops))
+(clause VPN-06@741cf55c74d3 (and vpn (not tun)) (startup stops))
 (clause VPN-07@9b0af954b2b9 old-section (old-section-read never))
 
 ; --- REQUIREMENTS.md: Plugins › vpn › NetBird -------------------------------------------------------------------
@@ -269,8 +269,8 @@
 (clause VIRT-08@cc34a2567b54 dockerd-fails (dockerd-failure warn-go-on))
 (clause VIRT-05@cc4779acc77d (and kvm up) (kvm-device passed))
 (clause VIRT-07@9e5da23f4bab (and kvm up) (qemu shipped))
-(clause VIRT-06@af654223605f (and kvm (not kvm-dev)) (startup stops))
-(clause VIRT-09@9485e415bba7 (and kvm up) (kvm-access agent-opens-briefed))
+(clause VIRT-06@44bdc64acbf3 (and kvm (not kvm-dev)) (startup stops))
+(clause VIRT-09@f27fcab975ca (and kvm up) (kvm-access agent-opens-briefed))
 
 ; --- SECURITY.md: Plugins › virtualization ----------------------------------------------------------------------
 

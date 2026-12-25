@@ -61,7 +61,7 @@ stateDiagram-v2
     state "Dropped, subscribers told it is gone" as Gone
 
     [*] --> Idle
-    Idle --> Cataloging : first get, subscribe, want, refresh or action of a project of its directory (POLL-03)
+    Idle --> Cataloging : first get, subscribe, want, refresh or action of a project whose file the user's executor finds there (POLL-03, POLL-48)
     Cataloging --> CatFailed : a host.sh or web.sh (PLG-50), longer than 30 s (POLL-11), over 64 MiB (SEC-46), or another failure
     CatFailed --> Cataloging : 60 s later or a file changed (POLL-30), logged once per reason (POLL-26)
     Cataloging --> Undescribed : catalog in, a plugin whose register raised left out with a note (PLG-17)
@@ -76,8 +76,8 @@ stateDiagram-v2
     Described --> WorkerEnded : no open want names a source whose worker runs no call (POLL-37)
     WorkerEnded --> Described
     Described --> Cataloging : its file, its group's or this machine's settings changed, later calls going to new workers, old ones ending once their calls return (POLL-05, POLL-34)
-    Described --> Gone : its file is gone, its sources' workers ended (POLL-03, POLL-27, POLL-38)
-    Undescribed --> Gone : its file is gone, its sources' workers ended (POLL-27, POLL-38)
+    Described --> Gone : the user's executor says its file is gone, its sources' workers ended (POLL-03, POLL-27, POLL-38)
+    Undescribed --> Gone : the user's executor says its file is gone, its sources' workers ended (POLL-27, POLL-38)
     Gone --> [*]
 ```
 
@@ -102,14 +102,14 @@ stateDiagram-v2
     state "Answered" as Answered
 
     [*] --> Hello : a client connects to the user's one service, its systemd unit (POLL-01)
-    Hello --> Ended : its settings directory is another (POLL-22)
+    Hello --> Ended : its settings directory, or the one a run's plan was read from, is another (POLL-22)
     Hello --> Served : the same paths
     Hello --> Held : a request before the service knows its directories (POLL-46)
     Held --> Served : paths answered, the request answered as if it had come then (POLL-46)
     Held --> Ended : paths answered, the client's settings directory is another (POLL-22, POLL-46)
     Held --> Refused : paths failed or no executor for 10 s, answered failed with why (POLL-47)
     Served --> Ended : a request line over 1 MiB (SEC-44)
-    Served --> Refused : a project not of its directory, a plugin not enabled, a source or action not registered (POLL-19, POLL-25)
+    Served --> Refused : a project not of its directory, as the user's executor finds, a plugin not enabled, a source or action not registered (POLL-19, POLL-25, POLL-48)
     Served --> Refused : an action's argument over 64 KiB (SEC-45)
     Served --> Answered : get, the view as last composed (POLL-14)
     Served --> Answered : subscribe, the view, then each change (POLL-16)

@@ -89,7 +89,7 @@ stateDiagram-v2
 
     Carried --> Request
     New --> Request
-    Request --> Refreshed : the login's token lapses within 5 min (AGT-12, AGT-13)
+    Request --> Refreshed : the login's token lapses within 5 min (AGT-12), a new sign-in taken within 2 s (AGT-13)
     Request --> SignInAgain : the login's refresh fails, 502 saying to sign in to Claude again (AGT-91, CPX-06)
     Request --> Refreshed : an MCP server's token lapses, a refresh token, the refresh works (AGT-29)
     Request --> AsIs : the MCP server's refresh fails (AGT-29)

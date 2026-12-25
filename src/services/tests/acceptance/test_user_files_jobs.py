@@ -136,17 +136,17 @@ def told(service, job: str, path) -> list:
     return [said["version"] for said in found]
 
 
-def written(path: Path, text: str) -> Path:
+def written(path: Path, text: str, times: tuple | None = None) -> Path:
+    """The file made or replaced in one step, as an editor or a CLI writes it (another inode), of mode 0600: whoever looks at `path` meanwhile sees one change.
+    `times`: its (atime, mtime) in ns. Written in place it would change more than once: emptied, written, its mode set."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    path.chmod(0o600)
-    return path
-
-
-def replaced(path: Path, text: str) -> None:
-    """The file replaced in one step, as an editor or a CLI writes it: another inode."""
-    beside = written(path.with_name(path.name + ".new"), text)
+    beside = path.with_name(path.name + ".new")
+    beside.write_text(text)
+    beside.chmod(0o600)
+    if times:
+        os.utime(beside, ns=times)
     os.replace(beside, path)
+    return path
 
 
 # --- user-files (USR-05, UPX-29) ---------------------------------------------------------------------------------------
@@ -165,20 +165,20 @@ def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_a
     # Whether it watches yet is not said: the file is changed until a change is told, and only then is anything measured.
     assert until(lambda: written(kept, str(time.monotonic())) and times(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
     time.sleep(WITHIN + 0.5)  # what is still to come of those has
-    steps = {"written in place": lambda: written(kept, "in place"), "replaced": lambda: replaced(kept, "replaced"), "removed": kept.unlink,
+    steps = {"written in place": lambda: kept.write_text("in place"), "replaced": lambda: written(kept, "replaced"), "removed": kept.unlink,
              "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept),
-             "written again with what it held": lambda: written(kept, kept.read_text()), "replaced by one that holds the same": lambda: replaced(kept, kept.read_text()),
+             "written again with what it held": lambda: kept.write_text(kept.read_text()), "replaced by one that holds the same": lambda: written(kept, kept.read_text()),
              "made, and its directory": lambda: written(late, "x")}
 
     def same_size(path):
         before = path.stat()
-        replaced(path, "niaga")
-        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        written(path, "niaga", (before.st_atime_ns, before.st_mtime_ns))
     took = {}
     for what, step in steps.items():
         path = late if path_is_late(what) else kept
-        before, began = times(path), time.monotonic()
+        before = times(path)
         step()
+        began = time.monotonic()  # the change is there from here on: how long the test took to make it is not the worker's
         written(other, what)
         assert until(lambda: times(path) > before, 20, 0.02), f"USR-05: {path.name} {what}: not told: {poll.lines(job)}"
         took[what] = time.monotonic() - began
@@ -251,7 +251,7 @@ def test_USR_09_a_watch_begins_with_what_is_not_as_it_was_seen(executor, poll, t
     for file in (same, old, gone, lacking, plain):
         written(file, "as read")
     seen = {str(f): version(poll, job, f) for f in (same, old, gone, made, none)}
-    replaced(old, "as it is")
+    written(old, "as it is")
     gone.unlink()
     written(made, "made")
     now = {f.name: version(poll, job, f) for f in files}
@@ -261,7 +261,7 @@ def test_USR_09_a_watch_begins_with_what_is_not_as_it_was_seen(executor, poll, t
     changed = {"old", "gone", "made", "lacking"}
     assert until(lambda: all(told(poll, job, tmp_path / n) for n in changed), 20, 0.02), f"USR-09: a file that is not as it was seen is not told: {poll.lines(job)}"
     took = time.monotonic() - began
-    time.sleep(1)
+    time.sleep(WITHIN + 0.5)  # what is still to come has; and `same` and `plain` are old enough that the worker goes by their times alone
     assert {f.name: told(poll, job, f) for f in files} == {n: [now[n]] if n in changed else [] for n in names}, f"USR-09: {poll.lines(job)}"
     assert took < WITHIN + 1, f"USR-09: told only after {took:.1f} s"
     for file in (same, none, plain):
@@ -277,7 +277,7 @@ def test_USR_09_a_change_while_no_executor_was_connected_is_told_once_one_is_bac
         job = files_worker(poll)
         poll.say(job, {"watch": [str(file), str(still)]})
         seen = {str(f): version(poll, job, f) for f in (file, still)}
-    replaced(file, "meanwhile")
+    written(file, "meanwhile")
     assert len(poll.asked("jobs")) == 1
     ex = UsersExecutor(home, {"PATH": os.environ["PATH"], "HOME": str(home)}).start()
     try:
@@ -546,7 +546,7 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
             assert not agents.told.get(job, {}).get("last"), f"the job never started: {agents.told[job]}"
             time.sleep(1.5)
             assert not agents.told.get(job, {}).get("out"), "AGS-13: the file is given while another holds its directory's lock"
-            replaced(file, json.dumps({"claudeAiOauth": {"accessToken": new}}, indent=2))
+            written(file, json.dumps({"claudeAiOauth": {"accessToken": new}}, indent=2))
         finally:
             os.close(theirs)
         assert agents.said(job, new.encode(), 20), f"AGS-13: the file is not given once the lock is free: {agents.told.get(job)}"

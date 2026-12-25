@@ -26,7 +26,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import bridge, sealed
-from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, greeted, needs_services, strays, token, until, value_of
+from acceptance.services import ADDRESSES, BLOCKS, ENVIRONMENT, SANDBOX, STATE, Block, Daemon, address_of, addresses, alive, ask, end_strays, greeted, needs_services, strays, token, until, value_of
 
 holders = load("src/services/tests/acceptance/test_session_holders.py")
 
@@ -109,8 +109,8 @@ def chat(sandbox, tmp_path):
 
 
 def holder_of(session: str) -> int:
-    """The process ID of the session's holder: the one with the session's id on its command line, and holder.py."""
-    found = [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/cmdline") if p.parent.name != str(os.getpid()) and _is_holder(p, session)]
+    """The process ID of the session's holder: the one with the session's id on its command line, and holder.py. A process that has just started has an empty command line for a moment: it is looked for until it is there."""
+    found = until(lambda: [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/cmdline") if p.parent.name != str(os.getpid()) and _is_holder(p, session)], 10, 0.02)
     assert len(found) == 1, f"the holder of {session}: {found}"
     return found[0]
 
@@ -549,6 +549,7 @@ def cutting(home):
     file.write_text(text)
     yield d, between
     d.stop()
+    end_strays(between.value)  # what a failed test left: its addresses are the Cutting's, not the test's block's, whose strays are ended anyway
     between.close()
 
 
@@ -558,6 +559,7 @@ def test_SBX_44_the_holders_connection_cut_as_a_prompt_goes_over_it_loses_and_do
     crossed = len(between.relay.heard)
     one, texts = Chat(d.home, tmp_path).ready(), []
     assert len(between.relay.heard) == crossed + 1, "the check itself: the holder does not come this way"
+    holder = holder_of(one.id)
     for n in range(20):
         cuts = between.cuts
         between.arm(1 + n % 3) if n % 4 else between.cut()
@@ -569,6 +571,8 @@ def test_SBX_44_the_holders_connection_cut_as_a_prompt_goes_over_it_loses_and_do
     one.has(texts, within=60)
     assert between.cuts >= 15, f"the check itself: cut only {between.cuts} times"
     one.ask("remove", id=one.id)
+    # Its holder goes once the service has answered it; with the service stopped before that, it would try to reach it for ever.
+    assert until(lambda: not alive(holder), 20, 0.1), "SBX-29: the removed session's holder goes on"
 
 
 def test_SBX_44_the_drivers_connection_cut_before_the_answer_the_prompt_sent_again_is_one(sandbox, chat, home):
@@ -628,7 +632,6 @@ def whole(cred, tmp_path):
                 start.service.sandbox.start()
             one.ask("remove", id=one.id)
             until(lambda: not [p for p in strays(between.value) if alive(p)], 20, 0.2)
-    from acceptance.services import end_strays
     end_strays(between.value)
     between.close()
 

@@ -257,6 +257,7 @@ class Session:
         if self.holder is not None:  # the one connection of it before, whose end is not heard of yet
             self.holder.put(None)
         self.holder, waiting, self.waiting_for_it = queue.Queue(), self.waiting_for_it, []
+        self.all.holders.add(self.holder)
         self.gone_out, self.tries, self.missed = 0, 0, None  # what was sent on the connection before may be lost (SBX-44)
         self._go()
         for message in waiting:
@@ -300,6 +301,7 @@ class Session:
     def let_go(self, q):
         """The holder's connection `q` ended: another within AWAY s, or it is gone (SBX-28)."""
         with self.lock:
+            self.all.holders.discard(q)
             if self.holder is q:
                 self._away()
                 if self.exit is None and self.id not in self.all.sessions:  # deleted: its holder is refused, and ends it
@@ -376,6 +378,8 @@ class Session:
         s.until = time.monotonic() + RESTARTED
         if s.exit is None:
             s._take_in()
+        else:  # one that ended under a service of before stage 4's part 4.3b1 says still that its prompts wait
+            s._undelivered()
         return s
 
     def _fresh(self):
@@ -648,26 +652,24 @@ class Session:
 
     def _command(self, command):
         """A command that is no prompt, to its agent, which is ready: numbered and kept first where its bridge confirms, so that no
-        number is ever given twice; PortError where it cannot be kept, and it does not go. Caller holds `lock`."""
+        number is ever given twice. Where it cannot be kept it goes without one, once and unconfirmed: an agent can be interrupted
+        though the disk is full. Caller holds `lock`."""
         if not self.confirms:
             self._serving()
             return self._send(command)
         self._line_up(command)
         try:
             self._keep()
-        except PortError:
-            self._take_back()
-            raise
+        except PortError as e:
+            self.lines.pop()
+            self.numbered -= 1
+            LOG.warning(f"session {self.id}: {e}; what its agent is told goes without being kept")
+            return self._send(command)
         self._go()
 
     def _line_up(self, command, event_id=None):
         self.numbered += 1
         self.lines.append({"n": self.numbered, "command": command, **({"event": event_id} if event_id else {})})
-
-    def _take_back(self):
-        """The last line, which could not be kept and never went."""
-        self.lines.pop()
-        self.numbered -= 1
 
     def _go(self):
         """The lines that are kept and have not gone on this connection of its holder's; with none, they go once there is one. Caller holds `lock`."""
@@ -779,7 +781,8 @@ class Session:
                 if not self.ready:
                     self.waiting.pop()
                 elif self.confirms:
-                    self._take_back()
+                    self.lines.pop()
+                    self.numbered -= 1
                 raise Failed(f"the message cannot be kept, and is not sent: {e.message}") from None
             del self.events[:-EVENTS]
             self._tell(event)
@@ -936,6 +939,7 @@ class Sessions:
         self.lock = threading.RLock()
         self.sessions = {}
         self.watchers = []  # a queue each: the ids of the sessions whose summary changed, or went
+        self.holders = set()  # what each holder that is connected is told, a queue each: a deleted session's too
         self.handed_over = False  # the daemon stops, and has told each holder all it had for it (hand_over)
 
     def restore(self):
@@ -959,16 +963,16 @@ class Sessions:
                 self.sessions[s.id] = s
                 if s.exit is None and s._exited()[0]:
                     s.lost()
-        for sid in {key[0] for key in self.store.ask("log.list", {"collection": "output"})} - {found["key"][0] for found in kept}:
-            self._sweep(sid)
+        self._sweep({found["key"][0] for found in kept})
 
-    def _sweep(self, sid):
-        """What is kept of a session that has no record: the daemon went as it was made, or forgotten."""
-        for collection, (shape, _) in KEEPS.items():
-            try:
-                self.store.ask(f"{shape}.remove", {"collection": collection, "key": [sid]})
-            except PortError as e:
-                LOG.warning(f"what a session that is no more left ({sid}) could not be removed: {e}; it is tried again as the service starts")
+    def _sweep(self, kept):
+        """What there is of sessions that have no record (`kept`: the ids of those that have): the daemon went as one was made, or forgotten."""
+        try:
+            for [sid] in self.store.ask("log.list", {"collection": "output"}):
+                for collection, (shape, _) in KEEPS.items() if sid not in kept else ():
+                    self.store.ask(f"{shape}.remove", {"collection": collection, "key": [sid]})
+        except PortError as e:
+            LOG.warning(f"what sessions that are no more left could not be removed: {e}; it is tried again when the service starts")
 
     def look(self):
         """SBX-28: a session whose holder has held no connection for too long has ended."""
@@ -985,10 +989,9 @@ class Sessions:
         with self.lock:
             self.handed_over = True
             told = []
-            for s in self.sessions.values():
-                if s.holder is not None:
-                    told.append(threading.Event())
-                    s.holder.put(told[-1])  # hold_session sets it once all before it went
+            for q in self.holders:
+                told.append(threading.Event())
+                q.put(told[-1])  # hold_session sets it once all before it went
         until = time.monotonic() + within
         for one in told:
             one.wait(max(0.0, until - time.monotonic()))

@@ -542,6 +542,8 @@ class Sandbox(Service):
                 try:
                     message = q.get(timeout=LIVE)
                 except queue.Empty:
+                    if self.sessions.handed_over:  # it connected since
+                        return
                     continue
                 if message is None:
                     return
@@ -595,7 +597,7 @@ class Sandbox(Service):
             if executor is not None and not (executor and all(isinstance(w, str) for w in executor)):
                 raise Error("bad_request", "open_run: executor is a command, a list of strings")
             name = sandbox.container_name(self._plain(run))
-            if not others and self._others(run, name) and self._runs(run, name):  # one that no run here is known to end
+            if not others and self._others(run, name) and self._runs(name):  # one that no run here is known to end
                 raise sandbox.taken(name)
             self.specs[run.id] = Spec()
             run.state.update(spec=self.specs[run.id].dump(), staged=False, error=None, job=None, pages={}, mirror=None, declared=None,
@@ -1047,7 +1049,7 @@ class Sandbox(Service):
                 with self.lock:
                     self.streams.pop(builtins.id(call), None)
 
-    def _runs(self, run, name: str) -> bool:
+    def _runs(self, name: str) -> bool:
         """Whether a container of that name runs. A runtime that does not answer has none that is known of: the run hears of it as it needs it."""
         try:
             return self._ask("workload.inspect", {"name": name})["state"] == "running"

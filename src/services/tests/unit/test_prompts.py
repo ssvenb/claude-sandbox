@@ -149,16 +149,15 @@ def test_nothing_goes_again_before_the_agent_is_ready_or_once_the_session_is_sto
     assert lines(q) == []
 
 
-@pytest.mark.parametrize("command", [{"type": "interrupt"}, {"type": "model", "id": "two"}])
-def test_a_command_that_cannot_be_kept_does_not_go_and_leaves_no_gap(all_, monkeypatch, command):
+def test_a_command_that_cannot_be_kept_goes_without_a_number_and_leaves_no_gap(all_, monkeypatch):
+    """An agent can be interrupted though the disk is full, as before."""
     s = start(all_)
     q = up(s)
     undo = full_disk(monkeypatch, s)
-    with pytest.raises(PortError):
-        s.tell(command)
+    s.tell({"type": "interrupt"})
     undo()
     s.prompt("after")
-    assert lines(q) == [(1, "after")] and s.info.get("model") is None
+    assert lines(q) == [(None, "interrupt"), (1, "after")]
 
 
 def test_a_prompt_that_cannot_be_kept_is_as_if_it_had_not_come(all_, monkeypatch):
@@ -214,6 +213,18 @@ def test_a_daemon_that_stops_hands_each_holder_what_it_has_for_it_first(all_, mo
     assert shown(s) == [("last", "")]
 
 
+def test_the_holder_of_a_session_deleted_just_before_is_told_to_hang_up(all_):
+    """Regression: the session is no longer among those there are, and its process ran on."""
+    s = start(all_)
+    q = up(s)
+    all_.remove(s)
+    all_.hand_over(0)
+    told = [q.get_nowait() for _ in range(q.qsize())]
+    assert {"hangup": True} in told and not isinstance(told[-1], dict)
+    s.let_go(q)
+    assert not all_.holders
+
+
 def test_one_that_confirms_accepts_to_the_last_since_the_next_daemon_sends_it(all_):
     s = start(all_)
     up(s)
@@ -247,6 +258,37 @@ def test_what_was_not_confirmed_goes_to_the_runs_next_session_with_a_pick_its_ag
     sent = [json.loads(line) for line in raw(q)]
     assert [(c["n"], c.get("id") or c["text"].split(">")[0]) for c in sent] == [(1, "two"), (2, "<session-resumed"), (3, "not had")]
     assert sent[-1]["files"] == [{"name": "a.txt", "data": "aGk="}] and list(all_.sessions) == [again.id]
+
+
+def test_a_session_that_ended_under_a_service_of_before_shows_what_waited_as_not_delivered(all_):
+    """WEB-333: it kept them as `queued`, which the page would show as waiting for ever."""
+    s = start(all_, prompt={"text": "never had"})
+    with s.lock:
+        s.ended(1)
+    file = s.dir / "state.json"
+    kept = json.loads(file.read_text())
+    for event in (kept["events"][0], kept["waiting"][0][0]):
+        del event["undelivered"]
+        event["queued"] = True
+    file.write_text(json.dumps({k: v for k, v in kept.items() if k not in ("confirms", "numbered", "lines")}))
+    after = sessions.Sessions(all_.dir)
+    after.restore()
+    assert shown(after.get(s.id)) == [("never had", "undelivered")]
+    assert [text for _, text in lines(up(start(after)))] == ["never had"]
+
+
+def test_what_a_session_without_a_record_left_that_cannot_be_removed_stops_no_service(all_, monkeypatch):
+    s = start(all_)
+    after = sessions.Sessions(all_.dir)
+    real = after.store.ask
+
+    def ask(op, args):
+        if op == "log.list":
+            raise Failed("Permission denied")
+        return real(op, args)
+    monkeypatch.setattr(after.store, "ask", ask)
+    after.restore()
+    assert list(after.sessions) == [s.id]
 
 
 @pytest.mark.parametrize("killed", ["before the new one has a record", "before the old one is forgotten"])

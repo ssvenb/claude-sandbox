@@ -175,8 +175,7 @@ def parse(argv: list[str]) -> dict:
 
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
-    """The stages' environment: everything resolved so far, for the host stages to read. What the
-    stages alone are handed is left out of what the run goes on with (run_job.stage_env_after). What
+    """The stages' environment: everything resolved so far, for the host stages to read. What
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
                "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,

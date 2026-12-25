@@ -32,15 +32,8 @@ from .stage import signals_deferred
 
 COMPONENT = "sandbox"  # a run's own (runs.COMPONENT)
 EXECUTOR = [sys.executable, "-I", str(Path(__file__).resolve().parent / "executor.py")]  # the run's job executor's command (JOB-02)
-# What runs.py hands the host stages alone, and none of what the run starts after them.
-STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME")
 WAIT = 30  # seconds a call that waits for the run's job waits at most
 AWAY = 60  # seconds the run's process waits for a sandbox service that went (a restart) to answer again
-
-
-def stage_env_after(env: dict) -> dict:
-    """The stage's environment without what the stages alone are handed: what the run goes on with."""
-    return {k: v for k, v in env.items() if k not in STAGE_ONLY}
 
 
 class RunJob:

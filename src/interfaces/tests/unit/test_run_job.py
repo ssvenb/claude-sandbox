@@ -30,12 +30,6 @@ def executor_running(job: str) -> list[str]:
     return [sys.executable, "-c", EXECUTOR.format(src=str(REPO / "src"), job=job)]
 
 
-def test_what_the_run_goes_on_with_is_the_stages_environment_but_what_the_stages_alone_are_handed():
-    env = {"RUN_ID": "abc123", "PATH": "/bin", "PROJECT_CONFIG_JSON": "{}", "AGENT_DIR": "/a", "ENABLED_PLUGINS": "x",
-           "RESUME": "0"}
-    assert run_job.stage_env_after(env) == {"RUN_ID": "abc123", "PATH": "/bin"}
-
-
 # --- what the job prints (SBX-20) ----------------------------------------------------------------------
 
 def said(which: str, data: bytes) -> dict:

@@ -112,9 +112,9 @@ def cli(sb, state):
             return opened[-1]
 
         @staticmethod
-        def script(*args, input="", **env):
-            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=sb.cwd, input=input,
-                                  capture_output=True, text=True, timeout=90)
+        def script(*args, input="", cwd=None, timeout=90, **env):
+            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=cwd or sb.cwd, input=input,
+                                  capture_output=True, text=True, timeout=timeout)
 
         @staticmethod
         def listed():

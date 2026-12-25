@@ -53,7 +53,7 @@ from support.harness import REPO, load
 
 from acceptance.services import (SANDBOX, Daemon, drop_block, drop_holds, host_environment, needs_services, new_block,
                                  prepare, service_daemon, shown)
-from acceptance.services import until as waiting
+from acceptance.services import settings_of, until as waiting
 from acceptance.delegation_service import DELEGATION, Delegating, Driver, OrchestratorDriver, run_env, split
 
 
@@ -296,7 +296,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
     forge_log, answers = sb.tmp / "forge-calls.jsonl", sb.tmp / "forge-answers.json"
     add_providers(sb.tmp / "plugins", forge_log, answers)
-    settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
+    settings = settings_of(sb)  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
     home = short_tmp / "orch-home"  # short: the run's socket under it (ORC-59) is a path the MCP server connects to
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))

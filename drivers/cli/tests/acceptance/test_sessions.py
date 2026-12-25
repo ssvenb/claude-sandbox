@@ -10,7 +10,10 @@ import sys
 import threading
 import time
 
+import pytest
 from support.harness import REPO
+
+from acceptance.services import STATE
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 
@@ -31,16 +34,92 @@ def test_INST_01_a_run_in_a_terminal_starts_a_new_session_with_the_terminal_atta
     t.until("you said: hello")  # typed here, read by the session's agent
 
 
-def test_INST_01_the_same_run_id_from_another_directory_is_another_run_and_another_session(cli, sb):
-    """INST-01: a run is its run id and its project, project group or (without either) directory."""
-    t = cli.terminal("--run-id", "0a1b2c")
-    t.until("agent up")
-    elsewhere = sb.tmp / "elsewhere"
-    elsewhere.mkdir()
-    other = cli.terminal("--run-id", "0a1b2c", cwd=elsewhere)
-    other.until("agent up")
-    assert "running already" not in other.shown
-    assert len(cli.listed()) == 2 and cli.starts() == 2
+TAKEN = "the container sandbox-0a1b2c runs already: it is another run's"  # INST-147's words
+HOOK = "🔒 claude: anthropic"  # what the claude agent's host hook says: the first run's says it, so a run that ran its hooks does
+
+
+class First:
+    """The run 0a1b2c up in a terminal, and what a refused run of the same id must leave as it is. The image it was built as is taken away, so that another
+    run that got so far would build one."""
+
+    def __init__(self, cli, sb):
+        self.cli, self.terminal = cli, cli.terminal("--run-id", "0a1b2c")
+        self.terminal.until("agent up")
+        assert HOOK in self.terminal.shown, f"no hook of the agent's said a word:\n{self.terminal.shown}"
+        [self.session] = [row[0] for row in cli.listed()]
+        self.record = sb.home / STATE / "runs/0a1b2c.json"
+        (cli.docker.dir / "images.json").write_text("[]")
+        self.elsewhere = sb.tmp / "elsewhere"
+        self.elsewhere.mkdir()
+        self.before = self.kept()
+
+    def kept(self) -> dict:
+        """The run's record, what there was asked of Docker that makes or changes something, and the containers."""
+        containers = json.loads((self.cli.docker.dir / "containers.json").read_text())
+        return {"record": self.record.read_bytes(), "asked": [c[:2] for c in self.cli.docker.calls() if c[0] in ("build", "create", "start", "rm", "stop", "kill")],
+                "containers": [(c["Id"], c["Name"], c["State"]["Running"]) for c in containers]}
+
+    def untouched(self, for_: float = 0) -> None:
+        """INST-147: no image was built, no container asked for (whatever Docker would have said to it), none removed, and the record is as it was, now and
+        for so many seconds: what the refused run's end leaves to be done may come after it."""
+        end = time.monotonic() + for_
+        while True:
+            now = self.kept()
+            for what, was in self.before.items():
+                assert now[what] == was, f"INST-147: the refused run changed the first's {what}: {was} is now {now[what]}"
+            if time.monotonic() >= end:
+                return
+            time.sleep(0.2)
+
+    def goes_on(self) -> None:
+        self.untouched(3)
+        assert self.session in [row[0] for row in self.cli.listed()], "INST-147: the first run's session is gone"
+        self.terminal.type(b"still there\n")
+        self.terminal.until("you said: still there")
+
+
+def refused(said: str) -> None:
+    assert TAKEN in said, f"INST-147: the refused run does not say so:\n{said}"
+    assert "running already" not in said, f"INST-01: it was attached to the other run's session:\n{said}"
+    assert HOOK not in said and "agent up" not in said, f"INST-147: a hook, or its container, of the refused run ran:\n{said}"
+
+
+@pytest.mark.parametrize("how", ["--run-id", "--resume"])
+def test_INST_01_INST_147_the_same_run_id_from_another_directory_is_another_run_refused_while_the_first_runs(cli, sb, how):
+    """INST-01, INST-147: a run is its run id and its project, project group or (without either) directory: started, or resumed, from another directory while the
+    first runs, it is not attached to the first's session but refused, saying whose container runs, with status 1, before a hook of it ran, an image was built
+    or the run's record changed; the first goes on. Once the first has ended, the other starts."""
+    first = First(cli, sb)
+    other = cli.terminal(how, "0a1b2c", cwd=first.elsewhere)
+    other.until(TAKEN)
+    status = other.ended()
+    refused(other.shown)
+    assert status == 1, f"INST-147: exit {status}:\n{other.shown}"
+    first.goes_on()
+    first.terminal.type(b"bye\n")
+    assert first.terminal.ended() == 5
+    again = cli.terminal(how, "0a1b2c", cwd=first.elsewhere)
+    again.until("agent up")
+    assert "running already" not in again.shown
+
+
+def test_INST_147_a_refused_chat_is_a_session_of_its_own_whose_stop_leaves_the_first_run_running(cli, sb):
+    """INST-147, INST-111: with --chat too: the refused run is a session of its own, ends with status 1 and says why; it is stopped, and removed: the first run's
+    container runs on, and its session answers."""
+    first = First(cli, sb)
+    try:
+        done = cli.script("--run-id", "0a1b2c", "--chat", cwd=first.elsewhere, timeout=40)
+    except subprocess.TimeoutExpired as e:
+        raise AssertionError(f"INST-147: the second run goes on beside the first, and is not refused: {e.stdout}") from None
+    refused(done.stdout + done.stderr)
+    assert done.returncode == 1, f"INST-147: exit {done.returncode}:\n{done.stdout}\n{done.stderr}"
+    [sid] = [s["id"] for s in cli.held.list() if s["id"] != first.session]
+    assert sid in done.stdout.split() and cli.held.get(sid)["exit"] == 1, done.stdout
+    cli.script("--stop", sid)  # ended already: whatever it says to that, the first is not its to stop
+    first.untouched(2)
+    with contextlib.suppress(cli.held.NotFound):
+        cli.held.remove(sid)
+    first.goes_on()
 
 
 def test_INST_116_a_running_terminal_session_of_the_run_is_attached_to_saying_so_and_no_second_started(cli):

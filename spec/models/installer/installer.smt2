@@ -42,6 +42,7 @@
 (define-fun daemon-bad () Bool (= cache unreadable))  ; more than whitespace, and not valid JSON or not a JSON object (empty: no settings, low)
 
 ; install-host.sh's.
+(declare-const user-root Bool)       ; --user names root, a user whose uid is 0 (INST-10)
 (declare-const no-python3 Bool)      ; the host has no python3
 (declare-const tools-missing Bool)   ; the host lacks git, jq, curl, python3 or Docker
 (declare-const pin Bool)             ; --sysbox-version VERSION --sysbox-sha256 HASH
@@ -98,9 +99,9 @@
 ; INST-146 has stopped";
 ; INST-59 says a host without python3 gets its packages before their checks.
 ; ih-manifests-pass: neither INST-10 nor INST-59 has stopped it; ih-checks-pass: nor INST-145 and INST-146.
-(define-fun ih-manifests-pass () Bool (and ih root (not manifest-bad)))
+(define-fun ih-manifests-pass () Bool (and ih root (not user-root) (not manifest-bad)))
 (define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not range-bad)))
-(define-fun ih-reaches-packages () Bool (and ih root (or no-python3 (not manifest-bad))))
+(define-fun ih-reaches-packages () Bool (and ih root (not user-root) (or no-python3 (not manifest-bad))))
 ; Sysbox comes after those four alone: INST-12 installs it in a run none of them has stopped, so INST-11's
 ; "up to the first error that stops it" holds Sysbox back for those four only.
 ; A run no error stops.
@@ -162,7 +163,7 @@
 (outcome ih-changes (none some) false)
 (outcome ih-stops (yes no) false)
 (outcome ih-status (zero one) false)
-(outcome net-range (set as-was) (and ih (or (not root) ih-manifests-pass)))   ; the range the broker takes the networks from
+(outcome net-range (set as-was) (and ih (or (not root) user-root ih-manifests-pass)))   ; the range the broker takes the networks from
 
 ; install.sh
 (outcome is-stops (yes no) false)
@@ -187,8 +188,9 @@
 
 ; --- install-host.sh -------------------------------------------------------------------------------------
 
-(clause INST-10@2b6615ce0f9c (and ih (not root))
+(clause INST-10@a8f9464d5474 (and ih (or (not root) user-root))
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (ih-changes none))
+(clause INST-10@a8f9464d5474 (and ih root user-root) (ih-stops yes) (ih-status one))
 (clause INST-11@5528aad09b83 (and ih-reaches-packages tools-missing) (packages installed) (ih-changes some))
 (clause INST-11@5528aad09b83 (and ih-checks-pass (not sysbox-ok) (not containers)) (sysbox installed) (ih-changes some))
 (clause INST-12@bc425acfe32f (and ih-checks-pass pin (not sysbox-ok) (not containers))
@@ -241,7 +243,7 @@
 (clause INST-59@ef217bfd0b94 (and is manifest-bad) (is-stops yes) (is-changes none))
 (clause INST-59@ef217bfd0b94 (and ih manifest-bad (not no-python3))
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (ih-changes none))
-(clause INST-59@ef217bfd0b94 (and ih root manifest-bad no-python3)
+(clause INST-59@ef217bfd0b94 (and ih root (not user-root) manifest-bad no-python3)
   (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was))
 (clause INST-60@a75b885e3c5a (and is dup-declared) (is-stops yes) (is-changes none))
 (clause INST-61@2b939b1212f5 (and is bad-arg) (is-stops yes) (is-status one) (is-changes none))

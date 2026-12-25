@@ -25,7 +25,8 @@
 (declare-const known Bool)      ; --attach/--stop: <id> is a session the daemon holds, or its run's id
 (declare-const live Bool)       ; a run's arguments: a session of that run is running
 (declare-const web-session Bool) ; that session (the live one, or the one <id> names) was started from the web UI
-(declare-const taken Bool)      ; a run's arguments: the agent container of another run with the same run id is running
+(declare-const taken Bool)      ; a run's arguments: another run with the same run id is open on the sandbox service, or its container runs and it is not known to be ending
+(declare-const ending Bool)     ; a run's arguments: another run with the same run id has closed and still ends
 (declare-const ended Bool)      ; --attach: the session <id> names has ended already
 
 ; What ends the attachment of run.sh's terminal to a session: the session's run ends (its agent ended, or
@@ -38,8 +39,9 @@
 (assert (=> (not runs-a-run) (not live)))
 (assert (=> (not (or known live)) (not web-session)))
 (assert (=> (not (and attach known)) (not ended)))
-; Another run's container has the name, so no session of this run is live.
-(assert (=> taken (and (or runs-a-run (= mode m-chat)) (not live))))
+; Another run has the run id, open or ending (one or the other), so no session of this run is live.
+(assert (=> (or taken ending) (and (or runs-a-run (= mode m-chat)) (not live))))
+(assert (not (and taken ending)))
 
 ; Where run.sh attaches its terminal to a session: INST-01, INST-116 and INST-03's conditions, past the
 ; refusals of INST-07, INST-112 and INST-113.
@@ -48,7 +50,7 @@
 (assert (= attached (not (= end none))))
 ; A session that has ended already ends the attachment at once (INST-44's "has ended already").
 (assert (=> ended (= end run-ends)))
-; A run that is refused for the container's name ends in its session, as any refusal of the run's own does.
+; A run that is refused for the run id ends in its session, as any refusal of the run's own does.
 (assert (=> (and taken attached) (= end run-ends)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
@@ -58,6 +60,7 @@
 (outcome session (runs ends) (or attached (and stop known))) ; what becomes of that session
 (outcome removed (yes) false)                              ; run.sh removes the session from those the daemon holds
 (outcome lists (yes) false)                                ; run.sh prints the sessions the daemon holds
+(outcome first-hook (after-other) false)                   ; when the run's job, and so its first hook, starts
 (outcome said (attach-again opens-in-web runs-already) false) ; what run.sh says as it ends
 (outcome error (yes) false)                                ; run.sh stops with an error message
 ; run.sh's exit status: 0, 1, the session's, the run's. A closed terminal may take run.sh with it (a
@@ -67,7 +70,8 @@
 ; --- Sessions --------------------------------------------------------------------------------------------
 
 (clause INST-01@aaabd22a34b5 (and runs-a-run tty (not live)) (starts yes) (attaches yes))
-(clause INST-147@f73c0bf8662a (and taken (or tty (= mode m-chat))) (session ends) (said runs-already))
+(clause INST-147@6d4078924b4e (and taken (or tty (= mode m-chat))) (session ends) (said runs-already))
+(clause INST-148@76459eff98b7 (and ending (or tty (= mode m-chat))) (first-hook after-other))
 (clause INST-116@7cbf9815acc7 (and runs-a-run tty live (not web-session)) (starts no) (attaches yes))
 (clause INST-02@b92355a70e3b (and attached (or (= end closes) (= end detaches))) (session runs))
 (clause INST-115@a8dc326745ad (and attached (= end detaches)) (said attach-again) (status zero))
@@ -79,7 +83,7 @@
 (clause INST-06@e29328ba8f25 (and stop known) (session ends) (removed yes) (status zero))
 (clause INST-110@1a7d8dcc2c42 (= mode m-list) (lists yes) (status zero))
 (not-modelled INST-143@0d09265f89a6 "a standalone fact: what one listed line holds for an orchestrator's run on a project; the model's outcome is whether run.sh lists, not what a line says")
-(clause INST-111@e47215dee4aa (= mode m-chat) (starts yes) (status of-run))
+(clause INST-111@5cd3848a10e2 (= mode m-chat) (starts yes) (status of-run))
 (clause INST-07@737805307d37 (and (or runs-a-run attach) (not tty))
   (starts no) (attaches no) (error yes) (status one))
 (clause INST-112@f18c2ea3b302 (and (or attach stop) (not known)) (attaches no) (error yes) (status one))

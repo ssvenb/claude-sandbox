@@ -10,10 +10,11 @@ The diagrams show the steps in the requirements' order. A stop whose exit status
 stateDiagram-v2
     [*] --> RootCheck
     RootCheck --> [*]: not root / refused, nothing changed (INST-10)
+    RootCheck --> [*]: --user names root / says to name an ordinary user, status 1, nothing changed (INST-10)
     RootCheck --> Rerun: same arguments, host unchanged since a status 0 run (INST-18)
     Rerun --> [*]: changes nothing (INST-18)
-    RootCheck --> Packages: root, no python3 (INST-59)
-    RootCheck --> Checks: root, python3 present
+    RootCheck --> Packages: root, --user an ordinary user, no python3 (INST-59)
+    RootCheck --> Checks: root, --user an ordinary user, python3 present
     Packages --> Checks: packages installed (INST-11)
     Checks --> [*]: manifest invalid / error, nothing else changed (INST-59)
     Checks --> Packages2: checks pass, tools missing (INST-11)

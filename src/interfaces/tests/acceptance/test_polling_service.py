@@ -230,7 +230,7 @@ def test_POLL_03_its_sources_are_called_again_at_their_interval_until_its_file_i
     c.get(poll.project)
     until(lambda: len(poll.calls("a")) >= 3, timeout=12)
     poll.project_file().unlink()
-    time.sleep(2)  # a call already started may end
+    time.sleep(4)  # the service is told within 2 s (USR-05), and a call already started may end
     before = len(poll.calls("a"))
     time.sleep(5)
     assert len(poll.calls("a")) == before, "the project's source is still called after its file is gone"

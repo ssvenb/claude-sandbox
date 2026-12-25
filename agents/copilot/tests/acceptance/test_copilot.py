@@ -9,10 +9,12 @@ GitHub's API is an HTTPS host of the test's, behind an HTTPS proxy of its own (c
 import json
 import shutil
 import stat
+import time
 from pathlib import Path
 
 import pytest
 
+from acceptance.services import until
 from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
 
 SESSION = "sandbox-0a1b2c"
@@ -41,6 +43,15 @@ def proxy_env(machine, https=None) -> dict:
     sb = machine.sb
     env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
     return {**env, **(https.env if https else {})}
+
+
+def planned_env(machine) -> dict:
+    """proxy_env(), its settings directory one that has what a run's plan had as it started (USR-03)."""
+    plan = machine.sb.tmp / "plan"
+    plan.mkdir()
+    (plan / "auth.json").write_text((machine.sb.tmp / "auth.json").read_text())
+    (plan / "auth.json").chmod(0o600)
+    return {**proxy_env(machine), "SANDBOX_SETTINGS_DIR": str(plan)}
 
 
 def forget(sb, run_id):
@@ -286,9 +297,12 @@ def test_agt45_agt49_without_an_https_copilot_api_under_githubcopilot_com_the_de
     assert done.routes["copilot-api"]["upstream"] == DEFAULT_API
 
 
-def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_read_for_every_request(machine, sb, https, proxy):
-    """AGT-46: no auth, homeMount on: both routes add the token of the account last signed in; with
-    no account named, the only one stored; config.json read for every request."""
+ASKS = (("github", "GET", "/copilot_internal/user"), ("copilot-api", "POST", "/chat/completions"))
+
+
+def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_and_a_changed_one_goes_within_2_s(machine, https, proxy):
+    """AGT-46, CPX-03, USR-05: no auth, homeMount on: both routes add the token of the account last signed in; config.json changed (one account, none named), the
+    only one stored goes with every request that comes 2 s or more after the file changed."""
     https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
     home = copilot(machine)
     (home / "config.json").write_text(json.dumps({
@@ -296,11 +310,34 @@ def test_agt46_the_login_is_the_last_signed_in_accounts_else_the_only_one_read_f
         "copilotTokens": {"https://github.com:other": "gho_other", "https://github.com:me": "gho_mine"}}))
     done = machine.run(**https.env).ok()
     p = proxy([done.routes["github"], done.routes["copilot-api"]], proxy_env(machine))
-    p.request("github", "GET", "/copilot_internal/user")
-    p.request("copilot-api", "POST", "/chat/completions")
+    for ask in ASKS:
+        assert p.request(*ask)[0] == 200
+    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer gho_mine"] * 2
     (home / "config.json").write_text(json.dumps({"copilotTokens": {"https://github.com:solo": "gho_solo"}}))
-    p.request("github", "GET", "/copilot_internal/user")
-    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer gho_mine", "Bearer gho_mine", "Bearer gho_solo"]
+    changed = time.monotonic()
+    for ask in ASKS:  # each on its own: one may go with the new login sooner than the other
+
+        def carried() -> bool:
+            assert p.request(*ask)[0] == 200
+            return proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer gho_solo"
+        assert until(carried, 15), f"AGT-46: 15 s later {ask[0]}'s requests go with {proxy.upstream.seen[-1]['headers']['authorization']}"
+        took = time.monotonic() - changed
+        assert took < 2 + 3, f"USR-05: the new login goes with {ask[0]}'s requests only {took:.1f} s later"  # 2 s, and a slow machine's stalls
+
+
+def test_agt46_cpx03_a_changed_copilot_token_goes_with_the_next_request_of_a_run_that_is_going_on(machine, https, proxy):
+    """AGT-46, CPX-03, UPX-29: the profile's auth names a copilot-token: both routes add it; the entry changed while the run goes on, the very next request on
+    either goes with the new token, though the run's plan has the one it started with."""
+    https.answer[USER] = (200, {"endpoints": {"api": DEFAULT_API}})
+    copilot(machine, auth="ctok", home_mount=False)
+    done = machine.run(**https.env).ok()
+    p = proxy([done.routes["github"], done.routes["copilot-api"]], planned_env(machine))
+    file = machine.sb.tmp / "auth.json"
+    for token in ("copilot-secret-one", "changed-once", "changed-twice"):
+        file.write_text(json.dumps({**json.loads(file.read_text()), "ctok": {"type": "copilot-token", "token": token}}))
+        for ask in ASKS:
+            assert p.request(*ask)[0] == 200
+            assert proxy.upstream.seen[-1]["headers"]["authorization"] == f"Bearer {token}", f"CPX-03: {ask[0]}: the token of before the entry changed"
 
 
 def test_agt49_the_github_token_reaches_nothing_of_githubs_api_but_copilot_internal(machine, https, proxy):

@@ -3,12 +3,14 @@
 a restart of the service. In runs end to end on a real Docker, Engine 28.0 or later (contained.py), since how a container's two outputs are kept and
 joined again is an engine's to show (RTM-16).
 
-That the run's process asks for the container and its output with an op of the sandbox service's is all these tests take from the wire; which op, and what
-goes over it, they do not say."""
+What goes over the wire, the stream `run_container` (ARCHITECTURE.md, Asking for the run's container), is seen in one test, which takes the place of the run's process; the
+others see the run's process alone."""
+import base64
 import os
 import pty
 import signal
 import statistics
+import threading
 import time
 
 import pytest
@@ -16,7 +18,7 @@ import pytest
 from support.harness import load
 
 from acceptance import real_docker
-from acceptance.services import SANDBOX, StandIn, needs_services, until
+from acceptance.services import SANDBOX, STATE, Hold, StandIn, address_of, greeted, needs_services, token, until
 
 contained = load("src/services/tests/acceptance/contained.py")
 flooded, START, SECRET = contained.flooded, contained.START, contained.SECRET
@@ -103,6 +105,71 @@ def test_SBX_10_a_terminal_and_its_size_are_the_containers(runs):
         shown.join(5)
         os.close(ours)
         os.close(theirs)
+
+
+class Asking:
+    """The test in the place of the run's process: the stream `run_container` of the run `run` (its id on the services), `start` the bytes it has of each output: `.events` what
+    came, `.bytes(which)` an output's, `.over` once the stream has ended; `.say(…)` a line."""
+
+    def __init__(self, home, run: str, start: dict):
+        self.wire = greeted(address_of(home, SANDBOX[1]), token(home, "driver"))
+        self.first = self.wire.call("run_container", {"run": run, "tty": False, "start": start})
+        self.wire.sock.settimeout(None)
+        self.events, self.over = [], threading.Event()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            while (said := self.wire.recv()) is not None and "end" not in said:
+                self.events.append(said["event"])
+        except (OSError, ValueError, KeyError, AssertionError):
+            pass
+        self.over.set()
+
+    def bytes(self, which: str) -> bytes:
+        return b"".join(base64.b64decode(e[which]) for e in list(self.events) if which in e)
+
+    def say(self, **line) -> None:
+        self.wire.send(line)
+
+
+def test_SBX_10_SBX_31_what_goes_over_the_stream_run_container(runs):
+    """SBX-03, SBX-10, SBX-31: the run's process stopped (SIGSTOP) and the sandbox service started again, the test holds the run and asks for its container in its place: `{"ok": {"name"}}`,
+    then `started`, no build and no second container, and each output from the byte on that `start` names; `{"in"}` reaches the container, `{"signal"}` too; asked again from
+    another byte, it goes on from there; the container ended, `{"exit": <status>}` comes last, and the stream ends."""
+    run = runs.start().up()
+    run.does(out=b"one two\n")
+    run.does(err=b"uno\n")
+    run.prints(b"one two\n", b"uno\n", within=15)
+    home = runs.cred.sb.home
+    [of] = {p.name for p in (home / STATE / "sessions/runs").glob(f"{run.id}-*")}
+    os.kill(run.proc.pid, signal.SIGSTOP)
+    runs.killed()
+    runs.service.start()
+    hold, asked = Hold(home, of, SANDBOX[1]).ok(), []
+    try:
+        for start in ({"out": 0, "err": 0}, {"out": len(START) + 4, "err": len(START)}):
+            asked.append(Asking(home, of, start))
+            one = asked[-1]
+            assert one.first == {"ok": {"name": run.name}}, f"SBX-03: run_container answers {one.first}"
+            out, err = (START + b"one two\n")[start["out"]:], (START + b"uno\n")[start["err"]:]
+            assert until(lambda: len(one.bytes("out")) >= len(out) and len(one.bytes("err")) >= len(err), 15, 0.05), f"SBX-10: {one.events}"
+            assert (one.bytes("out"), one.bytes("err")) == (out, err), "SBX-10: not each output from the byte asked for on"
+            assert one.events[0] == {"started": True} and not [e for e in one.events if "build" in e], f"SBX-31: {one.events[:3]}"
+            if start["out"] == 0:
+                one.wire.close()
+        assert len(real_docker.docker("ps", "--all", "--quiet", "--filter", f"name={run.name}").split()) == 1, "SBX-31: a second container"
+        one.say(**{"in": base64.b64encode(b"typed \xff\n").decode()})
+        assert until(lambda: run.heard()["in"] == b"typed \xff\n", 15, 0.05), f"SBX-10: the container got {run.heard()['in']!r}"
+        one.say(signal=int(signal.SIGQUIT))
+        assert until(lambda: run.heard()["signals"] == ["SIGQUIT"], 15, 0.05), f"SBX-10: the container got {run.heard()['signals']}"
+        run.does(exit=6)
+        assert one.over.wait(30), f"SBX-10: the container ended, the stream goes on: {one.events[-2:]}"
+        assert one.events[-1] == {"exit": 6}, f"SBX-10: {one.events[-2:]}"
+    finally:
+        for one in asked:
+            one.wire.close()
+        hold.let_go()
 
 
 @pytest.mark.parametrize("sig", ["SIGHUP", "SIGINT", "SIGTERM", "SIGQUIT"])

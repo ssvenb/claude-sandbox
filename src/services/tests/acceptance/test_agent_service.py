@@ -499,8 +499,8 @@ def free(folder: Path) -> bool:
 
 
 class Lock(threading.Thread):
-    """`login_lock {path}` as the agent of a run: a stream, held until `.let_go()`: `.first` its answer, None while there is none; `.file` that answer
-    as a text, in which what the file held is found."""
+    """`login_lock {path}` as the agent of a run: a stream, held until `.let_go()`: `.first` its answer, None while there is none (`{"ok": {"file": <the file's
+    text, or null>, "version": …}}`, ARCHITECTURE.md, The lock of a refreshed login); `.file` what the file held, "" where there is none; `.version`."""
 
     def __init__(self, home, file, identity=MINE):
         super().__init__(daemon=True)
@@ -518,22 +518,24 @@ class Lock(threading.Thread):
     def got(self, within: float = 30) -> "Lock":
         assert until(lambda: self.first is not None, within, 0.02), "AGS-13: no answer to login_lock"
         assert "ok" in self.first, f"AGS-13: login_lock answered {self.first}"
+        assert isinstance(self.first["ok"], dict) and set(self.first["ok"]) == {"file", "version"}, "AGS-13: login_lock answers the file and its version"
         return self
 
     @property
     def file(self) -> str:
-        return json.dumps(self.first)
+        return self.first["ok"]["file"] or ""
+
+    @property
+    def version(self):
+        return self.first["ok"]["version"]
 
     def let_go(self) -> None:
         self.wire.close()
 
 
 def put(home, file, key, value, entry=None, identity=MINE):
-    """`agent_login_put` as the agent of a run; the file named where the op takes it."""
-    with greeted(address_of(home, AGENT[1]), token(home, identity)) as w:
-        takes = w.call("hello")["ok"]["ops"]["agent_login_put"]["args"]
-        given = {"path": str(file), "key": key, "value": value, "entry": entry}
-        return w.call("agent_login_put", {n: v for n, v in given.items() if v is not None and n in takes})
+    """`agent_login_put {path, key, value, entry?}` as the agent of a run."""
+    return ask(home, "agent_login_put", {"path": str(file), "key": key, "value": value, **({"entry": entry} if entry is not None else {})}, identity, AGENT[1])
 
 
 def test_AGS_13_the_lock_is_a_stream_an_agent_of_a_run_may_ask_for(agent_service):
@@ -542,6 +544,26 @@ def test_AGS_13_the_lock_is_a_stream_an_agent_of_a_run_may_ask_for(agent_service
     assert "login_lock" in ops, f"AGS-13: the agent service has no op login_lock: {sorted(ops)}"
     assert ops["login_lock"]["stream"] is True and ops["login_lock"]["args"] == {"path": {"type": "string", "required": True}}, ops["login_lock"]
     assert ops["login_lock"]["callers"] == ops["agent_login_put"]["callers"] == ["agent"]
+    taken = {n: (a["type"], a["required"]) for n, a in ops["agent_login_put"]["args"].items()}
+    assert taken == {"path": ("string", True), "key": ("string", True), "value": ("object", True), "entry": ("string", False)}, f"AGS-08: {taken}"
+
+
+def test_AGS_13_USR_09_the_lock_and_the_write_answer_the_files_version(opened, executor):
+    """AGS-13, AGS-08, USR-09: `login_lock` answers the file as it was read and its version, `agent_login_put` the version of the file it wrote, which is what the next one to have
+    the lock is answered with, and is another than before; where there is no file, both are null."""
+    file = login_file(opened, other=1)
+    first = Lock(opened, file).got()
+    assert first.first["ok"]["file"] == file.read_text() and first.version is not None, first.first
+    said = ok(put(opened, file, "claudeAiOauth", {"accessToken": "x"}), "AGS-08: agent_login_put")
+    assert isinstance(said, dict) and set(said) == {"version"} and said["version"] not in (None, first.version), f"AGS-08: a write is answered {said}"
+    first.let_go()
+    second = Lock(opened, file).got()
+    assert second.version == said["version"], "USR-09: the version the write was answered with is not the file's"
+    file.unlink()
+    second.let_go()
+    third = Lock(opened, file).got()
+    assert third.first["ok"] == {"file": None, "version": None}, f"AGS-13: there is no file: {third.first}"
+    third.let_go()
 
 
 def test_AGS_13_one_provider_at_a_time_has_the_lock_and_the_next_the_file_as_it_is_then(opened, executor):
@@ -609,10 +631,13 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1]))
     file = login_file(opened, claudeAiOauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
     before, whole = file.read_text(), file.stat().st_ino
-    assert "error" in put(opened, file, "claudeAiOauth", {"accessToken": "without"}), "AGS-08: written without the lock"
+    error(put(opened, file, "claudeAiOauth", {"accessToken": "without"}), "refused")
     lock = Lock(opened, file).got()
     said = put(opened, file, "claudeAiOauth", {"accessToken": "theirs"}, identity="agent:claude@0d1e2f-5e6f7a8b")
-    assert "error" in said and file.read_text() == before, "AGS-08: written by a provider that does not hold the lock"
+    error(said, "refused")
+    said = put(opened, opened / ".claude/another.json", "claudeAiOauth", {"accessToken": "another file's"})
+    error(said, "refused")
+    assert file.read_text() == before and not (opened / ".claude/another.json").exists(), "AGS-08: written by a provider that does not hold the lock of that file"
     torn, over = [], threading.Event()
 
     def read():
@@ -681,6 +706,7 @@ def test_AGS_08_AGS_13_the_login_is_on_no_command_line_in_no_environment_and_in_
             assert until(lambda: lock.first is not None, 30), f"AGS-13: {how}: no answer"
             errors.append(json.dumps(put(opened, file, "claudeAiOauth", {"accessToken": new})))
             assert "error" in errors[-1] and file.read_text() == before, f"AGS-08: {how}: written all the same: {errors[-1]}"
+            assert json.loads(errors[-1])["error"]["kind"] == "failed", f"AGS-08: {how}: {errors[-1]}"
             if "error" in lock.first:
                 errors.append(json.dumps(lock.first))
             lock.let_go()

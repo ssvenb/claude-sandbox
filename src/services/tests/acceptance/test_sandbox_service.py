@@ -95,6 +95,18 @@ def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_driv
             assert ops[name]["callers"] == ["driver"], f"SBX-07: {name} callable by {ops[name]['callers']}"
 
 
+def test_SBX_03_SBX_10_the_run_asks_for_its_container_by_one_op_of_the_drivers(sandbox):
+    """SBX-03, SBX-10, SBX-31: `run_container` (ARCHITECTURE.md, Asking for the run's container), a stream both ways, the driver's alone, takes the run, whether its process is on
+    a terminal, and, where it has them, that terminal's size, the bytes it has of each output and which projects and groups there are; the op `container`, which answered
+    a command for the run's process to start, is no more."""
+    ops = hello(sandbox)["ops"]
+    assert "run_container" in ops, f"SBX-03: no op run_container: {sorted(ops)}"
+    assert ops["run_container"]["stream"] is True and ops["run_container"]["callers"] == ["driver"], ops["run_container"]
+    taken = {n: (a["type"], a["required"]) for n, a in ops["run_container"]["args"].items()}
+    assert taken == {"run": ("string", True), "tty": ("boolean", True), "size": ("array", False), "start": ("object", False), "known": ("object", False)}, taken
+    assert "container" not in ops, "SBX-03: the op `container` is still there"
+
+
 def test_SBX_08_the_run_helpers_are_ops_a_plugin_or_the_agent_of_the_run_may_call(sandbox):
     """SBX-08: pass_env, pass_value, pass_mount, pass_feature, pass_port, pass_build_arg, pass_socket,
     sibling_pass, plugin_siblings, plugin_spec, workspace_mirror, runtime and register_container are ops,

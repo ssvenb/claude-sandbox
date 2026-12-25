@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from acceptance.services import (AGENT, EXECUTOR_UNIT, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
-                                 manifest, manifest_file, open_run, token, until)
+                                 manifest_file, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -59,18 +59,6 @@ def hello(d) -> dict:
 
 
 # --- SVC-02, SVC-10, SVC-15, AGS-01: the daemon and its ops ---------------------------------------------
-
-def test_SVC_02_the_agent_service_declares_its_user_unit_in_its_own_service_json():
-    """SVC-02: src/services/agent/service.json gives the unit's name (no other service's), description
-    and command."""
-    found = manifest(AGENT[0])
-    assert found is not None, f"SVC-02: {manifest_file(AGENT[0])} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    others = {(manifest(f) or {}).get("name") for f in ("credentials", "plugin_data", "sandbox")}
-    assert found["name"] not in others, f"SVC-02: {found['name']} is another service's unit"
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
 
 def test_SVC_15_AGS_01_hello_names_the_agent_service_whose_ops_answer_a_plugin_or_the_agent_of_a_run(agent_service):
     """SVC-15: hello names the service (agent) and the wire's version; AGS-01: each of its ops but the driver's (its

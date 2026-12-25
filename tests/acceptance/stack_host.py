@@ -1,0 +1,211 @@
+"""A host of the test's own for the services' stack (REQUIREMENTS.md › Services › The services' containers; ARCHITECTURE.md › The stack, The host image): a
+container that boots systemd as its PID 1 and runs a Docker Engine with its compose plugin under it, on which this checkout's install-host.sh runs as root
+and its install.sh as an ordinary user, as they are. What root's unit, root's compose file and a real Docker do is seen there, and nothing of it reaches
+the machine the tests run on: neither its Docker, nor its systemd, nor a stack its user really runs (as lab/035 did it).
+
+    needed()                 skips the test where this machine has no Docker that can run such a container; in CI, whose runners can, fails instead
+    Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`)
+      .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
+      .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip web … as NAME
+      .ask(op, **args)       one request on the broker's socket as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
+      .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
+      .python(code, *args)   a Python program there, as NAME
+      .reboot()              systemd shuts down cleanly and boots anew
+      .close()               all of it gone, its Docker's images and volumes with it
+
+Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart."""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import shlex
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from support.harness import REPO
+
+from acceptance.real_docker import docker, engine
+
+NAME, UID, GID = "nina", 1234, 1235  # an ordinary user, whose IDs are no image's own
+HOME = f"/home/{NAME}"
+STATE = f"{HOME}/.local/state/claude-sandbox"
+COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
+SOCKET = "/run/claude-sandbox/broker.sock"
+PROJECT = "claude-sandbox"
+IMAGE = "claude-sandbox-test-host:1"
+LABEL = "claude-sandbox.test-host"
+
+RECIPE = f'''
+FROM docker:29-dind AS engine
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd procps iptables iproute2 \\
+      ca-certificates openssl python3 git jq curl util-linux && rm -rf /var/lib/apt/lists/* \\
+ && systemctl mask getty.target console-getty.service systemd-firstboot.service systemd-networkd-wait-online.service
+COPY --from=engine /usr/local/bin/ /usr/local/bin/
+COPY --from=engine /usr/local/libexec/docker/ /usr/local/libexec/docker/
+COPY --from=uv /uv /usr/local/bin/uv
+RUN rm -f /usr/local/bin/docker-entrypoint.sh /usr/local/bin/dockerd-entrypoint.sh && ln -s /usr/local/bin/runc /usr/local/bin/sysbox-runc \\
+ && groupadd -r docker && groupadd -g {GID} {NAME} && useradd -u {UID} -g {GID} -m -s /bin/bash {NAME} && chmod 700 {HOME} \\
+ && useradd -u 1777 -m -s /bin/bash otto \\
+ && mkdir -p /etc/docker /var/lib/systemd/linger && touch /var/lib/systemd/linger/{NAME}
+COPY daemon.json /etc/docker/daemon.json
+COPY docker.service docker.socket /etc/systemd/system/
+RUN systemctl enable docker.service docker.socket
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+'''
+FILES = {"Dockerfile": RECIPE,
+         "daemon.json": json.dumps({"runtimes": {"sysbox-runc": {"path": "/usr/local/bin/runc"}}, "builder": {"gc": {"enabled": True, "defaultKeepStorage": "40GB"}}}),
+         "docker.socket": "[Unit]\nDescription=Docker's API\n[Socket]\nListenStream=/run/docker.sock\nSocketMode=0660\nSocketGroup=docker\n[Install]\nWantedBy=sockets.target\n",
+         "docker.service": "[Unit]\nDescription=Docker Engine\nAfter=docker.socket network.target\nRequires=docker.socket\n[Service]\nType=notify\n"
+                           "ExecStart=/usr/local/bin/dockerd -H fd://\nDelegate=yes\nKillMode=process\nLimitNOFILE=infinity\n[Install]\nWantedBy=multi-user.target\n"}
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def needed() -> None:
+    why = None if engine() else "a Docker of this user's is needed, to run a host of the test's own in"
+    if why is not None:
+        assert not os.environ.get("CI"), why
+        pytest.skip(why)
+
+
+def image() -> str:
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in FILES.items():
+            (Path(folder) / name).write_text(text)
+        docker("build", "--quiet", "--tag", IMAGE, folder, timeout=900)
+    return IMAGE
+
+
+def cleared() -> None:
+    """What a test process that is no more (killed) left behind."""
+    for cid, pid in (line.split() for line in docker("ps", "--all", "--filter", f"label={LABEL}", "--format", "{{.ID}} {{.Label \"" + LABEL + "\"}}").splitlines()):
+        if not Path(f"/proc/{pid}").exists():
+            docker("rm", "--force", "--volumes", cid, check=False)
+
+
+@dataclass
+class Done:
+    status: int
+    said: str
+
+
+class Host:
+    checkout = f"{HOME}/sandbox checkout"  # a space in it, as a user's may have
+
+    def __init__(self):
+        cleared()
+        self.id = f"cs-test-host-{secrets.token_hex(4)}"
+        docker("run", "--detach", "--privileged", "--cgroupns", "private", "--name", self.id, "--hostname", "box", "--label", f"{LABEL}={os.getpid()}",
+               "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--volume", "/var/lib/docker", image())
+        try:
+            self._booted()
+            self._checkout()
+        except BaseException:
+            self.close()
+            raise
+
+    def _booted(self) -> None:
+        end = time.monotonic() + 180
+        while time.monotonic() < end:
+            if self.run("docker version >/dev/null 2>&1 && systemctl is-active --quiet user@%d.service" % UID).status == 0:
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"the test's host did not boot: {self.run('systemctl --failed; journalctl -b --no-pager | tail -40').said}")
+
+    def _checkout(self) -> None:
+        listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
+        there = b"\0".join(f for f in listed.split(b"\0") if f and os.path.lexists(REPO / os.fsdecode(f)) and not f.startswith((b"lab/", b"research/", b"web/", b".venv")))
+        tar = subprocess.run(["tar", "--create", "--null", "--files-from=-", "--file=-", f"--owner={UID}", f"--group={GID}", "--numeric-owner"], cwd=REPO, input=there,
+                             capture_output=True, check=True).stdout
+        self.sh(f"mkdir -p {shlex.quote(self.checkout)}", user=NAME)
+        done = subprocess.run(["docker", "exec", "-i", "-u", NAME, self.id, "tar", "-xf", "-", "-C", self.checkout], input=tar, capture_output=True)
+        assert done.returncode == 0, done.stderr
+        self.committed("the checkout")
+
+    def committed(self, message: str) -> str:
+        """What the checkout holds now, committed: `.commit`."""
+        self.sh(f"cd {shlex.quote(self.checkout)} && git init -q . && git add -A && git -c user.name=n -c user.email=n@x commit -q --allow-empty -m {shlex.quote(message)}", user=NAME)
+        self.commit = self.sh(f"git -C {shlex.quote(self.checkout)} rev-parse HEAD", user=NAME).strip()
+        return self.commit
+
+    # --- commands there ---------------------------------------------------------------------------------
+
+    def run(self, command: str, user: str = "root", env: dict | None = None, input: str | None = None, timeout: int = 300) -> Done:
+        its = {"PATH": PATH, "HOME": "/root" if user == "root" else f"/home/{user}", "USER": user, "LANG": "C.UTF-8"}
+        if user == NAME:
+            its |= {"XDG_RUNTIME_DIR": f"/run/user/{UID}", "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{UID}/bus", "PATH": f"{HOME}/.local/bin:{PATH}"}
+        variables = [x for k, v in {**its, **(env or {})}.items() for x in ("-e", f"{k}={v}")]
+        done = subprocess.run(["docker", "exec", *(["-i"] if input is not None else []), "-u", user, *variables, self.id, "bash", "-c", command], capture_output=True,
+                              text=True, errors="replace", input=input, timeout=timeout)
+        return Done(done.returncode, done.stdout + done.stderr)
+
+    def sh(self, command: str, user: str = "root", **more) -> str:
+        done = self.run(command, user, **more)
+        assert done.status == 0, f"{user}: {command}: exit status {done.status}\n{done.said[-3000:]}"
+        return done.said
+
+    def python(self, code: str, *args, user: str = NAME, timeout: int = 120) -> str:
+        return self.sh("python3 -I - " + " ".join(shlex.quote(str(a)) for a in args), user=user, input=code, timeout=timeout)
+
+    def install_host(self, *args, user: str = NAME) -> Done:
+        return self.run(f"cd / && {shlex.quote(self.checkout)}/install-host.sh --user {user} {shlex.join(args)}", timeout=600)
+
+    def install(self, *args, env: dict | None = None) -> Done:
+        return self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip web {shlex.join(args)}", user=NAME, env=env, timeout=1200)
+
+    # --- the broker and Docker ------------------------------------------------------------------------------
+
+    def ask(self, op: str, /, who: str = NAME, **args) -> dict:
+        """The broker's answer to one request; {"error": why, "unreached": True} where its socket is not to be had."""
+        return json.loads(self.python(ASK, SOCKET, json.dumps({"v": 1, "op": op, "args": args}), user=who))
+
+    def docker(self, *args: str) -> str:
+        return self.sh(shlex.join(["docker", *args]))
+
+    def service(self, name: str) -> dict | None:
+        found = self.docker("ps", "--all", "--quiet", "--filter", f"label=com.docker.compose.project={PROJECT}", "--filter", f"label=com.docker.compose.service={name}").split()
+        return json.loads(self.docker("inspect", found[0]))[0] if found else None
+
+    def ids(self) -> dict:
+        """{service: its container's id} of the stack."""
+        lines = self.docker("ps", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}", "--format", '{{.Label "com.docker.compose.service"}} {{.ID}}')
+        return dict(line.split() for line in lines.splitlines())
+
+    def until(self, test, within: float = 60, every: float = 0.5):
+        end = time.monotonic() + within
+        while time.monotonic() < end:
+            if found := test():
+                return found
+            time.sleep(every)
+        return test()
+
+    def reboot(self) -> None:
+        docker("restart", "--time", "60", self.id, timeout=180)
+        self._booted()
+
+    def close(self) -> None:
+        with contextlib.suppress(AssertionError, subprocess.TimeoutExpired):
+            docker("rm", "--force", "--volumes", self.id, check=False, timeout=180)
+
+
+ASK = r"""
+import json, socket, sys
+try:
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(240)
+        s.connect(sys.argv[1])
+        s.sendall(sys.argv[2].encode() + b"\n")
+        line = s.makefile("rb").readline()
+    print(line.decode() if line else json.dumps({"error": "it hung up", "unreached": True}))
+except OSError as e:
+    print(json.dumps({"error": str(e), "unreached": True}))
+"""

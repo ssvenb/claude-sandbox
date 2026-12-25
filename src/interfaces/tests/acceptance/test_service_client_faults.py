@@ -22,8 +22,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance import sealed
-from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, close_run, data_folder, manifest,
-                                 open_run, prepare, shown, token)
+from acceptance.services import (ADDRESSES, DATA, KEY, TOKENS, Daemon, StandIn, address_of, close_run, data_folder, open_run, prepare, shown, token,
+                                 where_to_look)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -78,13 +78,14 @@ def failed(said: dict, kind: str, *named) -> str:
 
 # --- SVC-08 -------------------------------------------------------------------------------------------------
 
-def test_SVC_08_SVC_71_a_service_nobody_answers_for_fails_within_10_s_naming_it_its_address_and_its_unit(home):
+def test_SVC_08_SVC_71_a_service_nobody_answers_for_fails_within_10_s_naming_it_its_address_and_where_to_look(home):
     """SVC-08: nothing listens at the service's address: tried for 10 s, then an error message naming the service, its
-    address and `systemctl --user status <unit>`; no daemon is started."""
+    address and the two commands that say more, the stack's unit and the service's lines in the host's journal (STK-11); no user unit
+    of the service is named, since there is none; no daemon is started."""
     where = address_of(home, DATA)
     said = ask(home, DATA)
-    unit = manifest(data_folder())["name"]
-    failed(said, "failed", "plugin-data", shown(where), f"systemctl --user status {unit}")
+    message = failed(said, "failed", "plugin-data", shown(where), *where_to_look("plugin-data"))
+    assert "systemctl --user" not in message, f"SVC-08: {message}"
     assert 9 <= said["took"] < 40, f"SVC-08: it gave up after {said['took']:.1f} s"
 
 

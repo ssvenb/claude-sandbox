@@ -110,7 +110,6 @@ def run_env(base: dict, group: str = "work", role: str = "lead", **more) -> dict
 # --- the two processes: the delegation service and the orchestrator driver --------------------------
 
 DELEGATION = ("delegation", "delegation")  # the service's folder in src/services/ (SVC-02), its directory (SVC-10)
-SERVICE_UNIT = "claude-sandbox-delegation.service"  # ORC-58
 DRIVER_UNIT = "claude-sandbox-orchestrator.service"  # ORC-76
 DRIVER_FOLDER = REPO / "drivers/orchestrator"
 STAND_INS = Path(__file__).resolve().parent / "orchestrator_driver.py"

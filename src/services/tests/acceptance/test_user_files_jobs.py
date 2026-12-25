@@ -137,7 +137,7 @@ def replaced(path: Path, text: str) -> None:
 def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_and_of_no_other(executor, poll, tmp_path):
     """USR-05: a worker `user-files`, `ready`, is told to watch files (`{"watch": [path, …]}`), one of which is not there yet, nor its directory: each time
     one is written in place, replaced, removed or made, `{"changed": path, "version": …}` comes, naming that file, within 2 s, its version that of the
-    file as it is then, null where it is gone; of a file that is not watched, or that nobody touches, nothing is said."""
+    file as it is then, null where it is gone; one written or replaced again with what it held before counts as changed too; of a file that is not watched, or that nobody touches, nothing is said."""
     job = files_worker(poll)
     kept, still, late, other = tmp_path / "p.json", written(tmp_path / "still.json", "{}"), tmp_path / "made/later.json", tmp_path / "other.json"
     written(kept, "0")
@@ -149,7 +149,9 @@ def test_USR_05_the_executor_tells_of_each_change_of_a_watched_file_within_2_s_a
     assert until(lambda: written(kept, str(time.monotonic())) and times(kept), 20, 0.3), f"USR-05: no change was told: {poll.lines(job)}"
     time.sleep(WITHIN + 0.5)  # what is still to come of those has
     steps = {"written in place": lambda: written(kept, "in place"), "replaced": lambda: replaced(kept, "replaced"), "removed": kept.unlink,
-             "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept), "made, and its directory": lambda: written(late, "x")}
+             "made again": lambda: written(kept, "again"), "of the same size and time": lambda: same_size(kept),
+             "written again with what it held": lambda: written(kept, kept.read_text()), "replaced by one that holds the same": lambda: replaced(kept, kept.read_text()),
+             "made, and its directory": lambda: written(late, "x")}
 
     def same_size(path):
         before = path.stat()

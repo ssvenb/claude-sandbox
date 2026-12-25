@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from acceptance.services import DATA, SANDBOX, STATE, ask, manifest, open_run
+from acceptance.services import DATA, SANDBOX, STATE, ask, open_run, where_to_look
 from interfaces.driver.host import records
 
 PROJECT = "projx7"  # names no other field of a record holds
@@ -232,11 +232,10 @@ class Unanswered:
         setup(configured)
         configured.run("--project", PROJECT, "--run-id", "0a1b5b", "--branch", BRANCH).ok()
         self.env, self.record = configured.sb._env({}), record_of(configured, "0a1b5b")
-        self.unit = manifest(SANDBOX[0])["name"]
         services.sandbox.stop()
 
     def names(self, text) -> bool:
-        return "sandbox service" in text and f"systemctl --user status {self.unit}" in text
+        return "sandbox service" in text and where_to_look("sandbox")[0] in text
 
 
 def test_SVC_69_a_record_that_cannot_be_read_is_an_error_naming_the_service_never_no_record(configured, credentials_service):

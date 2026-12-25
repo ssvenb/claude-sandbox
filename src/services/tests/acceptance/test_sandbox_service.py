@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import SANDBOX, STATE, alive, ask, manifest, manifest_file, until
+from acceptance.services import SANDBOX, STATE, alive, ask, manifest_file, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -69,18 +69,6 @@ def args_for(op: dict) -> dict:
 
 
 # --- SVC-02, SVC-10, SVC-15, SBX-07, SBX-08: the daemon and its ops -----------------------------------
-
-def test_SVC_02_SBX_07_the_sandbox_service_declares_its_user_unit_in_its_own_service_json():
-    """SVC-02, SBX-07: src/services/sandbox/service.json gives the unit's name (one unit, no other
-    service's), description and command."""
-    found = manifest(SANDBOX[0])
-    assert found is not None, f"SVC-02: {manifest_file(SANDBOX[0])} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    others = {(manifest(f) or {}).get("name") for f in ("credentials", "plugin_data", "agent")}
-    assert found["name"] not in others, f"SVC-02: {found['name']} is another service's unit"
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
 
 def test_SVC_15_SBX_07_hello_names_the_sandbox_and_its_sessions_ops_are_the_drivers_alone(sandbox):
     """SVC-15: hello names the service (sandbox) and the wire's version; SBX-07: the sessions' start,

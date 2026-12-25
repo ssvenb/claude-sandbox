@@ -2,7 +2,7 @@
 LOG-21, LOG-30) and the credential proxy's container-side forwarder (LOG-14), and of SECURITY.md ›
 Logging as the credential proxy does it (SEC-86..SEC-88).
 
-Each daemon is started as its unit starts it (acceptance/services.py's Daemon), its standard output
+Each daemon is started as its container starts it (acceptance/services.py's Daemon), its standard output
 and error a file the test reads: no journal's stream, so its diagnostic lines are
 `TIMESTAMP LEVEL COMPONENT: MESSAGE` (LOG-10). Debug is on where the environment file (INST-88,
 INST-90) says CLAUDE_SANDBOX_LOG=debug."""
@@ -66,8 +66,9 @@ def started():
 
 @pytest.mark.parametrize("which", SERVICES, ids=[s[1] for s in SERVICES])
 def test_LOG_20_a_service_daemon_logs_its_version_and_address_when_it_starts_and_why_it_stops(home, which, started):
-    """LOG-20: as it starts serving, one info line naming its version (the commit of the checkout it
-    runs from) and its address (SVC-71); as it stops (SIGTERM, as systemd stops it), one info line saying
+    """LOG-20: as it starts serving, one info line naming its version (the commit the host image it runs from
+    was built from, which lies beside the code: `<code>.commit`, ARCHITECTURE.md, The host image; no git repository is there) and its address
+    (SVC-71); as it stops (SIGTERM, as Docker stops it), one info line saying
     that it stops and why (the signal)."""
     d = started(daemon_of(home, which))
     version = commit()

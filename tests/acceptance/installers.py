@@ -4,7 +4,7 @@ install-host.sh and install.sh run as they are, so that nothing here changes the
 Every command the installers would change the machine with (a package manager, systemctl, docker,
 usermod, …) is a stub that logs its call; every other command is the system's. install-host.sh
 "runs as root" where `id -u` says 0 (`host.root()`); the service user is `svc` (or the name given).
-The directories it writes (systemd's units, the broker's copy, daemon.json) are
+The directories it writes (systemd's units, the broker's copy, the compose file's, daemon.json) are
 pointed into the test's own directory by the variables the scripts read for them.
 """
 import json
@@ -13,6 +13,9 @@ import subprocess
 from pathlib import Path
 
 from support.harness import REPO
+
+from acceptance.services import BLOCKS, SANDBOX_UNIT
+from acceptance.stack_stub import Stack
 
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
@@ -57,6 +60,7 @@ class Host:
         self.units = tmp_path / "units"
         self.units.mkdir()
         self.broker = tmp_path / "broker"
+        self.compose = tmp_path / "etc-claude-sandbox"  # the compose file's directory: SANDBOX_COMPOSE_DIR, by default /etc/claude-sandbox (STK-01)
         self.docker()
         # Root's systemctl: a socket is active once enabled; docker.service is there.
         self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active-$3" ] ;; '
@@ -66,6 +70,11 @@ class Host:
         # sudo refusing as it does for a user without it, without a terminal.
         self.stub("sudo", 'echo "sudo: a password is required" >&2\nexit 1\n')
         self.cache("40GB")
+        self.stack: Stack | None = None  # session()
+
+    def close(self):
+        if self.stack is not None:
+            self.stack.close()
 
     def stub(self, name, body=""):
         (self.stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{self.logfile}"\n{body}')
@@ -83,13 +92,21 @@ class Host:
     def root(self, user="svc"):
         """`id` as root sees itself, with a service user `user`."""
         quoted = user.replace("'", "'\\''")
-        self.stub("id", f'case "$1" in -u) echo 0 ;; -un) echo root ;; -nG) cat "{self.groups}" ;;'
-                        f" '{quoted}') echo \"uid=1001\" ;; *) exit 1 ;; esac\n")
+        self.stub("id", f'case "$*" in -u|"-u root"|"-u toor"|"-g root"|"-g toor") echo 0 ;; -un) echo root ;; -nG*) cat "{self.groups}" ;;'
+                        f" '-u {quoted}'|'-g {quoted}'|'-u -- {quoted}'|'-g -- {quoted}') echo 1001 ;; '{quoted}') echo \"uid=1001\" ;; root|toor) echo \"uid=0\" ;; *) exit 1 ;; esac\n")
 
     def session(self):
         """A systemd user session (systemctl --user answers), without any unit registered yet,
-        and no system unit of any name (`systemctl cat` finds none)."""
+        and no system unit of any name (`systemctl cat` finds none); and, as install.sh then has the services in containers (STK-06), a
+        Docker broker with their stack and a service that answers at each address (stack_stub.py: `.stack`)."""
+        if self.stack is None:
+            self.stack = Stack(self.home, BLOCKS[-1].value)
         self.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
+
+    def no_systemd(self):
+        """A host where systemd does not run (SVC-05: a container, WSL without it)."""
+        self.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
+        self.systemd.rmdir()
 
     def linger(self, on: str):
         """loginctl, saying of every user that lingering is `on` (yes or no: SVC-04)."""
@@ -108,7 +125,8 @@ class Host:
         return {**(extra or {}), "HOME": str(self.home), "PATH": f"{self.stubs}:{self.system}",
                 "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
                 "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
-                "SANDBOX_BROKER_DIR": str(self.broker)}
+                "SANDBOX_BROKER_DIR": str(self.broker), "SANDBOX_COMPOSE_DIR": str(self.compose),
+                **(self.stack.env if self.stack is not None else {}), **{k: v for k, v in (extra or {}).items() if self.stack is not None and k in self.stack.env}}
 
     def run(self, *args, env=None, cwd=None):
         self.logfile.write_text("")
@@ -166,9 +184,8 @@ class Host:
 
 
 def service_units(root=REPO) -> set:
-    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give; and the user's job
-    executor's (JOB-03), which install.sh registers with them."""
-    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")} | {EXECUTOR_UNIT}
+    """The user units install.sh registers of its own: the sandbox service's (until stage 4's part 4.3b) and the user's job executor's (JOB-03)."""
+    return {SANDBOX_UNIT, EXECUTOR_UNIT}
 
 
 # The sweep of kept runs' timer and its service, which install.sh registers beside the services' units
@@ -178,7 +195,7 @@ SWEEP_UNITS = {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.ser
 
 
 def drivers_units(folder: Path, root=REPO) -> list:
-    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03) and the
+    """The names in a folder of units (and their drop-in folders) but install.sh's own (service_units()) and the
     sweep's (SVC-63): the drivers' alone, sorted."""
     services = service_units(root) | SWEEP_UNITS
     found = folder.iterdir() if folder.exists() else []
@@ -219,7 +236,7 @@ def tree(root: Path) -> dict:
 def file_hosts(host, *extra) -> dict:
     """What install-host.sh writes on the host stood in for."""
     snap = {}
-    for root in (host.units, host.broker, host.daemon.parent, *extra):
+    for root in (host.units, host.broker, host.compose, host.daemon.parent, *extra):
         snap.update(tree(root))
     return snap
 

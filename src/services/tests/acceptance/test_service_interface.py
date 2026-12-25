@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Services (Service daemons, The service interface's wire,
 Callers, The client half: SVC-08, SVC-49; SVC-47 and SVC-48 in src/interfaces' test_service_client.py) and SECURITY.md › Services, through the credentials service's daemon: started
-as its unit starts it (service.json's command), and spoken to at its address as any client would
+as its container starts it (service.json's command), and spoken to at its address as any client would
 (acceptance/services.py)."""
 import json
 import os
@@ -12,13 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import (ADDRESSES, CALLERS, KEY, SANDBOX, STATE, Daemon, StandIn, address_of, command,
-                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until, settings_of)
+from acceptance.services import (ADDRESSES, CALLERS, KEY, PORTS, SANDBOX, STATE, Daemon, StandIn, address_of, command,
+                                 greeted, manifest, manifest_file, prepare, service_daemon, shown, until, settings_of, where_to_look)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
 RUN = "0a1b2c"
+IN_THE_STACK = [n for n in PORTS if n != "sandbox"]  # until stage 4's part 4.3b the sandbox service is a systemd user unit
 
 
 def error(said, kind=None):
@@ -48,18 +49,22 @@ def started(home, env=None, wait=20):
 
 # --- SVC-02 ----------------------------------------------------------------------------------------
 
-def test_SVC_02_the_credentials_service_declares_its_user_unit_in_its_own_service_json():
-    """SVC-02: src/services/credentials/service.json gives the unit's name, description and command."""
-    found = manifest()
-    assert found is not None, f"SVC-02: {manifest_file()} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
+@pytest.mark.parametrize("name", PORTS)
+def test_SVC_02_each_service_declares_its_name_description_port_and_command_in_its_own_service_json(name):
+    """SVC-02, SVC-71: src/services/<name>/service.json gives the service's one name (`agent`, `plugin-data`, … as its callers name it), its description, its port and its
+    daemon's command, a program in its folder."""
+    folder = name.replace("-", "_")
+    found = manifest(folder)
+    assert found is not None, f"SVC-02: {manifest_file(folder)} is missing"
+    assert found.get("name") == name, f"SVC-02, SVC-71: the {name} service's manifest calls it {found.get('name')!r}"
     assert isinstance(found.get("description"), str) and found["description"].strip(), found
+    assert found.get("port") == PORTS[name], found
     assert isinstance(found.get("command"), str) and found["command"].strip(), found
-    program = Path(command()[0]) if Path(command()[0]).is_absolute() else None
-    assert program is None or program.exists(), f"its command is not in the checkout: {command()}"
+    program = Path(command(folder)[0]) if Path(command(folder)[0]).is_absolute() else None
+    assert program is None or program.exists(), f"its command is not in the checkout: {command(folder)}"
 
 
-# --- SVC-11, SVC-30, SVC-07 (INST-91, INST-94) ------------------------------------------------------
+# --- SVC-11, SVC-30, SVC-07 -------------------------------------------------------------------------
 
 def unsafe_directory(home: Path, how: str) -> Path:
     state = home / STATE
@@ -126,44 +131,56 @@ def test_SVC_30_an_unsafe_service_key_stops_the_daemon_naming_it_and_install_sh(
         got["daemon"].stop()
 
 
-@pytest.mark.parametrize("how", ["missing", "a link", "group-writable", "world-writable"])
-def test_SVC_07_INST_91_INST_94_an_unsafe_or_missing_environment_file_stops_the_daemon_naming_it(home, how):
-    """SVC-07, INST-91 (missing: naming the file and ./install.sh), INST-94 (SECURITY.md: a link, or
-    writable by its group or others: naming the file)."""
-    file = home / ".config/claude-sandbox/environment"
-    if how == "missing":
-        file.unlink()
-    elif how == "a link":
-        (real := home / "real-environment").write_text(file.read_text())
-        real.chmod(0o600)
-        file.unlink()
-        file.symlink_to(real)
-    else:
-        file.chmod(0o620 if how == "group-writable" else 0o602)
-    got = started(home)
-    try:
-        assert "status" in got, f"the daemon started with its environment file {how}"
-        assert str(file) in got["said"], got["said"]
-        if how == "missing":
-            assert "./install.sh" in got["said"], got["said"]
-    finally:
-        got["daemon"].stop()
+def environ(d) -> dict:
+    """The environment the daemon runs with: its process's own, or that of the one its command execs."""
+    pids = [d.proc.pid, *(int(p) for p in Path(f"/proc/{d.proc.pid}/task/{d.proc.pid}/children").read_text().split())]
+    return dict(e.split("=", 1) for e in Path(f"/proc/{pids[-1]}/environ").read_text().split("\0") if "=" in e)
 
 
-def test_SVC_07_the_daemon_takes_PATH_and_the_settings_directory_from_the_environment_file(home):
-    """SVC-07 (as INST-90): the file's PATH and SANDBOX_SETTINGS_DIR over those it inherited."""
-    (theirs := home / "theirs").mkdir()
-    path = f"{home}/file-bin:{os.environ['PATH']}"
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={path}\nSANDBOX_SETTINGS_DIR={theirs}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
-    d = Daemon(home, {**os.environ, "HOME": str(home), "SANDBOX_SETTINGS_DIR": str(home / "inherited")})
+@pytest.mark.parametrize("name", IN_THE_STACK)
+def test_SVC_07_a_daemon_takes_its_environment_from_its_container_and_none_of_it_from_the_users_file(home, name):
+    """SVC-07: a service's environment is its container's: the PATH, the settings directory and the services' addresses of the user's environment file, which name
+    places of the host, are none of its business: it runs with what it was started with."""
+    (home / ".config/claude-sandbox/environment").write_text(f"PATH={home}/file-bin\nSANDBOX_SETTINGS_DIR={home}/theirs\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
+    given = {"PATH": os.environ["PATH"], ADDRESSES: "poll=poll:17816"}
+    d = Daemon(home, given, name=name, folder=name.replace("-", "_"))
     try:
         d.start()
-        env = dict(e.split("=", 1) for e in Path(f"/proc/{d.proc.pid}/environ").read_text().split("\0") if "=" in e)
-        # The daemon's own process, or the one its command execs: what it runs with is the file's.
-        pids = [d.proc.pid] + [int(p) for p in Path(f"/proc/{d.proc.pid}/task/{d.proc.pid}/children").read_text().split()]
-        envs = [dict(e.split("=", 1) for e in Path(f"/proc/{p}/environ").read_text().split("\0") if "=" in e) for p in pids]
-        assert any(e.get("PATH") == path and e.get("SANDBOX_SETTINGS_DIR") == str(theirs) for e in envs) or \
-            (env.get("PATH") == path and env.get("SANDBOX_SETTINGS_DIR") == str(theirs)), envs
+        env = environ(d)
+        assert env.get("PATH") == given["PATH"], f"SVC-07: it took PATH from the user's file: {env.get('PATH')}"
+        assert "SANDBOX_SETTINGS_DIR" not in env, f"SVC-07: it took SANDBOX_SETTINGS_DIR from the user's file: {env}"
+        assert env.get(ADDRESSES) == given[ADDRESSES], f"SVC-07: {env.get(ADDRESSES)}"
+    finally:
+        d.stop()
+
+
+@pytest.mark.parametrize("file, inherited, debug", [("debug", None, True), (None, "debug", False), ("info", None, False), ("debug", "info", True)],
+                         ids=["the-files", "inherited-alone", "another-value", "over-the-inherited"])
+def test_SVC_07_LOG_12_debug_lines_are_on_where_the_users_file_says_so_as_the_daemon_starts(home, file, inherited, debug):
+    """SVC-07, LOG-12: of the user's environment file a daemon takes CLAUDE_SANDBOX_LOG alone, over what it was started with: `debug` there has it write debug
+    lines (of a caller whose key is not valid, SVC-28); nothing there, or another value, and it writes none."""
+    path = home / ".config/claude-sandbox/environment"
+    path.write_text(path.read_text() + (f"CLAUDE_SANDBOX_LOG={file}\n" if file else ""))
+    d = Daemon(home, {"PATH": os.environ["PATH"], **({"CLAUDE_SANDBOX_LOG": inherited} if inherited else {})})
+    try:
+        d.start()
+        with pytest.raises(OSError):
+            d.wire("driver." + "0" * 64)
+        said = until(lambda: " DEBUG " in d.said(), 5 if debug else 1.5)
+        assert bool(said) is debug, f"SVC-07, LOG-12: {d.said()}"
+    finally:
+        d.stop()
+
+
+@pytest.mark.parametrize("name", IN_THE_STACK)
+def test_SVC_07_a_daemon_starts_without_the_users_environment_file(home, name):
+    """SVC-07: the file is not there (it gives a service nothing but debug lines): the daemon starts, and answers."""
+    (home / ".config/claude-sandbox/environment").rename(home / "moved")
+    d = Daemon(home, name=name, folder=name.replace("-", "_"))
+    d.env[ADDRESSES] = os.environ[ADDRESSES]
+    try:
+        d.start(wait=False)
+        assert until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.2) and d.proc.poll() is None, f"SVC-07: it does not start:\n{d.said()}"
     finally:
         d.stop()
 
@@ -178,7 +195,6 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
         found = shutil.which(name)
         if found:
             os.symlink(found, only / name)
-    (home / ".config/claude-sandbox/environment").write_text(f"PATH={only}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
     d = Daemon(home, {**os.environ, "HOME": str(home), "PATH": str(only)})
     try:
         d.start()
@@ -370,12 +386,11 @@ def records_kept(sb):
         d.stop()
 
 
-def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_its_unit_before_its_container(sb, short_tmp, records_kept):
+def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_where_to_look_before_its_container(sb, short_tmp, records_kept):
     """SVC-08: the client half fails within 10 s of its first try (here: nothing listens at its address), naming the
-    service, its address and `systemctl --user status <unit>`, starting no daemon itself;
+    service, its address and the two commands that say more, starting no daemon itself;
     SVC-09: the run stops with that, exit status 1, before its container starts."""
     from acceptance.checkout import checkout
-    unit = (manifest() or {}).get("name", "claude-sandbox-credentials.service")
     copy = checkout(sb.tmp / "checkout")
     sb.docker(on_start="echo container started\n")
     sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(settings_of(sb)))
@@ -392,7 +407,7 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_i
     assert done.returncode == 1, f"SVC-09: exit {done.returncode}\n{said}"
     assert "container started" not in said and not [c for c in (sb.tmp / "fake-docker").glob("containers.json")
                                                      if json.loads(c.read_text())], said
-    assert f"systemctl --user status {unit}" in said and "credentials" in said, said
+    assert all(command in said for command in where_to_look("credentials")) and "systemctl --user" not in said, f"SVC-08: {said}"
     where = address_of(sb.home, "credentials")
     assert shown(where) in said, f"SVC-08: the address is not named: {said}"
     assert took < 60, f"the run took {took:.0f} s to give up"

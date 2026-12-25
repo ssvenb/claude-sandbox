@@ -22,7 +22,7 @@ import pytest
 
 from acceptance.credproxy import (Upstream, call, close_run, declared, missing, ok, open_run, request, serve,
                                   served, sockets)
-from acceptance.services import CREDPROXY, EXECUTOR, STATE, Daemon, RunsExecutor, has_executor, manifest, manifest_file
+from acceptance.services import CREDPROXY, EXECUTOR, STATE, Daemon, RunsExecutor, has_executor, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -129,18 +129,6 @@ def log_of(path: Path) -> list[dict]:
 
 
 # --- SVC-02, CPX-01: the daemon and its ops --------------------------------------------------------
-
-def test_SVC_02_CPX_01_the_credential_proxy_declares_its_user_unit_in_its_own_service_json():
-    """SVC-02 (part 4): src/services/credproxy/service.json gives the unit's name (no other service's),
-    description and command: the credential proxy is one daemon on the service interface."""
-    found = manifest(CREDPROXY[0])
-    assert found is not None, f"SVC-02: {manifest_file(CREDPROXY[0])} is missing"
-    assert isinstance(found.get("name"), str) and found["name"].endswith(".service"), found
-    others = {(manifest(f) or {}).get("name") for f in ("credentials", "plugin_data", "sandbox", "agent", "poll")}
-    assert found["name"] not in others, f"SVC-02: {found['name']} is another service's unit"
-    assert isinstance(found.get("description"), str) and found["description"].strip(), found
-    assert isinstance(found.get("command"), str) and found["command"].strip(), found
-
 
 def test_CPX_01_hello_offers_serve_and_stop_to_a_runs_plugins_and_agent_alone(proxyd):
     """CPX-01: the credential proxy's control is on the service interface: `serve` and `stop`, which a

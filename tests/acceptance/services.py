@@ -1,6 +1,7 @@
 """The sandbox's service daemons for acceptance tests (REQUIREMENTS.md › Services): a service started
-as its systemd user unit starts it (the command its `src/services/<name>/service.json` gives, run in
-the checkout, SVC-02, SVC-03), but straight from the test, since a test's HOME has no user manager;
+as its container starts it (the command its `src/services/<name>/service.json` gives, SVC-02, STK-01), but as a
+process straight from the test: what a service answers needs no container, and hundreds of tests start one
+each; what needs its container is checked in one (tests/acceptance/stack_host.py);
 and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request,
 over TCP to the service's address (SVC-71), inside a TLS 1.3 connection whose key both make from the caller's
 token (SEC-97: sealed.py). A run's container speaks it on its run socket without (SVC-26, until stage 4's part 4.4).
@@ -22,9 +23,11 @@ token (SEC-97: sealed.py). A run's container speaks it on its run socket without
     a client's error    an exception with .kind (SVC-18) and .message (SVC-48)
 
 **Ports.** No two tests share one, side by side or one after the other: each test has a block of seven
-ports of its own (`Block`), one for each service, handed to whatever it starts as CLAUDE_SANDBOX_SERVICES
+ports of its own (`Block`), one for each service, handed to every caller it starts as CLAUDE_SANDBOX_SERVICES
 (SVC-71), in this process's environment, in `sb`'s, and in the environment file `prepare` writes in HOME
-(INST-88), which is what a daemon goes by (INST-90) and `address_of` reads. A block lies below 32768, where the
+(INST-88), which is what the host's processes go by (INST-90) and `address_of` reads. A daemon listens at the port its
+manifest declares, whatever that variable says (SVC-71): so each runs from a checkout whose manifests declare the block's
+ports (`Block.tree`, a copy of this one; a test's own checkout has its manifests rewritten: `with_ports`). A block lies below 32768, where the
 kernel gives no outgoing connection its port, and is held by a lock on a file (kept for as long as the test
 runs, whichever pytest process it is in), so none is taken between its being found free and a daemon's
 listening there.
@@ -42,6 +45,7 @@ the service, or whose service has no port in its manifest and so listens at no a
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import contextlib
 import fcntl
@@ -53,6 +57,7 @@ import queue
 import random
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -83,6 +88,14 @@ POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/servi
 CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 EXECUTOR = "src/interfaces/driver/host/executor.py"  # the job executor (JOB-01): the user's, or the run's its token names
 EXECUTOR_UNIT = "claude-sandbox-jobs.service"  # JOB-03
+SANDBOX_UNIT = "claude-sandbox-sandbox.service"  # the one service that is a systemd user unit still, until stage 4's part 4.3b
+
+
+def where_to_look(name: str) -> list[str]:
+    """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal
+    (STK-11); of the sandbox service, until part 4.3b, its user unit's."""
+    return [f"systemctl --user status {SANDBOX_UNIT}"] if name == "sandbox" else \
+        ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
 
 
 # --- the services' addresses -------------------------------------------------------------------------
@@ -112,9 +125,46 @@ class Block:
             raise AssertionError(f"no {len(PORTS)} free ports in a row from {self.FIRST} to {self.LAST}")
         self.ports = {name: first + i for i, name in enumerate(PORTS)}
         self.value = value_of(self.ports)
+        self.trees: dict = {}
+
+    def tree(self) -> Path:
+        """This checkout as the host image has it (ARCHITECTURE.md, The host image), its manifests declaring this block's ports: a copy, made at its
+        first use; beside it, in `<it>.commit`, the commit it was built from (LOG-20)."""
+        if REPO not in self.trees:
+            self.trees[REPO] = copied(self.ports)
+        return self.trees[REPO]
 
     def release(self) -> None:
         self.lock.close()
+        for tree in self.trees.values():
+            shutil.rmtree(tree.parent, ignore_errors=True)
+
+
+def commit() -> str:
+    """This checkout's commit (LOG-20)."""
+    return subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def copied(ports: dict) -> Path:
+    """A copy of this checkout, its services' manifests declaring `ports`, in a directory of its own."""
+    from acceptance.checkout import checkout
+    tree = Path(tempfile.mkdtemp(prefix="cs-", dir="/tmp")) / "claude-sandbox"
+    checkout(tree)
+    with_ports(tree, ports)
+    Path(f"{tree}.commit").write_text(commit() + "\n")
+    return tree
+
+
+def with_ports(root: Path, ports: dict) -> None:
+    """The services' manifests of the checkout `root`, a test's own, declaring `ports` (SVC-73)."""
+    assert Path(root).resolve() != REPO.resolve(), "never this checkout's own manifests"
+    for file in Path(root).glob("src/services/*/service.json"):
+        found = json.loads(file.read_text())
+        mine = ports.get(file.parent.name.replace("_", "-"))
+        if mine is not None and "port" in found and found["port"] != mine:
+            new = file.with_name(".service.json")
+            new.write_text(json.dumps({**found, "port": mine}, indent=2))
+            os.replace(new, file)
 
 
 def value_of(ports: dict) -> str:
@@ -131,6 +181,15 @@ def free(port: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def reachable() -> str:
+    """An address of this machine that is not loopback's: where a test's own upstream or token server listens, for the credential proxy,
+    which refuses one on the host's loopback (CPX-10), to be asked to relay to."""
+    from acceptance.real_docker import own_addresses
+    found = [a for a in own_addresses() if not a.startswith("127.")]
+    assert found, "this machine has no address but loopback's"
+    return found[0]
 
 
 BLOCKS: list[Block] = []  # the last is this process's now; the first, the one it began with (a session's fixtures')
@@ -398,6 +457,7 @@ class Daemon:
         for k in ("INVOCATION_ID", "XDG_CONFIG_HOME"):  # not in a unit; HOME's own config directory
             self.env.pop(k, None)
         self.proc: subprocess.Popen | None = None
+        self.own: Path | None = None  # a checkout of its own, where no block has its ports
         self.beside: Daemon | None = None  # what stops with it: the user's executor service_daemon() started
         fd, out = tempfile.mkstemp(prefix="daemon-", suffix=".log")
         os.close(fd)  # its path alone: a descriptor kept per daemon would pile up over a test run
@@ -415,8 +475,25 @@ class Daemon:
     def directory(self) -> Path:
         return state_dir(self.home, self.name)
 
+    def place(self) -> Path:
+        """The checkout it runs from: one whose manifest declares the port where this HOME's callers look for the service (SVC-71)."""
+        try:
+            ports = {n: address_of(self.home, n)[1] for n in PORTS}
+        except ValueError:  # a test's malformed entry (SVC-72)
+            ports = BLOCKS[-1].ports
+        if self.root.resolve() != REPO.resolve():
+            with_ports(self.root, ports)
+            return self.root
+        for block in BLOCKS:
+            if block.ports == ports:
+                return block.tree()
+        if self.own is None:
+            self.own = copied(ports)
+            atexit.register(shutil.rmtree, self.own.parent, True)
+        return self.own
+
     def argv(self) -> list[str]:
-        return command(self.folder, self.root)
+        return command(self.folder, self.place())
 
     def ready(self) -> None:
         """Said at once of a checkout whose service cannot answer at an address, not after a wait for it."""

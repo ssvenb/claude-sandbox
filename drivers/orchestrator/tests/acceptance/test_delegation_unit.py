@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.delegation_service import DELEGATION, DRIVER_UNIT, SERVICE_UNIT, needs_split, run_env
+from acceptance.delegation_service import DELEGATION, DRIVER_UNIT, needs_split, run_env
 from acceptance.services import STATE, command, manifest
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -31,14 +31,11 @@ def hello(d) -> dict:
 
 # --- ORC-58, ORC-59 -------------------------------------------------------------------------------
 
-def test_ORC_58_SVC_02_the_delegation_service_declares_its_own_user_unit_and_the_driver_only_its_own():
-    """ORC-58, SVC-02: src/services/delegation/service.json gives the unit's name,
-    claude-sandbox-delegation.service, a description and a command in the service's folder; ORC-76: the
-    orchestrator driver's manifest declares claude-sandbox-orchestrator.service alone."""
+def test_ORC_58_ORC_76_the_orchestrator_drivers_manifest_declares_its_own_unit_alone_and_none_the_service():
+    """ORC-58, SVC-02: the delegation service is one of the stack's containers, whose command src/services/delegation/service.json gives (its name and port:
+    test_service_interface.py); ORC-76: the orchestrator driver's manifest declares claude-sandbox-orchestrator.service alone."""
     needs_split()
     found = manifest(DELEGATION[0])
-    assert found.get("name") == SERVICE_UNIT, f"ORC-58: {found}"
-    assert isinstance(found.get("description"), str) and found["description"].strip(), f"SVC-02: {found}"
     assert isinstance(found.get("command"), str) and found["command"].strip(), f"SVC-02: {found}"
     assert any(str(REPO / "src/services/delegation") in word for word in command(DELEGATION[0])), \
         f"SVC-02: the command is no program of the service's: {command(DELEGATION[0])}"
@@ -46,8 +43,8 @@ def test_ORC_58_SVC_02_the_delegation_service_declares_its_own_user_unit_and_the
     assert [u["name"] for u in units] == [DRIVER_UNIT], f"ORC-76: {units}"
 
 
-def test_ORC_58_ORC_59_the_unit_serves_at_its_address_and_keeps_HOMEs_delegation_directory(delegation_home):
-    """ORC-58, ORC-59, SVC-10, SVC-71: started as its user unit, the delegation service answers at its address, and
+def test_ORC_58_ORC_59_the_service_answers_at_its_address_and_keeps_HOMEs_delegation_directory(delegation_home):
+    """ORC-58, ORC-59, SVC-10, SVC-71: started as its container starts it, the delegation service answers at its address, and
     $HOME/.local/state/claude-sandbox/delegation (0700) is its directory, for its runs' sockets."""
     d = delegation_home.delegation()
     assert d.running(), f"ORC-59: nothing answers at {d.address}:\n{d.said()}"

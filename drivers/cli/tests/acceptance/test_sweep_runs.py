@@ -28,8 +28,7 @@ import pytest
 
 from acceptance.checkout import checkout
 from acceptance import sealed
-from acceptance.services import (ENVIRONMENT, SANDBOX, Address, Wire, drop_block, manifest, needs_services, new_block, shown,
-                                 token)
+from acceptance.services import (ENVIRONMENT, Address, Wire, drop_block, needs_services, new_block, shown, token, where_to_look)
 from support.harness import FakeDocker
 
 KEPT_MARK = "deleted"  # the record's deleted mark (SVC-54): `"deleted": true`, as the user fixed it
@@ -258,7 +257,6 @@ def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_do
     """SVC-69 (SVC-08, SBX-17): the sandbox service, which keeps the runs' records, does not answer: run.sh
     --sweep-runs fails, exit status 1, naming the service and its unit; the kept run with nothing on its branch
     has its record, still marked deleted, and is not said deleted."""
-    unit = manifest(SANDBOX[0])["name"]
     machine.say({"p": {}})
     run = machine.kept("e2e2e2", "--project", "p", "--role", "c", "--branch", "feature/e")
     credentials_service.sandbox.stop()
@@ -266,7 +264,7 @@ def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_do
     assert machine.there(run) == {run: True}, f"SVC-69: deleted for good on a record that could not be read:\n{said(done)}"
     assert machine.record(run).get(KEPT_MARK) is True, machine.record(run)
     assert done.returncode == 1, f"SVC-69: exit {done.returncode}, not 1\n{said(done)}"
-    assert "sandbox service" in said(done) and f"systemctl --user status {unit}" in said(done), \
+    assert "sandbox service" in said(done) and where_to_look("sandbox")[0] in said(done), \
         f"SVC-69: the message does not name the service and its unit:\n{said(done)}"
     assert run not in said(done), f"SVC-69: the run is said deleted:\n{said(done)}"
 

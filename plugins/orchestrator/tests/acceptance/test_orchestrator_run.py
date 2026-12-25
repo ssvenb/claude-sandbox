@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 from support.harness import FakeDocker
-from acceptance.services import StandIn, host_environment, needs_services, shown, settings_of
+from acceptance.services import StandIn, host_environment, needs_services, settings_of, shown, where_to_look
 
-from acceptance.delegation_service import DRIVER_UNIT, SERVICE_UNIT, Delegating, needs_split
+from acceptance.delegation_service import DRIVER_UNIT, Delegating, needs_split
 
 from interfaces.driver.host import runs
 
@@ -106,13 +106,12 @@ def test_ORC_160_ORC_61_bad_limits_stop_the_run_before_its_container_and_open_no
     assert sockets == []
 
 
-def test_ORC_63_without_the_service_the_run_stops_naming_its_user_unit_and_install_sh(run_sh):
-    """ORC-63: the service does not answer: an error naming the systemd user unit
-    claude-sandbox-delegation.service and `./install.sh`, before the container starts."""
+def test_ORC_63_SVC_08_without_the_service_the_run_stops_naming_it_and_where_to_look(run_sh):
+    """ORC-63: the service does not answer: the error message of SVC-08, naming the service and the two commands that say more of it, before the
+    container starts."""
     done = run_sh("--group", "test", config=orchestrator())
     assert done.returncode != 0
-    assert SERVICE_UNIT in done.stderr, f"ORC-63: the message names no {SERVICE_UNIT}:\n{done.stderr}"
-    assert "./install.sh" in done.stderr, done.stderr
+    assert "delegation service" in done.stderr and all(c in done.stderr for c in where_to_look("delegation")), f"ORC-63, SVC-08:\n{done.stderr}"
     assert done.created == []
 
 
@@ -311,7 +310,7 @@ def test_ORC_223_a_run_not_orchestrating_is_not_stopped_without_the_service(run_
     answering: the run is not stopped (no ORC-63 refusal), its container started."""
     done = run_sh("--group", "test", config=plugin_only())
     assert done.returncode == 0, done.stderr
-    assert SERVICE_UNIT not in done.stderr and DRIVER_UNIT not in done.stderr, done.stderr
+    assert "delegation service" not in done.stderr and DRIVER_UNIT not in done.stderr, done.stderr
     assert any(c[0] == "create" for c in done.created), "the run's container was not started"
 
 

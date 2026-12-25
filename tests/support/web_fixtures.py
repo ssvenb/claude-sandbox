@@ -139,7 +139,6 @@ def chat(tmp_path, monkeypatch, session_daemon):
     planned = plans.stand_in(monkeypatch).real  # of no project there is
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
-    monkeypatch.setenv("STUB_SRC", str(REPO / "src"))
     started = []
 
     def start(kind="run", run_id=None, task=None):

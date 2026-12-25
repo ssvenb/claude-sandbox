@@ -56,19 +56,36 @@ PACE = float(os.environ.get("STUB_PACE", "0"))
 run_id, resumed = args[1], args[0] == "--resume"
 
 
+def ask(op, asked, identity="driver"):
+    """HOME's sandbox service's answer, and the connection it came on, left open."""
+    host, port = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
+    key = (Path.home() / ".local/state/claude-sandbox/service.key").read_bytes()
+    token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
+    # Sealed with the key the token gives there (SEC-97), by the standard library alone: this file is copied to where nothing of the tests' is.
+    psk = hmac.new(token.rpartition(".")[2].encode(), b"sandbox", hashlib.sha256).digest()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version, context.check_hostname = ssl.TLSVersion.TLSv1_3, False
+    context.set_psk_client_callback(lambda hint: (identity, psk))
+    service = context.wrap_socket(socket.create_connection((host, int(port))))
+    answers = service.makefile("rb")
+    for request in ({"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": op, "args": asked}):
+        service.sendall(json.dumps(request).encode() + b"\n")
+        said = json.loads(answers.readline())
+        assert "ok" in said, said
+    return said["ok"], service
+
+
 def keep_the_record():
-    """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by."""
+    """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by. One that a
+    test wrote before stays."""
     fd = os.environ.pop("SANDBOX_PLAN_FD", None)
-    near = Path(__file__).resolve().parents  # its checkout's sources, which STUB_SRC names where it was copied away from them
-    src = next((p for p in (Path(os.environ.get("STUB_SRC") or "/nowhere"), *(p / "src" for p in near), *near) if (p / "interfaces/driver/host").is_dir()), None)
-    if fd is None or src is None:
+    if fd is None:
         return
     with os.fdopen(int(fd), "rb") as f:
-        run = json.loads(f.read())["run"]
-    if run.get("record"):
-        sys.path.insert(0, str(src))
-        from interfaces.driver.host import config
-        config.pin(run["env"], run_id, run["record"])
+        kept = json.loads(f.read())["run"].get("record")
+    at = {"collection": "run-records", "key": [run_id]}
+    if kept and not ask("records", {"op": "record.get", "args": at})[0]:
+        ask("records", {"op": "record.put", "args": {**at, "value": kept}})
 
 
 keep_the_record()
@@ -83,27 +100,8 @@ if os.environ.get("STUB_BOOT_FAILS"):
     print("❌ GH_PRIVATE_KEY_FILE not found: /nowhere/key.pem", flush=True)
     sys.exit(1)
 if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run's process opens and holds it: its plugins then reach it
-    STATE = Path.home() / ".local/state/claude-sandbox"
-    where = dict(e.split("=") for e in os.environ["CLAUDE_SANDBOX_SERVICES"].split(","))["sandbox"].rsplit(":", 1)
     RUN = f"{run_id}-{os.getpid():08x}"  # another each time, as a run's process makes its own
     PLUGINS = ["git-workspace", "vs-code"]
-
-    def ask(op, asked, identity="driver"):
-        """The service's answer, and the connection it came on, left open."""
-        key = (STATE / "service.key").read_bytes()
-        token = f"{identity}.{hmac.new(key, identity.encode(), hashlib.sha256).hexdigest()}"
-        # Sealed with the key the token gives there (SEC-97), by the standard library alone: this file is copied to where nothing of the tests' is.
-        psk = hmac.new(token.rpartition(".")[2].encode(), b"sandbox", hashlib.sha256).digest()
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.minimum_version, context.check_hostname = ssl.TLSVersion.TLSv1_3, False
-        context.set_psk_client_callback(lambda hint: (identity, psk))
-        service = context.wrap_socket(socket.create_connection((where[0], int(where[1]))))
-        answers = service.makefile("rb")
-        for request in ({"v": 2, "op": "hello", "args": {}}, {"v": 2, "op": op, "args": asked}):
-            service.sendall(json.dumps(request).encode() + b"\n")
-            said = json.loads(answers.readline())
-            assert "ok" in said, said
-        return said["ok"], service
     executor = HERE / "src/interfaces/driver/host/executor.py"
     ask("open_run", {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
                      "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},

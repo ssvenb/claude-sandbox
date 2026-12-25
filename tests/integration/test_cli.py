@@ -6,6 +6,7 @@ import sys
 import time
 
 import pytest
+from acceptance.services import settings_of
 from support.harness import REPO, host_environment, load
 
 from interfaces.driver.host import sessions
@@ -169,10 +170,10 @@ def terminals(sb, state):
     and a session daemon of this test's own: `terminals(*args)` opens one, `.listed()` is what
     `run.sh --list` says from a script, `.held` the daemon's client."""
     fake = sb.docker(on_start=AGENT)
-    auth = sb.tmp / "auth.json"
+    auth = settings_of(sb) / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), TERM="xterm")
+    sb.env.update(TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []

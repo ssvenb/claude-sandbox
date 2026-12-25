@@ -121,13 +121,14 @@ def board(tmp_path, browser, ui_dist):
     checkout.mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
     (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"git-workspace": {"enabled": True}}}))
-    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({
+        "groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "p"}]}}}))  # the profile the records of runs made elsewhere name
     # The runs' records, as run.sh keeps them (SET-82): RUN's, which works on its own branch OWN (its
     # pull requests #3 and #2 are on it: no plugin ties one to a run, PLG-67); #4's fix/by-hand, none's
     # (a pull request opened by hand: Continue on this branch, WEB-316).
     record(tmp_path, RUN, branch=OWN, project="proj", works_on=OWN)
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
-           "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_DIR": str(sandbox),
+           "SHELL": "/bin/sh", "STUB_BOOT": "0.02", "STUB_OPENS_RUN": "1", "STUB_KEEPS_NO_RECORD": "1", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)

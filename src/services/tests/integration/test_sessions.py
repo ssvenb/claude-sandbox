@@ -74,6 +74,14 @@ def held(tmp_path, monkeypatch):
         shutil.rmtree(home, ignore_errors=True)
 
 
+def running(proc: Path, where: str) -> bool:
+    """Whether that process is the stand-in run of a test in the folder `where`."""
+    try:
+        return str(STUB).encode() in proc.joinpath("cmdline").read_bytes().split(b"\0")[:2] and os.readlink(proc / "cwd") == os.path.realpath(where)
+    except OSError:
+        return False
+
+
 def prompts(c):
     """The prompts the stand-in agents were sent, in order."""
     commands = c.tmp / "commands"
@@ -246,15 +254,16 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
     held.until(s["id"], lambda snap: snap["ready"])
     held.prompt(s["id"], "now exit")
     held.daemon.stop()
+
+    def runs():  # its process, on this machine, under its holder
+        return [p for p in Path("/proc").glob("[0-9]*") if running(p, str(held.tmp))]
     for _ in range(250):
-        if (held.dir / s["id"] / "exit").exists():
+        if not runs():
             break
         time.sleep(0.02)
     else:
         raise AssertionError("the session never ended")
-    held.daemon.start()
-    # Its holder may still wait to tell a daemon how it ended (none listened as it did): the next
-    # one reads what it left, or hears of it as it connects.
+    held.daemon.start()  # its holder still waits to tell a daemon how it ended (SBX-27)
     back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]
     assert (back["exit"], back["lost"]) == (3, False)
 

@@ -77,14 +77,14 @@ def ask(op, asked, identity="driver"):
 
 def keep_the_record():
     """A new run's record, as its plan (--planned, on SANDBOX_PLAN_FD) has it, kept as a run's process keeps it: what it is resumed by. One that a
-    test wrote before stays."""
+    test wrote before stays; none is kept with STUB_KEEPS_NO_RECORD set, for a test that writes those there are."""
     fd = os.environ.pop("SANDBOX_PLAN_FD", None)
     if fd is None:
         return
     with os.fdopen(int(fd), "rb") as f:
         kept = json.loads(f.read())["run"].get("record")
     at = {"collection": "run-records", "key": [run_id]}
-    if kept and not ask("records", {"op": "record.get", "args": at})[0]:
+    if kept and not os.environ.get("STUB_KEEPS_NO_RECORD") and not ask("records", {"op": "record.get", "args": at})[0]:
         ask("records", {"op": "record.put", "args": {**at, "value": kept}})
 
 

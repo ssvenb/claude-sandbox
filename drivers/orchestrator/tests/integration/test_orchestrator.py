@@ -243,7 +243,9 @@ def test_an_orchestrator_waits_on_its_session_counts_no_ci_and_deletes_it(world,
     assert failed and "a whole number of seconds from 0 to 600" in refusal
     deleted, _ = world.tool("delete_session", id=sid)
     assert deleted["id"] == sid
-    assert world.tool("list_sessions")[0] == [] and world.held.list() == []
+    assert world.held.list() == []
+    [kept] = world.tool("list_sessions")[0]  # its run is: there is an open pull request on its branch (SVC-54, ORC-267)
+    assert (kept["run_id"], kept["status"], kept["deleted"]) == (started["run_id"], "ended", True)
     assert served.world.calls("action") == []  # its pull request and branch left alone: no action asked
 
 

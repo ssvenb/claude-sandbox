@@ -1,6 +1,6 @@
 """src/services/sandbox/host/holder.py as the process it is, and a stand-in of the sandbox service's (acceptance/
 services.py's StandIn) that it connects to: a session's process on pipes, or on a terminal of its own, what it prints
-kept and told from where the service asks, what it is sent handed on, its end said (SBX-27, SBX-29)."""
+kept in memory until the service has it, and told from where it asks, what it is sent handed on, its end said (SBX-27, SBX-29)."""
 import base64
 import os
 import platform
@@ -15,7 +15,6 @@ from support.imposter import ODD, Imposter
 from support.poll import until
 
 from acceptance.services import ADDRESSES, StandIn, prepare, token
-from orchestration.host.storage import Storage
 from services.interface import wire
 
 HOLDER = REPO / "src/services/sandbox/host/holder.py"
@@ -64,28 +63,25 @@ class Service:
 
 @pytest.fixture
 def holder(tmp_path):
-    """`holder(*argv, pty=None)` starts one, its service there and its session kept: the Service, with `.proc` and `.folder`
-    (the session's). `there=False`: no service answers until `.there` is entered; `kept=False`: the session is not kept.
+    """`holder(*argv, pty=None)` starts one, its service there: the Service, with `.proc` and `.folder` (the session's, which the holder leaves
+    alone). `there=False`: no service answers until `.there` is entered. `plan`: what is on its standard input.
     With `prelude`, that Python code runs in the holder's process before the holder does."""
     prepare(tmp_path, {"PATH": os.environ["PATH"]})
     started = []
 
-    def hold(*argv, pty=None, prelude=None, kept=True, there=True):
+    def hold(*argv, pty=None, prelude=None, there=True, plan=None):
         service = Service(tmp_path)
         service.folder = folder = tmp_path / ".local/state/claude-sandbox/sessions/s0"
         folder.mkdir(parents=True)
-        if kept:  # as the daemon has put it by then
-            hold.store.ask("record.put", {"collection": "sessions", "key": [folder.name], "value": {"id": folder.name}})
         if there:
             service.there.__enter__()
         then = "import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
         python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
         env = {**os.environ, "SANDBOX_SERVICE_TOKEN": token(tmp_path, f"holder@{folder.name}")}
-        service.proc = subprocess.Popen([*python, HOLDER, tmp_path, os.environ[ADDRESSES], folder.name, *(["--pty", pty] if pty else []),
-                                         "--", *argv], cwd=tmp_path, env=env)
+        service.proc = subprocess.Popen([*python, HOLDER, os.environ[ADDRESSES], folder.name, *(["--pty", pty] if pty else []),
+                                         "--", *argv], cwd=tmp_path, env=env, stdin=plan or subprocess.DEVNULL)
         started.append(service)
         return service
-    hold.store = Storage("sandbox", {"sessions": ("record", 1)}, {"HOME": str(tmp_path)})
     yield hold
     for service in started:
         service.there.__exit__()
@@ -103,10 +99,34 @@ def test_a_process_on_pipes_is_fed_and_heard_and_its_end_said(holder):
     h.until("up")
     h.send(typed(b"hello\n"))
     assert "got:hello" in h.until("got:hello") and h.ended() == 7
-    assert (h.folder / "exit").read_text() == "7" and (h.folder / "out").read_bytes() == h.out == b"up\ngot:hello\n"
+    assert h.out == b"up\ngot:hello\n"
     assert h.proc.wait(10) == 0  # the service has heard how it ended: it leaves
     assert h.asked == [{"session": "s0", "end": 0}] or h.asked == [{"session": "s0", "end": 3}]
-    assert sorted(p.name for p in h.folder.iterdir()) == ["exit", "meta.json", "out"]  # no process ID, no socket (SVC-82)
+    assert list(h.folder.iterdir()) == []  # what is kept of a session is the service's to write (SBX-27)
+
+
+def test_USR_02_the_process_finds_what_the_holder_was_handed_on_a_descriptor_and_the_holder_has_it_no_more(holder, tmp_path):
+    (tmp_path / "plan").write_text("the plan")
+    with open(tmp_path / "plan", "rb") as plan:
+        h = holder("sh", "-c", 'eval "cat <&$SANDBOX_PLAN_FD"; echo; read line; echo done', plan=plan)
+    h.until("the plan")
+    held = {os.path.realpath(f"/proc/{h.proc.pid}/fd/{fd}") for fd in os.listdir(f"/proc/{h.proc.pid}/fd")}
+    assert str((tmp_path / "plan").resolve()) not in held
+    h.send(typed(b"\n"))
+    assert h.ended() == 0
+
+
+def test_SBX_27_what_the_service_has_is_kept_no_more(holder):
+    """What it said it has is not sent again, though it asks for it from the start: it is gone here."""
+    h = holder("sh", "-c", "head -c 3000000 /dev/zero; echo; echo all; read line")
+    until(lambda: len(h.out) == 3_000_005)
+    h.send({"have": 3_000_001})
+    h.send(typed(b""))
+    h.there.hang_up()
+    until(lambda: len(h.asked) == 2)
+    until(lambda: len(h.out) == 3_000_009)
+    h.send(typed(b"\n"))
+    assert h.ended() == 0 and h.out.endswith(b"\nall\nall\n")
 
 
 def test_SVC_32_the_process_it_holds_has_none_of_its_token(holder):
@@ -124,7 +144,6 @@ def test_a_process_on_a_terminal_has_one_of_the_size_asked_for_which_follows_wha
     h.send(typed(b"hello\n"))
     shown = h.until("got:hello")
     assert "10 20" in shown and h.ended() == 4
-    assert b"30 100" in (h.folder / "out").read_bytes()  # kept, as a chat's output is
 
 
 @pytest.mark.parametrize("answer", ODD.values(), ids=ODD.keys())
@@ -159,13 +178,12 @@ def test_a_process_on_a_terminal_that_ends_at_once_is_still_the_holders_to_say_h
     without a word."""
     h = holder("sh", "-c", "echo all of it; exit 3", pty="24x80", prelude=ENDED_AT_ONCE)
     assert "all of it" in h.until("all of it") and h.ended() == 3
-    assert (h.folder / "exit").read_text() == "3"
 
 
 def test_SBX_27_a_holder_looks_for_the_service_until_it_is_there_with_nothing_printed_meanwhile_lost(holder):
     """A daemon that restarts is away for a while."""
     h = holder("sh", "-c", "echo one; echo two; read line; echo got:$line", there=False)
-    until(lambda: (h.folder / "out").exists() and (h.folder / "out").read_bytes() == b"one\ntwo\n")
+    time.sleep(0.5)
     assert h.proc.poll() is None
     h.there.__enter__()
     assert h.until("two") == "one\ntwo\n" and h.asked == [{"session": "s0", "end": 8}]
@@ -197,17 +215,9 @@ def test_a_holder_whose_service_went_before_it_heard_the_end_says_it_to_the_next
     real, h.there.reply = h.there.reply, lambda request: None if "exit" in request else []  # it hangs up instead
     h.send(typed(b"go\n"))
     until(lambda: any("exit" in r for r in h.there.heard))
-    assert h.proc.poll() is None and (h.folder / "exit").read_text() == "6"
+    assert h.proc.poll() is None
     h.there.reply = real
     assert h.ended() == 6 and h.proc.wait(10) == 0
-
-
-def test_a_holder_of_a_session_that_is_not_kept_any_more_starts_nothing(holder, tmp_path):
-    """The daemon had given it up before it came up: no run nobody sees, and nothing of the session made anew."""
-    h = holder("touch", str(tmp_path / "ran"), kept=False)
-    h.folder.rmdir()
-    assert h.proc.wait(10) == 1
-    assert not (tmp_path / "ran").exists() and not h.folder.exists() and h.asked == []
 
 
 # The holder, but that a process hung up has 1 s to end, not 75.
@@ -219,17 +229,13 @@ threading.Condition.wait_for = lambda self, test, timeout=None: wait_for(self, t
 
 
 @pytest.mark.parametrize("what", ["exec sleep 60", "trap '' HUP; while :; do sleep 0.1; echo busy; done"], ids=["ends of it", "does not"])
-@pytest.mark.parametrize("kept", [False, True], ids=["given up", "taken as ended"])
-def test_SBX_29_a_holder_the_service_refuses_ends_its_process_and_leaves(holder, tmp_path, what, kept):
-    """What it runs is hung up, and killed where that does not end it; nothing is left of a session that is not kept, and
-    the record of one that has ended says how it was."""
+def test_SBX_29_a_holder_the_service_refuses_ends_its_process_and_leaves(holder, tmp_path, what):
+    """What it runs is hung up, and killed where that does not end it."""
     h = holder("sh", "-c", f"echo $$ >'{tmp_path}/pid'; echo up; {what}", prelude=IMPATIENT)
     h.until("up")
     h.refuse = "no such session"
-    if not kept:
-        holder.store.ask("record.remove", {"collection": "sessions", "key": ["s0"]})
     h.there.hang_up()
-    assert h.proc.wait(15) == 0 and h.folder.exists() is kept
+    assert h.proc.wait(15) == 0
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
 

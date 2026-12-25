@@ -1,0 +1,147 @@
+"""Layer 3, the sandbox service, host side: what a run's plugins and its agent may not ask of the runtime port (ARCHITECTURE.md,
+What a plugin may ask): the names and labels by which the sandbox finds its own containers and images, and a path of the host.
+
+    taken(name)                a container's name that is the sandbox's own to give (SBX-46)
+    kept(labels)               the first of these labels that the sandbox keeps for itself, or None (SBX-51)
+    refused(op, args)          why an operation on images is not theirs, "<field>: <why>", or None (SBX-51)
+    Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50):
+                               True or False, None where by its words alone it is a place elsewhere
+
+All goes by what was asked alone, but `has`, which looks at what is there and tells who asks nothing of it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import stat
+from pathlib import Path
+
+from services.interface import wire
+
+NAMES = re.compile(rf"sandbox-[0-9a-f]{{6}}|claude-sandbox-(?:run|executor|plugin)-.*|claude-sandbox-(?:{'|'.join(wire.SERVICES)})-[0-9]+")
+LABEL = re.compile(r"claude-sandbox\.(?:owner|kind|service|session|run|home|container|tied|log|mounted|inputs|agent|name|file|host-image|arg\..*)", re.DOTALL)
+IMAGES = ("claude-sandbox-host", "claude-agent")
+# What reads a recipe: Docker's own; another could give the image any label, whatever the recipe says.
+READER = re.compile(r"(?:#|//)\s*syntax\s*=(.*)", re.IGNORECASE | re.DOTALL)
+DOCKERS = re.compile(r"(?:docker\.io/)?docker/dockerfile(?:-upstream)?(?:[:@][\w.:-]+)?")
+GIVES = re.compile(r"(?:ONBUILD\s+)?LABEL\s+", re.IGNORECASE)
+WORD = re.compile(r"\S+")
+QUOTES = re.compile(r"[\"'\\`]")
+
+
+def taken(name: str) -> bool:
+    return NAMES.fullmatch(name) is not None
+
+
+def kept(labels) -> str | None:
+    return next((label for label in labels or () if LABEL.fullmatch(label)), None)
+
+
+def image(name: str) -> bool:
+    """Whether Docker may take that name for one of IMAGES, whatever its registry, its tag or its digest."""
+    return re.split("[:@]", name.strip().rsplit("/", 1)[-1], maxsplit=1)[0].lower() in IMAGES
+
+
+def joined(recipe: str, escape: str):
+    """The recipe's lines, those that go on in the next joined with it: each such text, and where each of its lines begins in it. An instruction
+    begins with one of them. Which it is may be in doubt (a here-document, another escape character), so none is left out."""
+    text, begins = [], []
+    size = 0
+    for line in recipe.replace("\ufeff", "").split("\n"):
+        bare = line.strip()
+        if text and (not bare or bare.startswith("#")):
+            continue  # within an instruction these are nothing
+        goes_on = line.rstrip().endswith(escape)
+        if bare:
+            begins.append(size + len(line) - len(line.lstrip()))
+        text.append(line.rstrip()[:-1] if goes_on else line)
+        size += len(text[-1])
+        if not goes_on:
+            yield "".join(text), begins
+            text, begins, size = [], [], 0
+    if text:
+        yield "".join(text), begins
+
+
+def labelled(recipe: str) -> str | None:
+    """The first label the recipe gives that is not a plugin's to give, or may be none: one put together from a variable. What only looks like
+    one, in a label's value say, counts too."""
+    for escape in "\\`":
+        for text, begins in joined(recipe, escape):
+            found = [m.end() for m in (GIVES.match(text, at) for at in begins) if m]
+            if not found:
+                continue
+            words = QUOTES.sub("", text[found[0]:]).split()
+            names = {QUOTES.sub("", m[0]) for m in (WORD.match(text, at) for at in found) if m}  # `LABEL name value`, the older form
+            for word in (*names, *words):
+                name, given, _ = word.partition("=")
+                if LABEL.fullmatch(name) or "$" in name and (given or word in names):
+                    return name
+    return None
+
+
+def refused(op: str, args: dict) -> str | None:
+    if op == "image.remove":
+        return "ids: images are the sandbox service's alone to remove"
+    if op != "image.build":
+        return None
+    if image(args["name"]):
+        return f"name: '{args['name']}' is a name of the sandbox's own images"
+    if "context" in args:
+        return "context: an image is built from a recipe, never from a directory"
+    if label := kept(args.get("labels")):
+        return f"labels: '{label}' is a label the sandbox keeps for itself"
+    if "BUILDKIT_SYNTAX" in (args.get("args") or {}):
+        return "args: BUILDKIT_SYNTAX: a recipe is read by Docker's own reader"
+    recipe = args["recipe"]
+    if recipe.lstrip("\ufeff \t\r\n").startswith("{") or any((m := READER.fullmatch(line.strip())) and not DOCKERS.fullmatch(m[1].strip()) for line in recipe.split("\n")):
+        return "recipe: it is read by Docker's own reader, and names no other (syntax=)"
+    if label := labelled(recipe):
+        return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label else 'is one'} the sandbox keeps for itself"
+    return None
+
+
+class Sockets:
+    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket and of its page servers,
+    this service's, and those the credential proxy and the delegation service make under the state directory `state`."""
+
+    def __init__(self, state: Path, run):
+        own = run.dir.relative_to(state).parts
+        shorts = [page.get("short") for page in (run.state.get("pages") or {}).values() if isinstance(page, dict) and page.get("short")]
+        # Where each lies: from which directory on no link is followed, the folders on the way, and those after them that a path is to name.
+        self.places = [
+            (state, (*own, "sockets"), (None,)),
+            (state, (*own, "pages"), (None, ("socket",))),
+            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings"))),
+            (state, (wire.DIRECTORIES["delegation"], f"run-{run.id}"), ()),
+            *((Path(short).parent, (Path(short).name,), ()) for short in shorts)]
+
+    def has(self, path: str) -> bool | None:
+        if os.path.normpath(path) != path or "\0" in path:  # up by .., a doubled or a last slash
+            return None
+        for base, way, named in self.places:
+            if path != (at := os.path.join(base, *way)) and not path.startswith(at + "/"):
+                continue
+            rest = path[len(at) + 1:].split("/") if path != at else []
+            if len(rest) < len(named) or any(want is not None and part not in want for part, want in zip(rest, named)):
+                return None
+            return leads(base, [*way, *rest])
+        return None
+
+
+def leads(base: Path, parts: list) -> bool:
+    """Whether `parts` under `base` is a directory or a socket, reached through directories alone and no link."""
+    at = None
+    try:
+        at = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        for part in parts[:-1]:
+            inner = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+            os.close(at)
+            at = inner
+        mode = os.stat(parts[-1], dir_fd=at, follow_symlinks=False).st_mode
+        return stat.S_ISDIR(mode) or stat.S_ISSOCK(mode)
+    except OSError:
+        return False
+    finally:
+        if at is not None:
+            os.close(at)

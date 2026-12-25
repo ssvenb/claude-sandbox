@@ -57,7 +57,7 @@ only then (SBX-26).
                                         whoever asks how often (SBX-31), as soon as the host stages are done, and what it prints from the bytes
                                         `start` ({out, err}) on, until it has ended (SBX-10); sandbox.py's Carried says what goes over it.
                                         `known`: which projects and project groups there are (INST-136)
-    runtime_ready(env?), remove_container(container, env?)   the driver's, without a run: whether the
+    runtime_ready(), remove_container(container)   the driver's, without a run: whether the
                                         runtime answers; a run's container removed
     records(op, args?)                  the driver's: an operation of the storage port on what the driver
                                         interface keeps (DRIVERS): the runs' records and what the agents
@@ -98,7 +98,7 @@ from common.host import Die, get_logger  # noqa: E402
 from orchestration.host.runtime import Overflow, PortError, Runtime, check  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
-from services.sandbox.host import planned, sandbox, scope  # noqa: E402
+from services.sandbox.host import planned, reach, sandbox, scope  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.interface.server.jobs import USERS  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
@@ -125,7 +125,7 @@ DRIVERS = {"run-records": ("record", 1), "offers": ("record", 1)}  # what it kee
 # The port's operations a run's plugins and agent may ask for: those on containers and images (SBX-11, SBX-40). Networks, volumes and
 # secrets are the service's to make, and to hand by name; a stream has no end a call could wait for.
 PORT = ("workload.run", "workload.exec", "workload.list", "workload.inspect", "workload.log", "workload.remove", "image.build", "image.list",
-        "image.remove", "runtime.info")
+        "runtime.info")
 AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or agent's identity
 REACH = ("workload.exec", "workload.inspect", "workload.log", "workload.remove")  # what a plugin or the agent asks of one container (SBX-43)
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
@@ -236,7 +236,7 @@ def _by(entry) -> str:
 class Sandbox(Service):
     """The sandbox service: the sessions, and each open run's spec and job."""
 
-    ON_HOST = True  # it starts a run's processes, in systemd scopes: a user unit until stage 4's part 4.3b
+    ON_HOST = True  # it starts a run's processes, in systemd scopes: a user unit until stage 4's part 4.3b2
 
     def __init__(self):
         super().__init__(SERVICE, run_args={"plugins": ("array", False), "agent": ("string", False), "executor": ("array", False),
@@ -293,8 +293,7 @@ class Sandbox(Service):
         self.op("pass_volume", args={"volume": "string", "container_dir": "string", "read_only": ("boolean", False)}, **helper)(self.pass_volume)
         self.op("pass_files", args={"container_dir": "string", "files": "object"}, **helper)(self.pass_files)
         self.op("plugin_volume", args={"name": "string"}, callers=("plugin",))(self.plugin_volume)
-        self.op("pass_mount", args={"host_path": "string", "container_path": "string", "mode": ("string", False)}, **helper)(
-            self._helper(lambda h, host_path, container_path, mode="rw": h.pass_mount(host_path, container_path, mode)))
+        self.op("pass_mount", args={"host_path": "string", "container_path": "string", "mode": ("string", False)}, **helper)(self.pass_mount)
         self.op("pass_feature", args={"name": "string"}, **helper)(self._helper(lambda h, name: h.pass_feature(name)))
         self.op("pass_port", args={"container_port": "string", "host_port": ("string", False), "host_ip": ("string", False)},
                 **helper)(self._helper(lambda h, container_port, host_port="", host_ip="": h.pass_port(container_port, host_port, host_ip)))
@@ -324,8 +323,8 @@ class Sandbox(Service):
         self.op("host_stages", args={"run": "string", "wait": "integer"}, callers=("driver",))(self.host_stages)
         self.op("run_container", args={"run": "string", "tty": "boolean", "size": ("array", False), "start": ("object", False),
                                        "known": ("object", False)}, callers=("driver",), stream=True)(self.run_container)
-        self.op("runtime_ready", args={"env": ("object", False)}, callers=("driver",))(self.runtime_ready)
-        self.op("remove_container", args={"container": "string", "env": ("object", False)}, callers=("driver",))(self.remove_container)
+        self.op("runtime_ready", callers=("driver",))(self.runtime_ready)
+        self.op("remove_container", args={"container": "string"}, callers=("driver",))(self.remove_container)
         self.op("records", args={"op": "string", "args": ("object", False)}, callers=("driver",))(self.records)
         self.op("sweep", callers=("driver",), stream=True)(self.sweep)
         self.op("run_plugins", args={"run": "string"}, callers=("driver",))(self.run_plugins)
@@ -379,7 +378,7 @@ class Sandbox(Service):
         self.sessions = held.Sessions(self.dir, self.store, self.home, self.sign)
         self.sessions.restore()
         for run_id in sorted(tied - open_):
-            self._untie(run_id, dict(os.environ), threading.Event())
+            self._untie(run_id, threading.Event())
         threading.Thread(target=self._sweep_networks, daemon=True, name="networks").start()
 
     def _sweep_networks(self) -> None:
@@ -401,9 +400,10 @@ class Sandbox(Service):
         self.sessions.look()
 
     def serve(self) -> None:
-        """Until stop(); then what is known of the sessions saved, before the process ends (main())."""
+        """Until stop(); then what each holder was to be told handed on, and what is known of the sessions saved, before the process ends (main())."""
         super().serve()
         if self.sessions is not None:
+            self.sessions.hand_over(DRAIN)
             self.sessions.save()
 
     def stop(self, why: str = "asked to"):
@@ -538,12 +538,15 @@ class Sandbox(Service):
         call.said = lambda message: s.heard(q, message)
         try:
             yield {"from": start}
-            while not self.stopping.is_set() and not call.closed.is_set():
+            while not call.closed.is_set():
                 try:
                     message = q.get(timeout=LIVE)
                 except queue.Empty:
                     continue
                 if message is None:
+                    return
+                if isinstance(message, threading.Event):  # the daemon stops, and all that came before has gone (hand_over)
+                    message.set()
                     return
                 if isinstance(message, PortError):  # what the holder said last could not be kept
                     raise Error(message.kind, message.message)
@@ -736,7 +739,7 @@ class Sandbox(Service):
             drop_directory(page.get("short"))
         if job is None and run.id in self.ending:  # it waited for the job before it, which is still ending (SBX-26)
             printed.end()
-            self._untie(run.id, run.args.get("env"), run.untied)
+            self._untie(run.id, run.untied)
             self._finished(run)
             planned.drop(run.dir, waited=True)
             return
@@ -746,7 +749,7 @@ class Sandbox(Service):
     def _end(self, run, job, printed) -> None:
         self.ending[run.id] = run
         self.ended[run.id] = ended = threading.Event()
-        self._untie(run.id, run.args.get("env"), run.untied)  # SBX-14
+        self._untie(run.id, run.untied)  # SBX-14
 
         def end():
             run.untied.wait(UNTIE)
@@ -840,9 +843,8 @@ class Sandbox(Service):
         found = self._of_run(run, plugin, "page_command")
         if not found.state.get("mirror"):
             raise Error("not_found", f"page_command: run {run} has no mirror of its /workspace on this machine")
-        mirror = self._ask(found.args["env"], "volume.path", {"name": f"workspace/{run_id_of(found)}"})
         said = self.jobs.run("page-command", [plugin, name, *([] if arg is None else [arg])], caller=f"plugin:{plugin}@{run}",
-                             run=found, timeout=PAGE_COMMAND, input=json.dumps({"mirror": mirror}))
+                             run=found, timeout=PAGE_COMMAND)
         if not isinstance(said, dict) or "ok" not in said:
             raise Error("not_found", f"page_command: {said.get('not_found') if isinstance(said, dict) else said}")
         return said["ok"]
@@ -1048,7 +1050,7 @@ class Sandbox(Service):
     def _runs(self, run, name: str) -> bool:
         """Whether a container of that name runs. A runtime that does not answer has none that is known of: the run hears of it as it needs it."""
         try:
-            return self._ask(run.args["env"], "workload.inspect", {"name": name})["state"] == "running"
+            return self._ask("workload.inspect", {"name": name})["state"] == "running"
         except Error:
             return False
 
@@ -1057,37 +1059,56 @@ class Sandbox(Service):
         return [found["key"][0] for found in self.kept("record.list", collection="tied")
                 if found["key"] != [run.id] and name in (found.get("value") or {})]
 
-    def tied_elsewhere(self, run, name: str) -> bool:
+    def tied_elsewhere(self, run, name: str, gone=None) -> bool:
         """Whether the container of that name is another run's. One that has closed is waited for until its container is gone, LEAVING seconds at the
-        most: what removes that goes by the name too."""
+        most, or until `gone()`: this run closed, where nothing else is said."""
         until = time.monotonic() + LEAVING
         while others := self._others(run, name):
-            if any(other in self.runs for other in others) or run.closed.is_set() or time.monotonic() > until:
+            if any(other in self.runs for other in others) or (gone or run.closed.is_set)() or time.monotonic() > until:
                 return True
             time.sleep(0.1)
         return False
+
+    def _name(self, run, name: str, by: str, theirs: Error, over: Error) -> None:
+        """The name tied to the run's session before there is a container of it, so that of two runs that ask for one at once one has it (INST-147,
+        SBX-46) and whatever becomes of this daemon meanwhile it goes with the run: `theirs` where it is another's, `over` where the run closed."""
+        while True:
+            if self.tied_elsewhere(run, name):
+                raise over if run.closed.is_set() else theirs
+            with self.naming:
+                if self._others(run, name):  # another was first
+                    continue
+                with run.lock:
+                    if run.closed.is_set():
+                        raise over
+                    self._tie(run.id, {**self._tied(run.id), name: {"by": by, "mark": "none yet"}})
+                return
+
+    def _unname(self, run, name: str) -> None:
+        """Tied no more: there is no container of it."""
+        with run.lock:
+            if not run.closed.is_set():
+                self._tie(run.id, {n: e for n, e in self._tied(run.id).items() if n != name})
 
     def start_agents(self, run, workload: dict) -> None:
         """The run's agent container started, tied to the run's session first as each other container of it is (register_container), so that
         whatever becomes of this daemon meanwhile it goes with the run; one run's at a time (INST-147), and tied no more where it did not start:
         what is tied to a run is removed with it."""
-        name = workload["name"]
-        with self.naming:
-            if self._others(run, name):
-                raise sandbox.taken(name)
-            with run.lock:
-                if run.closed.is_set():
-                    raise Error("refused", "the run is over")
-                self._tie(run.id, {**self._tied(run.id), name: {"by": AGENTS, "mark": "none yet"}})
-        self._start(run, name, AGENTS, workload, Error("refused", "the run is over"))
+        name, over = workload["name"], Error("refused", "the run is over")
+        self._name(run, name, AGENTS, sandbox.taken(name), over)
+        self._start(run, name, AGENTS, workload, over)
 
     # --- the runtime (layer 2): SBX-11..SBX-16 --------------------------------------------------------
 
-    def _ask(self, env, op, args, **how):
-        """The port's answer, on the runtime `env` says and in this service's HOME, whose volumes and secrets are its own to
-        name; or its error as the wire's (RTM-04: its kinds are the wire's too)."""
+    def backend(self) -> Runtime:
+        """The port, on the runtime this service's own environment says, whatever a run's does (RTM-02), and in its HOME, whose volumes
+        and secrets are its own to name."""
+        return Runtime({**os.environ, "HOME": str(self.home)})
+
+    def _ask(self, op, args, **how):
+        """The port's answer, or its error as the wire's (RTM-04: its kinds are the wire's too)."""
         try:
-            return Runtime({**(os.environ if env is None else env), "HOME": str(self.home)}).ask(op, args, **how)
+            return self.backend().ask(op, args, **how)
         except PortError as e:
             raise Error(e.kind, e.message) from None
         except Overflow:
@@ -1100,18 +1121,23 @@ class Sandbox(Service):
             check(op, {} if args is None else args)
         except PortError as e:
             raise Error(e.kind, e.message) from None
+        if why := reach.refused(op, args or {}):  # SBX-51
+            raise Error("refused", f"{call.caller.identity} may not call runtime for {op} so: {op}: {why}")
         if op not in PORT:  # SBX-40
             raise Error("refused", f"{call.caller.identity} may not call runtime for {op}: a plugin or an agent has {', '.join(PORT)}")
         if op == "workload.run":
             self._its_own(call, "runtime: workload.run", args)
-        env, how = call.run.args["env"], {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
+            if self.tied_elsewhere(call.run, args["name"], lambda: hung_up(call.conn)):
+                raise self._not_theirs("runtime: workload.run", args["name"])
+            self._in_place(call.run, "runtime: workload.run", args)
+        how = {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
         if op == "workload.list":  # SBX-43: the run's own alone
             own, agents = {}, sandbox.container_name(self._plain(call.run))
             for name, entry in self._tied(call.run.id).items():
-                own.update(dict.fromkeys([entry["id"]] if isinstance(entry, dict) and entry.get("id") else self._ids(env, name, entry) if isinstance(entry, str) else []))
-            return [c for c in self._ask(env, op, args or {}) if c["id"] in own or c["name"] == agents]
+                own.update(dict.fromkeys([entry["id"]] if isinstance(entry, dict) and entry.get("id") else self._ids(name, entry) if isinstance(entry, str) else []))
+            return [c for c in self._ask(op, args or {}) if c["id"] in own or c["name"] == agents]
         if op not in REACH:
-            return self._ask(env, op, args, **how)
+            return self._ask(op, args, **how)
         name = args["name"]
         own = self._own(call.run, name)
         if own is None:
@@ -1119,32 +1145,57 @@ class Sandbox(Service):
                 return False
             raise nowhere(name)
         try:
-            return self._ask(env, op, {**args, "name": own}, **how)
+            return self._ask(op, {**args, "name": own}, **how)
         except Error as e:
             raise nowhere(name) if e.kind == "not_found" else e from None
 
-    def runtime_ready(self, call, env=None):
+    def runtime_ready(self, call):
         try:
-            self._ask(env, "runtime.info", {})
+            self._ask("runtime.info", {})
             return True
         except Error:
             return False
 
-    def remove_container(self, call, container, env=None):
-        return self._ask(env, "workload.remove", {"name": container})
+    def remove_container(self, call, container):
+        return self._ask("workload.remove", {"name": container})
+
+    @staticmethod
+    def _not_theirs(what: str, name: str) -> Error:
+        """SBX-46: in the same words whether there is such a container or not."""
+        return Error("refused", f"{what}: the container's name {name} is not the plugin's to use")
 
     def _its_own(self, call, what: str, workload: dict) -> None:
-        """A container a plugin or the agent starts names no network, which is the service's to give (SBX-40, NET-04), and
-        mounts no volume or secret but what it was handed (SBX-42). A `host_path` is not looked at, until part 4.4 takes it away."""
+        """A container a plugin or the agent starts has no name and no label by which the sandbox finds its own (SBX-46, SBX-51), names no network,
+        which is the service's to give (SBX-40, NET-04), and mounts no volume or secret but what it was handed (SBX-42), and no path of the host but
+        its run's sockets, until part 4.4 takes those away (SBX-50)."""
+        if reach.taken(workload["name"]):
+            raise self._not_theirs(what, workload["name"])
+        if label := reach.kept(workload.get("labels")):
+            raise Error("refused", f"{what}: labels: '{label}' is a label the sandbox keeps for itself")
         if workload.get("networks"):  # an empty list names none
             raise Error("refused", f"{what}: networks: a container's networks are the sandbox service's to give: ask for a way out "
                                    "with register_container's outbound")
         for mount in workload.get("mounts") or []:
             source = mount["source"]
-            named = source.get("volume") or source.get("secret")
-            if named and not self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
-                raise Error("refused", f"{what}: mounts: {who(call)} was not handed '{named}'"
-                                       f"{' to write to' if self.own.mounts(call.run, call.caller, source, True) else ''}")
+            if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
+                continue
+            if "host_path" in source:
+                raise self._no_socket(call, what, source["host_path"])
+            raise Error("refused", f"{what}: mounts: {who(call)} was not handed '{source.get('volume') or source.get('secret')}'"
+                                   f"{' to write to' if self.own.mounts(call.run, call.caller, source, True) else ''}")
+
+    @staticmethod
+    def _no_socket(call, what: str, path: str) -> Error:
+        """SBX-50: in the same words whether there is anything at the path or not."""
+        return Error("refused", f"{what}: mounts: {who(call)} may not mount '{path}': it is no directory of its run's sockets")
+
+    def _in_place(self, run, what: str, workload: dict) -> None:
+        """SBX-50, looked at once more right before the runtime is asked: a directory of the run's sockets may have been swapped for a link since.
+        The broker follows none either as it mounts it."""
+        for mount in workload.get("mounts") or []:
+            path = mount["source"].get("host_path")
+            if path is not None and self.own.sockets(run, path) is False:
+                raise Error("refused", f"{what}: mounts: '{path}' is no directory of the run's sockets any more")
 
     def register_container(self, call, spec):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
@@ -1163,7 +1214,7 @@ class Sandbox(Service):
         except PortError as e:
             raise Error(e.kind, f"register_container: {e.message}") from None
         self._its_own(call, "register_container", spec)
-        env, over = run.args["env"], Error("refused", f"{who_} may not register a container: its run's session has ended")
+        over = Error("refused", f"{who_} may not register a container: its run's session has ended")
         with self.turn_of(f"{run.id} {name}"):  # of two calls at once for one name the second finds what the first made of it
             with run.lock:
                 if run.closed.is_set():
@@ -1172,9 +1223,17 @@ class Sandbox(Service):
                 if before is not None and _by(before) != who_:
                     raise Error("refused", f"register_container: the container {name} is {_by(before)}'s")
             if before is not None:  # one that cannot be removed stays tied
-                self._removed(env, name, before)
+                self._removed(name, before)
+            else:
+                self._name(run, name, who_, self._not_theirs("register_container", name), over)
+            networks = {}
+            if outbound:
+                try:
+                    networks = {"networks": [{"name": self.own.network(run, name)}]}
+                except Error:
+                    self._unname(run, name)
+                    raise
             try:
-                networks = {"networks": [{"name": self.own.network(run, name)}]} if outbound else {}
                 self._start(run, name, who_, {**spec, **networks}, over)
             except Error:
                 if outbound:
@@ -1191,37 +1250,38 @@ class Sandbox(Service):
         """The container started and tied to the run's session, first by its mark, so that whatever becomes of this daemon meanwhile it is removed with
         the run; tied no more where it did not start. `over`, and no container left, where the run ended meanwhile: what its end removed may not have
         had this one yet."""
-        env, mark = run.args["env"], secrets.token_hex(16)
+        mark = secrets.token_hex(16)
 
         def tie(entry) -> None:
             with run.lock:
                 if not run.closed.is_set():
-                    self._tie(run.id, {**{n: e for n, e in self._tied(run.id).items() if n != name}, **({name: entry} if entry else {})})
+                    self._tie(run.id, {**self._tied(run.id), name: entry})
         tie({"by": by, "mark": mark})
         try:
-            self._ask(env, "workload.run", {**spec, "labels": {**(spec.get("labels") or {}), TIED: mark}})
+            self._in_place(run, "register_container" if by != AGENTS else "the run's container", spec)
+            self._ask("workload.run", {**spec, "labels": {**(spec.get("labels") or {}), TIED: mark}})
         except Error:
-            tie(None)
+            self._unname(run, name)
             raise
-        started = self._ids(env, name, {"by": by, "mark": mark})
+        started = self._ids(name, {"by": by, "mark": mark})
         if run.closed.is_set():
             for cid in started:
-                self._ask(env, "workload.remove", {"name": cid})
+                self._ask("workload.remove", {"name": cid})
             raise over
         if started:  # else it has ended, and is gone, by now
             tie({"by": by, "id": started[0]})
 
-    def _ids(self, env, name: str, entry) -> list[str]:
+    def _ids(self, name: str, entry) -> list[str]:
         """The container that `entry` of the record is of, by its id: none where there is none, or its start was cut short before there was one."""
         if isinstance(entry, dict):
-            return [entry["id"]] if entry.get("id") else [c["id"] for c in self._ask(env, "workload.list", {"labels": {TIED: entry["mark"]}})]
+            return [entry["id"]] if entry.get("id") else [c["id"] for c in self._ask("workload.list", {"labels": {TIED: entry["mark"]}})]
         # What a daemon of before stage 4's part 4.3a started, for a session that runs on: its record has the name alone. The services' containers,
         # which came with that part, have the label their compose file gives them.
-        return [c["id"] for c in self._ask(env, "workload.list", {}) if c["name"] == name and "claude-sandbox.log" not in c["labels"]]
+        return [c["id"] for c in self._ask("workload.list", {}) if c["name"] == name and "claude-sandbox.log" not in c["labels"]]
 
-    def _removed(self, env, name: str, entry) -> None:
-        for cid in self._ids(env, name, entry):
-            self._ask(env, "workload.remove", {"name": cid})
+    def _removed(self, name: str, entry) -> None:
+        for cid in self._ids(name, entry):
+            self._ask("workload.remove", {"name": cid})
 
     def _own(self, run, name: str) -> str | None:
         """What to ask the port for where the run's code names a container: the id of one tied to its session, or its agent's container, whose name
@@ -1231,7 +1291,7 @@ class Sandbox(Service):
             return entry["id"]
         if name == sandbox.container_name(self._plain(run)):
             return name
-        return next(iter(self._ids(run.args["env"], name, entry)), None) if isinstance(entry, str) else None
+        return next(iter(self._ids(name, entry)), None) if isinstance(entry, str) else None
 
     def _tied(self, run_id: str) -> dict:
         found = self.kept("record.get", collection="tied", key=[run_id])
@@ -1240,7 +1300,7 @@ class Sandbox(Service):
     def _tie(self, run_id: str, tied: dict) -> None:
         self.kept("record.put", collection="tied", key=[run_id], value=tied)
 
-    def _untie(self, run_id: str, env, done: threading.Event) -> None:
+    def _untie(self, run_id: str, done: threading.Event) -> None:
         """SBX-14, SBX-15: every container tied to the run's session removed, at once and side by side, tried
         again where the runtime does not answer; the record of them gone once they are. `done` is set
         then, or after UNTIE seconds."""
@@ -1258,7 +1318,7 @@ class Sandbox(Service):
         def remove(name):
             for attempt in range(UNTIES):
                 try:
-                    self._removed(env, name, tied[name])
+                    self._removed(name, tied[name])
                     return
                 except Error as e:
                     self.log.debug(f"run {run_id}: removing its container {name} failed: {e.message}")
@@ -1362,6 +1422,19 @@ class Sandbox(Service):
             raise Error("bad_request", str(e)) from None
         return {"dir": str(folder)}
 
+    def pass_mount(self, call, host_path, container_path, mode="rw"):
+        """SBX-50: a directory of the run's sockets, mounted in the run's container."""
+        run, spec = self._run(call, "pass_mount")
+        with run.lock:
+            if not self.own.sockets(run, host_path):
+                raise self._no_socket(call, "pass_mount", host_path)
+            try:
+                Passing(spec, who(call), run.args["env"]).pass_mount(host_path, container_path, mode)
+            except Die as e:
+                raise Error("bad_request", str(e)) from None
+            self._keep(run, spec)
+        return None
+
     @staticmethod
     def _directory(call, container_dir: str) -> str:
         if not container_dir.startswith("/") or ":" in container_dir or "\0" in container_dir:
@@ -1405,7 +1478,7 @@ class Sandbox(Service):
     def sibling_pass(self, call, helper=None, args=()):
         """What the helper would hand the sandbox, handed a container beside it; of a volume or files as those ops do, whose
         answer it is."""
-        ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files}
+        ops = {"pass_volume": self.pass_volume, "pass_files": self.pass_files, "pass_mount": self.pass_mount}
         if helper not in ops:
             return self._helper(lambda h: h.sibling_pass(helper, *args))(call)
         run, spec = self._run(call, "sibling_pass")
@@ -1414,9 +1487,15 @@ class Sandbox(Service):
         with run.lock:
             if spec.owner is None or not spec.owner.siblings:
                 raise Error("bad_request", "sibling_pass is for a plugin's host stage.")
+            new = spec.owner.key not in spec._sibling_own
             spec._sibling_own.add(spec.owner.key)
-            with spec.for_siblings():
-                return ops[helper](call, **named)
+            try:
+                with spec.for_siblings():
+                    return ops[helper](call, **named)
+            except Error:
+                if new:  # refused: as if it had not been asked
+                    spec._sibling_own.discard(spec.owner.key)
+                raise
 
     def pass_data_dir(self, call, container_dir, read_only=False):
         """SBX-09: the run's project's data, a volume, made where it is missing, one there left as it is, and mounted at
@@ -1430,7 +1509,7 @@ class Sandbox(Service):
         with run.lock:
             volume = data_volume(name)
             try:
-                self._ask(run.args["env"], "volume.create", {"name": volume})
+                self._ask("volume.create", {"name": volume})
             except Error as e:
                 raise Error(e.kind, f"pass_data_dir: {e.message}") from None
             spec.add_data_dir(volume, container_dir, bool(read_only))

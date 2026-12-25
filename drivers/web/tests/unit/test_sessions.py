@@ -395,7 +395,7 @@ def test_a_sessions_events_are_its_snapshot_as_this_server_shows_it_then_what_fo
     assert next(following) == {"event": {"type": "notice", "text": "Cloned"}}
     with holds.all.lock:
         real._end(0)
-    assert list(following) == [{"event": {"type": "exit", "code": 0}}, {"end": True}]
+    assert list(following) == [{"event": {"type": "undelivered", "id": "u1"}}, {"event": {"type": "exit", "code": 0}}, {"end": True}]
     stream.close()
     stream.close()  # a tab closed after its session ended
 

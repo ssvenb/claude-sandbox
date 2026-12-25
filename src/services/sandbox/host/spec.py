@@ -27,7 +27,6 @@ import base64
 import contextlib
 import re
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from common.host import Die
 
@@ -330,17 +329,15 @@ class Passing:
         self.spec.add(secret_entry(secret, container_dir))
 
     def pass_mount(self, host_path, container_path: str, mode: str = "rw") -> None:
-        """`host_path` mounted at `container_path` (ro or rw). Where the broker runs, the host path
-        must be yours, under your home, /tmp, /var/tmp or /run/user/<uid>, with no symlink on the way."""
+        """`host_path` mounted at `container_path` (ro or rw): one of the directories the services made for the run's sockets, the sandbox
+        service refuses any other (SBX-50), whether it is there or not."""
         host_path, container_path = str(host_path), str(container_path)
-        if not Path(host_path).exists():
-            raise Refused(f"{self.who} wants to mount '{host_path}', which does not exist.")
         if mode not in ("ro", "rw"):
             raise Refused(f"{self.who}: pass_mount's mode is ro or rw, not '{mode}'.")
         if not container_path.startswith("/") or ":" in container_path:
             raise Refused(f"{self.who}: '{container_path}' is not an absolute path without ':'.")
+        self._tell("pass_mount", host_path=host_path, container_path=container_path, mode=mode)  # refused: nothing is added here
         self.spec.add(f"mount:{mode}:{container_path}:{host_path}")
-        self._tell("pass_mount", host_path=host_path, container_path=container_path, mode=mode)
 
     def pass_feature(self, name: str) -> None:
         """What the container may do beyond the ordinary, from a closed list: tun (a tun device and

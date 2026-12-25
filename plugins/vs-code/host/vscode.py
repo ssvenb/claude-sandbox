@@ -7,7 +7,7 @@ VS Code in a browser is a shell, and the folder it opens is the agent's: its .vs
 .git/config run code once trusted or used. So it runs in a container of its own (../vscode.Dockerfile),
 one for each run, not on this machine: as you (so the mirror stays yours), with no capabilities, no
 network, and nothing mounted but that run's mirror, the plugin's own volumes for the run (SBX-37), the settings
-that keep workspace trust on (a read-only secret, WEB-114) and the socket's directory. Its terminal, tasks and git are a
+that keep workspace trust on and this program (a read-only secret each, WEB-114) and the socket's directory. Its terminal, tasks and git are a
 shell in there. It runs without a connection token: the web server's tunnel is the only way in,
 behind its guard (and a token would not survive anyway: the server refuses its token cookie on any
 navigation another origin started).
@@ -35,10 +35,10 @@ USER_DIR = "/data/data/User"
 # another; and what VS Code itself writes in the settings' folder: its extensions' storage and the files' history.
 VOLUMES = {"data": "/data", "server": "/data/data", "global-storage": f"{USER_DIR}/globalStorage",
            "workspace-storage": f"{USER_DIR}/workspaceStorage", "history": f"{USER_DIR}/History"}
+PROGRAM_DIR = "/opt/vscode"  # this program, a secret the plugin's hook passed too
 FOLDER = "/workspace"
 IMAGE = "claude-sandbox-vscode"
 LOOK = 2  # seconds between two looks at whether the container still runs
-HERE = Path(__file__).resolve().parent
 
 
 def data(data):
@@ -63,10 +63,6 @@ def name(run_id):
     return f"{IMAGE}-{os.getuid()}-{run_id}"
 
 
-def bind(source, target, readonly=False):
-    return {"source": {"host_path": str(source)}, "target": str(target), "readonly": readonly}
-
-
 def volume(name, target, readonly=False):
     return {"source": {"volume": name}, "target": str(target), "readonly": readonly}
 
@@ -75,19 +71,21 @@ def run(sandbox, run_id, workload):
     """The run's VS Code container, a workload of the runtime port. The mirror is its /workspace, as it is the agent's, and the
     folder it opens; the socket keeps its path, so WEB_SOCKET means the same in there."""
     sockets = os.path.dirname(os.environ["WEB_SOCKET"])
-    # Of what the plugin passed for it, its settings alone: the project's data, in there too, is none of its business (WEB-142).
-    settings = next((m for m in workload(sandbox.plugin_spec(["vs-code"]))["mounts"] if m["target"] == USER_DIR and m["readonly"]), None)
-    if settings is None:  # never without them: VS Code would ask to trust the folder
+    # Of what the plugin passed for it, its settings and its program alone: the project's data, in there too, is none of its business (WEB-142).
+    passed = {m["target"]: m for m in workload(sandbox.plugin_spec(["vs-code"]))["mounts"] if m["target"] in (USER_DIR, PROGRAM_DIR) and m["readonly"]}
+    if USER_DIR not in passed:  # never without them: VS Code would ask to trust the folder
         sys.exit("vscode.py: the run was not handed VS Code's settings")
+    # A run whose hook ran before stage 4's part 4.3b1 passed no program: its container gets it on its command line.
+    program = [f"{PROGRAM_DIR}/vscode.py"] if PROGRAM_DIR in passed else ["-c", Path(__file__).read_text()]
     return {"name": name(run_id), "image": IMAGE, "cleanup": True, "reaper": True,
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True,
             "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"],
                     "WEB_FOLDER": FOLDER},
             "mounts": [*(volume(sandbox.plugin_volume(v), at) for v, at in VOLUMES.items()),
-                       settings,
+                       *passed.values(),
                        volume(sandbox.workspace_mirror(), FOLDER),
-                       bind(sockets, sockets), bind(HERE, "/opt/vscode", readonly=True)],
-            "args": ["python3", "/opt/vscode/vscode.py", "--serve"]}
+                       {"source": {"host_path": sockets}, "target": sockets, "readonly": False}],
+            "args": ["python3", *program, "--serve"]}
 
 
 def ended(sandbox, container):
@@ -109,14 +107,15 @@ def main(argv):
     run_id = os.environ.get("WEB_RUN_ID", "")
     if not re.fullmatch(r"[0-9a-f]{6}", run_id):
         sys.exit(f"vscode.py: no run id in WEB_RUN_ID ({run_id!r})")
-    sys.path.insert(0, str(HERE.parents[2] / "src"))
+    here = Path(__file__).resolve().parent
+    sys.path.insert(0, str(here.parents[2] / "src"))
     from common.host import say
     from interfaces.service.host.client import Error
     from interfaces.service.host.helpers import workload
     from interfaces.service.host.sandbox import RunSandbox
     try:
         sandbox = RunSandbox.own()
-        built = sandbox.runtime("image.build", {"name": IMAGE, "recipe": (HERE.parent / "vscode.Dockerfile").read_text()})
+        built = sandbox.runtime("image.build", {"name": IMAGE, "recipe": (here.parent / "vscode.Dockerfile").read_text()})
         if built["exit"]:
             say(built["output"], file=sys.stderr)
             sys.exit(f"vscode.py: the image {IMAGE} did not build")

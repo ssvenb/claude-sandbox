@@ -14,7 +14,7 @@ import time
 from common.host import SANDBOX, Repeated, warning
 from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, HOST_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL,
                                       OWNER, inputs as image_inputs, tag as image_tag)
-from orchestration.host.runtime import NotFound, PortError, Runtime
+from orchestration.host.runtime import NotFound, PortError
 from services.interface.wire import Error
 from services.sandbox.host.spec import workload
 
@@ -205,7 +205,7 @@ class Carried:
             self.changed.notify_all()
 
     def ask(self, op: str, args: dict, **how):
-        return self.service._ask(self.run.args["env"], op, args, **how)
+        return self.service._ask(op, args, **how)
 
     # --- what its asker hears ----------------------------------------------------------------------------------------
 
@@ -298,7 +298,7 @@ class Carried:
     def _started(self) -> int:
         """The container started: 0, or the exit status of its image's build."""
         env = self.run.args["env"]
-        self.tell(f"🐳 Docker: {Runtime(env).describe()}\n".encode())
+        self.tell(f"🐳 Docker: {self.service.backend().describe()}\n".encode())
         with self.run.lock:
             handed, build = workload(self.spec.entries), list(self.spec.build)
         status = image(self.ask, env, build, self.service.known, self.tell, self.gone)

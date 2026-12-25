@@ -74,8 +74,9 @@ export type ChatEvent = { side?: string } & (
   | { type: 'boot'; text: string }
   | { type: 'hello'; agent: string }
   | ({ type: 'ready' } & AgentInfo)
-  | { type: 'user'; text: string; id?: string; images?: Picture[]; files?: string[]; queued?: boolean; nonce?: string }
-  | { type: 'sent'; id: string }
+  | { type: 'user'; text: string; id?: string; images?: Picture[]; files?: string[]; queued?: boolean; undelivered?: boolean; nonce?: string }
+  /** The agent has the user's message `id`, which was `queued` until then; the session ended without its having it. */
+  | { type: 'sent' | 'undelivered'; id: string }
   | { type: 'text' | 'delta'; id: string; kind?: 'text' | 'thinking'; text: string; parent?: string }
   | { type: 'tool'; id: string; name?: string; title?: string; input?: ToolInput; parent?: string; done?: boolean; output?: unknown; error?: boolean; partial?: boolean }
   | { type: 'result'; id: string; output?: unknown; error?: boolean; done?: boolean; partial?: boolean }

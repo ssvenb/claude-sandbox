@@ -70,7 +70,7 @@ def test_commands_are_each_json_line_of_stdin_until_it_closes():
                        "await new Promise(r => setTimeout(r, 50)); console.log('closed');",
                        stdin='{"n": 1}\nnot json\n"a string"\nnull\n{"boom": true}\n{"n": 2}\n')
     assert out == ["1", "2", "closed"]  # what is no command object is ignored
-    assert events == [{"type": "notice", "level": "error", "text": "it broke"}]
+    assert events == [{"type": "got", "n": 1}, {"type": "got", "n": 2}, {"type": "notice", "level": "error", "text": "it broke"}]
 
 
 def test_a_question_waits_for_its_answer_and_is_settled_once():

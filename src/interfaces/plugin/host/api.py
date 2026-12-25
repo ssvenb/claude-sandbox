@@ -227,7 +227,7 @@ class Api:
         self.filters.append(["map", _filter(self.name, "map", filter)])
 
     def command(self, name: str, argv):
-        """A command run for a run, a job of its executor's (SBX-22), in its checkout (its mirror) when the plugin's
+        """A command run for a run, a job of its executor's (SBX-22), in an empty directory (MIR-07), when the plugin's
         page code asks (PLG-32), the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
         first, a path relative to the plugin's directory where it has a slash in it; a last `{arg}`
         stands for the page's argument, which a command without one is refused."""

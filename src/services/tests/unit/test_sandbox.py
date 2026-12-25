@@ -69,13 +69,16 @@ class Service:
     def tied_elsewhere(self, run, name):
         return self.elsewhere
 
+    def backend(self):
+        return NS(describe=lambda: "a stand-in")
+
     def save(self, run):
         self.saved.append(run.state.get("container"))
 
     def start_agents(self, run, workload):
-        self._ask(None, "workload.run", workload)
+        self._ask("workload.run", workload)
 
-    def _ask(self, env, op, args, said=None, gone=None):
+    def _ask(self, op, args, said=None, gone=None):
         name = "built" if args.get("built") else op.split(".")[1]
         self.calls.append((name, args))
         fails = self.fails.get(op)
@@ -108,7 +111,6 @@ class Service:
 
 @pytest.fixture
 def service(monkeypatch):
-    monkeypatch.setattr(sandbox, "Runtime", lambda env: NS(describe=lambda: "a stand-in"))
     monkeypatch.setattr(sandbox, "AGAIN", 0.01)
     return Service()
 

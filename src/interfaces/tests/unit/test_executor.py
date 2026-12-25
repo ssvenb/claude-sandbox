@@ -57,7 +57,7 @@ elif kind == "user-tree":
     left = int(args[0])
     while left:
         left -= os.write(1, b"x" * min(left, 65536))
-elif kind == "suggest":
+elif kind in ("suggest", "gives"):
     what, arg = args
     if what == "say":
         said = {"args": args, "env": dict(os.environ), "sid": os.getsid(0) == os.getpid(), "cwd": os.getcwd(), "input": sys.stdin.read()}
@@ -218,7 +218,7 @@ def test_a_job_with_an_environment_has_that_one_alone_and_the_executors_debug(wo
     handed none; LOG-13: debug on in the service's unit is debug on in its jobs."""
     _, service = world(f"executor@{RUN}", "credentials", SEEN="the executor's", CLAUDE_SANDBOX_LOG="debug")
     env = {"PATH": os.environ["PATH"], "MARKS": world.env["MARKS"], "OF_THE_RUN": "yes", "SANDBOX_SERVICE_TOKEN": "a stale one"}
-    out = json.loads(service.over(service.start("suggest", "say", "0", env=env))["out"])
+    out = json.loads(service.over(service.start("gives", "say", "0", env=env))["out"])
     mine = {k: v for k, v in out["env"].items() if k != "LC_CTYPE"}  # Python's own, of a job started in the C locale
     assert mine == {"PATH": env["PATH"], "MARKS": env["MARKS"], "OF_THE_RUN": "yes", "CLAUDE_SANDBOX_LOG": "debug"}
 
@@ -297,7 +297,7 @@ def test_SVC_43_a_copy_has_a_limit_of_its_own_and_is_passed_on_as_the_service_ta
     """user-tree: past what any other job may print; no more of it held here than HELD while the service takes none."""
     monkeypatch.setattr(executor, "LIMIT", 1000)
     monkeypatch.setattr(executor, "HELD", 100_000)
-    _, service = world()
+    _, service = world(name="agent")
     said = service.over(service.start("user-tree", "3000000"))
     assert said["exit"] == 0 and len(said["out"]) == 3_000_000
     monkeypatch.setitem(executor.KINDS, "user-tree", executor.KINDS["user-tree"]._replace(limit=1_000_000))

@@ -54,10 +54,10 @@
   .boot.quiet[open] { border-color: var(--rule); background: var(--sunk); }
   .boot.quiet[open] > summary { padding: 9px 14px; }
 
-  /* What you said: set off to the right, on the lamp's wash. Still waiting for the sandbox: dashed. */
+  /* What you said: set off to the right, on the lamp's wash. Still waiting for the agent, or never delivered to it: dashed. */
   .you { align-self: flex-end; max-width: min(86%, 640px); padding: 9px 14px; border-radius: 16px 16px 4px 16px;
          background: var(--lamp-wash); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .you.queued { background: transparent; border: 1px dashed var(--muted); }
+  .you.queued, .you.undelivered { background: transparent; border: 1px dashed var(--muted); }
   .you .shots { margin: 2px 0 6px; justify-content: flex-end; }
   .you .shots:last-child { margin-bottom: 2px; }
   .you .shots img { height: 96px; max-width: 220px; }
@@ -71,6 +71,7 @@
   .you .alert svg { width: 18px; height: 18px; display: block; --panel: var(--page); }
   .sent-state { align-self: flex-end; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px;
                 margin-top: -9px; max-width: min(86%, 640px); color: var(--muted); font-size: 12px; animation: rise .2s ease-out; }
+  .sent-state.undelivered { color: var(--fail); }
   .sent-state .why { color: var(--fail); overflow-wrap: anywhere; }
   .sent-state .why b { font-weight: 600; }
   .sent-state .pill { color: var(--fail); border-color: color-mix(in srgb, var(--fail) 40%, transparent); }

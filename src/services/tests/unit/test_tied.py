@@ -254,7 +254,7 @@ def test_SBX_43_any_other_container_is_answered_as_one_that_is_not_there_and_ask
     p, other = daemon.open(), daemon.open("ffffff-00000000")
     p.register_container(SPEC)
     other.register_container({**SPEC, "name": "theirs"})
-    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": dict(runtime.there["demo"])})  # with the label of one it has itself
+    p.runtime("workload.run", {**SPEC, "name": "untied", "labels": {"claude-sandbox.probe": "x"}})
     runtime.there["stack-agent-1"] = {"claude-sandbox.log": ""}
     before, asked, looked = dict(runtime.there), len(runtime.asked), len(runtime.looked)
     assert told(p, name) == NOWHERE

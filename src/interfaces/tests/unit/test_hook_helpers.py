@@ -108,7 +108,6 @@ def test_PLG_70_files_of_no_name_no_text_or_too_large_are_refused_before_they_ar
     (lambda h: h.pass_mount(os.environ["HOME"], "/data", "shared"), "Plugin 'demo': pass_mount's mode is ro or rw, not 'shared'"),
     (lambda h: h.pass_mount(os.environ["HOME"], "data"), "'data' is not an absolute path without ':'"),
     (lambda h: h.pass_mount(os.environ["HOME"], "/a:b"), "'/a:b' is not an absolute path without ':'"),
-    (lambda h: h.pass_mount("/no/such/path", "/x"), "Plugin 'demo' wants to mount '/no/such/path'"),
     (lambda h: h.pass_value("X", "a\0b"), "Plugin 'demo': a value handed the sandbox holds no NUL"),
     (lambda h: h.after_host_stages("nope"), "Plugin 'demo': after_host_stages takes a function"),
     (lambda h: h.on_exit(None), "Plugin 'demo': on_exit takes a function"),

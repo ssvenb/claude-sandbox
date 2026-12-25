@@ -75,7 +75,7 @@ def test_claude_starts_on_the_projects_model_named_as_the_picker_names_it(tmp_pa
 def test_claude_is_started_as_the_terminal_would_and_its_messages_become_chat_events(tmp_path, bridge):
     b = bridge("claude", tmp_path, CLAUDE_TURN, AGENT_PROMPT="Brief.", CLAUDE_EFFORT="high")
     ready = b.until(lambda e: e["type"] == "ready")
-    assert b.events[0] == {"type": "hello", "agent": "claude"}
+    assert b.events[0] == {"type": "hello", "agent": "claude", "confirms": True}
     assert (ready["version"], ready["effort"], ready["account"]) == ("1.2.3", "high", "someone@example.com")
     assert ready["models"] == [{"id": "test", "name": "Test", "description": "Test 1 · Everyday"}]  # no `default` row
     assert ready["efforts"] == ["low", "medium", "high", "xhigh", "max"]  # the composer's dropdowns (WEB-213, WEB-214)
@@ -361,7 +361,7 @@ def test_copilot_chat_is_given_the_plugins_mcp_servers_as_its_terminal_is(tmp_pa
 def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_events(tmp_path, bridge):
     b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_PROMPT="Brief.")
     ready = b.until(lambda e: e["type"] == "ready")
-    assert b.events[0] == {"type": "hello", "agent": "copilot"}
+    assert b.events[0] == {"type": "hello", "agent": "copilot", "confirms": True}
     assert (ready["version"], ready["model"], ready["effort"]) == ("4.5.6", "gpt-test", "low")
     assert ready["models"] == [{"id": "gpt-test", "name": "GPT Test", "description": "1× premium requests", "efforts": ["low", "high"]}]
     assert ready["efforts"] == ["low", "high"]  # the model's own (WEB-214)

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { Entry as Record, OverRecord, YouRecord } from '../../lib/transcript';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
@@ -9,12 +9,26 @@ import { Markdown } from './Markdown';
 import { Question } from './Question';
 import { ToolCall } from './ToolCall';
 
+const WAITS = 2000;  // milliseconds a message has to reach the agent before it is shown as waiting (WEB-333)
+
+/** Whether what waits since `since` (undefined: it does not) has done so for WAITS. */
+function useLate(since: number | undefined): boolean {
+  const [late, setLate] = useState<number>();
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = setTimeout(() => setLate(since), Math.max(0, since + WAITS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [since]);
+  return since !== undefined && (since === 0 || late === since);
+}
+
 /** What you said, with the pictures that went along. On its way to the server: faint, a ring
  *  turning under it. Could not be sent: marked, and why, with a way to send it again or change it.
- *  Still waiting for the sandbox: dashed. */
+ *  Still waiting for the agent, or never delivered to it: dashed, and said so under it. */
 function UserMessage({ message: m }: { message: YouRecord }) {
   const { resend, edit } = useChatActions();
-  const state = m.failed !== undefined ? 'failed' : m.sending ? 'sending' : m.queued ? 'queued' : '';
+  const late = useLate(m.queued ? m.since : undefined);
+  const state = m.failed !== undefined ? 'failed' : m.sending ? 'sending' : m.undelivered ? 'undelivered' : late ? 'queued' : '';
   return (
     <>
       <div className={'you' + (state && ' ' + state)}>
@@ -23,6 +37,8 @@ function UserMessage({ message: m }: { message: YouRecord }) {
         {m.text}
       </div>
       {state === 'sending' && <div className="sent-state sending" role="status"><Spin />Sending…</div>}
+      {state === 'queued' && <div className="sent-state" role="status">Waiting</div>}
+      {state === 'undelivered' && <div className="sent-state undelivered" role="status">Not delivered</div>}
       {state === 'failed' && (
         <div className="sent-state failed" role="alert">
           <span className="why"><b>Not sent</b>{m.failed && <> · {m.failed}</>}</span>

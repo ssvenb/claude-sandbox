@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import types
 
@@ -19,16 +20,21 @@ def test_vs_code_has_the_core_mirror_the_runs_workspace(sb, hosted):
     assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
 
 
-def test_WEB_114_vs_codes_settings_are_files_for_its_container_alone(sb, hosted):
-    """A secret of the sandbox service's, which the plugin's page server finds in plugin_spec: none in the run's container."""
+def test_WEB_114_vs_codes_settings_and_its_program_are_files_for_its_container_alone(sb, hosted):
+    """Secrets of the sandbox service's, which the plugin's page server finds in plugin_spec: none in the run's container."""
     from support.stages import handed
     sb.config({"plugins": {"vs-code": {"enabled": True}}})
     s = hosted("vs-code")
-    [(folder, files)] = handed(s.spec.siblings, s.env).items()
-    assert folder == "/data/data/User" and list(files) == ["settings.json"]
+    found = handed(s.spec.siblings, s.env)
+    assert list(found) == ["/data/data/User", "/opt/vscode"]
+    assert list(found["/opt/vscode"]) == ["vscode.py"]
+    program = found["/opt/vscode"]["vscode.py"]
+    assert (program if isinstance(program, str) else program.decode()) == (REPO / "plugins/vs-code/host/vscode.py").read_text()
+    files = found["/data/data/User"]
+    assert list(files) == ["settings.json"]
     assert json.loads(files["settings.json"]) == {"security.workspace.trust.enabled": True, "security.workspace.trust.startupPrompt": "never",
                                                   "security.workspace.trust.banner": "always"}
-    assert not any(e.startswith("secret:/data") for e in s.spec.entries)
+    assert not any(e.startswith("secret:") for e in s.spec.entries)
 
 
 def test_vs_code_opens_the_runs_mirror_in_vs_code(sb, viewed):
@@ -46,11 +52,12 @@ def vscode():
 
 
 SETTINGS = "secret:/data/data/User:sandbox/r-1"  # as plugin_spec has what the plugin passed for the containers beside the sandbox
+PROGRAM = "secret:/opt/vscode:sandbox/r-2"
 
 
 class Handing:
     """The sandbox service as the page server asks it for what it mounts: `.spec` plugin_spec's answer."""
-    spec = ["volume:ro:/data:data/proj", SETTINGS, "volume:ro:/x:plugin/vs-code/0a1b2c/x"]
+    spec = ["volume:ro:/data:data/proj", SETTINGS, PROGRAM, "volume:ro:/x:plugin/vs-code/0a1b2c/x"]
 
     def plugin_spec(self, names):
         assert names == ["vs-code"]
@@ -79,7 +86,7 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/data/data/User/History": (f"{own}/history", False),
         "/workspace": ("workspace/0a1b2c", False),  # this run's mirror alone
         "/tmp/sandbox-x/socket": ("/tmp/sandbox-x/socket", False),  # not the log next to it
-        "/opt/vscode": (str(REPO / "plugins/vs-code/host"), True)}  # and not the project's data (WEB-142)
+        "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's (SBX-50), and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
     assert "networks" not in request and "outbound" not in request  # none (NET-04)
@@ -88,6 +95,26 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
     assert request["env"]["WEB_SOCKET"] == "/tmp/sandbox-x/socket/socket" and request["env"]["WEB_FOLDER"] == "/workspace"
     from orchestration.host import runtime
     runtime.check("workload.run", request)  # a workload the port takes
+
+
+def test_vscode_of_a_run_whose_hook_passed_no_program_gets_it_on_its_command_line(monkeypatch, vscode):
+    """A session that ran through the update to stage 4's part 4.3b1: its hook ran before, and no path of the host is mounted any more (SBX-50)."""
+    from interfaces.service.host.helpers import workload
+    monkeypatch.setenv("WEB_SOCKET", "/tmp/s/socket")
+    monkeypatch.setenv("WEB_BASE", "/b")
+    sandbox = Handing()
+    sandbox.spec = [SETTINGS]
+    request = vscode.run(sandbox, "0a1b2c", workload)
+    assert [m["source"] for m in request["mounts"] if "host_path" in m["source"]] == [{"host_path": "/tmp/s"}]
+    assert "/opt/vscode" not in [m["target"] for m in request["mounts"]]
+    first, flag, program, serve = request["args"]
+    assert (first, flag, serve) == ("python3", "-c", "--serve")
+    if os.getuid() == 0:
+        return  # it would make /data here
+    # What is handed over runs, up to its /data, which is its container's.
+    done = subprocess.run([sys.executable, flag, program, serve], capture_output=True, text=True, timeout=30,
+                          env={"PATH": "/none", "HOME": "/none", "WEB_SOCKET": "/tmp/s/socket", "WEB_BASE": "/b"})
+    assert done.returncode == 1 and re.search(r"PermissionError.*'/data'", done.stderr), done.stderr
 
 
 @pytest.mark.parametrize("spec", [[], ["volume:ro:/data:data/proj"], ["volume:rw:/data/data/User:plugin/vs-code/0a1b2c/x"]])

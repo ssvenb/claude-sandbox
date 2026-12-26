@@ -324,13 +324,14 @@ def test_STK_19_an_install_after_the_update_ends_no_session(before):
     assert "/workspace" not in done.stdout, done.stdout[-1500:]
 
 
-STOPS = {"no Docker broker": lambda u: u.stack.env.update(CLAUDE_SANDBOX_BROKER=str(u.tmp / "none.sock")), "a compose file of before": lambda u: setattr(u.stack, "template", u.stack.template - 1), "an older engine": lambda u: setattr(u.stack, "engine", "27.5.1"),
+STOPS = {"no Docker broker": lambda u: u.stack.env.update(CLAUDE_SANDBOX_BROKER=str(u.tmp / "none.sock")), "no compose file": lambda u: setattr(u.stack, "template", None),
+         "a compose file of before": lambda u: setattr(u.stack, "template", u.stack.template - 1), "an older engine": lambda u: setattr(u.stack, "engine", "27.5.1"),
          "a build that fails": lambda u: u.stack.fails.update({"image.build": {"exit": 1}}), "no lingering": lambda u: u.linger("no")}
 
 
 @pytest.mark.parametrize("why", STOPS)
 def test_STK_19_an_install_that_stops_before_the_image_is_built_ends_no_session(before, why):
-    """STK-19 ("once the host image is built"), STK-09, STK-15, STK-05, SVC-04: install.sh stops, for each reason it may have before there is a new image: exit status 1, no session was told to stop, and the sandbox service's unit of before is as it was."""
+    """STK-19 ("once the host image is built"), STK-09 ("before it ends a session"), STK-15, STK-05, SVC-04: install.sh stops, for each reason it may have before there is a new image: exit status 1, no session was told to stop, and the sandbox service's unit of before is as it was."""
     units, old = with_units(before), OfBefore(before, 2)
     STOPS[why](before)
     done = before.go()

@@ -3,7 +3,7 @@
 `web-settings.smt2` models REQUIREMENTS.md's Web UI › Project settings form, › Settings menu and its
 › General, › Projects, › Agents and › Roles, and SECURITY.md's Web UI › Settings menu › Roles
 (SPEC-42). A situation is one action in the settings: a file saved, a project, project group,
-profile or role deleted, **Update and restart**, or a role form's section for a project group drawn and saved.
+profile or role deleted, the General sheet opened, or a role form's section for a project group drawn and saved.
 
 Each transition is labelled with its trigger and the requirements whose clauses give it.
 
@@ -41,34 +41,14 @@ stateDiagram-v2
     RoleGone --> [*]
 ```
 
-## Update and restart
+## The General sheet's Server part
 
 ```mermaid
 stateDiagram-v2
-    state "Pull main, run install.sh, with --bind unless it listens on 127.0.0.1, ::1 or localhost" as Steps
-    state "Failed step shown, nothing restarted" as StepFailed
-    state "Running units restarted, others left" as Units
-    state "Not applied in full, units named" as Partial
-    state "Server restarts itself" as SelfRestart
-    state "Restart by hand said" as ByHand
-    state "Server not restarted, its unit and the program it runs named" as SelfStays
-    state "Nothing restarted: server and running units to be restarted by hand" as NoCgroup
+    state "Version and update commands shown, no button" as Shown
 
-    [*] --> Steps : clicked (WEB-64, WEB-241)
-    Steps --> StepFailed : pull or install.sh fails (WEB-270)
-    Steps --> Units : under systemd, its own unit known (WEB-236, WEB-237)
-    Steps --> NoCgroup : under systemd, its own cgroup unreadable (WEB-280)
-    Steps --> ByHand : not under systemd (WEB-271)
-    Units --> Partial : a unit's restart refused or fails (WEB-238)
-    Units --> SelfRestart : every restart done (WEB-64)
-    Partial --> SelfRestart : still (WEB-239)
-    Units --> SelfStays : its own unit runs a program the update removed (WEB-64)
-    Partial --> SelfStays : its own unit runs a program the update removed (WEB-64)
-    StepFailed --> [*]
-    SelfRestart --> [*]
-    ByHand --> [*]
-    SelfStays --> [*]
-    NoCgroup --> [*]
+    [*] --> Shown : the General sheet opened (WEB-335)
+    Shown --> [*]
 ```
 
 ## A role's model for a project group

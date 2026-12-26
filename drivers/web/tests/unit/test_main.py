@@ -70,7 +70,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
         assert "SANDBOX_PROJECTS_DIR" not in os.environ  # every run.sh it starts finds them in SANDBOX_SETTINGS_DIR (SET-31)
         app = server.uvicorn.config.app
         assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
-        assert (app.c.subdomains, app.c.projects_file, app.c.bind) == (False, tmp_path / "projects", "127.0.0.1")
+        assert (app.c.subdomains, app.c.projects_file) == (False, tmp_path / "projects")
         assert server.uvicorn.config.lifespan == "off" and server.server_address[1] > 0
         server.serve_forever()
         assert server.uvicorn.ran == [[server.sock]] and server.done.is_set()

@@ -250,7 +250,7 @@
 
 ; --- Workspace mirror -------------------------------------------------------------------------------------
 
-(clause MIR-01@3fd536b4bda1 (and staged asks (not reuses)) (mirror made))
+(clause MIR-01@ef32bf72ee8b (and staged asks (not reuses)) (mirror made))
 (clause MIR-08@e1fb2769b191 mirrored (mirror-volume handed))
 (clause MIR-02@c38376db04f9 (and staged asks) (mirrors one))
 (clause MIR-02@c38376db04f9 (and staged (not asks)) (mirror none) (mirrors none))
@@ -258,7 +258,7 @@
 (clause MIR-10@b897ee863151 (and staged empty-fails) (run-stops yes))
 (clause MIR-04@2aeebf5a5c4f (and mirrored (not sigkill)) (removed yes))
 (clause MIR-11@3f1ec557e469 (and staged orphan) (orphans removed))
-(clause MIR-05@ab43a8cbd728 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
+(clause MIR-05@3f444bd9acc7 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
 (not-modelled MIR-06@0742f48eae21 "where mirrors are (no setting): a standalone fact, no outcome of the model")
 (clause MIR-07@acc72b58a698 page-runs (page-cmd runs))
 (clause MIR-07@acc72b58a698 (and page-runs (not page-long) prints-json) (page-answer json))

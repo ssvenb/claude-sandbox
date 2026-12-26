@@ -17,6 +17,15 @@ describe('CodeBlock', () => {
     expect(screen.getByRole('button').textContent).toBe('Copy');
   });
 
+  it('does not say it copied where that failed', async () => {
+    vi.stubGlobal('navigator', {});
+    document.execCommand = vi.fn(() => false);
+    render(<CodeBlock text="ls" lang="" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })); });
+    expect(document.execCommand).toHaveBeenCalledWith('copy');
+    expect(screen.getByRole('button').textContent).toBe('Copy');
+  });
+
   it('names its language when it has one', () => {
     const { container } = render(<CodeBlock text="x" lang="py" />);
     expect(container.querySelector('.lang')!.textContent).toBe('py');

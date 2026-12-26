@@ -275,7 +275,7 @@ def test_INST_152_a_plain_install_restarts_a_drivers_unit_whose_code_changed_and
 
 
 def test_INST_152_an_install_that_runs_in_the_unit_itself_does_not_restart_it(stack):
-    """INST-152, WEB-64: install.sh started by the unit's own process, as the web UI's **Update and restart** has it, after the driver's code changed: it runs to its end, with exit status 0, and the unit's process is the one of before: whoever runs it in there restarts it."""
+    """INST-152: install.sh started by the unit's own process, after the driver's code changed: it runs to its end, with exit status 0, and the unit's process is the one of before: whoever runs it in there restarts it."""
     place, said = f"{HOME}/.config/systemd/user/{DRIVER}.d", f"{HOME}/in-the-unit"
     script = f"#!/bin/bash\nwhile [ ! -e {said}.go ]; do sleep 0.2; done\n{shlex.quote(stack.checkout)}/install.sh --yes --no-launchers --skip web >{said}.said 2>&1 </dev/null\necho $? >{said}.new && mv {said}.new {said}.status\nsleep 3600\n"
     stack.sh(f"mkdir -p {place} && cat >{said}.sh && chmod 755 {said}.sh", user=NAME, input=script)

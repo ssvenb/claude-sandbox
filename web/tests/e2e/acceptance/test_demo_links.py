@@ -18,6 +18,7 @@ import time
 import pytest
 import support.browser as ui
 from support.harness import load
+from support.poll import write_whole
 
 from acceptance import demos
 from acceptance.services import until
@@ -230,6 +231,36 @@ def test_WEB_332_WEB_330_DEV_60_opened_on_loopback_the_demo_is_a_name_under_loca
     chat = ui.opens_tab(running, lambda: running.click(".window .open"))
     links(chat, f"http://{host}/", BUTTON)
     opens(chat, demo, host, BUTTON)
+
+
+# Marks the demo's link; and, of the link that was marked, whether the page has it still and where it leads. Each in one step.
+MARKS = """where => { const [a] = [...document.querySelectorAll(`${where} a.chip`)].filter(a => /demo/i.test(a.textContent)); window.marked = a; return a.href; }"""
+MARKED = """where => ({there: window.marked.isConnected, href: window.marked.href, others: [...document.querySelectorAll(`${where} a.chip`)].map(a => a.href)})"""
+LATER = "/pr/9"
+
+
+def test_WEB_332_WEB_230_the_demos_link_stays_the_demos_as_other_links_come_before_it(running):
+    """WEB-332, WEB-230: another pull request of the run's branch comes while the dashboard and the session's chat are open, and has its place before the demo's: the link that was the demo's before is the demo's still, not the pull request's, so that a click that was aimed at it as the page changed opens the demo."""
+    chat = ui.opens_tab(running, lambda: running.click(".window .open"))
+    pages = {"the dashboard": (running, TAG), "the chat": (chat, BUTTON)}
+    was = {}
+    for name, (page, where) in pages.items():
+        linked(page, where)  # beside the pull request there is
+        was[name] = page.evaluate(MARKS, where)
+    said = json.loads(running.web_json.read_text())
+    [first] = [i for i in said["run_items"] if i["url"].endswith(PULL)]
+    said["run_items"].insert(0, {**first, "ref": "#9", "title": "More work", "url": first["url"].removesuffix(PULL) + LATER})
+    write_whole(running.web_json, json.dumps(said))  # the stand-in source is read every second
+    for name, (page, where) in pages.items():
+        end = time.monotonic() + WITHIN
+        now = page.evaluate(MARKED, where)
+        while not any(href.endswith(LATER) for href in now["others"]):
+            assert time.monotonic() < end, f"the check itself: {name} does not show the new pull request: {now}"
+            page.wait_for_timeout(100)
+            now = page.evaluate(MARKED, where)
+        hrefs = now["others"]
+        assert next(i for i, href in enumerate(hrefs) if href.endswith(LATER)) < hrefs.index(was[name]), f"the check itself: on {name} the new one does not come before the demo's: {hrefs}"
+        assert now["there"] and now["href"] == was[name], f"WEB-332: on {name} the link that was the demo's, {was[name]}, is now {now}"
 
 
 def test_WEB_332_opened_as_localhost_or_at_the_ipv6_loopback_address_it_is_the_same_name(running, demo, web):

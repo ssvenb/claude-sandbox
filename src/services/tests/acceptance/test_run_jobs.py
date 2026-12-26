@@ -196,6 +196,45 @@ def test_JOB_11_JOB_02_processes_that_left_the_job_get_a_SIGTERM_as_it_ends_and_
                 pass
 
 
+FORKS = COMMON + '''
+def register(api):
+    api.on_start(start)
+    api.on_exit(goodbye)
+
+def start(run):
+    for how in ("leaves", "stays"):
+        if os.fork() == 0:
+            log("forked", how=how)
+            if how == "leaves":
+                sys.exit(7)
+            time.sleep(600)
+    log("start")
+
+def goodbye(run):
+    log("exit")
+    print("goodbye", flush=True)
+'''
+
+
+def test_PLG_20_JOB_11_the_exit_hooks_run_once_and_in_the_jobs_own_process_whatever_a_hook_forked(cred):
+    """PLG-20, JOB-11, SBX-20: a hook forks two processes and does not wait for them: one leaves the hook at once by itself (sys.exit), the other is in it still as the run's job ends, and gets its SIGTERM: neither runs the run's on_exit hooks, which run once, in the job's own process, and what they print comes once."""
+    cred.plugin("forks", FORKS)
+    proc = started(cred, "forks")
+    forked = {}
+    try:
+        assert until(lambda: forked.update({e["how"]: e["pid"] for e in entries(cred, "forked")}) or len(forked) == 2, 60), "the check itself: the hook did not fork two processes"
+        assert until(lambda: not alive(forked["leaves"]), 60) and not entries(cred, "exit"), "PLG-20: the exit hooks ran as a process that a hook had forked left it, while the run goes on"
+        assert alive(forked["stays"]), "the check itself: the other ended while the run goes on"
+        [job] = entries(cred, "start")
+        out = ended(proc)
+        assert until(lambda: not alive(forked["stays"]), 60), "JOB-11: a process that a hook forked lives on"
+        assert [e["pid"] for e in entries(cred, "exit")] == [job["pid"]], f"PLG-20: the exit hooks ran in {[e['pid'] for e in entries(cred, 'exit')]}; the job is {job['pid']}, and what its hook forked {forked}"
+        assert out.splitlines().count("goodbye") == 1, f"SBX-20: what the exit hook printed came {out.splitlines().count('goodbye')} times"
+    finally:
+        over(proc)
+        kill_each(*forked.values())
+
+
 # --- JOB-12 ----------------------------------------------------------------------------------------------------------
 
 HANGS = COMMON + '''

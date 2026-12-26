@@ -354,6 +354,26 @@ def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_
         sb.hold(sid)  # refused (SBX-29)
 
 
+def test_SBX_33_the_agents_container_that_an_ended_session_left_goes_as_the_service_starts_and_that_of_an_open_run_stays(sb):
+    """Regression: a session of the default branch's version ended as the broker was restarted for the update, which its container outlived."""
+    first = sb.session()
+    sb.hold(first).send({"exit": 0})
+    sb.over(first)
+    sb.svc.stop()
+    left, others = sb.fake.add(f"sandbox-{RID}"), sb.fake.add("sandbox-ffffff")
+    sb.start()
+    until(lambda: left["name"] not in sb.fake.workloads)
+    assert others["name"] in sb.fake.workloads
+    second = sb.session()
+    sb.hold(second), sb.open(second)
+    sb.svc.stop()
+    sb.fake.add(f"sandbox-{RID}")
+    sb.start()
+    until(lambda: sb.svc.sessions.get(second).until != float("inf"))
+    until(lambda: not [t for t in sandbox_daemon.threading.enumerate() if t.name == "left"])  # it has looked
+    assert f"sandbox-{RID}" in sb.fake.workloads
+
+
 def test_SBX_49_nothing_is_said_to_be_of_before_until_the_runtime_answers(sb):
     """After a boot every session would look like one."""
     sid = sb.session()

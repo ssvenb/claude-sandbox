@@ -500,8 +500,9 @@ class Sandbox(Service):
                     if not run.holders and run.lapse == float("inf") and run.id not in self.starting:
                         run.lapse = time.monotonic() + RESTARTED
             with self.sessions.lock:
-                over = [s.id for s in self.sessions.sessions.values() if s.exit is not None]
-            for sid in {*over, *(c["labels"][SESSION] for c in containers if c["labels"].get(KIND) in (RUN, EXECUTOR) and SESSION in c["labels"])}:
+                over = [s for s in self.sessions.sessions.values() if s.exit is not None]
+            threading.Thread(target=lambda: [self._agents_gone(s) for s in over], daemon=True, name="left").start()  # SBX-33: a service that was killed left it
+            for sid in {*(s.id for s in over), *(c["labels"][SESSION] for c in containers if c["labels"].get(KIND) in (RUN, EXECUTOR) and SESSION in c["labels"])}:
                 self._over(sid)
             threading.Thread(target=self._sweep_networks, daemon=True, name="networks").start()
 
@@ -568,14 +569,21 @@ class Sandbox(Service):
                     self.jobs.ended(run.stage, "its session was started by an earlier version of the sandbox")
                 self.close(run)
                 run.finished.wait(UNTIE * UNTIES)
-            others = [*self.runs.values(), *self.leaving.values(), *self.ending.values()]
-            if s.run_id and all(self._plain(o) != s.run_id for o in others):
-                for op, what in (("workload.remove", sandbox.container_name(s.run_id)), ("volume.remove", f"workspace/{s.run_id}")):
-                    try:
-                        self._ask(op, {"name": what})
-                    except Error as e:
-                        self.log.warning(f"session {s.id}: its run's {what} could not be removed: {e.message}; it goes as another run opens")
+            self._agents_gone(s, ("volume.remove", f"workspace/{s.run_id}"))
         threading.Thread(target=end, daemon=True, name=f"of before {s.id}").start()
+
+    def _agents_gone(self, s, *more: tuple) -> None:
+        """What the run of a session that is over has left under its run id, its agent's container and `more` ((op, name) each), removed, unless a run of that id is open or ends."""
+        with self.naming:  # none starts a container of that name meanwhile
+            with self.lock:
+                others = [*self.runs.values(), *self.leaving.values(), *self.ending.values()]
+            if not s.run_id or any(self._plain(o) == s.run_id for o in others):
+                return
+            for op, what in (("workload.remove", sandbox.container_name(s.run_id)), *more):
+                try:
+                    self._ask(op, {"name": what})
+                except Error as e:
+                    self.log.warning(f"session {s.id}: its run's {what} could not be removed: {e.message}; it goes as another run opens")
 
     def hand_plan(self, call, plan):
         """The plan of a run whose process no session has (runs.command() without one): its files put where the run's executor finds them. The run is to be

@@ -84,7 +84,7 @@ def test_inst_70_inst_71_a_unit_of_another_checkout_is_pointed_at_this_one_and_r
 
 
 def test_inst_71_a_unit_install_sh_runs_in_is_not_restarted_by_it(host):
-    """INST-71: the web UI's Update and restart runs install.sh in its unit, and restarts it itself."""
+    """INST-71: install.sh run by a unit's own process, which its restart would end, leaves that unit running."""
     unit, _ = other_checkouts(host)
     (cgroup := host.tmp / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n")
     root = drivers(host)

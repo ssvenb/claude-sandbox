@@ -6,8 +6,10 @@ holder.py, in a container of the run's own: contained.py), and every run's host 
 
 Its sessions' ops, the driver's alone (SBX-07, SVC-27):
 
-    start(argv, …)         {"session": summary, "new": whether it is}: a session started, or the live one of its key; `plan` the run's (USR-02), taken
-                           apart (planned.py) for its two containers
+    start(args, env, …)    {"session": summary, "new": whether it is}: a session of the run that run.sh's arguments `args` ask for, started with the
+                           environment `env`, or the live one of that run. The user's executor works the run out (the job `plan`, USR-02): its plan, taken
+                           apart (planned.py) for its two containers, and what the session is known by; `refused`, with why, where it cannot be. A session that
+                           is no run, a test's, is started by its `argv`
     list, get(id), snapshot(id), prompt(id, …), tell(id, command), side(id, …), stop(id), remove(id)
     attach(id, most?, since?)   a stream: the conversation's snapshot, then {"event": e} each
                            ({"event": chat event} of a chat, {"o": base64} of what a terminal prints),
@@ -101,7 +103,7 @@ from services.interface.server import RUNS, Error, Run, Service, check_args, hun
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, OF, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
-from services.interface.server.jobs import USERS  # noqa: E402
+from services.interface.server.jobs import USERS, Failed  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
 from services.sandbox.host.own import KEEPS, TIED, Own, run_id_of  # noqa: E402
 from services.sandbox.host.spec import FILE, Passing, Spec, bad_project_name, data_volume, project_name, secret_entry, unpacked, volume_entry  # noqa: E402
@@ -117,6 +119,7 @@ PLANS = ("plan", "plan.next")  # in a run's directory: the plan of a run of befo
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 WORD = 2.0  # seconds a container's end waits for what its process says of it over its connection
 ABANDONED = 60.0  # seconds a plan handed waits for its run to be opened
+PLAN = 60.0  # seconds the user's executor has to work a run out (USR-02)
 PAGE_COMMAND = 20  # seconds a page command has (SBX-22)
 PAGE_SERVER = 900  # seconds a page server has to listen: its first start may build an image
 PAGE_PORTS = range(10000, 32768)  # what a page server is given one of: below those Linux gives a connection of its own accord
@@ -290,11 +293,12 @@ class Sandbox(Service):
         self.told: set[str] = set()  # the sessions of which a plugin's process still ends (SBX-38)
         self.coming: dict[str, float] = {}  # by run: when its executor, whose container was started, is to be connected (SBX-35)
         session = dict(callers=("driver",))
-        self.op("start", args={"argv": "array", "ui": ("string", False),
+        self.op("start", args={"args": ("array", False), "env": ("object", False), "directory": ("string", False),
+                               "argv": ("array", False), "ui": ("string", False),
                                "run_id": ("string", False), "key": ("string", False), "meta": ("object", False),
                                "info": ("object", False), "prompt": ("object", False), "title": ("string", False),
                                "size": ("array", False), "effort": ("string", False), "model": ("string", False),
-                               "locks": ("object", False), "plan": ("object", False)}, **session)(_session(self.start_session))
+                               "locks": ("object", False)}, **session)(_session(self.start_session))
         self.op("list", **session)(_session(lambda call: self.sessions.list()))
         self.op("get", args={"id": "string"}, **session)(_session(lambda call, id: self._summary(self.sessions.get(id))))
         self.op("snapshot", args={"id": "string"}, **session)(
@@ -650,17 +654,39 @@ class Sandbox(Service):
         with self.sessions.lock:
             return s.summary()
 
-    def start_session(self, call, argv, ui="chat", run_id="", key="", meta=None, info=None, prompt=None,
-                      title="", size=None, effort=None, model=None, locks=None, plan=None):
+    def work_out(self, run_id: str, **asked) -> dict:
+        """USR-02, USR-04: what the user's executor makes of the run that a driver asked for (plan_job.py says what goes into it and what comes back), from that, the
+        run's record and the projects' files that the runs' records name; `refused` with what stands in its way."""
+        record, files = None, set()
+        for found in self.kept("record.list", collection="run-records"):
+            rec, why = found.get("value"), found["error"]["message"] if "error" in found else f"the record of run {found['key'][0]} holds no JSON object"
+            if isinstance(rec, dict):
+                record = rec if found["key"] == [run_id] else record
+                files |= {rec["file"]} if isinstance(rec.get("file"), str) else set()
+            elif found["key"] == [run_id]:  # SVC-69
+                raise Error("failed", why)
+            else:
+                self.log.warning(f"run {found['key'][0]}: its record cannot be read: {why}; a project's file it may name is taken as unknown")
+        try:
+            return self.jobs.run("plan", [], timeout=PLAN, input=json.dumps({**asked, "record": record, "files": sorted(files)}))
+        except Failed as e:
+            raise Error("refused", e.message) from None
+
+    def start_session(self, call, args=None, env=None, directory="", argv=None, run_id="", effort=None, info=None, prompt=None, title="", size=None, **session):
         """The session kept, and then its container started, which the driver does not wait for: what comes of it the session says. What the containers of its
         run are handed (SEC-116, SEC-117) is put in their secrets before that, once the session is kept, so that whatever becomes of this daemon they go with it."""
-        mine, jobs, kept = planned.apart(plan) if plan is not None else ({}, {}, None)
+        mine, jobs, kept = {}, {}, None
+        if args is not None:
+            session = self.work_out(run_id, args=args, env=env or {}, directory=directory, effort=effort or "")
+            if hung_up(call.conn):  # whoever would be told of the session (run.sh, ended by its user) has gone
+                raise Error("failed", "start: its caller is gone")
+            mine, jobs, kept = planned.apart(session.pop("plan"))
+            argv, effort = session.pop("argv"), session.pop("effort")
 
         def hand(sid: str) -> None:
             self.contained.hand(RUN, sid, {"driver": self.sign("driver").encode(), "holder": self.sign(f"holder@{sid}").encode(), **mine})
             self.contained.hand(EXECUTOR, sid, jobs)
-        s, new = self.sessions.start(argv=argv, ui=ui, run_id=run_id, key=key, meta=meta, info=info, hand=hand,
-                                     prompt=prompt, title=title, size=size, effort=effort, model=model, locks=locks, plan=kept)
+        s, new = self.sessions.start(argv=argv, run_id=run_id, info=info, hand=hand, prompt=prompt, title=title, size=size, effort=effort, plan=kept, **session)
         with self.sessions.lock:
             return {"session": s.summary(), "new": new}
 

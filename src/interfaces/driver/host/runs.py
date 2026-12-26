@@ -12,11 +12,11 @@ auth.py), which agent and plugins run (the agent and plugin interfaces), their h
 (stages.py, in the run's job, which the run's job executor starts for the sandbox service: SBX-01), and the image and container, which
 the sandbox service builds, starts and carries (container.py).
 
-A run is worked out in the process of the driver that starts it, and done by a process of its own (USR-02):
+A run is worked out by the user's executor, as the sandbox service's job `plan` (plan_job.py), and done by a process of its own (USR-02):
 
-    plan_of(parse(argv), env)   the run's plan: all that is read of the user's files for it, and nothing of it started
+    plan_of(parse(argv), env, …)   the run's plan: all that is read of the user's files for it, and nothing of it started
     command()           the argv of the run's process, which takes the run's arguments; handed a plan (a session's: sessions.py), it does what that
-                        says, and reads none of the user's files; without one it is the driver itself, and works it out first
+                        says, and reads none of the user's files; without one (the tests') it is the driver itself, and works it out first
     in_the_image(argv)  the same in the run's own container, whose program is the host image's, whichever checkout a driver runs from
     carry_out(plan)     what that process does, on its terminal or pipes: the run, its exit status
 
@@ -47,14 +47,15 @@ from interfaces.service.host.sandbox import ADDRESSES, HANDED, SESSION, RunSandb
 
 from . import BRANCH, RUN_ID, run_job
 from .credentials import RunCredentials, service_run
+from . import kept as store
 from . import plugin_data, records
 from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from .delegation import RunDelegation
 from .auth import apply_auth
 from . import plan, scopes
 from .stage import Stage, with_python
-from .config import (apply_settings, declared, keep_service_run, kept_branch, load_project, check_repo, new_record, own_branch, pin, project_file, project_group,
-                     project_names, projects_dir, read_pinned, without_settings)
+from .config import (apply_settings, branch_of, declared, keep_service_run, load_project, check_repo, new_record, own_branch, pin, pinned_of, project_file,
+                     project_group, project_names, projects_dir, resumable, without_settings)
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -180,7 +181,7 @@ def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     it says itself is its own alone: whatever `env` held under those names is dropped first, never merged."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
                "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
-               "SANDBOX_HOST_NAME": socket.gethostname()}  # as this process, the driver's, has it: the run's may have another (USR-10)
+               "SANDBOX_HOST_NAME": socket.gethostname()}  # as this process, on the host, has it: the run's may have another (USR-10)
     return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
@@ -242,28 +243,30 @@ def check_proxies(env: dict) -> None:
                       "listen on an address of Docker's bridge too, and name it as host.docker.internal.")
 
 
-def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) -> dict:
-    """The plan of the run `opts` (parse's) asks for, started with the environment `environ_` (this process's): its environment, its agent, its
-    plugins, the files it needs (plan.py), and what else carry_out() does with it. Die where there can be none, nothing started; `said` then has what
+def plan_of(opts: dict, environ_: dict, directory: str = "", record: dict | None = None, files=(), said: list | None = None) -> dict:
+    """The plan of the run `opts` (parse's) asks for, started in `directory` with the environment `environ_`: its environment, its agent, its
+    plugins, the files it needs (plan.py), and what else carry_out() does with it. No service is asked: `record` is the run's own, None for none, and `files` the
+    projects' files that the runs' records name (records.project_files). Die where there can be none, nothing started; `said` then has what
     the run's user was to be told of it that far."""
     began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
-    env = starters(os.environ if environ_ is None else environ_)
+    env = starters(environ_)
     starter = dict(env)
     check_proxies(env)
     said = [] if said is None else said  # what the run's user is told of it, by its process
     say = said.append
     # A resumed run whose record keeps a role runs as that role and with the parent run it keeps,
     # whatever the resume is given (SET-84); one whose record keeps none, as given (SET-85).
-    if opts["resume"] and opts["run_id"]:
-        opts = {**opts, **kept_role(env, opts["run_id"])}
+    rec = resumable(opts["run_id"], record) if opts["resume"] else {}
+    if opts["resume"]:
+        opts = {**opts, **kept_role(rec)}
         # Resumed with neither --project nor --group nor a project's file (a kept run's resume,
         # SVC-66): the project or the project group its record keeps.
         if opts["project"] is None and opts["group"] is None and not env.get("PROJECT_CONFIG_FILE"):
-            opts = {**opts, **kept_where(env, opts["run_id"])}
+            opts = {**opts, **kept_where(rec)}
     # A project group's run started on a project is resumed on that project and its branch, as kept
     # with the run, whatever --project and --branch say now (ORC-235).
-    if opts["group"] and opts["resume"] and opts["run_id"]:
-        kept = started_on(env, opts["run_id"])
+    if opts["group"] and opts["resume"]:
+        kept = started_on(rec)
         opts = {**opts, "project": kept["project"] or None, "branch": kept["branch"]}
     on = opts["project"] if opts["group"] and opts["project"] is not None else None  # ORC-231
     if on is not None:
@@ -279,7 +282,7 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
         env.pop("PROJECT_CONFIG_FILE", None)  # a group's run on no project has no project's file, whatever your shell says (ORC-52)
     # What makes it the run besides its id (INST-01): its project group, its project, or (without
     # either) the directory it was started in; its id on the services carries it (credentials.service_run).
-    key = f"@{opts['group']}" if opts["group"] else (opts["project"] or os.getcwd())
+    key = f"@{opts['group']}" if opts["group"] else (opts["project"] or directory)
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
     # DNS-safe. Both are core, so any plugin's host stage can name its per-run artifacts the same way.
     env["RUN_ID"] = opts["run_id"] or secrets.token_hex(3)
@@ -289,12 +292,12 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
     # before anything reads a setting, so even AGENT and the plugin mix are the project's.
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
-    pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
+    before = pinned_of(rec)
     # A group's run on a project is configured as its role's run on that project is (ORC-231).
-    project = load_project(env, opts["role"], None if on is not None else opts["group"], pinned, chat=bool(opts["chat"]))
+    project = load_project(env, opts["role"], None if on is not None else opts["group"], before, chat=bool(opts["chat"]))
     # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
     # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
-    created = (pinned or {}).get("created")
+    created = (before or {}).get("created")
     env["RUN_CREATED"] = created if isinstance(created, str) and re.fullmatch(r"[0-9]{8}", created) else env["RUN_DATE"]
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
@@ -335,7 +338,7 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
     # resumed run takes the one it kept (SET-79) and one that kept none cannot be resumed (SET-81).
     # Every stage gets the run's branch: --branch's, else that one (SET-80).
     if opts["resume"]:
-        own = kept_branch(env, env["RUN_ID"])
+        own = branch_of(rec)
         if not own:
             raise not_resumable(env["RUN_ID"])
     else:
@@ -384,14 +387,14 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
     file = os.path.normpath(env.get("PROJECT_CONFIG_FILE") or "")
     if kept is not None and project.own and os.path.dirname(file) != os.path.normpath(projects_dir(env)):
         kept["file"] = file
-    elsewhere = {rec["file"] for rec in records.records(env).values() if isinstance(rec.get("file"), str)} | ({kept["file"]} if "file" in (kept or {}) else set())
-    files, left, told, notes = plan.gathered(stage_env, agent, enabled, project)
+    elsewhere = {*files, *([kept["file"]] if "file" in (kept or {}) else [])}
+    held, left, told, notes = plan.gathered(stage_env, agent, enabled, project)
     notes += [f"{name} of your environment does not count for the run's host side (USR-18): its hooks, mints and the credential proxy check servers against this "
               "machine's store of certificates, as ./install.sh last found it" for name in CERTIFICATES if starter.get(name)]
     stage_env.update(left)
     return {"run": {"env": stage_env, "agent": agent.name, "plugins": names, "record": kept, "began": began, "id": service_run(env["RUN_ID"], key),
                     "resume": opts["resume"], "chat": bool(opts["chat"]), "known": plan.known(env, elsewhere), "starter": starter,
-                    "said": [*(("out", line) for line in (*said, *told)), *(("err", warning(COMPONENT, note)) for note in notes)]}, **files}
+                    "said": [*(("out", line) for line in (*said, *told)), *(("err", warning(COMPONENT, note)) for note in notes)]}, **held}
 
 
 def not_resumable(run_id: str) -> Die:
@@ -491,10 +494,10 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
                     service.close()
 
 
-def kept_role(env: dict, run_id: str) -> dict:
+def kept_role(rec: dict) -> dict:
     """The role and the parent run a run's record keeps ({"role", "parent"}), each where it keeps
     one (SET-84): {} for a record of neither (SET-85)."""
-    found = read_pinned(env, run_id) or {}
+    found = pinned_of(rec) or {}
     kept = {}
     if isinstance(found.get("role"), str) and found["role"]:
         kept["role"] = found["role"]
@@ -503,10 +506,10 @@ def kept_role(env: dict, run_id: str) -> dict:
     return kept
 
 
-def kept_where(env: dict, run_id: str) -> dict:
+def kept_where(rec: dict) -> dict:
     """Whose run its record says it is: {"group"} for a project group's run, {"project"} for a
     project's, {} where it says neither."""
-    found = read_pinned(env, run_id) or {}
+    found = pinned_of(rec) or {}
     if isinstance(found.get("group"), str) and ROLE_NAME.fullmatch(found["group"]):
         return {"group": found["group"]}
     if isinstance(found.get("project"), str) and found["project"]:
@@ -514,10 +517,10 @@ def kept_where(env: dict, run_id: str) -> dict:
     return {}
 
 
-def started_on(env: dict, run_id: str) -> dict:
+def started_on(rec: dict) -> dict:
     """The project and the branch (given with --branch, "" for its own) a project group's run was
     started on, as kept with it (pin's `on`): {"project": "", "branch": ""} for one on no project."""
-    found = (read_pinned(env, run_id) or {}).get("on")
+    found = (pinned_of(rec) or {}).get("on")
     found = found if isinstance(found, dict) else {}
     project, branch = found.get("project"), found.get("branch")
     return {"project": project if isinstance(project, str) else "", "branch": branch if isinstance(branch, str) else ""}
@@ -598,8 +601,9 @@ def run(opts: dict) -> int:
     if (handed := plan.handed()) is not None:
         return carry_out(handed)
     said: list = []
+    env = dict(os.environ)
     try:
-        planned = plan_of(opts, said=said)
+        planned = plan_of(opts, env, os.getcwd(), store.run(env, opts["run_id"]) if opts["resume"] else None, records.project_files(records.records(env).values()), said)
     except Die:
         for line in said:
             say(line)

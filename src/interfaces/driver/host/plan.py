@@ -1,5 +1,5 @@
-"""A run's plan (USR-02; ARCHITECTURE.md, A run's plan): what the driver that starts a run hands the sandbox service with the start, worked out in the
-driver's own process (runs.py's plan_of), so that neither the run's process nor its job opens one of the user's files:
+"""A run's plan (USR-02; ARCHITECTURE.md, A run's plan): what the sandbox service starts a run with, worked out by the user's executor (plan_job.py, runs.py's
+plan_of), so that neither the driver nor the run's process nor its job opens one of the user's files:
 
     {run     what the run's process needs of the configuration (runs.py's own)
      files   [{path, data: base64}]: what the run has of the user's files (USR-03), by their paths in the plan's directory

@@ -79,11 +79,10 @@ def attached(held, s, prog, **how):
 
 
 def named(argv, opts):
-    """run.sh's arguments with the run's id among them, and what they say of the run, for the session to know it by."""
+    """run.sh's arguments with the run's id among them, and which run they name."""
     run_id = opts["run_id"] or secrets.token_hex(3)
     return argv if opts["run_id"] else [*argv, "--run-id", run_id], {
-        "project": opts["project"] or "", "kind": "resume" if opts["resume"] else "run", "run_id": run_id, "role": opts["role"],
-        "branch": opts["branch"], "group": opts["group"] or "", "parent": opts["parent"]}
+        "project": opts["project"] or "", "run_id": run_id, "group": opts["group"] or ""}
 
 
 def held_run(held, argv, opts, prog):

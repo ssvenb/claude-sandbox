@@ -1,6 +1,6 @@
 """The job commands (REQUIREMENTS.md › Services › Jobs): what a job executor (executor.py) runs for a service, each
 as `views.py job KIND ARG…`, a process of its own, with the token of who it runs as in SANDBOX_SERVICE_TOKEN. This,
-with what it uses of its own (view_jobs.py, run_jobs.py, stages.py, agent_jobs.py, user_jobs.py), is the one part of the driver
+with what it uses of its own (view_jobs.py, run_jobs.py, stages.py, agent_jobs.py, user_jobs.py, plan_job.py), is the one part of the driver
 interface that loads a plugin.py or an agent.py, or starts a program of theirs; no driver and no run's process
 imports it (SVC-83).
 
@@ -25,6 +25,7 @@ imports it (SVC-83).
                                                an agent's commands and hooks (AGS-11, AGS-12)
         user-files, user-tree PATH NAME…, user-login PATH
                                                the user's own files, for the services (USR-04): user_jobs.py
+        plan                                   a run worked out from what its driver handed over, on its input (USR-02): plan_job.py
 
 A job answers by one JSON value on its standard output and exit status 0, else by its complaint on its standard error
 (SVC-46): what a plugin's or an agent's code prints goes there too. `paths`, `catalog` and `action` say how they failed in
@@ -41,7 +42,7 @@ from common.host import SANDBOX, Die, as_job, say
 from interfaces.plugin.host.api import TIMEOUT, in_process
 from interfaces.service.host.client import Error
 
-from . import agent_jobs, run_jobs, stages, user_jobs, view_jobs
+from . import agent_jobs, plan_job, run_jobs, stages, user_jobs, view_jobs
 from .config import declared, without_settings
 
 
@@ -137,6 +138,7 @@ JOBS = {
     "user-files": (None, user_jobs.user_files, False),
     "user-tree": (None, user_jobs.user_tree, False),
     "user-login": (None, user_jobs.user_login, False),
+    "plan": (answer_job, plan_job.job, False),
 }
 
 

@@ -3,7 +3,7 @@ SVC-48): how the driver interface (layer 5) reaches the sessions and a run's spe
 calls back. No client starts the service's daemon: it is in its container (INST-142, SVC-08).
 
     c = Client()                 the sandbox service at its address (SVC-71), as the driver
-    c.start(argv=…, …)           {"session": summary, "new": whether it is}
+    c.start(args=…, env=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
     c.run_plugins(run)           the plugins an open run (its id on the services) started with (WEB-305),
@@ -103,11 +103,15 @@ class Client:
 
     # --- what it is asked --------------------------------------------------------------------------
 
-    def start(self, *, argv, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None, model=None, locks=None, plan=None):
-        return self.call("start", argv=[str(a) for a in argv], ui=ui, run_id=run_id, key=key,
-                         meta=meta or {}, info=info or {}, prompt=prompt, title=title,
-                         size=list(size) if size is not None else None, effort=effort, model=model, locks=locks or {}, plan=plan)
+    def start(self, *, args=None, env=None, directory=None, run_id="", info=None, prompt=None, title="", size=None, effort=None, **session):
+        """The run that run.sh's arguments `args` ask for, started with the environment `env` (in `directory`, where that tells which run it is), which the service has
+        worked out by the user's executor (USR-02): ValueError with why where there can be none. `session`: the tests' alone, for a session that is
+        no run: its `argv`, and its ui, key, meta, model and locks."""
+        try:
+            return self.service.call("start", args=None if args is None else [str(a) for a in args], env=env, directory=directory, run_id=run_id,
+                                     info=info or {}, prompt=prompt, title=title, size=list(size) if size is not None else None, effort=effort, **session)
+        except Error as e:
+            raise (ValueError(e.message) if e.kind == "refused" else _error(e)) from None
 
     def list(self):
         return self.call("list")

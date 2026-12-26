@@ -399,13 +399,15 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
             base = ended.base if ended else ""
         # One an orchestrator started stays its own, however it is resumed here (issue #444).
         parent = ended.parent if ended else ""
-        role = projects.session_role(role, resumed=kind == "resume")
-        # The daemon forgets the ended ones of this run as it starts the new one, which takes over
-        # from them: its name, what was typed and picked but never reached its agent.
-        started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
-                             info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
-                             **({"group": group} if group else {}), **({"base": base} if base else {}),
-                             **({"parent": parent} if parent else {}))
+    role = projects.session_role(role, resumed=kind == "resume")
+    # Without the lock: the run is worked out first, which may take a while (USR-02), and of two starts of one run the
+    # daemon hands both the same session. It forgets the ended ones of this run as it starts the new one, which takes over
+    # from them: its name, what was typed and picked but never reached its agent.
+    started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
+                         info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
+                         **({"group": group} if group else {}), **({"base": base} if base else {}),
+                         **({"parent": parent} if parent else {}))
+    with state.lock:
         for s in list(state.sessions.values()):
             if (s.project, s.group, s.run_id) == (project, group, run_id) and s.id != started["session"]["id"]:
                 del state.sessions[s.id]

@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 from support import plans
-from support.harness import REPO
+from support.harness import REPO, fake_engine
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
@@ -87,6 +87,8 @@ def ui(tmp_path, ui_dist):
     for daemon in (sandbox, agents, polling):
         if daemon is not None:
             daemon.stop()
+    proc.stdout.close()
+    fake_engine.stop(env["DOCKER_HOST"])
 
 
 @pytest.fixture

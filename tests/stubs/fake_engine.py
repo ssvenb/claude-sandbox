@@ -153,20 +153,20 @@ class Containers:
             os.close(what)
             with os.fdopen(told, "w") as f:
                 json.dump(own, f)
-            ran.into, outputs = None, [(1, ran.proc.stdout.fileno()), (2, ran.proc.stderr.fileno())]
+            ran.into, outputs = None, [(1, ran.proc.stdout), (2, ran.proc.stderr)]
         elif tty:
             ours, theirs = os.openpty()
             ran.proc = subprocess.Popen(argv, env=env, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
             os.close(theirs)
-            ran.into, outputs = ours, [(1, ours)]
+            ran.into, outputs = ours, [(1, open(ours, "rb", buffering=0, closefd=False))]
         else:
             ran.proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            ran.into, outputs = ran.proc.stdin.fileno(), [(1, ran.proc.stdout.fileno()), (2, ran.proc.stderr.fileno())]
+            ran.into, outputs = ran.proc.stdin.fileno(), [(1, ran.proc.stdout), (2, ran.proc.stderr)]
 
-        def read(which, fd):
-            with contextlib.suppress(OSError):  # a terminal's end
-                while data := os.read(fd, 1 << 16):
+        def read(which, output):
+            with output, contextlib.suppress(OSError):  # a terminal's end
+                while data := os.read(output.fileno(), 1 << 16):
                     ran.add(which, data)
                     with open(os.path.join(self.dir, f"log-{cid}"), "ab") as f:
                         f.write(data)

@@ -15,7 +15,7 @@ import pytest
 from support.browser import DOCKER, RUN, tool
 from acceptance.services import AGENT, CREDPROXY, DATA, POLL, SANDBOX, Daemon as ServiceDaemon, data_folder, service_daemon, until
 from support.records import put_beside
-from support.harness import REPO, host_environment
+from support.harness import REPO, host_environment, fake_engine
 from support.poll import write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
@@ -231,3 +231,5 @@ def board(tmp_path, browser, ui_dist):
     polling.stop()  # and the polling service
     for service in services:  # and the other services
         service.stop()
+    proc.stdout.close()
+    fake_engine.stop(env["DOCKER_HOST"])

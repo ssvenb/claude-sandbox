@@ -97,7 +97,7 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
 
 
 def socket_of_the_broker(host):
-    """A socket where the broker's is, which this user made: not svc's, whose uid is another here."""
+    """A socket where the broker's is: whose, `stat` stands in for, since whoever runs the tests may have svc's uid (a CI runner's user has)."""
     at = host.systemd / "../../claude-sandbox/broker.sock"
     at.parent.mkdir(exist_ok=True)
     os.mknod(at, stat.S_IFSOCK | 0o600)
@@ -110,6 +110,7 @@ def test_STK_18_a_socket_that_was_made_for_another_user_is_made_anew_though_the_
     assert host.install_host().returncode == 0
     at = socket_of_the_broker(host)
     try:
+        host.stub("stat", "echo 4711\n")  # the user's of before
         done = host.install_host()
         assert done.returncode == 0, done.stdout + done.stderr
         assert calls(done, "systemctl daemon-reload", "systemctl restart") == ["systemctl daemon-reload", "systemctl restart claude-sandbox-broker.socket"]

@@ -1,11 +1,13 @@
 """Layer 3, the sandbox service, host side: the runs' own containers (SBX-32), which no code of the agent's runs in: the run's, in which its session's
-holder and under it the run's process are, and its executor's, in which the run's job and its other jobs are; the secret each is handed, the
+holder and under it the run's process are, its executor's, in which the run's job and its other jobs are, and one for each process of a plugin's that outlives its hook (SBX-38); the secret each is handed, the
 networks they are on, and the services beside them there; and of the agent's container its own network and its token. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
 of the session before.
 
     contained = Contained(service)             the daemon (daemon.py): its `_ask` is the port's
     contained.hand(kind, sid, values)          values ({key: bytes}) put in the secret of the session's container of that kind
     contained.start(kind, sid, run, argv, …)   that container started, on the run's own network; an executor's with a way out besides (NET-01, NET-04)
+    contained.process(sid, run, name, argv, …) what the container of a plugin's process is started with (SBX-38, SBX-39), which the daemon ties to the session
+    contained.end(cid)                         that container's program told to end (SIGTERM), until it has or ENDS s are over
     contained.agents(sid, run, env)            what the agent's container has of the session: its own network and its token (NET-02, SBX-36)
     contained.network(sid, run, …)             a network of the session's, made where it is not there, the services on it that belong there
     contained.said(name)                       the container's last lines (SBX-35)
@@ -20,21 +22,25 @@ import contextlib
 import hashlib
 import os
 import socket
+import sys
 import threading
 import time
+from pathlib import Path
 
 from common.host import DEBUG_ENV, Repeated, debug_on
-from orchestration.host.runtime import PortError
+from orchestration.host.runtime import ENV_NAME, PortError
 from services.interface import wire
 from services.interface.wire import Error
 
-RUN, EXECUTOR = "run", "executor"  # the kinds of container
+RUN, EXECUTOR, PROCESS = "run", "executor", "plugin"  # the kinds of container
 AGENT = "agent"  # and what of a session's is the agent's container's: its secret, its network
 KIND, SESSION, OF, HOME = "claude-sandbox.kind", "claude-sandbox.session", "claude-sandbox.run", "claude-sandbox.home"  # labels: what it is, whose
 SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's container's, which the compose file gives it: which service's it is, and that it is one's
 ON = "claude-sandbox.services"  # a network's label: the services that are on it, by their names, a comma between two
 AT = wire.AT  # where its secret is mounted
 IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
+PROGRAM = Path(__file__).resolve().parent / "process.py"  # what a plugin's process's container starts, and the process's own program follows
+ENDS = 30.0  # seconds a plugin's process has to end after its SIGTERM (SBX-38)
 LAST = 20  # lines of what a container said that are shown of one that did not come up
 LEAVES = 17.0  # seconds an executor's container has to end by itself: what the run's job left has 5 s after its SIGTERM (JOB-11), 10 more to die, and 2 to say so
 LOOK = 0.1  # seconds between two looks at whether it has
@@ -78,22 +84,60 @@ class Contained:
             self.image = mine[0]["image"] if mine else IMAGE
         return self.image
 
-    def start(self, kind: str, sid: str, run: str, argv: list, mounts=(), outbound: bool = False) -> str:
+    def start(self, kind: str, sid: str, run: str, argv: list, outbound: bool = False) -> str:
         """The container of that kind started, its program `argv`: its name. Its environment is the image's and what is this service's to say (USR-16)."""
+        self.ask("workload.run", self._own(kind, sid, sid, run, argv, outbound))
+        return container(kind, sid)
+
+    def _own(self, kind: str, of: str, sid: str, run: str, argv: list, outbound: bool, env: dict | None = None) -> dict:
+        """What one of the runs' own containers is started with (SEC-110); `of`: what it and its secret are named after."""
         networks = [{"name": self.network(sid, run, kind="own", services=wire.SERVICES)},
                     *([{"name": self.network(sid, run, kind="own-out", outbound=True)}] if outbound else [])]
-        name = container(kind, sid)
-        self.ask("workload.run", {
-            "name": name, "image": self.own_image(), "labels": {KIND: kind, **self.labels(sid, run)}, "command": argv[0], "args": list(argv[1:]),
-            "env": {"HOME": str(self.service.home), wire.ADDRESSES: wire.named(), wire.HANDED: AT, wire.SESSION: sid, **({DEBUG_ENV: "debug"} if debug_on() else {})},
+        return {
+            "name": container(kind, of), "image": self.own_image(), "labels": {KIND: kind, **self.labels(sid, run)}, "command": argv[0], "args": list(argv[1:]),
+            "env": {**(env or {}), "HOME": str(self.service.home), wire.ADDRESSES: wire.named(), wire.HANDED: AT, wire.SESSION: sid, **({DEBUG_ENV: "debug"} if debug_on() else {})},
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "reaper": True, "networks": networks, "host_services": outbound,
-            "mounts": [{"source": {"secret": secret(kind, sid)}, "target": AT, "readonly": True}, *mounts]})
-        return name
+            "mounts": [{"source": {"secret": secret(kind, of)}, "target": AT, "readonly": True}]}
+
+    def process(self, sid: str, run: str, of: str, argv: list, env: dict, alias: str | None = None) -> dict:
+        """What the container of a plugin's process is started with, its program `argv`: beside the executor's, with its way out, and the environment `env`
+        of the run's job, but for names that are no variable's to the port (a shell's exported functions); on the agent's network too, as `alias`, where it
+        serves the agent (SBX-39)."""
+        found = self._own(PROCESS, of, sid, run, [sys.executable, "-I", str(PROGRAM), *argv], True, {k: v for k, v in env.items() if ENV_NAME.fullmatch(k)})
+        if alias is not None:
+            found["networks"].append({"name": self.network(sid, run, kind=AGENT, services=self._agents_services(env)), "aliases": [alias]})
+        return found
+
+    def end(self, cid: str) -> None:
+        """Back once the container has ended or ENDS s are over, or where there is none. The port ends no workload gently: the signal goes over an attachment."""
+        try:
+            attachment = self.ask("workload.attach", {"name": cid, "start": {}})
+        except Error as e:
+            if e.kind == "not_found":
+                return
+            raise
+        late = threading.Timer(ENDS, attachment.close)
+        late.daemon = True
+        late.start()
+        try:
+            attachment.send({"signal": 15})
+            for _ in attachment:  # until its end
+                pass
+        except PortError as e:
+            raise Error(e.kind, e.message) from None
+        finally:
+            late.cancel()
+            attachment.close()
+
+    @staticmethod
+    def _agents_services(env: dict) -> tuple:
+        """Those that the agent's container of a run with the environment `env` may call: the delegation service where the run orchestrates its group (NET-02)."""
+        return ("credproxy", *(("delegation",) if env.get("ORCHESTRATES") == "1" else ()))
 
     def agents(self, sid: str, run: str, env: dict) -> dict:
-        """What the agent's container is started with, of a run with the environment `env`: a network of its own with the services it may call, the
-        delegation service where the run orchestrates its group (NET-02), their addresses there and its token (SBX-36)."""
-        services = ("credproxy", *(("delegation",) if env.get("ORCHESTRATES") == "1" else ()))
+        """What the agent's container is started with, of a run with the environment `env`: a network of its own with the services it may call, their
+        addresses there and its token (SBX-36)."""
+        services = self._agents_services(env)
         self.hand(AGENT, sid, {"token": self.service.sign(f"container@{run}").encode()})
         return {"network": {"name": self.network(sid, run, kind=AGENT, services=services)}, "env": {wire.ADDRESSES: wire.named(services)},
                 "mount": {"source": {"secret": secret(AGENT, sid)}, "target": AT, "readonly": True}}

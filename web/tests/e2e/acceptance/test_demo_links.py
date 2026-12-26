@@ -25,8 +25,9 @@ from acceptance.services import until
 sync_api = pytest.importorskip("playwright.sync_api")
 conftest = load("web/tests/e2e/acceptance/conftest.py")
 ENGINES = ["chromium", "firefox", "webkit"]
-TAG = f"{ui.HEADING} a.chip:has-text('demo')"  # the branch's demo tag, on the dashboard
-BUTTON = "header a.chip:has-text('demo')"  # the demo's button, in the session's chat
+TAG = ui.HEADING  # where the branch's demo tag is, on the dashboard
+BUTTON = "header"  # where the demo's button is, in the session's chat
+PULL = "/pr/3"  # how the link of the run's own pull request ends, which `board`'s source lists: it is in both places too, before the demo's
 WITHIN = 60  # seconds an effect is waited for: no requirement's limit
 ECHO = """() => new Promise((said, failed) => {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/`);
@@ -148,17 +149,28 @@ def web(board, tmp_path):
         proc.stdout.close()
 
 
+CHIPS = "where => [...document.querySelectorAll(`${where} a.chip`)].map(a => [a.textContent, a.href, a.getAttribute('href')])"
+
+
+def linked(page, where: str) -> tuple[str, str]:
+    """Where the demo's link in `where` leads, and its `href` as it is written, once the run's pull request is there too. The page shows the demo first and asks for the pull requests then, which take their places before it: the very element that was the demo's link becomes a pull
+    request's. So nothing is read, or clicked, before they are there; and what is there is read in one step, not an element found first and asked then."""
+    end = time.monotonic() + WITHIN
+    while True:
+        chips = page.evaluate(CHIPS, where)
+        demos_ = [(href, written) for text, href, written in chips if "demo" in text.lower()]
+        if len(demos_) == 1 and any(href.endswith(PULL) for _, href, _ in chips):
+            return demos_[0]
+        assert time.monotonic() < end, f"DEV-60: at {page.url} there is not one link to the demo beside the run's pull request: {chips}"
+        page.wait_for_timeout(100)
+
+
 def links(page, wanted: str, where: str = TAG) -> None:
     """The demo's link is `wanted`, once the page has it: what the server knows of a demo comes with the page's next look."""
-    try:
-        page.wait_for_selector(where, timeout=WITHIN * 1000)
-    except sync_api.TimeoutError:
-        raise AssertionError(f"DEV-60: no link to the demo at {page.url}") from None
-    read = lambda: page.eval_on_selector(where, "e => e.href")  # noqa: E731
-    end = time.monotonic() + 30 if read() != wanted else 0  # a page that asks every 3 s
-    while time.monotonic() < end and read() != wanted:
+    end = time.monotonic() + 30  # a page that asks every 3 s
+    while (found := linked(page, where)[0]) != wanted and time.monotonic() < end:
         page.wait_for_timeout(200)
-    assert read() == wanted, f"WEB-332: opened at {page.url}, the web UI links the demo at {read()}, not {wanted}"
+    assert found == wanted, f"WEB-332: opened at {page.url}, the web UI links the demo at {found}, not {wanted}"
 
 
 # What a page's own server knows, as it says to the page: each of its sessions, with what it shows of it.
@@ -178,10 +190,12 @@ def instead(page, tab) -> str:
 
 
 def opens(page, demo, host: str, where: str = TAG):
-    """A click on the link opens the demo, asked for by `host`, and a WebSocket of that page's reaches it."""
-    tab = ui.opens_tab(page, lambda: page.click(where))
+    """A click on the demo's link opens the demo, asked for by `host`, and a WebSocket of that page's reaches it."""
+    link, written = linked(page, where)
+    tab = ui.opens_tab(page, lambda: page.click(f"{where} a.chip[href='{written}']"))
+    assert tab.url == link, f"WEB-332: a click on the demo's link, {link}, opened {tab.url}: {instead(page, tab)}"
     got = demos.demos_answer(tab.content()) or {}
-    assert (got.get("says"), got.get("host")) == (demo.says, host), f"the link leads to {tab.url}, not to the demo: {instead(page, tab)}"
+    assert (got.get("says"), got.get("host")) == (demo.says, host), f"WEB-332: at {tab.url}, which the demo's link opened, there answers {(got.get('says'), got.get('host'))}, not the demo, {(demo.says, host)}: {instead(page, tab)}"
     assert tab.evaluate(ECHO) == f"{demo.says}: hello"
     return tab
 

@@ -88,7 +88,7 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     process is the run's job), with its id on the services as runs.py names it (its RUN_ID and a
     digest of its project file, or of the directory it was started in); but opened on each only once a
     hook needs it (its put_credential, token, has_token; its run.data, its token_fd; what it says to or
-    of the agent, the agent's home copy; its credential_proxy_serve; its pass_socket): a stage that needs none runs without them,
+    of the agent, the agent's home copy; its credential_proxy_serve; its plugin_volume): a stage that needs none runs without them,
     its spec without /run/credentials; and its timed credentials are not minted (a real run's are:
     runs.py, the acceptance tests). Where no daemon of a service answers in the stage's HOME (a unit
     test's), one is started there for the stage, as install.sh and systemd would have it answer
@@ -144,7 +144,7 @@ def signed(identity: str, env: dict) -> str:
 
 class Opened:
     """A run opened on the sandbox service as runs.py opens it, but without its job (this process is
-    the run's job): what pass_socket, runtime and register_container ask the service for."""
+    the run's job): what runtime, register_container and start_process ask the service for."""
 
     def __init__(self, service, run: str, env: dict):
         self.service, self.run, self.env, self.opened, self.hold = service, run, env, None, None

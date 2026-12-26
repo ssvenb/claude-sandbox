@@ -58,3 +58,34 @@ def test_USR_13_nothing_is_put_where_the_credential_is_another_or_names_another_
 def test_a_path_out_of_the_plan_is_put_nowhere():
     with pytest.raises(ValueError, match="is no path in it"):
         renewed({"../x": "x"})
+
+
+# --- in a container that has files of a plan ---------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def place(tmp_path):
+    """A plan's files, there: a federated credential with its further files, another's, and a host file."""
+    at = tmp_path / "plan"
+    for path, text in {"settings/auth-files/g/credential": f'{{"certificate_config_location": "{at}/further/g/certificates.json"}}', "settings/auth.json": "{}",
+                       "further/g/certificates.json": f'{{"cert_path": "{at}/further/g/certificate.pem", "key_path": "{at}/further/g/key.pem"}}', "further/g/certificate.pem": "cert",
+                       "further/g/key.pem": "key", "further/h/subject-token": "another's", "host/F": "f"}.items():
+        (at / path).parent.mkdir(parents=True, exist_ok=True)
+        (at / path).write_text(text)
+    return at
+
+
+def test_USR_12_SBX_38_a_file_is_taken_with_the_further_ones_it_names_and_those_these_name(place):
+    found = planned.held([f"{place}/settings/auth-files/g/credential"], str(place))
+    assert set(found) == {"settings/auth-files/g/credential", *(f"further/g/{n}" for n in ("certificates.json", "certificate.pem", "key.pem"))} and found["further/g/key.pem"] == b"key"
+    assert planned.held([f"{place}/host/F"], str(place)) == {"host/F": b"f"}
+
+
+def test_a_directory_is_taken_with_all_in_it(place):
+    assert {p for p in planned.held([f"{place}/settings"], str(place)) if p.startswith("settings/")} == {"settings/auth.json", "settings/auth-files/g/credential"}
+
+
+def test_what_is_not_in_the_plan_is_not_taken(place, tmp_path):
+    """A variable without a value, one whose file the plan has not, and one that leads elsewhere: a run without a plan (a component's test) is started all the same."""
+    (tmp_path / "elsewhere").write_text("x")
+    (tmp_path / "plan-2").write_text("x")
+    assert planned.held([None, "", f"{place}/host/G", str(tmp_path / "elsewhere"), str(tmp_path / "plan-2"), f"{place}/../elsewhere"], str(place)) == {}

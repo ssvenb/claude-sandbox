@@ -1,4 +1,4 @@
-"""plugins/gcp-vm running: bin/vm in the sandbox, host/broker.py on the host, a fake Compute Engine
+"""plugins/gcp-vm running: bin/vm in the sandbox, host/broker.py beside it, a fake Compute Engine
 behind it and an echo server for the VM's SSH. What each part decides is in ../unit/."""
 import json
 import os
@@ -14,6 +14,7 @@ import pytest
 from support.harness import REPO, load
 
 from acceptance import services
+from acceptance.plugin_containers import names_env
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 BROKER = REPO / "plugins/gcp-vm/host/broker.py"
@@ -23,12 +24,12 @@ RUN = "abc123-00000000"  # the run's id on the services
 
 @pytest.fixture
 def running(tmp_path, short_tmp, request):
-    """A broker for run abc123, its socket, the fake project's state, and `vm`: the run open on the
+    """A broker for run abc123, the fake project's state, and `vm`: the run open on the
     plugin data service and the credentials service in a HOME of its own (`vm.home`), the broker their
-    plugin of the run (--token-fd), which keeps its keys, known hosts and log there (SEC-73, DATA-10);
-    its socket one listening already, as the sandbox service hands it (--socket-fd, SBX-06). With
+    plugin of the run, which keeps its keys, known hosts and log there (SEC-73, DATA-10); its token and the secret it takes a request by handed as its container's
+    are (SBX-38, SBX-39), and an address of its own. With
     indirect parametrization, the broker's extra arguments. `vm.killed()`: the run's process and its job
-    killed: nothing holds the run open on the services, nor the broker's standard input (VM-81)."""
+    killed: nothing holds the run open on the services (VM-81)."""
     gce = fake.GceState()
     server = fake.Server(gce)
     sshd = socket.create_server(("127.0.0.1", 0))
@@ -57,22 +58,18 @@ def running(tmp_path, short_tmp, request):
     daemons = [services.data_daemon(home, env), services.Daemon(home, env).start()]
     for name in ("plugin-data", "credentials"):
         assert "ok" in services.open_run(home, RUN, {"HOME": str(home)}, name=name)
-    r, w = os.pipe()
-    os.write(w, services.token(home, f"plugin:gcp-vm@{RUN}").encode())
-    os.close(w)
-    sock = short_tmp / "sandbox" / "vm.sock"
-    sock.parent.mkdir()
-    listening = socket.socket(socket.AF_UNIX)
-    listening.bind(str(sock))
-    listening.listen(16)
+    address = f"127.{os.getpid() % 250 + 1}.{os.urandom(1)[0]}.{os.urandom(1)[0] % 250 + 1}"
+    for folder, held in (("broker", {"token": services.token(home, f"plugin:gcp-vm@{RUN}"), "secret": "5" * 64}), ("agent", {"plugin-gcp-vm": "5" * 64})):
+        (short_tmp / folder).mkdir()
+        for name, value in held.items():
+            (short_tmp / folder / name).write_text(value)
+            (short_tmp / folder / name).chmod(0o600)
     extra = list(getattr(request, "param", ()))
-    proc = subprocess.Popen([sys.executable, str(BROKER), "--socket-fd", str(listening.fileno()), "--token-fd", str(r),
+    proc = subprocess.Popen([sys.executable, str(BROKER), "--port", "7022",
                              "--run-id", "abc123", "--project", fake.PROJECT, "--region", fake.REGION,
                              "--service-account", "vms@p.iam.gserviceaccount.com", *extra],
-                            env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                            pass_fds=(r, listening.fileno()))
-    os.close(r)
-    listening.close()
+                            env={**names_env(env), "FAKE_CONTAINER_ADDRESS": address, "SANDBOX_HANDED": str(short_tmp / "broker")},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     for _ in range(100):
         if "serving" in services.run_entries(home, "gcp-vm").get((RUN, "broker.log"), "") or proc.poll() is not None:
             break
@@ -81,9 +78,9 @@ def running(tmp_path, short_tmp, request):
 
     def vm(*args, stdin=b""):
         return subprocess.run([sys.executable, str(VM), *args], input=stdin, capture_output=True, timeout=30,
-                              env={**os.environ, "GCP_VM_SOCKET": str(sock)})
+                              env=names_env({**os.environ, "SANDBOX_HANDED": str(short_tmp / "agent")}, gcp_vm=address))
+
     def killed():
-        proc.stdin.close()
         for name in ("plugin-data", "credentials"):
             services.let_go(home, RUN, name)
     vm.gce, vm.proc, vm.home, vm.killed = gce, proc, env["HOME"], killed
@@ -123,9 +120,8 @@ def shown(running) -> list:
 
 
 def test_the_chip_goes_once_the_broker_deleted_the_vm_of_a_run_whose_process_was_killed(running):
-    """VM-72, VM-81: the run's process and its job killed (no exit hook): the broker, its standard input at its end, deletes
-    the VM and exits; once the plugin data service has closed the run, which nothing holds any more, the source shows no
-    chip, whatever was left of it."""
+    """VM-72, VM-81: the run's process and its job killed (no exit hook), and nobody tells the broker: once the plugin data service has closed the run, which
+    nothing holds any more, the broker deletes the VM and exits, and the source shows no chip, whatever was left of it."""
     assert running("up").returncode == 0
     assert [c["run_id"] for c in shown(running)] == ["abc123"]
     running.killed()

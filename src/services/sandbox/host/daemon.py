@@ -1578,7 +1578,7 @@ class Sandbox(Service):
         at, value = container(PROCESS, of), secret(PROCESS, of)
         renewed = (run.state.get("follow") or {}).get("held") or {}
         keys = {path: renewed[path][0] if path in renewed else f"own-{n}" for n, path in enumerate(plan)}  # as the executor's: what is put anew is put by its key
-        entry = {"by": who_, "session": sid, "secret": value, "keys": [k for path, k in keys.items() if path in renewed], **({"serves": its} if serves else {})}
+        entry = {"by": who_, "session": sid, "secret": value, "keys": [k for path, k in keys.items() if path in renewed and path.startswith(f"{planned.FURTHER}/")], **({"serves": its} if serves else {})}
         with self.turn_of(f"{run.id} {PROCESS}"):  # one after the other
             before = self._tied(run.id).get(at)
             if before is not None and (before["by"] != who_ or self._running(before)):
@@ -1734,7 +1734,8 @@ class Sandbox(Service):
             until = time.monotonic() + UNTIE
             for t in removing:
                 t.join(max(0.0, until - time.monotonic()))
-            done.set()
+            if any(t.is_alive() for t in removing):
+                done.set()
             for t in removing:
                 t.join()
             again = self.runs.get(run_id)  # opened again meanwhile: what it has by now stays
@@ -1750,6 +1751,7 @@ class Sandbox(Service):
             with self.lock:
                 self.told -= ending
             gone.set()
+            done.set()
             for sid in ending:  # of a run that nothing else ends any more
                 self._over(sid)
         threading.Thread(target=untie, daemon=True, name=f"untie {run_id}").start()

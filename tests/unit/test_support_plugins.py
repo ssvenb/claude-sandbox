@@ -3,7 +3,7 @@ import time
 
 from support import plugins as support_plugins
 
-PASSES_A_SOCKET = "def register(api):\n    api.on_start(lambda run: run.pass_socket('s', '/run/s'))\n"
+ASKS_THE_SERVICE = "def register(api):\n    api.on_start(lambda run: run.plugin_volume('v'))\n"
 
 
 def test_hosted_ends_its_stages_the_last_first_on_the_daemons_the_first_started(sb):
@@ -12,7 +12,7 @@ def test_hosted_ends_its_stages_the_last_first_on_the_daemons_the_first_started(
     root = sb.tmp / "plugins"
     (root / "p").mkdir(parents=True)
     (root / "p/plugin.json").write_text("{}")
-    (root / "p/plugin.py").write_text(PASSES_A_SOCKET)
+    (root / "p/plugin.py").write_text(ASKS_THE_SERVICE)
     sb.roots(plugins_dir=root)
     fixture = support_plugins.hosted.__wrapped__(sb)
     run = next(fixture)

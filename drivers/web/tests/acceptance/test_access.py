@@ -19,7 +19,7 @@ from support.harness import REPO, checkout, load
 
 from acceptance import real_docker
 from acceptance.delegation_service import DELEGATION
-from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, executors_of, free,
+from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
                                  host_environment, manifest, needs_services, new_block, service_daemon,
                                  until)
 
@@ -41,8 +41,6 @@ def polling_from(home: Path, root: Path) -> None:
     old = POLLING.pop(home, None)
     if old is not None:
         old.stop()
-    for executor in executors_of(home):  # it was started beside the sandbox service
-        executor.stop()
     POLLING[home] = service_daemon(home, POLL, {**os.environ, "HOME": str(home)}, root=root)
 
 

@@ -1213,6 +1213,7 @@ class UsersExecutor(Daemon):
 
     def __init__(self, home, env: dict | None = None, root: Path = REPO):
         super().__init__(home, env, name="executor", root=root)
+        self.for_plans = False  # started beside the sandbox service, and no other yet: service_daemon()
 
         RUNNING.append(self)
 
@@ -1463,8 +1464,13 @@ def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REP
     env = dict(env if env is not None else {**os.environ, "HOME": str(home)})
     prepare(home, env)
     d = Daemon(home, env, name=name, root=root, folder=folder).start()
-    if executor and which in (POLL, AGENT, SANDBOX) and has_executor(root) and not executors_of(home):
-        d.beside = UsersExecutor(home, env, root=root).start()
+    if executor and which in (POLL, AGENT, SANDBOX) and has_executor(root):
+        running = executors_of(home)
+        if not running:
+            d.beside = UsersExecutor(home, env, root=root).start()
+            d.beside.for_plans = which == SANDBOX
+        elif which != SANDBOX and running[0].for_plans:  # it was there for the runs' plans alone: this service's from now on, and stopped with it
+            d.beside, running[0].for_plans = running[0], False
     return d
 
 

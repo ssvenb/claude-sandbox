@@ -176,6 +176,20 @@ print(json.dumps(sessions.connect().run("p", "run", {run_id!r}, role="r", branch
         (planned.sb.tmp / "changed").touch()
 
 
+@pytest.mark.parametrize("picked, asked, wanted", [({}, "low", ("of-the-start", "low")), ({"model": "of-the-pick"}, "low", ("of-the-pick", "low")), ({"model": "of-the-pick", "effort": "high"}, "low", ("of-the-pick", "high"))],
+                         ids=["nothing-picked", "a-model-picked", "both-picked"])
+def test_SET_75_ORC_86_USR_02_a_resumed_run_goes_on_with_the_model_and_effort_its_record_has(planned, picked, asked, wanted):
+    """SET-75, ORC-86, USR-02: the run's record says on which model it was started and what was picked in its composer since: its resumed session has the model last picked, else the one it was started on, and the effort last picked, else the one that
+    the resume asks for. The driver hands over none of it but that effort: the record is the service's, and goes to the user's executor with the job."""
+    put_beside(planned.sb.home, RUN_ID, {"agent": "claude", "profile": "p", "created": "20261220", "branch": f"claude-code/20261220-{RUN_ID}", "project": "p", "role": "r", "works_on": f"claude-code/20261220-{RUN_ID}",
+                                         "parent": "", "model": "of-the-start", **({"picked": picked} if picked else {})})
+    script = of_the_plan.DRIVE.format(src=str(planned.copy.root / "src")).replace('held.run("p", kind, run_id, role="r")', f'held.run("p", kind, run_id, role="r", effort={asked!r})')
+    done = subprocess.run([sys.executable, "-c", script, "resume", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=90)
+    assert done.returncode == 0, done.stderr[-2000:]
+    info = json.loads(done.stdout.splitlines()[-1])["info"]
+    assert (info.get("model"), info.get("effort")) == wanted, f"SET-75, ORC-86: the resumed session has {info}"
+
+
 # --- a start that comes to nothing: USR-02 ------------------------------------------------------------------------------------------------
 
 def test_USR_02_where_there_can_be_no_plan_the_start_is_refused_with_why_and_there_is_no_session(planned):

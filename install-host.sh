@@ -308,7 +308,7 @@ UNIT
 [Unit]
 Description=claude-sandbox's services, for $USER_NAME
 Requires=docker.service
-After=docker.service remote-fs.target
+After=docker.service remote-fs.target claude-sandbox-broker.socket
 
 [Service]
 Type=oneshot

@@ -41,7 +41,7 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driver interface, which all of it goes through
 from api.app import app
 from api.common import Conf
-from domain import plugins, sessions
+from domain import demos, plugins, sessions
 from interfaces.driver.host import config as project_config, environment, get_logger, say, views
 from front import Front
 
@@ -65,8 +65,7 @@ def local_names(bind):
 
 
 def web_bind(bind):
-    """The address the page listens on, as an address: a plugin publishing what a session serves
-    (dev-server's demo container) publishes it there by default, so its links work from wherever the page was opened."""
+    """The address the page listens on, as an address: what every run is told (SET-32), and where a demo has its port (WEB-331)."""
     if bind and not re.fullmatch(r"[0-9.]+|.*:.*", bind):
         bind = socket.gethostbyname(bind)  # a name, e.g. a VPN's
     return bind or "0.0.0.0"
@@ -92,7 +91,10 @@ class Server:
         self.server_address = self.sock.getsockname()[:2]
         self.hosts = local_names(bind) | set(allow_hosts)
         self.projects_file, self.bind = projects_file, bind
-        c = Conf(self.hosts, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.py's: it relays demos
+        # Where this server is a run's demo itself, <RUN_ID>-<port>, its own names behind another's relay, which passes the Host on (WEB-25).
+        demo = os.environ.get("SANDBOX_DEMO_NAME")
+        own = {f"{demo}.{h}" for h in self.hosts if not h.startswith(".")} if demo else set()
+        c = Conf(self.hosts | own, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.py's
         # A page's open event stream holds a shutdown up no longer than this.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
                                                      timeout_graceful_shutdown=1, ws="websockets-sansio"))
@@ -152,6 +154,8 @@ if __name__ == "__main__":
     threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
     server = serve(args.port, args.projects, args.bind, args.allow_host)
+    if not loopback(args.bind):
+        threading.Thread(target=demos.keep_ports, args=(web_bind(args.bind),), daemon=True).start()
     say(f"Sandboxes: http://{'[::1]' if args.bind == '::1' else '127.0.0.1'}:{server.server_address[1]}"
           f"  (projects: {args.projects})")
     if args.bind not in LOOPBACK:

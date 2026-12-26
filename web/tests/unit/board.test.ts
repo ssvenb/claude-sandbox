@@ -72,7 +72,7 @@ describe('board', () => {
 
   it("puts a running session's demo on its branch's heading, after the pull requests, and nowhere while its branch is not known (WEB-229..WEB-231)", () => {
     const pr = item({ url: 'pr', branch: 'fix/login', ref: '#3' });
-    const demo = (run: string) => item({ url: `http://{host}:4917${run}/`, ref: 'demo', port: 5173, run_id: run, demo: true });
+    const demo = (run: string) => item({ url: `//${run}-5173.{hostport}/`, ref: 'demo', port: 5173, run_id: run, demo: true });
     const port = item({ url: 'port', ref: 'demo', port: 3000 });  // named like one, but not marked: not the demo
     const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr] }] }) };
     const s = state([
@@ -83,7 +83,7 @@ describe('board', () => {
     const shown = branchesIn(s, plugins, 'demo');
     expect(shown.map(b => [b.branch, b.items.map(i => i.ref)])).toEqual([
       ['fix/login', ['#3', 'demo']], ['claude-code/20261209-aaaaaa', ['demo']], ['', []]]);
-    expect(shown[0]!.items[1]!.url).toBe(`http://${location.hostname}:4917bbbbbb/`);  // where the chat's demo button opens (WEB-230)
+    expect(shown[0]!.items[1]!.url).toBe(`http://bbbbbb-5173.${location.host}/`);  // where the chat's demo button opens (WEB-230)
     for (const x of s.sessions) expect(rowItems(s, plugins, x).filter(i => i.demo)).toEqual([]);  // never on a window
     expect(rowItems(s, plugins, s.sessions[0]!).map(i => i.url)).toEqual(['port']);  // what else it publishes: on its window
   });

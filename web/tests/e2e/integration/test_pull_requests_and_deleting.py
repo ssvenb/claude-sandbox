@@ -65,8 +65,8 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     # `{host}` is whatever name the page was opened by.
     board.publish([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",
                     "url": f"http://{{host}}:{port}/published"},
-                   {"run_id": RUN, "ref": "demo", "demo": True, "title": "through the web UI's subdomain",
-                    "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}])
+                   {"run_id": RUN, "ref": "demo", "demo": True, "title": "The run's checkout",
+                    "port": 5173, "address": "127.0.0.1"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
     # answer of the server brings as the demo, and the demo nowhere (WEB-231).
     board.wait_for_selector(f"{ROW} a.badge[aria-label^=':3000']")
@@ -83,9 +83,8 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     # A server it runs that says its port is a button, its lamp lit once it answers: nothing answers the demo.
     assert board.query_selector(f"{HEADING} a.chip.live:has-text('demo') .lamp:not(.up)")
     assert not board.query_selector("a.chip.live:has-text(':3000')")
-    host = board.base.split("//", 1)[1]
-    # Where the chat's demo button opens (WEB-230).
-    assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"//{RUN}-5173.{host}/"
+    # Where the chat's demo button opens (WEB-230): the board is opened on loopback (WEB-332).
+    assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"http://{RUN}-5173.localhost:{port}/"
     board.publish([])  # its servers stopped
     board.wait_for_selector("a.badge[aria-label^=':3000']", state="detached")
     board.wait_for_selector("a.chip:has-text('demo')", state="detached")

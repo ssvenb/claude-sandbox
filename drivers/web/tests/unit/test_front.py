@@ -1,4 +1,4 @@
-"""drivers/web/front.py: the guard, a run's plugin server under /plugins/<name>/<run id>/, a run's demo subdomain, what a page loads."""
+"""drivers/web/front.py: a demo's name, the guard, a run's plugin server under /plugins/<name>/<run id>/, what a page loads."""
 import asyncio
 import socket
 import warnings
@@ -6,7 +6,7 @@ import warnings
 import front
 import pytest
 from api.common import Conf
-from domain import plugins, state
+from domain import demos, plugins, state
 from infra import paths
 from starlette.responses import PlainTextResponse
 
@@ -46,13 +46,13 @@ def test_the_page_is_remembered_where_a_tls_proxy_put_it(monkeypatch):
     assert state.page_origin == "https://127.0.0.1"
 
 
-def test_an_allowed_dot_domain_takes_any_name_under_it():
-    # A demo of this server, reached as <RUN_ID>-<port>.box.example.com through another's relay.
-    assert front.allowed({".box.example.com"}, "0a1b2c-8790.box.example.com")
-    assert not front.allowed({".box.example.com"}, "box.example.com.evil") and not front.allowed({".box.example.com"}, "xbox.example.com")
-    assert front.allowed({"box.example.com"}, "0a1b2c-8790.box.example.com")  # a demo of it, behind its relay
-    assert not front.allowed({"box.example.com"}, "x.box.example.com") and not front.allowed({"box.example.com"}, "0a1b2c-8790.evil.example")
-    assert not front.allowed({"box.example.com"}, "0a1b2c-0.box.example.com") and not front.allowed({"box.example.com"}, "0A1B2C-80.box.example.com")
+def test_an_allowed_dot_domain_takes_any_name_under_it_but_one_of_a_demos_form():
+    """WEB-122."""
+    assert front.allowed({".example.com"}, "x.example.com") and front.allowed({".example.com"}, "0a1b2c-0.example.com")  # no port 0
+    assert not front.allowed({".example.com"}, "0a1b2c-8790.example.com") and not front.allowed({".example.com"}, "0a1b2c-8790.box.example.com")
+    assert not front.allowed({".example.com"}, "example.com.evil") and not front.allowed({".example.com"}, "xexample.com")
+    assert not front.allowed({"box.example.com"}, "x.box.example.com") and not front.allowed({"box.example.com"}, "0a1b2c-80.box.example.com")
+    assert front.allowed({"0a1b2c-80.box.example.com"}, "0a1b2c-80.box.example.com")  # its own, as a demo itself (WEB-25)
 
 
 @pytest.fixture
@@ -166,19 +166,52 @@ def test_a_plugins_server_that_will_not_start_is_a_bad_gateway(through, monkeypa
     assert e.value.code == 1011
 
 
-def test_a_runs_published_port_is_its_subdomain_relayed_without_our_guard_only_where_we_relay_demos(through, monkeypatch):
-    monkeypatch.setattr(plugins, "published", lambda run_id, port: ("127.0.0.1", port + 1) if run_id == "0a1b2c" else None)
-    demo = {"Host": "0a1b2c-3000.box.example.com", "Origin": "https://elsewhere.example"}
-    assert through.get("/x", headers=demo).status_code == 403  # this server as a demo: not ours to relay
-    through.conf.subdomains = True
-    assert through.get("/x", headers=demo).text == "relayed"
-    [(path, uds, drop, open_port)] = through.relayed
-    assert (path, uds, drop, open_port()) == ("/x", None, True, ("127.0.0.1", 3001))
-    assert through.get("/x", headers={"Host": "0a1b2c-3000.evil.example"}).status_code == 403  # not our name
+@pytest.fixture
+def demo(monkeypatch):
+    """The one live demo: port 3000 of run 0a1b2c, a server on this machine in its container's place."""
     with socket.create_server(("127.0.0.1", 0)) as server:
-        monkeypatch.setattr(plugins, "published", lambda run_id, port: server.getsockname())
-        with open_port(ws=True) as c:  # a WebSocket's: a connection of its own
-            assert c.getpeername() == server.getsockname()
+        monkeypatch.setattr(demos, "live", lambda: {("0a1b2c", 3000): server.getsockname()})
+        yield server.getsockname()
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_a_live_demos_name_is_relayed_to_it_without_our_guard(through, demo, signed_in):
+    """WEB-330, WEB-22, SEC-75: the sign-in's cookies taken out behind it alone."""
+    through.conf.subdomains = signed_in
+    for host in ("0a1b2c-3000.box.example.com", "0a1b2c-3000.testserver:9443"):
+        assert through.get("/x", headers={"Host": host, "Origin": "https://elsewhere.example"}).text == "relayed"
+    path, uds, drop, open_port = through.relayed[-1]
+    assert (path, uds, drop, open_port()) == ("/x", None, signed_in, demo)
+    with open_port(ws=True) as c:  # a WebSocket's: a connection of its own
+        assert c.getpeername() == demo
+
+
+@pytest.mark.parametrize("name", ["box.example.com", "x.wild.example"])
+@pytest.mark.parametrize("which", ["0a1b2c-1", "ffffff-3000", "0a1b2c-99999"])
+def test_a_demos_name_with_no_live_demo_is_a_bad_gateway_never_a_page_of_ours(through, demo, name, which):
+    """WEB-249, SEC-112: under a name of ours, one under a listed .domain (WEB-122) too."""
+    through.conf.hosts.add(".wild.example")
+    assert through.get("/api/state", headers={"Host": f"{which}.{name}"}).text == "relayed"
+    run_id, port = which.split("-")
+    with pytest.raises(ValueError, match=f"no live session's demo has port {port} of run {run_id}"):  # relay() answers it 502
+        through.relayed[-1][3]()
+
+
+def test_a_demos_name_under_a_name_not_ours_is_forbidden_and_so_is_a_live_ones_under_a_dot_domain(through, demo):
+    """SEC-75; WEB-330 relays under the names of WEB-242 and WEB-05 alone."""
+    through.conf.hosts.add(".wild.example")
+    for host in ("0a1b2c-3000.evil.example", "0a1b2c-1.evil.example", "0a1b2c-3000.x.wild.example", "0a1b2c-3000.wild.example"):
+        assert through.get("/x", headers={"Host": host}).status_code == 403, host
+    assert through.relayed == []
+
+
+def test_a_server_that_is_a_demo_itself_answers_on_its_own_name(through, demo):
+    """WEB-25: main.py lists it whole; its guard holds there."""
+    through.conf.hosts.add("0d1e2f-5173.box.example.com")
+    host = "0d1e2f-5173.box.example.com"
+    assert through.get("/x", headers={"Host": host}).text == "app"
+    assert through.get("/x", headers={"Host": host, "Origin": "https://elsewhere.example"}).status_code == 403
+    assert through.get("/x", headers={"Host": "0d1e2f-1.box.example.com"}).text == "relayed"
 
 
 def test_what_is_not_a_request_goes_straight_to_the_app():

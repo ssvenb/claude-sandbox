@@ -2,10 +2,12 @@
 import json
 import re
 import os
+import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -96,7 +98,7 @@ def test_dev_server_passes_its_command_only_when_configured(sb, hosted):
 def test_dev_server_is_not_run_by_a_project_that_says_so(sb, hosted, capfd):
     """DEV-93: a project whose code is only read, never run: neither in the sandbox (DEV-51) nor as
     the demo (DEV-54), even for a run whose role has one."""
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123")
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
     s = hosted("dev-server")
@@ -160,13 +162,24 @@ def test_dev_server_refuses_a_malformed_ignore_on_every_run(sb, hosted, capfd, d
     dies(hosted, capfd, '.plugins["dev-server"].ignore must be an array of file or folder names', SANDBOX_DEMO=demo)
 
 
-PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
+its_acceptance = load("plugins/dev-server/tests/acceptance/conftest.py")
+ADDRESS = its_acceptance.ADDRESS  # the demo's container's, on its outbound network
+
+
+def docker_of(sb, **how):
+    """The stand-in Docker, which gives a demo's container ADDRESS on its network."""
+    fake = sb.docker(**how)
+    [stub] = re.findall(r'"([^"]+fake_docker\.py)"', (sb.bin / "docker").read_text())
+    program = sb.tmp / "docker-on-networks.py"
+    program.write_text(its_acceptance.ON_NETWORKS)
+    sb.stub("docker", f'exec {shlex.join([sys.executable, str(program), stub, ADDRESS])} "$@"\n')
+    return fake
 
 
 @pytest.mark.parametrize("demo", ["0", ""])
 def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, capfd, demo):
     """DEV-75: a role with `demo` off or unset, or no role: the server runs in the sandbox alone."""
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123")
     sb.config(DEMO)
     s = hosted("dev-server", SANDBOX_DEMO=demo)
@@ -179,7 +192,7 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, cap
 
 def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb, hosted):
     """The demo serves from the run's own image, asked of its container: until that runs, the demo waits."""
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123")
     containers = docker.dir / "containers.json"
     created = json.loads(containers.read_text())
@@ -211,7 +224,7 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     sb.config(DEMO)
 
     def demo_run(plugins, agent_home=False):
-        docker = sb.docker(runtimes="runc sysbox-runc", ports=PORTS)
+        docker = docker_of(sb, runtimes="runc sysbox-runc")
         docker.running("sandbox-abc123")
         s = hosted(plugins, agent_home=agent_home, VIRTUALIZATION_DOCKER="1")
         until(lambda: published(sb), "the demo")
@@ -240,7 +253,7 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
         {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123")
     s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
     until(lambda: published(sb), "the demo")
@@ -267,7 +280,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {"port": 18080, "upstream": "http://192.0.2.1:9", "name": "demo", "containers": "siblings",
          "containerEnv": {"API_KEY": "s3cret-value"}}]}}})
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123")
     argv_log = sb.tmp / "argv.log"
     for tool in ("jq", "python3"):  # every jq and python3 the stage starts, its argv logged
@@ -292,31 +305,28 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     assert "s3cret-value" not in logged + "\n".join(seen)
 
 
-@pytest.mark.parametrize("bind, name, via_web, url", [
-    (None, None, None, "http://{host}:49153/"),
-    ("100.64.0.1", "box.vpn", None, "http://box.vpn:49153/"),
-    # Behind serve-oauth.py's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
-    ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
-def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, hosted, bind, name, via_web, url):
+@pytest.mark.parametrize("web", [{}, {"SANDBOX_WEB_BIND": "0.0.0.0", "SANDBOX_WEB_SUBDOMAINS": "1"}])
+def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_lists_where_it_is(sb, hosted, web):
+    """DEV-59, WEB-23: the same wherever the web UI listens: the link is the web UI's to make (WEB-332)."""
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"  # made by the core, for this plugin alone
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)
     # The container comes up in the background: wait for its link, then the run ends (exit hooks).
-    s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web)
+    s = hosted("dev-server", **web)
     until(lambda: published(sb), "the demo")
     [item] = items_of(sb)
     # The run's entry of the plugin data service (DATA-10), in the diagnostics' format (LOG-15, LOG-10).
     assert re.search(rf"^\d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d INFO dev-server: run abc123: "
-                     rf"the demo sandbox-demo-abc123 serves at {re.escape(url)}$", demo_log(sb), re.M), demo_log(sb)
+                     rf"the demo sandbox-demo-abc123 serves at {re.escape(ADDRESS)}:5173$", demo_log(sb), re.M), demo_log(sb)
     s.finish()
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
-    assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "url": url, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)
-                    "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}  # what the web UI relays to
+    assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)
+                    "address": ADDRESS, "title": "The run's checkout, served by sandbox-demo-abc123"}  # what the web UI relays to
     [create] = docker.created()
     assert f"{mirror}:/workspace:rw" in binds(create)
-    assert create["HostConfig"]["PortBindings"] == {
-        "5173/tcp": [{"HostIp": "127.0.0.1" if via_web else bind or "127.0.0.1", "HostPort": ""}]}
+    assert not create["HostConfig"].get("PortBindings") and not create["HostConfig"].get("PublishAllPorts")
+    assert env_of(create)["SANDBOX_DEMO_NAME"] == "abc123-5173"  # WEB-25
     assert env_of(create)["DEMO_SERVER_SETUP"] == '["echo $DEMO_TOKEN >.token"]'
     assert env_of(create)["DEMO_SERVER_COMMAND"] == DEMO["plugins"]["dev-server"]["command"]
     assert json.loads(env_of(create)["DEMO_SERVER_IGNORE"]) == [".next", "é*"]
@@ -330,22 +340,22 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
 
 
 def test_dev_server_demo_that_does_not_start_warns_the_runs_user_and_logs_why(sb, hosted, capfd):
-    """LOG-05: the demo failing to start (here: Docker says its ports in a shape nobody reads), its user
+    """LOG-05: the demo failing to start (here: its container is given no address), its user
     warned, what failed and that the run goes on; LOG-15: an error line of demo.log."""
-    sb.docker(ports="not ports").running("sandbox-abc123", image="sha256:" + "a" * 64)
+    sb.docker().running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)
     s = hosted("dev-server")
     until(lambda: " ERROR dev-server: " in demo_log(sb), "the demo's failure")
     err = capfd.readouterr().err
     assert "⚠️  dev-server: the demo sandbox-demo-abc123 did not start: " in err and "the run goes on without it" in err, err
-    assert re.search(r" ERROR dev-server: run abc123: the demo sandbox-demo-abc123 did not start: .+; the run goes on without it",
+    assert re.search(r" ERROR dev-server: run abc123: the demo sandbox-demo-abc123 did not start: its container has no address on its outbound network; the run goes on without it",
                      demo_log(sb)), demo_log(sb)
     s.finish()
 
 
 def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, hosted):
     """The exit hook stops the wait: no demo is started for a run that is over."""
-    docker = sb.docker(ports=PORTS)
+    docker = docker_of(sb)
     sb.config(DEMO)
     s = hosted("dev-server")
     until(lambda: docker.calls("inspect"), "a look at the run's container")
@@ -539,8 +549,7 @@ def test_dev_server_shows_each_runs_demo_from_the_entry_its_host_stage_keeps(sb,
     daemon = data_daemon(sb.home, sb._env({}))
     try:
         assert viewed()["live"] == []  # no demo yet
-        demo = {"run_id": "abc123", "ref": "demo", "demo": True, "url": "http://{host}:49153/", "port": 5173,
-                "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}
+        demo = {"run_id": "abc123", "ref": "demo", "demo": True, "port": 5173, "address": ADDRESS, "title": "The run's checkout, served by sandbox-demo-abc123"}
         run = "abc123-00000000"
         assert "ok" in open_run(sb.home, run, {"HOME": str(sb.home)}, name="plugin-data")
         assert "ok" in ask(sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([demo, 3])}, f"plugin:dev-server@{run}")

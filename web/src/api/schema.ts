@@ -119,15 +119,17 @@ export interface HTTPValidationError {
   detail?: ValidationError[];
 }
 
-/** Something a plugin lists for a project or a run: a pull request, an issue, a published port. */
+/** Something a plugin lists for a project or a run: a pull request, an issue, a server it runs. */
 export interface Item {
   url: string;
   title: string;
   ref?: string | null;
   /** The port a running session serves it on: a live server (dev-server's demo) */
   port?: number | null;
-  /** It answers yet: a demo is published before its server listens */
+  /** It answers yet: a demo is listed before its server listens */
   up?: boolean | null;
+  /** Why it cannot be opened, in place of its url (WEB-331) */
+  unavailable?: string | null;
   /** It is the run's demo (dev-server's, DEV-74): the dashboard shows it on its branch's heading (WEB-229) */
   demo?: boolean | null;
   /** An icon of the page's drawn before its ref ("vm"); one it lacks, none */

@@ -8,9 +8,9 @@ The command runs in the sandbox at every boot, for the agent's own checks (agent
 there is published. With a port, and where the run's role has `demo` on (SANDBOX_DEMO, the core's:
 DEV-74), it runs a second time for you: once the run's container is up, a sibling one from the same
 image serves the agent's checkout (the run's mirror), runs demoSetup first, restarts the command when
-a file changes that neither git nor .ignore's name patterns ignore (bin/demo-server), and its port
-is published for the run's session: a button in its chat, a demo tag on its branch's heading in the
-dashboard's running now (WEB-229). At most one
+a file changes that neither git nor .ignore's name patterns ignore (bin/demo-server), and the web UI
+relays to it (WEB-23: no port of it is published): a button in its chat, a demo tag on its branch's
+heading in the dashboard's running now (WEB-229). At most one
 running session of a branch has one: the core refuses another before it starts (the branch's demo
 lock, DEV-80). The manifest's `demo` names the settings the core needs on to give a run one. The
 agent's code runs in there, never on this machine. It gets what the sibling plugins hand the
@@ -55,7 +55,7 @@ LOG = "demo.log"  # the run's entry of the plugin data service the demo's start 
 
 
 def publish(run, item: dict | None = None) -> None:
-    """The run's link for the web UI (its chat's button, its branch's tag), or none: the run's entry
+    """The run's demo for the web UI (its chat's button, its branch's tag), or none: the run's entry
     `items` in the plugin data service (DATA-09), the list of the run's items as JSON, put whole (the
     source reads it whole or not at all), removed with None."""
     if item:
@@ -118,14 +118,6 @@ def start(run):
     # The run's mirror of /workspace, which the demo container serves (the core's).
     mirror = run.workspace_mirror()
 
-    # Where the web UI listens (drivers/web/main.py exports it for every run it starts), so the link
-    # works from wherever the page was opened: {host} is the name the page was opened by. Behind
-    # drivers/web/serve-oauth.py's sign-in (SANDBOX_WEB_SUBDOMAINS) the port listens on loopback
-    # alone, anywhere else it would skip the sign-in, and the link is the web UI's subdomain
-    # <RUN_ID>-<port>.<its host>, which its server relays to the item's `upstream`.
-    via_web = run.env.get("SANDBOX_WEB_SUBDOMAINS") or ""
-    bind = "127.0.0.1" if via_web else run.env.get("SANDBOX_WEB_BIND") or "127.0.0.1"
-    host = "{host}" if bind in ("0.0.0.0", "127.0.0.1") else run.env.get("SANDBOX_WEB_NAME") or bind
     run_id = run.env["RUN_ID"]
     name = f"sandbox-demo-{run_id}"
 
@@ -134,8 +126,9 @@ def start(run):
     request = {**base, "name": name, "cleanup": True, "command": "/opt/plugins/dev-server/bin/demo-server",
                "mounts": base["mounts"] + [{"source": {"volume": mirror}, "target": "/workspace", "readonly": False}],
                "outbound": True,  # what it serves may fetch what it needs, over a network of its own (NET-04)
-               "ports": base["ports"] + [{"port": port, "host_ip": bind}],
-               "env": {**base["env"], "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
+               "ports": [],  # none on the host (WEB-23)
+               "env": {**base["env"], "SANDBOX_DEMO_NAME": f"{run_id}-{port}",  # whose demo it is, for a web UI in there (WEB-25)
+                       "DEMO_SERVER_PLUGINS": " ".join(siblings), "HOST_UID": str(os.getuid()),
                        "DEMO_SERVER_COMMAND": command, "DEMO_SERVER_IGNORE": json.dumps(ignore),
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
 
@@ -160,14 +153,16 @@ def start(run):
             if stop.is_set():
                 return
             run.register_container({**request, "image": image})
-            ports = run.runtime("workload.inspect", {"name": name})["ports"]
+            networks = run.runtime("workload.inspect", {"name": name})["networks"]
             if stop.is_set():  # the run ended meanwhile, and the container with it: no link
                 return
-            published = next((p["host_port"] for p in ports if p["port"] == port and p["host_port"]), None)
-            url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
-            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
-                          "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
-            note("info", f"run {run_id}: the demo {name} serves at {url}")
+            address = next((ip for network, ip in networks.items() if network.endswith("-out") and ip), None)
+            if not address:
+                raise RuntimeError("its container has no address on its outbound network")
+            # Where the web UI relays to; the link is the web UI's to make (WEB-332).
+            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "port": port, "address": address,
+                          "title": f"The run's checkout, served by {name}"})
+            note("info", f"run {run_id}: the demo {name} serves at {address}:{port}")
         except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
             if stop.is_set():  # the run ended as it started: nothing failed
                 return

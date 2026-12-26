@@ -28,6 +28,16 @@ describe('Chip', () => {
     rerender(<Chip item={item({ title: 'Preview', port: 3000, up: true })} />);
     expect(screen.getByLabelText('up').className).toBe('lamp live up');
   });
+
+  it('leads nowhere and says why where it cannot be opened (WEB-331)', () => {
+    const onClick = vi.fn();
+    render(<Chip item={item({ ref: 'demo', title: 'Its demo', port: 5173, url: '', unavailable: 'no port' })} onClick={onClick} />);
+    const chip = screen.getByRole('link');
+    expect([chip.textContent, chip.title, chip.hasAttribute('href'), chip.getAttribute('aria-disabled')])
+      .toEqual(['demo unavailable', 'demo Its demo\nUnavailable: no port', false, 'true']);
+    fireEvent.click(chip);
+    expect(onClick).not.toHaveBeenCalled();
+  });
 });
 
 describe('StatusMark', () => {

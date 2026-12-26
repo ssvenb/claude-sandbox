@@ -124,6 +124,7 @@ a.chip.done { border-color: color-mix(in srgb, var(--ask) 45%, transparent); }
 a.chip.live { gap: 6px; padding: 2px 10px 2px 9px; font-weight: 600; color: var(--link);
               background: color-mix(in srgb, var(--link) 12%, transparent); border-color: color-mix(in srgb, var(--link) 45%, transparent); }
 a.chip.live:hover { border-color: var(--link); }
+a.chip.live[aria-disabled] { color: var(--muted); background: transparent; border: 1px dashed var(--muted); }
 a.chip.live svg { width: 12px; height: 12px; opacity: .8; }
 a.chip.live .lamp { width: 7px; height: 7px; }
 a.chip.live .lamp.up { border-color: var(--ok); background: var(--ok); animation: breathe 2s ease-out infinite; }

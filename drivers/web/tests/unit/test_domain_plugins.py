@@ -324,18 +324,8 @@ def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
     assert not plugins.fits({"url": "u", "title": "t", "icon": 3})
 
 
-def test_a_runs_port_is_published_where_its_live_item_says():
-    state.described["/p"] = {"live": [{"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", 40001]},
-                                      {"run_id": "0a1b2c", "port": 8000}]}
-    assert plugins.published("0a1b2c", 5173) == ("127.0.0.1", 40001)
-    for run_id, port in (("0a1b2c", 8000), ("0a1b2c", 1), ("ffffff", 5173)):
-        with pytest.raises(ValueError, match=f"port {port} of {run_id} is not published"):
-            plugins.published(run_id, port)
-
-
-def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(monkeypatch):
-    """Docker takes a published port's connections before the server in the container listens, and
-    closes them unanswered: the demo's lamp is lit by an HTTP answer, of any status."""
+def test_a_demo_is_up_once_its_server_answers_not_once_its_port_takes_connections(monkeypatch):
+    """The demo's lamp is lit by an HTTP answer, of any status."""
     def until(item, up):
         for _ in range(100):
             if plugins.answering(item)["up"] == up:
@@ -343,22 +333,22 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(mon
             time.sleep(0.05)
     monkeypatch.setattr(plugins, "UP_EVERY", 0)
     monkeypatch.setattr(plugins, "_up", {})
-    published = socket.create_server(("127.0.0.1", 0))  # takes the connection, says nothing
+    silent = socket.create_server(("127.0.0.1", 0))  # takes the connection, says nothing
 
     def mute():
         while True:
             try:
-                published.accept()[0].close()
+                silent.accept()[0].close()
             except OSError:
                 return
     threading.Thread(target=mute, daemon=True).start()
-    item = {"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", published.getsockname()[1]]}
+    item = {"run_id": "0a1b2c", "port": silent.getsockname()[1], "address": "127.0.0.1"}
     assert plugins.answering(item) == {**item, "up": False}  # asked in the background: not up until it said so
     time.sleep(0.3)
     assert plugins.answering(item)["up"] is False
-    published.close()
+    silent.close()
     with socket.create_server(("127.0.0.1", 0)) as app:
-        item = {**item, "upstream": ["127.0.0.1", app.getsockname()[1]]}
+        item = {**item, "port": app.getsockname()[1]}
 
         def answer():
             c = app.accept()[0]
@@ -367,7 +357,7 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(mon
             c.close()
         threading.Thread(target=answer, daemon=True).start()
         assert until(item, True)
-    for item in ({"ref": "#3"}, {"upstream": ["h"]}):  # no upstream: nothing to ask
+    for item in ({"ref": "#3"}, {"port": 3000}):  # no address: nothing to ask
         assert plugins.answering(item) == item
 
 
@@ -375,11 +365,11 @@ def test_a_servers_answer_is_taken_for_a_while_and_asked_once_at_a_time(monkeypa
     asked = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=lambda target, args, daemon: NS(start=lambda: asked.append(args))))
     monkeypatch.setattr(plugins, "_up", {("h", 1): (time.monotonic(), True)})
-    assert plugins.answering({"upstream": ["h", 1]})["up"] is True and asked == []  # fresh
+    assert plugins.answering({"address": "h", "port": 1})["up"] is True and asked == []  # fresh
     plugins._up[("h", 1)] = (-1, True)  # being asked
-    assert plugins.answering({"upstream": ["h", 1]})["up"] is True and asked == []
+    assert plugins.answering({"address": "h", "port": 1})["up"] is True and asked == []
     plugins._up[("h", 1)] = (time.monotonic() - plugins.UP_EVERY - 1, True)  # old
-    plugins.answering({"upstream": ["h", 1]})
+    plugins.answering({"address": "h", "port": 1})
     assert asked == [(("h", 1),)] and plugins._up[("h", 1)] == (-1, True)
 
 

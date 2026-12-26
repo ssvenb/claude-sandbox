@@ -545,6 +545,13 @@ def test_SVC_49_a_tunnel_that_hello_does_not_list_as_one_is_not_asked_for(served
             conn.tunnel(op, {})
     assert served.ended_connections == []
     conn.close()
+    client = Client(NAME, None, served.env)
+    with pytest.raises(Error, match="takes other args than this checkout's \\(by\\)"):
+        client.tunnel("bent", by="far")
+    there = client.tunnel("bent", by=1)
+    there.sendall(b"a")
+    assert there.recv() == b"b"
+    there.close()
 
 
 def over(conn) -> bool:

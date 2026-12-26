@@ -22,7 +22,6 @@ from support.poll import until
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from interfaces.service.host.credproxy import CredentialProxy, Error
-from services.interface.connection import greet
 from services.interface.server import jobs
 
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
@@ -105,7 +104,7 @@ def svc(home, env, serve, play):
 
 def tunnel(svc, name="up", route="api", who=f"container@{RUN}"):
     """The tunnel of that container of the run's (CPX-07)."""
-    return greet("credproxy", token(svc.home, who), svc.env).tunnel("tunnel", {"name": name, "route": route})
+    return svc.as_(who).tunnel(name, route)
 
 
 def get(svc, name="up", route="api", who=f"container@{RUN}", path="/x"):

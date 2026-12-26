@@ -39,7 +39,7 @@ from pathlib import Path
 from common.host import say
 from services.interface import wire
 
-from .client import TOKEN_VARIABLE, Client, Error, token_of
+from .client import TOKEN_VARIABLE, Client, Error, Tunnel, token_of
 from .provider import auth_file_in
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
@@ -75,6 +75,13 @@ class CredentialProxy:
 
     def stop(self, name: str) -> None:
         self.client.call("stop", name=name)
+
+    # --- a run's container's -------------------------------------------------------------------
+
+    def tunnel(self, name: str, route: str) -> Tunnel:
+        """HTTP on that route of that route set of the caller's run (CPX-07). In a container the forwarder opens them itself
+        (src/services/credproxy/container/forward.py)."""
+        return self.client.tunnel("tunnel", name=name, route=route)
 
 
 def service(helpers) -> CredentialProxy:

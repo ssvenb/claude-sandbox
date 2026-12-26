@@ -6,6 +6,7 @@ import shutil
 import signal
 
 import pytest
+from support.routes import served
 from support.harness import stub_agent
 
 
@@ -90,8 +91,7 @@ def copilot(sb, during=None, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
-            seen.append(json.loads(open(found).read()))
+            seen.extend(served(stage.env["HOME"]).values())  # the run's one route set (CPX-01)
         if during is not None:
             during(stage)
     run = sb.agent(meanwhile, AGENT="copilot", **env)
@@ -143,7 +143,7 @@ def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "github_pat_secret"}})
     run = copilot(sb, routes=True, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == PLACEHOLDER
-    assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/copilot"]
+    assert run.mounts == [] and run.files == {"/run/credential-proxy/copilot": {"routes": b"47930 github 0\n47931 copilot-api 0\n"}}
     assert not any("github_pat_secret" in e for e in run.spec)
     github, capi = routes_of(run)
     assert (github["upstream"], github["allowPaths"]) == ("https://api.github.com", ["/copilot_internal/"])
@@ -176,7 +176,7 @@ def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
         (sessions / "sandbox-abc123.json").write_text("mine\n")
     run = copilot(sb, agent, routes=True).ok()
     assert run.volumes == ["home/copilot/abc123:/home/node/.copilot"]
-    assert run.mounts[0].endswith(":/run/credential-proxy/copilot:ro") and run.env == PLACEHOLDER
+    assert run.mounts == [] and "/run/credential-proxy/copilot" in run.files and run.env == PLACEHOLDER
     assert routes_of(run)[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
     seen = json.loads((sb.tmp / "seen").read_text())  # your settings and who you are, not your tokens
     assert seen == {k: v for k, v in LOGIN.items() if k not in ("copilotTokens", "authTokens")}

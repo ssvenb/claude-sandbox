@@ -147,3 +147,88 @@ def test_a_handshake_has_until_then_however_its_other_end_spends_it(half):
             sealed.server(a, key_of(), began + 0.4)
     over.set()
     assert 0.3 < time.monotonic() - began < 5
+
+
+# --- one end that sends no more, and a tunnel (SVC-87) ----------------------------------------------------------------------
+
+def tunnels(pair) -> list:
+    return [sealed.Tunnel(end, wire.Lines(end)) for end in pair]
+
+
+def rest(end) -> bytes:
+    return b"".join(iter(end.recv, b""))
+
+
+def test_an_end_that_says_goodbye_loses_nothing_of_what_had_come_and_reads_on(pair):
+    """OpenSSL drops what it has not handed out yet as it looks for the other end's goodbye: here some of it is read already, some opened by nobody, some still to come."""
+    client, server = pair
+    server.sendall(b"a" * 40000)
+    assert client.recv(10) == b"a" * 10  # the rest of what came with it is TLS's to hand out
+    client.end()
+    assert server.recv() == b"" and server.goodbye
+    server.sendall(b"b" * 40000)
+    server.end()
+    assert rest(client) == b"a" * 39990 + b"b" * 40000 and client.goodbye
+
+
+def test_an_end_said_while_another_thread_reads_is_heard_and_that_thread_gets_all(pair):
+    client, server = pair
+    got = []
+    reading = threading.Thread(target=lambda: got.append(rest(client)), daemon=True)
+    reading.start()
+    server.sendall(b"before")
+    client.end()
+    assert server.recv() == b""
+    server.sendall(b", after")
+    server.end()
+    reading.join(30)
+    assert got == [b"before, after"]
+
+
+def test_a_tunnel_hands_on_what_came_with_its_answer_first(pair):
+    client, server = pair
+    server.sendall(b'{"ok":null}\nthe first bytes')
+    lines = wire.Lines(client)
+    assert lines.readline() == b'{"ok":null}\n'
+    server.sendall(b", more")
+    server.end()
+    assert rest(sealed.Tunnel(client, lines)) == b"the first bytes, more"
+
+
+def test_SEC_104_a_tunnels_end_that_nobody_said_is_no_end(pair):
+    """A process killed, or a connection cut on its way: what came may be a part of what was said."""
+    one, other = tunnels(pair)
+    other.sendall(b"half of i")
+    pair[1].shutdown(socket.SHUT_WR)
+    assert one.recv() == b"half of i"
+    with pytest.raises(ConnectionResetError):
+        one.recv()
+
+
+def test_a_tunnel_is_read_as_a_file_and_written_after_that_is_closed(pair):
+    one, other = tunnels(pair)
+    for n in range(2):  # one file after another, as a client of HTTP reads its answers
+        other.sendall(b"a line\nand 7 more")
+        with one.makefile("rb") as f:
+            assert (f.readline(), f.read(5), f.read(5)) == (b"a line\n", b"and 7", b" more")
+    one.sendall(b"heard")
+    one.end()
+    assert rest(other) == b"heard"
+
+
+def test_a_tunnel_hung_up_wakes_whoever_reads_it_on_either_end(pair):
+    one, other = tunnels(pair)
+    went = []
+
+    def read(end):
+        try:
+            went.append(rest(end))
+        except OSError:
+            went.append("gone")
+    reading = [threading.Thread(target=read, args=(end,), daemon=True) for end in (one, other)]
+    for t in reading:
+        t.start()
+    one.hang_up()
+    for t in reading:
+        t.join(30)
+    assert went == ["gone", "gone"]

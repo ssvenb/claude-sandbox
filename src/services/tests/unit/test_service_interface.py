@@ -17,6 +17,7 @@ from support.poll import until
 from acceptance import sealed
 from acceptance.services import KEY, Wire, address_of, token
 from services.interface import server, wire
+from services.interface.connection import greet
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
 from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, prepare_directories,
@@ -36,6 +37,7 @@ class Probe(Service):
         self.op("poll_only", callers=("poll",))(lambda call: call.caller.identity)
         self.op("count", args={"to": "integer"}, callers=("driver",), stream=True)(self.count)
         self.op("echoes", callers=("driver",), stream=True)(self.echoes)
+        self.op("bent", args={"by": "integer"}, callers=("container", "driver"), tunnel=True)(self.bent)
         self.op("mine", callers=("container",))(lambda call: {"caller": call.caller.identity, "run": call.run.id})
         self.ended_connections = []
         self.op("mine_alone", args={"run": ("string", False), "session": ("string", False)}, callers=("plugin", "holder"))(
@@ -53,6 +55,19 @@ class Probe(Service):
 
     def refuse_and_end(self, call):
         raise Ending("refused", "not you")
+
+    def bent(self, call, by):
+        """A tunnel to what sends each byte back with `by` added, until its client ends, and then a word more."""
+        if by < 0:
+            raise Error("not_found", "nothing bends so")
+
+        def carries(tunnel):
+            while data := tunnel.recv():
+                if data == b"break":
+                    raise ValueError("a secret of the service's")
+                tunnel.sendall(bytes((b + by) % 256 for b in data))
+            tunnel.sendall(b"over")
+        return carries
 
     def count(self, call, to):
         yield 0
@@ -219,7 +234,7 @@ def test_hello_lists_each_op_with_its_args_stream_and_callers(served):
     ops = said["ok"]["ops"]
     assert said["ok"]["service"] == NAME and said["ok"]["v"] == 2
     assert ops["echo"] == {"args": {"text": {"type": "string", "required": True}, "n": {"type": "integer", "required": False}},
-                           "stream": False, "callers": ["plugin", "agent"]}
+                           "stream": False, "tunnel": False, "callers": ["plugin", "agent"]}
     assert ops["open_run"]["callers"] == ["driver"] and ops["open_run"]["args"]["extra"]["required"] is False
     assert ops["count"]["stream"] is True
 
@@ -483,3 +498,85 @@ def test_a_daemon_ends_on_a_sigterm_its_main_thread_is_not_the_one_given(home):
         proc.kill()
         said = proc.communicate()[0].decode(errors="replace")
     assert "serving (version" in said and "stops on SIGTERM" in said, said
+
+
+# --- a tunnel (SVC-87) and what ends it (SVC-35) ----------------------------------------------------------------------------
+
+def tunnel(service, who="driver", by=1):
+    return greet(NAME, signed(service, who), service.env).tunnel("bent", {"by": by})
+
+
+def rest(end) -> bytes:
+    return b"".join(iter(end.recv, b""))
+
+
+def test_SVC_87_a_tunnels_bytes_go_both_ways_and_each_ends_on_its_own(served):
+    ops = Client(NAME, None, served.env).hello()["ops"]
+    assert [n for n, op in ops.items() if op["tunnel"]] == ["bent"] and ops["bent"]["stream"] is False
+    there = tunnel(served)
+    there.sendall(b"HAL")
+    assert there.recv() == b"IBM"
+    there.end()
+    assert rest(there) == b"over"
+
+
+def test_SVC_87_one_that_is_refused_leaves_the_connection_as_it_was(served):
+    conn = greet(NAME, signed(served, "driver"), served.env)
+    with pytest.raises(Error, match="nothing bends so") as e:
+        conn.tunnel("bent", {"by": -1})
+    assert e.value.kind == "not_found"
+    there = conn.tunnel("bent", {"by": 0})
+    there.sendall(b"same")
+    assert there.recv() == b"same"
+    there.hang_up()
+
+
+def test_SVC_87_what_breaks_off_in_a_tunnel_ends_it_without_a_word_or_a_goodbye(served):
+    there = tunnel(served)
+    there.sendall(b"break")
+    with pytest.raises(ConnectionResetError):  # not b"", which would say that all was said
+        there.recv()
+
+
+def test_SVC_49_a_tunnel_that_hello_does_not_list_as_one_is_not_asked_for(served):
+    conn = greet(NAME, signed(served, "driver"), served.env)
+    for op in ("watch", "no_such"):
+        with pytest.raises(Error, match=f"has no tunnel {op}"):
+            conn.tunnel(op, {})
+    assert served.ended_connections == []
+    conn.close()
+
+
+def over(conn) -> bool:
+    conn.sock.settimeout(30)
+    try:
+        return conn.recv() is None
+    except TimeoutError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
+def test_SVC_35_the_connections_of_a_closing_runs_callers_end_but_its_executors_and_nobody_elses(served):
+    """An idle one and one in a tunnel at once, one that waits for its answer behind that; what is kept of them goes too."""
+    free, waiting = threading.Event(), threading.Event()
+    served.op("wait", callers=("plugin",))(lambda call: waiting.set() or free.wait(30) and server.hung_up(call.conn))
+    client = Client(NAME, None, served.env)
+    for run in ("r1", "r2"):
+        client.call("open_run", run=run, env={})
+    conns = {who: Wire(address_of(served.home, NAME), signed(served, who)) for who in ("plugin:p@r1", "container@r1", "sibling@r1", "agent:a@r1", "executor@r1", "plugin:p@r2", "driver")}
+    try:
+        for conn in conns.values():
+            assert "ok" in conn.call("hello")
+        conns["plugin:p@r1"].send(wire.encode({"v": 2, "op": "wait", "args": {}}))
+        assert conns["container@r1"].call("bent", {"by": 0}) == {"ok": None} and waiting.wait(30)
+        client.call("close_run", run="r1")
+        assert [who for who in ("container@r1", "sibling@r1", "agent:a@r1") if not over(conns[who])] == []
+        free.set()
+        assert conns["plugin:p@r1"].recv() == {"ok": True} and over(conns["plugin:p@r1"])
+        assert [conns[who].call("ping") for who in ("executor@r1", "plugin:p@r2", "driver")] == [{"ok": "pong"}] * 3
+    finally:
+        free.set()
+        for conn in conns.values():
+            conn.close()
+    assert until(lambda: not served.connections)

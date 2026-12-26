@@ -1553,7 +1553,8 @@ class Sandbox(Service):
                 self._start(run, name, who_, self._connected(run, name, spec, outbound, over), over)
             except Error:
                 self._unname(run, name)
-                self.own.drop_networks(run, name)
+                if outbound or routed(spec):
+                    self.own.drop_networks(run, name)
                 raise
         return name
 

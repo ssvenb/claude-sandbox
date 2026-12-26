@@ -7,7 +7,6 @@ import io
 import json
 import os
 import shutil
-import socket
 import tempfile
 import threading
 import time
@@ -23,6 +22,7 @@ from support.poll import until
 from services.credproxy.host import daemon as proxy_daemon
 from services.credproxy.host import proxy
 from interfaces.service.host.credproxy import CredentialProxy, Error
+from services.interface.connection import greet
 from services.interface.server import jobs
 
 RUN, OTHER = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b"
@@ -69,13 +69,10 @@ def upstream():
 
 @pytest.fixture
 def home():
-    """A HOME so deep that the daemon's sockets' paths are past AF_UNIX's 108 bytes: every one of them is
-    bound and reached through its directory's descriptor."""
-    top = Path(tempfile.mkdtemp(prefix="cp-", dir="/tmp"))
-    deep = top / ("deep-" + "d" * 100)
-    prepare(deep, {"PATH": os.environ["PATH"]})
-    yield deep
-    shutil.rmtree(top, ignore_errors=True)
+    path = Path(tempfile.mkdtemp(prefix="cp-", dir="/tmp"))
+    prepare(path, {"PATH": os.environ["PATH"]})
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.fixture
@@ -100,26 +97,32 @@ def svc(home, env, serve, play):
     svc.start, svc.open = start, open_run
     svc.driver = CredentialProxy(None, env)
     svc.as_ = lambda identity: CredentialProxy(token(home, identity), env)
+    svc.get = lambda *args, **more: get(svc, *args, **more)
     yield svc
     for run in list(svc.service.runs.values()):
-        svc.service.closing(run)  # its route sets' servers closed: none left per test
+        svc.service.closing(run)  # its tunnels ended
 
 
-def get(sock: str, path: str = "/x", timeout: float = 10):
-    """A GET over a route's socket (through its folder's descriptor: AF_UNIX paths are short)."""
-    folder = os.open(os.path.dirname(sock), os.O_PATH | os.O_DIRECTORY)
-    conn = http.client.HTTPConnection("127.0.0.1", timeout=timeout)
+def tunnel(svc, name="up", route="api", who=f"container@{RUN}"):
+    """The tunnel of that container of the run's (CPX-07)."""
+    return greet("credproxy", token(svc.home, who), svc.env).tunnel("tunnel", {"name": name, "route": route})
+
+
+def get(svc, name="up", route="api", who=f"container@{RUN}", path="/x"):
+    """A GET over a tunnel of its own: (status, body)."""
+    end = tunnel(svc, name, route, who)
     try:
-        s = socket.socket(socket.AF_UNIX)
-        s.settimeout(timeout)
-        conn.sock = s
-        s.connect(f"/proc/self/fd/{folder}/{os.path.basename(sock)}")
-        conn.request("GET", path, headers={"Host": "127.0.0.1:18080"})
-        resp = conn.getresponse()
-        return resp.status, resp.read()
+        return over(end, path)
     finally:
-        conn.close()
-        os.close(folder)
+        end.hang_up()
+
+
+def over(end, path="/x"):
+    conn = http.client.HTTPConnection("127.0.0.1")
+    conn.auto_open, conn.sock = 0, end
+    conn.request("GET", path, headers={"Host": "127.0.0.1:18080"})
+    resp = conn.getresponse()
+    return resp.status, resp.read()
 
 
 def route(upstream_url, **extra):
@@ -128,103 +131,99 @@ def route(upstream_url, **extra):
 
 # --- CPX-01: serve, stop, the run's close -------------------------------------------------------------
 
-def test_a_route_sets_sockets_past_af_unixs_108_bytes_are_served(svc, upstream):
-    svc.open()
-    said = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url, name="n" * 64)], svc.env)
-    sock = said["sandbox"] + "/" + "n" * 64 + ".sock"
-    assert len(sock.encode()) > 108 and Path(sock).is_socket()
-    assert get(sock)[0] == 200
-
-
-def test_hello_offers_serve_and_stop_to_a_runs_plugins_and_agent_alone(svc):
+def test_hello_offers_serve_and_stop_to_a_runs_plugins_and_agent_alone_and_the_tunnel_to_its_containers(svc):
     ops = svc.driver.client.hello()["ops"]
     assert ops["serve"]["callers"] == ["plugin", "agent"] and ops["stop"]["callers"] == ["plugin", "agent"]
     assert ops["serve"]["args"] == {"name": {"type": "string", "required": True},
                                     "routes": {"type": "array", "required": True},
                                     "env": {"type": "object", "required": True}}
+    assert {n: op["callers"] for n, op in ops.items() if op["tunnel"]} == {"tunnel": ["container", "sibling"]}
 
 
-def test_serve_makes_the_route_set_in_a_directory_of_the_runs_own_until_stop(svc, upstream):
+def refused(call, kind="not_found"):
+    with pytest.raises(Error) as e:
+        call()
+    assert e.value.kind == kind, e.value
+    return e.value.message
+
+
+def test_serve_answers_each_kind_of_container_its_routes_and_leaves_nothing_but_the_runs_record(svc, upstream):
     svc.open()
-    said = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url)], svc.env)
-    directory = Path(said["dir"])
-    assert directory.parent == svc.service.run_dir(RUN) and directory.name.startswith("upstream-proxy-")
-    assert said == {"dir": str(directory), "sandbox": str(directory / "sandbox")}
-    assert json.loads((directory / "routes.json").read_text()) == [route(upstream.url)]
-    assert (directory / "routes.json").stat().st_mode & 0o777 == 0o600
-    assert (directory / "sandbox/routes").read_text() == "18080 api 1\n"
-    assert sorted(os.listdir(directory / "sandbox")) == ["api.sock", "routes"]  # nothing of the run's but these
-    assert get(said["sandbox"] + "/api.sock", "/v1/a")[0] == 200
-    assert [s[1] for s in upstream.seen] == ["/v1/a"]
-    svc.as_(f"plugin:up@{RUN}").stop("upstream-proxy")
-    assert not directory.exists()
-    with pytest.raises(OSError):
-        get(said["sandbox"] + "/api.sock")
+    said = svc.as_(f"plugin:up@{RUN}").serve("up", [route(upstream.url), route(upstream.url, name="all", port="18081", containers="both", brief=False), route(upstream.url, name="bare", port=None)], svc.env)
+    every = {"name": "all", "port": 18081, "brief": False}
+    assert said == {"sandbox": [{"name": "api", "port": 18080, "brief": True}, every, {"name": "bare", "port": None, "brief": True}], "siblings": [every]}
+    assert svc.get(path="/v1/a")[0] == 200 and [s[1] for s in upstream.seen] == ["/v1/a"]
+    assert os.listdir(svc.service.run_dir(RUN)) == ["run.json"]
 
 
-def test_each_serve_and_each_run_gets_a_route_set_of_its_own(svc, upstream):
+def test_CPX_07_a_tunnel_leads_to_a_route_that_is_for_its_container_alone(svc, upstream):
+    svc.open()
+    svc.as_(f"plugin:up@{RUN}").serve("up", [route(upstream.url), route(upstream.url, name="demos", containers="siblings"), route(upstream.url, name="all", containers="both")], svc.env)
+    has = {(who, name): svc.get(route=name, who=f"{who}@{RUN}")[0] for who, names in (("container", ("api", "all")), ("sibling", ("demos", "all"))) for name in names}
+    assert set(has.values()) == {200}
+    for who, set_, name in (("container", "up", "demos"), ("sibling", "up", "api"), ("container", "up", "none"), ("container", "other", "api")):
+        assert refused(lambda: tunnel(svc, set_, name, f"{who}@{RUN}")) == f"tunnel: the run's route set '{set_}' has no route '{name}' for {who}@{RUN}"
+
+
+def test_each_run_has_a_route_set_of_its_own(svc, upstream):
     """UPX-24: two runs of the same routes never share one; the one stopped leaves the other served."""
     svc.open(RUN)
     svc.open(OTHER)
-    a = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url)], svc.env)
-    b = svc.as_(f"plugin:up@{OTHER}").serve("upstream-proxy", [route(upstream.url)], svc.env)
-    assert a["dir"] != b["dir"]
-    svc.as_(f"plugin:up@{RUN}").stop("upstream-proxy")
-    assert get(b["sandbox"] + "/api.sock")[0] == 200
+    for run in (RUN, OTHER):
+        svc.as_(f"plugin:up@{run}").serve("up", [route(upstream.url)], svc.env)
+    svc.as_(f"plugin:up@{RUN}").stop("up")
+    refused(lambda: tunnel(svc))
+    assert svc.get(who=f"container@{OTHER}")[0] == 200
 
 
-def test_the_runs_close_stops_its_route_sets(svc, upstream):
+@pytest.mark.parametrize("how", ["stopped", "served anew", "closed"])
+def test_a_route_set_that_goes_ends_the_tunnels_to_it_and_no_others(svc, upstream, how):
     svc.open()
-    said = svc.as_(f"agent:claude@{RUN}").serve("claude", [route(upstream.url)], svc.env)
-    svc.driver.close_run(RUN)
-    assert not Path(said["dir"]).exists()
+    svc.open(OTHER)
+    plugin = svc.as_(f"plugin:up@{RUN}")
+    for name, by in (("up", plugin), ("more", plugin), ("up", svc.as_(f"plugin:up@{OTHER}"))):
+        by.serve(name, [route(upstream.url)], svc.env)
+    mine, more, others = tunnel(svc), tunnel(svc, "more"), tunnel(svc, who=f"container@{OTHER}")
+    assert [over(end)[0] for end in (mine, more, others)] == [200] * 3
+    if how == "stopped":
+        plugin.stop("up")
+    elif how == "served anew":
+        plugin.serve("up", [route(upstream.url, name="new")], svc.env)
+    else:
+        svc.driver.close_run(RUN)
     with pytest.raises(OSError):
-        get(said["sandbox"] + "/api.sock")
+        over(mine)
+    assert over(others)[0] == 200
+    if how != "closed":
+        refused(lambda: tunnel(svc))
+        assert over(more)[0] == 200
+    else:
+        refused(lambda: tunnel(svc), "refused")
+        with pytest.raises(OSError):
+            over(more)
+    until(lambda: not svc.service.sets.get((RUN, "up")) or not svc.service.sets[(RUN, "up")].tunnels)
+    for end in (more, others):
+        end.hang_up()
 
 
-def test_a_route_set_its_runs_record_does_not_name_goes_with_the_run(svc):
-    """SVC-35, SVC-36: one a daemon killed as it served it had made, whether or not the run is open."""
+def test_a_route_set_that_is_served_as_its_run_closes_is_not_left(svc, upstream):
+    """Its closing has been there already: nobody would let go of it, and the run opened again would have it."""
     svc.open()
-    for forget in (lambda: svc.driver.close_run(RUN), lambda: svc.driver.forget_run(RUN)):
-        folder = svc.service.run_dir(RUN) / "mine-0a1b2c3d/sandbox"
-        folder.mkdir(parents=True)
-        forget()
-        assert not folder.exists() and not svc.service.run_dir(RUN).exists()
+    run = svc.service.runs[RUN]
+    run.closed.set()
+    with pytest.raises(proxy_daemon.Error, match="is closed"):
+        svc.service._serve(run, "up", [route(upstream.url)], {}, f"plugin:up@{RUN}")
+    assert svc.service.sets == {}
+    run.closed.clear()
 
 
-def test_a_restarted_daemon_serves_an_open_runs_route_sets_again_where_they_were(svc, upstream):
-    """SVC-37: the run's process still runs: its route set, in the directory its container has mounted."""
+def test_a_restarted_daemon_serves_an_open_runs_route_sets_again(svc, upstream):
+    """SVC-37: the run's process still runs, and its containers ask by the same names."""
     svc.open()
-    said = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url)], svc.env)
-    old = svc.service
-    old.stop()
-    for kept in old.sets.values():  # the old daemon's servers gone, as with its process
-        for server in kept.servers:
-            server.shutdown()
-            server.server_close()
+    svc.as_(f"plugin:up@{RUN}").serve("up", [route(upstream.url)], svc.env)
+    svc.service.stop()
     svc.start()
-    assert get(said["sandbox"] + "/api.sock")[0] == 200
-
-
-def test_a_restart_keeps_the_directory_a_running_container_has_mounted(svc, upstream):
-    """SVC-37: a container's bind mount holds the directory itself, not its path: across a restart its
-    route set is bound anew in the very directory it had (held here by a descriptor, as a mount holds
-    it), its routes file still there."""
-    svc.open()
-    said = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url)], svc.env)
-    mounted = os.open(said["sandbox"], os.O_PATH | os.O_DIRECTORY)
-    try:
-        old = svc.service
-        old.stop()
-        for kept in old.sets.values():
-            for server in kept.servers:
-                server.shutdown()
-                server.server_close()
-        svc.start()
-        assert get(f"/proc/self/fd/{mounted}/api.sock")[0] == 200
-        assert (Path(f"/proc/self/fd/{mounted}") / "routes").read_text() == "18080 api 1\n"
-    finally:
-        os.close(mounted)
+    assert svc.get()[0] == 200
 
 
 @pytest.mark.parametrize("name, routes, message", [
@@ -274,8 +273,8 @@ def test_a_routes_variables_and_proxy_come_from_the_serving_runs_environment(svc
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     svc.open()
     env = {**svc.env, "UP": "http://upstream.test", "HTTP_PROXY": upstream.url, "NO_PROXY": ""}
-    said = svc.as_(f"plugin:up@{RUN}").serve("up", [route("${UP}")], env)
-    assert get(said["sandbox"] + "/api.sock", "/via")[0] == 200
+    svc.as_(f"plugin:up@{RUN}").serve("up", [route("${UP}")], env)
+    assert svc.get(path="/via")[0] == 200
     assert [s[1] for s in upstream.seen] == ["http://upstream.test/via"]
 
 
@@ -302,15 +301,16 @@ def test_an_upstreams_variables_expand_from_the_environment_named(value, expecte
 # --- CPX-03..CPX-05: a provider, as a job of the run's --------------------------------------------------
 
 def provided(svc, upstream, identity=f"agent:mine@{RUN}", options=None):
+    """A route with a provider served: a request on it, get()'s answer."""
     svc.open()
     auth = {"provider": "/checkout/agents/mine/provider.py", "options": options or {"a": 1}}
-    said = svc.as_(identity).serve("mine", [route(upstream.url, auth=auth)], svc.env)
-    return said["sandbox"] + "/api.sock"
+    svc.as_(identity).serve("mine", [route(upstream.url, auth=auth)], svc.env)
+    return lambda: svc.get("mine")
 
 
 def test_a_providers_headers_come_from_a_job_of_the_run_as_the_caller_that_served_it(svc, upstream):
-    sock = provided(svc, upstream)
-    assert get(sock)[0] == 200
+    ask = provided(svc, upstream)
+    assert ask()[0] == 200
     assert upstream.seen[-1][2]["authorization"] == "Bearer p"
     [job] = svc.jobs
     assert (job["kind"], job["args"]) == ("credential-provider", ["/checkout/agents/mine/provider.py", '{"a": 1}'])
@@ -324,15 +324,15 @@ def test_a_provider_whose_runs_executor_is_not_there_answers_502_relaying_nothin
     svc.open(OTHER)
     svc.driver.open_run(RUN, svc.env)
     auth = {"provider": "/checkout/agents/mine/provider.py"}
-    said = svc.as_(f"agent:mine@{RUN}").serve("mine", [route(upstream.url, auth=auth)], svc.env)
-    assert get(said["sandbox"] + "/api.sock")[0] == 502
+    svc.as_(f"agent:mine@{RUN}").serve("mine", [route(upstream.url, auth=auth)], svc.env)
+    assert svc.get("mine")[0] == 502
     assert upstream.seen == [] and svc.jobs == []
 
 
 def test_a_provider_answering_no_reuse_runs_for_each_request(svc, upstream):
-    sock = provided(svc, upstream)
-    get(sock)
-    get(sock)
+    ask = provided(svc, upstream)
+    ask()
+    ask()
     assert len(svc.jobs) == 2
 
 
@@ -340,18 +340,18 @@ def test_a_providers_credential_is_reused_until_its_time_is_up_or_a_file_it_name
     """CPX-03, AGT-13, USR-05: reused for the time its answer gives, but not once the user's executor told that its login file changed."""
     files = play("credproxy", None).executor.files
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600, "files": {"/login.json": files.other}}
-    sock = provided(svc, upstream)
-    get(sock)
-    get(sock)
+    ask = provided(svc, upstream)
+    ask()
+    ask()
     assert len(svc.jobs) == 1
     changed(svc, files, "/login.json", "two")
-    get(sock)
+    ask()
     assert len(svc.jobs) == 2
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 0.2, "files": {}}
     changed(svc, files, "/login.json", "three")
-    get(sock)
+    ask()
     time.sleep(0.3)
-    get(sock)
+    ask()
     assert len(svc.jobs) == 4
 
 
@@ -368,13 +368,13 @@ def test_UPX_29_a_providers_authentication_is_handed_it_with_each_request_and_an
     files, key = play("credproxy", None).executor.files, ["one"]
     files.gives = lambda name: {"get": name, "entry": {"type": "claude-token", "token": key[0]}, "files": {}, "host_files": {}}
     svc.answer = {"headers": {"Authorization": "Bearer p"}, "reuse": 600}
-    sock = provided(svc, upstream, options={"credential": "mine"})
-    get(sock)
-    get(sock)
+    ask = provided(svc, upstream, options={"credential": "mine"})
+    ask()
+    ask()
     assert len(svc.jobs) == 1 and files.gets == ["mine", "mine"]
     assert json.loads(svc.jobs[0]["input"])["entry"]["token"] == "one" and "one" not in json.dumps([svc.jobs[0]["args"], svc.jobs[0]["env"]])
     key[0] = "two"
-    get(sock)
+    ask()
     assert len(svc.jobs) == 2 and json.loads(svc.jobs[1]["input"])["entry"]["token"] == "two"
 
 
@@ -383,29 +383,29 @@ def test_UPX_29_a_providers_authentication_is_handed_it_with_each_request_and_an
 def test_a_provider_that_fails_answers_502_relaying_nothing_and_runs_again_next_time(svc, upstream, answer):
     """CPX-04."""
     svc.answer = answer
-    sock = provided(svc, upstream)
-    assert get(sock)[0] == 502
-    assert get(sock)[0] == 502
+    ask = provided(svc, upstream)
+    assert ask()[0] == 502
+    assert ask()[0] == 502
     assert upstream.seen == [] and len(svc.jobs) == 2
     svc.answer = {"headers": {"Authorization": "Bearer p"}}
-    assert get(sock)[0] == 200
+    assert ask()[0] == 200
 
 
 def test_a_provider_failing_with_a_message_answers_502_with_that_message(svc, upstream):
     """CPX-06: the job's own message is the 502's error; the generic one where the job said none."""
     svc.answer = SystemExit("sign in again")
-    sock = provided(svc, upstream)
-    status, body = get(sock)[:2]
+    ask = provided(svc, upstream)
+    status, body = ask()
     assert status == 502 and json.loads(body) == {"error": "sign in again"}
     svc.answer = Error("timeout", "the job ran longer than 30 s")
-    status, body = get(sock)[:2]
+    status, body = ask()
     assert status == 502 and json.loads(body) == {"error": "sandbox proxy could not obtain upstream credentials"}
 
 
 def test_no_provider_is_loaded_in_the_daemons_process(svc, upstream, monkeypatch):
     """CPX-05, SEC-81."""
     monkeypatch.setattr(proxy, "load_provider", lambda *a: pytest.fail("a provider loaded in the daemon"))
-    assert get(provided(svc, upstream))[0] == 200
+    assert provided(svc, upstream)()[0] == 200
 
 
 def test_the_job_answers_a_providers_headers_and_how_long_they_hold(monkeypatch, tmp_path):
@@ -478,7 +478,7 @@ def test_CPX_10_a_refusal_says_where_the_route_leads_and_no_password_in_it(svc):
 def test_a_route_set_that_was_served_is_served_again_after_an_update_that_would_refuse_it_now(svc, upstream):
     """STK-12: a session runs on through the update that brings CPX-09 and CPX-10: its record names no authentications."""
     svc.open()
-    said = svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url)], svc.env)
+    svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url)], svc.env)
     at = {"collection": "runs", "key": [RUN]}
     record = svc.service.store.ask("record.get", at)["value"]
     svc.service.stop()
@@ -486,6 +486,7 @@ def test_a_route_set_that_was_served_is_served_again_after_an_update_that_would_
     record["state"]["sets"]["up"]["routes"] += [route("http://127.0.0.1:9", name="local"), route(upstream.url, name="k", auth={"credential": "k"})]
     svc.service.store.ask("record.put", {**at, "value": record})
     svc.start()
-    assert get(f"{said['sandbox']}/api.sock")[0] == 200 and Path(f"{said['sandbox']}/k.sock").is_socket()
+    assert svc.get()[0] == 200
+    tunnel(svc, route="k").hang_up()
     with pytest.raises(Error, match="does not name"):
         svc.as_(f"plugin:p@{RUN}").serve("up", [route(upstream.url, auth={"credential": "k"})], svc.env)

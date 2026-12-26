@@ -182,6 +182,98 @@ def test_NET_02_NET_06_SBX_36_the_agents_container_is_on_a_network_of_its_own_wi
     assert net not in sb.fake.networks and not folder.exists()
 
 
+ROUTES = [{"source": {"secret": "sandbox/of-the-plugins"}, "target": "/run/credential-proxy/up", "readonly": True}]
+
+
+def registers(sb, monkeypatch, name="demo", mounts=(), **spec) -> str:
+    """A container of the plugin p's, registered with these mounts, whoever handed it those."""
+    monkeypatch.setattr(sb.svc.own, "mounts", lambda *args: True)
+    return RunSandbox(token(sb.home, f"plugin:p@{RUN}"), sb.env).register_container({"name": name, "image": "claude-agent:x", "mounts": list(mounts), **spec})
+
+
+def test_NET_03_SBX_36_one_beside_the_agents_that_takes_routes_has_a_network_with_the_credential_proxy_alone_and_a_token(sb, monkeypatch):
+    """Two of them, each a network of its own, one with a way out besides; and one that takes none, which has neither."""
+    every = {n: service(sb, n) for n in wire.SERVICES}
+    sid = sb.session()
+    sb.open(sid)
+    asked = {}
+    for name, more in (("demo", {"mounts": ROUTES, "outbound": True, "env": {"A": "b"}}), ("other", {"mounts": ROUTES}), ("plain", {"outbound": True}), ("alone", {})):
+        registers(sb, monkeypatch, name, **more)
+        asked[name] = sb.fake.workloads[name]["asked"]
+    nets = {name: [n["name"] for n in a.get("networks", [])] for name, a in asked.items()}
+    out, own = nets["demo"]
+    [others] = nets["other"]
+    assert [len(nets[n]) for n in ("plain", "alone")] == [1, 0] and len({out, own, others, *nets["plain"]}) == 4
+    assert [sb.fake.networks[n]["outbound"] for n in (out, own, others)] == [True, False, False]
+    for net in (own, others):
+        assert [n for n, c in every.items() if net in c["networks"]] == ["credproxy"] and sb.fake.networks[net]["labels"]["claude-sandbox.session"] == sid
+    handed = {"source": {"secret": f"sandbox/{sid}-sibling"}, "target": "/run/claude-sandbox", "readonly": True}
+    assert asked["demo"]["mounts"] == asked["other"]["mounts"] == [*ROUTES, handed]
+    assert asked["demo"]["env"] == {"A": "b", wire.ADDRESSES: f"credproxy=credproxy:{wire.default('credproxy').port}"}
+    assert "env" not in asked["plain"] and asked["plain"]["mounts"] == []
+    folder = sb.home / wire.STATE / f"sessions/secrets/{sid}-sibling"
+    assert {f.name: f.read_text() for f in folder.iterdir()} == {"token": token(sb.home, f"sibling@{RUN}")}
+    sb.svc.contained.clear(sid)
+    assert not folder.exists() and not {out, own, others} & set(sb.fake.networks)
+
+
+@pytest.mark.parametrize("target, takes", [("/run/credential-proxy/up", True), ("/run//credential-proxy/./up/", True), ("/run/credential-proxy", False), ("/run/credential-proxy-of-mine/up", False), ("/srv", False)])
+def test_UPX_10_a_container_takes_routes_that_has_a_route_sets_file(target, takes):
+    assert sandbox_daemon.routed({"mounts": [{"target": "/x"}, {"target": target}]}) is takes and not sandbox_daemon.routed({})
+
+
+@pytest.mark.parametrize("fails", ["network.create", "network.connect", "workload.run"])
+def test_NET_03_of_one_that_does_not_start_no_network_is_left(sb, monkeypatch, fails):
+    """The credential proxy that cannot be put on it among the reasons; and once nothing fails any more the plugin has it."""
+    service(sb, "credproxy")
+    sid = sb.session()
+    sb.open(sid)
+    before = set(sb.fake.networks)
+    sb.fake.fails[fails] = "no room"
+    with pytest.raises(Error, match="no room"):
+        registers(sb, monkeypatch, mounts=ROUTES, outbound=True)
+    del sb.fake.fails[fails]
+    assert set(sb.fake.networks) == before and "demo" not in sb.fake.workloads
+    assert registers(sb, monkeypatch, mounts=ROUTES, outbound=True) == "demo"
+
+
+def test_SBX_33_a_container_asked_for_as_its_run_ends_has_no_token_left_behind(sb, monkeypatch):
+    """Regression guard: the session is tidied while the container's network is still to be made: nothing is made of it afterwards."""
+    sid = sb.session()
+    hold = sb.open(sid)
+    run, name = sb.svc.runs[RUN], sb.svc._name
+
+    def closes(*args):
+        name(*args)
+        run.closed.set()
+    monkeypatch.setattr(sb.svc, "_name", closes)
+    before = (set(sb.fake.networks), sb.secrets())
+    with pytest.raises(Error, match="has ended") as e:
+        registers(sb, monkeypatch, mounts=ROUTES)
+    assert e.value.kind == "refused" and (set(sb.fake.networks), sb.secrets()) == before
+    run.closed.clear()
+    hold.let_go()
+
+
+def test_SVC_35_the_connections_of_a_closed_runs_callers_end_here_once_its_job_has_and_not_before(sb):
+    """Its exit hooks ask this service while it closes (SBX-04)."""
+    sid = sb.session()
+    sb.open(sid)
+    job = (e := sb.executes()).job()
+    plugins = greeted(address_of(sb.home, "sandbox"), token(sb.home, f"plugin:p@{RUN}"))
+    closing = sandbox_daemon.threading.Thread(target=sb.driver.close_run, args=(RUN,), daemon=True)
+    closing.start()
+    until(lambda: RUN in sb.svc.ending)
+    assert plugins.call("runtime", {"op": "workload.list"}) == {"ok": []}
+    e.tell(job, exit=0, last=True)
+    closing.join(30)
+    plugins.sock.settimeout(30)
+    try:
+        assert plugins.recv() is None
+    except ConnectionError:
+        pass
+
+
 def test_NET_06_a_service_that_starts_again_is_on_the_runs_networks_before_anything_is_missed(sb):
     """What is held against a session, a run and a job for want of a connection counts from then on (SBX-28, SVC-37, JOB-12)."""
     sid = sb.session()

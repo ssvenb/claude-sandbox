@@ -1,6 +1,6 @@
 """src/services/credproxy, the core credential proxy, in parts: its container stage (src/services/credproxy/container/credential-proxy.sh),
 proxy.py's routes, credentials, providers, request handler and command line (the upstream faked),
-forward.py's bridge and command line."""
+forward.py's ports and command line, the tunnel behind them a stand-in's. All of it together: ../integration/test_credproxy.py."""
 import base64
 import datetime
 import http.client
@@ -20,7 +20,9 @@ import urllib.request
 import google.auth.exceptions
 import google.auth.impersonated_credentials
 import pytest
+from support import routes
 from support.harness import REPO, load
+from support.poll import until
 
 
 # The forwarder, and what it leaves for the agent's briefing handed on as the agent interface does.
@@ -30,22 +32,19 @@ FORWARD_STAGE = (f". {REPO}/src/services/credproxy/container/credential-proxy.sh
 
 @pytest.fixture
 def mounted(sb):
-    """The container's /run/credential-proxy: an upstream-proxy instance with an api socket and its
-    routes file, and a forward.py that records its arguments (and fails with FAIL set)."""
+    """The container's /run/credential-proxy with the route sets `run` is given ({name: its routes file's text}), and a forward.py that records its
+    arguments (and fails with FAIL set)."""
     root = sb.tmp / "run"
-    inst = root / "upstream-proxy"
-    inst.mkdir(parents=True)
-    sock = socket.socket(socket.AF_UNIX)
-    sock.bind(str(inst / "api.sock"))
     fwd = sb.tmp / "forward.py"
     fwd.write_text(f'#!/bin/sh\necho "$*" >"{sb.tmp}/forwarded"\nexit ${{FAIL:-0}}\n')
     fwd.chmod(0o755)
 
-    def run(routes: str, **env):
-        (inst / "routes").write_text(routes)
+    def run(sets: dict, **env):
+        for name, text in sets.items():
+            (root / name).mkdir(parents=True)
+            (root / name / "routes").write_text(text)
         return sb.sh(FORWARD_STAGE, CREDENTIAL_PROXY_ROOT=root, CREDENTIAL_PROXY_FORWARD=fwd, **env)
-    yield types.SimpleNamespace(root=root, inst=inst, run=run, forwarded=sb.tmp / "forwarded")
-    sock.close()
+    return types.SimpleNamespace(run=run, forwarded=sb.tmp / "forwarded")
 
 
 def test_the_forwarder_without_a_mount_does_nothing(sb):
@@ -53,26 +52,25 @@ def test_the_forwarder_without_a_mount_does_nothing(sb):
     assert run.prompt == "" and run.out == ""
 
 
-def test_the_forwarder_forwards_each_routes_port_to_its_socket_and_lists_them(sb, mounted):
-    run = mounted.run("8081 api 1\n8082 gone 1\n").ok()
-    assert mounted.forwarded.read_text() == f"--log {sb.home}/.cache/credential-proxy.log 8081={mounted.inst}/api.sock\n"
-    assert f"{mounted.inst}/gone.sock is missing, skipping gone" in run.err
+def test_the_forwarder_has_each_routes_port_lead_to_that_route_of_its_set_and_lists_them(sb, mounted):
+    run = mounted.run({"claude": "47920 anthropic 0\n", "upstream-proxy": "8081 api 1\n8082 other.one 1\n"}).ok()
+    assert mounted.forwarded.read_text() == f"--log {sb.home}/.cache/credential-proxy.log 47920=claude/anthropic 8081=upstream-proxy/api 8082=upstream-proxy/other.one\n"
     assert "🔌 credential-proxy: 127.0.0.1:8081 → api" in run.out
-    assert "- `api` at http://127.0.0.1:8081\n" in run.prompt and "gone" not in run.prompt
-    assert "placeholder keys" in run.prompt
+    assert "- `api` at http://127.0.0.1:8081\n" in run.prompt and "- `other.one` at http://127.0.0.1:8082\n" in run.prompt
+    assert "placeholder keys" in run.prompt and "anthropic" not in run.prompt
 
 
 def test_the_forwarder_keeps_a_route_out_of_the_briefing_that_says_so(sb, mounted):
     """The agent's own route (its model's API) is forwarded, but not the agent's to call."""
-    run = mounted.run("8081 api 0\n").ok()
-    assert mounted.forwarded.read_text().endswith("8081=" + f"{mounted.inst}/api.sock\n")
+    run = mounted.run({"claude": "8081 api 0\n"}).ok()
+    assert mounted.forwarded.read_text().endswith(" 8081=claude/api\n")
     assert run.prompt == ""
 
 
-def test_the_forwarder_starts_nothing_without_a_socket_and_fails_the_boot_when_it_cannot(sb, mounted):
-    mounted.run("8082 gone 1\n").ok()
+def test_the_forwarder_starts_nothing_without_a_route_and_fails_the_boot_when_it_cannot(sb, mounted):
+    mounted.run({"none": ""}).ok()
     assert not mounted.forwarded.exists()
-    run = mounted.run("8081 api 1\n", FAIL="1")
+    run = mounted.run({"up": "8081 api 1\n"}, FAIL="1")
     assert run.code != 0 and mounted.forwarded.exists()  # a port it cannot bind fails the start
 
 
@@ -380,38 +378,20 @@ class Upstream:
         return {k.lower(): v for k, v in self.seen[i].header_items()}
 
 
-def unix_request(path, method, url, body=None, headers=None):
-    conn = http.client.HTTPConnection("localhost", timeout=10)
-    conn.sock = socket.socket(socket.AF_UNIX)
-    conn.sock.settimeout(10)
-    conn.sock.connect(str(path))
-    conn.request(method, url, body=body, headers=headers or {})
-    resp = conn.getresponse()
-    data = resp.read()
-    conn.close()
-    return resp, data
-
-
 @pytest.fixture
-def served(short_tmp, monkeypatch, auth):
-    """A route's handler on a unix socket, its upstream an Upstream; call it with the route's
-    config, then .request(method, path, body, headers) through it."""
+def served(monkeypatch, auth):
+    """A route's handler, its upstream an Upstream; call it with the route's
+    config, then .request(method, path, body, headers) through it, or .connect()."""
     upstream = Upstream()
     monkeypatch.setattr(proxy, "_open", upstream)
     auth({"api": {"type": "api-key", "key": "real-key"}})
-    servers = []
 
     def serve(**cfg):
-        path = short_tmp / f"r{len(servers)}.sock"
-        server = proxy._UnixServer(str(path), proxy._handler_for(route(**cfg)))
-        servers.append(server)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        upstream.request = lambda *a, **k: unix_request(path, *a, **k)
+        its = route(**cfg)
+        upstream.request = lambda *a, **k: routes.ask(proxy, its, *a, **k)
+        upstream.connect = lambda: routes.connect(proxy, its)
         return upstream
-    yield serve
-    for server in servers:
-        server.shutdown()
-        server.server_close()
+    return serve
 
 
 def test_the_clients_credentials_and_host_are_dropped_and_the_routes_injected(served):
@@ -485,18 +465,18 @@ def test_a_target_starting_with_a_slash_goes_to_the_upstreams_host(served, targe
     assert urllib.parse.urlsplit(up.seen[0].full_url).netloc == "api.example.com"
 
 
-def test_a_body_over_the_cap_is_refused(served, short_tmp):
+def test_a_body_over_the_cap_is_refused(served):
     up = served(maxBodyBytes=10)
-    assert raw(short_tmp / "r0.sock", b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\n" + b"x" * 11) \
+    assert raw(up, b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 11\r\n\r\n" + b"x" * 11) \
         .startswith(b"HTTP/1.1 413")
     assert up.request("POST", "/x", body=b"x" * 10)[0].status == 200
     assert len(up.seen) == 1
 
 
-def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served, short_tmp):
+def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served):
     """UPX-33: however the body is framed."""
     up = served(maxBodyBytes=10)
-    assert raw_chunked(short_tmp / "r0.sock", b"6\r\nxxxxxx\r\n5\r\nxxxxx\r\n0\r\n\r\n").startswith(b"HTTP/1.1 413")
+    assert raw_chunked(up, b"6\r\nxxxxxx\r\n5\r\nxxxxx\r\n0\r\n\r\n").startswith(b"HTTP/1.1 413")
     # http.client sends an iterable body chunked
     assert up.request("POST", "/x", body=iter([b"x" * 6, b"y" * 4]))[0].status == 200
     [req] = up.seen
@@ -504,21 +484,19 @@ def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served, short_tmp
     assert "transfer-encoding" not in up.headers()
 
 
-def raw(path, request: bytes):
+def raw(up, request: bytes):
     """`request` sent in one write, the connection then half-closed; the answer's status line. All
     of it is sent before the proxy answers: one it refuses on its head alone (413) does not read the
     rest, and a client still sending once it has answered and gone fails (EPIPE) to read the answer."""
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(10)
-        sock.connect(str(path))
+    with up.connect() as sock:
         sock.sendall(request)
         sock.shutdown(socket.SHUT_WR)
         return recv_all(sock).split(b"\r\n", 1)[0]
 
 
-def raw_chunked(path, chunks: bytes):
+def raw_chunked(up, chunks: bytes):
     """A chunked POST whose body is `chunks` as they are (raw())."""
-    return raw(path, b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
+    return raw(up, b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
 
 
 @pytest.mark.parametrize("chunks", [
@@ -528,30 +506,25 @@ def raw_chunked(path, chunks: bytes):
     b"5\r\nxxxxx\r\n",                    # ends before the last chunk
     b"5\r\nxxxxxyy0\r\n\r\n",            # a chunk not followed by its CRLF
 ], ids=["negative", "plus", "0x", "not-hex", "empty", "short-chunk", "no-last-chunk", "no-crlf"])
-def test_a_chunked_body_framed_wrong_or_cut_short_is_a_400_and_goes_nowhere(served, short_tmp, chunks):
+def test_a_chunked_body_framed_wrong_or_cut_short_is_a_400_and_goes_nowhere(served, chunks):
     """UPX-33: only a whole body, of hex chunk sizes, is relayed, and only within maxBodyBytes."""
     up = served(maxBodyBytes=10)
-    assert raw_chunked(short_tmp / "r0.sock", chunks) == b"HTTP/1.1 400 Bad Request"
+    assert raw_chunked(up, chunks) == b"HTTP/1.1 400 Bad Request"
     assert up.seen == []
 
 
-def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served, short_tmp):
+def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served):
     up = served(maxBodyBytes=10)
-    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\nA\r\nyyyyy\r\n0\r\nT: 1\r\n\r\n").startswith(b"HTTP/1.1 413")
-    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\n0\r\nT: 1\r\n\r\n") == b"HTTP/1.1 200 OK"
+    assert raw_chunked(up, b"5;x=1\r\nxxxxx\r\nA\r\nyyyyy\r\n0\r\nT: 1\r\n\r\n").startswith(b"HTTP/1.1 413")
+    assert raw_chunked(up, b"5;x=1\r\nxxxxx\r\n0\r\nT: 1\r\n\r\n") == b"HTTP/1.1 200 OK"
     assert [r.data for r in up.seen] == [b"xxxxx"]
 
 
 @pytest.mark.parametrize("sent", [b"", b"x" * 5, b"x" * 9])
-def test_a_body_cut_short_of_its_content_length_is_a_400_and_goes_nowhere(served, short_tmp, sent):
+def test_a_body_cut_short_of_its_content_length_is_a_400_and_goes_nowhere(served, sent):
     """UPX-40 (#379): the client stops before the length it gave: nothing of it is relayed."""
     up = served(maxBodyBytes=100)
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.settimeout(10)
-        sock.connect(str(short_tmp / "r0.sock"))
-        sock.sendall(b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\n" + sent)
-        sock.shutdown(socket.SHUT_WR)
-        assert recv_all(sock).split(b"\r\n", 1)[0] == b"HTTP/1.1 400 Bad Request"
+    assert raw(up, b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\n" + sent) == b"HTTP/1.1 400 Bad Request"
     assert up.seen == []
 
 
@@ -616,101 +589,35 @@ def test_an_unreachable_upstream_is_warned_once_per_reason_and_its_recovery_said
 
 # --- proxy.py's command line ---------------------------------------------------------------
 
-def run_proxy(monkeypatch, tmp, routes, while_up=None, auth_file=None):
-    """proxy.py's main() in-process: while_up() runs once its sockets are served, instead of parking."""
-    (tmp / "routes.json").write_text(json.dumps(routes))
-    argv = ["proxy.py", *(["--auth-file", str(auth_file)] if auth_file else []), str(tmp / "routes.json"), str(tmp)]
-    monkeypatch.setattr(sys, "argv", argv)
-    monkeypatch.setattr(proxy.os, "setsid", lambda: None)
-
-    class Parked(threading.Event):
-        def wait(self, timeout=None):
-            if sys._getframe(1).f_code is not proxy.main.__code__:  # the threads' own events
-                return super().wait(timeout)
-            (while_up or (lambda: None))()
-            raise KeyboardInterrupt
-    monkeypatch.setattr(proxy.threading, "Event", Parked)
+def check(monkeypatch, tmp, asked, auth_file=None) -> int:
+    """proxy.py --check on these routes, in this process."""
+    (tmp / "routes.json").write_text(json.dumps(asked))
+    monkeypatch.setattr(sys, "argv", ["proxy.py", *(["--auth-file", str(auth_file)] if auth_file else []), "--check", str(tmp / "routes.json")])
     return proxy.main()
 
 
 @pytest.mark.parametrize("entries, code", [({"k": {"type": "api-key", "key": "x"}}, 0), ({"k": {"type": "api-key"}}, 1)])
-def test_check_takes_the_routes_as_a_start_would_and_serves_nothing(monkeypatch, short_tmp, auth, capsys, entries, code):
-    """--check: what a run sharing a running proxy asks of it (UPX-08, UPX-23)."""
+def test_check_takes_the_routes_as_a_start_would(monkeypatch, tmp_path, auth, capsys, entries, code):
+    """--check: what a run asks of its routes before they are served (UPX-08, UPX-23)."""
     auth(entries)
-    (short_tmp / "routes.json").write_text(json.dumps([{"name": "api", "upstream": "https://a.example",
-                                                         "auth": {"credential": "k"}}]))
-    monkeypatch.setattr(sys, "argv", ["proxy.py", "--auth-file", str(auth.file), "--check", str(short_tmp / "routes.json")])
-    monkeypatch.setattr(proxy.os, "setsid", lambda: pytest.fail("a check does not detach"))
-    assert proxy.main() == code
+    assert check(monkeypatch, tmp_path, [{"name": "api", "upstream": "https://a.example", "auth": {"credential": "k"}}], auth.file) == code
     assert ("lacks key" in capsys.readouterr().err) is bool(code)
-    assert sorted(p.name for p in short_tmp.iterdir()) == ["routes.json"]
 
 
-def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch, short_tmp, auth):
-    up = Upstream()
-    monkeypatch.setattr(proxy, "_open", up)
-    auth({"api": {"type": "api-key", "key": "real-key"}})
-    (short_tmp / "sandbox").mkdir()
-    (short_tmp / "sandbox/other.sock").write_text("a stale one")
-    asked = []
-
-    def while_up():
-        for name in ("api", "other"):
-            assert oct((short_tmp / f"sandbox/{name}.sock").stat().st_mode & 0o777) == "0o666"
-            asked.append(unix_request(short_tmp / f"sandbox/{name}.sock", "GET", "/x")[0].status)
-    routes = [{"name": "api", "upstream": "https://a.example", "auth": {"credential": "api"}},
-              {"name": "other", "upstream": "https://b.example"}]
-    assert run_proxy(monkeypatch, short_tmp, routes, while_up, auth_file=auth.file) == 0
-    assert asked == [200, 200]
-    assert [r.full_url for r in up.seen] == ["https://a.example/x", "https://b.example/x"]
-    assert up.headers(0)["authorization"] == "Bearer real-key" and "authorization" not in up.headers(1)
+def test_the_program_does_nothing_but_check(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["proxy.py", str(tmp_path / "routes.json"), str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        proxy.main()
+    assert exc.value.code == 2
 
 
-def test_a_socket_whose_path_is_past_af_unixs_108_bytes_is_served(monkeypatch, short_tmp):
-    """Bound through its directory's descriptor: a socket directory deep in HOME serves all the same."""
-    up = Upstream()
-    monkeypatch.setattr(proxy, "_open", up)
-    deep = short_tmp / ("d" * 120)
-    deep.mkdir()
-    asked = []
-
-    def while_up():
-        sock = deep / "sandbox" / ("n" * 64 + ".sock")
-        assert len(str(sock).encode()) > 108 and sock.is_socket()
-        folder = os.open(sock.parent, os.O_PATH | os.O_DIRECTORY)
-        try:
-            asked.append(unix_request(f"/proc/self/fd/{folder}/{sock.name}", "GET", "/x")[0].status)
-        finally:
-            os.close(folder)
-    assert run_proxy(monkeypatch, deep, [{"name": "n" * 64, "upstream": "https://a.example"}], while_up) == 0
-    assert asked == [200]
+@pytest.mark.parametrize("cfg, containers", [({}, ("sandbox", "siblings")), ({"containers": "both"}, ("sandbox", "siblings")),
+                                             ({"containers": "sandbox"}, ("sandbox",)), ({"containers": "siblings"}, ("siblings",))])
+def test_a_route_is_for_the_containers_it_says_and_for_both_by_default(cfg, containers):
+    assert route(**cfg).containers == containers
 
 
-def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatch, short_tmp):
-    """sandbox/ is mounted into the sandbox, siblings/ into the containers beside it: a route is
-    served only in the directories of the containers it is for (both by default)."""
-    monkeypatch.setattr(proxy, "_open", Upstream())
-    found = {}
-
-    def while_up():
-        for d in ("sandbox", "siblings"):
-            found[d] = sorted(p.name for p in (short_tmp / d).iterdir())
-            assert oct((short_tmp / d).stat().st_mode & 0o777) == "0o755"
-            found[d + "/routes"] = (short_tmp / d / "routes").read_text()
-            assert oct((short_tmp / d / "routes").stat().st_mode & 0o777) == "0o644"
-        assert unix_request(short_tmp / "siblings/demo.sock", "GET", "/x")[0].status == 200
-    routes = [{"name": "both", "upstream": "https://a.example", "port": 8081},
-              {"name": "agent", "upstream": "https://a.example", "containers": "sandbox", "port": 8082, "brief": False},
-              {"name": "demo", "upstream": "https://a.example", "containers": "siblings", "port": 8082},
-              {"name": "portless", "upstream": "https://a.example", "containers": "sandbox"}]
-    assert run_proxy(monkeypatch, short_tmp, routes, while_up) == 0
-    assert found == {"sandbox": ["agent.sock", "both.sock", "portless.sock", "routes"],
-                     "siblings": ["both.sock", "demo.sock", "routes"],
-                     # what the container's forwarder bridges: "<port> <name> <brief>", a route of a port each
-                     "sandbox/routes": "8081 both 1\n8082 agent 0\n", "siblings/routes": "8081 both 1\n8082 demo 1\n"}
-
-
-@pytest.mark.parametrize("routes, message", [
+@pytest.mark.parametrize("wrong, message", [
     ([{"name": "api", "upstream": "http://x", "containers": "demo"}],
      "route 'api': containers is sandbox, siblings or both, not 'demo'"),
     ([{"name": "api", "upstream": "http://x", "allowMethods": []}], "route 'api': route 'api': allowMethods is empty"),
@@ -720,26 +627,123 @@ def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatc
     ([{"name": "api", "upstream": "http://x", "auth": {"credential": "nobody"}}],
      "route 'api': auth.credential 'nobody' needs the authentications file"),
 ])
-def test_a_bad_route_fails_the_start_saying_what_is_wrong(monkeypatch, capsys, short_tmp, routes, message):
-    assert run_proxy(monkeypatch, short_tmp, routes) == 1
+def test_a_bad_route_fails_the_check_saying_what_is_wrong(monkeypatch, capsys, tmp_path, wrong, message):
+    assert check(monkeypatch, tmp_path, wrong) == 1
     assert message in capsys.readouterr().err
+
+
+# --- forward.py ----------------------------------------------------------------------------
 
 forward = load("src/services/credproxy/container/forward.py")
 
 
-def test_bridge_relays_both_ways_and_closes():
-    client, client_far = socket.socketpair()
-    upstream, upstream_far = socket.socketpair()
-    t = threading.Thread(target=forward.bridge, args=(client_far, upstream_far))
-    t.start()
-    client.sendall(b"request")
-    assert upstream.recv(100) == b"request"
-    upstream.sendall(b"response")
-    upstream.shutdown(socket.SHUT_WR)
-    assert client.recv(100) == b"response"
-    client.shutdown(socket.SHUT_WR)
-    t.join(5)
-    assert not t.is_alive()
+class Behind:
+    """A tunnel in a sealed one's place over a plain pair of sockets, `far` its other end: `goodbye` says whether that end's end was said."""
+
+    def __init__(self):
+        self.sock, self.far = socket.socketpair()
+        self.goodbye, self.sendall, self.close = True, self.sock.sendall, self.sock.close
+
+    def recv(self, size):
+        data = self.sock.recv(size)
+        if not data and not self.goodbye:
+            raise ConnectionResetError("it went")
+        return data
+
+    def end(self):
+        self.sock.shutdown(socket.SHUT_WR)
+
+    def hang_up(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+@pytest.fixture
+def forwards(monkeypatch):
+    """`.serve(name, …)`: the port of each of these routes of the set `up`, served by forward.py; `.opened` the tunnels it asked for, (set, route, Behind);
+    `.fails`: why it gets none."""
+    its = types.SimpleNamespace(opened=[], fails=None)
+
+    def opened(routes, name):
+        if its.fails:
+            raise its.fails
+        its.opened.append((routes, name, Behind()))
+        return its.opened[-1][2]
+    monkeypatch.setattr(forward, "opened", opened)
+
+    def serve(*names):
+        listeners = {}
+        for name in names:
+            lsock = socket.create_server(("127.0.0.1", 0))
+            listeners[lsock] = (lsock.getsockname()[1], "up", name)
+        threading.Thread(target=forward.serve, args=(listeners,), daemon=True).start()
+        return [port for port, _, _ in listeners.values()]
+    its.serve = serve
+    return its
+
+
+def connected(port):
+    return socket.create_connection(("127.0.0.1", port), timeout=30)
+
+
+def test_each_connection_has_a_tunnel_of_its_own_to_its_ports_route_and_each_end_is_passed_on(forwards):
+    one, two = forwards.serve("one", "two")
+    with connected(one) as a, connected(two) as b:
+        for client, name in ((a, "one"), (b, "two")):
+            client.sendall(f"to {name}".encode())
+            until(lambda: [t for _, n, t in forwards.opened if n == name])
+            [far] = [t.far for _, n, t in forwards.opened if n == name]
+            assert far.recv(100) == f"to {name}".encode()
+            client.shutdown(socket.SHUT_WR)
+            assert far.recv(100) == b""  # the client's end heard, and the other way still open
+            far.sendall(b"answered")
+            far.shutdown(socket.SHUT_WR)
+            assert recv_all(client) == b"answered"
+    assert sorted(o[:2] for o in forwards.opened) == [("up", "one"), ("up", "two")]
+
+
+def test_a_proxy_that_went_resets_the_client_whose_answer_may_be_cut(forwards):
+    """Ended in order instead, an answer without a length would look whole."""
+    [port] = forwards.serve("one")
+    with connected(port) as client:
+        until(lambda: forwards.opened)
+        behind = forwards.opened[0][2]
+        behind.goodbye = False
+        behind.far.sendall(b"half of i")
+        assert client.recv(100) == b"half of i"
+        behind.far.close()
+        with pytest.raises(ConnectionResetError):
+            client.recv(100)
+
+
+def test_a_client_that_went_ends_its_tunnel(forwards):
+    [port] = forwards.serve("one")
+    client = connected(port)
+    until(lambda: forwards.opened)
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+    client.close()
+    forwards.opened[0][2].far.settimeout(30)
+    assert forwards.opened[0][2].far.recv(100) == b""
+
+
+def test_a_tunnel_is_asked_for_with_the_containers_token(monkeypatch, tmp_path):
+    (tmp_path / "token").write_text("container@r.0123\n")
+    monkeypatch.setenv("SANDBOX_HANDED", str(tmp_path))
+    asked = []
+
+    class Conn:
+        def tunnel(self, op, args):
+            asked.append((op, args))
+            raise forward.wire.Error("not_found", "no such route")
+
+        def close(self):
+            asked.append("closed")
+    monkeypatch.setattr(forward, "greet", lambda service, token: asked.append((service, token)) or Conn())
+    with pytest.raises(forward.wire.Error, match="no such route"):
+        forward.opened("up", "api")
+    assert asked == [("credproxy", "container@r.0123"), ("tunnel", {"name": "up", "route": "api"}), "closed"]
 
 
 @pytest.mark.parametrize("argv", [["--log", "x"], ["1=s"]], ids=["no routes", "no log"])
@@ -750,22 +754,6 @@ def test_needs_a_log_and_routes(monkeypatch, argv):
     assert exc.value.code == 2
 
 
-def unix_echo(path):
-    """The host proxy's socket, stood in for by an echo server."""
-    srv = socket.socket(socket.AF_UNIX)
-    srv.bind(str(path))
-    srv.listen()
-
-    def loop():
-        while True:
-            conn, _ = srv.accept()
-            with conn:
-                while data := conn.recv(1024):
-                    conn.sendall(data)
-    threading.Thread(target=loop, daemon=True).start()
-    return srv
-
-
 def recv_all(sock):
     chunks = []
     while data := sock.recv(4096):
@@ -773,36 +761,21 @@ def recv_all(sock):
     return b"".join(chunks)
 
 
-def start_serve(sock_path):
-    lsock = socket.socket()
-    lsock.bind(("127.0.0.1", 0))
-    lsock.listen()
-    port = lsock.getsockname()[1]
-    threading.Thread(target=forward.serve, args=({lsock: (port, str(sock_path))},), daemon=True).start()
-    return port
-
-
-def test_connections_to_a_port_are_bridged_to_its_socket(short_tmp):
-    unix_echo(short_tmp / "r.sock")
-    port = start_serve(short_tmp / "r.sock")
-    for _ in range(2):  # one after another, each its own bridge
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
-            c.sendall(b"ping")
-            c.shutdown(socket.SHUT_WR)
-            assert recv_all(c) == b"ping"
-
-
-def test_without_the_host_socket_a_connection_is_dropped(short_tmp, capsys):
-    port = start_serve(short_tmp / "absent.sock")
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
-        assert recv_all(c) == b""
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
-        assert recv_all(c) == b""
-    said = capsys.readouterr().out.splitlines()
-    # LOG-14, LOG-34: warned once in LOG-10's format, the same failure again at debug alone (off here)
-    assert len(said) == 1, said
-    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d WARNING credential proxy: 127\.0\.0\.1:\d+: ", said[0]), said
-    assert f"127.0.0.1:{port}: the host's socket {short_tmp}/absent.sock" in said[0]
+def test_LOG_34_a_connection_without_a_tunnel_is_ended_and_said_once_for_each_reason_and_once_as_it_is_had_again(forwards, capsys):
+    [port] = forwards.serve("api")
+    said = []
+    for forwards.fails in (OSError("away"), OSError("away"), forward.wire.Error("not_found", "no route 'api'"), None):
+        with connected(port) as client:
+            if forwards.fails is None:
+                until(lambda: forwards.opened)
+                forwards.opened[0][2].far.close()
+            assert recv_all(client) == b""
+        said += capsys.readouterr().out.splitlines()
+    assert [line.split(" ", 1)[1].replace(str(port), "PORT") for line in said[:2]] == [
+        "WARNING credential proxy: 127.0.0.1:PORT: the route api cannot be reached: away; the connection is closed",
+        "WARNING credential proxy: 127.0.0.1:PORT: the route api cannot be reached: no route 'api'; the connection is closed"]
+    assert len(said) == 3 and re.search(r"INFO credential proxy: 127.0.0.1:\d+: the route api reached again after failing for \d+ s$", said[2]), said
+    assert re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d ", said[0])  # LOG-14: as LOG-10 has it
 
 
 def test_a_taken_port_fails_the_start(monkeypatch, capsys, short_tmp):
@@ -810,7 +783,7 @@ def test_a_taken_port_fails_the_start(monkeypatch, capsys, short_tmp):
     taken.bind(("127.0.0.1", 0))
     taken.listen()
     port = taken.getsockname()[1]
-    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(short_tmp / "log"), f"{port}=/x.sock"])
+    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(short_tmp / "log"), f"{port}=up/x"])
     assert forward.main() == 1
     assert f"cannot listen on 127.0.0.1:{port}" in capsys.readouterr().err
     taken.close()
@@ -831,7 +804,7 @@ def forked(monkeypatch, short_tmp):
             s.bind(("127.0.0.1", 0))
             ports.append(s.getsockname()[1])
     log = short_tmp / "forward.log"
-    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(log), f"{ports[0]}=/run/a.sock", f"{ports[1]}=/run/b.sock"])
+    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(log), f"{ports[0]}=up/a", f"{ports[1]}=more/b.c"])
     did.ports, did.log = ports, log
     yield did
     for lsock in did.served or ():
@@ -847,7 +820,7 @@ def test_the_detached_child_serves_every_route_with_its_output_in_the_log(forked
     forked.child = True
     assert forward.main() == 0
     assert sorted((lsock.getsockname(), route) for lsock, route in forked.served.items()) == [
-        (("127.0.0.1", p), (p, s)) for p, s in sorted(zip(forked.ports, ["/run/a.sock", "/run/b.sock"]))]
+        (("127.0.0.1", p), (p, *s)) for p, s in sorted(zip(forked.ports, [("up", "a"), ("more", "b.c")]))]
     assert forked.dups == {0: os.devnull, 1: str(forked.log), 2: str(forked.log)}
     assert forked.log.stat().st_mode & 0o777 == 0o600
 

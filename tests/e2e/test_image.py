@@ -398,10 +398,10 @@ def test_token_auth_gcp_service_account_without_a_token_fails_the_boot(image):
 
 
 def test_upstream_proxy_reaches_the_upstream_with_the_hosts_credential(image):
-    """The core's forwarder (agent-setup.sh) bridges the mounted socket to the route's port, as the
-    routes file beside it says."""
+    """The core's forwarder (agent-setup.sh) has the route at its loopback port, as the file of the routes
+    says, and tunnels to the credential proxy with the container's token (CPX-08)."""
     b = boot(image, "e2e-upstream upstream-proxy",
-             "curl -sf -H 'Authorization: Bearer placeholder' http://127.0.0.1:8099/hello")
+             "curl -sf -H 'Authorization: Bearer placeholder' http://127.0.0.1:8099/hello", CLAUDE_SANDBOX_SERVICES="credproxy=127.0.0.1:17814")
     seen = json.loads(b.out)
     assert seen["path"] == "/hello" and seen["headers"]["Authorization"] == "Bearer upstream-secret"
     assert "upstream-secret" not in json.dumps(b.env)

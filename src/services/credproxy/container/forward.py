@@ -100,7 +100,7 @@ def bridge(client: socket.socket, tunnel) -> None:
         with contextlib.suppress(OSError):
             client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     client.close()
-    tunnel.conn.close()
+    tunnel.close()
 
 
 def carry(client: socket.socket, port: int, routes: str, name: str, failing: Failing) -> None:

@@ -1,19 +1,16 @@
-"""The deepseek agent's route running: the core proxy (src/services/credproxy/host/proxy.py) started
-with what agent.py plans, a fake DeepSeek API behind it. The container's side is a plain HTTP client
-on the route's socket, as dsh's requests come (DEEPSEEK_BASE_URL, DEEPSEEK_API_KEY the placeholder)."""
-import http.client
+"""The deepseek agent's route running: the core proxy (src/services/credproxy/host/proxy.py) with
+what agent.py plans, a fake DeepSeek API behind it. The container's side is a plain HTTP client
+on a connection to the route (support/routes.py), as dsh's requests come (DEEPSEEK_BASE_URL, DEEPSEEK_API_KEY the placeholder)."""
 import json
-import os
-import socket
-import subprocess
-import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from support.harness import REPO
+from support import routes as routes_of
+from support.harness import load
 
 from interfaces.plugin.host import api
+
+proxy = load("src/services/credproxy/host/proxy.py")
 
 
 class Upstream(ThreadingHTTPServer):
@@ -40,51 +37,32 @@ class Upstream(ThreadingHTTPServer):
         do_GET = do_POST = do_DELETE = _any
 
 
-def request(sock, method, path):
-    conn = http.client.HTTPConnection("localhost", timeout=10)
-    conn.sock = socket.socket(socket.AF_UNIX)
-    conn.sock.connect(str(sock))
-    conn.request(method, path, body=b"{}" if method == "POST" else None, headers={"x-api-key": "proxied-on-the-host"})
-    resp = conn.getresponse()
-    resp.read()
-    return resp.status
-
-
-def test_dsh_requests_get_your_key_on_the_host(sb, short_tmp, monkeypatch):
+def test_dsh_requests_get_your_key_on_the_host(sb, monkeypatch):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-real"}}))
     auth.chmod(0o600)
     # What agent.py plans: its routes, as credential_proxy_serve is handed them (not run: this test
-    # starts the proxy itself).
+    # has the proxy itself answer).
+    planned = []
+
     def serve(helpers, instance, routes):
-        (short_tmp / "routes.json").write_text(routes if isinstance(routes, str) else json.dumps(routes))
-        return str(short_tmp)
+        planned.extend(routes)
     monkeypatch.setattr(api.credproxy, "credential_proxy_serve", serve)
     sb.agent(AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=sb.tmp, XDG_STATE_HOME=sb.tmp / "state").ok()
     up = Upstream()
     threading.Thread(target=up.serve_forever, daemon=True).start()
-    planned = json.loads((short_tmp / "routes.json").read_text())
-    planned[0]["upstream"] = f"http://127.0.0.1:{up.server_address[1]}"
-    (short_tmp / "routes.json").write_text(json.dumps(planned))
-    proc = subprocess.Popen([sys.executable, REPO / "src/services/credproxy/host/proxy.py", "--auth-file", auth,
-                             short_tmp / "routes.json", short_tmp], env={"PATH": os.environ["PATH"]},
-                            stderr=subprocess.PIPE, text=True)
-    sock = short_tmp / "sandbox/deepseek.sock"
+    monkeypatch.setattr(proxy, "AUTH_FILE", str(auth))
+    route = proxy._Route({**planned[0], "upstream": f"http://127.0.0.1:{up.server_address[1]}"})
+
+    def request(method, path):
+        return routes_of.ask(proxy, route, method, path, b"{}" if method == "POST" else None, {"x-api-key": "proxied-on-the-host"})[0].status
     try:
-        deadline = time.time() + 10
-        while not sock.exists():
-            if proc.poll() is not None:
-                raise AssertionError(proc.stderr.read())
-            assert time.time() < deadline
-            time.sleep(0.05)
-        assert request(sock, "POST", "/anthropic/v1/messages") == 200
-        assert request(sock, "GET", "/models") == 200
-        assert request(sock, "POST", "/v1/tools/search") == 200
-        assert request(sock, "GET", "/user/balance") == 403  # the key reaches what dsh needs alone
-        assert request(sock, "PUT", "/anthropic/v1/messages") == 403
+        assert request("POST", "/anthropic/v1/messages") == 200
+        assert request("GET", "/models") == 200
+        assert request("POST", "/v1/tools/search") == 200
+        assert request("GET", "/user/balance") == 403  # the key reaches what dsh needs alone
+        assert request("PUT", "/anthropic/v1/messages") == 403
         assert up.seen == [("POST", "/anthropic/v1/messages", "sk-real"), ("GET", "/models", "sk-real"),
                            ("POST", "/v1/tools/search", "sk-real")]
     finally:
-        proc.kill()
-        proc.wait()
         up.shutdown()

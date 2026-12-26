@@ -505,13 +505,14 @@ class Service:
             self.jobs.close(run)
 
     def hang_up(self, run: Run) -> None:
-        """SVC-35: the connections of the run's callers ended, whatever goes over them. Its executor's is not among them: it has yet to hear that its
-        jobs are to end, and ends it itself (jobs.py)."""
+        """SVC-35: the connections of the run's callers ended: nothing more is read of them, so that one that waits for its answer still gets it, a long
+        op and a stream hear that their client is gone, and every other is over at once. What a tunnel leads to the service ends itself (closing). The run's
+        executor's are not among them: its stream has yet to tell it which jobs are to end, and ends then (jobs.py); on the other it says how they did."""
         with self.lock:
             open_ = list(self.connections.get(run.id, ()))
         for conn in open_:
             with contextlib.suppress(OSError):  # it ended meanwhile
-                conn.shutdown(socket.SHUT_RDWR)
+                conn.shutdown(socket.SHUT_RD)
 
     def restore(self) -> None:
         """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within RESTARTED s."""

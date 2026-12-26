@@ -1,6 +1,7 @@
 """src/interfaces/service/host/credproxy.py: credential_proxy_serve, the core credential proxy any agent's
 or plugin's host hook declares routes with. upstream-proxy's tests (plugins/upstream-proxy) cover
 what a plugin's routes get; these, what is the core's own."""
+import base64
 import json
 import os
 
@@ -16,10 +17,10 @@ ROUTE = {"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9", "contai
 
 class Proxy:
     """The credential proxy's daemon, stood in for: each serve and stop it is asked, as whom; what
-    serve answers (the route set's directories), or `refuse`."""
+    serve answers (each kind of container's routes), or `refuse`."""
 
-    def __init__(self, root):
-        self.root, self.asked, self.refuse = root, [], None
+    def __init__(self):
+        self.asked, self.refuse = [], None
 
     def __call__(self, token, env):
         proxy = self
@@ -29,12 +30,9 @@ class Proxy:
                 proxy.asked.append(("serve", token, name, routes, env))
                 if proxy.refuse:
                     raise proxy.refuse
-                directory = proxy.root / f"{name}-0a0b0c0d"
-                kinds = {r.get("containers") or "both" for r in routes}
-                for k in ("sandbox", "siblings"):
-                    (directory / k).mkdir(parents=True, exist_ok=True)
-                return {"dir": str(directory),
-                        **{k: str(directory / k) for k in ("sandbox", "siblings") if kinds & {k, "both"}}}
+                mine = {k: [{"name": r["name"], "port": r.get("port"), "brief": r.get("brief", True)} for r in routes
+                            if (r.get("containers") or "both") in (k, "both")] for k in ("sandbox", "siblings")}
+                return {k: v for k, v in mine.items() if v}
 
             def stop(self, name):
                 proxy.asked.append(("stop", token, name))
@@ -42,11 +40,33 @@ class Proxy:
 
 
 @pytest.fixture
-def proxy(monkeypatch, tmp_path):
-    stood = Proxy(tmp_path / "credproxy")
+def proxy(monkeypatch):
+    stood = Proxy()
     monkeypatch.setattr(serve, "CredentialProxy", stood)
     monkeypatch.setattr(serve, "token_of", lambda identity, env: f"{identity}.sig")
     return stood
+
+
+@pytest.fixture
+def files(stage):
+    """What pass_files hands each container, in secrets s0, s1, … of the sandbox service's, stood in for: {the secret: (by which helper, its files)}."""
+    kept = {}
+
+    class Client:
+        def pass_files(self, container_dir, files):
+            return self._put("pass_files", files)
+
+        def sibling_pass(self, helper=None, args=()):
+            return self._put(f"sibling_pass {helper}", args[1]) if helper == "pass_files" else None
+
+        def _put(self, how, files):
+            kept[f"s{len(kept)}"] = (how, {n: base64.b64decode(d).decode() for n, d in files.items()})
+            return f"s{len(kept) - 1}"
+
+        def __getattr__(self, op):
+            return lambda *args, **more: None
+    stage.spec.remote = lambda helpers: Client()
+    return kept
 
 
 @pytest.fixture
@@ -70,34 +90,40 @@ def plugin(stage, name="upstream-proxy"):
     return stage.spec.own(name, f"Plugin '{name}'"), Owned(stage.spec, f"Plugin '{name}'", stage.env)
 
 
-def test_an_agents_routes_are_served_as_its_route_set_and_reach_the_sandbox_with_placeholders(stage, proxy, capsys):
+def test_an_agents_routes_are_served_as_its_route_set_and_reach_the_sandbox_with_placeholders(stage, proxy, files, capsys):
     """CPX-01: served by the credential proxy as the hook's agent of the run, with the run's
-    environment (CPX-02); the sandbox gets the route set's socket directory and the placeholders."""
+    environment (CPX-02); the sandbox gets the file of its routes and the placeholders (CPX-08), and no path of the host."""
     owner, h = agent(stage)
     route = {**ROUTE, "containerEnv": {"BASE": "http://127.0.0.1:18080"}, "credentialEnv": ["TOKEN"]}
     with owner:
-        directory = serve.credential_proxy_serve(h, "claude", [route])
+        serve.credential_proxy_serve(h, "claude", [route])
     [(op, token, name, routes, env)] = proxy.asked
     assert (op, token, name, routes) == ("serve", "agent:claude@abc123-0000.sig", "claude", [route])
     assert env["RUN_ID"] == "abc123" and env["HOME"] == stage.env["HOME"]
     assert "🔒 claude: api (sandbox) proxied from the host" in capsys.readouterr().out
-    assert stage.spec.entries == [f"mount:ro:/run/credential-proxy/claude:{directory}/sandbox",
+    assert files == {"s0": ("pass_files", {"routes": "18080 api 1\n"})}
+    assert stage.spec.entries == ["secret:/run/credential-proxy/claude:s0",
                                   "env:BASE=http://127.0.0.1:18080", "env:TOKEN=proxied-on-the-host"]
     stage.finish()
     assert proxy.asked[-1] == ("stop", "agent:claude@abc123-0000.sig", "claude")  # the run's exit stops it
 
 
-def test_a_plugins_routes_reach_a_sibling_on_their_own_not_as_a_copy(stage, proxy):
+def test_a_plugins_routes_reach_a_sibling_on_their_own_not_as_a_copy(stage, proxy, files):
+    """UPX-11: a file of its own for each kind, two routes on one port among them; a route without a port has none there either."""
     owner, h = plugin(stage)
     routes = [{**ROUTE, "containers": "both", "containerEnv": {"URL": "http://127.0.0.1:${PORT_OF}"}},
-              {**ROUTE, "name": "demo", "port": 18082, "containers": "siblings", "credentialEnv": ["KEY"]}]
+              {**ROUTE, "name": "demo", "port": 18082, "containers": "siblings", "brief": False, "credentialEnv": ["KEY"]},
+              {**{k: v for k, v in ROUTE.items() if k != "port"}, "name": "portless", "containers": "siblings"},
+              {**ROUTE, "name": "agents", "port": 18082}]
     with owner:
         h.env["PORT_OF"] = "18080"
-        directory = serve.credential_proxy_serve(h, "upstream-proxy", json.dumps(routes))
-    assert stage.spec.entries == [f"mount:ro:/run/credential-proxy/upstream-proxy:{directory}/sandbox",
+        serve.credential_proxy_serve(h, "upstream-proxy", json.dumps(routes))
+    assert files == {"s0": ("pass_files", {"routes": "18080 api 1\n18082 agents 1\n"}),
+                     "s1": ("sibling_pass pass_files", {"routes": "18080 api 1\n18082 demo 0\n"})}
+    assert stage.spec.entries == ["secret:/run/credential-proxy/upstream-proxy:s0",
                                   "env:URL=http://127.0.0.1:18080"]
     assert stage.spec.spec_of("upstream-proxy") == [
-        f"mount:ro:/run/credential-proxy/upstream-proxy:{directory}/siblings",
+        "secret:/run/credential-proxy/upstream-proxy:s1",
         "env:URL=http://127.0.0.1:18080", "env:KEY=proxied-on-the-host"]
 
 
@@ -153,7 +179,7 @@ def test_what_the_credential_proxy_refuses_stops_the_run_saying_why(stage, proxy
     assert stage.spec.entries == []
 
 
-def test_the_run_is_opened_on_the_credential_proxy_first_where_it_is_not_yet(stage, proxy):
+def test_the_run_is_opened_on_the_credential_proxy_first_where_it_is_not_yet(stage, proxy, files):
     opened = []
     stage.spec.state[serve.OPEN] = lambda: opened.append(len(proxy.asked))
     owner, h = plugin(stage)

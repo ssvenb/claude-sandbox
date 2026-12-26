@@ -164,22 +164,11 @@ class Sealed:
         self.sock.close()
 
 
-class Tunnel(io.RawIOBase):
-    """A sealed connection from a tunnel op's answer on, in a socket's place; `lines`: what that answer, or its request, was read with, which may hold
-    what came behind it. Its other end is over where it said so (b""), and gone, an OSError, where the connection just stops: what it had to say may be cut."""
+class _File(io.RawIOBase):
+    """What comes over a tunnel, to be read as a file."""
 
-    def __init__(self, conn: Sealed, lines: wire.Lines):
-        self.conn, self.lines = conn, lines
-        self.sendall, self.end = conn.sendall, conn.end
-
-    def recv(self, size: int = 1 << 16) -> bytes:
-        data = self.lines.read1(size)
-        if not data and not self.conn.goodbye:
-            raise ConnectionResetError("the other end went")
-        return data
-
-    def makefile(self, mode: str = "rb", buffering: int = -1) -> io.BufferedReader:
-        return io.BufferedReader(self)
+    def __init__(self, tunnel: Tunnel):
+        self.recv = tunnel.recv
 
     def readable(self) -> bool:
         return True
@@ -188,6 +177,24 @@ class Tunnel(io.RawIOBase):
         data = self.recv(len(into))
         into[:len(data)] = data
         return len(data)
+
+
+class Tunnel:
+    """A sealed connection from a tunnel op's answer on, in a socket's place; `lines`: what that answer, or its request, was read with, which may hold
+    what came behind it. Its other end is over where it said so (b""), and gone, an OSError, where the connection just stops: what it had to say may be cut."""
+
+    def __init__(self, conn: Sealed, lines: wire.Lines):
+        self.conn, self.lines = conn, lines
+        self.sendall, self.end, self.close = conn.sendall, conn.end, conn.close
+
+    def recv(self, size: int = 1 << 16) -> bytes:
+        data = self.lines.read1(size)
+        if not data and not self.conn.goodbye:
+            raise ConnectionResetError("the other end went")
+        return data
+
+    def makefile(self, mode: str = "rb", buffering: int = -1) -> io.BufferedReader:
+        return io.BufferedReader(_File(self))
 
     def hang_up(self) -> None:
         """Over at once, both ways, from any thread."""

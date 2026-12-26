@@ -1448,7 +1448,7 @@ WORKING = {
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
     "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),
-    "credproxy": ("credproxy/runs/*/*/**",),  # a route set's directory
+    "credproxy": (),
     "delegation": ("delegation/run-*/**",),
     "poll": (),
     "interface": ("service.key", "*/runs/*/*/**"),  # what every service's server half does for it
@@ -1717,9 +1717,9 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     (SVC.format("sandbox"), 'class S:\n    def f(self, run):\n        self.run_dir(run).mkdir()\n        (run.dir / "sockets").iterdir()\n        self.dir.iterdir()\n', [5]),
     (SVC.format("delegation"), 'class D:\n    def folder(self, run):\n        return self.dir / f"run-{run}"\n    def f(self, run):\n'
                                '        self.folder(run).rmdir()\n        (self.dir / f"other-{run}").rmdir()\n', [6]),
-    (SVC.format("credproxy"), 'from services.interface import wire\nimport os\nos.listdir(wire.directory("agent"))\n(wire.directory("credproxy") / "runs" / "a" / "0" / "routes").read_text()\n', [3]),
-    (SVC.format("credproxy"), 'class C:\n    def f(self, run):\n        list(run.dir.glob("*-????????"))\n        list(run.dir.glob("*"))\n        list(run.dir.glob("*.json"))\n'
-                              '        list((run.dir / "a-0a1b2c3d").glob("*"))\n', [4, 5]),
+    (SVC.format("credentials"), 'from services.interface import wire\nimport os\nos.listdir(wire.directory("agent"))\n(wire.directory("credentials") / "runs" / "a" / "credentials" / "x").read_text()\n', [3]),
+    (SVC.format("sandbox"), 'class C:\n    def f(self, run):\n        list(run.dir.glob("sockets"))\n        list(run.dir.glob("*"))\n        list(run.dir.glob("*.json"))\n'
+                              '        list((run.dir / "sockets").glob("*"))\n', [4, 5]),
     ("src/services/interface/server/x.py", 'class S:\n    def f(self, run, n):\n        (run.dir / n).unlink()\n        (run.dir / "run.json").read_text()\n', [4]),
     # everyone else's names of them
     ("plugins/a/host/x.py", 'import os\nX = os.path.join(os.path.expanduser("~"), ".local/state", "claude-sandbox", "offers.json")\n', [2]),

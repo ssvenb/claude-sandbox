@@ -336,13 +336,24 @@ class Stack:
         return [c for c in self.found() if service_of(c) is None]
 
     def back(self):
-        """The services' containers brought up as at a boot, where make_way() removed them; DockerFailed where root's unit does not."""
+        """The services' containers brought up as at a boot, where make_way() removed them; DockerFailed where root's unit does not. A Docker that
+        somebody stopped, which that unit would start with it, is left so, and the note with it, for the next run (INST-150, INST-154)."""
         mark = os.path.join(self.stage_dir, DOWN)
         if not os.path.exists(mark):
             return
+        if self.stopped():
+            raise DockerFailed("Docker does not run: somebody stopped it, and it is left so")
         if why := self.systemctl("start"):
             raise DockerFailed(why)
         os.unlink(mark)
+
+    @staticmethod
+    def stopped():
+        """Whether systemd has Docker as down without a failure: somebody stopped it."""
+        with contextlib.suppress(OSError):
+            done = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", "docker.service"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            return done.stdout.strip() == "inactive"
+        return False
 
     @staticmethod
     def systemctl(what):

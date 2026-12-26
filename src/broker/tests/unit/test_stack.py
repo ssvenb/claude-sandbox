@@ -344,6 +344,27 @@ def test_INST_151_the_note_is_made_before_the_first_is_ended(world, unit, monkey
     assert [what for what, _ in unit.did] == ["stop", "start"]
 
 
+def test_INST_150_INST_154_a_docker_that_somebody_stopped_is_not_started_for_the_services_and_the_next_run_brings_them_back(world, unit, monkeypatch):
+    """Regression: root's unit needs Docker, so to start the one was to start the other."""
+    world.containers = OWN
+    assert world.stack().make_way() is True
+    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: True))
+    assert "somebody stopped it" in refused(world.stack().back, api.DockerFailed)
+    assert [what for what, _ in unit.did] == ["stop"]
+    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: False))
+    world.stack().back()
+    assert [what for what, _ in unit.did] == ["stop", "start"]
+
+
+@pytest.mark.parametrize("state, stopped", [("inactive", True), ("failed", False), ("active", False), ("activating", False), (None, False)])
+def test_INST_150_somebody_stopped_a_docker_that_is_down_without_having_failed(tmp_path, monkeypatch, state, stopped):
+    if state:
+        (tmp_path / "systemctl").write_text(f'#!/bin/sh\n[ "$*" = "show -p ActiveState --value docker.service" ] && echo {state}\n')
+        (tmp_path / "systemctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin" if state else str(tmp_path))
+    assert stack.Stack.stopped() is stopped
+
+
 def test_INST_150_a_docker_that_does_not_run_has_no_container_that_holds_back(world, unit):
     world.says["version"] = (1, "", "Cannot connect to the Docker daemon")
     assert world.stack().make_way() is True and unit.did == []

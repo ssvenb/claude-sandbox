@@ -157,12 +157,14 @@ def test_SEC_119_a_broker_whose_install_was_cut_short_runs_the_new_code_after_th
     assert calls(host.install_host(), "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == [], "and once"
 
 
-@pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
+@pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("half-installed", "", True), ("half-installed", "0.7.1.linux", True),
+                                                   ("triggers-pending", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
 @pytest.mark.parametrize("registered", [True, False])
 def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, version, again, registered):
-    """Its programs lie there though its scripts failed: a restart of Docker, which was advised, never lists the runtime."""
+    """Its programs lie there though its scripts failed: a restart of Docker, which was advised, never lists the runtime. INST-153: apt neither removes nor installs
+    beside what dpkg was killed at, and dpkg says no version of a package whose first unpacking was cut short: dpkg removes it, and finishes what it had begun, before apt is asked."""
     host.root()
-    host.stub("dpkg-query", f'echo "{version} {state}"\n')
+    host.stub("dpkg-query", f'echo "{version}|{state}"\n')
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
     host.stub("jq", "echo https://x/sysbox.deb\n")
     if not registered:
@@ -170,8 +172,19 @@ def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, ve
         (host.stubs / "docker").write_text(text.replace("\n", '\ncase "$1" in info) echo "runc"; exit 0 ;; esac\n', 1))
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert [c.rsplit("/", 1)[-1] for c in calls(done, "apt-get remove", "apt-get install")] == (["apt-get remove -y sysbox-ce", "sysbox.deb"] if again else [])
+    assert [c.rsplit("/", 1)[-1] for c in calls(done, "apt-get remove", "apt-get install", "dpkg --remove", "dpkg --configure")] == (
+        ["dpkg --remove --force-remove-reinstreq sysbox-ce", "dpkg --configure -a", "sysbox.deb"] if again else [])
     assert ("restart Docker (systemctl restart docker)" in done.stderr) is (not again and not registered)
+
+
+def test_INST_153_what_dpkg_cannot_remove_is_not_installed_over_and_is_said(host):
+    host.root()
+    host.stub("dpkg-query", 'echo "|half-installed"\n')
+    host.stub("dpkg", 'case "$1" in --remove) exit 1 ;; esac\necho amd64\n')
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.stub("jq", "echo https://x/sysbox.deb\n")
+    done = host.install_host()
+    assert done.returncode == 0 and "Sysbox did not install" in done.stderr and calls(done, "apt-get install -y /", "dpkg --configure") == []
 
 
 def test_what_the_services_were_removed_for_is_followed_by_their_return_however_it_ends(host):

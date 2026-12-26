@@ -137,16 +137,26 @@ sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$n
 sysbox_failed() { if [ -n "$SYSBOX_VERSION" ]; then die "$1"; else warn "$1"; fi; }
 # dpkg calls 0.7.1 "0.7.1.linux"; with no pin, any Sysbox will do.
 sysbox_state=
-read -r sysbox_installed sysbox_state < <(dpkg-query -W -f='${Version} ${db:Status-Status}\n' sysbox-ce 2>/dev/null) || true
+# A package whose first unpacking was cut short has no version yet: apart by a character that neither has.
+IFS='|' read -r sysbox_installed sysbox_state < <(dpkg-query -W -f='${Version}|${db:Status-Status}\n' sysbox-ce 2>/dev/null) || true
 case $sysbox_state in not-installed|config-files) sysbox_installed='' sysbox_state='' ;; esac
-# Unpacked and not configured, as a package whose scripts fail is left: its programs are there, and Docker is not told of them.
+# Begun and not finished, as a package whose scripts fail or whose installation or removal was killed is left: its programs may be there, and
+# Docker is not told of them.
 sysbox_whole() { [ -z "$sysbox_state" ] || [ "$sysbox_state" = installed ]; }
+# What dpkg has of it out of the way of the one to be installed: Sysbox upgrades by removing the old package first (its install-package.md).
+# One that was only begun apt does not remove: dpkg itself does, as far as it came, though it wants it reinstalled first. What else a run of dpkg's
+# that was killed left to do, notes of its own among it, apt would ask the user to finish (INST-153).
+sysbox_removed() {
+  sysbox_whole || dpkg --remove --force-remove-reinstreq sysbox-ce || return 1
+  if ! sysbox_whole || compgen -G '/var/lib/dpkg/updates/[0-9]*' >/dev/null; then dpkg --configure -a || return 1; fi
+  ! sysbox_whole || [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce
+}
 sysbox_pinned() { [ -z "$SYSBOX_VERSION" ] || [ "$sysbox_installed" = "$SYSBOX_VERSION.linux" ]; }
 if have sysbox-runc && sysbox_whole && sysbox_pinned && sysbox_registered; then ok sysbox-runc
 elif have sysbox-runc && sysbox_whole && sysbox_pinned; then
   warn "sysbox-runc is installed but Docker does not list it as a runtime: restart Docker (systemctl restart docker) once no containers run."
 else
-  if ! sysbox_whole; then why="Sysbox $sysbox_installed is only half installed (dpkg: $sysbox_state), as an attempt that failed left it"
+  if ! sysbox_whole; then why="Sysbox${sysbox_installed:+ $sysbox_installed} is only half installed (dpkg: $sysbox_state), as an attempt that failed or was cut short left it"
   elif have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
   else why="sysbox-runc is missing"; fi
   if ! have dpkg; then
@@ -174,8 +184,7 @@ else
     elif ! make_way; then
       rm -rf "$tmp"
       warn "$why, and installing it restarts Docker: containers are running, so Sysbox is left as it is; stop them (docker ps) and run this again."
-    # Sysbox upgrades by removing the old package first (its install-package.md).
-    elif chmod 644 "$tmp/sysbox.deb" && { [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce; } \
+    elif chmod 644 "$tmp/sysbox.deb" && sysbox_removed \
         && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
       rm -rf "$tmp"
       ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"

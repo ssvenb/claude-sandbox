@@ -51,6 +51,11 @@ def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_name
     assert child["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "parent": "ffffff"}
 
 
+def test_ORC_269_a_session_that_was_given_no_role_has_none_but_run_shs_which_says_the_one_it_takes(out):
+    assert out("--project", "app", *RUN, "--chat")["meta"]["role"] == ""
+    assert out("--project", "app", *RUN, "--chat", directory="/")["meta"]["role"] == "coder"
+
+
 def test_whoever_resumes_a_run_finds_the_effort_base_and_target_it_was_started_with(out):
     """ORC-86, GW-40, SET-76."""
     said = out("--project", "app", *RUN, "--chat", "--base", "fix/by-hand", "--target", "lead/x", effort="high")

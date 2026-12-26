@@ -76,7 +76,9 @@ def worked_out(args: list, env: dict, directory: str = "", effort: str = "", rec
     ran, run_id, chat, resumed = plan["run"]["env"], plan["run"]["env"]["RUN_ID"], opts["chat"], record if opts["resume"] and record else {}
     project, group, demo = opts["project"] or "", opts["group"] or "", ran["SANDBOX_DEMO"] == "1"
     name = project or Path(ran.get("PROJECT_CONFIG_FILE") or "").stem  # without --project, the project's file names it; a project group's run on none has none
-    meta = {"project": project, "kind": "resume" if opts["resume"] else "run", "role": opts["role"] or ran["SANDBOX_ROLE"], "branch": opts["branch"],
+    # run.sh's says the role it takes where it was given none; any other driver's session with none has none (ORC-269).
+    role = opts["role"] or (ran["SANDBOX_ROLE"] if directory else "")
+    meta = {"project": project, "kind": "resume" if opts["resume"] else "run", "role": role, "branch": opts["branch"],
             **({"cwd": directory} if directory else {}), **({"demo": True} if demo else {}),
             **{k: v for k, v in (("group", group), ("parent", opts["parent"]), ("effort", effort), ("base", opts["base"]), ("target", opts["target"])) if v}}
     return {"plan": plan, "argv": runs.in_the_image([*runs.command(), *args]), "ui": "chat" if chat else "terminal",

@@ -493,6 +493,8 @@ jobs:
         run: |
           set -- ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
           set -- $(python3 -I .github/ci.py share pages "$PART" "$@")
+          # A demo's link is tried in the three engines (test_demo_links.py); install.sh has Chromium alone.
+          case " $* " in *test_demo_links.py*) uv run playwright install --with-deps firefox webkit ;; esac
           if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs -n 4 --dist ${{ matrix.dist || 'loadfile' }} --durations=25 "$@"; fi
 
   image:

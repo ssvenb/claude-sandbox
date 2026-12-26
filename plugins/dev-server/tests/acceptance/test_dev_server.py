@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
-DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
+DEV-59..DEV-61, DEV-74, DEV-75, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103), and of the demo's own part in how it is reached (WEB-23, WEB-25). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
 agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
@@ -13,12 +13,13 @@ from pathlib import Path
 
 import pytest
 from common.host import Die
-from support.harness import REPO
+from support.harness import REPO, load
 
 PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
-PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
 SETTING = '.plugins["dev-server"]'
+conftest = load("plugins/dev-server/tests/acceptance/conftest.py")
+ADDRESS, published = conftest.ADDRESS, conftest.published
 
 
 def until(done, what, seconds=20):
@@ -48,14 +49,6 @@ def items(sb):
     said = job(view_env(sb, {}), "source", "project", "dev-server", "demos", "30")
     assert "ok" in said, f"dev-server's source failed: {said}"
     return (said["ok"] or {}).get("live", [])
-
-
-@pytest.fixture
-def docker(sb):
-    """Docker with the run's own container (sandbox-abc123) running."""
-    fake = sb.docker(ports=PORTS)
-    fake.running("sandbox-abc123")
-    return fake
 
 
 @pytest.fixture
@@ -244,6 +237,40 @@ def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
     assert not demo_started(docker)
 
 
+# --- WEB-23, DEV-59, DEV-60, WEB-25: how the demo is reached -----------------------------------------
+
+WEB_UI = {"a terminal": {}, "the web UI on loopback": {"SANDBOX_WEB_BIND": "127.0.0.1"}, "the web UI off loopback": {"SANDBOX_WEB_BIND": "0.0.0.0"},
+          "behind the sign-in": {"SANDBOX_WEB_BIND": "127.0.0.1", "SANDBOX_WEB_SUBDOMAINS": "1"}}
+
+
+@pytest.mark.parametrize("web", WEB_UI.values(), ids=WEB_UI)
+def test_WEB_23_DEV_59_no_port_of_the_demo_is_published_and_its_containers_address_is_listed(sb, run, docker, web):
+    """WEB-23, DEV-59: from wherever the run was started, the demo's container is made with no port published
+    on the host; the run's live item, marked as its demo (DEV-60), has the demo's `port` and the address the
+    container has on its outbound network, and nothing of the host's: neither 127.0.0.1 nor another port."""
+    stage = run({"command": COMMAND, "port": 5173}, **web)
+    until(lambda: items(sb), "the demo's item")
+    [item] = items(sb)
+    [created] = docker.created()
+    stage.finish()
+    assert published(created) == {}, f"WEB-23: the demo's container publishes {published(created)}"
+    assert (item.get("run_id"), item.get("demo"), item.get("port")) == ("abc123", True, 5173), f"DEV-59, DEV-60: {item}"
+    said = json.dumps(item)
+    assert ADDRESS in said, f"DEV-59: the address of the demo's container, {ADDRESS}, is not listed: {item}"
+    assert "127.0.0.1" not in said and "0.0.0.0" not in said, f"DEV-59: an address of the host's is listed: {item}"
+
+
+def test_WEB_25_the_demos_container_is_told_whose_demo_it_is(sb, run, docker):
+    """WEB-25: the demo container's environment has SANDBOX_DEMO_NAME=<RUN_ID>-<port>, by which a web UI
+    server that runs there knows its own subdomain."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(docker.created, "the demo container")
+    [created] = docker.created()
+    stage.finish()
+    given = dict(e.split("=", 1) for e in created["Env"])
+    assert given.get("SANDBOX_DEMO_NAME") == "abc123-5173", f"WEB-25: {sorted(given)}"
+
+
 # --- DEV-61: the demo goes with its run's session ---------------------------------------------------
 
 def demo_there(docker) -> bool:
@@ -316,7 +343,6 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
     before = {p for p in sb.home.rglob("*") if p.is_file()}
     stage = run(settings)
     until(lambda: items(sb), "the demo's link")
-    [item] = items(sb)
 
     def own_files():
         return sorted(str(p) for p in sb.home.rglob("*") if p.is_file() and p not in before
@@ -328,8 +354,8 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
 
     def logs():
         return {key: text for (r, key), text in run_entries(sb.home, "dev-server").items() if r.startswith("abc123-") and key != "items"}
-    # The link is said in the log after it is published
-    until(lambda: any(item["url"] in text for text in logs().values()), "DATA-10: the demo's link in an entry of the run's (its log)")
+    # The demo is said in the log after it is listed
+    until(lambda: any("sandbox-demo-abc123" in text for text in logs().values()), "DATA-10: the demo in an entry of the run's (its log)")
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
     stage.finish()
     assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"

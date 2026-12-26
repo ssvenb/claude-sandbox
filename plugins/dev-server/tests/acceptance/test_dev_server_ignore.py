@@ -17,7 +17,6 @@ from support.harness import REPO, git
 
 PLUGIN = REPO / "plugins/dev-server"
 COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
-PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
 SETTING = '.plugins["dev-server"].ignore'
 LOOKS = 3.5  # seconds in which the loop, which looks every 2, has looked and would have restarted
 
@@ -28,14 +27,6 @@ def until(done, what, seconds=20):
             return
         time.sleep(0.1)
     raise AssertionError(f"{what} never happened")
-
-
-@pytest.fixture
-def docker(sb):
-    """Docker with the run's own container (sandbox-abc123) running."""
-    fake = sb.docker(ports=PORTS)
-    fake.running("sandbox-abc123")
-    return fake
 
 
 @pytest.fixture

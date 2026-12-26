@@ -24,6 +24,81 @@ CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-g
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 
 
+# `docker` as install-host.sh asks it, however it does (INST-15, INST-41 and INST-108 say what counts as running, not how it is found out): the containers there are, from a
+# file, for `ps`, `inspect`, `rm` and `stop` with the options that say which and how they are written; of a real Docker's services' stack, test_stack_docker_restart.py.
+DOCKER = r"""
+import json, re, sys
+file, version, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+with open(file) as f:
+    there = json.load(f)
+if args[:1] == ["container"]:
+    args = [{"ls": "ps", "list": "ps"}.get(args[1], args[1]), *args[2:]]
+def take(*names):
+    found = []
+    for i in range(len(args) - 1, 0, -1):
+        for n in names:
+            if args[i] == n and i + 1 < len(args):
+                found.insert(0, args[i + 1])
+                del args[i:i + 2]
+                break
+            if args[i].startswith(n + "="):
+                found.insert(0, args.pop(i).split("=", 1)[1])
+                break
+    return found
+def filled(template, c):
+    def value(m):
+        what = m[1].strip()
+        if (label := re.fullmatch(r'\.Label "([^"]+)"|index \.Config\.Labels "([^"]+)"', what)):
+            return c["labels"].get(label[1] or label[2], "")
+        known = {".ID": c["id"][:12] if args[:1] == ["ps"] and "--no-trunc" not in args else c["id"], ".Id": c["id"], ".Names": c["name"], ".Name": c["name"] if args[:1] == ["ps"] else "/" + c["name"],
+                 ".State": "running" if c["running"] else "exited", ".Status": "Up 2 minutes" if c["running"] else "Exited (0) 2 minutes ago", ".State.Running": str(c["running"]).lower(),
+                 ".Labels": ",".join(f"{k}={v}" for k, v in c["labels"].items()), ".Image": c["image"], ".Config.Image": c["image"],
+                 "json .": json.dumps(document(c)), "json .Config.Labels": json.dumps(c["labels"])}
+        if what not in known:
+            sys.exit(f"the tests' stand-in docker does not know the format {what!r}")
+        return known[what]
+    return re.sub(r"\{\{(.*?)\}\}", value, template).replace("\\t", "\t").replace("\\n", "\n")
+def document(c):
+    return {"Id": c["id"], "Name": "/" + c["name"], "Image": c["image"], "State": {"Running": c["running"], "Status": "running" if c["running"] else "exited"}, "Config": {"Labels": c["labels"], "Image": c["image"]}}
+def named(ref):
+    return next((c for c in there if ref == c["name"] or c["id"].startswith(ref)), None)
+verb = args[0] if args else ""
+if verb == "version":
+    print(version)
+elif verb == "info":
+    given = " ".join(args)
+    if "json ." in given:
+        print(json.dumps({"ServerVersion": version, "Runtimes": {"runc": {}, "sysbox-runc": {}}}))
+    elif "--format" in given:
+        print("runc sysbox-runc")
+elif verb == "ps":
+    filters, formats = [f.split("=", 1) for f in take("--filter", "-f")], take("--format")
+    short = "".join(a[1:] for a in args[1:] if re.fullmatch("-[a-z]+", a))
+    everything, quiet = "a" in short or "--all" in args or any(k == "status" for k, _ in filters), "q" in short or "--quiet" in args
+    for c in there:
+        if not (c["running"] or everything):
+            continue
+        fits = {"label": lambda v: v.split("=", 1)[0] in c["labels"] and ("=" not in v or c["labels"][v.split("=", 1)[0]] == v.split("=", 1)[1]),
+                "name": lambda v: re.search(v, c["name"]), "status": lambda v: v == ("running" if c["running"] else "exited"), "id": lambda v: c["id"].startswith(v)}
+        if all(fits[k](v) for k, v in filters):
+            print(filled(formats[0], c) if formats else c["id"] if "--no-trunc" in args else c["id"][:12]) if quiet or formats else print(c["id"][:12], c["name"])
+elif verb == "inspect":
+    formats = take("--format", "-f")
+    take("--type")
+    found = [(ref, named(ref)) for ref in args[1:] if not ref.startswith("-")]
+    if missing := [ref for ref, c in found if c is None]:
+        sys.exit(f"Error response from daemon: No such container: {missing[0]}")
+    print("\n".join(filled(formats[0], c) for _, c in found) if formats else json.dumps([document(c) for _, c in found]))
+elif verb in ("rm", "stop", "kill"):
+    take("--time", "-t", "--signal", "-s")
+    for ref in args[1:]:
+        if not ref.startswith("-") and (c := named(ref)):
+            there.remove(c) if verb == "rm" else c.update(running=False)
+    with open(file, "w") as f:
+        json.dump(there, f)
+"""
+
+
 class Host:
     """A host of stand-ins: `stub` writes one, logging each call; `run` runs a script over them."""
 
@@ -80,14 +155,20 @@ class Host:
         (self.stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{self.logfile}"\n{body}')
         (self.stubs / name).chmod(0o755)
 
-    def docker(self, running="", version="28.0.4", networks=""):
+    def docker(self, running="", version="28.0.4", networks="", stopped="", labels=None):
         """docker, of Engine `version` (`docker version --format '{{.Server.Version}}'`: how install-host.sh asks, INST-146), with `running`
-        the ids `docker ps -q` gives (none: no container runs) and no networks of its own; `networks`: a docker that is asked
+        the id of a container that runs (none: no container does), `stopped` that of one that does not, both with `labels`, and no networks of its own; `networks`: a docker that is asked
         for them instead (`docker network …`: a real one, whose routes this machine has)."""
-        self.stub("docker", f'case "$1" in version) echo "{version}"; exit 0 ;; network) ' + (f'exec "{networks}" "$@"' if networks else "exit 0") + ' ;; esac\n'
-                            'case "$1 $2 $3" in "info --format {{json .}}") '
-                            f'echo \'{{"ServerVersion": "{version}", "Runtimes": {{"runc": {{}}, "sysbox-runc": {{}}}}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
-                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
+        there = [{"id": (cid + "0" * 64)[:64], "name": f"somebodys-{cid}", "image": "sha256:" + "0" * 64, "labels": labels or {}, "running": runs}
+                 for cid, runs in ((running, True), (stopped, False)) if cid]
+        (self.tmp / "containers.json").write_text(json.dumps(there))
+        (self.tmp / "docker-stand-in.py").write_text(DOCKER)
+        self.stub("docker", 'case "$1" in network) ' + (f'exec "{networks}" "$@"' if networks else "exit 0") + ' ;; compose|image|rmi|system) exit 0 ;; esac\n'
+                            f'exec /usr/bin/python3 -I -B "{self.tmp}/docker-stand-in.py" "{self.tmp}/containers.json" "{version}" "$@"\n')
+
+    def containers(self) -> list:
+        """The names of the containers there are."""
+        return [c["name"] for c in json.loads((self.tmp / "containers.json").read_text())]
 
     def root(self, user="svc"):
         """`id` as root sees itself, with a service user `user`."""

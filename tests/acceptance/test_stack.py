@@ -14,7 +14,7 @@ import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
-from acceptance.stack_host import COMPOSE, HOME, NAME, SOCKET, STATE, UID, GID
+from acceptance.stack_host import COMPOSE, HOME, NAME, SOCKET, STATE, UID, GID, Up, answering, host_image, pings
 from acceptance.stack_stub import IN_THE_STACK, template_version
 
 OTTO = "otto"
@@ -22,49 +22,6 @@ KEEPING = {"agent": "agent", "credentials": "credentials", "plugin-data": "plugi
 UNITS = [f"claude-sandbox-{n}.service" for n in IN_THE_STACK]  # what an earlier version had (STK-12)
 SANDBOX_UNIT, EXECUTOR_UNIT = "claude-sandbox-sandbox.service", "claude-sandbox-jobs.service"
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
-
-# A client as any driver's process is one: the checkout's client half, in the checkout's Python, with the driver's token.
-CLIENT = """import json, sys
-sys.path.insert(0, sys.argv[1] + "/src")
-from interfaces.service.host.client import Client
-said = {}
-for name in sys.argv[2:]:
-    try:
-        said[name] = Client(name, wait=float(3)).call("ping")
-    except Exception as e:
-        said[name] = f"{type(e).__name__}: {e}"
-print(json.dumps(said))
-"""
-
-
-def pings(host, *names) -> dict:
-    """What each service answers a driver's `ping` with."""
-    return json.loads(host.sh(f"{shlex.quote(host.checkout)}/.venv/bin/python - {shlex.quote(host.checkout)} {' '.join(names)}", user=NAME, input=CLIENT))
-
-
-def answering(host, within: float = 60) -> None:
-    said = {}
-    assert host.until(lambda: said.update(pings(host, *PORTS)) or all(v == "pong" for v in said.values()), within, 1), f"SVC-71: not every service answers: {said}"
-
-
-def host_image(host) -> str:
-    return host.docker("image", "inspect", "--format", "{{.Id}}", "claude-sandbox-host").strip()
-
-
-class Up:
-    """The host `h`, whose first use in a test says at once where install.sh has brought no stack up on it: in the test, not in each wait of its."""
-
-    def __init__(self, h):
-        self.h, self.looked = h, False
-
-    def __getattr__(self, name):
-        if not self.looked:
-            self.looked = True
-            done = self.h.installed
-            assert done.status == 0, f"STK-06: install.sh ended with {done.status}:\n{done.said[-3500:]}"
-            assert set(self.h.ids()) == set(IN_THE_STACK), f"STK-06, STK-01: install.sh brought up no stack of the six services: {sorted(self.h.ids())} run"
-        return getattr(self.h, name)
-
 
 @pytest.fixture(scope="module")
 def bare():

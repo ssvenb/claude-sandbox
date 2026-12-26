@@ -393,8 +393,10 @@ jobs:
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}
           PART: ${{ matrix.part }}
+          GITHUB_TOKEN: ${{ github.token }}  # which reads alone: the Sysbox release lookup of install-host.sh on a test's host, under the API's rate limit
         run: |
-          set -- $(python3 -I .github/ci.py share cross "$PART" $ACCEPTANCE)
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
+          set -- $(python3 -I .github/ci.py share cross "$PART" "$@")
           if [ $# -gt 0 ]; then uv run pytest -q -rs --durations=60 "$@" $XDIST; fi
 
   # Parts side by side, the tests of the one job they were split from, none twice and none left

@@ -68,7 +68,7 @@ PARTS = {
     "cross": [
         # Each file with a host of its own (tests/acceptance/stack_host.py: systemd, a Docker Engine, the services' stack), which its tests share: one file, one worker.
         {"part": "the services' stack on a host of its own", "take": " ".join(f"tests/acceptance/test_{name}.py" for name in (
-            "stack", ))},
+            "stack", "stack_whose", "stack_docker_restart"))},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},
         {"part": "run.sh, the launch, the chat bridges and the rest", "take": ""},

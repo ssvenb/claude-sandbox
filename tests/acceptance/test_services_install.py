@@ -316,3 +316,88 @@ def test_JOB_03_SVC_06_the_running_executor_is_restarted_where_its_files_changed
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert (f"systemctl --user restart {EXECUTOR_UNIT}" in done.log) is changed, done.log
+
+
+# --- INST-152: the drivers' units ------------------------------------------------------------------------
+
+def of_drivers(host):
+    """A checkout with the drivers a and b (installers.py's), installed once, with every file of it two hours old and each unit running since one hour ago."""
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    for test in ("drivers/a/tests/unit/test_x.py", "drivers/a/__pycache__/x.pyc"):
+        (root / test).parent.mkdir(parents=True)
+        (root / test).write_text("x")
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    old = time.time() - 7200
+    for top in ("src", "drivers"):
+        for f in (root / top).rglob("*"):
+            if f.is_file():
+                os.utime(f, (old, old))
+    running_since(host, time.time() - 3600)
+    return root
+
+
+def restarted(done) -> list:
+    """The drivers' units a run restarted, each as often as it did."""
+    return sorted(c.split()[-1] for c in calls(done, "systemctl --user restart", "systemctl --user try-restart", "systemctl --user start") if c.split()[-1] in ("a.service", "b.service"))
+
+
+# A file that changed since the units started: which of the drivers' units it restarts (ARCHITECTURE.md, The update: their own directory, src/interfaces, src/services/interface, src/common).
+STARTED_FROM = {"drivers/a/serve.sh": ["a.service"], "src/interfaces/driver/host/sessions.py": ["a.service", "b.service"], "src/interfaces/service/host/client.py": ["a.service", "b.service"],
+                "src/services/interface/wire.py": ["a.service", "b.service"], "src/common/host/__init__.py": ["a.service", "b.service"],
+                "nothing": [], "src/services/poll/host/daemon.py": [], "drivers/a/tests/unit/test_x.py": [], "drivers/a/__pycache__/x.pyc": []}
+
+
+@pytest.mark.parametrize("file", STARTED_FROM)
+def test_INST_152_install_sh_restarts_the_drivers_units_whose_code_changed_since_they_started(host, file):
+    """INST-152: a plain ./install.sh after one file was written anew: the running units of the drivers that were started from it are restarted, once each, and no other's: a driver's own code its own, what every driver asks the services with each; not for a service's own code, which runs
+    elsewhere, a test or a compiled file; nothing changed: none."""
+    root = of_drivers(host)
+    if file != "nothing":
+        assert (root / file).is_file(), f"the check itself: there is no {file}"
+        os.utime(root / file)
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert restarted(done) == STARTED_FROM[file], f"INST-152: {file} changed, and restarted were {restarted(done)}"
+
+
+def test_INST_152_the_drivers_are_restarted_only_once_the_services_are_there(host):
+    """INST-152, STK-06: the drivers' code changed, and the stack does not come up: exit status 1, and no driver's unit is restarted, to find no service; the next run, which brings it up, restarts them, after it asked for `stack.up`."""
+    root = of_drivers(host)
+    os.utime(root / "src/common/host/__init__.py")
+    host.stack.fails["stack.up"] = {"error": "port 17813 of 127.0.0.1, the plugin-data service's, is taken by another program"}
+    failed = host.install(root=root)
+    assert failed.returncode == 1 and restarted(failed) == [], f"INST-152: {restarted(failed)}\n{failed.stderr[-800:]}"
+    del host.stack.fails["stack.up"]
+    by_then, answer = [], host.stack._answer
+    host.stack._answer = lambda op, *a: (by_then.append([ln for ln in host.logfile.read_text().splitlines() if " restart " in ln and ln.endswith(("a.service", "b.service"))]) if op == "stack.up" else None) or answer(op, *a)
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert by_then == [[]] and restarted(done) == ["a.service", "b.service"], f"INST-152: restarted before the stack was up: {by_then}, in the end: {restarted(done)}"
+
+
+def test_INST_152_while_a_service_does_not_answer_no_driver_is_restarted(host):
+    """INST-152, STK-06: the stack is up and one service answers no `ping`: install.sh stops after its 60 s with exit status 1, the drivers' units as they were."""
+    root = of_drivers(host)
+    os.utime(root / "drivers/a/serve.sh")
+    host.stack.silent("poll")
+    done = host.install(root=root)
+    assert done.returncode == 1 and "claude-sandbox-poll" in done.stderr, f"STK-06: {done.stderr[-1500:]}"
+    assert restarted(done) == [], f"INST-152: restarted though a service does not answer: {restarted(done)}"
+
+
+def test_INST_152_a_unit_that_does_not_run_or_whose_driver_is_not_installed_is_left_as_it_is(host):
+    """INST-152: "a running unit of a driver it installs": with `--skip a`, a's unit is not restarted, b's is; and units that somebody stopped are not started."""
+    root = of_drivers(host)
+    os.utime(root / "drivers/a/serve.sh")
+    os.utime(root / "drivers/b/b.sh")
+    done = host.install("--skip", "a", root=root)
+    assert done.returncode == 0 and restarted(done) == ["b.service"], f"INST-152: with --skip a: {restarted(done)}"
+    systemctl = host.stubs / "systemctl"
+    text = systemctl.read_text()
+    assert "echo active ;;" in text and "ActiveState=active" in text, "the check itself: running_since() has another form"
+    systemctl.write_text(text.replace("echo active ;;", "echo inactive; exit 3 ;;").replace("ActiveState=active", "ActiveState=inactive").replace("SubState=running", "SubState=dead"))
+    done = host.install(root=root)
+    assert done.returncode == 0 and restarted(done) == [], f"INST-152: units that somebody stopped: {restarted(done)}"

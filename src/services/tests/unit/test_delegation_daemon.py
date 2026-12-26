@@ -367,6 +367,30 @@ def test_ORC_296_a_plugins_serve_waits_for_a_driver_then_fails_naming_its_unit_a
     late[0].close()
 
 
+def test_ORC_62_a_run_that_closes_while_its_serve_waits_for_a_driver_is_not_taken(daemon, monkeypatch):
+    """ORC-77: its start was given up meanwhile; the driver that connects then is told of no such run."""
+    monkeypatch.setattr(delegation_daemon, "WAIT", 30.0)
+    daemon.driver().open_run("abc123", run_env(), starter=STARTER)
+    run, waits, said = daemon.svc.runs["abc123"], threading.Event(), []
+    wait_for = daemon.svc.changed.wait_for
+
+    def waiting(test, timeout=None):  # called with `changed` held, which it lets go of as it waits: no driver gets in before
+        waits.set()
+        return wait_for(test, timeout)
+    monkeypatch.setattr(daemon.svc.changed, "wait_for", waiting)
+    asking = threading.Thread(target=lambda: said.append(pytest.raises(Error, daemon.plugin().delegation_serve)), daemon=True)
+    asking.start()
+    assert waits.wait(10)
+    daemon.driver().close_run("abc123")
+    driver = Driver(daemon)
+    asking.join(10)
+    assert not asking.is_alive() and said and said[0].value.kind == "conflict" and "abc123 is closed" in said[0].value.message
+    assert driver.runs == [] and "serving" not in run.state
+    daemon.open("def456")  # the first the driver is told of
+    assert next(driver.events)["event"]["open"]["run"] == "def456"
+    driver.close()
+
+
 def test_ORC_108_a_request_whose_asker_hung_up_is_told_the_driver(daemon):
     driver = Driver(daemon)
     with daemon.open()() as gone:

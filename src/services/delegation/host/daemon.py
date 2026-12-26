@@ -137,6 +137,8 @@ class Delegation(Service):
                                           f"unit {contract.DRIVER_UNIT} (systemctl --user start {contract.DRIVER_UNIT}), which "
                                           "./install.sh registers")
         with self.changed, found.lock:  # as one: a driver that connects finds the run or is told of it, and is before any request of it
+            if found.closed.is_set():  # while a driver was waited for: nobody would let go of it any more
+                raise Error("conflict", f"run {found.id} is closed")
             found.state["serving"] = serving = {"max_sessions": most, "roles": roles}
             self._tell({"open": self._described(found, serving)})
         self.save(found)

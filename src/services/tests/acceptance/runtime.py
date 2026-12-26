@@ -144,9 +144,10 @@ class Port:
         return count
 
     def since(self, before: int) -> list:
-        """What docker was asked after its first `before` calls, but for the service's own look at its runs' containers, by the label of its HOME, which it has as it starts, on a busy machine later than asked() waits for: no plugin may
-        name that label (SBX-51)."""
-        return [c for c in self.docker.calls()[before:] if not (c[0] == "ps" and any(str(a).startswith("label=claude-sandbox.home=") for a in c))]
+        """The calls docker has had since there were `before` (asked()), but for the service's own looks at the containers of the services and of this HOME's runs, which
+        it takes as it starts and again whenever it likes: they come when they come, on a busy machine after asked()'s half second, and are nobody's request."""
+        own = ("label=claude-sandbox.kind=service", "label=claude-sandbox.home=")
+        return [c for c in self.docker.calls()[before:] if not (c[0] == "ps" and any(word.startswith(own) for word in c))]
 
     def add(self, name: str, status: str = "running", labels: dict | None = None, **more) -> None:
         """A container of the user's that is there already, in Docker's `status`."""

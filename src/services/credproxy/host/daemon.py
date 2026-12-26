@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
 """Layer 3, the credential proxy's daemon (REQUIREMENTS.md › Services › The credential proxy): one per
 user, its container's command (service.json), on the service interface (services/interface).
-Its control is on the service interface, its data plane stays HTTP over unix sockets (UPX-03, AGT-10):
+Its control is on the service interface, its data plane HTTP in that interface's tunnels (UPX-03, AGT-10):
 
     serve(name, routes, env)   a run's plugin or agent: the route set `name` of the caller's run
                                (CPX-01), its routes as credential_proxy_serve takes them (proxy.py says
                                what a route holds), their `${VAR}`s and proxy variables from `env`, the
                                environment of the run that serves them (CPX-02, UPX-25, UPX-41), never
-                               this daemon's: {dir, sandbox?, siblings?}, the directories of the
-                               sockets each kind of container gets (mounted at /run/credential-proxy/<name>)
-    stop(name)                 that route set no longer served, its sockets gone
+                               this daemon's: {sandbox?, siblings?}, for each kind of container its routes,
+                               [{name, port, brief}]
+    stop(name)                 that route set no longer served, the tunnels to it ended
+    tunnel(name, route)        a run's agent container's, or one's beside it: HTTP on that route of that route set of its run, where the route is
+                               for such a container (CPX-07)
 
-A route set lives in a directory of the run's own (runs/<run>/<name>-<8 hex digits>, in this service's
-directory, SVC-39: a directory of each serve's own, which no earlier run of that id had): `routes.json` (the
-routes as they were served, for whoever looks: nothing reads it back) and, for each kind of container a route
-is for, `sandbox/` and `siblings/` holding its routes' sockets (`<route>.sock`) and the `routes` file the
-container's forwarder reads: only those two are mounted, never the run's directory. What a restarted daemon
-serves it from again is kept in the run's record (the storage port's). It is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one.
+A route set is served from the run's `serve` until its `stop` or the run's close (UPX-24): no two runs share one. What a restarted daemon serves it
+from again is kept in the run's record (the storage port's).
 
 A route's `auth.credential` is asked of the user's executor for each request (UPX-29: the worker user-files), in the settings directory
 the run's driver had (`user`, which open_run takes: {settings_dir, host_files}); this service opens none of the user's files (USR-01). Its `auth.provider`, an agent's or a plugin's code, is
@@ -31,8 +29,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
-import shutil
 import sys
 import threading
 import time
@@ -48,8 +44,8 @@ from services.interface.server import RUNS, Error, Run, Service  # noqa: E402
 from services.interface.server.jobs import UNHEARD, USERS, Failed, UserFiles  # noqa: E402
 
 SERVICE = "credproxy"  # its name, and its directory's (SVC-10)
-NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name: /run/credential-proxy/<name>
-KINDS = ("sandbox", "siblings")  # the containers a route is for, each a directory of sockets of its own
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")  # a route set's name, and that of its directory in a container
+KINDS = {"container": "sandbox", "sibling": "siblings"}  # the containers a route is for, by the caller each is (CPX-07)
 PROVIDER_TIMEOUT = 30  # seconds a provider's job may take (CPX-04)
 REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
 
@@ -92,35 +88,30 @@ class Provided:
 
 
 class RouteSet:
-    """A run's route set: its routes' servers, a socket each per kind of container, in `directory`."""
+    """A run's route set, `owner`'s: what answers each of its routes, by the kind of container it is for, and the tunnels open to them."""
 
-    def __init__(self, directory: Path, routes: list, servers: list, owner: str):
-        self.directory, self.routes, self.servers, self.owner = directory, routes, servers, owner
+    def __init__(self, routes: list, owner: str):
+        self.owner = owner
+        self.handlers = {(kind, r.name): handler for r in routes for handler in [proxy._handler_for(r)] for kind in r.containers}
+        self.lock, self.tunnels, self.closed = threading.Lock(), set(), False
+
+    def carry(self, handler, tunnel) -> None:
+        """The requests on a tunnel answered, until its client ends or the set is closed."""
+        with self.lock:
+            if self.closed:
+                raise ConnectionAbortedError("the route set was stopped")
+            self.tunnels.add(tunnel)
+        try:
+            handler(tunnel, ("a container", 0), None)
+        finally:
+            with self.lock:
+                self.tunnels.discard(tunnel)
 
     def close(self) -> None:
-        stopping = [threading.Thread(target=s.shutdown, daemon=True) for s in self.servers]
-        for t in stopping:
-            t.start()
-        for t in stopping:
-            t.join(5)
-        for s in self.servers:
-            s.server_close()
-        shutil.rmtree(self.directory, ignore_errors=True)
-
-
-def _write(path: Path, text: str, mode: int) -> None:
-    """`text` as the file `path` (mode `mode`), replacing one there atomically: a container reading
-    it (its forwarder, the routes file) never finds it half written."""
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+        with self.lock:
+            self.closed = True
+            for tunnel in self.tunnels:
+                tunnel.hang_up()
 
 
 def _unreachable(route: str, what: str, url: str) -> Error:
@@ -137,13 +128,10 @@ class CredentialProxy(Service):
         self.op("serve", args={"name": "string", "routes": "array", "env": "object"},
                 callers=("plugin", "agent"))(self.serve_set)
         self.op("stop", args={"name": "string"}, callers=("plugin", "agent"))(self.stop_set)
+        self.op("tunnel", args={"name": "string", "route": "string"}, callers=tuple(KINDS), tunnel=True)(self.tunnel)
 
     def namespace(self, env):
         return Storage("credproxy", RUNS, env)
-
-    def working(self, run_id):
-        """The route sets' directories there are of the run, one a daemon killed as it served it had made too."""
-        return [found.name for found in self.run_dir(run_id).glob("*-????????")]
 
     def connected(self, identity: str) -> None:
         if identity == USERS:
@@ -152,12 +140,11 @@ class CredentialProxy(Service):
     # --- a run ------------------------------------------------------------------------------------
 
     def opened(self, run: Run, restored: bool) -> dict | None:
-        """A run taken back after a restart (SVC-37): its route sets served again, in the directories
-        its containers have mounted."""
+        """A run taken back after a restart (SVC-37): its route sets served again."""
         if restored:
             for name, kept in sorted((run.state.get("sets") or {}).items()):
                 try:
-                    self._serve(run, name, kept["routes"], kept["env"], kept["caller"], kept.get("dir"))
+                    self._serve(run, name, kept["routes"], kept["env"], kept["caller"], again=True)
                 except (Error, KeyError, TypeError) as e:
                     self.log.warning(f"run {run.id}: its route set {name} could not be served again: "
                                      f"{getattr(e, 'message', e)}; the run goes on without it")
@@ -190,8 +177,7 @@ class CredentialProxy(Service):
                 raise Error("conflict", f"serve: the route set '{name}' of run {run.id} is {held.owner}'s")
         said = self._serve(run, name, routes, env, call.caller.identity)
         with run.lock:
-            run.state.setdefault("sets", {})[name] = {"routes": routes, "env": env, "caller": call.caller.identity,
-                                                      "dir": Path(said["dir"]).name}
+            run.state.setdefault("sets", {})[name] = {"routes": routes, "env": env, "caller": call.caller.identity}
         self.save(run)
         return said
 
@@ -209,6 +195,14 @@ class CredentialProxy(Service):
             (run.state.get("sets") or {}).pop(name, None)
         self.save(run)
         return None
+
+    def tunnel(self, call, name, route):
+        with self.sets_lock:
+            found = self.sets.get((call.run.id, name))
+        handler = found and found.handlers.get((KINDS[call.caller.kind], route))
+        if not handler:  # in the same words whatever there is of others
+            raise Error("not_found", f"tunnel: the run's route set '{name}' has no route '{route}' for {call.caller.identity}")
+        return lambda tunnel: found.carry(handler, tunnel)
 
     # --- serving --------------------------------------------------------------------------------------
 
@@ -252,9 +246,9 @@ class CredentialProxy(Service):
             if isinstance(url, str) and proxy.on_loopback(url):
                 raise _unreachable(r.name, f"the tokenUrl of its authentication '{r.injector.name}'", url)
 
-    def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, folder: str | None = None) -> dict:
-        """The route set `name` of `run` served anew (one it had stopped first), in its directory
-        `folder` of the run's (one made anew where None): its directories."""
+    def _serve(self, run: Run, name: str, routes: list, env: dict, caller: str, again: bool = False) -> dict:
+        """The route set `name` of `run` served anew, one it had stopped: what serve answers. `again`: as the service before this one served it, which let
+        the run have the routes."""
         try:
             parsed = [proxy._Route(cfg, env=env, provider=self._provider(run, caller), given=self._given(run)) for cfg in routes]
         except (ValueError, RuntimeError, KeyError, TypeError) as e:
@@ -262,49 +256,19 @@ class CredentialProxy(Service):
         names = [r.name for r in parsed]
         if len(set(names)) != len(names):
             raise Error("bad_request", f"serve: two routes of '{name}' have one name")
-        if folder is None:  # else it was let have them as it first asked, by the service before this one
+        if not again:
             self._allowed(run, parsed)
         with self.sets_lock:
-            old = self.sets.pop((run.id, name), None)
+            if run.closed.is_set():  # closing() has been here, or comes behind this
+                raise Error("refused", f"serve: run {run.id} is closed")
+            old = self.sets.get((run.id, name))
+            self.sets[(run.id, name)] = RouteSet(parsed, caller)
         if old is not None:
             old.close()
-        # A route set taken back after a restart keeps its directories (SVC-37): a running container has
-        # them bind-mounted, which holds the directory itself, not its path; its sockets are bound anew in them.
-        fresh = folder is None or not re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{8}}", folder)
-        if fresh:
-            folder = f"{name}-{secrets.token_hex(4)}"
-        directory = run.dir / folder
-        if fresh:
-            shutil.rmtree(directory, ignore_errors=True)
-        directory.mkdir(mode=0o700, parents=True, exist_ok=not fresh)
-        servers = []
-        made = {}
-        try:
-            _write(directory / "routes.json", json.dumps(routes), 0o600)
-            for kind in KINDS:
-                mine = [r for r in parsed if kind in r.containers]
-                if not mine:
-                    continue
-                folder = directory / kind
-                folder.mkdir(mode=0o755, exist_ok=not fresh)
-                folder.chmod(0o755)  # whatever the umask: the agent's uid need not be yours
-                _write(folder / "routes", "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port), 0o644)
-                for route in mine:
-                    servers.append(proxy.bind(str(folder), f"{route.name}.sock", proxy._handler_for(route)))
-                made[kind] = str(folder)
-        except BaseException:
-            for s in servers:
-                s.server_close()
-            if fresh:
-                shutil.rmtree(directory, ignore_errors=True)
-            raise
-        for s in servers:
-            threading.Thread(target=s.serve_forever, daemon=True, name=f"credproxy-{run.id}-{name}").start()
-        with self.sets_lock:
-            self.sets[(run.id, name)] = RouteSet(directory, parsed, servers, caller)
         self.log.info(f"run {run.id}: route set {name} served: " + ", ".join(
             f"{r.name} ({'/'.join(r.containers)}) → {proxy.bare_url(r.upstream)}" for r in parsed))
-        return {"dir": str(directory), **made}
+        return {kind: mine for kind in KINDS.values()
+                if (mine := [{"name": r.name, "port": r.port, "brief": r.brief} for r in parsed if kind in r.containers])}
 
 
 if __name__ == "__main__":

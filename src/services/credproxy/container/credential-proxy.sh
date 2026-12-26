@@ -1,19 +1,16 @@
 # shellcheck shell=sh
 # Layer 3, the credential proxy service, container side. Sourced by the agent interface (node)
 # before the agent's and the plugins' stages, and by a container beside the sandbox (dev-server's
-# demo): bridges each socket the host proxy (../host/credential-proxy.sh) mounted at
-# /run/credential-proxy/<instance> to its loopback port, so ordinary HTTP clients reach it
-# (forward.py). No secret here: the credential lives in the host proxy on the far side, which alone
+# demo): has each route of the route sets the container was handed listen on its loopback port, each connection
+# there a tunnel to the credential proxy (forward.py), so ordinary HTTP clients reach it. No secret
+# here but the container's own token: the credential lives in the host proxy on the far side, which alone
 # decides what a route may reach.
 #
-# Which port is which socket is the routes file proxy.py wrote beside them ("<port> <name> <brief>"
-# a line), in the read-only mount.
+# Which port is which route is the file /run/credential-proxy/<route set>/routes, which credential_proxy_serve
+# (src/interfaces/service/host/credproxy.py) hands the container: "<port> <route> <brief>" a line.
 #
 # credential_proxy_forward leaves in CREDENTIAL_PROXY_BRIEFING what an agent should be told of the
 # routes (empty when there is none to tell of): whoever sourced this hands it to the agent.
-
-# shellcheck source=src/common/container/output.sh
-. "${SANDBOX_LIB:-/usr/local/lib/sandbox}/common/container/output.sh"  # warn and die (LOG-40)
 
 credential_proxy_forward() {
   _cp_root=${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}
@@ -22,12 +19,7 @@ credential_proxy_forward() {
     [ -f "$_cp_dir/routes" ] || continue
     while read -r _cp_port _cp_name _cp_show; do
       [ -n "$_cp_name" ] || continue
-      _cp_sock="$_cp_dir/$_cp_name.sock"
-      if [ ! -S "$_cp_sock" ]; then
-        warn "credential proxy: $_cp_sock is missing, skipping $_cp_name"
-        continue
-      fi
-      _cp_routes="$_cp_routes $_cp_port=$_cp_sock"
+      _cp_routes="$_cp_routes $_cp_port=${_cp_dir##*/}/$_cp_name"
       [ "$_cp_show" = 0 ] || _cp_brief="$_cp_brief $_cp_name:$_cp_port"
       echo "🔌 credential-proxy: 127.0.0.1:$_cp_port → $_cp_name"
     done <"$_cp_dir/routes"
@@ -36,7 +28,7 @@ credential_proxy_forward() {
   # to it would scribble over the screen. A port that cannot be bound fails the start (set -e).
   if [ -n "$_cp_routes" ]; then
     mkdir -p "$HOME/.cache"
-    # shellcheck disable=SC2086  # one PORT=SOCKET argument per route
+    # shellcheck disable=SC2086  # one PORT=SET/ROUTE argument per route
     "${CREDENTIAL_PROXY_FORWARD:-${SANDBOX_LIB:-/usr/local/lib/sandbox}/services/credproxy/container/forward.py}" --log "$HOME/.cache/credential-proxy.log" $_cp_routes
   fi
 
@@ -61,5 +53,5 @@ credential_proxy_forward() {
       printf 'sandbox, not from the upstream.'
     )
   fi
-  unset _cp_root _cp_routes _cp_brief _cp_dir _cp_port _cp_name _cp_show _cp_sock _cp_entry
+  unset _cp_root _cp_routes _cp_brief _cp_dir _cp_port _cp_name _cp_show _cp_entry
 }

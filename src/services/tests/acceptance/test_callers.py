@@ -62,9 +62,11 @@ def test_SVC_24_a_connection_made_with_the_drivers_key_is_the_drivers(each):
 
 def test_SVC_27_each_op_declares_its_callers_among_those_there_are(each):
     """SVC-27, SVC-15: hello lists each op's callers, of the driver, a plugin and the agent of the run, a plugin's or
-    an agent's code without a run, the run's container, one beside it, a job executor and a session's holder."""
+    an agent's code without a run, the run's container, one beside it, a job executor and a session's holder; and says of each whether it is a tunnel (SVC-87):
+    the credential proxy's `tunnel` alone is."""
     for name, op in ops_of(each).items():
         assert op["callers"] and set(op["callers"]) <= CALLERS, (name, op["callers"])
+        assert op.get("tunnel") is (each.name == "credproxy" and name == "tunnel"), f"SVC-15: {name}: {op}"
         if name in ("open_run", "close_run", "forget_run", "hold_run"):
             assert op["callers"] == ["driver"], (name, op["callers"])
 
@@ -80,7 +82,7 @@ def test_SVC_25_SVC_27_every_identitys_key_is_taken_and_refused_the_drivers_ops_
         refused(w.call("forget_run", {"run": RUN}), identity, "forget_run")
 
 
-# What a run's container, and one beside it, may call (SVC-26): of the delegation service its tools (ORC-55), of the credential proxy its tunnel (CPX-07, from step 3 of part 4.4 on), of the others nothing.
+# What a run's container, and one beside it, may call (SVC-26): of the delegation service its tools (ORC-55), of the credential proxy its tunnel (CPX-07), of the others nothing.
 TOOLS = {"group", "start_session", "list_sessions", "read_session", "send_message", "answer_question", "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions", "create_branch", "merge_pull_request"}
 MAY = {"delegation": (TOOLS, set()), "credproxy": ({"tunnel"}, {"tunnel"})}
 
@@ -91,7 +93,7 @@ def test_SVC_26_a_runs_container_and_one_beside_it_may_call_the_delegation_tools
     service = "sandbox" if each.name == SANDBOX[1] else each.name
     for caller, may in zip(("container", "sibling"), MAY.get(service, (set(), set())), strict=True):
         declared = {n for n, op in ops.items() if caller in op["callers"]}
-        assert declared <= may and (service != "delegation" or declared == may), f"SVC-26: of the {service} service {caller} may call {declared}"
+        assert declared == may, f"SVC-26: of the {service} service {caller} may call {declared}"
         with each.wire(each.token(f"{caller}@{RUN}")) as w:
             assert "ok" in w.call("hello")
             for name in sorted(set(ops) - declared):
@@ -151,7 +153,7 @@ def test_SEC_103_whatever_address_and_port_a_request_comes_from_its_key_alone_na
                     assert b"{" not in b"".join(iter(lambda: sock.recv(1 << 16), b"")), f"SEC-103: answered at {source}"
                     continue
                 w = Wire.__new__(Wire)
-                w.link, w.sock = None, sealed.client(sock, tok, "credentials")
+                w.sock = sealed.client(sock, tok, "credentials")
                 w.file = w.sock.makefile("rb")
                 assert "ok" in w.call("hello")
                 said = w.call("forget_run", {"run": RUN})

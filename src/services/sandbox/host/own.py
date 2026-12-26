@@ -26,7 +26,6 @@ import threading
 from common.host import warning
 from orchestration.host.runtime import DATE, REPO
 from services.interface.wire import Error
-from services.sandbox.host.reach import Sockets
 from services.sandbox.host.spec import workload
 
 RUN_ID = re.compile(r"[0-9a-f]{6}")
@@ -88,19 +87,13 @@ class Own:
 
     def mounts(self, run, caller, source: dict, readonly: bool) -> bool:
         """SBX-42, SBX-50: whether the caller may mount `source` in a container it starts: by what was handed it, and nothing asked of the
-        runtime. A path of the host is one of the run's sockets' directories."""
-        if "host_path" in source:
-            return self.sockets(run, source["host_path"])
+        runtime. No path of the host is."""
         volume = source.get("volume")
         if volume is not None and (volume == f"home/{run.args.get('agent')}/{run_id_of(run)}"
                                    or caller.identity in (run.state.get("volumes") or {}).get(volume, ())):
             return True
         writable = (run.state.get("answered") or {}).get(caller.identity, {}).get(json.dumps(source, sort_keys=True))
         return writable is not None and (readonly or writable)
-
-    def sockets(self, run, path: str) -> bool:
-        """Whether a path of the host leads to a directory of the run's sockets (reach.py)."""
-        return Sockets(self.service.dir.parent, run).has(path)
 
     # --- the mirror ------------------------------------------------------------------------------------------
 
@@ -183,10 +176,15 @@ class Own:
 
     # --- networks ------------------------------------------------------------------------------------------------------
 
+    @staticmethod
+    def kind(container: str, what: str) -> str:
+        """What a network of that container's own is called among the session's, by what it is for."""
+        return f"{hashlib.sha256(container.encode()).hexdigest()[:8]}{what}"
+
     def network(self, run, container: str, outbound: bool = True, host_access: bool = False) -> str:
         """The network of the run's container `container`, of one of the two kinds (RTM-08), made where it is not there."""
-        kind = hashlib.sha256(container.encode()).hexdigest()[:8] + ("-out" if outbound else "")
-        return self.service.contained.network(run.state["session"], run.id, kind, outbound=outbound, host_access=host_access, labels={"claude-sandbox.container": container})
+        return self.service.contained.network(run.state["session"], run.id, self.kind(container, "-out" if outbound else ""), outbound=outbound, host_access=host_access,
+                                              labels={"claude-sandbox.container": container})
 
     # --- the run is over -------------------------------------------------------------------------------------------
 

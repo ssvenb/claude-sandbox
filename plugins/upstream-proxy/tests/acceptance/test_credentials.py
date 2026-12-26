@@ -97,7 +97,7 @@ def test_upx_37_an_oauth2_token_is_renewed_a_minute_before_it_expires(proxy_sb, 
     TokenUrl(net, expires_in=62)
     proxy_sb.auth({"svc": oauth_entry()})
     upx.serve(proxy_sb, upx.route(auth={"credential": "svc"}),
-              during=lambda stage: (time.sleep(3), upx.ask(upx.mounted(stage) / "api.sock", target="/v1")),
+              during=lambda stage: (time.sleep(3), upx.ask(upx.door(stage), target="/v1")),
               asks=[{"target": "/v1"}])[0].ok()
     tokens = [authorization(s) for s in net.to("upstream.test")]
     assert len(tokens) == 2 and tokens[1] != tokens[0], (
@@ -159,20 +159,18 @@ def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, entries,
     assert run.code != 0 and "❌" in run.err, run.out
 
 
-def route_sets(sb) -> list[str]:
-    """The route sockets the credential proxy serves in HOME (its directory, CPX-01), every run's."""
-    import glob
-    found = glob.glob(f"{sb.env['HOME']}/.local/state/claude-sandbox/credproxy/**/*.sock", recursive=True)
-    return [f for f in found if os.path.basename(f) != "daemon.sock"]  # the service's own socket aside (SVC-10)
+def serves_first(upx, seen: list):
+    """`during` the first run: its route is one the credential proxy serves the sandbox (CPX-07); for unserved(), into `seen`."""
+    def during(stage):
+        assert "ok" in (said := upx.door(stage).ask()), f"CPX-01: the first run's route is not served: {said}"
+        seen.append(upx.door(stage))
+    return during
 
 
-def served_first(stage):
-    """The first run, while it lasts: its routes are a route set the credential proxy serves in HOME
-    (CPX-01), mounted at the plugin's place in the container."""
-    sources = [e.split(":", 3)[3] for e in stage.spec.entries
-               if e.startswith("mount:") and e.split(":", 3)[2] == "/run/credential-proxy/upstream-proxy"]
-    assert sources and "/.local/state/claude-sandbox/credproxy/" in sources[0], \
-        f"CPX-01: the first run's routes are no route set of the credential proxy's: {stage.spec.entries}"
+def unserved(first) -> None:
+    """The run that was stopped has no route served: the project's runs here are of one id on the services, whose route was served to the first."""
+    said = first.ask()
+    assert said.get("error", {}).get("kind") in ("refused", "not_found"), f"UPX-08, UPX-23: the credential proxy serves routes of the run it stopped: {said}"
 
 
 @pytest.mark.parametrize("breaks", ["chmod", "entry", "type", "field"])
@@ -181,7 +179,8 @@ def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy
     for itself: one it cannot use stops it, before the credential proxy serves its routes."""
     proxy_sb.auth({"k": {"type": "api-key", "key": "x"}})
     first = upx.route(auth={"credential": "k"})
-    upx.serve(proxy_sb, first, during=served_first)[0].ok()
+    seen = []
+    upx.serve(proxy_sb, first, during=serves_first(upx, seen))[0].ok()
     if breaks == "chmod":
         os.chmod(auth_file(proxy_sb), 0o644)
     else:
@@ -190,7 +189,7 @@ def test_upx_08_a_later_run_with_the_same_routes_checks_the_credential_too(proxy
     proxy_sb.config(upx.config(first))
     run = proxy_sb.plugin("upstream-proxy")
     assert run.code != 0 and "❌" in run.err, f"the later run went on:\n{run.out}"
-    assert route_sets(proxy_sb) == [], f"UPX-08: the credential proxy serves routes of the run it stopped: {route_sets(proxy_sb)}"
+    unserved(seen[0])
 
 
 def test_upx_29_a_changed_api_key_takes_effect_with_the_next_request(proxy_sb, upx, net):
@@ -199,7 +198,7 @@ def test_upx_29_a_changed_api_key_takes_effect_with_the_next_request(proxy_sb, u
 
     def rotate(stage):
         proxy_sb.auth({"k": {"type": "api-key", "key": "new"}})
-        upx.ask(upx.mounted(stage) / "api.sock", target="/v1")
+        upx.ask(upx.door(stage), target="/v1")
     upx.serve(proxy_sb, upx.route(auth={"credential": "k"}), asks=[{"target": "/v1"}], during=rotate)[0].ok()
     assert [authorization(s) for s in net.to("upstream.test")] == ["Bearer old", "Bearer new"]
 
@@ -222,7 +221,7 @@ def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(p
         else:
             token_url.status = 500
         name = "oauth" if breaks == "token-url" else "api"
-        answers.append(upx.ask(upx.mounted(stage) / f"{name}.sock", target="/v1"))
+        answers.append(upx.ask(upx.door(stage, name), target="/v1"))
     routes = [upx.route(auth={"credential": "k"}), upx.route(name="oauth", port=18081, auth={"credential": "o"})]
     if breaks == "token-url":  # no token kept from before: the route's first request needs one
         routes = [upx.route(name="oauth", port=18081, auth={"credential": "o"}), upx.route(auth={"credential": "k"})]
@@ -298,7 +297,7 @@ def test_upx_13_a_gcp_token_is_kept_while_more_than_10_minutes_are_left(proxy_sb
     counts = []
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/b"}],
               during=lambda stage: (counts.append(_mints(google)),
-                                    [upx.ask(upx.mounted(stage) / "api.sock", target="/b") for _ in range(2)],
+                                    [upx.ask(upx.door(stage), target="/b") for _ in range(2)],
                                     counts.append(_mints(google))))[0].ok()
     assert counts[0] == counts[1] >= 1
     assert len({authorization(s) for s in net.to("upstream.test")}) == 1
@@ -314,7 +313,7 @@ def test_upx_13_a_gcp_token_is_renewed_10_minutes_before_it_expires(proxy_sb, up
     def later(stage):
         counts.append(_mints(google))
         time.sleep(3)
-        upx.ask(upx.mounted(stage) / "api.sock", target="/b")
+        upx.ask(upx.door(stage), target="/b")
         counts.append(_mints(google))
     upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}), asks=[{"target": "/b"}], during=later)[0].ok()
     assert counts[1] > counts[0], "the request 3 s later rode the token that had 2 s before its renewal"
@@ -384,20 +383,21 @@ def test_upx_23_a_later_run_with_the_same_routes_checks_the_gcp_login_too(
     token that cannot be minted stops it, before the credential proxy serves its routes."""
     proxy_sb.auth({"gcs": {"type": "gcp-service-account", **entry}})
     first = upx.route(auth={"credential": "gcs", **route_auth})
-    upx.serve(proxy_sb, first, during=served_first)[0].ok()
+    seen = []
+    upx.serve(proxy_sb, first, during=serves_first(upx, seen))[0].ok()
     google.refuse[refused] = 403 if refused == "iamcredentials.googleapis.com" else 400
     proxy_sb.config(upx.config(first))
     run = proxy_sb.plugin("upstream-proxy")
     assert run.code != 0 and "❌" in run.err, f"the later run went on:\n{run.out}"
-    assert route_sets(proxy_sb) == [], f"UPX-23: the credential proxy serves routes of the run it stopped: {route_sets(proxy_sb)}"
+    unserved(seen[0])
 
 
 def test_upx_13_no_gcp_credential_is_needed_by_the_container(proxy_sb, upx, net, google):
     """UPX-13 with UPX-07: the container is handed no Google credential of any kind for a gcp route,
-    only the socket (and what the route's own containerEnv says)."""
+    only the file that says which route is at which port (and what the route's own containerEnv says)."""
     proxy_sb.auth({"gcs": {"type": "gcp-service-account", "serviceAccount": SA}})
     run, _ = upx.serve(proxy_sb, upx.route(auth={"credential": "gcs"}))
     run.ok()
     assert run.env == {}
-    assert [m.split(":")[1] for m in run.mounts] == [upx.MOUNT]
-    assert run.files == {} and not [e for e in run.spec if e.startswith(("secret:", "volume:"))], f"UPX-13: more than the socket: {run.spec}"
+    assert run.mounts == [] and not [e for e in run.spec if e.startswith("volume:")], f"UPX-13: more than the routes: {run.spec}"
+    assert {at: {name: data.split() for name, data in files.items()} for at, files in run.files.items()} == {upx.MOUNT: {"routes": [b"18080", b"api", b"1"]}}, f"UPX-13: {run.files}"

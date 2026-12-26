@@ -51,8 +51,9 @@ def view(board, *pulls, branches=()):
 def shown(board):
     """The page, reloaded, once the view with the latest pull requests is in."""
     board.reload()
-    board.wait_for_selector("a .num")
-    board.wait_for_timeout(1500)
+    # Every project's view, each asked for on its own once the state is in; then drawn
+    board.wait_for_function("() => { const d = window.dashboard; return d && d.state.projects.length && d.state.projects.every(p => d.plugins[p]); }")
+    board.evaluate("() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 100)))")
 
 
 def item(board, title, project="proj"):

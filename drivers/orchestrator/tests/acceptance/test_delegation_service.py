@@ -466,6 +466,7 @@ def test_ORC_96_ORC_98_a_wait_answers_a_change_with_id_run_id_status_and_next(wo
 def test_ORC_96_ORC_98_a_wait_with_no_change_answers_an_empty_list_once_its_timeout_has_passed(world):
     """ORC-96, ORC-98."""
     agent = world.open()
+    agent.tool("list_sessions")  # its MCP server is up: its start is no part of the wait
     began = time.monotonic()
     changed, failed = agent.tool("wait_sessions", timeout=1)
     took = time.monotonic() - began
@@ -582,7 +583,7 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
 def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_but_its_next_change_is(world):
     """ORC-217: after the orchestrator's answer_question, the session's change to `working` (while it
     says its reply) does not end a wait; its change to `idle` after does."""
-    world.env["STUB_PACE"] = "0.5"  # its reply to the answer streams over 1.5 s: working meanwhile
+    world.env["STUB_PACE"] = "1"  # its reply to the answer streams over 3 s: working meanwhile
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="ask which database")[0]["id"]
     read = agent.until(sid, lambda r: r["session"]["status"] == "question" and r.get("question"), within=40)
@@ -695,6 +696,8 @@ def test_ORC_158_a_second_wait_answers_the_open_one_at_once_with_an_empty_list(w
     agent = world.open()
     other = Agent(agent.dir)
     try:
+        for one in (agent, other):
+            one.tool("list_sessions")  # its MCP server is up: else the other's wait could be the first to come
         began = time.monotonic()
         first = agent.send("tools/call", name="wait_sessions", arguments={"timeout": 60})
         time.sleep(1)  # open in the service
@@ -710,6 +713,7 @@ def test_ORC_102_for_an_agent_with_a_tool_call_limit_a_wait_lasts_at_most_that_l
     """ORC-102: the agent gives a tool call 20 s whatever it is told (--agent-limit): a wait naming
     600 s, or none, is answered within 5 s."""
     agent = world.open(agent_args=("--agent-limit", "20"))
+    agent.tool("list_sessions")  # its MCP server is up: its start is no part of the wait
     for args in ({"timeout": 600}, {}):
         began = time.monotonic()
         assert agent.tool("wait_sessions", **args) == ([], False)

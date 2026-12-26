@@ -214,9 +214,15 @@ def test_AGS_11_what_cannot_be_asked_says_why(agents):
 def test_AGS_11_JOB_06_without_the_users_executor_the_answer_names_its_unit(agents):
     """JOB-06: no user's executor connected: `failed` after 10 s, naming claude-sandbox-jobs.service."""
     agents.executor.stop()
-    began = time.monotonic()
-    assert EXECUTOR_UNIT in agents.error("signed_in", agent="mine")
-    assert time.monotonic() - began >= 9
+
+    def asked():
+        """(the message, how long it took), or None where the service had not noticed yet that the executor is gone and handed it the job (JOB-07)."""
+        began = time.monotonic()
+        message = agents.error("signed_in", agent="mine")
+        return None if "may have been carried out" in message else (message, time.monotonic() - began)
+    message, took = until(asked, 10)
+    assert EXECUTOR_UNIT in message, message
+    assert took >= 9, f"JOB-06: failed after {took:.1f} s"
 
 
 # --- AGS-12 ---------------------------------------------------------------------------------------------------------

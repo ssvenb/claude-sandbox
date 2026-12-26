@@ -177,8 +177,11 @@ def test_STK_07_LOG_20_STK_13_a_change_of_the_checkout_takes_effect_with_the_nex
     now = stack.ids()
     assert set(now) == set(ids) and not set(now.values()) & set(ids.values()), "STK-06: a container of the image of before runs on"
     assert all(stack.service(n)["Image"] == after for n in now)
-    said = stack.sh("journalctl --no-pager -o cat -t claude-sandbox-poll")
-    lines = [line for line in said.splitlines() if "version" in line]
+
+    def versions():
+        return [line for line in stack.sh("journalctl --no-pager -o cat -t claude-sandbox-poll").splitlines() if "version" in line]
+    stack.until(lambda: new[:12] in (versions() or [""])[-1], 20)  # Docker hands the journal a line a moment after the service wrote it
+    lines = versions()
     assert new[:12] in lines[-1] and commit[:12] in lines[0], f"LOG-20: the versions the polling service said: {lines}"
     images = stack.docker("image", "ls", "--all", "--no-trunc", "--quiet")
     assert before not in images, "STK-13: the image of before, which no container uses, is there still"
@@ -196,8 +199,14 @@ def test_SVC_07_STK_06_the_log_level_reaches_the_services_with_the_next_install(
             assert host_image(stack) == image and not set(stack.ids().values()) & set(ids.values()), f"STK-06: with CLAUDE_SANDBOX_LOG={level!r} the containers are those of before"
             since = stack.service("agent")["State"]["StartedAt"]
             stack.run(f"timeout 3 bash -c 'echo hello >/dev/tcp/127.0.0.1/{PORTS['agent']}'")  # no handshake: said at debug alone (SVC-75)
-            time.sleep(2)
-            lines[level] = [ln for ln in stack.docker("logs", "--since", since, stack.service("agent")["Id"]).splitlines() if "DEBUG" in ln or ln.startswith("<7>")]
+
+            def debug():
+                return [ln for ln in stack.docker("logs", "--since", since, stack.service("agent")["Id"]).splitlines() if "DEBUG" in ln or ln.startswith("<7>")]
+            if level:
+                stack.until(debug, 20)
+            else:
+                time.sleep(2)  # what it would write is there by then
+            lines[level] = debug()
         assert lines["debug"] and not lines[""], f"SVC-07: {lines}"
     finally:
         stack.install()

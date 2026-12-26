@@ -82,9 +82,12 @@ def listening(tmp_path, monkeypatch, bind):
         server.shutdown()
 
 
-def settle(checkout, seconds=2.5):
-    """What was called once a detached restart (a second late) had its time."""
-    time.sleep(seconds)
+def settle(checkout, seconds=2.5, wanted=None):
+    """What was called once a detached restart (a second late) had its time; with `wanted`, once a call that ends so is there."""
+    end = time.monotonic() + 30
+    while wanted and time.monotonic() < end and not any(c.endswith(wanted) for c in checkout.calls()):
+        time.sleep(0.1)
+    time.sleep(0 if wanted else seconds)
     return checkout.calls()
 
 
@@ -94,7 +97,7 @@ def test_WEB_64_update_pulls_main_runs_install_sh_restarts_the_drivers_units_and
     status, body, _ = checkout()
     assert status == 200, body
     assert body["restarting"] is True
-    calls = settle(checkout)
+    calls = settle(checkout, wanted="restart web.service")
     pulls = [c for c in calls if c.startswith("git ") and " pull" in c]
     assert pulls and pulls[0].endswith("origin main"), calls
     assert any(c.startswith("install.sh") for c in calls), calls

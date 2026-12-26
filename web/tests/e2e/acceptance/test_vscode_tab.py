@@ -13,6 +13,8 @@ def session_page(board):
     page.said = []  # what it says in a browser popup (alert, confirm): nothing, it says it in the page
     page.on("dialog", lambda d: (page.said.append(d.message), d.accept()))
     page.wait_for_selector(BUTTON)
+    # Booted: the run is opened on the services as it boots, and VS Code is one of an open run
+    page.wait_for_selector("header .state:has-text('Idle'), header .state:has-text('Ready')", timeout=30_000)
     return page
 
 
@@ -66,7 +68,10 @@ def test_WEB_328_an_ended_session_shows_no_vs_code_button(board):
     board.click(".window button[aria-label='Stop session']")
     page.wait_for_selector(".over:has-text('Session ended')")
     assert board.checkout.is_dir()
-    page.wait_for_timeout(500)
+    for _ in range(100):
+        if not page.locator(BUTTON).count():
+            break
+        page.wait_for_timeout(100)
     assert page.locator(BUTTON).count() == 0, "WEB-328: the ended session's page still shows the VS Code button"
     again = board.context.new_page()
     again.goto(page.url)

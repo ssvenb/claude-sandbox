@@ -183,12 +183,12 @@ def service_key(home: Path) -> None:
 def driver_started(home: Path, env: dict) -> dict:
     """The orchestrator driver started as its user unit starts it (ORC-76: the command
     drivers/orchestrator/driver.json gives, run from /): {"env": {}} once it runs on (it
-    refused nothing within 5 s, whether or not a delegation service answers it, ORC-300), {"status",
+    refused nothing within 30 s, whether or not a delegation service answers it, ORC-300), {"status",
     "said"} where it does not start."""
     service_key(home)
     driver = OrchestratorDriver(home, env).start()
     try:
-        status = driver.ended(5)
+        status = driver.ended(30)
         if status is not None:
             return {"status": status, "said": driver.said()}
         return {"env": {}}

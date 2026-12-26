@@ -460,7 +460,12 @@ def test_AGS_03_a_file_and_a_link_are_copied_as_they_are_and_nothing_without_the
     assert int((copy / "one.txt").stat().st_mtime) == 1_600_000_000, "AGS-03: the file's time"
     assert (copy / "a-link").is_symlink() and os.readlink(copy / "a-link") == str(src), "AGS-03: a link is not copied as a link"
     executor.stop()
-    said = Asking(opened, "agent_home_copy", source=str(src / "file.txt"), target="two.txt", exclude=[]).answer()
+
+    def asked():
+        """The answer, or None where the service had not noticed yet that the executor is gone and handed it the job (JOB-07)."""
+        said = Asking(opened, "agent_home_copy", source=str(src / "file.txt"), target="two.txt", exclude=[]).answer()
+        return None if "may have been carried out" in error(said, "failed")["message"] else said
+    said = until(asked, 10)
     assert EXECUTOR_UNIT in error(said, "failed")["message"], said
     assert not (copy / "two.txt").exists(), "USR-04: the service read the user's file itself"
 
@@ -620,7 +625,8 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     does not hold the lock, or while another run's does, nothing is written."""
     ok(open_run(opened, "0d1e2f-5e6f7a8b", {"HOME": str(opened), "RUN_ID": "0d1e2f"}, AGENT[1], **agent_files(opened)))
     file = login_file(opened, claudeAiOauth={"accessToken": "old" * 2000}, other={"a": 1}, mcpOAuth={"docs|1": {"accessToken": "kept"}})
-    before, whole = file.read_text(), file.stat().st_ino
+    before = file.read_text()
+    first = file.open()  # held open to the end: its inode's number is given to no later file meanwhile
     error(put(opened, file, "claudeAiOauth", {"accessToken": "without"}), "refused")
     lock = Lock(opened, file).got()
     said = put(opened, file, "claudeAiOauth", {"accessToken": "theirs"}, identity="agent:claude@0d1e2f-5e6f7a8b")
@@ -647,7 +653,9 @@ def test_AGS_08_the_write_replaces_the_file_atomically_keeping_its_other_keys_an
     assert not torn, f"AGS-08: a reader found the file torn or gone: {torn[:3]}"
     assert json.loads(file.read_text()) == {"claudeAiOauth": {"accessToken": "new-9" * 2000}, "other": {"a": 1}, "mcpOAuth": {
         "docs|1": {"accessToken": "kept"}, "docs|2": {"accessToken": "refreshed"}}}, file.read_text()[-500:]
-    assert file.stat().st_ino != whole and stat.S_IMODE(file.stat().st_mode) == 0o600
+    with first:
+        assert file.stat().st_ino != os.fstat(first.fileno()).st_ino, "AGS-08: written in place, not replaced"
+    assert stat.S_IMODE(file.stat().st_mode) == 0o600
     assert os.listdir(file.parent) == [file.name], f"AGS-08: left beside it: {os.listdir(file.parent)}"
 
 

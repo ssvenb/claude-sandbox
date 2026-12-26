@@ -393,6 +393,7 @@ def test_SVC_08_SEC_97_the_driver_reaches_a_service_started_after_its_first_try(
     """SVC-08, SEC-97: the plugin data service started some seconds after the client's first try (its unit still coming
     up): the driver's call is answered by it."""
     d = Daemon(home, name=DATA, folder=data_folder())
+    d.place()  # the checkout it runs from, copied now: no part of the 10 s the client gives it
     starting = threading.Timer(2, lambda: d.start(wait=False))
     starting.start()
     try:

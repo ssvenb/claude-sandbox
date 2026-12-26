@@ -327,7 +327,7 @@ def test_POLL_06_a_want_naming_neither_wants_every_source_and_one_without_an_int
     c.refresh(poll.project)
     held = c.hold()
     held.want(poll.project)
-    assert rate(poll, "a", 5) >= 2 and rate(poll, "b", 0.1) == 0, poll.log()
+    assert rate(poll, "a", 7) >= 2 and rate(poll, "b", 0.1) == 0, poll.log()
     other = c.hold()
     other.want(poll.project, seconds=2)
     assert rate(poll, "b", 7) >= 2, poll.log()

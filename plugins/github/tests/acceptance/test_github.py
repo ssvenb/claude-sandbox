@@ -244,9 +244,9 @@ def test_GH_25_github_not_answering_at_all_is_a_note_in_one_line(sb, github, vie
     sb.config(config(**POLL))
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))
-    port = closed.getsockname()[1]
-    closed.close()  # nothing listens there
-    said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
+    port = closed.getsockname()[1]  # bound, not listening: kept, so that nobody else is given it meanwhile
+    with closed:
+        said = viewed(GITHUB_API_URL=f"http://127.0.0.1:{port}")
     unlisted(said)
     source_notes(said)
 

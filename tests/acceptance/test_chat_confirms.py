@@ -7,6 +7,8 @@ import pytest
 
 from support.harness import REPO
 
+from acceptance.services import until
+
 AGENTS = sorted(p.parent.name for p in (REPO / "agents").glob("*/chat.mjs"))
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 SCRIPT = {"claude": [{"type": "result", "subtype": "success", "result": "", "duration_ms": 1}]}
@@ -33,6 +35,7 @@ def test_SBX_44_each_agents_bridge_confirms_what_it_takes_and_takes_a_line_once(
         assert got == [1, 1, 2], f"SBX-44: {agent}: {got}"
         b.say(type="interrupt", n=3)
         b.until(lambda e: e == {"type": "got", "n": 3})
+        until(lambda: b.log.exists() and "the second words" in b.log.read_text(), 20)  # confirmed as it is taken, and handed to the SDK after that
         b.proc.stdin.close()
         b.proc.wait(20)
         calls = json.dumps(b.calls())

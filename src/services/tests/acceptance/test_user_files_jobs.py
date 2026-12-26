@@ -542,7 +542,7 @@ def test_AGS_13_user_login_gives_the_file_once_it_has_its_directorys_lock_and_ho
         try:
             fcntl.flock(theirs, fcntl.LOCK_EX)
             job = agents.start("user-login", str(file), timeout=60)
-            assert until(lambda: [p for p in seen.lines if "user-login" in p and str(file) in p] or agents.told.get(job), 20, 0.05)
+            assert until(lambda: [p for p in list(seen.lines) if "user-login" in p and str(file) in p] or agents.told.get(job), 20, 0.05)
             assert not agents.told.get(job, {}).get("last"), f"the job never started: {agents.told[job]}"
             time.sleep(1.5)
             assert not agents.told.get(job, {}).get("out"), "AGS-13: the file is given while another holds its directory's lock"

@@ -32,7 +32,8 @@ def test_ORC_270_a_resumed_session_takes_its_roles_triggers_as_they_are_then(hub
     """ORC-270: a session resumed after the role was edited has the edited triggers."""
     hub.roles({"coder": {"triggers": [trig(PASSED, "Rail old")]}})
     s = hub.start("a5a5a5")
-    time.sleep(2)
+    assert hub.until(lambda: "Rail old" in hub.record_file("a5a5a5").read_text(), 15), \
+        f"ORC-270: the session's triggers are not in its run's record: {hub.record_file('a5a5a5').read_text()}"
     hub.end(s["id"])
     hub.roles({"coder": {"triggers": [trig(PASSED, "Rail new")]}})
     r = hub.resume("a5a5a5")

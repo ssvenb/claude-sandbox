@@ -2,9 +2,11 @@
 browser, on the dashboard of web/tests/e2e/conftest.py (`board`), the run's process the stand-in bridge that confirms what it takes (tests/acceptance/bridge.py) and takes nothing while the test holds it.
 
 Pinned here, beside what the chat has for a message on its way and one that could not be sent: the element after the message's own, `.sent-state`, with `role="status"`, says "Waiting" or "Not delivered"."""
+import json
 import re
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -120,7 +122,16 @@ def test_SBX_52_WEB_333_a_message_not_delivered_is_shown_so_in_the_chat_after_a_
     [before] = [s for s in asked("list") if s["ui"] == "chat"]
     terminal = asked("start", argv=[sys.executable, "-c", "print('up')"], cwd=str(home), ui="terminal", run_id=before["run_id"], key=before["key"], meta=before["meta"], size=[24, 80])["session"]
     assert until(lambda: asked("get", id=terminal["id"])["exit"] is not None, 20), "the check itself: the terminal session goes on"
+
+
+    def here():
+        """The run's sessions as the web UI's server has them: it hears of what is done at the sandbox service a moment later."""
+        with urllib.request.urlopen(f"{board.base.rstrip('/')}/api/state") as answer:
+            return [s["id"] for s in json.load(answer)["sessions"] if s["run_id"] == before["run_id"]]
+    # The terminal's first, and only then removed: gone from the server's list means heard of the removal, not that it never had it
+    assert until(lambda: here() == [terminal["id"]], 20), f"the check itself: the server has {here()}, not the terminal {terminal['id']}"
     asked("remove", id=terminal["id"])
+    assert until(lambda: here() == [], 20), f"the check itself: the server still has {here()}, removed at the sandbox service"
     chat.goes_on("hold")
     chat.goes_on("end")
     s = board.resume()

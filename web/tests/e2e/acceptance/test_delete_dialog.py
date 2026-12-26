@@ -82,10 +82,16 @@ def choose(d, text):
     d.get_by_role("button", name=text, exact=True).click()
 
 
-def actions(board, wait=1500):
-    """What the polling service was asked to run, after a while for it to arrive."""
+def actions(board, expected=0, wait=1500):
+    """What the polling service was asked to run: once there are `expected` of them, and after a while more, in which one too many would arrive."""
+    def ran():
+        return board.actions.read_text().splitlines() if board.actions.exists() else []
+    for _ in range(200):
+        if len(ran()) >= expected:
+            break
+        board.wait_for_timeout(100)
     board.wait_for_timeout(wait)
-    return board.actions.read_text().splitlines() if board.actions.exists() else []
+    return ran()
 
 
 def gone(board, s, within=10):
@@ -165,7 +171,7 @@ def test_WEB_296_PLG_27_GH_17_picking_an_offers_option_deletes_the_session_and_t
     assert not p.locator(DIALOG).count(), \
         f"asked again after its option was picked: {p.locator(DIALOG).all_inner_texts()}"
     assert gone(board, s), "the session was not deleted"
-    assert actions(board) == ["github close-pr 3"]
+    assert actions(board, 1) == ["github close-pr 3"]
 
 
 # --- WEB-297: ask-only offers get a Yes/No notice of their own -------------------------------------------
@@ -196,7 +202,7 @@ def test_WEB_297_PLG_27_each_ask_only_offer_is_a_yes_no_notice_and_only_yes_and_
         choose(q, answers[n])
         q.wait_for(state="detached", timeout=5000)
     assert gone(board, s), "the session was not deleted"
-    assert sorted(actions(board)) == sorted(done)
+    assert sorted(actions(board, len(done))) == sorted(done)
 
 
 # --- WEB-298: offers that cannot be fetched ----------------------------------------------------------------
@@ -288,6 +294,15 @@ def card(d):
     return inner.first if inner.count() else d
 
 
+def covered(p, e):
+    """What COVERED says of the notice `e`, "" once its transitions are done; what is still wrong after 5 s."""
+    for _ in range(50):
+        if not (said := e.evaluate(COVERED)):
+            return ""
+        p.wait_for_timeout(100)
+    return said
+
+
 @pytest.mark.parametrize("width", [320, 360, 412])
 def test_WEB_299_the_delete_dialog_is_opaque_and_in_front_of_a_chats_header_from_320_px(board, width):
     """WEB-299: on a phone-wide chat, the delete dialog over the chat's header (its title, status pill,
@@ -298,8 +313,7 @@ def test_WEB_299_the_delete_dialog_is_opaque_and_in_front_of_a_chats_header_from
     chat.wait_for_selector("#input")
     press_delete(chat, "tab")
     d = dialog(chat)
-    chat.wait_for_timeout(400)  # its transitions done
-    assert card(d).evaluate(COVERED) == ""
+    assert covered(chat, card(d)) == ""
 
 
 @pytest.mark.parametrize("width", [320, 412])
@@ -315,10 +329,8 @@ def test_WEB_299_a_message_and_a_yes_no_notice_are_opaque_and_in_front_from_320_
     press_delete(chat, "tab")
     choose(dialog(chat), "Close Session")
     q = notice(chat, "Close #5 too?")
-    chat.wait_for_timeout(400)
-    assert card(q).evaluate(COVERED) == "", "the Yes/No notice"
+    assert covered(chat, card(q)) == "", "the Yes/No notice"
     choose(q, "Yes")
     err = chat.locator("[role=alert]").last
     err.wait_for(state="visible", timeout=10_000)
-    chat.wait_for_timeout(400)
-    assert err.evaluate(COVERED) == "", "the error message"
+    assert covered(chat, err) == "", "the error message"

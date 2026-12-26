@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
-from acceptance.services import DATA, STATE, close_run, needs_services, run_entries, settings_of
+from acceptance.services import DATA, STATE, ask, close_run, needs_services, run_entries, settings_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -399,6 +399,11 @@ class Gcp:
         except ChildProcessError:
             pass
         self.until(lambda: not os.path.exists(f"/proc/{pid}"), 10)
+        # Its run's stage, in this process, hears of its end a moment later, and only then takes away what says that the run has a
+        # broker: one that starts before that sweeps no VM of the run's (VM-83), and it sweeps once.
+        said = {"scope": "plugin", "prefix": "brokers/"}
+        assert self.until(lambda: f"brokers/{run_id}" not in str(ask(self.sb.home, "list", said, "plugin:gcp-vm")["ok"]), 20), \
+            f"the run {run_id} still says that it has a broker"
 
     gone = staticmethod(gone)
     public_key = staticmethod(public_key)

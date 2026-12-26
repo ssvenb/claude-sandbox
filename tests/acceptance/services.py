@@ -972,6 +972,9 @@ class UserFiles:
             return True
         if what == "say" and of["id"] in mine:
             said = json.loads(of["line"])
+            # Compared before a test can see the line (`watching`): what it changes from then on is told by `changed` alone
+            other = [(path, self.version(path)) for path in said.get("watch") or [] if path not in said["seen"] or said["seen"][path] != self.version(path)] \
+                if "seen" in said else []
             self.asked_of.append(of["id"])
             self.asked.append(said)
             if "look" in said:
@@ -980,10 +983,8 @@ class UserFiles:
                     self.go_on()
             if self.gives is not None and "get" in said:
                 self.print(of["id"], self.gives(said["get"]))
-            if "seen" in said:
-                for path in said.get("watch") or []:
-                    if path not in said["seen"] or said["seen"][path] != self.version(path):
-                        self.print(of["id"], {"changed": path, "version": self.version(path)})
+            for path, version in other:
+                self.print(of["id"], {"changed": path, "version": version})
             return True
         return False
 
@@ -993,7 +994,10 @@ class UserFiles:
     def go_on(self) -> None:
         self.held = False
         while self.waiting:
-            job, path = self.waiting.pop(0)
+            try:
+                job, path = self.waiting.pop(0)
+            except IndexError:  # the thread that reads and the test's both go on: the other one took the last
+                return
             self.print(job, {"look": path, "version": self.version(path)})
 
     def print(self, job: str, line: dict) -> None:

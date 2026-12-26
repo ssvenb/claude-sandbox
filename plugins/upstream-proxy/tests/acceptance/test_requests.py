@@ -125,9 +125,9 @@ def test_upx_35_an_upstream_the_proxy_cannot_reach_is_a_502(proxy_sb, upx):
     """UPX-35: the upstream cannot be reached: 502."""
     with socket.socket() as s:
         s.bind((host := reachable(), 0))
-        closed = s.getsockname()[1]  # nothing listens there once it is closed
-    _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://{host}:{closed}"), asks=[{"target": "/v1"}],
-                            no_proxy=host, NO_PROXY=host)
+        closed = s.getsockname()[1]  # bound, not listening: kept, so that nobody else is given it meanwhile
+        _, [answer] = upx.serve(proxy_sb, upx.route(upstream=f"http://{host}:{closed}"), asks=[{"target": "/v1"}],
+                                no_proxy=host, NO_PROXY=host)
     assert answer.status == 502
 
 

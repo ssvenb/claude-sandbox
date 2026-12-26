@@ -46,6 +46,8 @@ threading.Thread(target=hear, daemon=True).start()
 n = 0
 while True:
     print("line", n, flush=True)
+    with open(where + ".printed", "a") as f:  # a byte for each line that is printed
+        f.write(".")
     n += 1
     time.sleep(0.1)
 '''
@@ -135,13 +137,16 @@ def test_SBX_27_SVC_32_a_holder_connects_to_the_service_as_itself_and_its_proces
     environ = Path(f"/proc/{s.holder}/environ").read_bytes().decode().split("\0")
     assert f"SANDBOX_SERVICE_TOKEN={mine}" in environ, "SBX-27: the holder was not handed the token of holder@<session>"
     assert mine.rpartition(".")[2] not in Path(f"/proc/{s.holder}/cmdline").read_bytes().decode(), "SVC-32"
-    assert s.notes("token") == [["token", "none"]], "SVC-32: the session's process has the holder's token"
+    assert until(lambda: s.notes("token"), 20) == [["token", "none"]], "SVC-32: the session's process has the holder's token"
     tcp, unix = addresses.listening(s.holder)
     assert not tcp and not unix, f"SBX-27: the holder listens on {tcp or unix}"
     port = "%04X" % address_of(sandbox.home, SANDBOX[1])[1]
-    held = addresses.inodes(s.holder)
-    peers = [w[2] for w in map(str.split, Path("/proc/net/tcp").read_text().splitlines()[1:]) if w[3] == "01" and w[9] in held]
-    assert [p for p in peers if p.endswith(f":{port}")], f"SBX-27: the holder has no connection to the service: {peers}"
+
+    def peers() -> list:
+        held = addresses.inodes(s.holder)
+        return [w[2] for w in map(str.split, Path("/proc/net/tcp").read_text().splitlines()[1:]) if w[3] == "01" and w[9] in held]
+    # The holder starts its process first, and connects then.
+    assert until(lambda: [p for p in peers() if p.endswith(f":{port}")], 20), f"SBX-27: the holder has no connection to the service: {peers()}"
     folder = sandbox.home / STATE / "sessions" / s.id
     assert not [p for p in folder.rglob("*") if p.is_socket() or p.name == "pid"], sorted(folder.rglob("*"))
 
@@ -196,8 +201,9 @@ def test_SBX_27_the_holder_writes_nothing_of_the_sessions_itself_while_the_servi
     sandbox.start()
     assert until(lambda: s.summary()["exit"] is not None, 20), f"SBX-27: how it ended is not told: {s.summary()}"
     assert not s.summary()["lost"], s.summary()
-    after = output(s)
-    assert after.startswith(printed) and after.count(b"line ") >= printed.count(b"line ") + 15, "SBX-27: what was printed meanwhile is lost"
+    after, lines = output(s), Path(f"{s.file}.printed").stat().st_size
+    assert lines > printed.count(b"line "), "the check itself: the process printed nothing while the service was away"
+    assert after.startswith(printed) and after.count(b"line ") >= lines, "SBX-27: what was printed meanwhile is lost"
     assert whole(after.decode().replace("\r\n", "\n") + "line 0"), f"SBX-27: a line is lost or doubled: {after[-300:]!r}"
     assert until(lambda: not alive(s.holder), 20), "SBX-27: the holder outlives its session"
 
@@ -211,6 +217,7 @@ class Played:
         said = self.wire.call("hold_session", {"session": session, "end": end})
         assert "ok" in said, f"SBX-27: hold_session answered {said}"
         self.start, self.events, self.over = said["ok"]["from"], [], False
+        self.gone = threading.Event()  # the connection has ended, and all that came on it is in `events`
         self.wire.sock.settimeout(None)
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -221,6 +228,7 @@ class Played:
                 self.over = self.over or "end" in said
         except (OSError, ValueError, AssertionError):
             pass
+        self.gone.set()
 
     def say(self, **line) -> None:
         self.wire.send(line)
@@ -257,8 +265,8 @@ def test_SBX_27_the_service_says_up_to_which_byte_it_has_the_output_once_it_is_i
     says up to which byte it has it, never more than it was sent, and only once those bytes are in the session's output, in their order; killed and
     started again it asks on from there, neither from before nor beyond; a holder sends the rest and the exit, and is told that both are taken."""
     s, connect = played
-    kept = output(s)
-    first = connect(len(kept))
+    first = connect(len(output(s)))
+    kept = output(s)  # only now: what the holder before had sent as it was killed, the service may have taken in until this one connected
     assert first.start == len(kept), f"SBX-27: asked to send from byte {first.start} on, though the service has {len(kept)}"
     data = bytes(range(256)) * 2400  # 600 KiB
     for at in range(0, len(data), 100_000):

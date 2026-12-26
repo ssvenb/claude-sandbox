@@ -432,10 +432,12 @@ def test_SBX_46_of_two_runs_that_ask_for_one_name_at_once_one_has_it_and_the_oth
         assert until(lambda: name not in port.containers(), 10), "SBX-14"
 
 
-def slow_removal(port, seconds: float) -> None:
-    """Docker takes that long to remove a container from now on."""
+def slow_removal(port, seconds: float) -> Path:
+    """Docker takes that long to remove a container from now on: the file that is there once it was asked to."""
+    asked = port.sb.tmp / "removal-asked"
     docker = port.sb.bin / "docker"
-    docker.write_text(docker.read_text().replace("\nexec ", f'\n[ "$1" != rm ] || sleep {seconds:g}\nexec ', 1))
+    docker.write_text(docker.read_text().replace("\nexec ", f'\n[ "$1" != rm ] || {{ touch "{asked}"; sleep {seconds:g}; }}\nexec ', 1))
+    return asked
 
 
 @pytest.mark.parametrize("via", STARTS)
@@ -443,10 +445,10 @@ def test_SBX_46_a_name_of_a_run_that_has_closed_is_waited_for_until_its_containe
     """SBX-46: a run closes, and Docker takes 5 s to remove its container: another run's plugin that asks for the name meanwhile is answered it once the container is gone, no sooner; the new one runs, and is not removed by the first run's end."""
     name = "claude-sandbox-shared"
     port.register({"name": name, "image": IMAGE, "env": {"N": "1"}}, run=OTHER)
-    slow_removal(port, 5)
+    removing = slow_removal(port, 5)
     closing = threading.Thread(target=close_run, args=(port.sb.home, OTHER, SANDBOX[1]), daemon=True)
     closing.start()
-    assert until(lambda: port.docker.calls("rm") or not closing.is_alive(), 20, 0.05)
+    assert until(removing.exists, 20, 0.05), "SBX-14: the closed run's container is not removed"
     said = started(port, via, {"name": name, "image": IMAGE, "env": {"N": "2"}})
     assert said == {"ok": name}, f"SBX-46: {said}"
     calls = [c[0] for c in port.docker.calls() if c[0] in ("create", "rm")]
@@ -460,10 +462,10 @@ def test_SBX_46_a_name_whose_container_does_not_go_is_refused_after_30_s(port):
     """SBX-46: Docker does not remove the closed run's container at all: the wait ends after 30 s, `refused`, and the container is left as it is."""
     name = "claude-sandbox-shared"
     port.register({"name": name, "image": IMAGE}, run=OTHER)
-    slow_removal(port, 600)
+    removing = slow_removal(port, 600)
     closing = threading.Thread(target=close_run, args=(port.sb.home, OTHER, SANDBOX[1]), daemon=True)
     closing.start()
-    time.sleep(1)
+    assert until(removing.exists, 20, 0.05), "SBX-14: the closed run's container is not removed"
     began = time.monotonic()
     with greeted(address_of(port.sb.home, SANDBOX[1]), token(port.sb.home, f"plugin:p@{rt.RUN}"), timeout=90) as w:
         said = w.call("register_container", {"spec": {"name": name, "image": IMAGE}})

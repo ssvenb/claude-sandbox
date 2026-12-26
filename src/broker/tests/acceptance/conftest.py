@@ -36,10 +36,15 @@ class Broker:
 
     def up(self) -> None:
         end = time.monotonic() + 20
-        while not self.path.exists() and self.proc.poll() is None and time.monotonic() < end:
+        while not (up := self.listens()) and self.proc.poll() is None and time.monotonic() < end:
             time.sleep(0.05)
-        assert self.path.exists() and self.proc.poll() is None, \
+        assert up and self.proc.poll() is None, \
             f"INST-144: the broker does not start with --network-range:\n{(self.folder / 'said').read_text()[-800:]}"
+
+    def listens(self) -> bool:
+        """Its socket is there a moment before it can be connected to."""
+        with socket.socket(socket.AF_UNIX) as s:
+            return s.connect_ex(str(self.path)) == 0
 
     def ask(self, op: str, **args) -> dict:
         self.up()

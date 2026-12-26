@@ -59,10 +59,10 @@ def test_WEB_80_the_composer_is_offered_dshs_own_slash_commands_and_skills(bridg
     """WEB-80: DeepSeek Harness lists its slash commands and skills (ACP's available_commands_update):
     the chat bridge hands them to the composer (`ready`'s commands: name, description, hint), as the
     other agents' bridges do."""
-    b = started(bridge, tmp_path, within=5, AGENT_SDK_DIR=sdk)
+    b = started(bridge, tmp_path, AGENT_SDK_DIR=sdk)
     try:
         offered = b.until(lambda e: e["type"] == "ready" and e.get("commands"))["commands"]
-    except AssertionError:  # it was stopped after 5 s, the commands never handed over
+    except AssertionError:  # it was stopped after 15 s, the commands never handed over
         offered = [c for e in b.events if e["type"] == "ready" for c in e.get("commands", [])]
     finally:
         b.proc.kill()

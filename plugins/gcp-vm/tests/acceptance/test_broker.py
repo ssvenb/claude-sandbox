@@ -37,7 +37,8 @@ def test_VM_61_up_creates_the_vm_and_exits_0_once_it_runs_and_takes_the_brokers_
     time.sleep(2)
     assert up.poll() is None, "vm up ended before the VM was running"
     gcp.gce.instances[NAME]["status"] = "RUNNING"
-    time.sleep(4)
+    assert gcp.until(gcp.logins, 30), "the broker never tried to log in"
+    time.sleep(1)  # that login refused, and what `vm up` makes of it
     assert up.poll() is None, "vm up ended before the broker's SSH login worked"
     gcp.ssh_down(False)
     out, err = up.communicate(timeout=60)

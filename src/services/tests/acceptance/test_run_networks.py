@@ -207,7 +207,8 @@ def test_NET_05_no_container_of_one_run_connects_to_one_of_another_run(runs):
     for mine, theirs in ((one, two), (two, one)):
         for to in (theirs.agent, theirs.demo):
             addresses = of(to).values()
-            assert addresses and any(real_docker.reach(a, 8000) for a in addresses), f"the check itself: {to} does not listen at {addresses}"
+            # The agent's container is up; one beside it, started before, may be about to listen still.
+            assert addresses and until(lambda: any(real_docker.reach(a, 8000) for a in addresses), 20), f"the check itself: {to} does not listen at {addresses}"
             for name in (mine.agent, mine.demo):
                 for host in (*addresses, to):
                     assert connects(name, host) is None, f"NET-05: {name} reached {to} at {host}"

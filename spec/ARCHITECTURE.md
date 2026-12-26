@@ -238,7 +238,7 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
  ═══ containers of a run (not in the compose file: a service's re-creation ends none) ═══════════════════════════
    the run's container         holder, and under it the run's process               image claude-sandbox-host
    its executor's container    the run's job, mints, providers, page commands        image claude-sandbox-host
-   a plugin's process          gcp-vm's broker (from part 4.4 on)                    image claude-sandbox-host
+   a plugin's process          gcp-vm's broker                                       image claude-sandbox-host
    the agent's container       sandbox-<RUN_ID>                                      image claude-agent:…
    containers beside it        dev-server's demo · VS Code                           theirs
 ```
@@ -332,7 +332,7 @@ the work failed. Where another container runs, `make-way` ends with status 1 and
 keeps is in its directories, and its diagnostics in the journal. A run's container still holds both back.
 
 <a id="what-the-sandbox-service-can-reach"></a>
-**What the sandbox service can reach** (SEC-111). It is the one container that can have others started. No plugin or agent code runs in it, and it takes what comes from a run's containers as hostile (SEC-08, SEC-120). Were it
+**What the sandbox service can reach** (SEC-111). It is the one container that can have others started. No plugin or agent code runs in it, and it takes what comes from a run's containers as hostile (SEC-08). Were it
 taken over all the same, it would have:
 
 | | |
@@ -469,7 +469,7 @@ connects. Each line either way is one JSON object:
   `src/interfaces/driver/host/executor.py` (one for each job) and `src/interfaces/plugin/host/api.py` (`in_process`, one for
   a call within a job).
 - **The run's job and time.** Only the executor counts the 60 s of the exit hooks (SBX-05). A job that ended leaves
-  its processes 5 s after a SIGTERM (JOB-11). The gcp-vm broker, from step 4 of part 4.4 on no process of the job's, has 30 s to send its VM's deletion (SBX-38).
+  its processes 5 s after a SIGTERM (JOB-11). The gcp-vm broker, no process of the job's, has 30 s to send its VM's deletion (SBX-38).
 - **A service that restarts** loses its calls in flight and their jobs (JOB-07, JOB-08); the polling service starts its workers
   anew. The run's job and the page servers go on. A run's executor that stays away counts as gone, and its job with it (JOB-12).
 - **Refused for good, or merely away** (JOB-13, JOB-14). Only the sandbox service's answer to a run's executor's `jobs` tells them apart:
@@ -716,7 +716,7 @@ A refused run owns nothing of that name: neither its end nor a stop of its sessi
 | `runtime_ready` | nothing → whether the runtime answers (after a boot it may take a while); which one is the service's own to choose (RTM-02) |
 | `remove_container` | `container` → whether there was one, removed now, running or not: what stops a run whose process cannot |
 | `page_command` | `run`, `plugin`, `name`, `arg?` → the JSON the command prints (SBX-22) |
-| `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23); until part 4.4 `{"unix": path}` |
+| `page_server` | `run`, `plugin` → where the driver reaches the server, `{"host", "port", "secret"}` (SBX-23) |
 | `hand_plan` | `plan` → `{session}`: the plan of [a run without a session](#a-run-without-a-session), for its `open_run` to name. The tests' alone |
 
 The run's job has five of its own, as the run's agent: `declared` (`credentials`, `providers` or `error`: what it loaded), `go_wait` (`wait` → whether its hooks may run: `go` was said, and the mirrors
@@ -728,7 +728,7 @@ and `exit_wait` (`wait` → whether its exit hooks are to run).
 `runtime.info`. It refuses those on networks, volumes and secrets and the two streams, and it and `register_container` refuse a workload that
 names `networks`. The request's fields are checked first (RTM-03), so a wrong field is named as such. A plugin says of its container only
 that it is to have a way out (`register_container({…, "outbound": True})`); the sandbox service makes the network, for that container
-alone (NET-04), so no plugin puts a container on another run's network (NET-05) or makes one of its own. In place of a
+alone (NET-04), or that the host's processes are to reach it (`"host_access": True`, VS Code's, WEB-111), and not both; so no plugin puts a container on another run's network (NET-05) or makes one of its own. In place of a
 stream a plugin asks `workload.inspect` and `workload.log` again, and has its input taken by `workload.exec`.
 
 Volumes and secrets a plugin has through the helpers alone: `plugin_volume`, `workspace_mirror`, `pass_volume`, `pass_data_dir`, `pass_files`,
@@ -750,22 +750,12 @@ identity, may mount what its hook was handed. `sibling_pass` refuses what the he
 
 | Who | Mounts |
 |---|---|
-| dev-server's demo | the mirror; what the sibling plugins pass (ca-certs' certificates, the project's data read-only; upstream-proxy's route sockets, a `host_path` until part 4.4); with `agentHome`, the home copy |
-| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a second secret the hook passes, since the plugin's directory is in the host image and nowhere on the host; the page server's socket, a `host_path` until part 4.4 |
-| gcp-vm, git-workspace, data-mounts, virtualization, the agents | none: they start no container. gcp-vm passes its socket, data-mounts the project's data and an agent its home copy to the run's container (`pass_socket`, `pass_data_dir`, `pass_volume`); git-workspace asks for `workload.exec`, virtualization for `runtime.info` |
+| dev-server's demo | the mirror; what the sibling plugins pass (ca-certs' certificates, the project's data read-only; upstream-proxy's `routes`, a secret); with `agentHome`, the home copy |
+| VS Code's container | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec("vs-code")`, and leaves out the project's data, which is in every such answer (WEB-142); its server's program (`/opt/vscode`), a second secret the hook passes, since the plugin's directory is in the host image and nowhere on the host |
+| gcp-vm, git-workspace, data-mounts, virtualization, the agents | none: they start no container that names mounts. gcp-vm's broker is a process of its own (`start_process`), whose one mount is the sandbox service's secret; data-mounts passes the project's data and an agent its home copy to the run's container (`pass_data_dir`, `pass_volume`); git-workspace asks for `workload.exec`, virtualization for `runtime.info` |
 
-**Paths of the host** (SBX-50). Until part 4.4 a mount's source may still be a `host_path`. SBX-42 does not look at it, so one that names a volume's or a secret's place on the host would get past it. That would be
-a way out of the hooks' container: to the service key, to the user's home. So a plugin may name only these, beside what `plugin_spec` answered it, and is told the same words of every other path, whether or not there is anything:
-
-| Place | Which of it | Looked at |
-|---|---|---|
-| `sessions/runs/<run>/sockets` | a directory in it (`pass_socket` makes them), and what lies in that | yes: each folder on the way is opened without following a link, as the path is asked for and once more right before the mount. So a link in there that leads out is refused, and one elsewhere that leads in |
-| `sessions/runs/<run>/pages` | a page server's `socket` directory alone: its log lies beside it | yes |
-| `credproxy/runs/<run>` | a route set's `sandbox` and `siblings` alone: the proxy's `routes.json` lies beside them | no: by the path as written |
-
-The last goes by the path as written: the sandbox service's container does not have this directory, and a look would refuse every run that has a route. None is needed: the run's code has it mounted read-only at most, so it can put no link there. What is missing or a link all the same the broker
-refuses as it opens it (SEC-118), as it does with every source, so that nothing swapped after the service's look is followed. Without a broker (a user in the `docker` group) that window stays open.
-Part 4.4 takes `host_path` out of the port's vocabulary (RTM-19), and SVC-88 has the tests fail on host code that names a path of the host as a mount's source.
+**No path of the host.** A mount's source is a volume or a secret and nothing else (RTM-19), so a request that names a path is refused by its field, before anything is looked up (RTM-03), and no helper takes one (SBX-08). A path would get past SBX-42: it could name the service key,
+or a volume by its place. SVC-88 has the tests fail on host code that names one.
 
 **Names, labels and images** (SBX-46, SBX-51, SBX-53, SBX-54). A plugin gives no container a name or a label by which the sandbox finds its own, and no image such a label, since each container of the image has it:
 
@@ -801,7 +791,8 @@ one that is to be asked for later is started with `register_container`. Today's 
 |---|---|---|
 | git-workspace's `changes.py` | `workload.exec` | its run's agent container |
 | dev-server | `workload.inspect` | its run's agent container, until it runs; its demo, which it registered |
-| VS Code's `vscode.py` | `workload.inspect` | the container it registered; it takes `not_found` as ended |
+| VS Code's `vscode.py` | `workload.inspect`, `workload.log` | the container it registered: its address, and the line it prints once it listens; `not_found` it takes as ended |
+| gcp-vm | `workload.inspect`, `workload.log` | its broker's container, which it started with `start_process` |
 
 **Containers tied to a session** (SBX-13..SBX-16, SBX-38, SBX-48): VS Code's, dev-server's demo and gcp-vm's broker. A plugin registers one with
 `register_container(spec)`, from a hook or from a page command or server of the run (SVC-67), or starts a program of its own in one with `start_process`;
@@ -887,9 +878,8 @@ from 3.13 on (`set_psk_client_callback`, `set_psk_server_callback`), so there is
 | both halves | TLS 1.3 alone. The client takes no certificate: it asks for one to be verified (`CERT_REQUIRED`) and trusts no authority. Without that, a server with any certificate and no key is accepted: tried, and it was sent the request |
 
 A request is `{"v":2,"op","args"}` and nothing else: a `token` in it is a field like any other the wire does not have, and is refused
-as `bad_request` (SVC-19). A run's containers call as everyone does, with the handshake: since step 2 of
-part 4.4 the service interface has no socket of a run's. Until step 3 the credential proxy hands them its routes on unix sockets of its own,
-which carry the routes' HTTP and nothing of this wire.
+as `bad_request` (SVC-19). A run's containers call as everyone does, with the handshake: no
+service has a unix socket (SVC-12), and what a container sends to a route goes through a tunnel (SVC-87).
 
 It replaces stage 3's `proof` over a nonce, which could be passed on: whoever took a service's port while the service restarted handed a
 client's `hello` to the real one, its proof back, and was sent the token. Two smaller changes were weighed. Binding the proof to
@@ -919,9 +909,9 @@ The other ops of the services that have no table of their own here:
 | plugin data, a plugin with or without a run | `put`, `append` | `scope` (`run` or `plugin`), `key`, `run?`, and `data` or `line` → nothing (DATA-02, DATA-03) |
 | | `get`, `list`, `remove` | `scope`, `key`, `run?` → the data, a text, or `null`; `scope`, `prefix?`, `run?` → the keys, or `{<run>: [keys]}` for a plugin without a run that names none; as `get` → nothing |
 | | `runs` | nothing → `{<run>: <whether it is open>}` (DATA-13) |
-| credential proxy, a run's plugin or agent | `serve` | `name`, `routes`, `env` → `{sandbox?, siblings?}`: for each kind of container its routes, `[{name, port, brief}]` (CPX-01); until part 4.4 `{dir, sandbox?, siblings?}`, the directories of the route set's sockets |
+| credential proxy, a run's plugin or agent | `serve` | `name`, `routes`, `env` → `{sandbox?, siblings?}`: for each kind of container its routes, `[{name, port, brief}]` (CPX-01) |
 | | `stop` | `name` → nothing |
-| credential proxy, a run's agent container and one beside it | `tunnel`, a tunnel, from part 4.4 on | `name` (the route set's), `route` → nothing, then the route's HTTP (CPX-07) |
+| credential proxy, a run's agent container and one beside it | `tunnel`, a tunnel | `name` (the route set's), `route` → nothing, then the route's HTTP (CPX-07) |
 | delegation | `delegation_serve`, a run's plugin or the driver | `run?`, `max_sessions?`, `roles?`, `close?` → nothing |
 | | `requests`, the driver | a stream: `{runs: [{run, env, starter, max_sessions, roles}]}`, then `{open: <run>}`, `{close: <id>}`, `{request: {id, run, op, args}}` and `{gone: <id>}` (ORC-295, ORC-299) |
 | | `answer`, the driver | `request`, `part`, `last?` → nothing: the answer as JSON text, in parts of a line each |
@@ -950,7 +940,9 @@ job or not.
 **What a caller sees.** A service that is not there: tried for 10 s, then an error naming it, its address and where its state and diagnostics are
 (SVC-08). One that goes before it answers: the kind `failed`, saying the op may have been carried out, and no second try
 (SVC-80). One that takes too long: `timeout` (SVC-81). What lasts (a run's hold, an executor, a holder, a driver's
-stream) connects again every second. A peer whose machine is gone is noticed by TCP keepalive within 10 s (SVC-79).
+stream) connects again every second. That the other end is gone without a word must be
+noticed within 10 s on three kinds of connection: a run's hold, an executor's and a holder's (SVC-79). A tunnel must not go by that: its client may leave what it is sent unread for as long as it likes. One setting (`TCP_USER_TIMEOUT`) for every
+connection once cut a tunnel whose client had paused, so a connection that becomes a tunnel gives it up; keepalive stays on.
 
 <a id="the-runs-networks"></a>
 ### The runs' networks
@@ -992,7 +984,7 @@ networks of its own runs that are not open (NET-07) and none of another installa
 | `services`, with the ports on `127.0.0.1` | outbound | the seven services; the host's processes come in by the ports | any local user, who takes a port of `127.0.0.1` while its service's container is made anew; any local user can connect | nothing: without the key no handshake completes, and what is passed on stays encrypted (SEC-104) |
 | `R-own` | isolated | the run's container, its executor's, its plugins' processes, every service | the executor's and the plugins' containers, whose code is the user's plugins: with raw packets they can draw the traffic of the run's container, whose key is the driver's, to themselves | nothing, for the same reason. Before stage 4's handshake it would have been the driver's token |
 | `R-agent` | isolated | the agent's container, credproxy, delegation where the run orchestrates, the plugins' processes that serve it | **the agent**, root in its container when it wants: it can pose as credproxy or delegation, or as the plugin's process, to the others there | nothing of a service: only `container@R`'s own connections run there, whose key the agent has anyway. The plugin's process reaches the services over `R-own` |
-| `R-<n>`, one for each container beside the sandbox | isolated; VS Code's: `host_access` | that container; credproxy where it takes routes; VS Code's: the host | the container itself; on VS Code's any local user can connect | the container's own key alone; VS Code's port asks for its secret (SEC-114) |
+| `R-<n>`, one for each container beside the sandbox | isolated; VS Code's: `host_access` | that container; credproxy where it takes routes; VS Code's: the host | the container itself; on VS Code's any local user can connect | the container's own key alone; VS Code's port asks for its secret (SEC-114). In turn VS Code's container reaches what listens on all addresses of the host, as an agent's does over its outbound network: accepted until stage 5 (WEB-111) |
 | `R-…-out`: the agent's, each other container's, the executor's with the plugins' processes | outbound | those containers | every local user can connect to what listens there (SEC-113) | no service is on it. What goes out to the internet is protected by its own TLS |
 
 - **A container of another run** is on none of a run's networks, so it can take no address there. A service is on many, and a
@@ -1103,23 +1095,16 @@ What it costs is one more run of `install-host.sh` for whoever follows the integ
 
 A Docker without a journal beside it (a test's, in a container) starts no container with the `journald` driver at all: `journald is not enabled on this host`. So the broker takes `local` where there is no `/run/systemd/journal/socket`, for the tests alone: the stack needs systemd.
 
-<a id="between-43b2-and-44"></a>
-**Between 4.3b2 and 4.4** two directories of the run on the host are still mounted into its executor's container, by their path and nothing beside them: `sessions/runs/<run>/sockets` and
-`…/pages`, which the sandbox service makes as the run opens. The run's hooks make the socket of `pass_socket` there and a page server its own, for the agent's container, VS Code's and the web UI server to connect to, as now.
-Never the run's directory itself, whose records are the service's: the log of a page server lies beside `pages`, in `page-logs/<plugin>`, since a file in there could be a link. For whoever is outside, what lies in the two is the run's code's to have put there (SEC-120): the sandbox service
-and the web UI server open it component by component, following no link, and connect to a socket through the descriptor they so got. A socket's address has room for 107 bytes: where the path is longer, whoever binds or connects goes through a descriptor of its directory
-(`/proc/self/fd/<n>/socket`), since a link in `/tmp` leads nowhere from another container. VS Code's own program takes a path alone, so its container has the directory mounted at a short one.
-
 <a id="part-44"></a>
-**Part 4.4 ends it.** What is still the host's until then, and what takes its place:
+**Part 4.4 ends it.** What was still the host's after part 4.3b2, and what takes its place:
 
-| Until part 4.4 | Then | By | Step |
+| After part 4.3b2 | Then | By | Step |
 |---|---|---|---|
 | a demo's port, published on the web UI's address | the web UI server relays to the demo's address on its outbound network | WEB-23, WEB-330..WEB-332, DEV-59 | 1, built |
 | the delegation service's socket for a run, `delegation/run-<run>`, which itself says whose container calls | the service by its name on the agent's own network, called with the container's own token | NET-02, SBX-36, SVC-26, ORC-216 | 2, built |
-| the route sets' sockets, `credproxy/runs/<run>/<set>`, in the agent's container and those beside it | tunnels, from the same loopback ports | SVC-87, CPX-07, CPX-08, NET-03 | 3 |
-| gcp-vm's broker, a child of the run's job in the executor's container, and its socket in `sessions/runs/<run>/sockets` | a container of its own, and a port on the agent's network with a secret | SBX-38, SBX-39, SEC-82, SEC-115, VM-58 | 4 |
-| VS Code's socket in `sessions/runs/<run>/pages` | a port on a network of its own with the host, with a secret | SBX-13, SBX-23, SEC-114, WEB-111, WEB-116 | 5 |
+| the route sets' sockets, `credproxy/runs/<run>/<set>`, in the agent's container and those beside it | tunnels, from the same loopback ports | SVC-87, CPX-07, CPX-08, NET-03 | 3, built |
+| gcp-vm's broker, a child of the run's job in the executor's container, and its socket in `sessions/runs/<run>/sockets` | a container of its own, and a port on the agent's network with a secret | SBX-38, SBX-39, SEC-82, SEC-115, VM-58 | 4, built |
+| VS Code's socket in `sessions/runs/<run>/pages` | a port on a network of its own with the host, with a secret | SBX-13, SBX-23, SEC-114, WEB-111, WEB-116 | 5, built |
 | `host_path` and `ports` in the runtime port and the broker, and the directories the broker mounts them from | nothing: no container of a run has a path or a port of the host | RTM-19, SVC-13, SVC-88, SEC-118 | 6 |
 
 What the containers find from then on, beside what they have today:
@@ -1133,10 +1118,13 @@ What the containers find from then on, beside what they have today:
 
 - **`run.start_process(name, command, files=[…], serves=port)`**: `command` is a list, its program a path in the plugin's own directory, as `api.server`'s; `files` names variables of the plan's `paths`. It answers the container's name, `claude-sandbox-plugin-<session>-<plugin>-<name>`, of which the plugin may ask
   `workload.inspect` and `workload.log` (SBX-43): so it learns that the process ended, with which status and last lines (LOG-25), and an exit hook can wait for it before it removes what the process still writes (SEC-73).
-- **Its end.** The runtime port has no operation that ends a workload gently, and needs none: the sandbox service sends `{"signal": 15}` on a `workload.attach`, and removes the container once it has ended or after 30 s, the time gcp-vm's exit hook gives its broker until step 4. The exit hooks start after 3 s at most (SBX-14, PLG-41). gcp-vm's then waits for its broker's end, before it removes the entries that one still writes (SEC-73): 27 s more at most, within the 60 s of SBX-05.
-  The run's networks stay until the process is gone, also where the job went first (NET-07), and a resumed run's job waits for all of it (SBX-26).
+  - A plugin has one process that serves the agent at a time, since the agent knows it by the plugin's name and one secret. A name whose process still runs is a `conflict`, one whose process has ended is replaced (SBX-56). Once the run has closed the answer is `refused`, whatever there is of the name (SBX-16).
+  - The run's agent may call it too: its container is named with the agent's name in the plugin's place, by which its own agent's container then reaches it.
+  - A variable in `files` that leads to nothing in the plan adds nothing and fails nothing. A variable whose name the runtime port does not take, a shell's exported function (`BASH_FUNC_…`), is left out of the process's environment.
+- **Its end.** The runtime port has no operation that ends a workload gently, and needs none: the sandbox service sends `{"signal": 15}` on a `workload.attach`, and removes the container once it has ended or after 30 s. The exit hooks start after 3 s at most (SBX-14, PLG-41). gcp-vm's then waits for its broker's end, before it removes the entries that one still writes (SEC-73): 27 s more at most, within the 60 s of SBX-05.
+  The run's networks stay until the process is gone, also where the job went first (NET-07), and a resumed run's job waits for all of it (SBX-26). Until then the process may ask the sandbox service, which ends the run's connections only afterwards; every other service ends them 1 s after the run closed there (SVC-35).
 - **A page server** gets `{"port", "secret"}` as its job's input and prints `{"host", "port"}` once a connection there is accepted: VS Code's asks for its container with `host_access` and learns the address from `workload.inspect`, and that its program listens from the line that program prints. The service keeps the answer with the run, since the job
-  outlives a restart of the service (JOB-08). VS Code's server cannot look at a header itself, so the plugin's program in that container has the port, checks each request and passes it on to VS Code's server on the container's loopback (WEB-116).
+  outlives a restart of the service (JOB-08), and what the server prints in `page-logs/<plugin>` of the run's directory, which no container of a run has mounted. VS Code's server cannot look at a header itself, so the plugin's program in that container has the port, checks each request and passes it on to VS Code's server on the container's loopback (WEB-116).
 - **A demo** learns from `SANDBOX_DEMO_NAME`, `<RUN_ID>-<port>`, which the dev-server plugin sets in its container, that it is one (WEB-25). The plugin no longer needs to know where the web UI listens: the link is the web UI's to make (WEB-332).
 
 <a id="the-steps-of-part-44"></a>
@@ -1146,12 +1134,23 @@ What the containers find from then on, beside what they have today:
 |---|---|---|---|---|
 | 1, built (#548) | **demos through the web UI**: the relay without a sign-in, a port of its own for each demo off loopback, the links; no published port | WEB-23, WEB-25, WEB-122, WEB-249, WEB-330..WEB-332, DEV-50, DEV-59, DEV-60, SEC-75, SEC-112, SEC-113 | | `./install.sh` |
 | 2, built (#549) | **the agent's own network and its token**, with the delegation service as their first user | NET-02, NET-06 (the agents' networks), SBX-36 (the agent's container), SVC-08, SVC-26, SVC-27, POLL-24, SEC-08, ORC-02, ORC-56, ORC-59, ORC-61, ORC-62, ORC-64, ORC-66, ORC-77, ORC-99, ORC-159, ORC-190, ORC-216, ORC-295, ORC-296, ORC-302 | | `./install.sh` |
-| 3 | **tunnels** to the credential proxy, and the networks and tokens of the containers beside the agent's | SVC-15, SVC-81, SVC-87, SVC-12, SVC-31, SVC-35, SVC-39 (removed), NET-03, NET-06 (their networks), SBX-36 (containers beside it), CPX-01, CPX-07, CPX-08, UPX-02, UPX-03, UPX-11, SEC-15, SEC-16, SEC-103 | 2 | `./install.sh` |
-| 4 | **plugins' processes** in containers of their own, gcp-vm's broker the first | SBX-38, SBX-39, SBX-14, SBX-15, SBX-16, SBX-26, SBX-06 (removed), PLG-54 (removed), USR-13, NET-01, NET-04, NET-07, NET-09, SEC-82, SEC-107, SEC-110, SEC-115..SEC-117, VM-58, VM-76, VM-81, VM-97 (removed), VM-101, VM-117, VM-122 | 2 | `./install.sh` |
-| 5 | **page servers** at a port with a secret, VS Code's the only one, and its button only once the agent is ready | SBX-13, SBX-23, SEC-114, WEB-111, WEB-114, WEB-116, WEB-142, WEB-334 | | `./install.sh` |
+| 3, built (#551) | **tunnels** to the credential proxy, and the networks and tokens of the containers beside the agent's | SVC-15, SVC-81, SVC-87, SVC-12, SVC-31, SVC-35, SVC-39 (removed), NET-03, NET-06 (their networks), SBX-36 (containers beside it), CPX-01, CPX-07, CPX-08, UPX-02, UPX-03, UPX-11, SEC-15, SEC-16, SEC-103 | 2 | `./install.sh` |
+| 4, built (#552) | **plugins' processes** in containers of their own, gcp-vm's broker the first | SBX-38, SBX-39, SBX-56, SBX-04, SBX-14, SBX-15, SBX-16, SBX-26, SBX-06 (removed), PLG-54 (removed), USR-13, NET-01, NET-04, NET-07, NET-09, SEC-82, SEC-107, SEC-110, SEC-115..SEC-117, VM-58, VM-76, VM-81, VM-97 (removed), VM-101, VM-117, VM-122 | 2 | `./install.sh` |
+| 5, built (#550) | **page servers** at a port with a secret, VS Code's the only one, and its button only once the agent is ready | SBX-13, SBX-23, SEC-114, WEB-111, WEB-114, WEB-116, WEB-142, WEB-334 | | `./install.sh` |
 | 6 | **no path and no port of the host left**: `host_path`, `ports`, `pass_mount` and `pass_port` go, from the runtime port and the broker too, and the checks that keep them away come | RTM-19, SVC-13, SVC-88, SBX-08, SBX-50 (removed), PLG-21, AGT-77, SEC-111, SEC-118, SEC-120 (removed) | 1 to 5 | `install-host.sh`, for the broker, then `./install.sh`; the template's version goes up, so that it asks for that (STK-09) |
 
-Steps 1, 2 and 5 depend on none, so they may be built side by side. Steps 1 to 5 need nothing new of the broker: it makes the three kinds of network, and containers of the kind `plugin`, already.
+Steps 1 to 5 needed nothing new of the broker: it made the three kinds of network, and containers of the kind `plugin`, already.
+
+**What step 6 finds**, and what is left of each of its requirements:
+
+| Requirement | After steps 1 to 5 | Left |
+|---|---|---|
+| RTM-19 | no container of a run has a path or a port of the host, but the port still takes a mount's `host_path` and a workload's `ports`, and answers `ports`; the broker's `sandbox.create`, `sandbox.inspect` and `sandbox.list` have `ports` too | all of these go, and with them the entries `mount:` and `port:` of a run's spec and the empty `ports` that dev-server names for its demo, which would be refused |
+| SBX-08, PLG-21, AGT-77 | `pass_mount` is an op, a helper and one `sibling_pass` takes, and refuses every path; `pass_port` is the same and still publishes a port | both go |
+| SBX-50, SEC-120 (removed) | every path of the host is refused, by its name; no directory of a run on the host is mounted into a container of it | `host_path` is refused as a field that there is not (RTM-03), so the tests that wait for the path's name, `.github/runtime_check.py` among them, are to wait for the field's, `mounts` |
+| SEC-118 | nothing is mounted from `credproxy/runs` and `delegation` any more, but the broker still allows it | the two leave its list; the template's version goes from 3 to 4 |
+| SVC-88 | host code keeps to it but for `host_path` | the check in `tests/unit/test_architecture.py` |
+| SVC-13, SEC-111 | the code meets both | tests that look at every kind of container of a run, VS Code's and a plugin's process's among them |
 
 **To be shown first** in part 4.4, each before the step that rests on it is built, on the tests' own host (`tests/acceptance/stack_host.py`) unless the row says otherwise:
 
@@ -1159,8 +1158,8 @@ Steps 1, 2 and 5 depend on none, so they may be built side by side. Steps 1 to 5
 |---|---|---|---|
 | 1 | **shown**: a demo's link on `localhost` opens in the user's browser (WEB-330, WEB-332): `<name>.localhost` has to lead to the loopback without an entry anywhere | Chromium, Firefox and WebKit, as Playwright has them, open `http://<RUN_ID>-<port>.localhost:<port>/` and a WebSocket there. No host of the stack is needed | It holds in all three, the link and the WebSocket (`web/tests/e2e/acceptance/test_demo_links.py`). Safari on macOS is not shown |
 | 2 | **shown, one case with the fallback alone**: a container on two networks reaches a service by its name whatever its plugins do to its names and routes (NET-02, SBX-36) | in an agent's container with the vpn plugin's AnyConnect service up (its `dnsmasq` and split routes), with its NetBird service up, and with Sysbox and a Docker daemon of its own inside: `credproxy` leads to the credential proxy and a connection there does its handshake; the internet is reached over the other network. Needs `/dev/net/tun` and Sysbox | It holds with neither plugin, with AnyConnect, with NetBird and with Sysbox and a Docker daemon of its own (`tests/acceptance/test_stack_two_networks.py`). With a NetBird account that has a DNS server for every name it held only with the fallback, which is built: names without a dot go to Docker's resolver, through a resolver the vpn plugin puts in front of NetBird's, and the VPN's routes leave out the networks the container is on (not the runs' whole range, INST-144, which no container is told). NetBird with network routes through another peer is not shown |
-| 3 | a service on many networks is back on all of them in time (NET-06): the credential proxy is on two or three of each run, not on one | with the networks of 20 runs, 60 in all, the credential proxy's container is made anew: it is on each within 10 s of its start. lab/031 had 0.13 to 0.18 s for one connect after another, in a host within a container | NET-06's 10 s become 20 s, which the 30 s of SVC-08 still cover |
-| 4 | SIGTERM reaches a plugin's process (SBX-38, VM-81): nobody has attached to a container whose log is the journal before | a container of the kind `plugin`, made by the broker, gets `{"signal": 15}` on a `workload.attach`: its program, behind the init process, ends with a status of its own within 1 s, and `workload.inspect` and `workload.log` give that status and its last lines | the signal goes by `workload.exec`, `kill -TERM 1` as the same user, which the init process passes on |
+| 3 | **shown**: a service on many networks is back on all of them in time (NET-06): the credential proxy is on two or three of each run, not on one | with the networks of 20 runs, 60 in all, the credential proxy's container is made anew: it is on each within 10 s of its start. lab/031 had 0.13 to 0.18 s for one connect after another, in a host within a container | It holds: on CI's runner it was back on 61 networks about 3 s after its start (`tests/acceptance/test_stack_many_networks.py`). On a heavily loaded machine it took about 24 s, where Docker alone was as slow; so NET-06's 10 s stay |
+| 4 | **shown**: SIGTERM reaches a plugin's process (SBX-38, VM-81): nobody had attached to a container whose log is the journal before | a container of the kind `plugin`, made by the broker, gets `{"signal": 15}` on a `workload.attach`: its program, behind the init process, ends with a status of its own within 1 s, and `workload.inspect` and `workload.log` give that status and its last lines | It holds: the SIGTERM sent by `workload.attach` reached the process, which ended with its own status in under half a second (`tests/acceptance/test_stack_plugin_processes.py`) |
 
 That 5 s are enough for gcp-vm's broker to send its VM's deletion (VM-81) was a row here, and is none any more: only a person with a real Google project could show it, and nobody can. So nothing rests on it: a plugin's process has 30 s to end (SBX-38), as long as the exit hook has given the broker until now.
 One limit for every process, not a time each declares: whoever ends sooner is removed sooner, so only one that hangs costs the 30 s.
@@ -1570,7 +1569,7 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `workload.attach` | name, `start` (`{out, err}`: for each output how many of its first bytes to leave out, a whole number from 0 on, by default 0) → a stream both ways: `{"out": <bytes>}` and `{"err": <bytes>}`, each output [from its own count on](#what-an-attachment-gives), last `{"exit": <status>}`; to it `{"in": <bytes>}`, `{"size": [rows, columns]}`, `{"signal": <number>}`; [no end of input](#no-end-of-input). The workload does not notice an attachment's end (RTM-16) | `sandbox.attach` | attach, and the log for what came before, joined by each output's count |
 | `workload.watch` | `labels` → a stream: first the list of the workloads there are, each as `workload.inspect` answers it, then `{"started": <workload>}`, `{"ended": <workload>}` (its `exit` the status) and `{"removed": <name>}` (RTM-15) | `sandbox.watch` | watch |
 | `workload.exec` | name, `command` (a list: the whole argv), `user`, `workdir`, `input` → `{exit, stdout, stderr}` | `sandbox.exec` | exec, `user` and `workdir` set by a wrapping command |
-| `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, exit, started, labels, networks, mounts}`, and `ports` until part 4.4; `exit` the status once it has ended, else none; `state` one of `waiting`, `running`, `ended`, `networks` `{<network>: <address>}` | `sandbox.list`, `sandbox.inspect` | list, get |
+| `workload.list`, `workload.inspect` | `labels`, or a name → a list of workloads, or the one: each exactly `{id, name, image, state, exit, started, labels, networks, mounts}`; `exit` the status once it has ended, else none; `state` one of `waiting`, `running`, `ended`, `networks` `{<network>: <address>}` | `sandbox.list`, `sandbox.inspect` | list, get |
 | `workload.log` | name, `tail` → its output, a text | `sandbox.logs` | log |
 | `workload.remove` | name; ended first where it runs → `true`, or `false` where there was none | `sandbox.remove` | delete |
 | `image.build` | `name`, `context` (a context directory) or `recipe` (a recipe's text: a Dockerfile), `args`, `labels`, `newest_bases` → `{exit, output}`, also when the build fails | `image.build` | a builder and a registry |
@@ -1589,10 +1588,9 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `command`, `args` | the program in place of the image's own, a string (one program; `workload.exec`'s `command` is a list, the whole argv); its arguments, a list | `entrypoint`, `command` |
 | `env` | its environment, every value a secret (SEC-92) | `env`, in the API's body |
 | `user`, `workdir` | whom it runs as (always a string: a name, a uid or `uid:gid`), where it starts | the same |
-| `mounts` | a list of `{source, target, readonly}`; `source` is `{volume, path?}` (whole, or a path in it, RTM-12) or `{secret, keys?}`, always read-only; until part 4.4 also `{host_path}` | `mounts` |
+| `mounts` | a list of `{source, target, readonly}`; `source` is `{volume, path?}` (whole, or a path in it, RTM-12) or `{secret, keys?}`, always read-only | `mounts` |
 | `features` | more than a plain workload has, a list of names: `tun`, `net_admin`, `kvm`, `nested_containers` (container engines of its own inside) | `tun`, `net_admin`, `kvm`, `sysbox` |
 | `networks` | the networks it is on from its start, a list of `{name, aliases}`; none: it reaches nothing and nobody reaches it. There is no field `network` | `networks` |
-| `ports` | until part 4.4 alone: ports published on the host, a list of `{port, host_ip, host_port}` | `ports` |
 | `terminal`, `input` | it has a terminal; its input stays open for the caller | `tty`, `interactive`; of a workload started detached the input outlasts an attachment (`StdinOnce` false) |
 | `unprivileged` | no capability, and no way to gain one | `drop_capabilities` |
 | `reaper` | an init process as its PID 1 (AGT-89) | `init` |
@@ -1687,7 +1685,7 @@ that adapter would have to do more to keep the 10 s.
 | a network's `host_access` | the web UI server is a process of the host, and VS Code's container has no other way in | stage 5 |
 | `volume.path` | a service writes files into a volume it has mounted itself; the port does not carry them | open: right wherever the service's container mounts the volume |
 | `host_services` | the name `host.docker.internal` is Docker's, and what runs in a sandbox uses it | open: no stage removes it |
-| `image.build` | it builds where the workloads run, and an image is found there by name or id, with no registry between | with the second backend |
+| `image.build` | it builds where the workloads run, and an image is found there by name or id, with no registry between; its `context` is a directory as the calling process sees it (RTM-19) | with the second backend |
 
 ### The Docker broker
 
@@ -1697,7 +1695,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 
 | Op | Takes | Checked beyond the fields' types and the caller's uid |
 |---|---|---|
-| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. It looks at the image itself, and goes by [the labels the container would have](#whose-a-container-is), its image's included, wherever this row names a label (SEC-119). **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities` and no feature, and gets from the broker by itself, no field of the request asking for it, a read-only root with a `/tmp`, `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and in part 4.4 `ports` |
+| `sandbox.create` | name, image, env, mounts, features, networks (`[{name, aliases}]`), user, workdir, entrypoint, command, labels, … | the image's tag or id, the mounts' sources, as before. It looks at the image itself, and goes by [the labels the container would have](#whose-a-container-is), its image's included, wherever this row names a label (SEC-119). **New**: each network is the caller's (SEC-106); one of the sandbox's own containers (a label `claude-sandbox.kind` of `run`, `executor` or `plugin`) must have the host image, the caller's uid, `drop_capabilities` and no feature, and gets from the broker by itself, no field of the request asking for it, a read-only root with a `/tmp`, `ip_forward=0`, `rp_filter=1` and the journal for its log (SEC-107, SEC-110, STK-11); `kind: service` and `claude-sandbox.service` it takes from nobody (SEC-119). **Gone**: `network` with Docker's shared `bridge`, and `ports` |
 | `sandbox.start/stop/remove/exec/inspect/logs/list` | your own containers only | as before; of the stack's containers `inspect`, `list` and `watch` alone, and the two `network` operations (SEC-119): the sandbox service has no command to run in another service |
 | `sandbox.attach` | id, `start` | `start` as the port's, `{out, err}`; your own. Docker's log and its live attach stream, both read through Docker's API, whose frames say which output a piece is of, [joined for each output by its count](#an-attachment-on-docker). Of the client's frames `in`, `resize` and `signal`; `in_eof` stays for a container started attached |
 | `sandbox.watch` | labels | your own alone: Docker's events, each answered from an `inspect` |
@@ -1712,8 +1710,7 @@ operation a checked argv. It speaks `/v1.41` still, which makes isolated network
 | Directory | For |
 |---|---|
 | `~/.agent-workspaces`, `~/.local/share/claude-sandbox` | mirrors; projects' data and plugins' volumes |
-| `~/.local/state/claude-sandbox/sessions`, `…/agent/homes`, `…/credentials/runs` | the sandbox service's secrets and, until part 4.4, the runs' sockets; home copies; the runs' credentials |
-| `…/credproxy/runs`, `…/delegation` | until step 6 of part 4.4: the route sets' sockets, which the sandbox service [does not see itself](#what-a-plugin-may-ask); nothing any more, since the delegation service has had no socket since step 2 |
+| `~/.local/state/claude-sandbox/sessions`, `…/agent/homes`, `…/credentials/runs` | the sandbox service's secrets; home copies; the runs' credentials |
 
 The tests give a broker of their own more with `--allow-root`, as before.
 

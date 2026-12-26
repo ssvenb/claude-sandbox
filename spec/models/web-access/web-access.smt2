@@ -300,7 +300,7 @@
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
 (clause WEB-110@e6a0ff25eae9 vsc-start (vsc-server started))
 (clause WEB-110@e6a0ff25eae9 (and vsc-start stale) (image built))
-(clause WEB-111@14a0a2e20fbe vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
+(clause WEB-111@cf1f2bc63382 vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
 (clause WEB-142@3232d2ecb2da vsc-start (vsc-mounts run-only))
 (clause WEB-112@33c4e549a9da (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))

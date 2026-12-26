@@ -629,6 +629,7 @@ def test_SVC_35_a_request_on_its_way_as_its_run_closes_is_answered(served, monke
     cut = []
     monkeypatch.setattr(server.threading, "Timer", lambda after, fn: cut.append((after, fn)) or threading.Thread(target=lambda: None))  # the test says when the time is over
     with Wire(address_of(served.home, NAME), signed(served, "plugin:p@r1")) as late:
+        until(lambda: served.connections.get("r1"))  # the service has it too: this end is done with the handshake first
         client.call("close_run", run="r1")
         assert "ok" in late.call("hello")
         assert late.call("echo", {"text": "x"})["error"]["kind"] == "refused"

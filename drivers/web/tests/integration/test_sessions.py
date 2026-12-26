@@ -3,7 +3,6 @@ stand-in run.sh under real holders, from boot to their end, stopped and resumed,
 of the server and a machine that went down. The daemon itself, as a process of its own, is the
 sandbox service's to test (src/services/tests/integration/test_sessions.py).
 """
-import contextlib
 import json
 import os
 import signal
@@ -113,23 +112,19 @@ def holder_of(sid: str) -> int:
     raise AssertionError(f"session {sid} has no holder")
 
 
-def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat, monkeypatch):
-    """WEB-37, SBX-28: the daemon that comes up with the machine shows the chat as running until it has waited for its holder;
+def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat):
+    """WEB-37, SBX-34: the daemon that comes up with the machine shows the chat as running until it has heard that its container is gone;
     the server that came up with it resumes the chat once the daemon says that it is lost."""
     s = chat(task="long")
     chat.until(s, lambda r: r.status() == "working")
-    holder = holder_of(s.id)
-    [child] = map(int, Path(f"/proc/{holder}/task/{holder}/children").read_text().split())
-    os.kill(holder, signal.SIGKILL)  # a reboot: first the holder, so it cannot say how its child ended
-    with contextlib.suppress(ProcessLookupError):  # it may end by itself, its holder gone
-        os.killpg(child, signal.SIGKILL)  # the sandbox: a group of its own
-    monkeypatch.setattr(service, "RESTARTED", 1.0)
-    after = service.Sessions(chat.daemon.dir, home=chat.daemon.home, sign=chat.daemon.sign)  # the daemon that comes up with the machine
-    after.restore()
-    chat.daemon.sessions = chat.daemon.all = after
+    served = chat.daemon
+    after = service.Sessions(served.dir, home=served.home, starts=served._launching, absent=served._never_connected, over=served._over)
+    after.restore()  # the daemon that comes up with the machine
+    served.sessions = served.all = after
     state.sessions.clear()
     sessions.restore()  # and the server with it
     assert state.sessions[s.id].exit is None  # not known to be lost yet
+    os.kill(holder_of(s.id), signal.SIGKILL)  # before it can say how its process ended: the container's end takes that along
 
     def resumed():
         with state.lock:
@@ -258,20 +253,20 @@ def test_a_run_of_its_own_branch_resumed_while_another_session_holds_that_branch
 def test_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(demos, monkeypatch):
     """DEV-88 across drivers: the web UI's start and one of another driver (an orchestrator's, run.sh's:
     the driver interface's own client of the daemon), which the web server's lock does not order. The
-    web's is held as it starts its holder until the other has found the daemon's lock held (or got
+    web's is held as its container is to be started until the other has found the daemon's lock held (or got
     past the check, as it would if the check and the start were apart); then it goes on."""
     entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
     demos.daemon.all.lock = Watched(demos.daemon.all.lock, arrived)
-    hold = service.hold
+    starts = demos.daemon.all.starts
 
-    def holding(*a, **kw):
+    def starting(*a):
         if entered.is_set():
             arrived.set()
         else:
             entered.set()
             assert go.wait(10)
-        return hold(*a, **kw)
-    monkeypatch.setattr(service, "hold", holding)
+        return starts(*a)
+    monkeypatch.setattr(demos.daemon.all, "starts", starting)
     results = {}
 
     def web():

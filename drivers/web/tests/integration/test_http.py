@@ -22,8 +22,7 @@ from domain import (
     state,
 )
 
-from interfaces.driver.host import config
-from interfaces.driver.host import sessions as held
+from interfaces.driver.host import config, runs
 from acceptance.services import AGENT, SANDBOX, close_run, host_environment, service_daemon, until
 from acceptance import real_docker
 from support import plans
@@ -350,7 +349,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
 
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
     (tmp_path / "run").write_text("exec sleep 30\n")
-    monkeypatch.setattr(held, "command", lambda *_: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
+    monkeypatch.setattr(runs, "command", lambda: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
     plans.stand_in(monkeypatch)  # of no project there is
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     listing = configured(tmp_path, monkeypatch)

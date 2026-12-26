@@ -13,6 +13,7 @@ import time
 
 import pytest
 from acceptance.delegation_service import DELEGATION, Container
+from acceptance.planning import runs_as
 from acceptance.services import AGENT, SANDBOX, host_environment, service_daemon
 from support import plans
 from support.harness import REPO, load
@@ -42,14 +43,15 @@ def world(tmp_path, short_tmp, monkeypatch):
     home = short_tmp / "h"
     monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # projects/, roles.json, settings.json, groups/ (SET-31): the sandbox's, by its environment file, and so the runs' (USR-24)
     host_environment(home, os.environ)
-    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
     # What the stand-in run goes by is in the containers' own environment: a run's own is its plan's.
     daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})
+    runs_as([sys.executable, STUB])  # a run: the stand-in
     agents = service_daemon(home, AGENT, dict(os.environ))  # which a session deleted for good is forgotten by (AGS-12)
     held = sessions.connect()
-    env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path)}  # projects/, roles.json, settings.json, groups/ (SET-31)
+    env = dict(os.environ)
     # HOME's delegation service, a process of its own, and the driver on it in this one (the stand-in
     # run's command holds in it); the run opened and its requests taken (ORC-61, ORC-216, ORC-295).
     service = service_daemon(home, DELEGATION, dict(os.environ))

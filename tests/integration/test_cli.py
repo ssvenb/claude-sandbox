@@ -335,8 +335,7 @@ def test_a_run_in_a_terminal_is_started_as_a_session_under_an_id_of_its_own_and_
     assert cli.main(["--project", "app", "--role", "coder", "--task", "fix it"], prog="claude-sandbox") == 3
     [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
     assert args == ["--project", "app", "--role", "coder", "--task", "fix it", "--run-id", "0a1b2c"]  # the id it is found by later
-    assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100],
-                   "group": "", "parent": ""}
+    assert how == {"project": "app", "run_id": "0a1b2c", "group": "", "title": "fix it", "size": [30, 100]}  # what makes it that run: the rest its arguments say
     assert at_a_terminal.attached == [("sess0000", {"redraw": False})] and at_a_terminal.ran == []
     assert at_a_terminal.held.asked[-1] == ("remove", "sess0000")  # its end was seen here
     assert capsys.readouterr().err == ""
@@ -347,7 +346,7 @@ def test_a_resumed_run_keeps_its_id_and_one_that_runs_already_is_attached_to(at_
     at_a_terminal.how = ("detached", None)
     assert cli.main(["--resume", "ffffff", "--branch", "fix/x"], prog="run.sh") == 0
     [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
-    assert args == ["--resume", "ffffff", "--branch", "fix/x"] and (how["kind"], how["run_id"], how["branch"]) == ("resume", "ffffff", "fix/x")
+    assert args == ["--resume", "ffffff", "--branch", "fix/x"] and (how["project"], how["run_id"]) == ("", "ffffff")
     assert at_a_terminal.attached == [("sess0000", {"redraw": True})]  # mid-screen: what runs there draws itself again
     said = capsys.readouterr().err
     assert "Run ffffff is running already" in said and "Detached: session sess0000 runs on.  run.sh --attach sess0000   run.sh --stop sess0000" in said

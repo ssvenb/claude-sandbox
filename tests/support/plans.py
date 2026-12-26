@@ -1,27 +1,38 @@
 """What a test starts sessions with: a run's plan, stood in for where they are of no project there is (nothing is read, nothing refused), and a
 Docker for the containers they are in (SBX-32)."""
 import contextlib
+import json
 import shutil
 import tempfile
 from pathlib import Path
 
-from interfaces.driver.host import runs, sessions
+from common.host import Die
+from interfaces.driver.host import plan_job, runs
+from services.interface.server import jobs
 
 
 def stand_in(monkeypatch):
-    """sessions.planned stood in for: `.asked` what each plan was asked of (runs.parse's options, its environment), `.demo` whether the runs have a
-    demo, `.role` the one a run takes that names none; `.real` the function itself, for a test with projects of its own."""
+    """The user's executor stood in for, for a sandbox service of this process: its job `plan` (plan_job.py) is worked out here, with runs.plan_of stood in for. A list of
+    what each plan was asked of (runs.parse's options, its environment); `.demo` whether the runs have a demo, `.role` the one a run takes that names none; `.real`
+    runs.plan_of itself, for a test with projects of its own."""
     class Asked(list):
-        demo, role = False, ""
-    asked = Asked()
-    asked.real = sessions.planned
+        demo, role, real = False, "", staticmethod(runs.plan_of)
+    asked, others = Asked(), jobs.Jobs.run
 
-    def planned(args, env):
-        opts = runs.parse([str(a) for a in args])
+    def plan_of(opts, env, *_):
         asked.append((opts, dict(env)))
-        return {"run": {"env": {"SANDBOX_ROLE": opts["role"] or asked.role, "SANDBOX_DEMO": "1" if asked.demo else "0"}},
-                "files": [], "paths": {}, "user": {}}, asked.demo
-    monkeypatch.setattr(sessions, "planned", planned)
+        return {"run": {"env": {"RUN_ID": opts["run_id"], "SANDBOX_ROLE": opts["role"] or asked.role, "SANDBOX_DEMO": "1" if asked.demo else "0"}},
+                "files": [], "paths": {}, "user": {}}
+
+    def run(self, kind, args, *, input=None, **how):
+        if kind != "plan":
+            return others(self, kind, args, input=input, **how)
+        try:
+            return plan_job.worked_out(**json.loads(input))
+        except Die as e:
+            raise jobs.Failed("failed", str(e)) from None
+    monkeypatch.setattr(runs, "plan_of", plan_of)
+    monkeypatch.setattr(jobs.Jobs, "run", run)
     return asked
 
 

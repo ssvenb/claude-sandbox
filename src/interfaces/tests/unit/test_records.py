@@ -57,6 +57,10 @@ def test_works_on_is_the_records_else_the_branch_a_group_run_was_started_on_else
     assert records.works_on({}) == ""
 
 
+def test_INST_138_the_projects_files_that_records_name_are_each_named_once():
+    assert records.project_files([{"file": "/b.json"}, {}, {"file": "/a.json"}, {"file": "/b.json"}, {"file": 7}]) == ["/a.json", "/b.json"]
+
+
 def test_target_keys_name_the_target_branch_expanded_else_mark_the_default_branch():
     """SET-88: a named target kept by name, each {branch} replaced by the branch the run works on;
     none named: the default-branch mark, no name."""

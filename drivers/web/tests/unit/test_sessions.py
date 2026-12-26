@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import queue
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
@@ -11,7 +12,7 @@ from domain import errors, plugins, sessions, state
 from support import plans
 from support.web import PNG
 
-from interfaces.driver.host import credentials, runs
+from interfaces.driver.host import config, credentials, runs
 from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.sandbox.host import sessions as service
@@ -46,7 +47,7 @@ def say(real, *events):
 
 def command(*args, **kw):
     """What a run's process is started with, in its container."""
-    return runs.in_the_image(held.command(*args, **kw))
+    return runs.in_the_image([*runs.command(), *held.arguments(*args, **kw)])
 
 
 def start(*args, **kw):
@@ -94,6 +95,21 @@ def test_a_session_of_only_a_picture_is_named_image(holds):
 def test_a_run_has_one_live_session(holds):
     s = start("resume", "0a1b2c")
     assert start("resume", "0a1b2c") is s and start("resume", "ffffff") is not s and len(holds) == 2
+
+
+def test_the_server_goes_on_while_a_run_is_worked_out(holds, monkeypatch):
+    """USR-02: the user's executor may take a while over it; whatever else the pages ask meanwhile takes the sessions' lock."""
+    free, ask = [], sessions.daemon.ask
+
+    def asked(op, *args, **kw):
+        if op == "run":
+            other = threading.Thread(target=lambda: free.append(state.lock.acquire(timeout=5) and not state.lock.release()))
+            other.start()
+            other.join()
+        return ask(op, *args, **kw)
+    monkeypatch.setattr(sessions.daemon, "ask", asked)
+    s = start()
+    assert free == [True] and state.sessions == {s.id: s}
 
 
 def test_a_run_another_driver_holds_is_handed_back_not_started_again(holds):
@@ -599,8 +615,8 @@ def test_a_pick_reaches_the_agent_and_is_kept_with_the_run_alone(holds, monkeypa
     assert sent(holds.real(s)) == [{"type": "model", "id": "gpt-b"}, {"type": "effort", "level": "medium"}]
     assert sent(holds.real(other)) == []
     env = {"HOME": str(tmp_path)}
-    assert held.config.read_picked(env, s.run_id) == {"model": "gpt-b", "effort": "medium"}
-    assert held.config.read_picked(env, other.run_id) == {}
+    assert config.read_picked(env, s.run_id) == {"model": "gpt-b", "effort": "medium"}
+    assert config.read_picked(env, other.run_id) == {}
 
 
 def test_a_pick_is_not_shown_as_the_projects_next_sessions_model(holds, monkeypatch, tmp_path):
@@ -633,7 +649,7 @@ def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, mon
     sessions.sync()
     with pytest.raises(ValueError, match="offers no"):
         s.pick(kind, value)
-    assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
+    assert sent(holds.real(s)) == [] and config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
     assert (s.info["model"], holds.real(s).info.get("effort")) == ("gpt-a", None)
 
 
@@ -658,7 +674,7 @@ def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypat
     ended(holds, s)
     with pytest.raises(errors.Conflict, match="ended"):
         s.pick("model", "gpt-b")
-    assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
+    assert sent(holds.real(s)) == [] and config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
 
 
 def test_a_session_works_on_the_branch_its_runs_record_keeps_and_is_resumable_where_it_keeps_its_own(holds, monkeypatch):

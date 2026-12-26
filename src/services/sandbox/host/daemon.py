@@ -843,12 +843,13 @@ class Sandbox(Service):
                 self.stages[run.id] = run.stage = self.jobs.expect(run.state["job"], "stage", run, self.printed[run.id].add)
             for plugin, page in (run.state.get("pages") or {}).items():
                 self.pages[(run.id, plugin)] = self.jobs.expect(page["job"], "page-server", run, self._page_said(run, plugin, page))
-        before = self.ending[run.id].finished if run.id in self.ending else None
+        ending = self.ending.get(run.id)  # looked up once: the thread that ends it may take it out at any moment
+        before = ending.finished if ending is not None else None
         if restored and before is None and run.state.get("before"):  # its earlier job was still ending as the daemon went
             before = self._ending_again(run, run.state["before"] if isinstance(run.state["before"], dict) else {"job": run.state["before"]})
         if run.args.get("executor") and not run.state.get("job"):
             if not restored and before is not None:
-                run.state["before"] = {k: self.ending[run.id].state.get(k) for k in KEEPS}
+                run.state["before"] = {k: ending.state.get(k) for k in KEEPS}
             waits = [*([before] if before is not None else []), *(o.finished for o in others if o.id != run.id)]
             if not waits:
                 self._start_job(run)

@@ -3,6 +3,7 @@ run kept over a restart (SVC-37), a plugin's page commands and servers (SBX-22..
 (SBX-27, SBX-29), over the daemon in this process; the runtime, the executors and the holder are the test's."""
 import base64
 import json
+import sys
 import threading
 import time
 import types
@@ -105,6 +106,40 @@ def test_JOB_12_a_run_whose_job_ended_before_its_host_stages_were_done_is_not_wa
     for ask in (sb.driver.host_stages, sb.driver.declarations):
         with pytest.raises(Error, match="the run's job ended before its host stages were done: its executor ended"):
             ask(RUN, wait=30)
+
+
+class Leaving(dict):
+    """The runs that still end, the one `opened` looks at taken out by the thread that ends it as soon as it was looked at."""
+
+    def _went(self, key):
+        if sys._getframe(2).f_code.co_name == "opened":
+            self.pop(key, None)
+
+    def get(self, key, default=None):
+        found = super().get(key, default)
+        self._went(key)
+        return found
+
+    def __contains__(self, key):
+        found = super().__contains__(key)
+        self._went(key)
+        return found
+
+
+def test_SBX_26_a_run_opened_again_as_the_one_before_it_is_over_is_opened(sb):
+    """Regression: it was looked up again and again in what still ends, and gone from there at the second look: a KeyError."""
+    sb.open()
+    e = sb.executor().ok()
+    job = e.job()
+    asking = closing(sb)
+    until(lambda: RUN in sb.svc.ending)
+    sb.svc.ending = Leaving(sb.svc.ending)
+    sb.open()
+    assert sb.svc.ending == {} and sb.svc.runs[RUN].state["before"]["job"] == job["id"]  # else a daemon that starts then knows nothing of that job
+    e.tell(job, exit=0, last=True)
+    asking.join(10)
+    until(lambda: sb.svc.runs[RUN].state["job"])  # and the next one's comes once it has ended
+    assert sb.svc.runs[RUN].state["job"] != job["id"]
 
 
 def test_a_run_whose_executor_stays_away_ends_its_job(sb):

@@ -117,7 +117,7 @@ def test_SBX_42_a_plugin_mounts_nothing_it_was_not_handed_and_loses_nothing_by_a
     before = port.asked()
     wrong = refusals(port, via, NOT_HANDED, beside=own)
     assert not wrong, f"SBX-42: not refused as it should be: {wrong}"
-    assert port.docker.calls()[before:] == [], f"SBX-42: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"SBX-42: docker was asked {port.since(before)}"
     now = port.ok("workload.inspect", name="sandbox-earlier")
     assert (now["id"], now["state"]) == (earlier["id"], "running"), f"SBX-42: the earlier container is not there as it was: {now}"
 
@@ -130,7 +130,7 @@ def test_SBX_42_the_agent_mounts_nothing_it_was_not_handed(port):
     before = port.asked()
     wrong = {via: found for via in ("register_container", "workload.run") if (found := refusals(port, via, sources, "agent:mine"))}
     assert not wrong, f"SBX-42: not refused as it should be: {wrong}"
-    assert port.docker.calls()[before:] == [], f"SBX-42: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"SBX-42: docker was asked {port.since(before)}"
 
 
 # --- SBX-42: allowed -----------------------------------------------------------------------------------------------------

@@ -290,7 +290,7 @@ def test_RTM_03_what_the_vocabulary_has_not_is_refused_by_name_asking_the_backen
     err = port.error(op, **fields)
     assert err["kind"] == "refused", f"RTM-03: {case}: {err}"
     assert named in err["message"], f"RTM-03: {case}: the refusal does not name {named!r}: {err}"
-    assert port.docker.calls()[before:] == [], f"RTM-03: {case}: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"RTM-03: {case}: docker was asked {port.since(before)}"
 
 
 # --- RTM-04: an operation that does not succeed -----------------------------------------------------------
@@ -381,7 +381,7 @@ def test_SBX_40_an_operation_on_networks_and_a_stream_are_refused_by_name_asking
         if err.get("kind") != "refused" or op not in err.get("message", ""):
             wrong[op] = said
     assert not wrong, f"SBX-40: not refused by name: {wrong}"
-    assert port.docker.calls()[before:] == [], f"SBX-40: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"SBX-40: docker was asked {port.since(before)}"
 
 
 @pytest.mark.parametrize("who", ["plugin:p", "agent:mine"])
@@ -396,7 +396,7 @@ def test_SBX_40_a_container_that_names_a_network_is_refused_and_starts_nothing(p
     for call, args in asked:
         err = rt.failed(port.call(call, args, who), call)
         assert err["kind"] == "refused" and "networks" in err["message"], f"SBX-40: {err}"
-    assert port.docker.calls()[before:] == [], f"SBX-40: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"SBX-40: docker was asked {port.since(before)}"
 
 
 def places(home) -> dict:
@@ -429,7 +429,7 @@ def test_SBX_41_an_operation_on_volumes_or_secrets_is_refused_whichever_it_names
         if err.get("kind") != "refused" or op not in err.get("message", ""):
             wrong.append((op, fields, said))
     assert not wrong, f"SBX-41: not refused by name: {wrong}"
-    assert port.docker.calls()[before:] == [], f"SBX-41: docker was asked {port.docker.calls()[before:]}"
+    assert port.since(before) == [], f"SBX-41: docker was asked {port.since(before)}"
     now = places(home)
     assert now == there, f"SBX-41: changed: {[p for p in {*now, *there} if now.get(p, 0) != there.get(p, 0)]}"
 

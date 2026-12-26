@@ -103,7 +103,7 @@ def test_SBX_43_a_container_that_is_not_the_runs_is_answered_as_one_that_never_w
                 if (said := asked(port, who, what, ref)) != never:
                     wrong[f"{what} of {whose}, by its {by}"] = said[:300]
     assert not wrong, f"SBX-43: {who} is answered otherwise than of a container that never was ({never}): {wrong}"
-    calls = port.docker.calls()[before:]
+    calls = port.since(before)
     assert not [c for container in there.values() for c in told_of(calls, container)], f"SBX-43: docker was asked about them: {calls}"
     assert {whose: entry(port, name) for whose, name in OTHERS.items()} == there, "SBX-43: one of them is not as it was"
 
@@ -196,6 +196,6 @@ def test_SBX_43_SBX_13_registering_a_name_another_container_has_fails_and_reache
     assert {what: asked(port, "plugin:p", what, name) for what in never} == never, "SBX-43: it is reached after the failed registration"
     port.drive("close_run", run=rt.RUN)
     port.asked()  # what the run's end had docker do is through
-    done = [c for c in told_of(port.docker.calls()[before:], container) if c[0] in ("exec", "logs", "rm", "stop", "kill", "start")]
+    done = [c for c in told_of(port.since(before), container) if c[0] in ("exec", "logs", "rm", "stop", "kill", "start")]
     assert not done, f"SBX-43: done to the container, which is {whose}: {done}"
     assert entry(port, name) == container, f"SBX-43: the container, which is {whose}, is not as it was: {entry(port, name)}"

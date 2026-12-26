@@ -68,7 +68,7 @@ def again(port) -> list:
 
 
 def untouched(port, before: int, what: str) -> None:
-    calls = port.docker.calls()[before:]
+    calls = port.since(before)
     assert calls == [], f"{what}: docker was asked {calls}"
 
 

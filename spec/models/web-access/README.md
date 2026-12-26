@@ -15,8 +15,8 @@ happens, and are not drawn: the server has no login (WEB-12), and the sign-in pr
 whole domain's (WEB-21). Under that proxy, only accounts of the one domain get through (WEB-17). No
 port of a demo is published on the host (WEB-23); off loopback without a login the server opens a port of
 its own for each live demo (WEB-331). A started VS Code runs in a container of the run's own, as the user,
-with no capabilities, on a network of its own that leads nowhere outside. It sees only the run's mirror and
-its own data (WEB-109, WEB-111, WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
+with no capabilities, on a network of its own that leads nowhere outside. It sees only the run's mirror,
+its own data and what the plugin hands it (WEB-109, WEB-111, WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
 a port that answers only with the web UI server's secret (WEB-116). The development server listens on loopback with no login
 (WEB-119, WEB-145).
 
@@ -171,8 +171,8 @@ stateDiagram-v2
     state "Server started" as Started
     state "Server stopped, data directory removed" as Removed
 
-    [*] --> NoButton : the session has ended (WEB-328)
-    [*] --> Clicked : vs-code enabled, run mirrored, the session runs (WEB-108)
+    [*] --> NoButton : the session has ended (WEB-328), or its agent is not ready yet (WEB-334)
+    [*] --> Clicked : vs-code enabled, run mirrored, the session runs and its agent is ready (WEB-108)
     Clicked --> Shown : its server answers without an error (WEB-108)
     Clicked --> Closed : its server answers with an error (WEB-251)
     Shown --> Closed : the session's page goes with its session (WEB-254)

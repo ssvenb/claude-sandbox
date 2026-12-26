@@ -143,7 +143,7 @@
 (clause DEV-107@edbb5e12ed79 (and (= ev e-change-git) (not git-fails)) (on-change keep))
 (clause DEV-108@2c4dcc402497 (and git-fails (or (= ev e-change) (= ev e-change-git))) (on-change restart))
 (clause DEV-58@3281b9ede041 (= ev e-dead) (when-dead retry-10s))
-(clause DEV-59@1eb10a2fb6c3 demo (demo-published none))
+(clause DEV-59@e96d7fac5eff demo (demo-published none))
 (clause DEV-60@86983a3a4a4f demo (link shown))
 (clause DEV-61@25c68ce10330 (= ev e-end) (at-end removed))
 (not-modelled DEV-62@0ca228d8d4ee "where the demo's output goes, a standalone fact")

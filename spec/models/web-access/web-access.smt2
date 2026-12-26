@@ -99,6 +99,7 @@
 
 ; VS Code.
 (declare-const session-runs Bool) ; the session runs (a click); a session of the run runs (a request, a server's start)
+(declare-const booting Bool)      ; it runs, and its agent is not ready yet: its run still boots
 (declare-const vsc-error Bool)    ; the run's VS Code server answers the page's first request with an error
 (declare-const tab-open Bool)     ; the page opened a VS Code tab for the run
 (declare-const server-up Bool)    ; the web UI server runs as the run's last session is deleted
@@ -116,7 +117,8 @@
 (define-fun dev () Bool (= ev e-dev))
 (define-fun vsc-start () Bool (= ev e-vsc-start))
 
-(assert (=> (= ev e-click) session-runs))   ; an ended session has no button to click (WEB-328)
+(assert (=> booting session-runs))
+(assert (=> (= ev e-click) (and session-runs (not booting))))   ; no button to click of an ended session (WEB-328), nor of one that boots (WEB-334)
 (assert (=> vsc-start session-runs))        ; WEB-110's trigger; SBX-16 refuses its container otherwise
 (assert (=> (= vsc v-ok) session-runs))     ; its container went with the session (SBX-14)
 
@@ -272,7 +274,7 @@
 (clause WEB-330@d569dd194a74 (and relayed (not subdomains) published) (demo relayed))
 (clause WEB-331@a89a14df275b (and serving off-lo published port-free) (demo-port opened))
 (clause WEB-331@a89a14df275b (and serving off-lo published (not port-free)) (demo-port none))
-(not-modelled WEB-332@29875f3c012a "which address the page links a demo at, decided in the page: no outcome of the server")
+(not-modelled WEB-332@2e561cb27c35 "which address the page links a demo at, decided in the page: no outcome of the server")
 (not-modelled WEB-26@8ea897ef5582 "where oauth2-proxy sends the user after signing in: oauth2-proxy's redirect, no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Claude sign-in state ------------------------------------------------------
@@ -288,11 +290,12 @@
 
 (clause WEB-108@7e3051d3b8b6 (and (= ev e-click) session-runs (not vsc-error)) (tab shows-vscode) (tab-per-run one))
 (clause WEB-328@5b0b005a452e (not session-runs) (vsc-button none))
+(clause WEB-334@02aac5a12ced booting (vsc-button none))
 (clause WEB-109@3bf6d3d9a9c2 vsc-start (vsc-runs-in container))
 (clause WEB-110@e6a0ff25eae9 vsc-start (vsc-server started))
 (clause WEB-110@e6a0ff25eae9 (and vsc-start stale) (image built))
 (clause WEB-111@14a0a2e20fbe vsc-start (vsc-user user) (vsc-caps none) (vsc-net own-closed))
-(clause WEB-142@da384a5fbe34 vsc-start (vsc-mounts run-only))
+(clause WEB-142@3232d2ecb2da vsc-start (vsc-mounts run-only))
 (clause WEB-112@33c4e549a9da (and (= ev e-delete) server-up) (cleanup removed))
 (clause WEB-113@d9586993c8a5 vsc-start (vsc-checkout-code in-container))
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))

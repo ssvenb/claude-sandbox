@@ -13,6 +13,8 @@ import pytest
 
 from support.harness import load, REPO, fake_engine, host_environment
 
+import docker_beside  # tests/stubs, as fake_engine is
+import own_containers
 sys.path.insert(0, str(REPO / "drivers/web"))
 import main
 from domain import sessions, state
@@ -64,13 +66,19 @@ FAKE_DOCKER = load("drivers/web/tests/acceptance/vscode_run.py").DOCKER
 
 def vscode_engine(fake_docker):
     """Docker's API for FAKE_DOCKER at `fake_docker`: a create kept beside it, as its start and inspect read it.
-    Its DOCKER_HOST."""
+    The runs' own containers are processes of this machine (stubs/docker_beside.py), whether a FAKE_DOCKER is there or not. Its DOCKER_HOST."""
+    path = os.path.realpath(fake_docker)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    docker_beside.beside(path)
+
     def create(name, body):
+        if own_containers.is_one(name):
+            return docker_beside.created(path, name, body)
         assert body["Cmd"][-1] == "--serve" and any(e.startswith("WEB_SOCKET=") for e in body["Env"])
-        with open(os.path.realpath(fake_docker) + ".create", "w") as f:
+        with open(path + ".create", "w") as f:
             json.dump({**body, "name": name}, f)
         return "c" * 64
-    return fake_engine.serve(create)
+    return fake_engine.serve(create, path + ".own")
 
 
 STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events

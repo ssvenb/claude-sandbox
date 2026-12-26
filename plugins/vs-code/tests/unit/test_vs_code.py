@@ -3,7 +3,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import types
 
@@ -85,36 +84,16 @@ def test_vscode_runs_in_a_container_of_its_own_with_only_its_runs_mirror(monkeyp
         "/data/data/User/workspaceStorage": (f"{own}/workspace-storage", False),
         "/data/data/User/History": (f"{own}/history", False),
         "/workspace": ("workspace/0a1b2c", False),  # this run's mirror alone
-        "/tmp/sandbox-x/socket": ("/tmp/sandbox-x/socket", False),  # not the log next to it
+        "/run/vscode": ("/tmp/sandbox-x/socket", False),  # its socket's directory, not the log next to it, at a path `code` can bind in (107 bytes)
         "/opt/vscode": ("sandbox/r-2", True)}  # its program, no directory of the checkout's (SBX-50), and not the project's data (WEB-142)
     assert len(request["mounts"]) == len(mounts)
     assert request["name"] == f"claude-sandbox-vscode-{os.getuid()}-0a1b2c"  # one for each run
     assert "networks" not in request and "outbound" not in request  # none (NET-04)
     assert request["unprivileged"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
     assert request["args"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
-    assert request["env"]["WEB_SOCKET"] == "/tmp/sandbox-x/socket/socket" and request["env"]["WEB_FOLDER"] == "/workspace"
+    assert request["env"] == {"HOME": "/data", "WEB_SOCKET": "/run/vscode/socket", "WEB_BASE": "/plugins/vs-code/0a1b2c", "WEB_FOLDER": "/workspace"}
     from orchestration.host import runtime
     runtime.check("workload.run", request)  # a workload the port takes
-
-
-def test_vscode_of_a_run_whose_hook_passed_no_program_gets_it_on_its_command_line(monkeypatch, vscode):
-    """A session that ran through the update to stage 4's part 4.3b1: its hook ran before, and no path of the host is mounted any more (SBX-50)."""
-    from interfaces.service.host.helpers import workload
-    monkeypatch.setenv("WEB_SOCKET", "/tmp/s/socket")
-    monkeypatch.setenv("WEB_BASE", "/b")
-    sandbox = Handing()
-    sandbox.spec = [SETTINGS]
-    request = vscode.run(sandbox, "0a1b2c", workload)
-    assert [m["source"] for m in request["mounts"] if "host_path" in m["source"]] == [{"host_path": "/tmp/s"}]
-    assert "/opt/vscode" not in [m["target"] for m in request["mounts"]]
-    first, flag, program, serve = request["args"]
-    assert (first, flag, serve) == ("python3", "-c", "--serve")
-    if os.getuid() == 0:
-        return  # it would make /data here
-    # What is handed over runs, up to its /data, which is its container's.
-    done = subprocess.run([sys.executable, flag, program, serve], capture_output=True, text=True, timeout=30,
-                          env={"PATH": "/none", "HOME": "/none", "WEB_SOCKET": "/tmp/s/socket", "WEB_BASE": "/b"})
-    assert done.returncode == 1 and re.search(r"PermissionError.*'/data'", done.stderr), done.stderr
 
 
 def test_the_directory_of_its_socket_is_mounted_where_it_lies_though_it_was_handed_over_by_a_link(monkeypatch, vscode, tmp_path):
@@ -127,14 +106,15 @@ def test_the_directory_of_its_socket_is_mounted_where_it_lies_though_it_was_hand
     assert [m["source"]["host_path"] for m in mounts if "host_path" in m["source"]] == [f"{tmp_path.resolve()}/long/socket"]
 
 
-@pytest.mark.parametrize("spec", [[], ["volume:ro:/data:data/proj"], ["volume:rw:/data/data/User:plugin/vs-code/0a1b2c/x"]])
-def test_vscode_never_starts_without_the_settings_that_keep_trust_on(monkeypatch, vscode, spec):
+@pytest.mark.parametrize("spec", [[], ["volume:ro:/data:data/proj"], ["volume:rw:/data/data/User:plugin/vs-code/0a1b2c/x"],
+                                  [PROGRAM], [SETTINGS], [SETTINGS, "volume:rw:/opt/vscode:plugin/vs-code/0a1b2c/x"]])
+def test_vscode_never_starts_without_the_settings_that_keep_trust_on_and_its_program(monkeypatch, vscode, spec):
     from interfaces.service.host.helpers import workload
     monkeypatch.setenv("WEB_SOCKET", "/tmp/s/socket")
     monkeypatch.setenv("WEB_BASE", "/b")
     sandbox = Handing()
     sandbox.spec = spec
-    with pytest.raises(SystemExit, match="was not handed VS Code's settings"):
+    with pytest.raises(SystemExit, match="was not handed VS Code's settings and this program"):
         vscode.run(sandbox, "0a1b2c", workload)
 
 

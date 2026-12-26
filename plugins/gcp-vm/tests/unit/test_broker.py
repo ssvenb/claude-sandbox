@@ -584,30 +584,54 @@ def test_keys_are_made_once_and_kept_where_the_broker_keeps_them(tmp_path):
     assert "PRIVATE KEY" in keep.get("k") and stat.S_IMODE((tmp_path / "keep/k").stat().st_mode) == 0o600
 
 
-def test_entries_are_the_runs_in_the_plugin_data_service():
-    """SEC-73, DATA-04: Entries keeps each key as the run's entry, and hands ssh its file's path."""
-    calls = []
+class KeptEntries:
+    """The plugin data service as Entries asks it: what it holds of the run, and each change asked for."""
 
-    class Service:
-        def get(self, scope, key):
-            calls.append(("get", scope, key))
-            return "text"
+    def __init__(self, **held):
+        self.held, self.changed = held, []
 
-        def put(self, scope, key, data):
-            calls.append(("put", scope, key, data))
+    def get(self, scope, key):
+        assert scope == "run"
+        return self.held.get(key)
 
-        def remove(self, scope, key):
-            calls.append(("remove", scope, key))
+    def put(self, scope, key, data):
+        self.changed.append(("put", scope, key))
+        self.held[key] = data
 
-        def path(self, scope, key):
-            calls.append(("path", scope, key))
-            return "/the/file"
-    keep = broker.Entries(Service())
-    assert keep.get("known_hosts") == "text" and keep.path("broker_ed25519") == "/the/file"
+    def remove(self, scope, key):
+        self.changed.append(("remove", scope, key))
+        self.held.pop(key, None)
+
+
+def test_SEC_73_entries_are_the_runs_in_the_plugin_data_service():
+    service = KeptEntries(known_hosts="text")
+    keep = broker.Entries(service)
+    assert keep.get("known_hosts") == "text" and keep.get("broker_ed25519") is None
     keep.put("agent_ed25519", "pem")
     keep.remove("agent_ed25519")
-    assert calls == [("get", "run", "known_hosts"), ("path", "run", "broker_ed25519"), ("put", "run", "agent_ed25519", "pem"),
-                     ("remove", "run", "agent_ed25519")]
+    assert service.changed == [("put", "run", "agent_ed25519"), ("remove", "run", "agent_ed25519")] and service.held == {"known_hosts": "text"}
+
+
+def test_SEC_73_ssh_is_handed_a_file_of_what_an_entry_holds_as_it_is_now_the_users_alone_and_gone_with_the_broker():
+    """ssh takes paths alone: under /tmp, which is its container's own; put whole, so that an ssh that has it open reads what it opened."""
+    service = KeptEntries(broker_ed25519="the key", known_hosts="one")
+    keep = broker.Entries(service)
+    folder = keep.folder.name
+    before = os.umask(0)
+    try:
+        key, hosts = keep.path("broker_ed25519"), keep.path("known_hosts")
+    finally:
+        os.umask(before)
+    assert os.path.dirname(folder) == "/tmp" and (key, hosts) == (f"{folder}/broker_ed25519", f"{folder}/known_hosts")
+    assert [stat.S_IMODE(os.stat(p).st_mode) for p in (folder, key, hosts)] == [0o700, 0o600, 0o600]
+    with open(hosts) as reading:
+        service.held["known_hosts"] = "one\ntwo"
+        assert keep.path("known_hosts") == hosts and reading.read() == "one"
+    with open(key) as k, open(hosts) as h:
+        assert (k.read(), h.read()) == ("the key", "one\ntwo") and sorted(os.listdir(folder)) == ["broker_ed25519", "known_hosts"]
+    assert keep.path("agent_ed25519") is None and service.changed == []  # no entry, no file
+    keep.folder.cleanup()
+    assert not os.path.exists(folder)
 
 
 def test_VM_73_key_hands_over_nothing_without_a_vm(make):

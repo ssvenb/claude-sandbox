@@ -192,18 +192,6 @@ def test_the_runs_keys_are_its_entries_of_the_plugin_data_service(vm_sb, hosted)
     assert not glob.glob(f"{vm_sb.env['TMPDIR']}/gcp-vm-*")
 
 
-def test_needs_ssh_on_this_machine(vm_sb, hosted, capfd, tmp_path):
-    bare = tmp_path / "no-ssh"  # every command of the stage's PATH but ssh
-    bare.mkdir()
-    for d in vm_sb.env["PATH"].split(os.pathsep):  # the first of a name on PATH, as a lookup finds it
-        for tool in os.scandir(d) if os.path.isdir(d) else []:
-            if tool.name != "ssh" and not os.path.lexists(bare / tool.name):
-                os.symlink(tool.path, bare / tool.name)
-    with pytest.raises(Die):
-        hosted("gcp-vm", **settings(PATH=f"{os.path.dirname(sys.executable)}:{bare}"))
-    assert "the broker needs ssh (openssh-client) on this machine" in capfd.readouterr().err
-
-
 def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(vm_sb, hosted, capfd):
     vm_sb.env["GCP_VM_API"] = "http://127.0.0.1:9/compute/v1"
     with pytest.raises(Die):

@@ -22,7 +22,7 @@ from interfaces.driver.host import sessions as held
 from interfaces.service.host.sandbox import RunSandbox
 from services.interface import wire
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon
+from acceptance.services import ADDRESSES, AGENT, POLL, SANDBOX, drop_block, host_environment, new_block, prepare, service_daemon, until as until_
 
 
 @pytest.fixture(scope="session")
@@ -93,7 +93,7 @@ def ui(tmp_path, ui_dist):
 def session_daemon(monkeypatch, request):
     """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
     path), which is the server's too: it asks that one (never yours) for its sessions and the runs' records.
-    `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
+    `.all` are its sessions, `.of(s)` the one a server's session mirrors; `.docker` the stand-in Docker its sessions' containers are in."""
     import os
     import tempfile
     from pathlib import Path
@@ -105,12 +105,16 @@ def session_daemon(monkeypatch, request):
     home = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
+    standing = plans.docker()
+    docker = standing.__enter__()
+    for name, value in docker.named.items():  # its own environment's say (RTM-02), which is this process's
+        monkeypatch.setenv(name, value)
     served = session_daemon_.Sandbox()
     env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
     served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
     served.start(env)
     monkeypatch.setenv("HOME", str(home))
-    served.all = served.sessions
+    served.all, served.docker = served.sessions, docker
     served.of = lambda s: served.all.get(s.id)
     threading.Thread(target=served.serve, daemon=True).start()
     monkeypatch.setattr(sessions.daemon, "client", held.Sessions(env={**os.environ, "HOME": str(home)}))
@@ -121,6 +125,7 @@ def session_daemon(monkeypatch, request):
     yield served
     sessions.following.set()  # a server that followed it (restore()) stops
     served.stop()
+    standing.__exit__(None, None, None)
     shutil.rmtree(home, ignore_errors=True)
     if block is not None:
         drop_block(block)
@@ -133,14 +138,10 @@ def chat(tmp_path, monkeypatch, session_daemon):
     stub = tmp_path / "run.sh"
     shutil.copy(STUB, stub)
     stub.chmod(0o755)
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    # Docker answers (revive() waits on it after a restart); the rest does nothing.
-    docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
-    docker.chmod(0o755)
+    (tmp_path / "bin").mkdir()  # a test's own programs
     monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
     planned = plans.stand_in(monkeypatch).real  # of no project there is
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:{session_daemon.docker.named['PATH'].partition(':')[0]}:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []
 
@@ -164,11 +165,7 @@ def chat(tmp_path, monkeypatch, session_daemon):
     live = session_daemon.all.live()
     for real in live:
         real.stop()
-    for real in live:
-        for _ in range(500):
-            if real.exit is not None:
-                break
-            time.sleep(0.02)
+    assert until_(lambda: all(real.exit is not None for real in live), 20)
     state.sessions.clear()
 
 

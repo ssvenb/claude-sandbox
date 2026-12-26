@@ -181,24 +181,27 @@ class Machine:
         seen = self.sb.tmp / "routes-seen"
         shutil.rmtree(seen, ignore_errors=True)
         seen.mkdir()
-        # While the container runs: the credential proxy's routes, as it was started with them.
+        # While the container runs: what the services keep, the credential proxy's routes among it, and the per-run copies of the agents' config directories, as the container has them.
         (fake.dir / "on-start").write_text(
-            f'for f in "{self.sb.env["TMPDIR"]}"/credential-proxy-*/routes.json; do\n'
-            f'  [ -f "$f" ] && cp "$f" "{seen}/$(basename "$(dirname "$f")").json"\ndone\n'
-            # and the per-run copies of the agents' config directories, as the container has them
             f'cp -a "{self.sb.home}/.local/state/claude-sandbox" "{seen}/state" 2>/dev/null\ntrue\n')
         command = self.checkout.command if self.checkout else runs.command()
         proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         routes = {}
-        # A host proxy's routes.json (before the credential proxy's daemon), or one a route set of the
-        # run's keeps in its run directory in the credential proxy's (CPX-01), as the container ran.
-        for f in [*seen.glob("*.json"), *sorted((seen / "state/credproxy").rglob("routes.json"))]:
-            for route in json.loads(f.read_text()):
+        # What the credential proxy kept of the open run as the container ran (ARCHITECTURE.md, the services' collections: `runs`): its route sets, wherever in the record they are.
+        for f in sorted((seen / "state/credproxy/runs").glob("*/run.json")):
+            for route in routes_in(json.loads(f.read_text())):
                 routes.setdefault(route["name"], route)
         done = Done(proc, fake.calls(), routes)
         done.state = (self.sb.home / ".local/state/claude-sandbox", seen / "state")
         return done
+
+
+def routes_in(value) -> list:
+    """The routes in a record: each object with a route's name and upstream."""
+    if isinstance(value, dict) and {"name", "upstream"} <= set(value):
+        return [value]
+    return [r for v in (value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()) for r in routes_in(v)]
 
 
 @pytest.fixture

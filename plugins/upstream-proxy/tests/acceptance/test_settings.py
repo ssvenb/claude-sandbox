@@ -17,8 +17,8 @@ def mount_targets(create) -> list:
 
 @pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
 def test_upx_01_a_run_with_routes_runs_the_plugin_whichever_agent_runs(run_sh, agent):
-    """UPX-01: routes that are not empty run the plugin, for any agent: its host proxy's sockets
-    reach the container."""
+    """UPX-01: routes that are not empty run the plugin, for any agent: what it hands the
+    container of its routes reaches it."""
     done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://192.0.2.1:9"}]})
     assert done.returncode == 0, done.stderr
     assert "upstream-proxy" in plugins_of(create)

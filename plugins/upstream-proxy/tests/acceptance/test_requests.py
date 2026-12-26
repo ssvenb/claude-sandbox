@@ -145,11 +145,9 @@ def test_upx_35_an_upstream_silent_for_120_seconds_is_a_502_but_a_streams_waits_
     results = {}
 
     def during(stage):
-        sockets = upx.mounted(stage)
-
         def go(name):
             started = time.monotonic()
-            answer = upx.ask(sockets / f"{name}.sock", target="/v1", timeout=300)
+            answer = upx.ask(upx.door(stage, name), target="/v1", timeout=300)
             results[name] = (answer.status, time.monotonic() - started)
         threads = [threading.Thread(target=go, args=(n,)) for n in ("plain", "streamed")]
         for t in threads:

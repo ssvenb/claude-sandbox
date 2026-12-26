@@ -4,13 +4,13 @@ process straight from the test: what a service answers needs no container, and h
 each; what needs its container is checked in one (tests/acceptance/stack_host.py);
 and the service interface's wire spoken as any client would (SVC-14, SVC-23): one JSON line a request,
 over TCP to the service's address (SVC-71), inside a TLS 1.3 connection whose key both make from the caller's
-token (SEC-97: sealed.py). A run's containers speak it to the credential proxy on a run socket without (SVC-39, until step 3 of stage 4's part 4.4).
+token (SEC-97: sealed.py). What a tunnel op carries after its answer is no JSON (SVC-87): acceptance/credproxy.py's Tunnel.
 
     service.json        {"name": "<the service's name: sandbox, agent, …, SVC-71>", "description": "…", "command": "<path in src/services/<name>/>",
                         "port": <its port where CLAUDE_SANDBOX_SERVICES gives no address, SVC-73>}
     a request           {"v": 2, "op": <name>, "args": {…}}, no token (SVC-14): its caller is the connection's (SVC-25)
     hello's answer      {"ok": {"service": <name>, "v": 2, "ops": {<op>: {"args": {<arg>: {"type": <JSON
-                        type>, "required": <bool>}}, "stream": <bool>, "callers": [<CALLERS>…]}}}}
+                        type>, "required": <bool>}}, "stream": <bool>, "tunnel": <bool>, "callers": [<CALLERS>…]}}}}
     open_run            {"run", "env", …}, no process ID (SVC-82); hold_run {"run"}: a stream, the driver's
                         alone, that holds it open (SVC-76), `not_found` where the run is not open (SVC-78)
     jobs                a stream of each service that has jobs, a job executor's alone (JOB-05): its args
@@ -572,29 +572,19 @@ class Daemon:
 
 class Wire:
     """One connection to a service's address (address_of's), sealed with the key of the token `tok` (SEC-97), whose identity is the
-    caller of all its requests (SVC-25); or to a unix socket (a run socket, a path: a long one reached through a short link to its
-    folder, AF_UNIX paths being capped near 108 bytes), which has no handshake. A service that refuses the handshake is an
+    caller of all its requests (SVC-25). A service that refuses the handshake is an
     OSError here. `.send` writes a request (a dict, as one JSON line, or raw bytes as they are); `.recv` reads one line, as
     JSON (None at the connection's end)."""
 
     def __init__(self, where, tok: str | None = None, timeout: float | None = 30):
-        self.link = None
-        unix = isinstance(where, (str, Path))
-        if unix:
-            self.link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
-            self.link.symlink_to(Path(where).parent)
-            self.sock = socket.socket(socket.AF_UNIX)
-            to = str(self.link / Path(where).name)
-        else:
-            assert tok, "SEC-97: a connection to a service's address is made with a caller's key"
-            self.sock, to = socket.socket(), tuple(where)
+        assert tok, "SEC-97: a connection to a service's address is made with a caller's key"
+        self.sock = socket.socket()
         self.sock.settimeout(timeout)
         try:
-            if not unix and SEALED.get(REPO) is False:
+            if SEALED.get(REPO) is False:
                 raise ConnectionError(f"SVC-75, SEC-97: the {where.service} service answers plain JSON: it does no handshake")
-            self.sock.connect(to)
-            if not unix:
-                self.sock = sealed.client(self.sock, tok, where.service)
+            self.sock.connect(tuple(where))
+            self.sock = sealed.client(self.sock, tok, where.service)
         except OSError:
             self.close()
             raise
@@ -607,21 +597,13 @@ class Wire:
         self.close()
 
     def close(self):
-        try:
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)  # the other end hears of it though a thread still reads here
+        file = getattr(self, "file", None)
+        if file is not None:
             with contextlib.suppress(OSError):
-                self.sock.shutdown(socket.SHUT_RDWR)  # the other end hears of it though a thread still reads here
-            file = getattr(self, "file", None)
-            if file is not None:
-                with contextlib.suppress(OSError):
-                    file.close()  # the socket's descriptor goes once its file is closed too
-            self.sock.close()
-        finally:
-            if self.link is not None:
-                try:
-                    self.link.unlink()
-                    self.link.parent.rmdir()
-                except OSError:
-                    pass
+                file.close()  # the socket's descriptor goes once its file is closed too
+        self.sock.close()
 
     def request(self, op: str, args: dict | None = None, **extra) -> dict:
         return {"v": 2, "op": op, "args": args or {}, **extra}

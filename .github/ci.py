@@ -74,6 +74,9 @@ PARTS = {
         {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
         # A host each, side by side: the runs' agents on theirs; and an agent's image built there, with the vpn and the virtualization plugin's programs, two VPNs' servers and Sysbox's package.
         {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": "tests/acceptance/test_stack_agents.py tests/acceptance/test_stack_two_networks.py"},
+        # Tunnels, and the containers beside the agents'; and 20 runs at once on a runner of their own, on which a time is taken (NET-06).
+        {"part": "the stack's host: tunnels to the credential proxy", "take": "tests/acceptance/test_stack_tunnels.py"},
+        {"part": "the stack's host: the networks of 20 runs", "take": "tests/acceptance/test_stack_many_networks.py"},
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},
         {"part": "the installers", "dist": "load", "take": " ".join(["tests/integration/test_install.py", *(f"tests/acceptance/test_{name}.py" for name in (
             "build_cache", "host_prerequisites", "install_host", "install_sh", "logging_installers", "services_install", "stack_install", "sweep_timer", "units"))])},

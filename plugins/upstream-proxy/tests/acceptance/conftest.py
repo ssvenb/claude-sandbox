@@ -1,5 +1,6 @@
 """upstream-proxy's acceptance tests: the plugin as a run's host stage runs it (support.harness's
-Sandbox.plugin), the sockets it hands the container, and the hosts the proxy then reaches.
+Sandbox.plugin), the routes it hands each container, a request on them over a tunnel of that
+container's (acceptance/credproxy.py's Door), and the hosts the proxy then reaches.
 
 The host proxy runs in a process of its own, with the run's environment. That environment points it
 at a stand-in network (`net`): an HTTP proxy on this machine (http_proxy, https_proxy) through which
@@ -16,7 +17,6 @@ import http.client
 import json
 import os
 import signal
-import socket
 import socketserver
 import ssl
 import threading
@@ -27,7 +27,8 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from acceptance.services import agents_creates, settings_of
+from acceptance.credproxy import Door
+from acceptance.services import STATE, agents_creates, settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
 PLACEHOLDER = "proxied-on-the-host"
@@ -310,37 +311,39 @@ def proxy_dirs(sb) -> list[str]:
     return glob.glob(f"{sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-*")
 
 
-def mounted(stage, target: str = MOUNT) -> Path:
-    """The host directory the sandbox gets mounted at `target` (its spec's mount entry)."""
-    for entry in stage.spec.entries:
-        if entry.startswith("mount:"):
-            _, _, mount_target, source = entry.split(":", 3)
-            if mount_target == target:
-                return Path(source)
-    raise AssertionError(f"nothing mounted at {target}: {stage.spec.entries}")
+def run_of(stage) -> str:
+    """The run's id on the services (SVC-34), as the driver interface names it."""
+    from interfaces.driver.host.credentials import service_run
+    return service_run(stage.env["RUN_ID"], stage.env.get("PROJECT_CONFIG_FILE") or os.getcwd())
 
 
-class _Unix(http.client.HTTPConnection):
-    def __init__(self, path: str, timeout: float):
+def handed(stage, siblings: bool = False) -> dict | None:
+    """{route: its port} of the file `routes` that the sandbox, or a container beside it, is handed at MOUNT (ARCHITECTURE.md: a line `<port> <route> <brief>`
+    each), which is all there is of the plugin's there, a secret (PLG-70) and no directory of the host; None where it is handed nothing."""
+    lines = stage.spec.spec_of("upstream-proxy") if siblings else stage.spec.entries
+    its = [line for line in lines if MOUNT in line.split(":")[1:3]]
+    if not its:
+        return None
+    assert len(its) == 1 and its[0].startswith(f"secret:{MOUNT}:"), f"UPX-03, SVC-13: at {MOUNT} there is not a secret with the routes, but {its}"
+    folder = Path(stage.env["HOME"]) / STATE / "sessions/secrets" / its[0].rpartition(":")[2].removeprefix("sandbox/")
+    assert [f.name for f in folder.iterdir()] == ["routes"], f"UPX-03: {sorted(f.name for f in folder.iterdir())}"
+    words = [line.split() for line in (folder / "routes").read_text().splitlines()]
+    assert all(len(w) == 3 and w[2] in ("0", "1") for w in words), words
+    return {w[1]: int(w[0]) for w in words}
+
+
+def door(stage, route: str = "api", who: str = "container") -> Door:
+    """The plugin's route as the run's agent's container has it, or (`sibling`) one beside that."""
+    return Door(Path(stage.env["HOME"]), run_of(stage), "upstream-proxy", route, who)
+
+
+class _Tunnelled(http.client.HTTPConnection):
+    def __init__(self, to: Door, timeout: float):
         super().__init__("127.0.0.1", timeout=timeout)
-        self.unix = path
+        self.to = to
 
     def connect(self):
-        # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and the
-        # credential proxy's run directories lie deep in HOME (CPX-01).
-        import tempfile
-        link = Path(tempfile.mkdtemp(prefix="ux-", dir="/tmp")) / "d"
-        link.symlink_to(Path(self.unix).parent)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        try:
-            self.sock.connect(str(link / Path(self.unix).name))
-        except OSError:
-            self.sock.close()
-            raise
-        finally:
-            link.unlink()
-            link.parent.rmdir()
+        self.sock = self.to.tunnel(self.timeout)
 
 
 @dataclass
@@ -354,10 +357,10 @@ class Answer:
         return json.loads(self.body)
 
 
-def ask(sock: Path, method: str = "GET", target: str = "/", headers: dict | None = None, body=None,
+def ask(to: Door, method: str = "GET", target: str = "/", headers: dict | None = None, body=None,
         chunked: bool = False, timeout: float = 30) -> Answer:
-    """One request over a route's socket, its target sent as it is."""
-    conn = _Unix(str(sock), timeout)
+    """One request on a route, over a tunnel of its own, its target sent as it is."""
+    conn = _Tunnelled(to, timeout)
     try:
         conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
         headers = {"Host": "127.0.0.1:18080", **(headers or {})}
@@ -401,7 +404,7 @@ def basic(user: str, password: str) -> str:
 def serve(sb, *routes, asks=(), during=None, settings=None, **env):
     """A run of the project with these routes (and the plugin's other `settings`): while it lasts,
     each of `asks` (ask()'s arguments, `route` the route's name, the first's by default) is sent over
-    the socket the sandbox is handed, then `during(stage)`. The run, and the answers in order."""
+    a tunnel of the sandbox's, then `during(stage)`. The run, and the answers in order."""
     sb.config(routes_config(*routes, **(settings or {})))
     answers = []
 
@@ -409,7 +412,7 @@ def serve(sb, *routes, asks=(), during=None, settings=None, **env):
         for a in asks:
             a = dict(a)
             name = a.pop("route", routes[0]["name"])
-            answers.append(ask(mounted(stage) / f"{name}.sock", **a))
+            answers.append(ask(door(stage, name), **a))
         if during is not None:
             during(stage)
     return sb.plugin("upstream-proxy", during=meanwhile, **env), answers
@@ -419,7 +422,7 @@ def serve(sb, *routes, asks=(), during=None, settings=None, **env):
 def upx():
     """The helpers above, for the tests (a conftest is not theirs to import)."""
     import types
-    return types.SimpleNamespace(route=route, config=routes_config, ask=ask, mounted=mounted, dirs=proxy_dirs,
+    return types.SimpleNamespace(route=route, config=routes_config, ask=ask, door=door, handed=handed, run_of=run_of, dirs=proxy_dirs,
                                  wait_for=wait_for, basic=basic, serve=serve, MOUNT=MOUNT, PLACEHOLDER=PLACEHOLDER)
 
 

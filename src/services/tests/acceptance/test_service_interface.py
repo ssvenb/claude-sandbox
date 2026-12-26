@@ -207,12 +207,12 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
 # --- SVC-14, SVC-15, SVC-16, SVC-23 -----------------------------------------------------------------
 
 def test_SVC_15_hello_names_the_service_the_wire_version_and_each_op_with_its_args_stream_and_callers(daemon, ops):
-    """SVC-15: hello first; each op's args (name: JSON type, required), whether it streams, its callers."""
+    """SVC-15: hello first; each op's args (name: JSON type, required), whether it streams, whether it is a tunnel, its callers."""
     with daemon.wire() as w:
         said = w.call("hello")["ok"]
     assert said.get("service") == "credentials" and said.get("v") == 2, said
     for name, op in ops.items():
-        assert isinstance(op.get("stream"), bool), (name, op)
+        assert isinstance(op.get("stream"), bool) and isinstance(op.get("tunnel"), bool), (name, op)
         assert set(op.get("callers") or []) <= CALLERS and op["callers"], (name, op)
         for arg, a in (op.get("args") or {}).items():
             assert a.get("type") in {"string", "integer", "number", "boolean", "object", "array", "null"}, (name, arg, a)

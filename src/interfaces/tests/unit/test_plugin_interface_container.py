@@ -2,7 +2,6 @@
 runs the plugins' and the agent's container stages, sourced by `sh`, and what they hand the agent
 service; then the boot's stages (src/interfaces/driver/container), which say in which order."""
 import json
-import socket
 import shutil
 import subprocess
 
@@ -88,23 +87,18 @@ def test_the_agents_managed_policy_goes_where_its_manifest_says_or_nowhere(sb):
 
 def test_the_agent_stage_opens_with_the_roles_briefing_and_the_proxied_routes(sb, short_tmp):
     """agent_stage_open: a fresh briefing, the role's first, then what the credential proxy says of
-    the routes it bridged (a route of the agent's own, brief 0, is bridged but not told of)."""
+    the routes there are (a route of the agent's own, brief 0, has its port but is not told of)."""
     inst = short_tmp / "upstream-proxy"
     inst.mkdir()
-    socks = [socket.socket(socket.AF_UNIX), socket.socket(socket.AF_UNIX)]
-    socks[0].bind(str(inst / "api.sock"))
-    socks[1].bind(str(inst / "model.sock"))
     (inst / "routes").write_text("8081 api 1\n8082 model 0\n")
     forward = sb.tmp / "forward.py"
     forward.write_text(f'#!/bin/sh\necho "$*" >{sb.tmp}/forwarded\n')
     forward.chmod(0o755)
     run = sb.sh('agent_stage_open "Be careful."\ncat "$AGENT_PROMPT_FILE"', CREDENTIAL_PROXY_ROOT=short_tmp, CREDENTIAL_PROXY_FORWARD=forward).ok()
-    for s in socks:
-        s.close()
     briefing = run.out[run.out.index("Be careful."):]
     assert briefing.startswith("Be careful.\n\n## Proxied upstreams\n") and "- `api` at http://127.0.0.1:8081\n" in briefing
     assert "model" not in briefing and briefing.endswith("not from the upstream.\n")
-    assert (sb.tmp / "forwarded").read_text().split()[2:] == [f"8081={inst}/api.sock", f"8082={inst}/model.sock"]
+    assert (sb.tmp / "forwarded").read_text().split()[2:] == ["8081=upstream-proxy/api", "8082=upstream-proxy/model"]
     assert run.prompt == ""  # the briefing it opened, not one that was there
     assert sb.sh('agent_stage_open\ncat "$AGENT_PROMPT_FILE"', CREDENTIAL_PROXY_ROOT=sb.tmp / "absent").ok().out == ""
 

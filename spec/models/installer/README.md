@@ -24,6 +24,7 @@ stateDiagram-v2
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
     Sysbox --> DockerGroup: Sysbox missing or only begun (INST-153), no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
+    DockerGroup --> DockerGroup: a broker of before the services' stack to be replaced, sessions running or not to be told / warned that they end and unpushed work is lost, goes on (INST-155)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
     DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those removed, Docker restarted (INST-15, INST-39, INST-49, INST-151)

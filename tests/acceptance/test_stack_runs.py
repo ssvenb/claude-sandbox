@@ -112,8 +112,8 @@ def test_SEC_111_what_a_runs_containers_have_mounted_is_their_secret_and_the_exe
 
 
 def everywhere(host, name: str) -> str:
-    """All a container's processes may read that could hold a secret: the environment of each, the files in /run and /tmp."""
-    return host.docker("exec", name, "sh", "-c", "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n'; find /run /tmp -type f -size -1000k -exec cat {} + 2>/dev/null; find /run /tmp -type l -exec cat {} + 2>/dev/null; true")
+    """All a container's processes may read that could hold a secret: the environment of each, the files in /run and /tmp, each from a line of its own: a token that began at another file's last word would not be told for one."""
+    return host.docker("exec", name, "sh", "-c", "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n'; find /run /tmp '(' -type f -size -1000k -o -type l ')' -exec sh -c 'for f; do cat \"$f\"; echo; done' _ {} + 2>/dev/null; true")
 
 
 def test_SEC_116_the_drivers_token_is_in_the_runs_container_alone(host, one):

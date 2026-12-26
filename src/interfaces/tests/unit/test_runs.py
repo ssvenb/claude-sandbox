@@ -1277,7 +1277,8 @@ def test_USR_02_a_runs_process_does_the_plan_it_was_handed_whatever_its_command_
 
 @pytest.mark.parametrize("value", ["debug", None])
 def test_LOG_13_a_run_that_logs_debug_lines_does_so_in_its_own_process(orchestrate, monkeypatch, value):
-    monkeypatch.delenv("CLAUDE_SANDBOX_LOG", raising=False)
+    monkeypatch.setenv("CLAUDE_SANDBOX_LOG", "")  # what is set below goes with the test, also where there was none
+    monkeypatch.delenv("CLAUDE_SANDBOX_LOG")
     monkeypatch.setattr(runs, "_run_staged", lambda *a: 0)
     assert runs.carry_out({"run": {"env": {"AGENT": "claude", **({"CLAUDE_SANDBOX_LOG": value} if value else {})}, "said": [], "plugins": []}}) == 0
     assert os.environ.get("CLAUDE_SANDBOX_LOG") == value

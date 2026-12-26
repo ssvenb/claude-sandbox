@@ -48,9 +48,10 @@ def test_VM_80_a_process_of_the_agents_left_in_the_vm_keeps_it(gcp):
     up(gcp)
     gcp.probe(2)
     gcp.later(301)
-    time.sleep(12)
+    assert gcp.until(lambda: any("cgroup" in login["command"] and not login.get("refused") for login in gcp.logins()), BEAT), \
+        "no login of the broker's counted the agent's processes"
+    time.sleep(12)  # what that login found acted on, and another beat
     assert list(gcp.gce.instances) == [NAME], "deleted with the agent's processes running in it"
-    assert any("cgroup" in login["command"] and not login.get("refused") for login in gcp.logins())
     gcp.probe(0)
     gcp.later(61)
     time.sleep(12)  # a login that finds none
@@ -63,17 +64,22 @@ def test_VM_80_an_open_ssh_vm_connection_keeps_the_vm(gcp):
     gcp.start()
     up(gcp)
     gcp.probe(0)
+
+    def connections(n: int) -> bool:
+        vm = gcp.status()["vm"]
+        return bool(vm) and any("connection" in k.lower() and v == n for k, v in vm.items())
     proxy = subprocess.Popen([sys.executable, str(REPO / "plugins/gcp-vm/bin/vm"), "proxy"], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, env=gcp.vm_env())
     try:
-        assert gcp.until(lambda: gcp.status()["vm"] and any(
-            "connection" in k.lower() and v == 1 for k, v in gcp.status()["vm"].items()), 10)
+        assert gcp.until(lambda: connections(1), 10)
         gcp.later(400)
         time.sleep(12)
         assert list(gcp.gce.instances) == [NAME], "deleted with `ssh vm` open"
     finally:
         proxy.stdin.close()
         proxy.wait(10)
+    # The broker counts it closed after `ssh vm` has ended: the 5 minutes run from then
+    assert gcp.until(lambda: connections(0), 10), "the closed connection still counts as open"
     gcp.later(301)
     assert gcp.until(lambda: gcp.gce.instances == {}, BEAT)
 
@@ -103,9 +109,8 @@ def test_VM_126_a_vm_google_stopped_or_deleted_is_no_longer_the_runs(gcp, what):
         gcp.gce.instances[NAME]["status"] = "STOPPING"
     gcp.later(61)
     assert gcp.until(lambda: gcp.status() == {"vm": None}, BEAT), "the broker still has the VM"
-    if what == "STOPPING":
-        assert any(NAME in d for d in gcp.gce.deletes())
-    gcp.gce.instances.clear()
+    # Its deletion is sent after the broker no longer has it: waited for too (only a deletion takes it out of the project)
+    assert gcp.until(lambda: gcp.gce.instances == {}, BEAT), "the stopping VM was not deleted"
     gcp.ssh_down(False)
     up(gcp)
     assert len(gcp.gce.inserts()) == 2 and list(gcp.gce.instances) == [NAME]

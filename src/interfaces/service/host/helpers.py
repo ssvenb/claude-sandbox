@@ -208,7 +208,8 @@ class Helpers(Passing):
 
     def register_container(self, spec: dict) -> str:
         """A container beside the sandbox (`spec`: a workload of the runtime port, but its networks: `outbound` true has the
-        service give it a way out to the internet, over a network of its own, NET-04; without it it has none), started and
+        service give it a way out to the internet, over a network of its own, NET-04; `host_access` true, and not both, has the host's processes, the web UI server among them, reach it over one that leads nowhere, WEB-111;
+        without either it is on none), started and
         tied to the run's session: the sandbox service removes it once the session ends (SBX-13, SBX-14). Its name."""
         return self._service("register_container").register_container(spec)
 

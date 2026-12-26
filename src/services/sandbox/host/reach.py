@@ -137,7 +137,7 @@ def refused(op: str, args: dict) -> str | None:
 
 
 class Sockets:
-    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket and of its page servers,
+    """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket,
     this service's, and those the credential proxy and the delegation service make under the state directory `state`: these go by the path as it is
     written, since this service's container has them not, and what the broker finds there it opens as it does every source."""
 
@@ -147,7 +147,6 @@ class Sockets:
         # it is looked at.
         self.places = [
             (state, (*own, "sockets"), (None,), True),
-            (state, (*own, "pages"), (None, ("socket",)), True),
             (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False),
             (state, (wire.DIRECTORIES["delegation"], f"run-{run.id}"), (), False)]
 

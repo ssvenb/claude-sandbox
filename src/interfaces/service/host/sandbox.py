@@ -255,7 +255,7 @@ class RunSandbox:
             "page_command", run=run, plugin=plugin, name=name, arg=arg)
 
     def page_server(self, run: str, plugin: str) -> dict:
-        """Where the plugin's page server for the run listens ({"unix": path}), started where it does not run (SBX-23)."""
+        """Where the plugin's page server for the run is reached ({"host", "port", "secret"}), started where it does not run (SBX-23)."""
         return interface.Client(SERVICE, self.client.token, self.client.env, timeout=BUILD).call("page_server", run=run, plugin=plugin)
 
     def runtime_ready(self) -> bool:
@@ -313,7 +313,8 @@ class RunSandbox:
         return client.call("runtime", op=op, args=dict(args or {}))
 
     def register_container(self, spec: dict) -> str:
-        """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04): its name."""
+        """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04), `host_access`: reached by
+        the host's processes (WEB-111): its name."""
         return self.client.call("register_container", spec=dict(spec))
 
     # --- the run's job's -----------------------------------------------------------------------------

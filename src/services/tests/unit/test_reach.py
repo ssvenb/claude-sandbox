@@ -120,10 +120,10 @@ def test_a_recipe_made_to_take_long_does_not(recipe):
 
 @pytest.fixture
 def places(tmp_path):
-    """A run's directories of sockets, there: (`has(path)`, the state directory, a way to one page's)."""
+    """A run's directories of sockets, there: (`has(path)`, the state directory, the run)."""
     state = tmp_path / "state"
-    run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={"pages": {}})
-    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/pages/p/socket", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox", "delegation/run-{}"):
+    run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={})
+    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/page-logs", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox", "delegation/run-{}"):
         (state / folder.format(RUN)).mkdir(parents=True)
     return lambda path: reach.Sockets(state, run).has(str(path)), state, run
 
@@ -137,7 +137,7 @@ def test_the_directories_of_a_runs_sockets_and_a_socket_in_one(places):
             s.bind("s")
         finally:
             os.chdir(here)
-    for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", run.dir / "pages/p/socket", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox",
+    for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox",
                  state / f"delegation/run-{RUN}"):
         assert has(path) is True, path
     shutil.rmtree(state / "credproxy"), shutil.rmtree(state / "delegation")  # which the service's container has not: the broker looks (SEC-118)
@@ -148,8 +148,8 @@ def test_what_lies_beside_them_is_none(places):
     """The log of a page server, what the credential proxy keeps of a route set, the directory of all; and a file or a link in a socket's place."""
     has, state, run = places
     (run.dir / "sockets/0/file").write_text("x")
-    (run.dir / "sockets/0/link").symlink_to(run.dir / "pages/p/socket")
-    for path in (run.dir, run.dir / "sockets", run.dir / "pages", run.dir / "pages/p", run.dir / "pages/p/log", state / f"credproxy/runs/{RUN}", state / f"credproxy/runs/{RUN}/net-1", state / f"credproxy/runs/{RUN}/net-1/routes.json",
+    (run.dir / "sockets/0/link").symlink_to(run.dir / "sockets/0")
+    for path in (run.dir, run.dir / "sockets", run.dir / "page-logs", run.dir / "page-logs/p", state / f"credproxy/runs/{RUN}", state / f"credproxy/runs/{RUN}/net-1", state / f"credproxy/runs/{RUN}/net-1/routes.json",
                  state.parent, f"{run.dir}/sockets/0/", f"{run.dir}/./sockets/0", f"{run.dir}/sockets/0\0", "", "sockets/0"):
         assert has(path) is None, path
     for path in (run.dir / "sockets/0/file", run.dir / "sockets/0/link", run.dir / "sockets/0/none", run.dir / "sockets/none"):

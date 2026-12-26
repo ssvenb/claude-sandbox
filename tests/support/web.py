@@ -59,8 +59,8 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
 
 
 # Stands in for `docker` as the runtime port's Docker adapter calls it (src/orchestration/host/docker.py),
-# with vscode_engine() as Docker's API: a run's VS Code container serves on the WEB_SOCKET it was made
-# with, echoing each request's head back as the response's body.
+# with vscode_engine() as Docker's API: a run's VS Code container is a small real one, the plugin's own program in it before a
+# stand-in for VS Code that echoes each request's head back as the response's body.
 FAKE_DOCKER = load("drivers/web/tests/acceptance/vscode_run.py").DOCKER
 
 
@@ -74,7 +74,7 @@ def vscode_engine(fake_docker):
     def create(name, body):
         if own_containers.is_one(name):
             return docker_beside.created(path, name, body)
-        assert body["Cmd"][-1] == "--serve" and any(e.startswith("WEB_SOCKET=") for e in body["Env"])
+        assert body["Cmd"][-1] == "--serve"
         with open(path + ".create", "w") as f:
             json.dump({**body, "name": name}, f)
         return "c" * 64

@@ -6,18 +6,16 @@ import queue
 import secrets
 import threading
 import time
-from types import SimpleNamespace as NS
 
 import pytest
 from support.locks import Watched
 from support.web import PNG
 
-from services.interface import wire
 from services.sandbox.host import sessions
 from orchestration.host import PortError
 from storage import files
 
-CTL, HOLD = sessions.Session._ctl, sessions.hold  # the real ones, which talk to a holder, and start one
+CTL = sessions.Session._ctl  # the real one, which talks to a holder
 
 
 class Now:
@@ -37,8 +35,7 @@ def held(monkeypatch, tmp_path):
         pass
     holds = Holds()
     monkeypatch.setenv("HOME", str(tmp_path))
-    holds.all = sessions.Sessions(tmp_path / ".local/state/claude-sandbox/sessions")
-    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: holds.append((folder, argv, cwd)))
+    holds.all = sessions.Sessions(tmp_path / ".local/state/claude-sandbox/sessions", starts=lambda s, argv, size: holds.append((s, argv, size)))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     global ALL
     ALL = holds.all
@@ -46,8 +43,8 @@ def held(monkeypatch, tmp_path):
 
 
 def sent(s):
-    """The commands a session sent its agent, in order."""
-    return [json.loads(base64.b64decode(m["in"])) for m in s.__dict__.get("ctl", []) if "in" in m]
+    """The commands a session sent its agent, in order, without the numbers its bridge confirms them by (test_prompts.py)."""
+    return [{k: v for k, v in json.loads(base64.b64decode(m["in"])).items() if k != "n"} for m in s.__dict__.get("ctl", []) if "in" in m]
 
 
 def say(s, *events):
@@ -56,7 +53,14 @@ def say(s, *events):
 
 
 def ready(s, **offer):
+    s.holder = s.holder or queue.Queue()  # connected: _ctl keeps what it is told
     say(s, {"type": "ready", "agent": "claude", "sides": True, "model": "fable", **offer})
+    return s
+
+
+def had(s):
+    """Its bridge says that it has every line it was sent (SBX-44)."""
+    say(s, {"type": "got", "n": s.numbered})
     return s
 
 
@@ -64,7 +68,7 @@ def start(kind="run", run_id=None, task=None, images=None, meta=None, **kw):
     """A session of the run `run_id` of /p (a new one without), as a driver starts it: its task,
     if it has one, as its first prompt."""
     run_id = run_id or secrets.token_hex(3)
-    s, _ = ALL.start(argv=["run.sh", kind, run_id], cwd="/", run_id=run_id, key=f"/p/{run_id}",
+    s, _ = ALL.start(argv=["run.sh", kind, run_id], run_id=run_id, key=f"/p/{run_id}",
                      meta={"project": "/p", "kind": kind, **(meta or {})}, prompt={"text": task or "", "images": images} if task or images else None, **kw)
     return s
 
@@ -82,6 +86,9 @@ def taken_back(away=False):
     after = sessions.Sessions(ALL.dir)
     after.restore()
     if away:
+        after.awaited()
+        for s in after.sessions.values():
+            s.held = True
         gone_for(after, sessions.RESTARTED)
     return after
 
@@ -105,13 +112,12 @@ def test_a_session_of_only_a_picture_is_named_image(held):
     assert s.title == "Image" and s.events[0] == {"type": "user", "id": "u1", "text": "", "images": [{"type": "image/png", "data": PNG}], "queued": True}
 
 
-def test_a_session_whose_holder_cannot_start_leaves_nothing(monkeypatch):
-    def fail(*_, **__):
-        raise OSError("no python")
-    monkeypatch.setattr(sessions, "hold", fail)
+def test_a_session_whose_containers_cannot_be_handed_what_they_need_leaves_nothing(held):
+    def fail(sid):
+        raise OSError("no space")
     with pytest.raises(OSError):
-        start()
-    assert list(ALL.dir.iterdir()) == [] and ALL.sessions == {}
+        start(hand=fail)
+    assert list(ALL.dir.iterdir()) == [] and ALL.sessions == {} and held == []
 
 
 def test_a_run_has_one_live_session(held):
@@ -277,12 +283,12 @@ def test_once_ready_the_picks_and_effort_it_was_started_at_then_the_prompts_type
     s.tell({"type": "interrupt"})  # nothing to interrupt yet
     assert (s.info, sent(s)) == ({"effort": "low", "model": "opus"}, [])  # a page opened now shows the picks
     told = heard(s)
-    ready(s, effort="medium", version="9")
+    had(ready(s, effort="medium", version="9"))
     assert sent(s) == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "low"},
                        {"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
     assert not any(e.get("queued") for e in s.events) and s.summary()["waiting"] == 0 and s.status() == "working"
     assert s.info == {"agent": "claude", "sides": True, "model": "opus", "effort": "low", "version": "9"}
-    assert [e["type"] for e in told()] == ["ready", "sent", "sent", "status"]
+    assert [e["type"] for e in told()] == ["ready", "status", "sent", "sent"]
     # What its agent offered the last time is its starter's to hand a new one, shown until it says so itself.
     assert start("resume", "ffffff", info={"commands": []}).info == {"commands": []}
     ready(s)
@@ -327,7 +333,7 @@ def test_a_prompt_typed_while_a_resumed_chat_boots_comes_after_the_replayed_conv
     s = start("resume", "0a1b2c")
     s.prompt("go on please")
     say(s, {"type": "user", "id": "h0", "text": "What was said before"}, {"type": "text", "id": "h1", "text": "An answer."})
-    ready(s)
+    had(ready(s))
     assert [e.get("text") for e in s.events] == ["What was said before", "An answer.", "go on please"]
 
 
@@ -439,7 +445,9 @@ def test_a_prompt_reaches_a_ready_agent_at_once_and_sets_it_working():
     told = heard(s)
     s.prompt("hi", nonce="n-1")
     assert sent(s) == [{"type": "prompt", "text": "hi"}] and s.status() == "working" and s.title == "hi"
-    assert told() == [{"type": "user", "id": "u1", "text": "hi", "nonce": "n-1"}, {"type": "status", "state": "working"}]
+    assert told() == [{"type": "user", "id": "u1", "text": "hi", "nonce": "n-1", "queued": True}, {"type": "status", "state": "working"}]
+    had(s)
+    assert told() == [{"type": "sent", "id": "u1"}] and s.events == [{"type": "user", "id": "u1", "text": "hi", "nonce": "n-1"}]
 
 
 def test_a_prompt_sent_again_under_the_same_nonce_is_taken_once():
@@ -700,7 +708,8 @@ def test_a_holder_that_goes_without_a_word_leaves_nothing_of_a_deleted_session(m
 def test_what_a_session_tells_its_holder_waits_for_one_in_its_order(monkeypatch):
     """SBX-27: nothing typed while its holder connects again is lost, or told twice."""
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)
-    s = ready(start())
+    s = start()
+    say(s, {"type": "ready", "agent": "claude"})
     s.prompt("first")
     s.tell({"type": "interrupt"})
     q, _ = s.held_by()
@@ -709,6 +718,7 @@ def test_what_a_session_tells_its_holder_waits_for_one_in_its_order(monkeypatch)
     def got(q):
         return [json.loads(base64.b64decode(q.get_nowait()["in"])).get("text", "interrupt") for _ in range(q.qsize())]
     assert got(q) == ["first", "interrupt", "second"]
+    had(s)
     s.let_go(q)
     q, _ = s.held_by()
     assert q.empty()
@@ -737,7 +747,7 @@ def test_a_waiting_prompt_taken_back_is_the_very_event_the_page_shows():
     s = start(task="first")
     s.save()
     back = sessions.Session.restore(ALL, json.loads((s.dir / "meta.json").read_text()), json.loads((s.dir / "state.json").read_text()))
-    ready(back)
+    had(ready(back))
     assert "queued" not in back.events[0] and sent(back) == [{"type": "prompt", "text": "first"}]
 
 
@@ -748,6 +758,10 @@ def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(
     (s.dir / "out").write_bytes(b"seen\nmissed\n")
     [back] = taken_back().sessions.values()
     assert (back.exit, back.events[0]["text"]) == (None, "seen\nmissed")  # its holder may be on its way (SBX-28)
+    assert back.until == sessions.NEVER  # until the daemon is on the runs' networks (NET-06)
+    ALL2 = taken_back()
+    ALL2.awaited()
+    [back] = ALL2.sessions.values()
     assert sessions.RESTARTED - 5 < back.until - time.monotonic() <= sessions.RESTARTED
     [back] = taken_back(away=True).sessions.values()
     assert (back.exit, back.revive, back.events[0]["text"]) == (-1, True, "seen\nmissed")  # killed with the machine: resumed
@@ -838,9 +852,9 @@ def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monk
     assert json.loads((s.dir / "state.json").read_text())["waiting"][0][1] == {"type": "prompt", "text": "long"}
     (s.dir / "out").write_bytes(sessions.RS + b'{"type": "ready", "agent": "claude"}\n' + sessions.RS + b'{"type": "status", "state": "working"}\n')
     [back] = taken_back(away=True).sessions.values()
-    # Its agent was ready and took it before the machine went: not waiting, and it was working.
-    assert (back.exit, back.revive, back.waiting, back.title, back.stopped_in) == (-1, True, [], "long", "working")
-    assert [e["text"] for e in back.events if e["type"] == "user"] == ["long"]
+    # Its agent was working as the machine went, and had not said that it has it: the resumed run's gets it (SBX-45).
+    assert (back.exit, back.revive, [c["text"] for _, c in back.waiting], back.title, back.stopped_in) == (-1, True, ["long"], "long", "working")
+    assert [(e["text"], e["undelivered"]) for e in back.events if e["type"] == "user"] == [("long", True)]
 
 
 def test_a_session_the_web_server_wrote_before_they_were_the_daemons_is_taken_back(held):
@@ -866,25 +880,21 @@ def test_a_snapshot_is_everything_a_page_draws_the_session_from():
     ({"ui": "shell"}, "a session is one of: chat"), ({"argv": []}, "its argv"), ({"argv": "run.sh"}, "its argv"),
     ({"argv": ["run.sh", 7]}, "its argv"), ({"run_id": "x; rm -rf"}, "a run id is 6 hex chars"),
     ({"key": 7}, "key is text"), ({"meta": "p"}, "meta and info objects"), ({"info": []}, "meta and info objects"),
-    ({"env": {"A": 1}}, "names and values"), ({"env": "A=1"}, "names and values"),
     ({"prompt": "hi"}, "a prompt is text"), ({"prompt": {"text": 7}}, "a prompt is text"), ({"prompt": {"text": "  "}}, "a prompt is text"),
     ({"prompt": {"text": "look", "images": [{"type": "image/svg+xml", "data": PNG}]}}, "PNG, JPEG"),
 ])
 def test_a_session_that_is_not_one_is_refused_and_starts_nothing(held, bad, error):
     with pytest.raises(ValueError, match=error):
-        ALL.start(**{"argv": ["run.sh"], "cwd": "/", **bad})
+        ALL.start(**{"argv": ["run.sh"], **bad})
     assert held == [] and ALL.sessions == {}
 
 
-def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starters_environment(monkeypatch):
-    started = []
-    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: started.append((folder, token, argv, cwd, env)))
-    ALL.sign = lambda identity: f"{identity}.signed"
-    s, new = ALL.start(argv=["run.sh", "--chat"], cwd="/home/me", env={"SANDBOX_WEB_BIND": "127.0.0.1"}, run_id="0a1b2c",
-                       key="/p/0a1b2c", meta={"project": "/p", "role": "coder"})
+def test_a_session_is_kept_before_its_process_is_started_and_in_a_folder_of_its_own(held):
+    seen = []
+    ALL.starts = lambda s, argv, size: seen.append((argv, size, (s.dir / "meta.json").exists(), ALL.sessions.get(s.id) is s))
+    s, new = ALL.start(argv=["run.sh", "--chat"], run_id="0a1b2c", key="/p/0a1b2c", meta={"project": "/p", "role": "coder"}, hand=lambda sid: seen.append(sid))
     assert new and ALL.sessions == {s.id: s} and s.dir == ALL.dir / s.id
-    # Its environment is its starter's, not the daemon's: whoever asked first started the daemon.
-    assert started == [(s.dir, f"holder@{s.id}.signed", ["run.sh", "--chat"], "/home/me", {"SANDBOX_WEB_BIND": "127.0.0.1"})]
+    assert seen == [s.id, (["run.sh", "--chat"], None, True, True)]
     assert json.loads((s.dir / "meta.json").read_text()) == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c",
                                                              "started": s.started, "meta": {"project": "/p", "role": "coder"}, "locks": {}}
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
@@ -894,8 +904,8 @@ def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starter
 
 
 def test_sessions_without_a_key_are_never_the_same_run():
-    a, _ = ALL.start(argv=["x"], cwd="/")
-    b, new = ALL.start(argv=["x"], cwd="/")
+    a, _ = ALL.start(argv=["x"])
+    b, new = ALL.start(argv=["x"])
     assert new and a is not b and len(ALL.sessions) == 2
 
 
@@ -915,6 +925,7 @@ def test_a_tool_calls_brief_is_the_first_line_of_each_of_its_texts():
 def test_a_listener_gets_the_conversation_so_far_then_each_event_and_the_end():
     s = ready(start())
     s.prompt("hi")
+    had(s)
     first, q = ALL.listen(s)
     assert first["type"] == "snapshot" and [e["text"] for e in first["events"]] == ["hi"] and first["session"]["id"] == s.id
     say(s, {"type": "notice", "text": "one"})
@@ -958,50 +969,6 @@ def test_what_is_kept_of_the_sessions_follows_home_alone(tmp_path, monkeypatch):
     assert sessions.Sessions(ALL.dir, home=tmp_path / "other").store.ask("record.list", {"collection": "sessions"}) == []
 
 
-@pytest.fixture
-def spawned(tmp_path, monkeypatch):
-    """What subprocess.Popen was asked to start by the real hold(), and the scope words the user's
-    systemd answers with (scope.words; []: no systemd)."""
-    started, scope = [], {"words": []}
-    monkeypatch.setattr(sessions, "hold", HOLD)
-    monkeypatch.setattr(sessions.scope, "words", lambda environ=None: scope["words"])
-    monkeypatch.setattr(sessions.scope, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
-    monkeypatch.setenv(wire.ADDRESSES, "sandbox=127.0.0.1:1")
-    monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)) or NS(wait=lambda: 0))
-    return started, scope
-
-
-def test_a_session_is_held_by_holder_py_in_a_session_of_its_own_with_its_environment(spawned, tmp_path):
-    """SVC-32, SVC-71: its token in its environment alone, never on its command line; the daemon's own addresses beside it."""
-    sessions.hold(tmp_path, "holder@x.mac", ["run.sh", "--chat"], "/home", {"A": "1", wire.ADDRESSES: "sandbox=127.0.0.1:2"})
-    [(cmd, kw)] = spawned[0]
-    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "sandbox=127.0.0.1:1", tmp_path.name, "--", "run.sh", "--chat"]
-    assert sessions.HOLDER.name == "holder.py" and sessions.HOLDER.is_file()
-    assert (kw["cwd"], kw["env"]) == ("/home", {"A": "1", wire.ADDRESSES: "sandbox=127.0.0.1:2", wire.TOKEN_VARIABLE: "holder@x.mac"}) and kw["start_new_session"]
-    assert (tmp_path / "log").exists()
-
-
-def test_a_runs_plan_goes_to_its_holder_over_its_standard_input_alone(spawned, tmp_path, monkeypatch):
-    """USR-02, SEC-91: nothing of it on the command line, in the environment or in a file."""
-    read = []
-    monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **kw: (read.append(kw["stdin"].read()), spawned[0].append((cmd, kw))) and NS(wait=lambda: 0))
-    plan = {"files": [{"data": "hunter2"}]}
-    sessions.hold(tmp_path, "t", ["run.sh"], "/home", {"A": "1"}, plan=plan)
-    sessions.hold(tmp_path, "t", ["run.sh"], "/home", {"A": "1"})  # one that is no run's: nothing to read
-    assert json.loads(read[0]) == plan and read[1] == b""
-    assert "hunter2" not in str([(cmd, kw["env"]) for cmd, kw in spawned[0]]) and [p.name for p in tmp_path.iterdir()] == ["log"]
-
-
-def test_a_session_goes_into_a_scope_of_the_users_systemd_where_it_answers(spawned, tmp_path):
-    """SVC-38: the holder in a systemd scope of its own, outside the sandbox service's unit, whatever
-    the daemon runs under (a unit or not), with what systemd-run needs to reach the user's systemd."""
-    spawned[1]["words"] = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
-    sessions.hold(tmp_path, "t", ["true"], tmp_path, {"A": "1"})
-    [(cmd, kw)] = spawned[0]
-    assert cmd[:6] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", sessions.sys.executable]
-    assert kw["env"] == {"XDG_RUNTIME_DIR": "/run/user/7", "A": "1", wire.TOKEN_VARIABLE: "t"}
-
-
 def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed():
     """Regression: deleting a running session (stop, then remove) stopped it twice."""
     s = start("resume", "0a1b2c")
@@ -1014,37 +981,37 @@ def test_a_session_being_stopped_is_not_stopped_again_as_it_is_removed():
     assert {"hangup": True} in other.ctl
 
 
-def test_a_first_message_is_there_before_anything_the_session_prints_and_only_a_new_ones(monkeypatch):
+def test_a_first_message_is_there_before_anything_the_session_prints_and_only_a_new_ones():
     """Regression: sent after the session was started, it came after the first lines of its boot,
     which then showed as two entries with the message in between."""
     connected = []
 
-    def hold(folder, token, *_, **__):  # its holder is there, and says something, as soon as it can
+    def starts(session, argv, size):  # its holder is there, and says something, as soon as it can
         def holder():
             with ALL.lock:
-                s = ALL.sessions[folder.name]
+                s = ALL.sessions[session.id]
                 q, _ = s.held_by()
             s.heard(q, said(b"Building\n"))
         connected.append(threading.Thread(target=holder))
         connected[0].start()
-    monkeypatch.setattr(sessions, "hold", hold)
-    s, new = ALL.start(argv=["x"], cwd="/", key="k", prompt={"text": "first, please"})
+    ALL.starts = starts
+    s, new = ALL.start(argv=["x"], key="k", prompt={"text": "first, please"})
     connected[0].join(10)
     assert new and [e["type"] for e in s.events] == ["user", "boot"] and s.title == "first, please"
-    same, new = ALL.start(argv=["x"], cwd="/", key="k", prompt={"text": "not for a run that is live"})
+    same, new = ALL.start(argv=["x"], key="k", prompt={"text": "not for a run that is live"})
     assert same is s and not new and [e["type"] for e in s.events].count("user") == 1
 
 
 # ---- a run on a terminal of its own -----------------------------------------------------------------
 
 def terminal(**kw):
-    s, _ = ALL.start(**{"argv": ["run.sh"], "cwd": "/", "ui": "terminal", "run_id": "0a1b2c", "key": "/p/0a1b2c", **kw})
+    s, _ = ALL.start(**{"argv": ["run.sh"], "ui": "terminal", "run_id": "0a1b2c", "key": "/p/0a1b2c", **kw})
     return s
 
 
-def test_a_terminal_session_runs_on_a_terminal_of_its_size_and_is_named_by_its_title(held, monkeypatch):
+def test_a_terminal_session_runs_on_a_terminal_of_its_size_and_is_named_by_its_title(held):
     sized = []
-    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: sized.append(size))
+    ALL.starts = lambda s, argv, size: sized.append(size)
     s = terminal(title="  fix\n the board ", size=[30, 100])
     assert sized == [(30, 100)] and s.summary()["ui"] == "terminal"
     assert (s.title, s.status(), s.shown(), s.summary()["ready"]) == ("fix the board", "working", "working", False)
@@ -1135,12 +1102,6 @@ def test_a_terminal_session_is_taken_back_as_one_by_the_next_daemon(held):
     ALL.save()
     [back] = taken_back().sessions.values()
     assert (back.ui, back.title, back.offset, back.status()) == ("terminal", "kept", 10, "working")
-
-
-def test_a_terminals_holder_is_asked_for_a_terminal_of_that_size(spawned, tmp_path):
-    sessions.hold(tmp_path, "t", ["run.sh"], "/home", size=(30, 100))
-    [(cmd, _)] = spawned[0]
-    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), "sandbox=127.0.0.1:1", tmp_path.name, "--pty", "30x100", "--", "run.sh"]
 
 
 def test_a_holder_that_went_without_telling_left_how_it_ended_written_down():

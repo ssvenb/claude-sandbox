@@ -14,13 +14,15 @@ Two channels:
                  (LOG-12). stamped() gives a log file's lines in that format (LOG-15).
 
 And what keeps secrets out of them (SECURITY.md › Logging): bare_url() (SEC-87), failed_command()
-(LOG-24, SEC-90); Repeated, a repeated operation's failures said once per reason (LOG-34..LOG-36).
+(LOG-24, SEC-90); on_loopback(), whether a URL leads to this machine's own loopback; Repeated, a repeated operation's failures said once per reason (LOG-34..LOG-36).
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import re
+import socket
 import sys
 import time
 from datetime import datetime
@@ -199,6 +201,25 @@ def bare_url(url: str) -> str:
         return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
     except ValueError:
         return str(url).split("?", 1)[0].split("#", 1)[0]
+
+
+def on_loopback(url: str) -> bool:
+    """Whether the host of `url` is this machine's loopback (CPX-10, USR-14, USR-15): `localhost`, a name under it, or an address of 127.0.0.0/8 or ::1, in whichever
+    form a resolver takes one."""
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(host))  # 127.1, 0x7f000001
+        except (OSError, ValueError, UnicodeError):
+            return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
 
 
 def masked(text: str, secrets=()) -> str:

@@ -73,6 +73,6 @@ def test_what_the_storage_port_refuses_of_a_session_is_said_in_words(served, mon
     """A disk that is full as a session starts: the port's message, no exception's name; nothing of it is left."""
     from storage import files
     monkeypatch.setattr(files, "_write", lambda fd, data: (_ for _ in ()).throw(OSError(28, "No space left on device")))
-    message = refused(lambda: Client(env=served.asks).service.call("start", argv=["x"], cwd="/"), "failed")
+    message = refused(lambda: Client(env=served.asks).service.call("start", argv=["x"]), "failed")
     assert message.endswith(": No space left on device") and "Failed" not in message
     assert [p.name for p in served.dir.iterdir()] == []

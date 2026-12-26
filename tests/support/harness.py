@@ -25,6 +25,7 @@ sys.path.insert(0, str(REPO / "src"))
 from interfaces.driver import host as driver  # noqa: E402  the driver interface: Die, and what resolves a run
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
+import host_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 from interfaces.agent.host import agents as agent_interface  # noqa: E402
@@ -136,6 +137,7 @@ class Sandbox:
     def __init__(self, tmp: Path, monkeypatch=None):
         self.tmp = tmp
         self._monkeypatch = monkeypatch
+        self.stands_in, self.real = False, ""  # whether docker() was asked for; where this machine's own answers instead (_env)
         self.cwd = tmp / "project"
         self.home = tmp / "home"
         self.bin = tmp / "bin"
@@ -241,15 +243,22 @@ class Sandbox:
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
         self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body), fake.dir)
+        # Its networks are none; the addresses it gives them are no real one's, which this machine would be found to have (RTM-08).
+        self.env.setdefault("CLAUDE_SANDBOX_NETWORK_RANGE", "198.18.0.0/16")
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
+        self.stands_in = True
         return fake
 
     def close(self) -> None:
         """What the sandbox's stand-ins hold in this process let go of (the Docker engine's socket)."""
         fake_engine.stop(self.env.get("DOCKER_HOST", ""))
+        host_engine.stop(self.real)
 
     def _env(self, env: dict) -> dict:
-        where = {k: v for k, v in os.environ.items() if k == "CLAUDE_SANDBOX_SERVICES"}  # the test's ports (acceptance/services.py)
+        where = {k: v for k, v in os.environ.items() if k in ("CLAUDE_SANDBOX_SERVICES", "CLAUDE_SANDBOX_PLAN_PLACE")}  # the test's ports (acceptance/services.py), and conftest.py's
+        if self.stands_in and "DOCKER_HOST" not in self.env:  # a test that took the stand-in's away: this machine's Docker, but for the runs' own containers
+            self.real = self.real or host_engine.serve(lambda: {**where, **self.env})
+            where["DOCKER_HOST"] = self.real
         merged = {**where, **self.env, **env}
         return {k: str(v) for k, v in merged.items() if v is not None}
 

@@ -19,7 +19,6 @@ the one GCP_VM_VM_AUTH (vmAuth) names, if any.
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -67,8 +66,6 @@ def start(run):
     if vm_auth and not SERVICE_ACCOUNT.fullmatch(env.get("GCP_VM_SERVICE_ACCOUNT_VM") or ""):
         run.die(f"authentication '{vm_auth}' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be a gcp-service-account "
                 "with a serviceAccount (…@….iam.gserviceaccount.com).")
-    if not shutil.which("ssh", path=env.get("PATH")):
-        run.die("the broker needs ssh (openssh-client) on this machine.")
 
     # A broker of this run from before has ended with that run's job (VM-58, SBX-26).
     # Its socket is the sandbox service's (SEC-82, SBX-06): made there, mounted read-only at /run/gcp-vm,

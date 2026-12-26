@@ -14,6 +14,7 @@ All goes by what was asked alone, but `has`, which looks at what is there and te
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -137,45 +138,52 @@ def refused(op: str, args: dict) -> str | None:
 
 class Sockets:
     """The directories that hold the sockets made for the run `run` (a Run, services/interface): those of pass_socket and of its page servers,
-    this service's, and those the credential proxy and the delegation service make under the state directory `state`."""
+    this service's, and those the credential proxy and the delegation service make under the state directory `state`: these go by the path as it is
+    written, since this service's container has them not, and what the broker finds there it opens as it does every source."""
 
     def __init__(self, state: Path, run):
         own = run.dir.relative_to(state).parts
-        shorts = [page.get("short") for page in (run.state.get("pages") or {}).values() if isinstance(page, dict) and page.get("short")]
-        # Where each lies: from which directory on no link is followed, the folders on the way, and those after them that a path is to name.
+        # Where each lies: from which directory on no link is followed, the folders on the way, those after them that a path is to name, and whether
+        # it is looked at.
         self.places = [
-            (state, (*own, "sockets"), (None,)),
-            (state, (*own, "pages"), (None, ("socket",))),
-            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings"))),
-            (state, (wire.DIRECTORIES["delegation"], f"run-{run.id}"), ()),
-            *((Path(short).parent, (Path(short).name,), ()) for short in shorts)]
+            (state, (*own, "sockets"), (None,), True),
+            (state, (*own, "pages"), (None, ("socket",)), True),
+            (state, (wire.DIRECTORIES["credproxy"], "runs", run.id), (None, ("sandbox", "siblings")), False),
+            (state, (wire.DIRECTORIES["delegation"], f"run-{run.id}"), (), False)]
 
     def has(self, path: str) -> bool | None:
         if os.path.normpath(path) != path or "\0" in path:  # up by .., a doubled or a last slash
             return None
-        for base, way, named in self.places:
+        for base, way, named, looked in self.places:
             if path != (at := os.path.join(base, *way)) and not path.startswith(at + "/"):
                 continue
             rest = path[len(at) + 1:].split("/") if path != at else []
             if len(rest) < len(named) or any(want is not None and part not in want for part, want in zip(rest, named)):
                 return None
-            return leads(base, [*way, *rest])
+            return not looked or leads(base, [*way, *rest])
         return None
 
 
-def leads(base: Path, parts: list) -> bool:
-    """Whether `parts` under `base` is a directory or a socket, reached through directories alone and no link."""
-    at = None
+@contextlib.contextmanager
+def entered(base: Path, parts):
+    """A descriptor of the directory `parts` under `base`, each on the way opened without following a link (SEC-120): OSError where one is no
+    directory."""
+    at = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        at = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-        for part in parts[:-1]:
+        for part in parts:
             inner = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
             os.close(at)
             at = inner
-        mode = os.stat(parts[-1], dir_fd=at, follow_symlinks=False).st_mode
-        return stat.S_ISDIR(mode) or stat.S_ISSOCK(mode)
+        yield at
+    finally:
+        os.close(at)
+
+
+def leads(base: Path, parts: list, kinds=(stat.S_ISDIR, stat.S_ISSOCK)) -> bool:
+    """Whether `parts` under `base` is a directory or a socket (of `kinds`), reached through directories alone and no link."""
+    try:
+        with entered(base, parts[:-1]) as at:
+            mode = os.stat(parts[-1], dir_fd=at, follow_symlinks=False).st_mode
+            return any(kind(mode) for kind in kinds)
     except OSError:
         return False
-    finally:
-        if at is not None:
-            os.close(at)

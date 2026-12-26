@@ -154,22 +154,3 @@ def test_without_the_users_executor_there_is_no_login_and_why_is_said(svc):
     assert until(lambda: "executor" not in svc.service.jobs.executors, 10)
     with pytest.raises(Error, match="the user's job executor is not connected"):
         svc.agent.login_lock(str(svc.login))
-
-
-def test_a_run_opened_before_there_were_agent_files_goes_on_with_its_login_and_a_new_one_has_none(svc, env, serve):
-    """STK-12: a session runs on through the update that brings AGS-14 and AGS-15; its record says nothing of its files."""
-    at = {"collection": "runs", "key": [RUN]}
-    record = svc.service.store.ask("record.get", at)["value"]
-    svc.service.stop()
-    del record["state"]["files"], record["args"]["agent_files"]
-    svc.service.store.ask("record.put", {**at, "value": record})
-    again = serve(agent_daemon.Agent())
-    assert until(lambda: "executor" in again.jobs.executors, 20)
-    with locked(svc) as held:
-        assert held.first["file"]
-        svc.agent.agent_login_put(str(svc.login), "claudeAiOauth", {"accessToken": "new"})
-    with pytest.raises(Error, match="is none of the files"):
-        svc.agent.login_lock("/a/../b")
-    AgentService(None, env).open_run("0d1e2f-5e6f7a8b", {**env, "RUN_ID": "0d1e2f"})
-    with pytest.raises(Error, match="is none of the files"):
-        AgentService(token(svc.home, "agent:claude@0d1e2f-5e6f7a8b"), env).login_lock(str(svc.login))

@@ -82,7 +82,7 @@ class Jobs:
         self.changed = threading.Condition()
         self.jobs: dict[str, Job] = {}
         self.executors: dict[str, Connected] = {}
-        self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended
+        self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended (inf: not yet to be said)
         service.op("jobs", args={"running": ("array", False)}, callers=("executor",), stream=True)(self._stream)
         service.op("job", args={"id": "string", "out": ("string", False), "err": ("string", False), "exit": ("integer", False),
                                 "error": ("object", False), "last": ("boolean", False)}, callers=("executor",))(self._told)
@@ -90,8 +90,8 @@ class Jobs:
     # --- for the service ---------------------------------------------------------------------------------
 
     def begin(self, kind: str, args: list[str], *, callers=(), run=None, timeout: float | None = None, input: str | None = None,
-              kept: bool = False, sink=None) -> Job:
-        """A job handed to its executor, or kept for it until it connects."""
+              kept: bool = False, sink=None, connect: float = CONNECT) -> Job:
+        """A job handed to its executor, or kept for it until it connects: a kept one for `connect` seconds."""
         start = {"id": secrets.token_hex(8), "kind": kind, "args": [str(a) for a in args],
                  "tokens": {who: self.service.sign(who) for who in callers},
                  **({"input": input} if input is not None else {}), **({"timeout": timeout} if timeout is not None else {}),
@@ -102,17 +102,31 @@ class Jobs:
             if job.identity in self.executors:
                 self._hand(job, self.executors[job.identity])
             elif kept:
-                self.away[job.identity] = time.monotonic() + CONNECT
+                self.away[job.identity] = time.monotonic() + connect
         return job
 
     def expect(self, job_id: str, kind: str, run, sink=None) -> Job:
-        """A kept job of the run handed out before the daemon started again: its executor says whether it still runs."""
+        """A kept job of the run handed out before the daemon started again: its executor says whether it still runs, within RESTARTED s from
+        awaited() on."""
         job = Job(f"{USERS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
         job.handed = True
         with self.changed:
             self.jobs[job.id] = job
-            self.away[job.identity] = time.monotonic() + RESTARTED
+            if job.identity not in self.executors:
+                self.away[job.identity] = float("inf")
         return job
+
+    def awaited(self) -> None:
+        """The executors can reach the service from now on (NET-06)."""
+        with self.changed:
+            for identity, until in self.away.items():
+                if until == float("inf"):
+                    self.away[identity] = time.monotonic() + RESTARTED
+
+    def ended(self, job: Job, why: str) -> None:
+        """The job has ended, as its executor has, which says so no more (SBX-34, SBX-35)."""
+        with self.changed:
+            self._finish(job, Error("failed", why))
 
     def wait(self, job: Job, timeout: float | None = None) -> Job:
         """The job once it is over; Error where no executor took it in time (JOB-06) or nothing is heard of it."""

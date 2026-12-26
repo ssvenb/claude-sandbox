@@ -1,11 +1,10 @@
 """The sessions: every run held on this machine, whoever started it, and all that is known of each.
 One Sessions is what the daemon (daemon.py) keeps and serves; the service client is how the driver interface
-reaches it. A session's process runs under a holder of its own (holder.py), so neither a restart
+reaches it. A session's process runs under a holder of its own (holder.py) in a container of its own (contained.py), so neither a restart
 of the daemon nor one of a driver ends it: the next daemon takes every session back, running or ended,
 from what is kept of it in the service's namespace of the storage port (KEEPS). It looks for no holder and
 no process: a holder connects to it and says what its process prints and how it ended (SBX-27), and a session
-whose holder stays away has ended without saying how (SBX-28). In its directory under
-~/.local/state/claude-sandbox/sessions is its holder's log alone.
+whose holder stays away has ended without saying how (SBX-28). What becomes of its container the daemon says (gone, failed, stopped).
 
 The conversation of a chat lives here and nowhere else: its events folded, the prompts that have
 not reached its agent, the question that is open, its side chats. A client is told it whole
@@ -21,8 +20,7 @@ import os
 import queue
 import re
 import secrets
-import subprocess
-import sys
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -30,27 +28,22 @@ from pathlib import Path
 from common.host import Repeated, get_logger
 from orchestration.host.storage import Failed, PortError, Storage
 
-from services.interface import wire
-
-from . import scope
-
 LOG = get_logger("sandbox service")  # the session daemon's diagnostics (LOG-08)
 
-HOLDER = Path(__file__).resolve().parent / "holder.py"
 # What is kept of a session, each by its id: who it is, what the daemon knows of it (a chat's conversation
 # folded), what its process printed and how it ended, as its holder said it.
 KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("log", 1), "exits": ("record", 1)}
 # What is kept of a run, by its id on the services, whichever sessions it has meanwhile: the prompts that its chats ended without, once it was resumed
 # in a terminal (SBX-52): {the chat's id: their events}. The run's next chat shows them, and they are gone with it, or with the run.
 OF_RUNS = {"undelivered": ("blob", 1)}
-WORKING = ("log", "sock", "pid")  # in its directory: what the holder itself says; the others a holder of a version before left
 AWAY = 10.0  # seconds a session's holder may hold no connection before the session has ended (SBX-28)
-RESTARTED = 30.0  # seconds it may after the daemon started
+RESTARTED = 30.0  # seconds it may after the daemon started, and has for its first one from its container's start on (SBX-35)
+NEVER = float("inf")
 # Of a session, what never changes (`sessions`) and what the daemon before this one knew of it (`conversations`).
 META = ("id", "ui", "run_id", "key", "started", "meta", "locks")
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool",
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming",
-         "confirms", "numbered", "lines", "showed")  # of a chat
+         "numbered", "lines", "showed", "held", "plan")  # `numbered` to `showed` of a chat
 CONFIRMED = 10.0  # seconds the agent's bridge has to say that it has a line before the line is sent again (SBX-44)
 
 UIS = ("chat", "terminal")  # what a session's stdio is: a chat bridge's wire, or a terminal someone attaches theirs to
@@ -163,32 +156,6 @@ def fold(e, events, blocks, tools):
     return tool
 
 
-# --- a session's process, under its holder ---------------------------------------------------------
-
-def hold(folder, token, argv, cwd, env=None, size=None, plan=None):
-    """Starts a session's process under holder.py, which outlives this daemon, in a systemd scope of its
-    own (SVC-38): on pipes, or with `size` (rows, columns) on a terminal of its own. `folder` is the session's directory, named
-    by its id, `token` the holder's (SVC-32), `plan` the run's plan (USR-02), which holds secrets: it goes over the holder's standard
-    input to the process, in memory alone (SEC-91)."""
-    terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
-    words = scope.words()
-    env = {**(scope.bus() if words else {}), **(os.environ if env is None else env), wire.TOKEN_VARIABLE: token}
-    with open(folder / "log", "ab") as log, handed(plan) as given:  # the log: what the holder itself says, should it fail
-        holder = subprocess.Popen([*words, sys.executable, str(HOLDER), os.environ.get(wire.ADDRESSES, ""), folder.name,
-                                   *terminal, "--", *argv], cwd=cwd, env=env, start_new_session=True, stdin=given, stdout=log, stderr=log)
-    threading.Thread(target=holder.wait, daemon=True).start()  # reaped as it ends
-
-
-def handed(plan):
-    """The plan as a file of memory alone, to be read from its start; none: nothing to read."""
-    if plan is None:
-        return open(os.devnull, "rb")
-    file = open(os.memfd_create("claude-sandbox-plan"), "w+b")
-    file.write(json.dumps(plan).encode())
-    file.seek(0)
-    return file
-
-
 # --- one session -------------------------------------------------------------------------------------
 
 class Session:
@@ -198,15 +165,15 @@ class Session:
     Every event is kept in `events` so a client that attaches later (or again) starts from the whole
     conversation; streamed text is folded into the block it belongs to on the way in.
 
-    What it runs is its starter's business: `argv`, in `cwd`, with `env`. So is `meta` (which
-    project, as which role), kept and handed back as it came. `run_id` names its sandbox's
+    What it runs is its starter's business: its argv, which Sessions.starts is handed once the session is kept. So is `meta` (which
+    project, as which role), kept and handed back as it came. `plan`: what the service keeps of a run's plan (planned.py). `run_id` names its sandbox's
     container; `key` is what makes two sessions the same run; `locks` are
     what it holds while it runs, which no other running session may hold at once (Sessions.start).
 
     A terminal's (`ui` "terminal") is a run someone attaches their terminal to: bytes both ways,
     nothing of them understood, and what it printed kept in its log alone."""
 
-    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None, locks=None, plan=None, begins=None):
+    def __init__(self, sessions, *, ui, run_id, key, meta=None, info=None, title="", locks=None, plan=None, begins=None):
         self.all, self.lock = sessions, sessions.lock
         self.id = secrets.token_hex(4)
         self.ui, self.run_id, self.key = ui, run_id, key
@@ -214,6 +181,7 @@ class Session:
         self.meta = dict(meta or {})  # the starter's own: which project, as which role, on which branch
         self.started, self.exit = time.time(), None
         self._fresh()
+        self.plan = plan
         self.info = dict(info or {})  # what its agent offered the last time, until it says so itself
         self.title = title
         self.dir = sessions.dir / self.id
@@ -224,10 +192,8 @@ class Session:
             self._ask("log.append", "output", data=b"")  # there from the start, though its process prints nothing
             self._keep()
             self._ask("record.put", "sessions", value={k: getattr(self, k) for k in META})
-            hold(self.dir, sessions.sign(f"holder@{self.id}"), argv, cwd, env, plan=plan,
-                 **({"size": size or SIZE} if ui == "terminal" else {}))
         except (OSError, PortError):
-            self.forget()  # a holder that comes up yet is refused, and ends its process (SBX-29)
+            self.forget()
             raise
 
     def _ask(self, op, collection, **fields):
@@ -235,19 +201,16 @@ class Session:
         return self.all.store.ask(op, {"collection": collection, "key": [self.id], **fields})
 
     def forget(self):
-        """Nothing kept of it any more, first the record it is found by; nor its directory."""
+        """Nothing kept of it any more, first the record it is found by; nor its directory. A holder of it is refused from here on, and ends its
+        process (SBX-29)."""
         self.forgotten = True
-        for name in WORKING:
-            (self.dir / name).unlink(missing_ok=True)
         for collection, (shape, _) in KEEPS.items():
             try:
                 self._ask(f"{shape}.remove", collection)
             except PortError as e:
                 LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
-        try:
-            self.dir.rmdir()
-        except OSError:
-            pass  # gone with its last item
+        shutil.rmtree(self.dir, ignore_errors=True)  # with what a holder of an earlier version left there
+        self.all.over(self.id)
 
     # --- its holder's connection (SBX-27) -----------------------------------------------------------------
 
@@ -261,6 +224,9 @@ class Session:
             self.holder.put(None)
         self.holder, waiting, self.waiting_for_it = queue.Queue(), self.waiting_for_it, []
         self.all.holders.add(self.holder)
+        if not self.held:
+            self.held = True
+            self.save()
         self.gone_out, self.tries, self.missed = 0, 0, None  # what was sent on the connection before may be lost (SBX-44)
         self._go()
         for message in waiting:
@@ -326,13 +292,57 @@ class Session:
         else:
             self.save()
 
-    def lost(self):
+    def lost(self, status=None):
         """Its holder is gone: it said how its process ended; else it went without a word, killed with
-        the machine (a reboot): resumed by its starter (`lost`, WEB-37). Caller holds `lock`."""
+        the machine (a reboot): resumed by its starter (`lost`, WEB-37). `status`: with which its container ended, where that is known. Caller holds
+        `lock`."""
         said, code = self._exited()
         self.revive = not said
         self._take_in()
+        if status is not None and not said:
+            code = status
         self.ended(code)
+
+    # --- what becomes of its container, as the daemon hears of it ----------------------------------------------
+
+    def launched(self):
+        """Its container runs: its holder has RESTARTED s to connect (SBX-35)."""
+        with self.lock:
+            if self.holder is None and not self.held:
+                self.until = time.monotonic() + RESTARTED
+
+    def gone(self, status, why):
+        """SBX-34: its container has ended, or is there no more, and its holder did not say how its process did; `why` is said where it
+        is read."""
+        with self.lock:
+            if self.exit is None:
+                self._say(why)
+                self.lost(status)
+
+    def failed(self, why, status=1):
+        """SBX-35: there is no process of it, and never was one that connected: ended, for its starter not to resume by itself."""
+        with self.lock:
+            if self.exit is None:
+                self._say(why)
+                self.ended(status)
+
+    def stopped(self, why):
+        """SBX-49: one that an earlier version of the service started, whose processes have no container: ended as a stop ends it."""
+        with self.lock:
+            if self.exit is None:
+                self._stopping()
+                self._say(why)
+                self.ended(-1)
+
+    def _say(self, text):
+        """The service's own word as its session ends, after all its process printed. Caller holds `lock`."""
+        self._take_in()
+        line = f"{chr(10) if self.partial else ''}❌ sandbox: {text}\n"
+        try:
+            self._ask("log.append", "output", data=(line if self.ui == "chat" else line.replace("\n", "\r\n")).encode())
+        except PortError as e:
+            LOG.warning(f"session {self.id}: {text}; it is not shown there: {e}")
+        self._take_in()
 
     def _take_in(self):
         """_catch_up(), for a daemon that goes on without what cannot be read."""
@@ -378,7 +388,8 @@ class Session:
         s._fresh()
         s._load(saved)
         s.exit = saved.get("exit")
-        s.until = time.monotonic() + RESTARTED
+        s.taken_back = True
+        s.until = NEVER  # until the daemon is on the runs' networks (Sessions.awaited)
         if s.exit is None:
             s._take_in()
         else:  # one that ended under a service of before stage 4's part 4.3b1 says still that its prompts wait
@@ -389,13 +400,16 @@ class Session:
         self.listeners, self.events = [], []
         self.forgotten = False  # deleted: nothing is kept of it any more
         self.holder, self.waiting_for_it = None, []  # what its holder is told next, while it is connected; else what waits for it
-        self.until = time.monotonic() + AWAY  # when a holder that is not connected counts as gone
+        self.held = False  # whether a holder of it has ever been connected
+        self.until = NEVER  # when a holder that is not connected counts as gone: its container is still being started
+        self.taken_back = False  # whether an earlier daemon started it (restore)
+        self.plan = None  # what is kept of its run's plan (planned.py): no file's content
         self.tasks = []  # what its agent runs in the background right now
         self.ready, self.state = False, "idle"
         self.waiting = []  # (event, command) of prompts typed before `ready`; once it has ended, of all that did not reach its agent
         # The lines its bridge has not confirmed, {n, command, event? (a prompt's id)}, the numbers counted from 1 (SBX-44); what was
         # sent of them on the holder's connection (gone_out), and what the last save holds (kept_to): no line goes before it is kept.
-        self.confirms, self.numbered, self.lines = False, 0, []
+        self.numbered, self.lines = 0, []
         self.gone_out, self.kept_to = 0, 0
         self.since, self.tries = time.monotonic(), 0  # when a line went or was confirmed last, how often they went again since
         self.missed = None  # after which line the bridge was sent the rest again, as it asked
@@ -476,6 +490,7 @@ class Session:
         self._tell({"type": "exit", "code": code}, keep=True)
         for q in self.listeners:
             q.put(None)
+        self.all.over(self.id)
 
     def _tell(self, event, keep=False):
         """To every open page, and into the log when a page opened later needs it too."""
@@ -532,13 +547,9 @@ class Session:
                     self.state = "working"
                 for event, command in waiting:
                     commands.append((command, event["id"]))
-                    if not self.confirms:
-                        self._reached(event)
-                for command, event_id in commands if self.confirms else ():
+                for command, event_id in commands:
                     self._line_up(command, event_id)
                 self.save()  # first: a daemon killed right after takes `ready` from here, and sends nothing twice
-                for command, _ in () if self.confirms else commands:
-                    self._send(command)
                 self._go()
                 self._tell({"type": "status", "state": self.status()})
             return
@@ -563,8 +574,6 @@ class Session:
                 self.context = e["context"]
         if kind == "got":
             return self._got(e.get("n"))
-        if kind == "hello":
-            self.confirms = self.confirms or e.get("confirms") is True
         if kind in ("hello", "progress"):
             return self._tell(e)
         self._tell(e, keep=True)  # user, ask, turn, notice, and whatever a bridge adds
@@ -655,12 +664,9 @@ class Session:
         self._ctl({"in": base64.b64encode(line_of(command)).decode()})
 
     def _command(self, command):
-        """A command that is no prompt, to its agent, which is ready: numbered and kept first where its bridge confirms, so that no
+        """A command that is no prompt, to its agent, which is ready: numbered and kept first, so that no
         number is ever given twice. Where it cannot be kept it goes without one, once and unconfirmed: an agent can be interrupted
         though the disk is full. Caller holds `lock`."""
-        if not self.confirms:
-            self._serving()
-            return self._send(command)
         self._line_up(command)
         try:
             self._keep()
@@ -749,11 +755,6 @@ class Session:
             event["undelivered"] = True
             self._tell({"type": "undelivered", "id": event["id"]})
 
-    def _serving(self):
-        """Refuses what a daemon that stops could neither hand on nor keep: its agent's bridge confirms nothing."""
-        if self.all.handed_over:
-            raise Failed("the sandbox service stops: ask again once it is back")
-
     def prompt(self, text, images=None, files=None, nonce=None):
         """A message of the user's, with the pictures pasted into it and the files attached: to the
         agent at once, or kept until it is ready. Of a file, the page's events keep only its name.
@@ -771,8 +772,6 @@ class Session:
                 raise Conflict("this session has ended: resume it to go on")
             if nonce and any(e.get("nonce") == nonce for e in self.events if e["type"] == "user"):
                 return
-            if self.ready and not self.confirms:
-                self._serving()
             before = self.title, self.state
             event, command = self._accept(text, images, files, nonce)
             try:
@@ -784,15 +783,13 @@ class Session:
                 self.title, self.state = before
                 if not self.ready:
                     self.waiting.pop()
-                elif self.confirms:
+                else:
                     self.lines.pop()
                     self.numbered -= 1
                 raise Failed(f"the message cannot be kept, and is not sent: {e.message}") from None
             del self.events[:-EVENTS]
             self._tell(event)
             self._tell({"type": "status", "state": self.status()})
-            if self.ready and not self.confirms:
-                self._send(command)
             self._go()
 
     def _accept(self, text, images, files, nonce=None):
@@ -800,15 +797,12 @@ class Session:
         self.sent += 1
         self.title = self.title or " ".join(text.split()) or ("File" if files and not images else "Image")
         command = {"type": "prompt", "text": text, **({"images": images} if images else {}), **({"files": files} if files else {})}
-        event = {**event_of(command), "id": f"u{self.sent}", **({"nonce": nonce} if nonce else {})}
-        if not self.ready or self.confirms:
-            event["queued"] = True
+        event = {**event_of(command), "id": f"u{self.sent}", **({"nonce": nonce} if nonce else {}), "queued": True}
         if not self.ready:
             self.waiting.append((event, command))
         else:
             self.state = "working"
-            if self.confirms:
-                self._line_up(command, event["id"])
+            self._line_up(command, event["id"])
         self.events.append(event)
         return event, command
 
@@ -952,14 +946,17 @@ def _started(meta) -> float:
 
 class Sessions:
     """Every session of this user: started, taken back, listed, forgotten; what is kept of them in `store`,
-    the service's namespace of the storage port (this process's HOME's, by default), their working files in
-    `folder`, the service's directory. `home` is the HOME `store` is of; `sign(identity)` makes a holder's token.
+    the service's namespace of the storage port (this process's HOME's, by default), in
+    `folder`, the service's directory. `home` is the HOME `store` is of. The daemon's: `starts(session, argv, size)` has the process
+    of a session that is kept started, by its holder in its container; `absent(session)` is told of one whose holder never connected (SBX-35);
+    `over(id)` of each session that has ended or is forgotten, `lock` held.
     `lock` guards them all, and every session's events, listeners, holder and exit."""
 
-    def __init__(self, folder, store=None, home=None, sign=lambda identity: ""):
+    def __init__(self, folder, store=None, home=None, starts=lambda s, argv, size: None, absent=None, over=lambda sid: None):
         self.dir, self.home = Path(folder), Path(home or os.environ.get("HOME") or Path.home())
         self.store = store or Storage("sandbox", {**KEEPS, **OF_RUNS}, {"HOME": str(self.home)})
-        self.sign = sign
+        self.starts, self.over = starts, over
+        self.absent = absent or (lambda s: s.failed("its process never connected"))
         self.lock = threading.RLock()
         self.sessions = {}
         self.watchers = []  # a queue each: the ids of the sessions whose summary changed, or went
@@ -969,7 +966,7 @@ class Sessions:
     def restore(self):
         """Takes back the sessions the daemon before this one (or the web UI's server, before the
         sessions were the daemon's) left, running or ended. One whose holder said meanwhile how it ended has
-        ended; any other is shown as running until its holder is back, or RESTARTED s are over (look)."""
+        ended; any other is shown as running until its holder is back, or RESTARTED s are over from awaited() on (look)."""
         kept = self.store.ask("record.list", {"collection": "sessions"})
         for found in sorted(kept, key=lambda found: _started(found.get("value"))):
             [sid] = found["key"]
@@ -1029,14 +1026,28 @@ class Sessions:
         except PortError as e:
             LOG.warning(f"run {run}: the messages that its chat shows as not delivered are still kept beside it: {e}; it is tried again when the service starts")
 
+    def awaited(self):
+        """The daemon has started and can be reached by the holders now (NET-06): those that are not connected have RESTARTED s."""
+        with self.lock:
+            for s in self.sessions.values():
+                if s.exit is None and s.holder is None and s.until == NEVER:
+                    s.until = time.monotonic() + RESTARTED
+
     def look(self):
-        """SBX-28: a session whose holder has held no connection for too long has ended."""
+        """SBX-28: a session whose holder has held no connection for too long has ended; SBX-35: one whose holder never had one."""
         with self.lock:
             now = time.monotonic()
-            for s in [s for s in self.sessions.values() if s.exit is None and s.holder is None and now >= s.until]:
-                s.lost()
+            late = [s for s in self.sessions.values() if s.exit is None and s.holder is None and now >= s.until]
+            for s in late:
+                if s.held:
+                    s.lost()
+                else:
+                    s.until = NEVER
             for s in self.sessions.values():
                 s.look()
+        for s in late:
+            if not s.held:
+                self.absent(s)
 
     def hand_over(self, within):
         """The daemon stops: what each holder that is connected is still to be told goes first, for `within` s at most; what a
@@ -1072,8 +1083,8 @@ class Sessions:
         with self.lock:
             return [s for s in self.sessions.values() if s.exit is None]
 
-    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None, model=None, locks=None, plan=None):
+    def start(self, *, argv, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
+              effort=None, model=None, locks=None, plan=None, hand=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
@@ -1084,7 +1095,7 @@ class Sessions:
         named before its agent is ready (an orchestrator's start_session, what a resumed run last ran
         with): they reach its agent ahead of the first message, the model first.
 
-        `plan` is a run's (USR-02): its process's to read, and nothing to this service.
+        `plan` is what is kept of a run's plan with the session (planned.py); `hand(id)` puts what its containers are handed, once it is kept.
 
         `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
         as it runs: a start that would hold one a running session of another key holds is refused
@@ -1098,8 +1109,6 @@ class Sessions:
             raise ValueError("a run id is 6 hex chars")
         if not isinstance(key, str) or not all(given is None or isinstance(given, dict) for given in (meta, info)):
             raise ValueError("a session's key is text, its meta and info objects")
-        if env is not None and not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
-            raise ValueError("a session's environment is names and values")
         if not isinstance(title, str) or (ui == "terminal" and prompt is not None):
             raise ValueError("a terminal session has a title, a chat a first message")
         if size is not None and not (isinstance(size, (list, tuple)) and len(size) == 2
@@ -1146,13 +1155,19 @@ class Sessions:
                     s.info["effort"] = effort
                 if prompt is not None:
                     s._accept(*first, [])
-            s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
-                        title=" ".join(title.split()), size=tuple(size) if size else None, locks=locks, plan=plan, begins=begins)
+            s = Session(self, ui=ui, run_id=run_id, key=key, meta=meta, info=info, title=" ".join(title.split()), locks=locks, plan=plan, begins=begins)
+            if hand is not None:
+                try:
+                    hand(s.id)
+                except Exception:
+                    s.forget()
+                    raise
             self._showed(s)
             for ended in same:  # once the new one is kept with all it took over: a daemon killed in between loses no prompt (restore)
                 self.drop(ended)
             self.sessions[s.id] = s
             self.changed(s)
+            self.starts(s, argv, (tuple(size) if size else SIZE) if ui == "terminal" else None)
             return s, True
 
     def refuse_held(self, locks):

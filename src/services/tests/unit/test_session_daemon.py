@@ -2,6 +2,7 @@
 its address and asked over it, the daemon in this process and its sessions held by no holder."""
 import base64
 import json
+import queue
 import threading
 import time
 from types import SimpleNamespace
@@ -18,7 +19,6 @@ CTL = sessions.Session._ctl  # the real one
 @pytest.fixture
 def served(monkeypatch, env, serve):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`, the driver's."""
-    monkeypatch.setattr(sessions, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: None)
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)
     served = serve(daemon.Sandbox())
@@ -33,7 +33,7 @@ def say(s, *events):
 
 def started(served, **kw):
     """A session started over the socket: what the client was told, and the session itself."""
-    told = served.client.start(**{"argv": ["run.sh"], "cwd": "/", "run_id": "0a1b2c", "key": "/p/0a1b2c", **kw})
+    told = served.client.start(**{"argv": ["run.sh"], "run_id": "0a1b2c", "key": "/p/0a1b2c", **kw})
     return told, served.all.get(told["session"]["id"])
 
 
@@ -45,10 +45,11 @@ def test_a_session_is_started_listed_and_told_over_the_wire(served):
     again, same = started(served)
     assert not again["new"] and same is s  # the live one of that run
     assert served.client.prompt(s.id, "first", nonce="n1")["waiting"] == 1
+    s.holder = queue.Queue()  # connected; what it is told is kept in `ctl`
     say(s, {"type": "ready", "agent": "claude", "sides": True})
     assert served.client.tell(s.id, {"type": "task", "id": "t1"})["status"] == "working"
     assert served.client.side(s.id, None, "why?") == "1"
-    sent = [json.loads(base64.b64decode(m["in"])) for m in s.ctl if "in" in m]
+    sent = [{k: v for k, v in json.loads(base64.b64decode(m["in"])).items() if k != "n"} for m in s.ctl if "in" in m]
     assert sent == [{"type": "prompt", "text": "first"}, {"type": "task", "id": "t1"}, {"type": "side", "id": "1", "text": "why?"}]
     snapshot = served.client.snapshot(s.id)
     assert snapshot["type"] == "snapshot" and [e["text"] for e in snapshot["events"]] == ["first"] and len(snapshot["sides"]) == 1
@@ -58,7 +59,7 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
     with pytest.raises(sessions.NotFound, match="no such session"):
         served.client.get("nope")
     with pytest.raises(ValueError, match="a run id is 6 hex chars"):
-        served.client.start(argv=["x"], cwd="/", run_id="nothex")
+        served.client.start(argv=["x"], run_id="nothex")
     _, s = started(served)
     with pytest.raises(sessions.Conflict, match="not ready"):
         served.client.side(s.id, None, "too early")
@@ -72,10 +73,10 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
         served.client.call("get")
 
     def fail(*a, **kw):
-        raise OSError("no python")
-    monkeypatch.setattr(sessions, "hold", fail)
-    with pytest.raises(client.Failed, match="no python"):
-        served.client.start(argv=["x"], cwd="/")
+        raise OSError("no space")
+    monkeypatch.setattr(served.contained, "hand", fail)
+    with pytest.raises(client.Failed, match="no space"):
+        served.client.start(argv=["x"])
 
 
 def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the_wire(served):
@@ -83,7 +84,7 @@ def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the
     locks = {"demo app branch fix/x": "The demo of branch fix/x of app"}
     _, holder = started(served, meta={"project": "app", "role": "coder"}, locks=locks)
     with pytest.raises(sessions.Conflict, match="The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder"):
-        served.client.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="app/ffffff", locks=locks)
+        served.client.start(argv=["run.sh"], run_id="ffffff", key="app/ffffff", locks=locks)
     assert [s["id"] for s in served.client.list()] == [holder.id]
 
 
@@ -106,8 +107,10 @@ def test_an_attached_client_gets_the_conversation_then_each_event_until_it_ends(
     served.client.prompt(s.id, "hi")
     say(s, {"type": "delta", "id": "a", "text": "Done."})
     assert [next(stream) for _ in range(3)] == [
-        {"event": {"type": "user", "id": "u1", "text": "hi"}}, {"event": {"type": "status", "state": "working"}},
+        {"event": {"type": "user", "id": "u1", "text": "hi", "queued": True}}, {"event": {"type": "status", "state": "working"}},
         {"event": {"type": "delta", "id": "a", "text": "Done."}}]
+    say(s, {"type": "got", "n": 1})
+    assert next(stream) == {"event": {"type": "sent", "id": "u1"}}
     s._end(0)
     assert list(stream) == [{"event": {"type": "exit", "code": 0}}, {"end": True}]
     with pytest.raises(sessions.NotFound):
@@ -170,7 +173,7 @@ def test_a_daemon_saves_what_it_knows_as_it_stops(served):
     s.title = "Kept"
     served.stop()
     assert json.loads((s.dir / "state.json").read_text())["title"] == "Kept"
-    with pytest.raises(client.Failed, match="systemctl --user status claude-sandbox-sandbox.service"):
+    with pytest.raises(client.Failed, match="sudo journalctl -t claude-sandbox-sandbox"):
         served.client.list()
     served.stop()  # twice is once
 

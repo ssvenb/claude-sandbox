@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Holds one session's process, so that it outlives the session daemon (sessions.py: a restart, an
-update) and whichever driver started it.
+update) and whichever driver started it: the program of the run's own container (SBX-32, contained.py).
 
-    holder.py ADDRESSES SESSION [--pty ROWSxCOLS] -- ARGV...
+    holder.py SESSION [--pty ROWSxCOLS] -- ARGV...
 
 Runs ARGV on pipes (a chat: stdout and stderr merged), or with --pty on a terminal of its own of
-that size (a run someone attaches their terminal to), in a session of its own. ADDRESSES is the services' addresses
-as the daemon has them (the process it holds may have others). What the holder finds on its own standard input, the run's plan
-(USR-02), it hands the process on a descriptor, which PLAN_VARIABLE in the process's environment names, unread.
+that size (a run someone attaches their terminal to), in a session of its own. What the holder itself says is its container's log.
 
-It has the token of `holder@<session>` in its environment, which the process it holds does not get, and
+It has the token of `holder@<session>` from the secret of its container, `holder`, and
 connects with it to the sandbox service (SBX-27), again and again where that goes: the op `hold_session`,
 a stream (it says with it up to which byte its process has printed) whose first answer {"from": N} says from which byte of the output on
 the service wants it. Then the holder sends {"o": base64} as it comes and, once the process has ended, {"exit": code}, and the service
@@ -27,7 +25,6 @@ import fcntl
 import os
 import queue
 import signal
-import stat
 import struct
 import subprocess
 import sys
@@ -44,7 +41,6 @@ from services.interface import wire  # noqa: E402
 from services.interface.connection import Unreachable, greet  # noqa: E402
 
 LOG = get_logger("sandbox service")
-PLAN_VARIABLE = "SANDBOX_PLAN_FD"  # where a run's process finds the descriptor its plan is on
 KEEPS = 64 << 20  # bytes of what the process printed that are kept while the service does not have them
 HANGUP = 75  # seconds a process hung up has to end (a run's exit hooks have 60: SBX-05)
 AGAIN = 0.5  # seconds between two tries to reach the service (SBX-27: at least one a second)
@@ -56,30 +52,29 @@ def resize(fd, rows, cols):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def on_terminal(argv, rows, cols, **how):
+def on_terminal(argv, rows, cols):
     """ARGV on a terminal of its own, which it controls (so Ctrl-C and a resize reach what runs in
     it): its process, and the terminal's other end, to read and to write. The process is waited for
     through what this hands back: let go of, that would reap one that had ended already (#305)."""
     ours, theirs = os.openpty()
     resize(ours, rows, cols)
-    child = subprocess.Popen(argv, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True, **how,
+    child = subprocess.Popen(argv, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                              preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     os.close(theirs)
     return child, ours
 
 
 class Holder:
-    """The process of session `session`, what it printed as long as the service does not have it, and the connection that tells it.
-    `how`: more of how the process is started."""
+    """The process of session `session`, what it printed as long as the service does not have it, and the connection that tells it."""
 
-    def __init__(self, session: str, argv: list, size=None, **how):
+    def __init__(self, session: str, argv: list, size=None):
         self.session, self.terminal = session, size is not None
         if self.terminal:
-            self.child, self.out = on_terminal(argv, *size, **how)
+            self.child, self.out = on_terminal(argv, *size)
             self.into = self.out
         else:
             self.child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                          start_new_session=True, **how)  # a group of its own, to stop as one
+                                          start_new_session=True)  # a group of its own, to stop as one
             self.out, self.into = self.child.stdout.fileno(), self.child.stdin.fileno()
         self.changed = threading.Condition()  # over what follows
         self.first, self.kept = 0, bytearray()  # the output from byte `first` on
@@ -144,11 +139,11 @@ class Holder:
 
     # --- the service --------------------------------------------------------------------------------------
 
-    def serve(self, token: str, env: dict) -> None:
+    def serve(self, token: str) -> None:
         """Connected to the service until it has heard how the process ended, or refuses the session."""
         while True:
             try:
-                conn = greet("sandbox", token, env, wait=0)
+                conn = greet("sandbox", token, wait=0)
             except Unreachable:
                 time.sleep(AGAIN)
                 continue
@@ -241,29 +236,16 @@ class Holder:
                     break
 
 
-def handed_on() -> dict:
-    """How the process is started so that it finds this one's standard input on a descriptor of its own, which this one has no more."""
-    if not stat.S_ISREG(os.fstat(0).st_mode):  # no plan: a session that is no run's
-        return {}
-    plan, null = os.dup(0), os.open(os.devnull, os.O_RDONLY)
-    os.dup2(null, 0)
-    os.close(null)
-    return {"pass_fds": (plan,), "env": {**os.environ, PLAN_VARIABLE: str(plan)}}
-
-
 def main():
-    addresses, session, *rest = sys.argv[1:]
-    token = os.environ.pop(wire.TOKEN_VARIABLE)  # the holder's: the process it holds has none of it (SVC-32)
-    how = handed_on()
+    session, *rest = sys.argv[1:]
+    token = wire.handed("holder").decode().strip()
     if rest[0] == "--pty":
-        holder = Holder(session, rest[3:], tuple(int(n) for n in rest[1].split("x")), **how)
+        holder = Holder(session, rest[3:], tuple(int(n) for n in rest[1].split("x")))
     else:
-        holder = Holder(session, rest[1:], **how)
-    for fd in how.get("pass_fds", ()):
-        os.close(fd)
+        holder = Holder(session, rest[1:])
     for work in (holder.feed, holder.read):
         threading.Thread(target=work, daemon=True).start()
-    holder.serve(token, {wire.ADDRESSES: addresses})
+    holder.serve(token)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from support.runtime import Quiet
 
 from acceptance.services import Executor, token
 from interfaces.service.host.client import Error
@@ -27,6 +28,8 @@ class Runtime:
         return self
 
     def ask(self, op, args, **how):
+        if op == "workload.watch":
+            return Quiet([self.one(name) for name in self.there])
         if op in ("volume.list", "network.list", "image.list") and op not in self.on:
             return []
         if op == "workload.list":
@@ -37,6 +40,8 @@ class Runtime:
             if args["name"].removeprefix("id-") not in self.there:
                 raise NotFound(f"no such container: {args['name']}")
             return self.one(args["name"].removeprefix("id-"))
+        if op == "secret.remove" or str(args.get("name")).startswith(("claude-sandbox-run-", "claude-sandbox-executor-")):  # a run's own (test_contained.py)
+            return False
         self.asked.append((op, args.get("name")))
         self.how = how
         if op in self.on:
@@ -53,7 +58,7 @@ class Runtime:
         return op
 
     def one(self, name):
-        return {"id": f"id-{name}", "name": name, "state": "running", "labels": self.there[name]}
+        return {"id": f"id-{name}", "name": name, "state": "running", "labels": self.there[name], "networks": {}, "exit": None}
 
 
 @pytest.fixture
@@ -172,8 +177,8 @@ def test_SBX_15_what_a_daemon_left_as_it_went_while_removing_is_removed_by_the_n
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
-    (folder / "tied.json").write_text(json.dumps({"demo": f"plugin:p@{RUN}"}))
-    runtime.there["demo"] = {}  # and it was one of before part 4.3a: its record a text, its container without a label
+    (folder / "tied.json").write_text(json.dumps({"demo": {"by": f"plugin:p@{RUN}", "id": "id-demo"}}))
+    runtime.there["demo"] = {}
     Daemon(home, env, serve)
     assert until(lambda: runtime.there == {} and not folder.exists())
 
@@ -365,18 +370,6 @@ def test_SBX_51_an_image_that_could_not_be_looked_at_or_removed_is_no_answer_tha
     assert runtime.there == {} and daemon.tied() == {}
 
 
-def test_SBX_50_what_plugin_spec_answered_a_run_of_before_is_mounted_still(daemon, runtime):
-    """A session that ran through the update to part 4.3b1: what its hooks passed then stays theirs, and nothing beside it."""
-    p = daemon.open()
-    run = daemon.svc.runs[RUN]
-    run.state["answered"] = {f"plugin:p@{RUN}": {json.dumps({"host_path": "/srv/of-before"}): False}}
-    spec = {**SPEC, "mounts": [{"source": {"host_path": "/srv/of-before"}, "target": "/s", "readonly": True}]}
-    assert p.register_container(spec) == "demo"
-    for other in ({**spec["mounts"][0], "readonly": False}, {**spec["mounts"][0], "source": {"host_path": "/srv"}}):
-        refused(lambda: p.register_container({**spec, "mounts": [other]}))
-    refused(lambda: daemon.plugin("q").runtime("workload.run", {**spec, "name": "other"}))
-
-
 def test_a_refused_sibling_pass_changes_nothing_of_what_the_plugin_hands_a_container_beside(daemon):
     """What it handed the sandbox is handed on as long as it never called sibling_pass: one that was refused is none."""
     p, agent = daemon.open(), RunSandbox(token(daemon.home, f"agent:a@{RUN}"), daemon.env)
@@ -432,7 +425,7 @@ def test_SBX_43_once_a_registered_container_is_gone_a_later_one_of_its_name_is_n
 
 
 def test_SBX_43_a_daemon_killed_as_it_registered_one_has_its_own_removed_and_never_the_one_that_had_the_name(home, env, serve, runtime):
-    """And of what a daemon of before part 4.3a left, by its name alone, no container of the stack's."""
+    """And of what a daemon of before part 4.3a left, by its name alone, none (SBX-48)."""
     folder = home / ".local/state/claude-sandbox/sessions/runs" / RUN
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.parent.chmod(0o700)
@@ -440,8 +433,8 @@ def test_SBX_43_a_daemon_killed_as_it_registered_one_has_its_own_removed_and_nev
     (folder / "tied.json").write_text(json.dumps({"stack-agent-1": {"by": by, "mark": "m1"}, "half": {"by": by, "mark": "m2"}, "stack-poll-1": by, "of-before": by}))
     runtime.there.update({"stack-agent-1": {"claude-sandbox.log": ""}, "half": {sandbox_daemon.TIED: "m2"}, "stack-poll-1": {"claude-sandbox.log": ""}, "of-before": {}})
     Daemon(home, env, serve)
-    assert until(lambda: not folder.exists()) and set(runtime.there) == {"stack-agent-1", "stack-poll-1"}
-    assert {name for op, name in runtime.asked} == {"id-half", "id-of-before"}
+    assert until(lambda: not folder.exists()) and set(runtime.there) == {"stack-agent-1", "stack-poll-1", "of-before"}
+    assert {name for op, name in runtime.asked} == {"id-half"}
 
 
 def test_SBX_43_two_calls_at_once_for_one_name_leave_the_container_of_the_last_tied(daemon, runtime):

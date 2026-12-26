@@ -11,6 +11,7 @@ from support.poll import until
 from acceptance.services import Hold, Wire, address_of, ask, greeted, token
 from orchestration.host.storage import Storage
 from services.interface import server
+from services.sandbox.host import daemon as sandbox_daemon
 from services.interface.server import RUNS, Error, Service
 
 NAME = "credentials"
@@ -66,7 +67,7 @@ def lapses(service, run=RUN):
 
 def test_SVC_34_the_times_are_the_requirements():
     assert 8 <= server.UNHELD - server.WATCH and server.UNHELD + server.WATCH + server.LOOK <= 10
-    assert server.RESTARTED == 30 and server.KNOWN == 10 and server.IN_USE == 5
+    assert server.RESTARTED == 90 and sandbox_daemon.RESTARTED == 30 and server.KNOWN == 10 and server.IN_USE == 5
 
 
 def test_SVC_34_a_run_nothing_ever_held_is_closed_after_its_time_and_not_before(home, kept, monkeypatch):

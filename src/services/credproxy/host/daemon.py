@@ -262,7 +262,7 @@ class CredentialProxy(Service):
         names = [r.name for r in parsed]
         if len(set(names)) != len(names):
             raise Error("bad_request", f"serve: two routes of '{name}' have one name")
-        if folder is None:  # else it was let have them as it first asked, by the service before this one, one of before stage 4's part 4.3a maybe
+        if folder is None:  # else it was let have them as it first asked, by the service before this one
             self._allowed(run, parsed)
         with self.sets_lock:
             old = self.sets.pop((run.id, name), None)

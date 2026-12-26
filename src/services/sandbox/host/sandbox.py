@@ -29,7 +29,7 @@ REMOVED = 137  # the exit status of a container that was removed: killed, as Doc
 # lands; a chat's bridge, the agent's first message, and what its briefing opens with.
 CORE = ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "ENABLED_PLUGINS", "RUN_BRANCH", "BRANCH_PREFIX", "ORCHESTRATES", "CLAUDE_SANDBOX_LOG", "REPO_URL",
         "TARGET_BRANCH", "AGENT_UI", "AGENT_TASK", "ROLE_BRIEFING")
-BUILD = ("AGENT", "AGENT_VERSION", "ENABLED_PLUGINS")  # agent, plugin mix and CLI version are build args, so the image is built anew exactly when one changes
+BUILD = ("AGENT", "AGENT_VERSION", "ENABLED_PLUGINS")  # agent, plugin mix and CLI version (which the run's job passes) are build args, so the image is built anew exactly when one changes
 KEPT = ("AGENT_VERSION",)  # one that is empty: the version the image there is was built with, one the registry did not name (SET-72)
 BUILDING = threading.Lock()  # one image build (and removal of old images) at a time (INST-32): two cold ones at once starve each other
 
@@ -113,8 +113,8 @@ def image(ask, env: dict, build: list[str], known: dict, tell, gone) -> int:
             # disk spares minutes of context transfer and cache checks. Asked under the lock,
             # as another session may just have built it.
             current = [i for i in ask("image.list", {"name": tag}) if tag in i["names"]]
-            mine = [word for n in BUILD for word in ("--build-arg", f"{n}={env.get(n, '')}")]
-            build_args = kept([*mine, *build], KEPT, current)
+            given = dict(pairs(build))
+            build_args = kept([word for n, v in {**{n: env.get(n, "") for n in BUILD}, **given}.items() for word in ("--build-arg", f"{n}={v}")], KEPT, current)
             digest = image_inputs(SANDBOX, build_args)
             if any(i["labels"].get(INPUTS_LABEL) == digest for i in current):
                 line_told(f"🧱 Image up to date: {tag}")

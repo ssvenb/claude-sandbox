@@ -352,6 +352,8 @@ def test_a_job_from_before_the_daemon_started_again_is_its_executors_to_say_whet
     run, printed = service.open(), []
     stage = service.jobs.expect("old1", "stage", run, lambda which, data: printed.append(data))
     page = service.jobs.expect("old2", "page-server", run)
+    assert service.jobs.away[f"executor@{RUN}"] == float("inf")  # it cannot reach the service yet (NET-06)
+    service.jobs.awaited()
     assert 20 < service.jobs.away[f"executor@{RUN}"] - time.monotonic() <= jobs.RESTARTED == 30
     e = executor(f"executor@{RUN}", ["old1"]).ok()
     assert not stage.done and page.done and e.said(0.1) is None  # neither is handed out

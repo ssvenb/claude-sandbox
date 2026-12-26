@@ -1,11 +1,10 @@
 """src/services/sandbox/host/daemon.py: a run's executor and its job (JOB-02, SBX-01, SBX-04, SBX-20, SBX-26), a closing
 run kept over a restart (SVC-37), a plugin's page commands and servers (SBX-22..SBX-24) and a session's holder
-(SBX-27, SBX-29), over the daemon in this process; the executors and the holder are the test's."""
+(SBX-27, SBX-29), over the daemon in this process; the runtime, the executors and the holder are the test's."""
 import base64
 import json
 import os
 import socket
-import sys
 import threading
 import time
 import types
@@ -17,11 +16,11 @@ from support.poll import until
 from acceptance.services import Executor, Hold, address_of, greeted, token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import Client, RunSandbox
-from services.sandbox.host import daemon as sandbox_daemon, sessions
+from services.sandbox.host import daemon as sandbox_daemon
 from services.sandbox.host.daemon import Printed
 
 RUN = "0a1b2c-00000001"
-IDLE = [sys.executable, "-c", ""]  # what is started as the run's executor: the test connects as it
+IDLE = ["/executor", "-I"]  # what is started as the run's executor: the test connects as it
 
 
 def base(data: str) -> str:
@@ -32,14 +31,13 @@ def base(data: str) -> str:
 def sb(home, env, serve, monkeypatch):
     """`sb.start()` a daemon; `sb.open(…)` the run opened, its executor started; `sb.executor()` that one, connected;
     `sb.driver`, `sb.agent`, `sb.plugin` the run's clients."""
-    monkeypatch.setattr(sandbox_daemon.scope, "words", lambda environ=None: [])
     monkeypatch.setattr(sandbox_daemon, "LIVE", 0.2)
     made = []
     s = types.SimpleNamespace(home=home, env=env, driver=RunSandbox(None, env), agent=RunSandbox(token(home, f"agent:a@{RUN}"), env),
                               plugin=RunSandbox(token(home, f"plugin:p@{RUN}"), env))
 
     def start():
-        s.svc = serve(sandbox_daemon.Sandbox())
+        s.svc = serve(sandbox_daemon.Sandbox(), fake=s.svc.fake if hasattr(s, "svc") else None)
         return s.svc
 
     def executor(running=None, identity=f"executor@{RUN}"):
@@ -66,13 +64,13 @@ def closing(sb) -> threading.Thread:
 # --- the run's executor and its job -------------------------------------------------------------------------
 
 def test_JOB_02_opening_a_run_starts_its_executor_with_its_token_and_has_the_runs_job_for_it(sb):
-    """SVC-45: the job's tokens are the agent's and each plugin's; no process ID is kept of anything (SVC-82)."""
-    out = sb.home / "started.json"
-    code = f"import json, os; open({str(out)!r} + '.new', 'w').write(json.dumps([os.getsid(0) == os.getpid(), os.getcwd(), " \
-           f"os.environ['SANDBOX_SERVICE_TOKEN']])); os.rename({str(out)!r} + '.new', {str(out)!r})"
-    sb.open({"X": "1"}, [sys.executable, "-c", code])
-    until(out.exists)
-    assert json.loads(out.read_text()) == [True, "/", token(sb.home, f"executor@{RUN}")]
+    """SVC-45: the job's tokens are the agent's and each plugin's; no process ID is kept of anything (SVC-82). SBX-32: in a container of its own (test_contained.py)."""
+    sb.open({"X": "1"})
+    [asked] = sb.svc.fake.of("workload.run")
+    sid = sb.record()["state"]["session"]
+    assert (asked["name"], asked["command"], asked["args"]) == (f"claude-sandbox-executor-{sid}", "/executor", ["-I"])
+    assert [m["source"] for m in asked["mounts"]] == [{"secret": f"sandbox/{sid}-executor"}, *({"host_path": str(sb.svc.run_dir(RUN) / name)} for name in ("sockets", "pages"))]
+    assert (sb.svc.dir / "secrets" / f"{sid}-executor" / "token").read_text() == token(sb.home, f"executor@{RUN}") and token(sb.home, f"executor@{RUN}") not in json.dumps(asked)
     job = sb.executor().ok().job()
     assert (job["kind"], job["args"], job["env"]) == ("stage", [RUN], {"RUN_ID": "0a1b2c", "X": "1"})
     assert job["tokens"] == {who: token(sb.home, who) for who in (f"agent:a@{RUN}", f"plugin:p@{RUN}")} and "timeout" not in job
@@ -81,8 +79,10 @@ def test_JOB_02_opening_a_run_starts_its_executor_with_its_token_and_has_the_run
 
 
 def test_a_run_whose_executor_cannot_start_is_not_opened(sb):
-    with pytest.raises(Error, match="the run's job executor could not start: No such file or directory") as e:
-        sb.open(executor=["/nowhere/executor"])
+    sb.svc.fake.fails["workload.run"] = "no space left"
+    with pytest.raises(Error, match="the container of the run's job executor, claude-sandbox-executor-[0-9a-f]{8}, does not start: no space left") as e:
+        sb.open()
+    del sb.svc.fake.fails["workload.run"]
     assert e.value.kind == "failed" and sb.svc.runs == {} and sb.record() is None
     until(lambda: not sb.svc.ending)
     sb.open()  # and may be opened after
@@ -131,8 +131,9 @@ def test_SBX_04_a_closed_run_is_kept_until_its_job_has_ended_which_is_told_to_an
     assert sb.agent.exit_wait(0) is False
     asking = closing(sb)
     assert e.said() == {"end": job["id"]} and sb.agent.exit_wait(10) is True
-    assert sb.record() == {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}, "plugins": [{"name": "p"}], "agent": "a", "executor": IDLE},
-                           "state": {"job": job["id"], "mirror": None, "files": [], "plan": None}, "closing": True}
+    record = sb.record()
+    assert record == {"run": RUN, "args": {"env": {"RUN_ID": "0a1b2c"}, "plugins": [{"name": "p"}], "agent": "a", "executor": IDLE},
+                      "state": {"job": job["id"], "mirror": None, "files": [], "session": record["state"]["session"]}, "closing": True}
     with pytest.raises(Error, match="its run is not open"):
         sb.plugin.pass_value("X", "1")
     assert asking.is_alive()
@@ -173,6 +174,7 @@ def test_a_closing_run_whose_executor_never_comes_back_ends_after_the_restarts_t
     first.close()
     sb.start()
     away = sb.svc.jobs.away
+    until(lambda: away[f"executor@{RUN}"] != float("inf"))  # its time begins once the services are on the runs' networks (NET-06)
     assert away[f"executor@{RUN}"] - time.monotonic() > 20
     away[f"executor@{RUN}"] = 0
     until(lambda: sb.record() is None and sb.svc.ending == {})
@@ -219,7 +221,7 @@ def test_SBX_14_a_run_without_an_executor_is_closed_once_its_tied_containers_are
     going, gone = threading.Event(), threading.Event()
 
     def ask(op, args, **how):
-        if op.endswith(".list"):  # the sweep of mirrors as the run opens, its networks as it closes: none
+        if op != "workload.remove" or args["name"] != "c1":  # the sweep of mirrors as the run opens, its networks as it closes: none
             return []
         going.set()
         assert gone.wait(10)
@@ -262,38 +264,6 @@ def test_SBX_26_a_run_opened_again_has_its_job_once_the_one_before_has_ended(sb,
     assert sb.agent.exit_wait(0) is False
 
 
-PLAN = {"files": [{"path": "settings/auth.json", "data": base("secret")}], "paths": {"SANDBOX_SETTINGS_DIR": "settings"}}
-
-
-@pytest.mark.parametrize("how", ["closed", "closed, then a restart", "the daemon killed"])
-def test_USR_03_a_plan_that_waited_for_the_run_before_goes_with_its_run(sb, how):
-    """Regression: a run opened again and closed before its earlier job had ended left its plan, with its keys and tokens, on the disk for good."""
-    def kept():
-        return sorted(str(p.relative_to(sb.svc.dir)) for p in sb.svc.dir.glob("runs/*/plan*"))
-    sb.open(plan=PLAN)
-    first = sb.executor().ok()
-    old = first.job()["id"]
-    closing(sb)
-    assert first.said() == {"end": old}
-    sb.open(plan=PLAN)
-    assert kept() == [f"runs/{RUN}/plan", f"runs/{RUN}/plan.next"]
-    if how != "the daemon killed":
-        closing(sb)  # answered once the earlier job has ended
-        until(lambda: kept() == [f"runs/{RUN}/plan"])  # its exit hooks may read that one yet
-    if how != "closed":
-        sb.svc.stop()
-        first.close()
-        if how == "the daemon killed":  # the run's record went as it did, its plan did not
-            sb.svc.store.ask("record.remove", {"collection": "runs", "key": [RUN]})
-        sb.start()
-        if how == "the daemon killed":
-            assert kept() == []
-            return
-        first = sb.executor([old]).ok()
-    first.tell(old, exit=0, last=True)
-    until(lambda: kept() == [])
-
-
 # --- one run id at a time (INST-147) ------------------------------------------------------------------------------
 
 ANOTHER = "0a1b2c-00000002"  # of the same run id, of another project
@@ -315,8 +285,8 @@ def test_INST_147_a_run_is_refused_from_the_moment_another_of_its_run_id_is_open
     [made] = mirror.iterdir()
     for _ in range(2):
         with pytest.raises(Error, match="the container sandbox-0a1b2c runs already: it is another run's"):
-            another(sb, plan=PLAN)
-        assert ANOTHER not in sb.svc.runs and f"executor@{ANOTHER}" not in sb.svc.jobs.executors and not (sb.svc.dir / "runs" / ANOTHER / "plan").exists()
+            another(sb)
+        assert ANOTHER not in sb.svc.runs and f"executor@{ANOTHER}" not in sb.svc.jobs.executors
     time.sleep(0.3)
     assert made.exists() and first.said(0.1) is None and RUN in sb.svc.runs
     sb.svc.stop()
@@ -362,12 +332,12 @@ def test_a_run_that_waited_for_another_of_its_run_id_and_is_closed_meanwhile_sta
     first = sb.executor().ok()
     old = first.job()["id"]
     closing(sb)
-    another(sb, plan=PLAN)
+    another(sb)
     sb.driver.close_run(ANOTHER)
     first.tell(old, exit=0, last=True)
     until(lambda: sb.svc.ending == {})
     time.sleep(0.3)
-    assert ANOTHER not in sb.svc.stages and not list(sb.svc.dir.glob("runs/*/plan*"))
+    assert ANOTHER not in sb.svc.stages
     another(sb)  # and the run id is free again
     until(lambda: sb.svc.runs[ANOTHER].state.get("job"))
 
@@ -528,8 +498,7 @@ def test_SBX_23_a_page_server_is_started_once_and_answered_once_it_listens(paged
     with listen(where):
         assert asking.get() == twice.get() == paged.driver.page_server(RUN, "p") and paged.e.said(0.1) is None
         path = Path(asking.get()["unix"])
-        assert path.is_socket() and path.parent.stat().st_mode & 0o777 == 0o700
-        assert paged.svc.dir in path.parents and "log" not in os.listdir(path.parent)
+        assert path == paged.svc.run_dir(RUN) / "pages/p/socket/socket" and path.is_socket() and path.parent.stat().st_mode & 0o777 == 0o700
         assert paged.record()["state"]["pages"]["p"]["job"] == job["id"]
     paged.e.tell(job, exit=0, last=True)
     again = asked(paged.driver.page_server, RUN, "p")  # it ended: another
@@ -568,31 +537,40 @@ def test_a_page_server_goes_on_over_a_restart_and_with_the_run(paged):
     assert not os.path.lexists(path)
 
 
-def test_a_long_homes_page_socket_is_reached_by_a_short_link_which_goes_with_its_server(tmp_path):
-    """An AF_UNIX address has 107 bytes: the page's own directory is a link to a short one of the user's alone."""
-    short = tmp_path / "s"
-    if len(os.fsencode(short / "socket")) <= 107:
-        assert sandbox_daemon.socket_directory(short) is None and short.stat().st_mode & 0o777 == 0o700
-    deep = tmp_path / ("d" * 120)
-    deep.mkdir()
-    made = sandbox_daemon.socket_directory(deep / "socket")
-    try:
-        assert made.startswith("/tmp/") and len(made) + len("/socket") <= 107 and os.stat(made).st_mode & 0o777 == 0o700
-        with listen(f"{made}/socket"):
-            assert (deep / "socket/socket").is_socket()
-    finally:
-        sandbox_daemon.drop_directory(made)
-    assert not os.path.exists(made)
+@pytest.mark.parametrize("what", ["a link to a socket", "a file", "a link in the place of its directory"])
+def test_SEC_120_what_a_runs_code_puts_in_a_page_servers_place_is_neither_followed_nor_taken_for_it(paged, what, tmp_path):
+    asking = asked(paged.driver.page_server, RUN, "p")
+    job = paged.e.job()
+    where = Path(json.loads(job["input"])["socket"])
+    elsewhere = Path(paged.home) / "elsewhere"
+    elsewhere.mkdir()
+    with listen(str(elsewhere / "socket")):
+        if what == "a link to a socket":
+            where.symlink_to(elsewhere / "socket")
+        elif what == "a file":
+            where.write_text("x")
+        else:
+            where.parent.rmdir()
+            where.parent.symlink_to(elsewhere)
+        asking.thread.join(0.3)
+        assert asking.thread.is_alive()
+        paged.e.tell(job, err=base("it never listened\n"))
+        paged.e.tell(job, exit=1, last=True)
+        assert asking.get().message == "p's server exited before it listened: it never listened"
+        again = asked(paged.driver.page_server, RUN, "p")  # and what is there does not keep the next one from its place, nor goes with it
+        second = paged.e.job()
+        assert (elsewhere / "socket").is_socket()
+        with listen(json.loads(second["input"])["socket"]):
+            assert again.get() == {"unix": str(where)}
 
 
 # --- a session's holder (SBX-27, SBX-29) --------------------------------------------------------------------------------
 
 @pytest.fixture
-def session(sb, monkeypatch):
+def session(sb):
     """A terminal session whose holder the test is: `.id`, `.connect()` its connection, greeted, `.client` the driver's."""
-    monkeypatch.setattr(sessions, "hold", lambda *args, **how: None)
     client = Client(sb.env)
-    sid = client.start(argv=["x"], cwd="/", ui="terminal", title="t")["session"]["id"]
+    sid = client.start(argv=["x"], ui="terminal", title="t")["session"]["id"]
     made = []
 
     def connect(as_=None):
@@ -643,6 +621,10 @@ def test_SBX_29_a_holder_of_a_session_not_kept_or_ended_or_anothers_is_refused(s
     said = session.connect("deadbeef").call("hold_session", {"session": "deadbeef", "end": 0})
     assert said["error"] == {"kind": "refused", "message": "holder@deadbeef may not call hold_session: no such session"}
     s = session.svc.sessions.get(session.id)
+    held = session.connect()
+    held.call("hold_session", {"session": session.id, "end": 0})
+    held.close()
+    until(lambda: s.holder is None and s.held)
     s.until = 0
     until(lambda: s.exit is not None)  # SBX-28: the service looks
     said = session.connect().call("hold_session", {"session": session.id, "end": 0})

@@ -11,7 +11,7 @@ its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, 
 says whose it is: the connection does, by the key it was made with (SEC-97, SVC-25).
 
 Where a service is (SVC-71): `address(name)`: the entry of CLAUDE_SANDBOX_SERVICES for its name, else
-127.0.0.1 and the port its manifest declares. connection.py opens a connection there. A caller's token
+127.0.0.1 and the port its manifest declares; in a run's containers their names on its network (`named`). connection.py opens a connection there. A caller's token
 (SVC-29): its identity, ".", and the HMAC-SHA256 of the identity under the user's service key
 ($HOME/.local/state/claude-sandbox/service.key, the services' and install.sh's alone, SEC-101), in lowercase
 hexadecimal; it goes to no service: what a connection is made with is `key`, worked out from it.
@@ -38,7 +38,9 @@ MAX_LINE = 1024 * 1024  # a request's line, at most (SVC-22)
 STATE = ".local/state/claude-sandbox"  # under $HOME, whatever XDG_STATE_HOME says (SVC-10)
 KEY = "service.key"  # the user's service key (SVC-29), in STATE
 TOKENS = {"driver": "driver.token", "executor": "executor.token"}  # whose own token lies in a file of STATE (SEC-99)
-TOKEN_VARIABLE = "SANDBOX_SERVICE_TOKEN"  # where a job, an executor, a holder or a process a plugin starts finds its token (SVC-32)
+TOKEN_VARIABLE = "SANDBOX_SERVICE_TOKEN"  # where a job or a process a plugin starts finds its token (SVC-32)
+SESSION = "SANDBOX_SESSION"  # in a run's container: its session's id
+HANDED = "SANDBOX_HANDED"  # in a run's container and its executor's: where the secret is mounted that the sandbox service hands it (SBX-32)
 ADDRESSES = "CLAUDE_SANDBOX_SERVICES"  # the services' addresses: <name>=<host>:<port>, separated by commas (SVC-71)
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")  # their names (SVC-71)
 HOST = "127.0.0.1"  # where a service is that ADDRESSES names no address for
@@ -141,6 +143,11 @@ def kept_alive(conn: socket.socket) -> socket.socket:
     return conn
 
 
+def named() -> str:
+    """The value of ADDRESSES in a run's containers: each service by its name on the run's network, at its manifest's port (NET-01, SVC-71)."""
+    return ",".join(f"{name}={name}:{default(name).port}" for name in SERVICES)
+
+
 # --- a caller's token (SVC-29), and its key at a service (SEC-97) ----------------------------------------
 
 def key_file(env=None) -> Path:
@@ -190,6 +197,12 @@ def secret(file: Path) -> bytes:
     if not found:
         raise Unsafe(f"{file} {why or 'is empty'}: remove it and run ./install.sh")
     return found
+
+
+def handed(name: str) -> bytes | None:
+    """The value `name` of the secret this process's container was handed (SEC-116, SEC-117); None in a process that was handed none."""
+    folder = os.environ.get(HANDED)
+    return secret(Path(folder) / name) if folder and os.path.exists(os.path.join(folder, name)) else None
 
 
 # --- what goes over a connection -------------------------------------------------------------------------

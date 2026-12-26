@@ -6,10 +6,12 @@ import socket
 import stat
 
 
+# A path ends in `<plugin>/socket/<name>`, below the run's directory of its page servers, where the run's code can put what it likes.
+
+
 def connect(path):
-    """A connection to the unix socket at path, never to what a symlink there points at: a plugin's
-    server may run in a container (VS Code's does), and a link it swaps in (to this machine's
-    docker.sock, say) must not be reached as you. Through an O_PATH descriptor of the file itself."""
+    """A connection to the unix socket at path, never to what a symlink there, or in the place of a directory the run's code can swap, points at
+    (SEC-120): a link to this machine's docker.sock, say, must not be reached as you. Through an O_PATH descriptor of the file itself."""
     fd = _socket_fd(path)
     up = socket.socket(socket.AF_UNIX)
     try:
@@ -23,9 +25,16 @@ def connect(path):
 
 
 def _socket_fd(path):
-    """An O_PATH descriptor of the unix socket at `path` itself, a link there not followed; the
+    """An O_PATH descriptor of the unix socket at `path` itself, no link followed from where the run's code can write on; the
     caller closes it. Connecting to /proc/self/fd/<it> reaches that socket and no other."""
-    fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+    *top, one, two, name = path.split("/")
+    fd = os.open("/".join(top) or "/", os.O_PATH | os.O_DIRECTORY)
+    for part, kind in ((one, os.O_DIRECTORY), (two, os.O_DIRECTORY), (name, 0)):
+        at = fd
+        try:
+            fd = os.open(part, os.O_PATH | os.O_NOFOLLOW | kind, dir_fd=at)
+        finally:
+            os.close(at)
     try:
         if not stat.S_ISSOCK(os.fstat(fd).st_mode):
             raise OSError(f"{path}: not a socket")

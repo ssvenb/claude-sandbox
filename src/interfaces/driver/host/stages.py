@@ -136,6 +136,8 @@ def job(run_id: str) -> int:
             return 1
         try:
             host_stages(stage, agent, agent_api, enabled, loaded, root)
+            if version := agents.resolve_version(agent, env):  # asked from here: the run's own container has no way out (NET-04)
+                _tell(own.pass_build_arg, name="AGENT_VERSION", value=version)
         except Die as e:
             _staged(own, str(e))
             return 1

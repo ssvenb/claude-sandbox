@@ -1443,13 +1443,13 @@ STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.
 # Each service's working files (ARCHITECTURE.md › What stays out of the port), under claude-sandbox; `**`: and
 # all below. The directories on the way to them are too.
 WORKING = {
-    "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
+    "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
                 "sessions/runs/*/page-logs/**"),
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
     "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),
     "credproxy": (),
-    "delegation": ("delegation/run-*/**",),
+    "delegation": ("delegation",),  # the directory itself, which it looks at as it starts (SEC-59)
     "poll": (),
     "interface": ("service.key", "*/runs/*/*/**"),  # what every service's server half does for it
 }
@@ -1715,7 +1715,7 @@ HOME_STATE = 'os.path.expanduser("~/.local/state/claude-sandbox/{}")'
     (SVC.format("sandbox"), 'FILES = ("sock", "exit")\nclass S:\n    def __init__(self, sessions):\n        self.dir = sessions.dir / self.id\n'
                             '    def f(self):\n        for name in FILES:\n            (self.dir / name).unlink()\n        (self.dir / "log").unlink()\n', [7]),
     (SVC.format("sandbox"), 'class S:\n    def f(self, run):\n        self.run_dir(run).mkdir()\n        (run.dir / "sockets").iterdir()\n        self.dir.iterdir()\n', [5]),
-    (SVC.format("delegation"), 'class D:\n    def folder(self, run):\n        return self.dir / f"run-{run}"\n    def f(self, run):\n'
+    (SVC.format("agent"), 'class D:\n    def folder(self, run):\n        return self.dir / "homes" / f"{run}"\n    def f(self, run):\n'
                                '        self.folder(run).rmdir()\n        (self.dir / f"other-{run}").rmdir()\n', [6]),
     (SVC.format("credentials"), 'from services.interface import wire\nimport os\nos.listdir(wire.directory("agent"))\n(wire.directory("credentials") / "runs" / "a" / "credentials" / "x").read_text()\n', [3]),
     (SVC.format("sandbox"), 'class C:\n    def f(self, run):\n        list(run.dir.glob("sockets"))\n        list(run.dir.glob("*"))\n        list(run.dir.glob("*.json"))\n'

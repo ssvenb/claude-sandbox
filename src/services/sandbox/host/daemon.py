@@ -136,6 +136,7 @@ AGENTS = "sandbox"  # who a run's agent container is tied by: no plugin's or age
 REACH = ("workload.exec", "workload.inspect", "workload.log", "workload.remove")  # what a plugin or the agent asks of one container (SBX-43)
 UNTIE = 3  # seconds a run's exit hooks wait, at most, for its tied containers to go (SBX-14)
 RESTARTED = 30.0  # seconds a run's process has to hold its run again once this service is on the runs' networks (SVC-37), and an executor to connect once its container runs (SBX-35)
+KILLED = 5.0  # seconds a run's executor of before has, once it is refused, to kill the run's job (SBX-49)
 LEAVING = 30  # seconds a run waits, at most, for the container of one of its run id that has closed to go
 UNTIES = 10  # tries to remove a tied container, UNTIE seconds apart
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
@@ -366,7 +367,7 @@ class Sandbox(Service):
         remove: still closing (SBX-04). `state`: what its record kept of it (KEEPS)."""
         closing = Run(run.id, run.args, run.dir, dict(state))
         closing.closed.set()
-        closing.untied, closing.finished = threading.Event(), threading.Event()
+        closing.untied, closing.finished, closing.hookless = threading.Event(), threading.Event(), None
         with self.lock:
             self.claims.setdefault(self._plain(closing), []).append(closing)
         job = state.get("job")
@@ -559,9 +560,11 @@ class Sandbox(Service):
         are refused where they still ask, and everything that is known to be its run's goes, its agent's container by its name where nothing says which
         it is."""
         run_id = held.run_of(s.key, s.run_id)
-        s.stopped("the session was started by an earlier version of the sandbox, or its start was cut short: it is ended, and can be resumed")
         with self.lock:
             run = self.runs.get(run_id) or self.leaving.get(run_id) or self.ending.get(run_id)
+        if run is not None:
+            run.hookless = self.jobs.turning_away(run)  # before anybody of it hears that it is over
+        s.stopped("the session was started by an earlier version of the sandbox, or its start was cut short: it is ended, and can be resumed")
 
         def end():
             if run is not None:
@@ -793,6 +796,7 @@ class Sandbox(Service):
     def opened(self, run, restored: bool):
         self.printed[run.id] = Printed()
         run.untied = threading.Event()  # set once it closed and the containers tied to it are gone (SBX-14); first: closing() needs it
+        run.hookless = None  # one of before (SBX-49): set once its executor is refused; its job is never told to run its exit hooks
         run.finished = threading.Event()  # and once nothing of it is still to end
         others = self._claim(run)
         if restored:
@@ -978,6 +982,8 @@ class Sandbox(Service):
                 if not self.jobs.ended_within(job, EXIT_HOOKS + LEFT):
                     self.log.warning(f"run {run.id}: its executor does not say that its job has ended; it is taken as ended")
                 self.jobs.close(run)
+            if run.hookless and job is not None and run.hookless.wait(RESTARTED):  # SBX-49: its executor is refused, and kills the job without its hooks (JOB-13): till then the job is told nothing
+                self.stopping.wait(KILLED)
             try:  # before the run is taken as ended: one opened again has these anew (SBX-26)
                 self.own.clear(run, self.said(run, printed))
             except Exception as e:  # noqa: BLE001 - logged, and the run ended all the same
@@ -1224,7 +1230,10 @@ class Sandbox(Service):
         if call.run is None:
             raise Error("refused", f"{call.caller.identity} may not call exit_wait: it is no run's")
         deadline = time.monotonic() + max(0, min(wait, WAIT))
-        if not call.run.closed.wait(deadline - time.monotonic()):
+        closed = call.run.closed.wait(deadline - time.monotonic())
+        if closed and call.run.hookless:  # looked at last: it was put there before the run closed
+            self.stopping.wait(max(0.0, deadline - time.monotonic()))
+        if not closed or call.run.hookless:
             return False
         # SBX-14: once the containers tied to the session are gone, or have had their time.
         return call.run.untied.wait(max(0.0, deadline - time.monotonic()))

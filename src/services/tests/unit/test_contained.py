@@ -330,8 +330,10 @@ def test_SBX_33_NET_07_what_is_of_no_session_it_keeps_goes_as_it_starts_and_noth
 
 
 @pytest.mark.parametrize("what", ["ended", "gone"])
-def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_and_one_without_any_was_stopped(sb, what):
+def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_and_one_without_any_was_stopped(sb, monkeypatch, what):
     """The second is one that a service of before part 4.3b2 started: the web UI resumes it not by itself."""
+    if what == "gone":
+        monkeypatch.setattr(sandbox_daemon, "RESTARTED", 0.5)  # its executor is not there to be refused
     sid = sb.session(meta={"project": "p"})
     sb.hold(sid), sb.open(sid)
     sb.executes().job()
@@ -400,6 +402,40 @@ def test_SBX_49_a_holder_of_before_that_connected_first_is_let_go_of_and_refused
     until(lambda: h.recv() is None)
     with pytest.raises(AssertionError):
         sb.hold(sid)
+
+
+def test_SBX_49_no_exit_hook_of_a_run_of_before_runs_though_its_job_is_back_first(sb, monkeypatch):
+    """Regression: its job asked whether the run was over before its executor was refused, which kills it, and ran them."""
+    monkeypatch.setattr(sandbox_daemon, "KILLED", 1.0)
+    sid = sb.session()
+    sb.hold(sid), sb.open(sid)
+    job = sb.executes().job()
+    sb.svc.stop()
+    for name in (sb.own(sid), sb.executor(sid)):
+        sb.fake.workload_remove(name)
+    sb.start(answers=False)
+    back, said, gone = sb.executes(running=[job["id"]]), [], sandbox_daemon.threading.Event()
+    own = RunSandbox(token(sb.home, f"agent:a@{RUN}"), sb.env)
+
+    def asks():  # as the job does (stages.py): until it is killed
+        while not gone.is_set() and not said:
+            try:
+                said.extend(["over"] if own.exit_wait(1) else [])
+            except Error as e:
+                said.append(e.message)
+    asking = sandbox_daemon.threading.Thread(target=asks, daemon=True)
+    asking.start()
+    sb.fake.up.set()
+    sb.over(sid)
+    assert back.ended.wait(10)  # its connection is ended, and it is refused as it comes back (JOB-13)
+    sandbox_daemon.time.sleep(0.5)  # however long that takes it
+    assert not said, said
+    late = Executor(sb.home, "sandbox", f"executor@{RUN}", [job["id"]])
+    late.close()
+    assert late.first["error"]["kind"] == "refused" and not said, (late.first, said)
+    gone.set()
+    until(lambda: RUN not in sb.svc.runs and RUN not in sb.svc.ending)
+    asking.join(5)
 
 
 def test_SBX_49_what_a_service_of_before_laid_out_of_a_plan_goes(sb):

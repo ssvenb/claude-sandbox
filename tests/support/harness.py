@@ -218,9 +218,10 @@ class Sandbox:
 
     def stub(self, name: str, body: str) -> Path:
         """An executable on PATH ahead of the real one; body is a sh script."""
-        path = self.bin / name
-        path.write_text("#!/bin/sh\n" + body)
-        path.chmod(0o755)
+        path, new = self.bin / name, self.bin / f".{name}.new"
+        new.write_text("#!/bin/sh\n" + body)
+        new.chmod(0o755)
+        new.replace(path)  # whole, and also while a service still runs the one before, which nobody may write to then
         return path
 
     def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", on_detached: str = "", images=(), runtimes: str = "runc",

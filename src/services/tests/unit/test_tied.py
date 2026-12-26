@@ -1,7 +1,6 @@
 """src/services/sandbox/host/daemon.py: the containers tied to a run's session (SBX-13..SBX-16) and what a
 closing run may still ask, the runtime port a stand-in; the service in this process, in a HOME of its own."""
 import json
-import os
 import threading
 import time
 
@@ -301,46 +300,6 @@ def test_SBX_46_a_container_started_by_runtime_waits_for_the_name_of_a_run_that_
     assert said == ["demo"]
 
 
-def socket_of(daemon, p):
-    """A directory of the run's sockets, and a link to elsewhere to put in its place."""
-    folder = p.pass_socket("s", "/run/s")["dir"]
-    elsewhere = daemon.home / "elsewhere"
-    elsewhere.mkdir()
-
-    def swap():
-        os.rmdir(folder)
-        os.symlink(elsewhere, folder)
-    return folder, swap
-
-
-def test_SBX_50_a_directory_swapped_for_a_link_while_the_name_is_waited_for_is_not_mounted(daemon, runtime, monkeypatch):
-    """Looked at once more right before the runtime is asked: what comes in between may take 30 s."""
-    p = daemon.open()
-    folder, swap = socket_of(daemon, p)
-    spec = {**SPEC, "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
-    real = daemon.svc.tied_elsewhere
-
-    def meanwhile(*args):
-        swap()
-        monkeypatch.setattr(daemon.svc, "tied_elsewhere", real)
-        return real(*args)
-    monkeypatch.setattr(daemon.svc, "tied_elsewhere", meanwhile)
-    assert folder in refused(lambda: p.register_container(spec))
-    assert runtime.there == {} and runtime.asked == [] and daemon.tied() == {}
-
-
-def test_SBX_50_one_the_agents_container_was_handed_is_looked_at_as_that_starts(daemon, runtime):
-    """pass_mount is asked minutes before: its hook, or another, may have put a link there since."""
-    p = daemon.open()
-    folder, swap = socket_of(daemon, p)
-    workload = {"name": "sandbox-abc123", "image": "claude-agent:x", "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
-    run = daemon.svc.runs[RUN]
-    swap()
-    with pytest.raises(sandbox_daemon.Error) as e:
-        daemon.svc.start_agents(run, workload)
-    assert e.value.kind == "refused" and folder in e.value.message and runtime.there == {} and daemon.tied() == {}
-
-
 def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_though_it_has_no_name_any_more(daemon, runtime):
     """dev-server's demo: another session may have built the image anew since, and its labels are the sandbox's. No other ID of that kind is."""
     p, agents, other = daemon.open(), "sha256:" + "a" * 64, "sha256:" + "b" * 64
@@ -378,6 +337,21 @@ def test_a_refused_sibling_pass_changes_nothing_of_what_the_plugin_hands_a_conta
     refused(lambda: p.client.call("sibling_pass", helper="pass_mount", args=["/etc", "/x", "ro"]))
     agent.client.call("turn")
     assert daemon.plugin("q").plugin_spec(["p"]) == ["env:A=1"]
+
+
+@pytest.mark.parametrize("place", ["sessions/runs/{run}/sockets/0", "credproxy/runs/{run}/up/siblings", "credproxy/runs/{run}/up/sandbox", ""])
+def test_SBX_50_no_path_of_the_host_is_mounted_not_even_where_a_runs_sockets_once_were(daemon, runtime, place):
+    """In the same words whether or not there is anything at it."""
+    p = daemon.open()
+    RunSandbox(token(daemon.home, f"agent:a@{RUN}"), daemon.env).turn("p", "Plugin 'p'")
+    path = daemon.home / ".local/state/claude-sandbox" / place.format(run=RUN)
+    mounts = [{"source": {"host_path": str(path)}, "target": "/x", "readonly": True}]
+    asks = (lambda: p.client.call("pass_mount", host_path=str(path), container_path="/x", mode="ro"), lambda: p.client.call("sibling_pass", helper="pass_mount", args=[str(path), "/x", "ro"]),
+            lambda: p.register_container({**SPEC, "mounts": mounts}), lambda: p.runtime("workload.run", {**SPEC, "mounts": mounts}))
+    said = [refused(ask) for ask in asks]
+    path.mkdir(parents=True, exist_ok=True)
+    assert [refused(ask) for ask in asks] == said and all(f"may not mount '{path}': no path of the host is its to mount" in one for one in said)
+    assert runtime.asked == [] and not daemon.tied()
 
 
 def test_SBX_43_the_words_are_the_ports_own_for_one_that_is_not_there():

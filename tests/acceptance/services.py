@@ -48,6 +48,7 @@ from __future__ import annotations
 import atexit
 import base64
 import contextlib
+import errno
 import fcntl
 import hashlib
 import hmac
@@ -776,8 +777,8 @@ class ServicesDocker:
                 try:
                     fake = made(*args, **how)
                     break
-                except FileExistsError:  # what a service still has the one before do was written into its directory as it was cleared away
-                    if tries == 99:
+                except OSError as e:  # what a service still has the one before do was written into its directory as it was cleared away, or it is just being started as it is written anew
+                    if tries == 99 or e.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.ETXTBSY):
                         raise
                     time.sleep(0.05)
             self.leads(self.engine, sb.env["DOCKER_HOST"].removeprefix("unix://"))

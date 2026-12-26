@@ -70,6 +70,8 @@
 (declare-const self-demo Bool)    ; the server is itself, as a session's demo, the run and port the Host names (WEB-25)
 (declare-const port-free Bool)    ; the server can open a port of its own for a demo (WEB-331)
 (declare-const published Bool)    ; a live session publishes the demo's run and port
+(declare-const left-over Bool)    ; none does yet, but the run was resumed after a crash and its demo of before is still listed (WEB-249's window)
+(declare-const demo-under Bool)   ; the name after <RUN_ID>-<port>. is one that --allow-host .<host> alone allows (WEB-122)
 ; What the server finds for a request for a run's VS Code: its server answers; the project's view has
 ; not declared it within 20 s; no run named, the plugin not enabled, or its server exits before it
 ; listens. That the run has no running session is `session-runs`' to say.
@@ -146,7 +148,10 @@
 
 (define-fun accepted () Bool
   (or (= hk hk-local) (and (= hk hk-machine) bind-other) (= hk hk-listed) (= hk hk-under) (and (= hk hk-demo) self-demo)))
-(define-fun relayed () Bool (and request (= hk hk-demo) (not self-demo)))   ; WEB-20, WEB-22, WEB-330, WEB-249: before the guard
+(assert (not (and left-over published)))
+(assert (=> demo-under (and (= hk hk-demo) allow-dot (not self-demo) (not subdomains))))   ; WEB-25 and serve-oauth.py know whole names alone
+(define-fun relayed () Bool   ; WEB-20, WEB-22, WEB-330, WEB-249: before the guard; a listed demo under WEB-122's names is the guard's to refuse
+  (and request (= hk hk-demo) (not self-demo) (not (and demo-under (or published left-over)))))
 (define-fun passes () Bool (and request (not relayed) accepted (not origin-bad)))
 
 (define-fun stop247 () Bool (or (not host-given) bad-arg tls-half))
@@ -173,7 +178,7 @@
 (outcome login (none) false)                                         ; the server's own login
 (outcome host-name (accepted refused) (and request (not relayed)))   ; the request's Host
 (outcome answer (r403 r502 r503 vscode) (and request (not relayed) (= path p-vscode))) ; the server's answer
-(outcome demo (relayed r502) relayed)                                ; a demo subdomain's request
+(outcome demo (relayed old-address r502) relayed)                                ; a demo subdomain's request
 (outcome demo-signin (same) false)                                  ; the demo's sign-in: the web UI's
 (outcome demo-cookies (signin-removed) false)                        ; the sign-in's cookies, for the demo
 (outcome demo-host-header (unchanged) false)
@@ -270,11 +275,12 @@
 (clause WEB-24@4dbc7065a00a (and relayed published) (demo-host-header unchanged))
 (clause WEB-25@c223470b64b7 (and request (= hk hk-demo) self-demo) (host-name accepted))
 (clause WEB-122@2523f43db0c8 (and request (= hk hk-under)) (host-name accepted))
-(clause WEB-249@c79ff7987c30 (and relayed (not published)) (demo r502))
-(clause WEB-330@d569dd194a74 (and relayed (not subdomains) published) (demo relayed))
+(clause WEB-249@1f9fbec1c689 (and relayed (not published) (not left-over)) (demo r502))
+(clause WEB-249@1f9fbec1c689 (and relayed left-over) (demo old-address))
+(clause WEB-330@8d9ae3b1cfea (and relayed (not subdomains) published) (demo relayed))   ; under WEB-122's names none: `relayed`, and SEC-75 refuses
 (clause WEB-331@a89a14df275b (and serving off-lo published port-free) (demo-port opened))
 (clause WEB-331@a89a14df275b (and serving off-lo published (not port-free)) (demo-port none))
-(not-modelled WEB-332@2e561cb27c35 "which address the page links a demo at, decided in the page: no outcome of the server")
+(not-modelled WEB-332@8d4784b2dbfd "which address the page links a demo at, decided in the page: no outcome of the server")
 (not-modelled WEB-26@8ea897ef5582 "where oauth2-proxy sends the user after signing in: oauth2-proxy's redirect, no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Claude sign-in state ------------------------------------------------------
@@ -332,7 +338,7 @@
 
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 
-(clause SEC-112@3792c060c1d4 (and relayed (not published)) (demo-own never))
+(clause SEC-112@e2144d414ebe (and relayed (not published)) (demo-own never))
 (clause WEB-22@185d366303bd (and relayed subdomains published) (demo relayed) (demo-cookies signin-removed))
 
 ; --- SECURITY.md: Web UI › VS Code -----------------------------------------------------------------------

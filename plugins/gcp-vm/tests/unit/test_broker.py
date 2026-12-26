@@ -682,16 +682,36 @@ def test_VM_73_a_credentials_service_that_refuses_is_logged_and_the_vm_kept(make
     assert b.vm and "handing over the agent's key failed: the credentials service does not answer" in capsys.readouterr().err
 
 
-def test_VM_73_the_token_comes_on_a_descriptor_never_the_command_line():
-    """SVC-32: --token-fd: the plugin's token read from it, for the credentials service's client and
-    the plugin data service's."""
-    r, w = os.pipe()
-    os.write(w, b"plugin:gcp-vm@abc123.mac\n")
-    os.close(w)
-    credentials, data = broker.services_of(r)
-    assert credentials.client.token == "plugin:gcp-vm@abc123.mac" and credentials.client.service == "credentials"
-    assert data.client.token == "plugin:gcp-vm@abc123.mac" and data.client.service == "plugin-data"
-    assert broker.services_of(-1) == (None, None)
+def test_a_broker_that_was_handed_no_token_or_no_secret_says_so_and_ends(monkeypatch, capsys):
+    monkeypatch.delenv("SANDBOX_HANDED", raising=False)
+    for token in ("", "plugin:gcp-vm@abc123.mac"):
+        monkeypatch.setenv("SANDBOX_SERVICE_TOKEN", token)
+        assert broker.main(["--port", "0", "--run-id", "abc123", "--project", "p", "--region", "r"]) == 2
+        assert "no token or no secret" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error, over", [(None, False), (broker.Error("refused", "its run is not open"), True), (broker.Error("failed", "not now"), False)])
+def test_VM_81_the_run_is_over_once_the_service_refuses_and_not_where_it_is_away(error, over):
+    class Data:
+        def runs(self):
+            if error is not None:
+                raise error
+            return {}
+    assert broker.closed(Data()) is over
+
+
+def test_VM_81_as_the_run_ends_the_vms_deletion_is_sent_before_any_service_is_told(make, gce):
+    """They may be gone by then, and each is waited for; the broker has 30 s."""
+    left = []
+
+    class Late(Service):
+        def remove(self, name):
+            left.append(list(gce.instances))
+    b = make(credentials=Late())
+    b.up()
+    left.clear()
+    b.down("the run ended", wait=False)
+    assert left == [[]] and b.vm is None
 
 
 def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):
@@ -712,8 +732,54 @@ def test_a_google_error_is_an_answer_not_a_crash(make, gce):
     assert b.handle({"op": "quota"}) == {"error": "gce", "message": "no permission"}
 
 
-def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, short_tmp):
-    """The socket: `ssh` answers ok and then relays bytes both ways; the connection counts while open."""
+SECRET = "5" * 64
+
+
+@pytest.fixture
+def serving(monkeypatch):
+    """serving(broker): its server, on a port of this machine's loopback: ask(line, more=b"") a connection, what was sent on it: the file of its answer."""
+    servers = []
+
+    def start(b):
+        monkeypatch.setattr(broker.Server, "server_bind", lambda self: (self.socket.bind(("127.0.0.1", 0)), setattr(self, "server_address", self.socket.getsockname()))[0])
+        server = broker.serve(b, 0, SECRET)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def ask(line):
+            c = socket.create_connection(server.server_address, 10)
+            c.sendall(line if isinstance(line, bytes) else json.dumps(line).encode() + b"\n")
+            return c
+        return ask
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("first", [{"op": "down"}, {"op": "down", "secret": None}, {"op": "down", "secret": ""}, {"op": "down", "secret": SECRET[:-1]}, {"op": "down", "secret": SECRET + "5"},
+                                   {"op": "down", "secret": "\u00e9"}, {"op": "down", "secret": 5}, [SECRET], b"no JSON\n", b"\xff\n", b"[" * 60000 + b"\n", b"\n"])
+def test_SEC_115_a_request_without_the_secret_is_ended_unanswered_and_carried_out_not(make, gce, serving, first):
+    b = make()
+    b.up()
+    with serving(b)(first) as c:
+        c.settimeout(10)
+        try:
+            said = c.recv(100)
+        except ConnectionResetError:
+            said = b""
+    assert said == b"" and gce.instances and b.vm
+
+
+def test_SEC_115_one_that_sends_nothing_is_not_waited_for_for_good(make, serving, monkeypatch):
+    monkeypatch.setattr(broker, "FIRST", 0.2)
+    with serving(make())(b"") as c:
+        c.settimeout(10)
+        assert c.recv(1) == b""
+
+
+def test_ssh_on_its_port_relays_to_the_vm_and_counts_the_connection(make, serving):
+    """Its port: `ssh` answers ok and then relays bytes both ways; the connection counts while open."""
     vm = socket.create_server(("127.0.0.1", 0))
     port = vm.getsockname()[1]
 
@@ -724,21 +790,12 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
         conn.close()
     threading.Thread(target=echo, daemon=True).start()
     b = make(ssh_port=port)
-    path = str(short_tmp / "vm.sock")
-    listening = socket.socket(socket.AF_UNIX)  # the sandbox service's, listening already (SBX-06)
-    listening.bind(path)
-    listening.listen(16)
-    server = broker.serve(b, listening)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ask = serving(b)
     try:
-        with socket.socket(socket.AF_UNIX) as c:
-            c.connect(path)
-            c.sendall(b'{"op": "ssh"}\n')
+        with ask({"op": "ssh", "secret": SECRET}) as c:
             assert json.loads(c.makefile("rb").readline()) == {"error": "no-vm", "message": "this sandbox has no VM: run `vm up` first"}
         b.up()
-        with socket.socket(socket.AF_UNIX) as c:
-            c.connect(path)
-            c.sendall(b'{"op": "ssh"}\n')
+        with ask({"op": "ssh", "secret": SECRET}) as c:
             f = c.makefile("rb")
             assert json.loads(f.readline()) == {"ok": True}
             c.sendall(b"hello")
@@ -749,10 +806,8 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
             if b.connections == 0:
                 break
             threading.Event().wait(0.02)
-        assert b.connections == 0  # its mode is the sandbox service's (0600, SBX-06): the broker makes no socket
+        assert b.connections == 0
     finally:
-        server.shutdown()
-        server.server_close()
         vm.close()
 
 

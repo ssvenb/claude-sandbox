@@ -56,7 +56,7 @@ def test_VM_109_start_while_a_start_runs_or_the_vm_is_up_starts_nothing(gcp, mcp
 def test_VM_127_start_and_status_with_no_broker_answering_say_so_and_start_nothing(gcp, mcp, short_tmp):
     """VM-127"""
     gcp.start()
-    agent = mcp(sock=short_tmp / "none.sock")
+    agent = mcp(broker=False)
     for tool in ("start", "status"):
         text, failed = agent.call(tool)
         assert failed and "broker" in text.lower(), (tool, text)

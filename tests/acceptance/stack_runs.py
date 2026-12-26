@@ -38,7 +38,6 @@ def register(api):
     api.on_exit(left)
 
 def start(run):
-    run.pass_socket("probe", "/run/probe")
     seen = {}
     for name, value in run.env.items():
         below = [os.path.join(at, f) for at, _, files in os.walk(value) for f in files] if value.startswith("/tmp/plan") and os.path.isdir(value) else []

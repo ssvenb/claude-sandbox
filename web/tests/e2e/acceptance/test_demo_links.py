@@ -5,6 +5,7 @@ place (acceptance/demos.py). The web UI is opened on loopback, behind a sign-in 
 What part 4.4 rests on (ARCHITECTURE.md, "To be shown first", step 1), a name under `localhost` leading a browser to this machine with no entry anywhere, is shown in Chromium, Firefox and
 WebKit as Playwright has them; so is the demo's link itself. Everything else is Chromium's, whose names the tests lead where they want them."""
 import errno
+import json
 import os
 import re
 import socket
@@ -160,11 +161,27 @@ def links(page, wanted: str, where: str = TAG) -> None:
     assert read() == wanted, f"WEB-332: opened at {page.url}, the web UI links the demo at {read()}, not {wanted}"
 
 
+# What a page's own server knows, as it says to the page: each of its sessions, with what it shows of it.
+KNOWS = """() => fetch('/api/state').then(r => r.json()).then(s => s.sessions.map(o => ({id: o.id, run_id: o.run_id, exit: o.exit, lost: o.lost, items: o.items})))"""
+
+
+def instead(page, tab) -> str:
+    """What the tab has in the demo's place: the server's answer (502 "no live session's demo has port …": it lost the demo since it showed the link; 502 with a connection's error: it did not reach the demo; 403: its guard refused the name), what it
+    answers a moment later, and what it says of its sessions."""
+    first = tab.inner_text("body")[:400]
+    try:
+        again = tab.reload()
+        then = f"{again.status if again else None} {tab.inner_text('body')[:400]}"
+        return f"{first!r}; asked again: {then!r}; the server's sessions: {json.dumps(page.evaluate(KNOWS))[:1500]}"
+    except sync_api.Error as e:
+        return f"{first!r}; asked again: {e}"
+
+
 def opens(page, demo, host: str, where: str = TAG):
     """A click on the link opens the demo, asked for by `host`, and a WebSocket of that page's reaches it."""
     tab = ui.opens_tab(page, lambda: page.click(where))
-    got = demos.demos_answer(tab.content())
-    assert got and got["says"] == demo.says and got["host"] == host, f"the link leads to {tab.url}, not to the demo: {tab.content()[:400]}"
+    got = demos.demos_answer(tab.content()) or {}
+    assert (got.get("says"), got.get("host")) == (demo.says, host), f"the link leads to {tab.url}, not to the demo: {instead(page, tab)}"
     assert tab.evaluate(ECHO) == f"{demo.says}: hello"
     return tab
 

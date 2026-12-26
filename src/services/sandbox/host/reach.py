@@ -1,5 +1,5 @@
 """Layer 3, the sandbox service, host side: what a run's plugins and its agent may not ask of the runtime port (ARCHITECTURE.md,
-What a plugin may ask): the names and labels by which the sandbox finds its own containers and images, and a path of the host.
+What a plugin may ask): the names and labels by which the sandbox finds its own containers and images.
 
     taken(name)                a container's name that is the sandbox's own to give (SBX-46)
     kept(labels)               the first of these labels ({name: value}) that the sandbox keeps for itself, or None (SBX-51)
@@ -7,18 +7,12 @@ What a plugin may ask): the names and labels by which the sandbox finds its own 
                                backend is asked. How a recipe is read is Docker's to say, and may change: what no image may have in
                                the end the daemon looks at once it is built (`given`), however the recipe came to it
     given(labels, …)           the first label of an image there is that the sandbox keeps for itself, or None
-    Sockets(state, run).has(path)    whether a path of the host leads to one of the run's directories of sockets (SBX-50):
-                               True or False, None where by its words alone it is a place elsewhere
 
-All goes by what was asked alone, but `has`, which looks at what is there and tells who asks nothing of it.
+All goes by what was asked alone.
 """
 from __future__ import annotations
 
-import contextlib
-import os
 import re
-import stat
-from pathlib import Path
 
 from services.interface import wire
 
@@ -134,42 +128,3 @@ def refused(op: str, args: dict) -> str | None:
     if label := labelled(recipe.removeprefix(MARK)):
         return f"recipe: it gives an image the label '{label}', which {'may be one' if '$' in label or label == '--' else 'is one'} the sandbox keeps for itself"
     return None
-
-
-class Sockets:
-    """The directories that hold the sockets made for the run `run` (a Run, services/interface), one each: those of pass_socket, this service's, under the
-    state directory `state`, from which on no link is followed."""
-
-    def __init__(self, state: Path, run):
-        self.state, self.way = state, [*run.dir.relative_to(state).parts, "sockets"]
-
-    def has(self, path: str) -> bool | None:
-        at = os.path.join(self.state, *self.way)
-        if os.path.normpath(path) != path or "\0" in path or not path.startswith(at + "/"):  # up by .., a doubled or a last slash; or elsewhere
-            return None
-        return leads(self.state, [*self.way, *path[len(at) + 1:].split("/")])
-
-
-@contextlib.contextmanager
-def entered(base: Path, parts):
-    """A descriptor of the directory `parts` under `base`, each on the way opened without following a link (SEC-120): OSError where one is no
-    directory."""
-    at = os.open(base, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        for part in parts:
-            inner = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
-            os.close(at)
-            at = inner
-        yield at
-    finally:
-        os.close(at)
-
-
-def leads(base: Path, parts: list, kinds=(stat.S_ISDIR, stat.S_ISSOCK)) -> bool:
-    """Whether `parts` under `base` is a directory or a socket (of `kinds`), reached through directories alone and no link."""
-    try:
-        with entered(base, parts[:-1]) as at:
-            mode = os.stat(parts[-1], dir_fd=at, follow_symlinks=False).st_mode
-            return any(kind(mode) for kind in kinds)
-    except OSError:
-        return False

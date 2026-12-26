@@ -108,13 +108,12 @@ def test_SEC_116_SEC_117_what_each_is_handed_is_in_its_secret_and_in_no_request(
     assert "hunter2" not in "".join(run.values()) + asked and not [t for t in (*run.values(), executor["token"]) if t in asked]
 
 
-def test_NET_04_the_executor_has_a_way_out_besides_and_the_directory_of_its_sockets(sb):
+def test_NET_04_SEC_111_the_executor_has_a_way_out_besides_and_nothing_of_the_host(sb):
     sid = sb.session()
     sb.open(sid)
     asked = sb.fake.workloads[sb.executor(sid)]["asked"]
     assert asked["networks"] == [{"name": f"{sid}-own"}, {"name": f"{sid}-own-out"}] and asked["host_services"] is True and sb.fake.networks[f"{sid}-own-out"]["outbound"] is True
-    folder = sb.svc.run_dir(RUN)
-    assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox", str(folder / "sockets")] and (folder / "sockets").stat().st_mode & 0o777 == 0o700
+    assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox"]
 
 
 def test_SBX_32_both_are_of_the_image_this_services_own_container_is_of_by_its_id(sb):

@@ -40,7 +40,8 @@ only then (SBX-26).
     runtime(op, args?)                  an operation of the runtime port (layer 2) on the user's own
                                         containers and images (SBX-11, SBX-12), those of PORT
     register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` or
-                                        `host_access` on a network of its own (NET-04, WEB-111): its name; removed as the run closes (SBX-14), before its job runs its
+                                        `host_access` on a network of its own (NET-04, WEB-111), and one that takes routes on another with the
+                                        credential proxy (NET-03): its name; removed as the run closes (SBX-14), before its job runs its
                                         on_exit hooks, or as the daemon starts again (SBX-15)
     start_process(name, command, files?, serves?)   the program `command` in a container of its own, tied to the run's session (SBX-38): its name. `files`: of the
                                         run's plan, {path in it: base64}; `serves`: the port at which it serves the agent (SBX-39). As the run closes
@@ -97,6 +98,7 @@ if __name__ == "__main__":  # as its container runs it: the core's packages, fro
 from common.host import Die, get_logger  # noqa: E402
 from orchestration.host.runtime import Overflow, PortError, Runtime, check  # noqa: E402
 from orchestration.host.storage import Storage  # noqa: E402
+from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOME, KIND, OF, PROCESS, RUN, SESSION, Contained, container, secret  # noqa: E402
@@ -241,6 +243,11 @@ GONE = "is there no more"
 def _ended(c: dict | None) -> str:
     """What has become of one of the runs' own containers, in words."""
     return GONE if c is None else f"ended with exit status {c['exit']}"
+
+
+def routed(spec: dict) -> bool:
+    """Whether a container beside the agent's takes routes: it has the file of a route set mounted (UPX-10)."""
+    return any(os.path.normpath(mount["target"]).startswith(f"{wire.ROUTES}/") for mount in spec.get("mounts") or [])
 
 
 def _listens(line: bytes) -> dict | None:
@@ -953,6 +960,9 @@ class Sandbox(Service):
     def end_jobs(self, run) -> None:
         """closing()'s: the run's job is still to run its exit hooks."""
 
+    def hang_up(self, run) -> None:
+        """_end()'s, for the same reason: they ask this service, and so may a plugin's process until it is gone."""
+
     def closing(self, run) -> None:
         """SBX-04: the run's job told (exit_wait answers, run.closed set), its executor told to kill it 60 s after (SBX-05);
         its page servers and commands ended at once (SBX-24)."""
@@ -999,6 +1009,7 @@ class Sandbox(Service):
                     del self.ended[run.id]
             ended.set()  # nobody who closes the run waits for a process that hangs: a run opened again does, and its networks (SBX-26, NET-07)
             run.gone.wait()
+            Service.hang_up(self, run)
             with self.lock:
                 if self.ending.get(run.id) is run:
                     del self.ending[run.id]
@@ -1487,8 +1498,8 @@ class Sandbox(Service):
 
     def _its_own(self, call, what: str, workload: dict) -> None:
         """A container a plugin or the agent starts has no name and no label by which the sandbox finds its own (SBX-46, SBX-51), names no network,
-        which is the service's to give (SBX-40, NET-04), and mounts no volume or secret but what it was handed (SBX-42), and no path of the host but
-        its run's sockets, until part 4.4 takes those away (SBX-50)."""
+        which is the service's to give (SBX-40, NET-04), and mounts no volume or secret but what it was handed (SBX-42), and no path of the host, of which
+        none is a run's any more (SBX-50)."""
         if reach.taken(workload["name"]):
             raise self._not_theirs(what, workload["name"])
         if label := reach.kept(workload.get("labels")):
@@ -1501,20 +1512,21 @@ class Sandbox(Service):
             if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
                 continue
             if "host_path" in source:
-                raise self._no_socket(call, what, source["host_path"])
+                raise self._not_the_hosts(call, what, source["host_path"])
             raise Error("refused", f"{what}: mounts: {who(call)} was not handed '{source.get('volume') or source.get('secret')}'"
                                    f"{' to write to' if self.own.mounts(call.run, call.caller, source, True) else ''}")
 
     @staticmethod
-    def _no_socket(call, what: str, path: str) -> Error:
+    def _not_the_hosts(call, what: str, path: str) -> Error:
         """SBX-50: in the same words whether there is anything at the path or not."""
-        return Error("refused", f"{what}: mounts: {who(call)} may not mount '{path}': it is no directory of its run's sockets")
+        return Error("refused", f"{what}: mounts: {who(call)} may not mount '{path}': no path of the host is its to mount")
 
     def register_container(self, call, spec):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
         daemon meanwhile it is removed with it; the one of its name the caller registered before removed
         before. SBX-16: none for a session that has ended, or ends as it starts. With `outbound` it is on a network of its
-        own that leads out (NET-04), with `host_access` on one that only the host's processes reach it on (WEB-111, RTM-08), else on none."""
+        own that leads out (NET-04), with `host_access` on one that only the host's processes reach it on (WEB-111, RTM-08); one that takes routes on one
+        with the credential proxy too (NET-03), which it calls with its own token (SBX-36); any other on none."""
         run, who_ = call.run, call.caller.identity
         if run is None:
             raise Error("refused", f"{who_} may not call register_container: it is no run's")
@@ -1542,21 +1554,31 @@ class Sandbox(Service):
                 self._removed(before)
             else:
                 self._name(run, name, who_, self._not_theirs("register_container", name), over)
-            networks = {}
-            if any(ways.values()):
-                try:
-                    networks = {"networks": [{"name": self.own.network(run, name, **ways)}]}
-                except Error:
-                    self._unname(run, name)
-                    raise
+            made: list = []
             try:
-                self._start(run, name, {"by": who_}, {**spec, **networks}, over)
+                self._start(run, name, {"by": who_}, self._connected(run, name, spec, ways, over, made), over)
             except Error:
-                if networks:
-                    with contextlib.suppress(Error):
-                        self._ask("network.remove", networks["networks"][0])
+                self._unname(run, name)
+                for network in made:
+                    with contextlib.suppress(Error):  # the session's end removes it (contained.clear)
+                        self._ask("network.remove", {"name": network})
                 raise
         return name
+
+    def _connected(self, run, name: str, spec: dict, ways: dict, over: Error, made: list) -> dict:
+        """The container's workload with its networks, each in `made` too, and, where it takes routes, what it calls the credential proxy with."""
+        sid = run.state["session"]
+        with self.turn_of(f"session {sid}"):  # what is made here the session's end finds, or it was before
+            if run.closed.is_set():
+                raise over
+            if any(ways.values()):
+                made.append(self.own.network(run, name, **ways))
+            if routed(spec):
+                kind = self.own.kind(name, "-routes")
+                made.append(f"{sid}-{kind}")  # before it is: one the credential proxy cannot be put on is there
+                own = self.contained.siblings(sid, run.id, kind)
+                spec = {**spec, "env": {**(spec.get("env") or {}), **own["env"]}, "mounts": [*spec["mounts"], own["mount"]]}
+        return {**spec, **({"networks": [{"name": network} for network in made]} if made else {})}
 
     def start_process(self, call, name, command, files=None, serves=None):
         """SBX-38: a program of a plugin's in a container of its own, tied to the run's session first, with its secret, so that whatever becomes of this daemon meanwhile
@@ -1811,17 +1833,9 @@ class Sandbox(Service):
                 helpers.pass_value(name, value)
 
     def pass_mount(self, call, host_path, container_path, mode="rw"):
-        """SBX-50: a directory of the run's sockets, mounted in the run's container."""
-        run, spec = self._run(call, "pass_mount")
-        with run.lock:
-            if not self.own.sockets(run, host_path):
-                raise self._no_socket(call, "pass_mount", host_path)
-            try:
-                Passing(spec, who(call), run.args["env"]).pass_mount(host_path, container_path, mode)
-            except Die as e:
-                raise Error("bad_request", str(e)) from None
-            self._keep(run, spec)
-        return None
+        """SBX-50: no directory of the host is a run's to mount; step 6 of part 4.4 takes the op away."""
+        self._run(call, "pass_mount")
+        raise self._not_the_hosts(call, "pass_mount", host_path)
 
     @staticmethod
     def _directory(call, container_dir: str) -> str:

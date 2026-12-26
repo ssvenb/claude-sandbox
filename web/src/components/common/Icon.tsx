@@ -38,7 +38,6 @@ const ICONS = {
   // About it: an i in a ring (a window's details, WEB-322).
   info: { body: <>{stroke('M10 9.2v4.8M10 6.3v.01', 2)}<circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" strokeWidth="1.8" /></> },
   more: { body: <g fill="currentColor"><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></g> },
-  sync: { body: stroke('M16 10a6 6 0 0 1-10.6 3.9M4 10a6 6 0 0 1 10.6-3.9M15 2.5v3.8h-3.8M5 17.5v-3.8h3.8', 1.8) },
   clip: { body: stroke('M15.5 9.5 9.6 15.4a3.5 3.5 0 0 1-5-5l6.4-6.4a2.3 2.3 0 0 1 3.3 3.3L7.9 13.7a1.2 1.2 0 0 1-1.7-1.7L12 6.2', 1.8) },
   send: { body: stroke('M10 16V4M4.5 9.5 10 4l5.5 5.5', 2.2) },
   // Down into a tray: what goes on below, out of the way.

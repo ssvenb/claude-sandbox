@@ -1,7 +1,6 @@
 """src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-50, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
 acceptance tests' (test_plugin_reach.py)."""
 import time
-import types
 
 import pytest
 
@@ -111,17 +110,3 @@ def test_a_recipe_made_to_take_long_does_not(recipe):
     began = time.monotonic()
     reach.refused("image.build", {"name": "claude-sandbox-x", "recipe": recipe})
     assert time.monotonic() - began < 10
-
-
-# --- SBX-50 ---------------------------------------------------------------------------------------------------------------------
-
-def test_the_directories_of_a_runs_route_sockets_and_nothing_beside_them(tmp_path):
-    """By the path as it is written: the service's container has them not, and the broker looks (SEC-118)."""
-    state = tmp_path / "state"
-    has = reach.Sockets(state, types.SimpleNamespace(id=RUN)).has
-    routes = f"{state}/credproxy/runs/{RUN}"
-    for path in (f"{routes}/net-1/siblings", f"{routes}/net-1/sandbox", f"{routes}/net-1/sandbox/a.sock"):
-        assert has(path) is True, path
-    for path in (routes, f"{routes}/net-1", f"{routes}/net-1/routes.json", f"{routes}-2/net-1/sandbox", f"{routes}/net-1/sandbox/", f"{routes}/./net-1/sandbox", f"{routes}/net-1/sandbox\0",
-                 f"{routes}/net-1/sandbox/../../../x", f"{state}/sessions/runs/{RUN}/sockets/0", f"{state}/delegation/run-{RUN}", str(state), "", "net-1/sandbox"):
-        assert has(path) is False, path

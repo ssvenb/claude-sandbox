@@ -49,9 +49,9 @@ def test_ca_certs_says_the_files_it_skips_on_one_line(sb, ca_dir):
 
 
 def test_ca_certs_takes_what_the_directorys_glob_does(sb, ca_dir):
-    """As a shell's `*` does: no hidden file, no subdirectory, every certificate in name order."""
+    """As a shell's `*` does: no hidden file, no subdirectory, every certificate in name order; and nothing is said of what it leaves out."""
     (ca_dir / ".hidden").write_text("not a certificate")
     (ca_dir / "sub").mkdir()
     run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
-    assert run.err == "" and run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
+    assert "ca-certs" not in run.err and run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
     assert run.builds["EXTRA_CA_CERTS"].endswith("-----END CERTIFICATE-----\n")

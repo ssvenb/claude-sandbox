@@ -103,6 +103,13 @@
   .control > .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .control > .state.ok::before { color: var(--ok); }
   .control > .state.fail::before { color: var(--fail); }
+  .control > .error { margin: 0; color: var(--fail); font-size: 13px; }
+  /* The commands that update the server, to be copied, and what to know of them. */
+  .update { min-width: 0; font-size: 13px; }
+  .update .code { display: flex; flex-direction: row-reverse; align-items: start; gap: 10px; margin: 0 0 8px; }
+  .update pre { flex: 1; min-width: 0; margin: 0; padding: 8px 12px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 10px;
+                background: var(--sunk); line-height: 1.55; }
+  .update p { margin: 0; color: var(--muted); }
   /* A description: behind an ⓘ, in a view of its own beside it. */
   .info { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; border-color: var(--rule); color: var(--muted);
           font: italic 600 11px/1 Georgia, serif; }

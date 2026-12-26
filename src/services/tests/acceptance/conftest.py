@@ -194,6 +194,15 @@ def sandbox(home):
 
 
 @pytest.fixture
+def sandbox_on_docker(home):
+    """The same over this machine's own Docker, for what a stand-in cannot show."""
+    from acceptance.services import SANDBOX
+    d = _service(home, SANDBOX)
+    yield d
+    d.stop()
+
+
+@pytest.fixture
 def agent_service(home):
     """The agent service's daemon in `home`, answering (src/services/agent, its directory `agent`);
     not started where the checkout has no service.json."""

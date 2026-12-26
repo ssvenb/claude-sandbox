@@ -53,7 +53,7 @@ def serve(made):
     env = dict(e.split("=", 1) for e in made["Env"])
     # Where the container's directory of its socket is on the host; a socket's address has room for 107 bytes.
     place, name = os.path.split(env["WEB_SOCKET"])
-    place = next((b.split(":")[0] for b in made["HostConfig"]["Binds"] if b.split(":")[1] == place), place)
+    place = next((b.split(":")[0] for b in (made.get("HostConfig") or {}).get("Binds") or () if b.split(":")[1] == place), place)
     s = socket.socket(socket.AF_UNIX)
     s.bind("/proc/self/fd/%d/%s.n" % (os.open(place, os.O_RDONLY | os.O_DIRECTORY), name))
     s.listen()

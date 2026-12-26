@@ -212,7 +212,7 @@ def chain():
 
 def log(**what):
     with open(os.environ["LOG"], "a") as f:
-        f.write(json.dumps({"pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "time": time.time(),
+        f.write(json.dumps({"pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "time": time.monotonic(),
                             **what}) + "\\n")
 
 def identity(run):
@@ -391,7 +391,7 @@ def test_SBX_04_SVC_34_the_runs_process_killed_the_job_runs_its_on_exit_hooks_al
         assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90), "the run never started"
         [start] = entries(cred.log(), "start")
         assert start["pid"] != proc.pid, "SBX-01: the hooks ran in the run's own process"
-        killed = time.time()
+        killed = time.monotonic()
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate(timeout=30)
         assert until(lambda: entries(cred.log(), "exit"), 40), "SBX-04: no on_exit hook ran once the run's process was killed"
@@ -426,7 +426,7 @@ def test_SBX_05_on_exit_hooks_not_done_in_60_s_have_the_job_killed_with_what_it_
         assert ended["pid"] == start["pid"] != proc.pid, "SBX-04: on_exit ran outside the run's job"
         assert until(lambda: not alive(ended["pid"]) and not alive(ended["child"]), 80, 0.5), \
             "SBX-05: the job or what its hook started still runs 80 s after on_exit began"
-        assert time.time() - ended["time"] > 50, "SBX-05: the on_exit hooks had not their 60 s"
+        assert time.monotonic() - ended["time"] > 50, "SBX-05: the on_exit hooks had not their 60 s"
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -475,7 +475,7 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
         [start] = entries(cred.log(), "start")
         assert start["pid"] != proc.pid and proc.pid not in start["chain"], \
             "SBX-01: the hook ran in the run's own process, not its job"
-        sent = time.time()
+        sent = time.monotonic()
         os.kill(proc.pid, sig)
         assert until(lambda: entries(cred.log(), "exited"), 20), "PLG-41: the on_exit hooks never ran"
         [ended] = entries(cred.log(), "exit")
@@ -483,7 +483,7 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
         assert ended["pid"] == start["pid"], "SBX-04: on_exit ran outside the run's job"
         assert ended["time"] - sent < 5, f"PLG-41: on_exit began {ended['time'] - sent:.1f} s after the signal"
         assert until(lambda: proc.poll() is not None and not alive(start["pid"]), 10), "PLG-42: the run or its job still runs"
-        assert time.time() - exited["time"] < 7, "PLG-42"
+        assert time.monotonic() - exited["time"] < 7, "PLG-42"
     finally:
         hold.touch()
         if proc.poll() is None:

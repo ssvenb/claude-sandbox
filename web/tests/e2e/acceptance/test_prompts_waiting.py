@@ -26,7 +26,7 @@ def chat(board):
     notes = sandbox / "bridge.notes"
     # What a session's process is there (runs.command()): the bridge, whatever its arguments.
     main = sandbox / "src/interfaces/driver/host/__main__.py"
-    main.write_text(f"#!{sys.executable}\nimport os\nos.execv({sys.executable!r}, [{sys.executable!r}, '-I', {str(REPO / 'tests/acceptance/bridge.py')!r}, {str(notes)!r}, '{{}}'])\n")
+    main.write_text(f"#!{sys.executable}\nimport os\nos.execv({sys.executable!r}, [{sys.executable!r}, '-I', {str(REPO / 'tests/acceptance/bridge.py')!r}, {str(notes)!r}])\n")
     s = board.resume()
     tab = board.context.new_page()
     tab.goto(f"{board.base.rstrip('/')}/chat#{s['id']}")

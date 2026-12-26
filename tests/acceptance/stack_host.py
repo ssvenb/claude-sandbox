@@ -26,6 +26,7 @@ depends on is there, and `docker` where a package's scripts look for it.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -106,9 +107,15 @@ EARLIER = {"the first step of part 4.3b2": "56ba011b7928c5e5580da1b4f1e607094c27
 def earlier(commit: str) -> bytes:
     """What the sandbox was at that commit, as a tar, fetched where this clone's history does not reach it (a pull request's in CI has one commit)."""
     git = ["git", "-C", str(REPO)]
-    if subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode:
-        done = subprocess.run([*git, "fetch", "--quiet", "--no-tags", "--depth", "1", "origin", commit], capture_output=True, text=True, timeout=300)
-        if done.returncode:
+
+    def there() -> bool:
+        return subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode == 0
+    with open(Path(tempfile.gettempdir()) / f"claude-sandbox-test-earlier-{os.getuid()}", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # git fetches for one at a time, and the tests run side by side
+        # One commit alone into a clone that is cut short already; a whole one, a developer's, is not to become such.
+        cut = subprocess.run([*git, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True).stdout.strip() == "true"
+        done = None if there() else subprocess.run([*git, "fetch", "--quiet", "--no-tags", *(["--depth", "1"] if cut else []), "origin", commit], capture_output=True, text=True, timeout=300)
+        if done is not None and done.returncode:
             assert not os.environ.get("CI"), f"the earlier version {commit} could not be fetched: {done.stderr}"
             pytest.skip(f"the earlier version {commit} is not in this clone, and could not be fetched: {done.stderr.strip()}")
     return subprocess.run([*git, "archive", commit, "--", ".", ":(exclude)lab", ":(exclude)research", ":(exclude)web"], capture_output=True, check=True).stdout

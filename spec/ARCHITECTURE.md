@@ -1333,7 +1333,7 @@ flowchart LR
 | Why does a driver not ask the user's executor itself? | it listens nowhere and is no service. The sandbox service has it as an executor already, and run.sh reaches that service alone. So `plan` and `settings` are its jobs |
 
 <a id="the-steps-of-stage-5"></a>
-**The steps of stage 5**, with their requirements, are in [REQUIREMENTS.md](REQUIREMENTS.md#stage-5-of-the-restructuring-in-twelve-steps). What stands between them for a while:
+**The steps of stage 5**, with their requirements, are in [REQUIREMENTS.md](REQUIREMENTS.md#stage-5-of-the-restructuring-in-thirteen-steps). What stands between them for a while:
 
 | Step | Until which step | What still holds |
 |---|---|---|
@@ -1345,7 +1345,7 @@ flowchart LR
 | 5.9 | 5.10 | no Google sign-in: `serve-oauth.py` has no web UI server on the host to put itself in front of. Whoever needs it waits for 5.10 |
 | 5.9 | 5.12 | the runtime port and the broker still know `host_access`, which nobody asks for any more |
 
-5.12 is last, since it removes what the others stand on: with it come the checks that keep a port, a user unit or a mount of the home from coming back (STK-14).
+5.12 is the last of those that change an installation, since it removes what the others stand on (5.13, the image that CI pushes, changes none and may come at any time): with it come the checks that keep a port, a user unit or a mount of the home from coming back (STK-14).
 
 <a id="the-update-to-stage-5"></a>
 **The update to stage 5** from the default branch's version is one update for the whole restructuring: `sudo ./install-host.sh --user NAME`, then `./install.sh`. The sessions end once, [as built in part 4.3b2](#the-update-to-part-43b2), whose steps these are, with the drivers' units among those removed and the copy before `stack.up` starts anything:
@@ -1407,13 +1407,17 @@ An outline, no requirements yet, so that stage 5 builds nothing that stands in i
 | the settings and the projects as files of the home | kept by the sandbox, edited through the web UI and the command line; imported once | the job `settings` has the reading, the checks and the saving in one place |
 | the user's executor, for what opens a file of the home | removed once nothing does. What it runs beside that, plugin and agent code without a run, needs an executor still, with nothing of the user's mounted | its jobs name kinds, not files |
 | install.sh's `mounts`, `--mount` | gone with it | an option of the stack among others, not a line of the compose file |
-| the images built on the host from a checkout | pulled from a registry; built in CI | nothing in a container names the checkout; the pages are built in the image (STK-05), the version is the image's |
-| the host image made for one user (name, uid, home, the host's certificates) | one image for everybody: what is the host's is handed to the container as it starts | the volume and the secrets are the uid's, not the image's |
+| the images built on the host from a checkout | the host image pulled from the registry by the compose file, with no checkout | CI builds and pushes it already, as `ghcr.io/<owner>/claude-sandbox-host`, under its commit and, for the newest, `main`, wherever what it is built from has changed (step 5.13: CI-32, CI-33, CI-41); nothing in a container names the checkout; the pages are built in the image (STK-05), the version is the image's |
+| the host image made for one user (name, uid, home, the host's certificates) | one image for everybody: what is the host's is handed to the container as it starts | the image CI pushes has a user of nobody's and no host's certificates (CI-32); the volume and the secrets are the uid's, not the image's |
 | the runs' own logs read through the journal, which drops lines in a burst | through Docker's own log driver | `workload.log` hides which it is |
 
 **Open**, for stage 6 to settle:
 
-- **Where CI puts the images** for the pull. The repository's own container registry is the likely place; nobody has decided it. With it: whether a pull needs a login, and how an image is tied to the commit it was built from.
+- **Whether the image in the registry is public or private**: the user decides, and with it whether a pull needs a login. CI-32 to CI-42 hold for both. To be cleared before it is public: from step 5.3 on the image holds claude's command line program, which is not the sandbox's own to pass on.
+- **Which image belongs to a commit that has none of its own**, since nothing its image is built from had changed (CI-41): the one of the last commit before it that has one, which `main` names for the default branch's head.
+- **When the image gets Debian's newer packages**: they are no input that CI compares (CI-40), so an image stays as it was built until something else changes, such as the recipe's pinned base image.
+- **Which platforms** the image is pushed for beside `linux/amd64`, the only one so far (CI-32): a host with an ARM processor has to go on building its own.
+- **What becomes of VS Code's image**, which its plugin has built on the machine (CI-37): it holds Microsoft's server, so the same question comes before it is pushed anywhere.
 - **What becomes of the agent's image**, which is built for each project with the tools that project names (INST-33): a base from the registry with the project's own layer built on the host, or everything on the host as now.
 - **How the settings are edited from the command line**, and whether files can still be kept in a repository of the user's and imported again.
 - **A database** in place of the file backend may come later through the storage port. Nothing of stage 5 or 6 waits for it, and none is planned.

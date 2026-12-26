@@ -15,6 +15,7 @@ from acceptance.stack_runs import Runs, container, inside, lay_out, names
 from acceptance.test_stack_demo import asked
 
 PORT = 8792  # the web UI server's, on the test's own host
+LISTENS = 8099  # what a test has the agent's container listen at
 PAGE = "X-Claude-Sandbox-Page"
 WHERE = """import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")
@@ -150,8 +151,11 @@ def test_WEB_111_NET_05_vs_codes_container_reaches_no_other_and_none_reaches_it(
     ports = {f"claude-sandbox-{service}-1": port for service, port in PORTS.items()}
     services = [f"{a}:{port}" for name, port in ports.items() for a in others.get(name, ())]
     assert services and json.loads(host.python(REACHED, *services))["reached"], f"the check itself: this host reaches no service at {services}"
+    host.docker("exec", "--detach", s.agent, "python3", "-m", "http.server", str(LISTENS))  # the stand-in for the agent listens nowhere
+    agents = [f"{a}:{LISTENS}" for a in others[s.agent]]
+    assert host.until(lambda: json.loads(host.python(REACHED, *agents))["reached"], 60), f"the check itself: this host does not reach the agent's container at any of {agents}"
     outside = host.sh("hostname -I").split()[0]
-    found = inside(host, s.name, REACHED, *services, *(f"{a}:22" for a in others.get(s.agent, ())), f"{outside}:{PORT}", *(f"{service}:{port}" for service, port in PORTS.items()))
+    found = inside(host, s.name, REACHED, *services, *agents, f"{outside}:{PORT}", *(f"{service}:{port}" for service, port in PORTS.items()))
     assert found["reached"] == [] and "00000000" not in found["routes"], f"WEB-111: VS Code's container has a way to {found}"
     at = f"{s.where['host']}:{s.where['port']}"
     assert json.loads(host.python(REACHED, at))["reached"] == [at], "RTM-08: the host does not reach it"

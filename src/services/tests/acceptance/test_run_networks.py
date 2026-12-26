@@ -243,7 +243,8 @@ def test_SBX_13_WEB_111_a_container_with_host_access_is_reached_by_the_host_and_
         assert any(real_docker.reach(a, 8000) for a in beside), "the check itself: the others do not listen"
         assert not [a for a in beside if connects(run.page, a)], "WEB-111: it reaches another container"
         out = {n["Gateway"] for a in of(run.agent) for n in real_docker.network(a)["IPAM"]["Config"] if n.get("Gateway")}  # an isolated one has none
-        assert out and not [a for a in out if connects(run.page, a, here.port)], "WEB-111: it has a way out"
+        assert out and all(connects(run.agent, a, here.port) == "outside" for a in out), f"the check itself: who has a way out does not reach this machine at {out}"
+        assert not [a for a in out if connects(run.page, a, here.port)], "WEB-111: it has a way out"
     run.stop()
     assert until(lambda: net not in real_docker.networks(), 30), f"NET-07: {net} is there still"
 

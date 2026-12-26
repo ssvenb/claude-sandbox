@@ -16,7 +16,7 @@ from support.harness import REPO
 from common.host import get_logger
 from orchestration.host import Failed, NotFound, Refused
 from services.interface.wire import Error
-from services.sandbox.host import planned, sandbox
+from services.sandbox.host import sandbox
 from services.sandbox.host.spec import Spec
 
 ENV = {"AGENT": "claude", "AGENT_VERSION": "1.2", "ENABLED_PLUGINS": "demo", "PROJECT_CONFIG_FILE": "/settings/projects/app.json", "RUN_ID": "0a1b2c",
@@ -366,35 +366,3 @@ def test_one_who_asks_while_another_does_goes_on_once_that_one_is_over(service):
     second.until(lambda: len(service.attachments) == 2)
     assert service.names().count("run") == 1
     second.gone.set()
-
-
-# --- a run's plan's files (planned.py) -----------------------------------------------------------------------------------
-
-def test_USR_03_a_plan_s_files_are_laid_out_for_the_user_alone(tmp_path):
-    data = base64.b64encode(b"\x00secret").decode()
-    where, env = planned.lay(tmp_path, {"files": [{"path": "settings/auth.json", "data": data}, {"path": "host/D/a/b", "data": data}],
-                                        "paths": {"SANDBOX_SETTINGS_DIR": "settings", "D": "host/D", "EMPTY": "host/EMPTY"}})
-    assert where == str(tmp_path / "plan") and env == {n: f"{where}/{p}" for n, p in (("SANDBOX_SETTINGS_DIR", "settings"), ("D", "host/D"), ("EMPTY", "host/EMPTY"))}
-    assert (Path(where) / "host/D/a/b").read_bytes() == b"\x00secret" and Path(env["EMPTY"]).is_dir()
-    assert {p.stat().st_mode & 0o777 for p in Path(where).rglob("*") if p.is_file()} == {0o600}
-    assert {p.stat().st_mode & 0o777 for p in [Path(where), *Path(where).rglob("*")] if p.is_dir()} == {0o700}
-
-
-@pytest.mark.parametrize("plan", [
-    {"files": [{"path": "../x", "data": ""}]}, {"files": [{"path": "/etc/x", "data": ""}]}, {"paths": {"A": "a/../../b"}}, {"files": [{"path": "a", "data": "hunter2!"}]},
-    {"files": [{"path": "a", "data": ""}, {"path": "a", "data": ""}]}, {"files": ["x"]}])
-def test_a_plan_that_is_none_is_refused_leaving_nothing_and_saying_no_content(tmp_path, plan):
-    with pytest.raises(Error) as refused:
-        planned.lay(tmp_path, plan)
-    assert list(tmp_path.iterdir()) == [] and "hunter2" not in refused.value.message
-
-
-def test_SBX_26_a_plan_waits_for_that_of_the_run_before_to_go(tmp_path):
-    run = tmp_path / "one"
-    run.mkdir()
-    planned.lay(run, {"files": [{"path": "old", "data": ""}]})
-    where, _ = planned.lay(run, {"files": [{"path": "new", "data": ""}]}, waits=True)
-    assert [p.name for p in Path(where).iterdir()] == ["old"]
-    planned.drop(run)
-    planned.take(run)
-    assert [p.name for p in Path(where).iterdir()] == ["new"] and planned.left(tmp_path) == ["one"]

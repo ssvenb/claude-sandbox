@@ -1,0 +1,367 @@
+"""The runs' own containers (SBX-32 to SBX-35, SBX-49, NET-01, NET-04, NET-06, NET-07): src/services/sandbox/host/contained.py and what the daemon does by them, in this process, over a
+runtime of the test's (support/runtime.py); the holders and the executors are the test's too. What the containers are on a real Docker: tests/acceptance/test_stack_runs*.py."""
+import base64
+import json
+import os
+import socket
+import sys
+import types
+
+import pytest
+from support.poll import until
+from support.runtime import Fake
+
+from acceptance.services import Executor, Hold, address_of, greeted, token
+from interfaces.service.host.client import Error
+from interfaces.service.host.sandbox import Client, RunSandbox
+from services.interface import wire
+from services.sandbox.host import contained, daemon as sandbox_daemon
+
+RID, KEY = "0a1b2c", "p/0a1b2c"
+RUN = sandbox_daemon.held.run_of(KEY, RID)
+ARGV = ["/opt/venv/bin/python", "/opt/claude-sandbox/run.py", "--chat"]
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+PLAN = {"run": {"id": RUN}, "paths": {"S": "settings"}, "files": [{"path": "settings/auth.json", "data": b64("hunter2")}], "user": {}, "follow": []}
+
+
+@pytest.fixture
+def sb(home, env, serve, monkeypatch):
+    """`.start()` a daemon (the next one, on the same runtime); `.session(…)` one started, its container there; `.hold(s)` its holder connected; `.open(s)` its run opened, with an executor;
+    `.fake` the runtime; `.own(s)`, `.executor(s)` the names of its containers."""
+    monkeypatch.setattr(sandbox_daemon, "WORD", 0.1)
+    monkeypatch.setattr(sandbox_daemon, "UNTIE", 0.1)
+    monkeypatch.setattr(contained, "AGAIN", 0.05)
+    s, wires = types.SimpleNamespace(home=home, env=env, client=Client(env), driver=RunSandbox(None, env), fake=None), []
+
+    def start(answers=True, **more):
+        service = sandbox_daemon.Sandbox()
+        if s.fake is not None:
+            s.svc.stop()
+        s.svc = service
+        real = Fake.__init__
+
+        def init(self, service_):
+            real(self, service_)
+            None if answers else self.up.clear()
+        monkeypatch.setattr(Fake, "__init__", init)
+        serve(service, fake=s.fake, **more)
+        s.fake = service.fake
+        return service
+
+    def session(ui="chat", argv=ARGV, up=True, **more):
+        sid = s.client.start(argv=argv, ui=ui, run_id=RID, key=KEY, **more)["session"]["id"]
+        until(lambda: not up or s.own(sid) in s.fake.workloads)
+        return sid
+
+    def hold(sid, end=0):
+        wires.append(greeted(address_of(home, "sandbox"), token(home, f"holder@{sid}")))
+        assert "ok" in wires[-1].call("hold_session", {"session": sid, "end": end})
+        return wires[-1]
+
+    def open_(sid, **more):
+        s.driver.open_run(RUN, {"RUN_ID": RID}, plugins=[], agent="a", executor=["/executor"], session=sid, **more)
+        wires.append(Hold(home, RUN, "sandbox").ok())
+        wires[-1].close = wires[-1].let_go
+        return wires[-1]
+
+    def executor(running=None):
+        wires.append(Executor(home, "sandbox", f"executor@{RUN}", running).ok())
+        return wires[-1]
+    s.start, s.session, s.hold, s.open, s.executes = start, session, hold, open_, executor
+    s.own, s.executor = (lambda sid: f"claude-sandbox-run-{sid}"), (lambda sid: f"claude-sandbox-executor-{sid}")
+    s.get = lambda sid: s.client.get(sid)
+    s.said = lambda sid: "\n".join(e["text"] for e in s.client.snapshot(sid)["events"] if e["type"] == "boot")
+    s.over = lambda sid: until(lambda: s.get(sid)["exit"] is not None)
+    s.secrets = lambda: sorted(p.name for p in (home / wire.STATE / "sessions/secrets").glob("*"))
+    start()
+    yield s
+    for one in wires:
+        one.close()
+
+
+# --- what each is, and is handed ---------------------------------------------------------------------------------
+
+def test_SBX_32_a_session_starts_a_container_of_its_own_whose_program_is_its_holder(sb):
+    sid = sb.session(ui="terminal", size=[30, 100], plan=PLAN)
+    asked = sb.fake.workloads[sb.own(sid)]["asked"]
+    assert [asked["command"], *asked["args"]] == [sys.executable, str(sandbox_daemon.HOLDER), sid, "--pty", "30x100", "--", *ARGV] and sandbox_daemon.HOLDER.is_file()
+    assert (asked["user"], asked["unprivileged"], asked["reaper"], asked["host_services"]) == (f"{os.getuid()}:{os.getgid()}", True, True, False) and "features" not in asked
+    assert asked["mounts"] == [{"source": {"secret": f"sandbox/{sid}-run"}, "target": "/run/claude-sandbox", "readonly": True}]
+    assert asked["env"] == {"HOME": str(sb.home), wire.ADDRESSES: wire.named(), "SANDBOX_HANDED": "/run/claude-sandbox", "SANDBOX_SESSION": sid}
+    assert (asked["labels"]["claude-sandbox.kind"], asked["labels"]["claude-sandbox.session"], asked["labels"]["claude-sandbox.run"]) == ("run", sid, RUN)
+    assert asked["networks"] == [{"name": f"{sid}-own"}] and sb.fake.networks[f"{sid}-own"]["outbound"] is False
+
+
+def test_SEC_116_SEC_117_what_each_is_handed_is_in_its_secret_and_in_no_request(sb):
+    sid = sb.session(plan=PLAN)
+    sb.open(sid)
+    at = sb.home / wire.STATE / "sessions/secrets"
+    run, executor = ({f.name: f.read_text() for f in (at / f"{sid}-{kind}").iterdir()} for kind in ("run", "executor"))
+    assert set(run) == {"driver", "holder", "plan"} and (run["driver"], run["holder"]) == (token(sb.home, "driver"), token(sb.home, f"holder@{sid}"))
+    assert set(executor) == {"token", "plan", "file-0"} and (executor["token"], executor["file-0"]) == (token(sb.home, f"executor@{RUN}"), "hunter2")
+    asked = json.dumps(sb.fake.of("workload.run"))
+    assert "hunter2" not in "".join(run.values()) + asked and not [t for t in (*run.values(), executor["token"]) if t in asked]
+
+
+def test_NET_04_the_executor_has_a_way_out_besides_and_the_sockets_directories(sb):
+    sid = sb.session()
+    sb.open(sid)
+    asked = sb.fake.workloads[sb.executor(sid)]["asked"]
+    assert asked["networks"] == [{"name": f"{sid}-own"}, {"name": f"{sid}-own-out"}] and asked["host_services"] is True and sb.fake.networks[f"{sid}-own-out"]["outbound"] is True
+    folder = sb.svc.run_dir(RUN)
+    assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox", str(folder / "sockets"), str(folder / "pages")] and (folder / "sockets").stat().st_mode & 0o777 == 0o700
+
+
+def test_SBX_32_both_are_of_the_image_this_services_own_container_is_of_by_its_id(sb):
+    sb.fake.add("claude-sandbox-sandbox-1", id=f"{socket.gethostname()}{'0' * 52}", image="sha256:its-own", labels={**contained.SERVICES, contained.SERVICE: "sandbox"})
+    sb.fake.add("claude-sandbox-sandbox-2", id="f" * 64, image="sha256:another", labels={**contained.SERVICES, contained.SERVICE: "sandbox"})
+    sid = sb.session()
+    assert sb.fake.workloads[sb.own(sid)]["asked"]["image"] == "sha256:its-own"
+
+
+@pytest.mark.parametrize("plan", [{"files": [{"path": "../x", "data": ""}]}, {"files": "x"}])
+def test_a_plan_that_is_none_starts_nothing(sb, plan):
+    with pytest.raises(ValueError, match="plan"):
+        sb.session(plan=plan)
+    assert sb.client.list() == [] and sb.fake.of("workload.run") == [] and sb.secrets() == []
+
+
+def test_open_run_names_a_session_that_runs_or_none(sb):
+    with pytest.raises(Error, match="has no session deadbeef that runs") as e:
+        sb.open("deadbeef")
+    assert e.value.kind == "refused" and RUN not in sb.svc.runs
+    sb.driver.open_run(RUN, {"RUN_ID": RID}, plugins=[], agent="a")  # a process of its own: an id is made for it
+    assert len(sb.svc.runs[RUN].state["session"]) == 8
+
+
+# --- the services on the runs' networks (NET-01, NET-06) ----------------------------------------------------------------
+
+def service(sb, name, n=1, **more):
+    return sb.fake.add(f"claude-sandbox-{name}-{n}", labels={**contained.SERVICES, contained.SERVICE: name}, **more)
+
+
+def test_NET_01_NET_06_each_service_is_on_a_runs_network_under_its_name_now_or_as_it_starts(sb):
+    there = service(sb, "poll")
+    sid = sb.session()
+    until(lambda: f"{sid}-own" in there["networks"])
+    assert {"network": f"{sid}-own", "name": "claude-sandbox-poll-1", "aliases": ["poll"]} in sb.fake.of("network.connect")
+    sb.fake.workload_remove("claude-sandbox-poll-1")
+    anew = None
+    with sb.fake.lock:  # as Docker tells of it: with its labels
+        sb.fake.workload_run("claude-sandbox-poll-1", image="x", labels={**contained.SERVICES, contained.SERVICE: "poll"})
+        anew = sb.fake.workloads["claude-sandbox-poll-1"]
+    until(lambda: f"{sid}-own" in anew["networks"])
+    assert f"{sid}-own-out" not in anew["networks"] and len(anew["networks"]) == 1
+
+
+def test_NET_06_a_service_that_starts_again_is_on_the_runs_networks_before_anything_is_missed(sb):
+    """What is held against a session, a run and a job for want of a connection counts from then on (SBX-28, SVC-37, JOB-12)."""
+    sid = sb.session()
+    sb.hold(sid), sb.open(sid)
+    sb.start(answers=False)
+    s, run = sb.svc.sessions.get(sid), sb.svc.runs[RUN]
+    assert s.until == run.lapse == sb.svc.jobs.away[f"executor@{RUN}"] == float("inf")
+    mine = service(sb, "sandbox")
+    sb.fake.up.set()
+    until(lambda: s.until != float("inf") and run.lapse != float("inf"))
+    assert f"{sid}-own" in mine["networks"] and sb.svc.jobs.away[f"executor@{RUN}"] != float("inf") and sb.get(sid)["exit"] is None
+
+
+# --- one that ends, or does not come up (SBX-34, SBX-35) -------------------------------------------------------------------
+
+def test_SBX_34_a_run_whose_container_ends_is_lost_with_the_status(sb):
+    sid = sb.session()
+    sb.hold(sid)
+    sb.fake.ends(sb.own(sid), 137)
+    sb.over(sid)
+    assert (sb.get(sid)["exit"], sb.get(sid)["lost"]) == (137, True) and f"{sb.own(sid)} ended with exit status 137" in sb.said(sid)
+
+
+def test_SBX_34_a_holder_that_says_how_its_process_ended_is_believed(sb):
+    sid = sb.session()
+    h = sb.hold(sid)
+    h.send({"exit": 0})
+    sb.over(sid)
+    if sb.own(sid) in sb.fake.workloads:
+        sb.fake.ends(sb.own(sid), 0)
+    assert (sb.get(sid)["exit"], sb.get(sid)["lost"], sb.said(sid)) == (0, False, "")
+
+
+@pytest.mark.parametrize("how", ["ends", "never connects", "does not start"])
+def test_SBX_35_a_run_whose_own_container_does_not_come_up_says_so_with_its_last_lines(sb, how):
+    if how == "does not start":
+        sb.fake.fails["workload.run"] = "no space left"
+    sid = sb.session(up=how != "does not start")
+    if how != "does not start":
+        sb.fake.log[sb.own(sid)] = "\n".join(f"line {n}." for n in range(30))
+        s = sb.svc.sessions.get(sid)
+        until(lambda: 25 < s.until - sandbox_daemon.time.monotonic() <= 30)
+        if how == "ends":
+            sb.fake.ends(sb.own(sid), 3)
+        else:
+            s.until = 0
+    sb.over(sid)
+    assert sb.get(sid)["lost"] is False and sb.get(sid)["exit"] and sb.own(sid) in sb.said(sid), sb.said(sid)
+    assert how == "does not start" and "no space left" in sb.said(sid) or "line 29." in sb.said(sid) and "line 10." in sb.said(sid) and "line 9." not in sb.said(sid)
+    until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.secrets())  # SBX-33
+
+
+@pytest.mark.parametrize("how", ["ends", "never connects", "is killed later"])
+def test_SBX_34_SBX_35_a_run_whose_executor_is_not_there_has_no_job(sb, how):
+    sid = sb.session()
+    sb.hold(sid), sb.open(sid)
+    sb.fake.log[sb.executor(sid)] = "\n".join(f"line {n}." for n in range(30))
+    if how == "is killed later":
+        sb.executes().job()
+    if how == "never connects":
+        until(lambda: RUN in sb.svc.coming)
+        sb.svc.coming[RUN] = 0
+    else:
+        sb.fake.ends(sb.executor(sid), 137)
+    with pytest.raises(Error, match="the run's job ended before its host stages were done") as e:
+        sb.driver.host_stages(RUN, wait=20)
+    assert sb.executor(sid) in e.value.message and "line 29." in e.value.message and "line 9." not in e.value.message
+    assert ("137" in e.value.message) == (how != "never connects")
+    sb.driver.close_run(RUN)  # nobody waits for a job that is gone
+
+
+# --- what is left of one that is over (SBX-33, NET-07) -----------------------------------------------------------------------
+
+def test_SBX_33_NET_07_a_sessions_containers_networks_and_secrets_go_once_it_has_ended_and_its_run_is_over(sb):
+    sid = sb.session(plan=PLAN)
+    h, hold = sb.hold(sid), sb.open(sid)
+    job = (e := sb.executes()).job()
+    h.send({"exit": 0})
+    sb.over(sid)
+    assert set(sb.fake.workloads) == {sb.own(sid), sb.executor(sid)} and len(sb.secrets()) == 2  # its run is open, and its job has its exit hooks to run
+    asking = sandbox_daemon.threading.Thread(target=sb.driver.close_run, args=(RUN,), daemon=True)
+    asking.start()
+    e.said()
+    e.tell(job, exit=0, last=True)
+    asking.join(10)
+    until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.secrets())
+    hold.let_go()
+
+
+def test_SBX_32_SBX_33_the_end_of_a_session_takes_nothing_of_the_one_its_run_was_resumed_in(sb):
+    first = sb.session()
+    sb.hold(first).send({"exit": 0})
+    sb.over(first)
+    second = sb.session()
+    until(lambda: sb.own(first) not in sb.fake.workloads and f"{first}-own" not in sb.fake.networks)
+    assert second != first and set(sb.fake.workloads) == {sb.own(second)} and set(sb.fake.networks) == {f"{second}-own"} and sb.secrets() == [f"{second}-executor", f"{second}-run"][1:]
+
+
+def test_SBX_33_a_removal_the_runtime_does_not_do_is_tried_again(sb):
+    sid = sb.session()
+    sb.fake.fails["workload.remove"] = "Docker is busy"
+    sb.hold(sid).send({"exit": 0})
+    until(lambda: len(sb.fake.of("workload.remove")) > 2)
+    del sb.fake.fails["workload.remove"]
+    until(lambda: not sb.fake.workloads)
+
+
+def test_a_session_deleted_while_its_container_is_being_started_leaves_none(sb):
+    going, go = sandbox_daemon.threading.Event(), sandbox_daemon.threading.Event()
+    sb.fake.fails["network.create"] = lambda args: (going.set(), go.wait(10), None)[-1]
+    sid = sb.session(up=False)
+    assert going.wait(10)
+    sb.client.remove(sid)
+    go.set()
+    until(lambda: sb.fake.of("workload.remove") and not sb.fake.workloads and not sb.fake.networks and not sb.secrets())
+
+
+def test_a_plan_whose_run_is_never_opened_goes(sb):
+    sid = sb.driver.hand_plan(PLAN)
+    assert sb.secrets() == [f"{sid}-executor"]
+    sb.svc.plans[sid] = (sb.svc.plans[sid][0], 0)
+    until(lambda: not sb.secrets() and sid not in sb.svc.plans)
+
+
+def test_NET_07_a_run_of_no_session_leaves_nothing_as_it_is_closed(sb):
+    """Regression: what was handed for it counted as wanted for a minute, its networks with it."""
+    sid = sb.driver.hand_plan(PLAN)
+    hold = sb.open(sid)
+    job = (e := sb.executes()).job()
+    e.tell(job, exit=0, last=True)
+    sb.driver.close_run(RUN)
+    until(lambda: not sb.fake.workloads and not sb.fake.networks and not sb.secrets())
+    hold.let_go()
+
+
+# --- what a service finds as it starts (SBX-33, SBX-34, SBX-49) ----------------------------------------------------------------
+
+def test_SBX_33_NET_07_what_is_of_no_session_it_keeps_goes_as_it_starts_and_nothing_else(sb):
+    sid = sb.session()
+    sb.hold(sid)
+    mine = sb.fake.workloads[sb.own(sid)]["labels"]
+    for name, labels in ((sb.own("deadbeef"), {**mine, contained.SESSION: "deadbeef"}), (sb.own("0ddba11"), {**mine, contained.HOME: "another's"}), ("somebodys", {})):
+        sb.fake.workload_run(name, image="x", labels=labels)
+        sb.fake.network_create(f"{name}-net", labels)
+    sb.start()
+    sb.hold(sid)
+    until(lambda: sb.own("deadbeef") not in sb.fake.workloads and f"{sb.own('deadbeef')}-net" not in sb.fake.networks)
+    assert set(sb.fake.workloads) == {sb.own(sid), sb.own("0ddba11"), "somebodys"} and f"{sid}-own" in sb.fake.networks and "somebodys-net" in sb.fake.networks
+
+
+@pytest.mark.parametrize("what", ["ended", "gone"])
+def test_SBX_34_WEB_37_SBX_49_a_session_whose_container_ended_meanwhile_is_lost_and_one_without_any_was_stopped(sb, what):
+    """The second is one that a service of before part 4.3b2 started: the web UI resumes it not by itself."""
+    sid = sb.session(meta={"project": "p"})
+    sb.hold(sid), sb.open(sid)
+    sb.executes().job()
+    sb.driver.go(RUN)
+    agents = sb.fake.add(f"sandbox-{RID}")
+    sb.svc.stop()
+    for name in (sb.own(sid), sb.executor(sid)):
+        sb.fake.ends(name, 255) if what == "ended" else sb.fake.workload_remove(name)
+    sb.start()
+    sb.over(sid)
+    assert (sb.get(sid)["lost"], "255" in sb.said(sid)) == (what == "ended", what == "ended")
+    if what == "ended":  # its process may have been away, as at any start of the service (SVC-37): nobody holds it in that time
+        assert 25 < sb.svc.runs[RUN].lapse - sandbox_daemon.time.monotonic() <= 30
+        sb.svc.runs[RUN].lapse = 0
+    until(lambda: RUN not in sb.svc.runs and RUN not in sb.svc.ending)  # its job with it, without its exit hooks
+    until(lambda: not [n for n in sb.fake.workloads if n != agents["name"]] and not sb.fake.networks)
+    if what == "gone":
+        until(lambda: agents["name"] not in sb.fake.workloads)
+    with pytest.raises(AssertionError):
+        sb.hold(sid)  # refused (SBX-29)
+
+
+def test_SBX_49_nothing_is_said_to_be_of_before_until_the_runtime_answers(sb):
+    """After a boot every session would look like one."""
+    sid = sb.session()
+    sb.hold(sid)
+    sb.svc.stop()
+    sb.fake.ends(sb.own(sid), 255)
+    sb.start(answers=False)
+    until(lambda: sb.svc.contained.reached.is_set() is False and sb.get(sid)["exit"] is None)
+    sb.fake.up.set()
+    sb.over(sid)
+    assert sb.get(sid)["lost"] is True
+
+
+def test_SBX_49_what_a_service_of_before_laid_out_of_a_plan_goes(sb):
+    left = sb.svc.run_dir("ffffff-00000000") / "plan/settings"
+    left.mkdir(parents=True)
+    (left / "auth.json").write_text("hunter2")
+    sb.start()
+    assert not left.parent.exists()
+
+
+def test_a_look_that_fails_in_a_way_nobody_thought_of_is_not_the_last(sb, monkeypatch):
+    """Regression: the thread that hears what becomes of the containers was over with it."""
+    sid = sb.session()
+    sb.hold(sid)
+    monkeypatch.setattr(sb.svc, "container_ended", lambda c: (monkeypatch.undo(), 1 / 0))
+    sb.fake.add("claude-sandbox-run-x", labels={**sb.fake.workloads[sb.own(sid)]["labels"]})
+    sb.fake.ends("claude-sandbox-run-x")
+    until(lambda: len(sb.fake.of("workload.watch")) > 2)
+    sb.fake.ends(sb.own(sid), 9)
+    sb.over(sid)

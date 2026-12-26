@@ -22,7 +22,12 @@ def b64(text: str) -> str:
 
 
 def files(token: str, credential: str = "c") -> dict:
-    return {CREDENTIAL: json.dumps({"file": f"{planned.HERE}/{TOKEN}", "c": credential}), TOKEN: token}
+    return {CREDENTIAL: json.dumps({"file": f"/tmp/plan/{TOKEN}", "c": credential}), TOKEN: token}
+
+
+def key_of(at, path: str) -> str:
+    """Which value of the executor's secret is that file of the plan (planned.py)."""
+    return next(f["key"] for f in json.loads((at / "plan").read_text())["files"] if f["path"] == path)
 
 
 @pytest.fixture
@@ -46,24 +51,22 @@ def world(home, env, serve, monkeypatch):
         def open(self, run=RUN, version="v1"):
             plan = {"files": [*({"path": p, "data": b64(t)} for p, t in files("first").items()), {"path": "host/other", "data": b64("other")}], "paths": {},
                     "follow": [{"entry": "g", "path": PATH, "version": version}], "user": {"settings_dir": "/s", "host_files": {"V": "/v"}}}
-            said = self.driver.open_run(run, {**env, "RUN_ID": run[:6]}, plugins=[], agent="a", plan=plan)
-            self.at = self.svc.run_dir(run) / "plan"
-            assert said["plan"] == str(self.at)
-            return lambda: (self.at / TOKEN).read_text()
+            session = self.driver.hand_plan(plan)
+            self.driver.open_run(run, {**env, "RUN_ID": run[:6]}, plugins=[], agent="a", session=session)
+            at = self.at = self.svc.dir / "secrets" / f"{session}-executor"
+            return lambda: (at / key_of(at, TOKEN)).read_text()
     return World()
 
 
 def test_a_changed_file_is_put_anew_and_no_other(world):
     ex, held = world.executor(), world.open()
     ex.files.watching(PATH)
-    assert held() == "first" and json.loads((world.at / CREDENTIAL).read_text())["file"] == f"{world.at}/{TOKEN}"
-    (world.at / "host/other").write_text("a hook wrote here")
+    assert held() == "first"
     world.token = "second"
     ex.files.changed(PATH)
     assert until(lambda: held() == "second", 5)
-    assert (world.at / "host/other").read_text() == "a hook wrote here" and (world.at / TOKEN).stat().st_mode & 0o777 == 0o600
+    assert (world.at / key_of(world.at, "host/other")).read_text() == "other" and (world.at / key_of(world.at, TOKEN)).stat().st_mode & 0o777 == 0o600
     assert ex.files.asked[-1] == {"get": "g", "settings_dir": "/s", "host_files": {"V": "/v"}, "plan": True}
-    assert sorted(p.name for p in (world.at / TOKEN).parent.iterdir()) == ["subject-token"]
 
 
 def test_USR_09_one_renewed_before_it_was_watched_or_while_the_service_was_away_counts_too(world):
@@ -78,7 +81,6 @@ def test_USR_09_one_renewed_before_it_was_watched_or_while_the_service_was_away_
     world.token = "third"
     world.start()
     world.executor(version="v3")
-    held = lambda: (world.svc.run_dir(RUN) / "plan" / TOKEN).read_text()  # noqa: E731
     assert until(lambda: held() == "third", 5)
 
 
@@ -124,20 +126,3 @@ def test_a_closed_runs_plan_is_put_nowhere(world):
     ex.files.changed(PATH)
     time.sleep(0.3)
     assert not world.at.exists() and RUN not in world.svc.renewing.due
-
-
-def test_renew_says_what_it_could_not_put_and_takes_no_path_out_of_the_plan(tmp_path):
-    planned.lay(tmp_path, {"files": [{"path": p, "data": b64(t)} for p, t in files("first").items()]})
-    with pytest.raises(Error, match="is no path in it"):
-        planned.renew(tmp_path, {"../x": b64("x")})
-    assert planned.renew(tmp_path, {p: b64(t) for p, t in files("second").items()}) and (tmp_path / "plan" / TOKEN).read_text() == "second"
-    planned.drop(tmp_path)
-    with pytest.raises(Error, match="could not be put anew"):
-        planned.renew(tmp_path, {TOKEN: b64("x")})
-
-
-def test_the_plans_directory_is_named_in_json_whatever_it_is_called(tmp_path):
-    odd = tmp_path / 'a "b" \\c'
-    odd.mkdir()
-    planned.lay(odd, {"files": [{"path": p, "data": b64(t)} for p, t in files("first").items()]})
-    assert json.loads((odd / "plan" / CREDENTIAL).read_text())["file"] == f"{odd}/plan/{TOKEN}"

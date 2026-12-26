@@ -7,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from common.host import Die
@@ -127,15 +126,15 @@ def page_command(plugin: str, name: str, *arg: str) -> dict:
 def page_server(plugin: str):
     """The plugin's page server, on the socket this job's input names ({"socket": path}), its pages under WEB_BASE. What a plugin serves may be a shell on your account (VS Code is): its socket is in a directory of 0700, and the only
     way in for a browser is the web UI server's relay. Where its path is longer than a socket's address may be (a long HOME), the server gets it
-    by a link to that directory, in this container's /tmp."""
+    through a descriptor of that directory, which it has open."""
     api, _ = _plugin(plugin)
     if not api.server_argv:
         raise Die(f"the plugin {plugin} declares no page server")
     path = json.load(sys.stdin)["socket"]
     if len(os.fsencode(path)) > UNIX_PATH:
         folder, name = os.path.split(path)
-        short = f"{tempfile.mkdtemp(prefix='page-', dir='/tmp')}/s"
-        os.symlink(folder, short)
-        path = f"{short}/{name}"
+        fd = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.set_inheritable(fd, True)
+        path = f"/proc/self/fd/{fd}/{name}"
     os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, "WEB_RUN_ID": _run_id(), "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
 

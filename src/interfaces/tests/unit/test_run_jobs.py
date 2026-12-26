@@ -4,7 +4,6 @@ provider for the credential proxy (CPX-03), a page command and a page server for
 import io
 import json
 import os
-import shutil
 import socket
 import sys
 import types
@@ -203,9 +202,11 @@ def test_a_page_server_is_handed_a_path_a_sockets_address_has_room_for(sb, tmp_p
     if not long:
         assert started["WEB_SOCKET"] == path
         return
+    fd = int(started["WEB_SOCKET"].split("/")[4])
     try:
+        assert os.get_inheritable(fd)  # the server has it open
         with socket.socket(socket.AF_UNIX) as s:
             s.bind(started["WEB_SOCKET"])
         assert (folder / "socket").is_socket()
     finally:
-        shutil.rmtree(os.path.dirname(os.path.dirname(started["WEB_SOCKET"])))
+        os.close(fd)

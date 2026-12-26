@@ -36,7 +36,6 @@ KEEPS = {"sessions": ("record", 1), "conversations": ("blob", 1), "output": ("lo
 # What is kept of a run, by its id on the services, whichever sessions it has meanwhile: the prompts that its chats ended without, once it was resumed
 # in a terminal (SBX-52): {the chat's id: their events}. The run's next chat shows them, and they are gone with it, or with the run.
 OF_RUNS = {"undelivered": ("blob", 1)}
-OF_BEFORE = ("log", "sock", "pid")  # in its directory: what a holder of a version before left
 AWAY = 10.0  # seconds a session's holder may hold no connection before the session has ended (SBX-28)
 RESTARTED = 30.0  # seconds it may after the daemon started, and has for its first one from its container's start on (SBX-35)
 NEVER = float("inf")
@@ -211,8 +210,7 @@ class Session:
             except PortError as e:
                 LOG.warning(f"session {self.id}: not everything kept of it could be removed: {e}; it is gone from the list all the same")
         with contextlib.suppress(OSError):  # gone with its last item
-            for name in OF_BEFORE:
-                (self.dir / name).unlink(missing_ok=True)
+            (self.dir / "log").unlink(missing_ok=True)  # what the holder said of a session of before stage 4's part 4.3b2
             self.dir.rmdir()
         self.all.tidy(self.id)
 

@@ -1438,8 +1438,7 @@ STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.
 # all below. The directories on the way to them are too.
 WORKING = {
     "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
-                "sessions/runs/*/page-logs/**",
-                "sessions/*/sock", "sessions/*/pid"),  # what a session's holder of a version before left, removed with the session
+                "sessions/runs/*/page-logs/**"),
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
     "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),

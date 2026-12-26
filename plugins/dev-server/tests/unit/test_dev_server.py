@@ -579,11 +579,10 @@ def server(sb):
 
 def alive(pid):
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        with open(f"/proc/{pid}/stat") as f:  # a zombie is gone too
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):  # before it is opened, or before it is read
         return False
-    with open(f"/proc/{pid}/stat") as f:  # a zombie is gone too
-        return f.read().rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def wait_for(path):
@@ -612,7 +611,7 @@ def test_sandbox_server_stop_ends_what_its_command_started(sb, server):
     server("start", DEV_SERVER_COMMAND=f"sleep 60 & echo $! >{sb.tmp}/child; wait")
     child = int(wait_for(sb.tmp / "child"))
     server("stop")
-    assert not alive(child)
+    until(lambda: not alive(child), "the end of what its command started")  # the command itself is waited for, and this one told with it
 
 
 def test_sandbox_server_restart_logs_and_refuses_without_a_command(sb, server):

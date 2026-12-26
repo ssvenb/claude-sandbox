@@ -149,11 +149,11 @@ def test_calls_not_cancelled_still_run_one_at_a_time_in_order():
 def test_a_call_cancelled_before_its_turn_never_runs():
     release, ran = threading.Event(), []
     served = Served([blocking(release), Tool("later", "Records.", {}, lambda a: (ran.append(True), ("x", False))[1]), NOW])
-    served.send(tool_call(1, "block"), tool_call(2, "later"), cancel(2))
-    time.sleep(0.1)
+    served.send(tool_call(1, "block"), tool_call(2, "later"), cancel(2), {"jsonrpc": "2.0", "id": 9, "method": "ping"})
+    assert served.read(10)["id"] == 9  # it reads line by line: the cancel is behind it
     release.set()
     served.send(tool_call(3, "now"))
-    assert [served.read()["id"], served.read()["id"]] == [1, 3]
+    assert [served.read(10)["id"], served.read(10)["id"]] == [1, 3]
     assert ran == []
 
 

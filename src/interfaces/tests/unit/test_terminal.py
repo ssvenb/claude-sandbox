@@ -150,11 +150,9 @@ def test_a_terminal_that_goes_detaches(held):
 
 
 def test_the_sessions_terminal_takes_the_size_of_the_one_attached(held):
-    s = start(held, 'read -r line; stty size; read -r line')
+    s = start(held, 'while [ "$(stty size)" != "17 91" ]; do sleep 0.02; done; echo now it is; read -r line')
     mine = Mine(rows=17, cols=91).attach(held, s["id"])
-    time.sleep(0.3)  # the size is told as it attaches
-    os.write(mine.ours, b"now\r")
-    mine.until("17 91")
+    mine.until("now it is")  # the size is told as it attaches
     os.write(mine.ours, b"\x10\x11")
     mine.ended()
 

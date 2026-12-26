@@ -70,13 +70,14 @@ class World:
         self.docker.parent.mkdir()
         self.docker.write_text(DOCKER)
         self.docker.chmod(0o755)
-        self.config = {"services": {"agent": self.service("agent", 1), "poll": self.service(None, 2)}}
+        self.config = {"services": {"agent": self.service("agent", 17811), "poll": self.service(None, 17816)}}
+        self.taken = set()  # the ports another program listens at
         self.says, self.containers = {}, []
 
-    def service(self, own, n):
+    def service(self, own, port):
         def bind(name, target, **more):
             return {"type": "bind", "source": f"{stack.STAGE}/{name}", "target": f"{self.home}/{target}", **more}
-        return {"user": f"{ME}:{ME}", "environment": {"HOME": str(self.home)}, "ports": [{"host_ip": "127.0.0.1", "published": str(free() if n else 0)}],
+        return {"user": f"{ME}:{ME}", "environment": {"HOME": str(self.home)}, "ports": [{"host_ip": "127.0.0.1", "published": str(port)}],
                 "volumes": [bind("service.key", ".local/state/claude-sandbox/service.key"), bind("environment", stack.ENVIRONMENT),
                             *([bind(own, f".local/state/claude-sandbox/{own}")] if own else [])]}
 
@@ -104,15 +105,11 @@ def container(name, running=True, cid=None, **labels):
             "Config": {"Labels": {f"com.docker.compose.{k}": v for k, v in its.items() if v is not None}}}
 
 
-def free() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture
-def world(tmp_path):
-    return World(tmp_path)
+def world(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    monkeypatch.setattr(stack, "in_use", lambda port: port in world.taken)  # whatever this machine has at them
+    return world
 
 
 def refused(fn, kind=api.Refused) -> str:
@@ -202,12 +199,16 @@ def test_STK_08_status_says_of_each_service_what_docker_does(world):
 
 
 def test_STK_17_a_port_that_is_taken_is_named_before_anything_is_changed(world):
-    port = int(world.config["services"]["poll"]["ports"][0]["published"])
-    with socket.create_server(("127.0.0.1", port)):
-        said = refused(world.stack().up, api.DockerFailed)
-        assert f"port {port} of 127.0.0.1, the poll service's, is taken" in said and world.calls() == []
-        world.containers = [container("claude-sandbox-poll-1")]
-        world.stack().up()  # it is its own container that has it
+    world.taken = {17816}
+    said = refused(world.stack().up, api.DockerFailed)
+    assert "port 17816 of 127.0.0.1, the poll service's, is taken" in said and world.calls() == []
+    world.containers = [container("claude-sandbox-poll-1")]
+    world.stack().up()  # it is its own container that has it
+
+
+def test_STK_17_a_port_is_in_use_while_a_program_listens_at_it():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        assert stack.in_use(s.getsockname()[1])
 
 
 # --- whose a container is (SEC-121) -------------------------------------------------------------------------
@@ -470,8 +471,9 @@ def test_a_new_key_reaches_every_service_though_the_first_attempt_after_it_did_n
         refused(world.stack(binding=True).up, api.DockerFailed)
         world.says.clear()
     else:
-        with socket.create_server(("127.0.0.1", int(world.config["services"]["poll"]["ports"][0]["published"]))):
-            refused(world.stack(binding=True).up, api.DockerFailed)
+        world.taken = {17816}
+        refused(world.stack(binding=True).up, api.DockerFailed)
+        world.taken = set()
     world.stack(binding=True).up()
     now = world.calls()[-1]
     assert made_anew(now, before, "poll") and made_anew(now, before, "agent")

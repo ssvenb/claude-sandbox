@@ -22,7 +22,7 @@ from interfaces.driver.host import executor
 RUN = "0a1b2c-1a2b3c4d"
 # The job command: `KIND ARG…`, each doing what its kind or its first argument says. A process it leaves notes its ID in $MARKS.
 JOB = r'''
-import json, os, signal, subprocess, sys, time
+import fcntl, json, os, signal, subprocess, sys, termios, time
 kind, args = sys.argv[1], sys.argv[2:]
 marks = os.environ["MARKS"]
 
@@ -105,7 +105,8 @@ elif kind == "page-server":
         time.sleep(0.01)
     for n in range(40):
         os.write(1, b"%04d" % n * 25)
-        time.sleep(0.005)
+        while fcntl.ioctl(1, termios.FIONREAD, b"    ") != bytes(4):  # each is read by itself: what is kept goes by the parts that came
+            time.sleep(0.001)
     note("printed")
     while not os.path.exists(f"{marks}/finish"):
         time.sleep(0.01)

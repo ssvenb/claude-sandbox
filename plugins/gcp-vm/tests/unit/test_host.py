@@ -281,6 +281,7 @@ def test_the_broker_ends_with_the_runs_job(vm_sb):
                            stdout=subprocess.PIPE, text=True, env=vm_sb._env(settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))
+        assert until(lambda: len(brokers(vm_sb)) == 1, 20)  # a process just started has its own command line in /proc a moment later
         [broker] = brokers(vm_sb)
         assert os.readlink(f"/proc/{broker}/fd/0").startswith("pipe:")
         time.sleep(0.5)  # it serves; nothing but its input's end makes it go

@@ -400,7 +400,7 @@ def test_the_staged_fixture_ends_its_stages_the_last_first_on_the_daemons_the_fi
     fixture = staged.__wrapped__(sb)
     run = next(fixture)
     for run_id in ("abc123", "abc124"):
-        run(plugins={"p": "import os\ndef register(api):\n    api.on_start(lambda run: os.close(run.pass_socket('s', '/run/s')))\n"},
+        run(plugins={"p": "def register(api):\n    api.on_start(lambda run: run.plugin_volume('v'))\n"},
             enabled="p", RUN_ID=run_id)
     began = time.monotonic()
     next(fixture, None)

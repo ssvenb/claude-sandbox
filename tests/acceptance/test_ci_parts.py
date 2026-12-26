@@ -73,16 +73,18 @@ def test_every_component_of_the_core_job_is_in_one_of_its_parts_and_in_no_other(
 def test_the_plugins_parts_run_each_test_once(tmp_path):
     root = tree(tmp_path, "plugins/token-auth/tests/acceptance/test_refresh.py",
                 "plugins/token-auth/tests/acceptance/test_other.py", "plugins/upstream-proxy/tests/acceptance/test_p.py",
-                "plugins/gcp-vm/tests/acceptance/test_lifetime.py", "agents/claude/tests/integration/test_i.py", "plugins/github/tests/acceptance/test_g.py",
+                "plugins/gcp-vm/tests/acceptance/test_lifetime.py", "plugins/gcp-vm/tests/acceptance/test_run.py", "agents/claude/tests/integration/test_i.py", "plugins/github/tests/acceptance/test_g.py",
                 "plugins/vpn/tests/integration/test_v.py")
     got = {p["part"]: ci.share("plugins", p, [], root) for p in ci.PARTS["plugins"]}
     assert got == {
         "token-auth's refresh": ["plugins/token-auth/tests/acceptance/test_refresh.py"],
         "upstream-proxy": ["plugins/upstream-proxy/tests/acceptance"],
         "gcp-vm's VM lifetime": ["plugins/gcp-vm/tests/acceptance/test_lifetime.py"],
+        "gcp-vm's broker": ["plugins/gcp-vm/tests/acceptance/test_run.py"],
         "the agents": ["agents/claude/tests/integration"],
         "github and dev-server": ["plugins/github/tests/acceptance"],
         "the rest": ["plugins/gcp-vm/tests/acceptance", "--ignore=plugins/gcp-vm/tests/acceptance/test_lifetime.py",
+                     *(f"--ignore=plugins/gcp-vm/tests/acceptance/test_{name}.py" for name in ("broker", "run", "ssh", "tools", "zones")),
                      "plugins/token-auth/tests/acceptance", "--ignore=plugins/token-auth/tests/acceptance/test_refresh.py",
                      "plugins/vpn/tests/integration"],
     }
@@ -164,9 +166,9 @@ PARALLEL = ("unit", "core", "plugins-agents", "cross")
 @pytest.mark.parametrize("job", PARALLEL)
 def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
     """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on each pytest run: each file on one worker, but in a
-    part of the core's or of the tests across components' that ci.py says otherwise of (`dist`)."""
+    part of the core's, the plugins' or the tests across components' that ci.py says otherwise of (`dist`)."""
     text = job_text(job)
-    dist = re.escape("${{ matrix.dist || 'loadfile' }}") if job in ("core", "cross") else "loadfile"
+    dist = re.escape("${{ matrix.dist || 'loadfile' }}") if job in ("core", "plugins-agents", "cross") else "loadfile"
     assert re.search(rf"\n    env:\n(      #.*\n)*      XDIST: -n 4 --dist {dist}\n", text), "no job-level XDIST"
     runs = re.findall(r"uv run pytest [^;\n]*", text)
     assert runs and all(r.rstrip().endswith(" $XDIST") for r in runs), runs

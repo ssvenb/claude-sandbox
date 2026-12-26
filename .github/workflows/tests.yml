@@ -318,7 +318,7 @@ jobs:
   # Parts side by side (.github/ci.py's PARTS["plugins"]), the tests of the one job they were split
   # from, none twice and none left out: token-auth's clock test (TOK-14..TOK-16: minutes of real
   # waiting, the longest of them) alone, upstream-proxy's tests, gcp-vm's VM lifetime tests (minutes
-  # of waiting on the broker's 10 s beat), the agents, github's with dev-server's, and everything else (`take` empty: what no other part
+  # of waiting on the broker's 10 s beat), its broker's others, the agents, github's with dev-server's, and everything else (`take` empty: what no other part
   # takes, whatever plugin or agent comes next); only the parts with tests to run (plugins_parts).
   # main's protection requires no check by name (none at all), so the parts' names are free.
   plugins-agents:
@@ -334,8 +334,8 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.plugins_parts) }}
     env:
       # pytest-xdist: four workers, each test file on one of them (its fixtures, its global state
-      # with it). Empty: this job's tests one after another.
-      XDIST: -n 4 --dist loadfile
+      # with it), or test by test where the part says so (`dist`). Empty: this job's tests one after another.
+      XDIST: -n 4 --dist ${{ matrix.dist || 'loadfile' }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6

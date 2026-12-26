@@ -86,7 +86,7 @@ def test_SBX_32_nothing_of_a_run_is_a_process_of_the_host_beside_its_containers(
 
 
 def test_SEC_110_SEC_107_the_runs_own_containers_are_NAMEs_with_nothing_to_gain(host, one):
-    """SEC-110, SEC-107, STK-11: a run's container and its executor's run as NAME, with no capability and none to be had, a read-only root, and nothing to write to but /tmp and, of the executor's, the run's directories of sockets; each forwards nothing and checks a packet's source on every
+    """SEC-110, SEC-107, STK-11: a run's container and its executor's run as NAME, with no capability and none to be had, a read-only root, and nothing to write to but /tmp and, of the executor's, the run's directory of its page servers while there is one (until step 5 of part 4.4); each forwards nothing and checks a packet's source on every
     network it is on; the journal is the log of each, under claude-sandbox-run."""
     s = one()
     for name, writes in ((s.own, []), (s.executor, [m["Destination"] for m in container(host, s.executor)["Mounts"] if m["Type"] == "bind" and m["RW"]])):
@@ -96,16 +96,16 @@ def test_SEC_110_SEC_107_the_runs_own_containers_are_NAMEs_with_nothing_to_gain(
 
 # --- SEC-111, SEC-116, SEC-117: what each is handed --------------------------------------------------------------------------------------------------------------------------
 
-def test_SEC_111_what_a_runs_containers_have_mounted_is_their_secret_and_the_executors_sockets(host, one):
-    """SEC-111, SEC-117 (ARCHITECTURE.md, What a run's containers are handed; Between 4.3b2 and 4.4): of the host a run's container has its secret mounted, read-only, and nothing else; its executor's its own secret and the run's directories `sockets` and `pages`, at their places on the
-    host, never the run's directory itself; no container but the sandbox service's has the broker's socket or its directory, and none Docker's."""
+def test_SEC_111_what_a_runs_containers_have_mounted_is_their_secret_and_the_executors_pages(host, one):
+    """SEC-111, SEC-117 (ARCHITECTURE.md, What a run's containers are handed; Between 4.3b2 and 4.4): of the host a run's container has its secret mounted, read-only, and nothing else; its executor's its own secret and, until step 5 of part 4.4, the run's directory `pages`, at its place on the
+    host, never the run's directory itself, nor one for sockets of its hooks (`pass_socket`, which step 4 takes away); no container but the sandbox service's has the broker's socket or its directory, and none Docker's."""
     s = one()
     run, executor = ({m["Destination"]: m for m in own(host, s)[kind]["Mounts"] if m["Type"] != "tmpfs"} for kind in ("run", "executor"))
     assert set(run) == {SECRET} and not run[SECRET]["RW"], f"SEC-111: the run's container has mounted {run}"
     assert SECRET in executor and not executor[SECRET]["RW"], f"SEC-117: the executor's has mounted {executor}"
     folder = f"{STATE}/sessions/runs/"
     beside = {at: m for at, m in executor.items() if at != SECRET}
-    assert beside and all(at.startswith(folder) and at.count("/") == folder.count("/") + 1 and at.rpartition("/")[2] in ("sockets", "pages") for at in beside), f"SEC-111: the executor's has mounted {beside}"
+    assert all(at.startswith(folder) and at.count("/") == folder.count("/") + 1 and at.rpartition("/")[2] == "pages" for at in beside), f"SEC-111: the executor's has mounted {beside}"
     holds = {name: c for name in names(host) if (c := [m["Destination"] for m in container(host, name)["Mounts"] if m["Destination"] == "/run/claude-sandbox" and "broker" in
                                                        host.run(f"docker exec {name} ls /run/claude-sandbox").said or "docker.sock" in m["Source"]])}
     assert set(holds) == {"claude-sandbox-sandbox-1"}, f"SEC-111: the broker's socket, or Docker's, is in {holds}"

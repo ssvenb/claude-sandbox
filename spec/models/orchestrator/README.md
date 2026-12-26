@@ -85,6 +85,7 @@ stateDiagram-v2
 
     [*] --> Arrived
     Arrived --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
+    Arrived --> Refused : the run's requests are taken no longer (ORC-62)
     Arrived --> Failed : no orchestrator driver connected within 10 s, nothing done (ORC-297)
     Arrived --> Request : otherwise (ORC-295)
     Request --> Failed : the driver's connection ends before its answer, never handed out again, may have been carried out (ORC-298)

@@ -65,7 +65,7 @@ def serve(env, monkeypatch):
         if fake is not False and isinstance(service, daemon.Sandbox) and daemon.Runtime is RUNTIME:  # else the test's own stands in for the port
             service.fake = Fake(service)
             if fake is not None:
-                service.fake.workloads, service.fake.networks = fake.workloads, fake.networks
+                service.fake.workloads, service.fake.networks, service.fake.deaf = fake.workloads, fake.networks, fake.deaf
         service.start({**env, **more})
         started.append(service)
         threading.Thread(target=service.serve, daemon=True).start()

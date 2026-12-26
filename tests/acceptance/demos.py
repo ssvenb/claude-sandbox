@@ -164,7 +164,8 @@ class Demo:
 
 def demos_answer(text: str) -> dict | None:
     found = re.search(r"<pre>(\{.*\})</pre>", text, re.S)
-    return json.loads(html.unescape(found[1])) if found else None
+    said = json.loads(html.unescape(found[1])) if found else {}  # a browser shows a server's bare JSON, an error's say, in a <pre> too
+    return said if "says" in said else None
 
 
 # --- asked through a server ----------------------------------------------------------------------------------------------------------------------------------------------

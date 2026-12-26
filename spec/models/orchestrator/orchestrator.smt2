@@ -52,9 +52,11 @@
 (declare-const answers Bool)       ; the delegation service answers
 (declare-const driver-up Bool)     ; an orchestrator driver is connected to the delegation service within 10 s (ORC-296, ORC-297)
 (declare-const driver-lost Bool)   ; its connection ends before it has answered the request handed to it (ORC-298)
+(declare-const let-go Bool)       ; the service takes the run's requests no longer (ORC-62, ORC-77)
 (assert (=> (not (or starting req)) (not driver-up)))
-(assert (=> driver-lost (and req driver-up)))
-(define-fun served () Bool (and driver-up (not driver-lost)))   ; the request is handed to the driver and answered with its answer (ORC-295)
+(assert (=> let-go req))
+(assert (=> driver-lost (and req driver-up (not let-go))))
+(define-fun served () Bool (and driver-up (not driver-lost) (not let-go)))   ; the request is handed to the driver and answered with its answer (ORC-295)
 (assert (=> (not enabled-set) (not enabled-true)))
 (define-fun plugin-on () Bool (and enabled-set enabled-true))   ; the orchestrator plugin is switched on (ORC-03)
 ; The start box offers a project pick for no role that orchestrates the group, and starts a group's
@@ -227,7 +229,7 @@
 (outcome orch-var (handed none) starting)                ; ORCHESTRATES=1 handed to the run's stages
 (outcome mcp (yes no) (and starting (or plugin-on orches) (not (and orches (not as-group)))))   ; the orchestrator MCP server
 (outcome asks (yes no) (and starting plugin-on (or (not orches) (and as-group (not settings-bad)))))   ; the plugin asks the service to take the run's requests
-(outcome handed (yes) false)                             ; the request is handed to the orchestrator driver
+(outcome handed (yes no) false)                             ; the request is handed to the orchestrator driver
 (outcome handed-again (no) false)                        ; whether another driver gets it once more
 (outcome driver (connected retries stops) drv-start)      ; the orchestrator driver as it starts, or as its connection ends
 (outcome taken (yes) false)                            ; the service takes the run's requests from its container
@@ -352,7 +354,11 @@
 (not-modelled ORC-60@f9605f40da3c "that no run starts the service: a standalone fact, no outcome of a run's start")
 (clause ORC-61@e252d71b5e8b goes-on (asks yes))
 (clause ORC-61@e252d71b5e8b (and goes-on answers driver-up) (taken yes))
-(clause ORC-62@ce036ddec70f (and ending (not host-gone)) (closed-by plugin))
+(clause ORC-62@b3c9655befee (and ending (not host-gone)) (closed-by plugin))
+(clause ORC-62@b3c9655befee (and req shape-ok let-go) (request refused) (handed no))
+(clause ORC-62@b3c9655befee (and (or start resume delete) shape-ok let-go) (effect none))
+(clause ORC-62@b3c9655befee (and create shape-ok let-go) (branch-op none))
+(clause ORC-62@b3c9655befee (and merge shape-ok let-go) (merge-op none))
 (clause ORC-77@8cf2b222b606 (and ending host-gone) (closed-by service))
 (clause ORC-63@76c755c82b73 (and plugin-start (not answers)) (startup stops) (plugin-stop yes))
 (clause ORC-160@f2dffa6c15a8 (and plugin-start settings-bad) (startup stops) (plugin-stop yes))
@@ -383,12 +389,12 @@
 (not-modelled ORC-276@dd10e654d62e "that names are compared for equality alone, with no condition and no plugin code: the situation's matching")
 (not-modelled ORC-216@78d4b9607972 "which callers may call the service's ops and the kind a refusal carries: every request of the model is the run's container's, whose refusals are ORC-159's")
 
-(clause ORC-295@579c32083ab9 (and req shape-ok driver-up) (handed yes))
+(clause ORC-295@2d2a8bde2a02 (and req shape-ok driver-up (not let-go)) (handed yes))
 (clause ORC-296@82c6c57e2040 (and goes-on answers (not driver-up)) (startup stops) (plugin-stop yes))
-(clause ORC-297@6fa11302995b (and req shape-ok (not driver-up)) (request refused))
-(clause ORC-297@6fa11302995b (and (or start resume delete) shape-ok (not driver-up)) (effect none))
-(clause ORC-297@6fa11302995b (and create shape-ok (not driver-up)) (branch-op none))
-(clause ORC-297@6fa11302995b (and merge shape-ok (not driver-up)) (merge-op none))
+(clause ORC-297@6fa11302995b (and req shape-ok (not driver-up) (not let-go)) (request refused))
+(clause ORC-297@6fa11302995b (and (or start resume delete) shape-ok (not driver-up) (not let-go)) (effect none))
+(clause ORC-297@6fa11302995b (and create shape-ok (not driver-up) (not let-go)) (branch-op none))
+(clause ORC-297@6fa11302995b (and merge shape-ok (not driver-up) (not let-go)) (merge-op none))
 ; What a lost driver had done of the request already is open: ORC-298's answer says so, and no outcome of it is decided.
 (clause ORC-298@4fbb094f9180 (and req shape-ok driver-lost) (request refused) (handed-again no))
 (clause ORC-299@6e1acb749d0e (and drv-start (not drv-env-bad) drv-other) (driver stops))

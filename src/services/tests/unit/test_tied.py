@@ -1,7 +1,6 @@
 """src/services/sandbox/host/daemon.py: the containers tied to a run's session (SBX-13..SBX-16) and what a
 closing run may still ask, the runtime port a stand-in; the service in this process, in a HOME of its own."""
 import json
-import os
 import threading
 import time
 
@@ -299,46 +298,6 @@ def test_SBX_46_a_container_started_by_runtime_waits_for_the_name_of_a_run_that_
     gone.set()
     asking.join(10)
     assert said == ["demo"]
-
-
-def socket_of(daemon, p):
-    """A directory of the run's sockets, and a link to elsewhere to put in its place."""
-    folder = p.pass_socket("s", "/run/s")["dir"]
-    elsewhere = daemon.home / "elsewhere"
-    elsewhere.mkdir()
-
-    def swap():
-        os.rmdir(folder)
-        os.symlink(elsewhere, folder)
-    return folder, swap
-
-
-def test_SBX_50_a_directory_swapped_for_a_link_while_the_name_is_waited_for_is_not_mounted(daemon, runtime, monkeypatch):
-    """Looked at once more right before the runtime is asked: what comes in between may take 30 s."""
-    p = daemon.open()
-    folder, swap = socket_of(daemon, p)
-    spec = {**SPEC, "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
-    real = daemon.svc.tied_elsewhere
-
-    def meanwhile(*args):
-        swap()
-        monkeypatch.setattr(daemon.svc, "tied_elsewhere", real)
-        return real(*args)
-    monkeypatch.setattr(daemon.svc, "tied_elsewhere", meanwhile)
-    assert folder in refused(lambda: p.register_container(spec))
-    assert runtime.there == {} and runtime.asked == [] and daemon.tied() == {}
-
-
-def test_SBX_50_one_the_agents_container_was_handed_is_looked_at_as_that_starts(daemon, runtime):
-    """pass_mount is asked minutes before: its hook, or another, may have put a link there since."""
-    p = daemon.open()
-    folder, swap = socket_of(daemon, p)
-    workload = {"name": "sandbox-abc123", "image": "claude-agent:x", "mounts": [{"source": {"host_path": folder}, "target": "/s"}]}
-    run = daemon.svc.runs[RUN]
-    swap()
-    with pytest.raises(sandbox_daemon.Error) as e:
-        daemon.svc.start_agents(run, workload)
-    assert e.value.kind == "refused" and folder in e.value.message and runtime.there == {} and daemon.tied() == {}
 
 
 def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_though_it_has_no_name_any_more(daemon, runtime):

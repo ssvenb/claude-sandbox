@@ -90,7 +90,7 @@ class Own:
         """SBX-42, SBX-50: whether the caller may mount `source` in a container it starts: by what was handed it, and nothing asked of the
         runtime. A path of the host is one of the run's sockets' directories."""
         if "host_path" in source:
-            return self.sockets(run, source["host_path"]) is True
+            return self.sockets(run, source["host_path"])
         volume = source.get("volume")
         if volume is not None and (volume == f"home/{run.args.get('agent')}/{run_id_of(run)}"
                                    or caller.identity in (run.state.get("volumes") or {}).get(volume, ())):
@@ -98,7 +98,7 @@ class Own:
         writable = (run.state.get("answered") or {}).get(caller.identity, {}).get(json.dumps(source, sort_keys=True))
         return writable is not None and (readonly or writable)
 
-    def sockets(self, run, path: str) -> bool | None:
+    def sockets(self, run, path: str) -> bool:
         """Whether a path of the host leads to a directory of the run's sockets (reach.py)."""
         return Sockets(self.service.dir.parent, run).has(path)
 

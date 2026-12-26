@@ -15,7 +15,7 @@ calls back. No client starts the service's daemon: it is in its container (INST-
     r = RunSandbox(token, env)   a run on it: the driver's (no token: open_run, hold_run, host_stages, run_container, close_run; a
                                  plugin's page_command and page_server: SBX-22..SBX-24) or
                                  a run's job's (turn, staged, exit_wait; each helper of its hooks:
-                                 helpers.py), or a plugin's own process's (runtime, register_container)
+                                 helpers.py), or a plugin's own process's (runtime, register_container, start_process)
 
     k = Records(env)             what the driver interface keeps (SBX-17..SBX-19): k.get(collection, key),
                                  k.list(collection), k.put(collection, key, value, *expect),
@@ -25,10 +25,11 @@ A refusal of a Client's is the sessions' own exception: NotFound, Conflict, Valu
 """
 from __future__ import annotations
 
+import base64
 import os
 
 from services.interface.wire import ADDRESSES, HANDED, SESSION, handed  # noqa: F401  what a process of a run's own containers is told of itself, and handed
-from services.sandbox.host.planned import FURTHER  # noqa: F401  where in a plan what is renewed lies
+from services.sandbox.host.planned import FURTHER, PLACE, held, laid_out  # noqa: F401  where in a plan what is renewed lies; its files, in a container that was handed them
 from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
                                             pictures)  # hears a refusal as, and checks a first message with
 
@@ -296,10 +297,6 @@ class RunSandbox:
     def pass_build_arg(self, name: str, value: str) -> None:
         self.client.call("pass_build_arg", name=name, value=value)
 
-    def pass_socket(self, name: str, container_dir: str) -> dict:
-        """{"dir": the directory made for the socket `name`, mounted at `container_dir`} (SBX-06)."""
-        return self.client.call("pass_socket", name=name, container_dir=container_dir)
-
     def pass_data_dir(self, container_dir: str, read_only: bool = False) -> dict:
         return self.client.call("pass_data_dir", container_dir=container_dir, read_only=read_only)
 
@@ -316,6 +313,11 @@ class RunSandbox:
         """A container started and tied to the run's session (SBX-13), `outbound` in it: with a way out (NET-04), `host_access`: reached by
         the host's processes (WEB-111): its name."""
         return self.client.call("register_container", spec=dict(spec))
+
+    def start_process(self, name: str, command: list, files: dict | None = None, serves: int | None = None) -> str:
+        """The program `command` in a container of its own (SBX-38), handed `files` of the run's plan, {path in it: bytes}: the container's name."""
+        return self.client.call("start_process", name=name, command=list(command), serves=serves,
+                                files={path: base64.b64encode(data).decode() for path, data in (files or {}).items()})
 
     # --- the run's job's -----------------------------------------------------------------------------
 

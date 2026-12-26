@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vm: this sandbox's Google Compute Engine VM, through the broker on the host.
+"""vm: this sandbox's Google Compute Engine VM, through the broker beside the sandbox.
 
   vm up       create the VM (or find it) and wait until `ssh vm` works
   vm status   what the VM is, or that there is none
@@ -18,40 +18,44 @@ import socket
 import sys
 import threading
 
-SOCKET = os.environ.get("GCP_VM_SOCKET", "/run/gcp-vm/vm.sock")
+BROKER = ("gcp-vm", 7022)  # its address on this container's network (SBX-39); the plugin's hook says the port too
+WHERE = "%s:%d" % BROKER
+SECRET = os.path.join(os.environ.get("SANDBOX_HANDED") or "/run/claude-sandbox", "plugin-gcp-vm")  # what it takes a request by (SEC-115)
+CONNECT = 10  # seconds
 EXIT = {"quota": 3, "capacity": 4}
 
 
-def connect() -> socket.socket:
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+def asked(op: str) -> tuple:
+    """The broker's answer to the request, and the connection, on which nothing more was read."""
     try:
-        s.connect(SOCKET)
+        with open(SECRET) as f:
+            secret = f.read().strip()
     except OSError as e:
-        sys.exit(f"vm: the broker is not reachable at {SOCKET}: {e}")
-    return s
+        sys.exit(f"vm: there is no secret for the broker at {WHERE}: {SECRET}: {e.strerror}")
+    line = b""
+    try:
+        s = socket.create_connection(BROKER, CONNECT)
+        s.settimeout(None)
+        s.sendall(json.dumps({"op": op, "secret": secret}).encode() + b"\n")
+        while not line.endswith(b"\n") and (byte := s.recv(1)):  # what follows an `ssh`'s answer is the VM's
+            line += byte
+    except OSError as e:
+        sys.exit(f"vm: the broker does not answer at {WHERE}: {e}")
+    if not line.endswith(b"\n"):
+        sys.exit(f"vm: the broker at {WHERE} closed the connection without an answer (its log says why)")
+    return json.loads(line), s
 
 
 def ask(op: str) -> dict:
-    with connect() as s:
-        s.sendall(json.dumps({"op": op}).encode() + b"\n")
-        line = s.makefile("rb").readline()
-    if not line:
-        sys.exit(f"vm: the broker at {SOCKET} closed the connection without an answer (its log says why)")
-    return json.loads(line)
+    answer, s = asked(op)
+    s.close()
+    return answer
 
 
 def proxy() -> int:
-    s = connect()
-    s.sendall(b'{"op": "ssh"}\n')
-    first = b""
-    while not first.endswith(b"\n"):
-        chunk = s.recv(1)
-        if not chunk:
-            break
-        first += chunk
-    answer = json.loads(first or b"{}")
+    answer, s = asked("ssh")
     if not answer.get("ok"):
-        print(f"vm: {answer.get('message', 'the broker closed the connection')}", file=sys.stderr)
+        print(f"vm: {answer.get('message', 'the broker refused')}", file=sys.stderr)
         return 1
 
     def up():

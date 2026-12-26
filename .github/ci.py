@@ -61,6 +61,8 @@ PARTS = {
         {"part": "token-auth's refresh", "take": "plugins/token-auth/tests/acceptance/test_refresh.py"},
         {"part": "upstream-proxy", "take": "plugins/upstream-proxy"},
         {"part": "gcp-vm's VM lifetime", "take": "plugins/gcp-vm/tests/acceptance/test_lifetime.py"},
+        # A run's stage and its broker, a process of its own, for each test, which shares nothing with another's.
+        {"part": "gcp-vm's broker", "dist": "load", "take": " ".join(f"plugins/gcp-vm/tests/acceptance/test_{name}.py" for name in ("broker", "run", "ssh", "tools", "zones"))},
         {"part": "the agents", "take": "agents"},
         {"part": "github and dev-server", "take": "plugins/github plugins/dev-server"},
         {"part": "the rest", "take": ""},
@@ -73,6 +75,7 @@ PARTS = {
         # The same, but tests of half a minute and more, any of which may run on any host: each worker brings one, and takes the next test.
         {"part": "the stack's host: Docker's restart and Sysbox", "dist": "load", "take": "tests/acceptance/test_stack_docker_restart.py"},
         {"part": "the stack's host: runs in containers", "dist": "load", "take": "tests/acceptance/test_stack_runs.py tests/acceptance/test_stack_runs_end.py"},
+        {"part": "the stack's host: the plugins' processes", "take": "tests/acceptance/test_stack_plugin_processes.py tests/acceptance/test_stack_gcp_vm.py"},
         # A host each, side by side: the runs' agents on theirs; and an agent's image built there, with the vpn and the virtualization plugin's programs, two VPNs' servers and Sysbox's package.
         {"part": "the stack's host: the agents' networks, beside a VPN and Sysbox", "take": "tests/acceptance/test_stack_agents.py tests/acceptance/test_stack_two_networks.py"},
         {"part": "the stack's host: the update from earlier versions", "dist": "load", "take": "tests/acceptance/test_stack_update.py"},

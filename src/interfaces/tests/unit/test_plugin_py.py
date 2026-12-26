@@ -15,6 +15,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins
 from interfaces.driver.host.stage import Stage
+from interfaces.service.host import helpers
 from support import stages as support_stages
 
 
@@ -503,6 +504,30 @@ def test_a_hooks_credentials_and_tokens_are_the_credentials_services_as_its_plug
                                  [f"plugin:p@{run}", "token", "x", "all"], [f"plugin:p@{run}", "has_token", "x"],
                                  [f"agent:a@{run}", "put", "a", "b"]]
     assert len(opened) == len(FakeService.asked) + 1  # before each call, token_fd's too
+
+
+# --- a program that outlives the hook (SBX-38) --------------------------------------------------------
+
+def test_start_process_asks_for_the_program_in_the_plugins_directory_with_the_files_of_the_plan_it_names(tmp_path, monkeypatch):
+    """SBX-38: `files` names variables, whose files of the plan go along by their places there; one that has none adds nothing."""
+    from services.sandbox.host import planned
+    place, asked = tmp_path / "plan", []
+    (place / "host").mkdir(parents=True)
+    (place / "host/F").write_text("f")
+    monkeypatch.setattr(api, "held", lambda places: planned.held(places, str(place)))
+
+    class Service:
+        def start_process(self, *args):
+            asked.append(args)
+            return "claude-sandbox-plugin-s-p-work"
+    spec = helpers.HookSpec()
+    spec.state[helpers.SANDBOX] = lambda identity: asked.append(identity) or Service()
+    run = api.Run(spec, "p", tmp_path / "plugins/p", {"RUN_ID": "abc123", "F": str(place / "host/F"), "G": "/elsewhere"})
+    assert run.start_process("work", ("host/work.py", "x"), files=["F", "G", "UNSET"], serves=7) == "claude-sandbox-plugin-s-p-work"
+    assert asked == ["plugin:p@abc123", ("work", [f"{tmp_path}/plugins/p/host/work.py", "x"], {"host/F": b"f"}, 7)]
+    for command in ("host/work.py", [], ["x", 1]):
+        with pytest.raises(helpers.Refused, match="start_process takes a command as a list of strings"):
+            run.start_process("work", command)
 
 
 # --- the plugin data service, as the plugin of the run or its polling job (PLG-53) --------------------

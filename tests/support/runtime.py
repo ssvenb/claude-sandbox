@@ -6,6 +6,7 @@ them, their ends the test's to say; volumes and secrets by the port itself, whic
     fake.asked                     every operation and its fields, in their order
     fake.fails[op] = message       that operation answers `failed` from then on (a function of its fields: where it returns a message)
     fake.add(name, **more)         a workload that somebody else started; fake.ends(name, status) one that ends; fake.log[name] what it printed
+    fake.signalled                 [(name, signal)] of what was sent over an attachment, at which the workload ends with status 0, unless its name is in fake.deaf
     fake.up.clear()                the runtime does not answer, until fake.up.set()"""
 from __future__ import annotations
 
@@ -39,11 +40,34 @@ class Watch:
             yield said
 
 
+class Attached:
+    def __init__(self, fake, its):
+        self.fake, self.its, self.changed, self.closed = fake, its, threading.Condition(), False
+
+    def send(self, what):
+        self.fake.signalled.append((self.its["name"], what["signal"]))
+        if self.its["name"] not in self.fake.deaf:
+            self.fake.ends(self.its["name"], 0)
+
+    def __iter__(self):
+        with self.changed:
+            while self.its["state"] == "running" and not self.closed:
+                self.changed.wait(0.02)
+        if not self.closed:
+            yield {"exit": self.its["exit"]}
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify_all()
+
+
 class Fake:
     def __init__(self, service):
         self.port, self.lock, self.ids = service._ask, threading.RLock(), itertools.count(1)
         self.workloads, self.networks, self.log, self.fails = {}, {}, {}, {}
         self.asked, self.watches = [], []
+        self.signalled, self.deaf = [], set()
         self.up = threading.Event()
         self.up.set()
         service._ask = self.ask
@@ -103,8 +127,7 @@ class Fake:
             return [dict(w) for w in self.workloads.values() if (labels or {}).items() <= w["labels"].items()]
 
     def workload_log(self, name, tail=None):
-        self._named(name)
-        return "\n".join(self.log.get(name, "").splitlines()[-(tail or 1 << 20):])
+        return "\n".join(self.log.get(self._named(name)["name"], "").splitlines()[-(tail or 1 << 20):])
 
     def workload_remove(self, name):
         with self.lock:
@@ -117,6 +140,9 @@ class Fake:
             del self.workloads[its["name"]]
             self._tell({"removed": its["name"]})
             return True
+
+    def workload_attach(self, name, start=None):
+        return Attached(self, self._named(name))
 
     def workload_watch(self, labels=None):
         return Watch(self)

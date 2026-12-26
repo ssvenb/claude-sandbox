@@ -143,6 +143,11 @@ class Port:
                 count, since = now, time.monotonic()
         return count
 
+    def since(self, before: int) -> list:
+        """What docker was asked after its first `before` calls, but for the service's own look at its runs' containers, by the label of its HOME, which it has as it starts, on a busy machine later than asked() waits for: no plugin may
+        name that label (SBX-51)."""
+        return [c for c in self.docker.calls()[before:] if not (c[0] == "ps" and any(str(a).startswith("label=claude-sandbox.home=") for a in c))]
+
     def add(self, name: str, status: str = "running", labels: dict | None = None, **more) -> None:
         """A container of the user's that is there already, in Docker's `status`."""
         self.docker.running(name)

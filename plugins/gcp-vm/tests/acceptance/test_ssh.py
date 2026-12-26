@@ -172,7 +172,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
 
 
 def test_VM_76_ssh_vm_goes_through_vm_proxy_to_the_vms_port_22(gcp):
-    """VM-76: `ssh vm`'s ProxyCommand is `vm proxy`, which the broker relays over its socket to port 22."""
+    """VM-76: `ssh vm`'s ProxyCommand is `vm proxy`, which the broker relays over its port on the agent's network to port 22: byte for byte, both ways, and beside other commands' connections."""
     gcp.start()
     assert gcp.agent_init().code == 0
     options: dict = {}
@@ -182,6 +182,9 @@ def test_VM_76_ssh_vm_goes_through_vm_proxy_to_the_vms_port_22(gcp):
     assert gcp.vm("up").returncode == 0
     relayed = gcp.vm("proxy", stdin=b"SSH-2.0-OpenSSH_9.2\r\n")
     assert relayed.returncode == 0 and relayed.stdout == b"SSH-2.0-OpenSSH_9.2\r\n"
+    much = os.urandom(1 << 20)
+    whole = gcp.vm("proxy", stdin=much)
+    assert whole.returncode == 0 and whole.stdout == much, f"VM-76: of {len(much)} bytes {len(whole.stdout)} came back"
 
 
 def test_VM_125_proxy_without_a_vm_exits_1_saying_to_run_vm_up(gcp):

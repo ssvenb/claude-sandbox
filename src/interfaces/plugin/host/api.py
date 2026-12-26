@@ -79,6 +79,7 @@ from interfaces.service.host.client import Error as ServiceError, own_token, tok
 from interfaces.service.host.credentials import DEFAULT_TIMEOUT, WHICH, Credentials, TokenError, wrong_declaration
 from interfaces.service.host.helpers import Helpers, Refused, tell
 from interfaces.service.host.plugin_data import PluginData
+from interfaces.service.host.sandbox import held
 
 from .plugins import PLUGIN_PY, Plugin
 
@@ -515,6 +516,18 @@ class Run(Helpers):
     plugin_config = config
 
     # --- beside the sandbox ---------------------------------------------------------------------
+
+    def start_process(self, name: str, command, files=(), serves: int | None = None) -> str:
+        """A program that outlives the hook, in a container of its own, where it finds the environment of the run's job, its token as every program of a
+        plugin's does, and a way out: `command`, a list, its first word a path in the plugin's own directory. `files` names variables of the
+        environment: what the run's plan has at the path each holds, a file or a directory, the process finds there too, with what that names, and as it is renewed
+        (USR-13); one that names nothing of the plan adds nothing. `serves`: the port at which it serves the agent, which reaches it at the plugin's name and has the
+        secret `plugin-<the plugin's>` at /run/claude-sandbox, the process the same as `secret` there (SBX-39): it is to carry nothing out for who does not bring it
+        (SEC-115). Its container's name, for runtime()'s workload.inspect and workload.log. Once the session ends it gets a SIGTERM, and has 30 s (SBX-38)."""
+        argv = _command(command, self.dir)
+        if argv is None:
+            raise Refused(f"{self.who}: start_process takes a command as a list of strings, not {command!r}.")
+        return self._service("start_process").start_process(name, argv, held([self.env.get(var) for var in files]), serves)
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""

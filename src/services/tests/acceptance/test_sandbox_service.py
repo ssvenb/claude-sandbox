@@ -3,11 +3,11 @@ test_run_container.py, test_runtime_port.py and test_tied_containers.py), PLG-41
 and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
 service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
-Its daemon started as its unit starts it (src/services/sandbox/service.json's command, its directory
+Its daemon started as its container starts it (src/services/sandbox/service.json's command, its directory
 `sessions`) and spoken to on its socket as any client would (acceptance/services.py); a session started
 through the driver interface's sessions, as the web UI server starts one; and a run end to end (as a
 session starts it: conftest.py's `cred`) of a checkout of the test's own, whose plugins and agent
-(`mine`) log, from each hook, the process it runs in: its pid, its session, its ancestors, its cgroup,
+(`mine`) log, from each hook, the process it runs in: its pid, its session, its ancestors,
 and the identity of the token `run.token_fd()` hands it (SVC-32). The run's process is the one the
 test started (`proc.pid`)."""
 import json
@@ -129,17 +129,29 @@ def test_SBX_08_SVC_27_a_caller_not_of_a_run_calling_a_run_helper_is_refused(san
         assert identity.split("@")[0] in err["message"] and op in err["message"], err
 
 
+# --- what a session and a run are started with (part 4.3b2) ---------------------------------------------
+
+def test_SBX_32_SVC_15_a_driver_names_no_place_of_the_host_and_hands_no_environment_or_plan_file(sandbox):
+    """SBX-32, SVC-15 (ARCHITECTURE.md, What a run's containers are handed): a session's process starts in a container, so `start` takes no `cwd` and no `env` beside the run's plan, whose files are the service's to put into the executor's secret; `open_run`, which the run's process asks from in there, takes no
+    `plan`, and takes the `session` by which the service knows the run's containers."""
+    ops = hello(sandbox)["ops"]
+    start, opened = ops["start"]["args"], ops["open_run"]["args"]
+    assert not {"cwd", "env"} & set(start) and "plan" in start, f"SBX-32: `start` takes {sorted(start)}"
+    assert "plan" not in opened and "session" in opened, f"SBX-32: `open_run` takes {sorted(opened)}"
+
+
 # --- SVC-37, SVC-38: a session outlives the daemon -----------------------------------------------------
 
 DRIVER = r"""
-import json, sys
+import inspect, json, sys
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import sessions
 held = sessions.connect()
 if sys.argv[2] == "start":
     cwd, pidfile = sys.argv[3], sys.argv[4]
     argv = [sys.executable, "-c", "import os, time; open(%r, 'w').write(str(os.getpid())); time.sleep(300)" % pidfile]
-    got = held.start(argv=argv, cwd=cwd, ui="chat", run_id="0a1b2c", key=f"{cwd}/0a1b2c",
+    where = {"cwd": cwd} if "cwd" in inspect.signature(held.start).parameters else {}  # none from part 4.3b2 on: started_in()
+    got = held.start(argv=argv, **where, ui="chat", run_id="0a1b2c", key=f"{cwd}/0a1b2c",
                      meta={"project": "", "role": "coder"})["session"]
 else:
     got = held.list()
@@ -183,42 +195,6 @@ def test_SVC_37_SVC_38_SBX_07_a_session_outlives_the_sandbox_daemons_restart(san
             pass
 
 
-def user_manager() -> bool:
-    env = {**os.environ}
-    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    try:
-        return subprocess.run(["systemctl", "--user", "is-system-running"], env=env, capture_output=True,
-                              timeout=10).returncode in (0, 1) and Path(env["XDG_RUNTIME_DIR"], "systemd").exists()
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def needs_user_manager():
-    if not user_manager():
-        if os.environ.get("CI"):
-            pytest.fail("no systemd user manager on CI's runner")
-        pytest.skip("no systemd user manager here")
-
-
-def cgroup(pid) -> str:
-    return Path(f"/proc/{pid}/cgroup").read_text().strip()
-
-
-def test_SVC_38_a_sessions_holder_runs_in_a_systemd_scope_of_its_own(sandbox):
-    """SVC-38: the session's holder (and the process it holds) in a systemd scope of its own, outside
-    the daemon's cgroup. Needs a systemd user manager (CI's runner has one)."""
-    needs_user_manager()
-    sandbox.env.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    sandbox.start()
-    s, pid = started_session(sandbox)
-    try:
-        mine = cgroup(pid)
-        assert mine != cgroup(sandbox.proc.pid) and mine.endswith(".scope"), \
-            f"SVC-38: the session's cgroup {mine!r} is no scope of its own (the daemon's: {cgroup(sandbox.proc.pid)!r})"
-    finally:
-        os.kill(pid, signal.SIGKILL)
-
-
 # --- a run end to end: its job ------------------------------------------------------------------------
 
 COMMON = '''
@@ -235,13 +211,9 @@ def chain():
     return pids
 
 def log(**what):
-    try:
-        cg = open("/proc/self/cgroup").read().strip()
-    except OSError:
-        cg = ""
     with open(os.environ["LOG"], "a") as f:
-        f.write(json.dumps({"pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "time": time.time(),
-                            "cgroup": cg, **what}) + "\\n")
+        f.write(json.dumps({"pid": os.getpid(), "sid": os.getsid(0), "chain": chain(), "time": time.monotonic(),
+                            **what}) + "\\n")
 
 def identity(run):
     try:
@@ -419,7 +391,7 @@ def test_SBX_04_SVC_34_the_runs_process_killed_the_job_runs_its_on_exit_hooks_al
         assert until(lambda: (cred.sb.tmp / "up").exists() or proc.poll() is not None, 90), "the run never started"
         [start] = entries(cred.log(), "start")
         assert start["pid"] != proc.pid, "SBX-01: the hooks ran in the run's own process"
-        killed = time.time()
+        killed = time.monotonic()
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate(timeout=30)
         assert until(lambda: entries(cred.log(), "exit"), 40), "SBX-04: no on_exit hook ran once the run's process was killed"
@@ -454,7 +426,7 @@ def test_SBX_05_on_exit_hooks_not_done_in_60_s_have_the_job_killed_with_what_it_
         assert ended["pid"] == start["pid"] != proc.pid, "SBX-04: on_exit ran outside the run's job"
         assert until(lambda: not alive(ended["pid"]) and not alive(ended["child"]), 80, 0.5), \
             "SBX-05: the job or what its hook started still runs 80 s after on_exit began"
-        assert time.time() - ended["time"] > 50, "SBX-05: the on_exit hooks had not their 60 s"
+        assert time.monotonic() - ended["time"] > 50, "SBX-05: the on_exit hooks had not their 60 s"
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -503,7 +475,7 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
         [start] = entries(cred.log(), "start")
         assert start["pid"] != proc.pid and proc.pid not in start["chain"], \
             "SBX-01: the hook ran in the run's own process, not its job"
-        sent = time.time()
+        sent = time.monotonic()
         os.kill(proc.pid, sig)
         assert until(lambda: entries(cred.log(), "exited"), 20), "PLG-41: the on_exit hooks never ran"
         [ended] = entries(cred.log(), "exit")
@@ -511,7 +483,7 @@ def test_PLG_41_PLG_42_a_signal_to_the_runs_process_runs_the_on_exit_hooks_in_it
         assert ended["pid"] == start["pid"], "SBX-04: on_exit ran outside the run's job"
         assert ended["time"] - sent < 5, f"PLG-41: on_exit began {ended['time'] - sent:.1f} s after the signal"
         assert until(lambda: proc.poll() is not None and not alive(start["pid"]), 10), "PLG-42: the run or its job still runs"
-        assert time.time() - exited["time"] < 7, "PLG-42"
+        assert time.monotonic() - exited["time"] < 7, "PLG-42"
     finally:
         hold.touch()
         if proc.poll() is None:
@@ -625,23 +597,6 @@ def test_SVC_37_SVC_38_a_runs_job_outlives_the_sandbox_daemons_restart_and_ends_
         hold.touch()
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
-
-
-def test_SVC_38_a_runs_job_runs_in_a_systemd_scope_of_its_own(cred):
-    """SVC-38: the run's job in a systemd scope of its own, outside the sandbox daemon's cgroup and the
-    run's process's. Needs a systemd user manager (CI's runner has one)."""
-    needs_user_manager()
-    if cred.service is not None:
-        cred.service.extra.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    cred.plugin("first", LOGGER, priority=10)
-    proc = cred("first", popen=True)
-    done = cred.ok(finish(cred, proc))
-    [start] = entries(done, "start")
-    assert start["pid"] != proc.pid, "SBX-01: the hooks ran in the run's own process"
-    daemon = cred.service.sandbox if cred.service else None
-    theirs = cgroup(daemon.proc.pid) if daemon and daemon.proc else ""
-    assert start["cgroup"] != theirs and start["cgroup"].endswith(".scope"), \
-        f"SVC-38: the job's cgroup {start['cgroup']!r} is no scope of its own (the daemon's: {theirs!r})"
 
 
 # --- AGT-89: an init process as the container's PID 1 -------------------------------------------------

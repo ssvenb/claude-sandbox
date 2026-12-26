@@ -1,6 +1,8 @@
 """src/common/host: what layers 3, 4 and 5 share that is no layer's own."""
 import io
 
+import pytest
+
 from support.harness import REPO
 
 from common import host as common
@@ -165,3 +167,17 @@ def test_a_job_writes_no_info_or_debug_line(monkeypatch, capsys):
     log.warning("w")
     err = capsys.readouterr().err
     assert "job test: w" in err and "job test: i" not in err and "job test: d" not in err
+
+
+# --- this machine's own loopback (CPX-10, USR-14, USR-15) ----------------------------------------------
+
+@pytest.mark.parametrize("url", ["http://localhost", "http://LOCALHOST:8080/x", "http://localhost./", "https://a.b.localhost:1", "http://127.0.0.1", "http://127.255.0.9:80/x?y",
+                                 "http://127.1", "http://2130706433/", "http://0x7f.1/", "http://[::1]:8080/", "http://[::ffff:127.0.0.1]/", "http://[::1%25lo]/", "socks5://u:p@localhost:1080"])
+def test_a_url_leads_to_this_machines_loopback_in_whichever_form_a_resolver_takes_its_host(url):
+    assert common.on_loopback(url) is True
+
+
+@pytest.mark.parametrize("url", ["", "localhost", "/localhost", "http://", "http://localhost.example/", "http://mylocalhost", "http://localhost@proxy.example/", "http://128.0.0.1",
+                                 "http://127.0.0.1.example", "http://127.0.0.1.2", "http://[::2]/", "http://[::ffff:10.0.0.1]/", "http://[bad", "http://host.docker.internal", "http://\u2603.example"])
+def test_any_other_does_not_nor_does_what_is_no_url(url):
+    assert common.on_loopback(url) is False

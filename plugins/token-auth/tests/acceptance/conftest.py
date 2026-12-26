@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
+from acceptance.services import agents_creates
 
 from acceptance.checkout import checkout
 from acceptance.services import credentials_service, pytest_runtest_call, settings_of  # noqa: F401  the credentials service's daemon
@@ -311,7 +312,7 @@ def finished(sb, done):
     done.seen = json.loads(seen.read_text()) if seen.exists() else None
     done.built = float(built.read_text()) if built.exists() else None
     builds = [c for c in done.calls if c[0] == "build"]
-    creates = [c[2] for c in done.calls if c[0] == "create"]
+    creates = [c[2] for c in agents_creates(done.calls)]
     done.build = builds[0] if builds else None
     done.create = creates[0] if creates else None
     done.build_args = dict(done.build[i + 1].split("=", 1) for i, a in enumerate(done.build) if a == "--build-arg") \

@@ -6,8 +6,8 @@ everything it started, and sends back what it prints and how it ended (JOB-05). 
 
     executor.py          the user's, which its systemd user unit runs (JOB-03): its environment is the environment
                          file's (JOB-04), its token its own file's (SEC-99): the jobs without a run
-    executor.py          a run's, with the token of `executor@<run>` in SANDBOX_SERVICE_TOKEN (JOB-02): the sandbox
-                         service starts it; the run's job and its other jobs, until the run's job has ended
+    executor.py          a run's, the program of a container of the run's own (JOB-02, SBX-32), handed the token of `executor@<run>` and the run's plan,
+                         which it lays out for its jobs: the run's job and its other jobs, until the run's job has ended
 
 A service that goes takes its jobs along, but for the run's job and its page servers, which run on, what they print
 kept for it (its last 1 MiB), until it is back (JOB-08); one that is away is tried again every half second.
@@ -191,7 +191,7 @@ import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import NamedTuple  # noqa: E402
 
-if __name__ == "__main__":  # as its unit, or the sandbox service, runs it: the core's packages, from this checkout
+if __name__ == "__main__":  # as its unit, or its container, runs it: the core's packages, from the same checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import SANDBOX, Repeated, get_logger  # noqa: E402
@@ -614,6 +614,10 @@ def main() -> int:
         except Error as e:  # SEC-100
             log.error(f"cannot start: {e.message}")
             return 1
+    else:
+        from interfaces.driver.host import plan  # a run's alone: the user's executor is restarted for what it loads itself (JOB-03)
+        if (planned := plan.handed()) is not None:
+            plan.laid_out(planned)
     executor = Executor(own, dict(os.environ))
 
     def told(_signum, _frame):

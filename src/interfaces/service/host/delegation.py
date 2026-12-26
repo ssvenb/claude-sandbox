@@ -20,7 +20,7 @@ import json
 
 from services.delegation.host import contract
 from services.delegation.host.contract import BRANCH, CONTAINER_DIR, OPS, SOCKET, Refused, check  # noqa: F401  the contract's names
-from .client import WAIT, Client, Error, Stream, look, token_of
+from .client import Client, Error, Stream, look, token_of
 
 SERVICE = "delegation"  # its name (SVC-71)
 PART = 100_000  # characters of an answer sent at once: a request's line is at most 1 MiB (SVC-22), escapes included
@@ -31,7 +31,7 @@ class Delegation:
     """The delegation service, as caller `token` (None: the driver), in `env`'s HOME; `wait`: how long
     it has to answer at its address (SVC-08)."""
 
-    def __init__(self, token: str | None = None, env=None, wait: float = WAIT):
+    def __init__(self, token: str | None = None, env=None, wait: float | None = None):
         self.client = Client(SERVICE, token, env, wait=wait)
 
     # --- the driver's --------------------------------------------------------------------------

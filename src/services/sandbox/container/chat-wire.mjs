@@ -44,8 +44,9 @@
 // nothing saying what it stays on), task {id} (stop that background task). An image is its
 // media type and its bytes in base64; a file, its name and its bytes in base64.
 //
-// Each line the host sends a bridge that confirms has a number, `n`, from 1 in each session (SBX-44): it sends one again until it is
-// confirmed, so whatever goes on in between, commands() hands each on once and in order. A host of before sends none. Such a line begins with
+// Each line the host sends has a number, `n`, from 1 in each session (SBX-44): it sends one again until it is
+// confirmed, so whatever goes on in between, commands() hands each on once and in order. One that the host could not keep (an interrupt while its disk
+// is full) comes once, without a number. A numbered line begins with
 // {"n": "<SHA-256, in hex, of what follows the comma and the space>", and has its number last, which JSON.parse() takes: one that came
 // with a piece twice, missing or in another's place is told by it though it can be read.
 import { createHash } from 'node:crypto';

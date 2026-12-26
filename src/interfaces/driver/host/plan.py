@@ -14,9 +14,10 @@ driver's own process (runs.py's plan_of), so that neither the run's process nor 
                               under HOST, and what the core's does where such an entry needs it (USR-11), a federated Google credential with its further files
                               (federated.py), under FURTHER. Die for more than MOST bytes of them (USR-06), and for a credential no container can use (USR-14)
     renewed(env, entry)       {path in the plan: what it holds} of the credential of `entry` and its further files, as a plan made now would have them
-    handed()                  the plan this process was started with, on the descriptor SANDBOX_PLAN_FD names
+    handed()                  the plan this process's container was handed, without its files; None where it has none
+    laid_out(plan)            its files in PLACE, in the container of the run's executor (SEC-117)
 
-It holds secrets: it goes over the sealed connection to the sandbox service, and over a descriptor to the run's process, and nowhere else (SEC-91).
+It holds secrets: it goes over the sealed connection to the sandbox service, and in the secrets of the run's own containers, and nowhere else (SEC-91).
 """
 from __future__ import annotations
 
@@ -28,21 +29,43 @@ from pathlib import Path
 
 from common.host import Die
 from interfaces.plugin.host.plugins import host_files
-from interfaces.service.host.sandbox import FURTHER, HERE, PLAN_VARIABLE
+from interfaces.service.host.sandbox import FURTHER, HANDED
+from interfaces.service.host.sandbox import handed as value_handed
 
 from . import auth, config, federated, scopes
 
 MOST = 640 << 10  # bytes of the files together (USR-06)
 SETTINGS, HOST = "settings", "host"  # in the plan: the settings directory the run's jobs find, and the host files
 CREDENTIAL = "credential"  # the file of a credentialFile (AUTH-03)
+# Where a run's jobs find the plan's files, in the container of its executor. The tests, whose containers are processes of one machine, have another.
+PLACE = os.environ.get("CLAUDE_SANDBOX_PLAN_PLACE") or "/tmp/plan"
 
 
-def handed() -> dict:
-    fd = os.environ.pop(PLAN_VARIABLE, None)
-    if fd is None:
-        raise Die(f"--planned is a session's: its plan is on the descriptor {PLAN_VARIABLE} names, and there is none.")
-    with os.fdopen(int(fd), "rb") as f:
-        return json.loads(f.read())
+def handed() -> dict | None:
+    found = value_handed("plan")
+    return json.loads(found) if found else None
+
+
+def laid_out(planned: dict, place: str = PLACE) -> None:
+    """Each file a link to its value in the secret, so that one put anew (USR-13) is what the next reader finds, in directories of the user's alone; a
+    path of the plan that holds nothing is a directory."""
+    os.makedirs(place, mode=0o700, exist_ok=True)
+
+    def folder(parts) -> str:
+        at = place
+        for part in parts:
+            at = os.path.join(at, part)
+            if not os.path.isdir(at):
+                os.mkdir(at, 0o700)
+        return at
+    for file in planned["files"]:
+        *way, name = file["path"].split("/")
+        link = os.path.join(folder(way), name)
+        os.symlink(os.path.join(os.environ[HANDED], file["key"]), f"{link}.new")
+        os.replace(f"{link}.new", link)
+    for path in planned["paths"].values():
+        if not os.path.exists(os.path.join(place, path)):
+            folder(path.split("/"))
 
 
 class Gathered:
@@ -138,9 +161,11 @@ def _authentications(out: Gathered, env: dict, project, owners) -> None:
 
 
 def _federated(out: Gathered, env: dict, entry: str, path: Path, place: str, whose: str) -> bool:
-    """Whether the Google credential in the file `path` is a federated one (USR-12): then it is in the plan at `place` with its further files."""
+    """Whether the Google credential in the file `path` is a federated one (USR-12): then it is in the plan at `place` with its further files. Refused
+    where no container can use it (USR-14)."""
     data = auth.read_file(path, MOST) or b""
     try:
+        federated.reachable(data)
         further = federated.found(data, env)
     except federated.Unusable as e:
         raise federated.refused(whose, e) from None
@@ -155,7 +180,7 @@ def _federated(out: Gathered, env: dict, entry: str, path: Path, place: str, who
 def _placed(further: federated.Further, place: str) -> dict[str, bytes]:
     """A federated credential and its further files, by their paths in the plan: the credential at `place`."""
     at = "/".join((FURTHER, *place.split("/")[-2:])).removesuffix(f"/{CREDENTIAL}")
-    credential, held = further.placed(f"{HERE}/{at}")
+    credential, held = further.placed(f"{PLACE}/{at}")
     return {place: credential, **{f"{at}/{name}": data for name, data in held.items()}}
 
 

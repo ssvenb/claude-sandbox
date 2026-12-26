@@ -214,7 +214,8 @@ def test_STK_17_a_port_is_in_use_while_a_program_listens_at_it():
 # --- whose a container is (SEC-121) -------------------------------------------------------------------------
 
 # What has the project's label and is none of the stack's. Measured with Compose 5.8.1: beside the first two it leaves the agent service's own container made and not started, with status 0; at the next two `up` fails for good.
-STRANGERS = {"another number than its name's": container("claude-sandbox-agent-2", container_number="1"), "number 0": container("claude-sandbox-agent-2", container_number="0"),
+STRANGERS = {"another number than its name's": container("claude-sandbox-agent-2", container_number="1"), "number 0": container("claude-sandbox-agent-0"), "number 0 in its label alone": container("claude-sandbox-agent-2", container_number="0"),
+             "number 00": container("claude-sandbox-agent-00"), "a zero in front": container("claude-sandbox-agent-01"),
              "a one-off under a service's name": container("claude-sandbox-agent-1", oneoff="True"), "without a hash": container("claude-sandbox-agent-1", config_hash=None),
              "another name": container("mine", service="agent", container_number="1"), "another service's name": container("claude-sandbox-poll-1", service="agent"),
              "half made": container("0123456789ab_claude-sandbox-agent-1", service="agent"), "the project's label alone": container("claude-sandbox-agent-1", service=None, container_number=None, oneoff=None, config_hash=None),
@@ -344,6 +345,27 @@ def test_INST_151_the_note_is_made_before_the_first_is_ended(world, unit, monkey
     assert [what for what, _ in unit.did] == ["stop", "start"]
 
 
+def test_INST_150_INST_154_a_docker_that_somebody_stopped_is_not_started_for_the_services_and_the_next_run_brings_them_back(world, unit, monkeypatch):
+    """Regression: root's unit needs Docker, so to start the one was to start the other."""
+    world.containers = OWN
+    assert world.stack().make_way() is True
+    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: True))
+    assert "somebody stopped it" in refused(world.stack().back, api.DockerFailed)
+    assert [what for what, _ in unit.did] == ["stop"]
+    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: False))
+    world.stack().back()
+    assert [what for what, _ in unit.did] == ["stop", "start"]
+
+
+@pytest.mark.parametrize("state, stopped", [("inactive", True), ("failed", False), ("active", False), ("activating", False), (None, False)])
+def test_INST_150_somebody_stopped_a_docker_that_is_down_without_having_failed(tmp_path, monkeypatch, state, stopped):
+    if state:
+        (tmp_path / "systemctl").write_text(f'#!/bin/sh\n[ "$*" = "show -p ActiveState --value docker.service" ] && echo {state}\n')
+        (tmp_path / "systemctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin" if state else str(tmp_path))
+    assert stack.Stack.stopped() is stopped
+
+
 def test_INST_150_a_docker_that_does_not_run_has_no_container_that_holds_back(world, unit):
     world.says["version"] = (1, "", "Cannot connect to the Docker daemon")
     assert world.stack().make_way() is True and unit.did == []
@@ -400,6 +422,49 @@ def test_SEC_109_what_is_missing_or_no_file_or_directory_or_mounted_elsewhere_st
     world.config["services"]["poll"]["volumes"][0]["source"] = "/etc/passwd"
     assert "/etc/passwd, which is not under" in refused(world.stack().up)
     assert "not yours" in refused(lambda: world.stack().mount(world.config, ME + 1, ["agent"]))
+
+
+@pytest.fixture
+def broker_dir(world):
+    """The directory of the broker's socket, which the agent service has mounted here."""
+    folder = world.tmp / "run/claude-sandbox"
+    folder.mkdir(parents=True)
+    for one in (folder.parent, folder):
+        one.chmod(0o755)
+    world.config["services"]["agent"]["volumes"].append({"type": "bind", "source": str(folder), "target": str(folder), "read_only": True})
+    return folder
+
+
+@pytest.mark.parametrize("wrong", ["its group's to write", "others' to write", "above it others' to write", "a link", "a link above it", "a file", "gone"])
+def test_SEC_109_SEC_111_a_directory_of_the_brokers_socket_that_is_not_roots_alone_stops_what_has_it_mounted(world, broker_dir, wrong):
+    s = lambda: world.stack(broker=str(broker_dir))  # noqa: E731
+    s().up()
+    named = broker_dir.parent if "above" in wrong else broker_dir
+    if "write" in wrong:
+        named.chmod(0o775 if "group" in wrong else 0o757)
+    else:
+        named.rename(world.tmp / "aside")
+        if "link" in wrong:
+            named.symlink_to(world.tmp / "aside")
+        elif wrong == "a file":
+            named.write_text("")
+    before = len(world.calls())
+    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
+        assert str(named) in refused(lambda: op(s()))
+    assert len(world.calls()) == before
+    s().restart("poll")  # which has it not
+
+
+def test_SEC_109_another_owners_directory_of_the_socket_is_refused(world, broker_dir):
+    assert "can be written by others than root" in refused(lambda: world.stack(owner=ME + 1).roots_own(str(broker_dir), stack.stat.S_ISDIR, "none"))
+
+
+def test_SEC_109_any_other_path_by_its_own_name_is_refused(world, broker_dir):
+    """No place but that one: not the socket itself, nor the directory mounted elsewhere."""
+    volumes = world.config["services"]["agent"]["volumes"]
+    for source, target in ((f"{broker_dir}/broker.sock", f"{broker_dir}/broker.sock"), (str(broker_dir), "/elsewhere"), (str(broker_dir.parent), str(broker_dir.parent))):
+        volumes[-1] = {"type": "bind", "source": source, "target": target}
+        assert "which is not under" in refused(world.stack(broker=str(broker_dir)).up)
 
 
 @pytest.fixture
@@ -477,6 +542,34 @@ def test_a_new_key_reaches_every_service_though_the_first_attempt_after_it_did_n
     world.stack(binding=True).up()
     now = world.calls()[-1]
     assert made_anew(now, before, "poll") and made_anew(now, before, "agent")
+
+
+def test_another_directory_of_the_brokers_socket_reaches_the_service_that_has_it(world, broker_dir, mounted):
+    world.stack(binding=True, broker=str(broker_dir)).up()
+    replaced(broker_dir)
+    broker_dir.chmod(0o755)
+    world.stack(binding=True, broker=str(broker_dir)).up()
+    before, now = world.calls()
+    assert made_anew(now, before, "agent") and not made_anew(now, before, "poll") and not [p for p in mounted if "/run/" in p]
+
+
+def test_the_template_names_places_that_the_program_takes(world, mounted):
+    """Each mount of compose.yml's, of the sandbox service's nested ones too, is opened at its place on the host."""
+    import yaml
+    config = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", str(world.home), "10.77.0.0/16"))
+    folder = world.tmp / "run-claude-sandbox"
+    folder.mkdir(mode=0o755)
+    for s in config["services"].values():
+        for v in s["volumes"]:
+            if v["source"] == stack.BROKER:
+                v["source"] = v["target"] = str(folder)
+            elif not v.get("read_only"):
+                Path(v["target"]).mkdir(parents=True, exist_ok=True)
+    s = world.stack(binding=True, broker=str(folder))
+    os.mkdir(s.stage_dir)
+    said = s.mount(config, ME, list(config["services"]))
+    assert set(said) == {stack.LOG, *map(stack.variable, config["services"])}
+    assert {Path(p).name: st.st_ino for p, st in mounted.items()} == {v["source"].rpartition("/")[2]: os.stat(v["target"]).st_ino for s in config["services"].values() for v in s["volumes"] if v["source"] != str(folder)}
 
 
 def test_a_directory_that_is_another_reaches_its_own_service_alone(world, mounted):

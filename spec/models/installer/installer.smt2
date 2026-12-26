@@ -47,6 +47,11 @@
 (declare-const tools-missing Bool)   ; the host lacks git, jq, curl, python3 or Docker
 (declare-const pin Bool)             ; --sysbox-version VERSION --sysbox-sha256 HASH
 (declare-const sysbox-ok Bool)       ; Sysbox is installed (with pin: the pinned version)
+(declare-const sysbox-half Bool)     ; the package manager has Sysbox's package as begun, not as installed (INST-153)
+(declare-const broker-old Bool)      ; root's copy of the broker is of a version before the services' stack (INST-155)
+(declare-const old-sessions Bool)    ; a session's agent's container runs, or Docker does not say which containers run
+(declare-const cut-short Bool)       ; the run before was cut short (INST-154)
+(declare-const services-gone Bool)   ; it had removed the services' containers and not brought them up again
 (declare-const remove-group Bool)    ; --remove-from-docker-group
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
@@ -93,6 +98,9 @@
 (assert (=> bind web-flag))
 (assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
 (assert (=> no-python3 tools-missing))
+(assert (=> sysbox-half (not sysbox-ok)))
+(assert (=> (and old-sessions (= docker d-runs)) containers))
+(assert (=> services-gone (and cut-short (not services-run))))
 (assert (=> (not user-unit-file) (not other-checkout)))
 (assert (=> user-session systemd-runs))
 (assert (=> systemd-runs systemctl))
@@ -120,7 +128,7 @@
 ; INST-18's re-run: the previous run, with the same arguments on this unchanged host, exited 0, so
 ; none of its stops applied, and it did what the requirements say: what it would change is as it left it,
 ; but for a Docker that did not start again (INST-149), which ends with status 0 too.
-(assert (=> ih-rerun (and ih ih-no-stop
+(assert (=> ih-rerun (and ih ih-no-stop (not cut-short) (not broker-old)
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
   (=> remove-group (not in-group))
@@ -168,6 +176,9 @@
 (outcome sysbox (installed as-was) (and ih-checks-pass (not sysbox-ok)))
 (outcome sysbox-version (pinned) false)
 (outcome sysbox-said (left-as-is) false)
+(outcome sysbox-runtime (listed) false)       ; Docker lists the runtime after the run
+(outcome sessions-said (ending) false)        ; that the running sessions end, and what is lost with them
+(outcome broker (of-this-run) false)          ; the code and the unit the Docker broker runs with
 (outcome daemon (set as-was) (and ih-checks-pass (not daemon-bad)))
 (outcome daemon-said (unchanged-containers) false)
 (outcome docker-restart (yes no) false)       ; Docker started or restarted by the run
@@ -212,6 +223,9 @@
 (clause INST-15@8cbb3f618026 (and ih containers) (docker-restart no))
 (not-modelled INST-16@912467247af3 "a standalone fact (no home directory touched): no other requirement has install-host.sh write in one")
 (clause INST-108@c2c02383c5fc (and ih-checks-pass (not sysbox-ok) containers) (sysbox as-was) (sysbox-said left-as-is))
+(clause INST-153@954d200f8991 (and ih-checks-pass sysbox-half (not containers))
+  (sysbox installed) (sysbox-runtime listed) (ih-changes some))
+(clause INST-155@6d4356a6606e (and ih-checks-pass systemd broker-old old-sessions) (sessions-said ending))
 (clause INST-18@9643eb3a9498 ih-rerun
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was))
 (clause INST-18@9643eb3a9498 (and ih-rerun (not ih-starts-docker))
@@ -310,6 +324,8 @@
 (clause INST-150@2f2ed2e24375 ih-starts-docker (docker-restart yes) (ih-changes some))
 (clause INST-150@2f2ed2e24375 (and ih-checks-pass (= docker d-stopped) (or (= cache enough) (= cache gc-off))) (docker-restart no))
 (clause INST-151@65a29b1801dd (and ih-checks-pass services-run (not containers) (not start-fails) (or (= cache low) (not sysbox-ok))) (stack brought-up))
+(clause INST-154@565c101b1d54 (and ih-checks-pass services-gone (or (= docker d-runs) ih-starts-docker) (not start-fails)) (stack brought-up) (ih-changes some))
+(clause INST-154@565c101b1d54 (and ih-checks-pass cut-short systemd) (broker of-this-run))
 (clause INST-104@498d0dfb063a (and ih daemon-bad) (daemon as-was))
 (clause INST-41@2c0507c6f0bf (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
 (clause INST-42@82e99c9dc4c3 (and ih (or (= cache enough) (= cache gc-off))) (daemon as-was))

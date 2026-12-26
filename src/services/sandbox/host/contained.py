@@ -1,0 +1,229 @@
+"""Layer 3, the sandbox service, host side: the runs' own containers (SBX-32), which no code of the agent's runs in: the run's, in which its session's
+holder and under it the run's process are, and its executor's, in which the run's job and its other jobs are; the secret each is handed, the
+networks they are on, and the services beside them there. All of it is one session's, named and labelled by it, so that nothing of a resumed run is
+of the session before.
+
+    contained = Contained(service)             the daemon (daemon.py): its `_ask` is the port's
+    contained.hand(kind, sid, values)          values ({key: bytes}) put in the secret of the session's container of that kind
+    contained.start(kind, sid, run, argv, …)   that container started, on the run's own network; an executor's with a way out besides (NET-01, NET-04)
+    contained.network(sid, run, …)             a network of the session's, made where it is not there
+    contained.said(name)                       the container's last lines (SBX-35)
+    contained.clear(sid)                       every container, network and secret of the session gone (SBX-33, NET-07)
+    contained.follow()                         as long as the service: the containers there are and what becomes of them (SBX-34), told the service
+                                               (found, container_ended); each service's connected to the runs' networks as it starts (NET-06). Of a container
+                                               that is neither a run's of this HOME's nor a service's, the runtime is asked nothing (SBX-43)
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import socket
+import threading
+import time
+
+from common.host import DEBUG_ENV, Repeated, debug_on
+from orchestration.host.runtime import PortError
+from services.interface import wire
+from services.interface.wire import Error
+
+RUN, EXECUTOR = "run", "executor"  # the kinds of container
+KIND, SESSION, OF, HOME = "claude-sandbox.kind", "claude-sandbox.session", "claude-sandbox.run", "claude-sandbox.home"  # labels: what it is, whose
+SERVICE, SERVICES = "claude-sandbox.service", {KIND: "service"}  # a service's container's, which the compose file gives it: which service's it is, and that it is one's
+AT = "/run/claude-sandbox"  # where its secret is mounted
+IMAGE = "claude-sandbox-host"  # the host image, where this service is itself in no container of it (a test's)
+LAST = 20  # lines of what a container said that are shown of one that did not come up
+LEAVES = 17.0  # seconds an executor's container has to end by itself: what the run's job left has 5 s after its SIGTERM (JOB-11), 10 more to die, and 2 to say so
+LOOK = 0.1  # seconds between two looks at whether it has
+AGAIN = 1.0  # seconds between two tries to reach the runtime
+
+
+def container(kind: str, sid: str) -> str:
+    return f"claude-sandbox-{kind}-{sid}"
+
+
+def secret(kind: str, sid: str) -> str:
+    return f"sandbox/{sid}-{kind}"
+
+
+class Contained:
+    def __init__(self, service):
+        self.service = service
+        self.image = None  # the ID of the image this service's own container is of, once it is known
+        self.reached = threading.Event()  # the runtime has answered since the service started, which is on the runs' networks since
+        self.first = True  # until the runs' containers there are have been heard of once
+
+    def ask(self, op: str, args: dict):
+        return self.service._ask(op, args)
+
+    def home(self) -> str:
+        return hashlib.sha256(os.path.realpath(self.service.home).encode()).hexdigest()[:16]
+
+    def labels(self, sid: str, run: str) -> dict:
+        return {SESSION: sid, OF: run, HOME: self.home()}
+
+    # --- the containers ------------------------------------------------------------------------------------------
+
+    def hand(self, kind: str, sid: str, values: dict) -> None:
+        for key, data in values.items():
+            self.ask("secret.put", {"name": secret(kind, sid), "key": key, "data": data})
+
+    def own_image(self) -> str:
+        """SBX-32: the image this service's own container runs from, by its ID: its name may lead to a newer one by now."""
+        if self.image is None:
+            mine = [c for c in self.services() if c["id"].startswith(socket.gethostname())]
+            self.image = mine[0]["image"] if mine else IMAGE
+        return self.image
+
+    def start(self, kind: str, sid: str, run: str, argv: list, mounts=(), outbound: bool = False) -> str:
+        """The container of that kind started, its program `argv`: its name. Its environment is the image's and what is this service's to say (USR-16)."""
+        networks = [{"name": self.network(sid, run, kind="own")},
+                    *([{"name": self.network(sid, run, kind="own-out", outbound=True)}] if outbound else [])]
+        name = container(kind, sid)
+        self.ask("workload.run", {
+            "name": name, "image": self.own_image(), "labels": {KIND: kind, **self.labels(sid, run)}, "command": argv[0], "args": list(argv[1:]),
+            "env": {"HOME": str(self.service.home), wire.ADDRESSES: wire.named(), wire.HANDED: AT, wire.SESSION: sid, **({DEBUG_ENV: "debug"} if debug_on() else {})},
+            "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True, "reaper": True, "networks": networks, "host_services": outbound,
+            "mounts": [{"source": {"secret": secret(kind, sid)}, "target": AT, "readonly": True}, *mounts]})
+        return name
+
+    def said(self, name: str) -> str:
+        """Its last LAST lines, to be put behind a message; "" where there are none to be had."""
+        with contextlib.suppress(Error):
+            if lines := self.ask("workload.log", {"name": name, "tail": LAST}).rstrip():
+                return f"; the last it said:\n{lines}"
+        return ""
+
+    def clear(self, sid: str) -> None:
+        """Each tried, whatever becomes of the others; Error, once each was, where one is left. The executor's container ends by itself once its run's job has: it
+        is given the time that what the job left has for it (JOB-11)."""
+        self._leaves(container(EXECUTOR, sid))
+        steps = [lambda k=kind: self.ask("workload.remove", {"name": container(k, sid)}) for kind in (RUN, EXECUTOR)]
+        steps += [lambda k=kind: self.ask("secret.remove", {"name": secret(k, sid)}) for kind in (RUN, EXECUTOR)]
+        steps.append(lambda: [self.ask("network.remove", {"name": n["name"]}) for n in self.ask("network.list", {"labels": {SESSION: sid, HOME: self.home()}})])
+        left = []
+        for step in steps:
+            try:
+                step()
+            except Error as e:
+                left.append(e.message)
+        if left:
+            raise Error("failed", "; ".join(left))
+
+    def _leaves(self, name: str) -> None:
+        """Back once the container does not run, or LEAVES s are over; Error where this service stops first: the next one goes on with it."""
+        until = time.monotonic() + LEAVES
+        while time.monotonic() < until:
+            try:
+                if self.ask("workload.inspect", {"name": name})["state"] != "running":
+                    return
+            except Error:  # there is none, or nobody says: its removal does
+                return
+            if self.service.stopping.wait(LOOK):
+                raise Error("failed", f"the service stops while {name} ends")
+
+    # --- the networks ------------------------------------------------------------------------------------------------
+
+    def network(self, sid: str, run: str, kind: str, outbound: bool = False, labels: dict | None = None) -> str:
+        """The session's network of that kind; on its own, `own`, is each service that runs, under its name (NET-01)."""
+        name = f"{sid}-{kind}"
+        self.ask("network.create", {"name": name, "outbound": outbound, "labels": {**self.labels(sid, run), **(labels or {})}})
+        if kind == "own":
+            self.connect([name], self.services())  # after it is there: a service that starts from now on finds it (_started)
+        return name
+
+    def services(self) -> list[dict]:
+        """The services' containers that run."""
+        return [c for c in self.ask("workload.list", {"labels": SERVICES}) if c["state"] == "running" and c["labels"].get(SERVICE)]
+
+    def connect(self, networks: list[str], services: list[dict]) -> None:
+        """Each of the services' containers on each of the networks, side by side; Error where one is not."""
+        failed = []
+
+        def one(network: str, c: dict) -> None:
+            try:
+                self.ask("network.connect", {"network": network, "name": c["name"], "aliases": [c["labels"][SERVICE]]})
+            except Error as e:
+                try:
+                    if network in self.ask("workload.inspect", {"name": c["name"]})["networks"]:  # by another's asking meanwhile
+                        return
+                except Error:
+                    return  # it is gone: the one that comes in its place is connected as it starts
+                failed.append(f"the {c['labels'][SERVICE]} service could not be put on the run's network: {e.message}")
+        doing = [threading.Thread(target=one, args=(n, c), daemon=True) for c in services for n in networks if n not in c["networks"]]
+        for t in doing:
+            t.start()
+        for t in doing:
+            t.join()
+        if failed:
+            raise Error("failed", failed[0])
+
+    def own_networks(self) -> list[str]:
+        """The runs' own, of every session that is still wanted."""
+        return [n["name"] for n in self.ask("network.list", {"labels": {HOME: self.home()}})
+                if n["name"].endswith("-own") and self.service.wanted(n["labels"].get(SESSION, ""))]
+
+    # --- what becomes of them ------------------------------------------------------------------------------------------
+
+    def follow(self) -> None:
+        """Until the service stops."""
+        threading.Thread(target=self._watched, args=("the services' containers", SERVICES, self._services_there, self._service_told), daemon=True,
+                         name="services").start()
+        self.reached.wait()  # NET-06: only once this service is on the runs' networks is anything missed for want of a connection
+        self._watched("the runs' containers", {HOME: self.home()}, self._runs_there, self._run_told)
+
+    def _watched(self, what: str, labels: dict, there, told) -> None:
+        """The containers with these labels, all of them and then each thing that becomes of one; where the runtime goes meanwhile, or does not answer yet,
+        asked again."""
+        following = Repeated(self.service.log, f"following {what}")
+        while not self.service.stopping.is_set():
+            try:
+                for event in self.ask("workload.watch", {"labels": labels}):
+                    if self.service.stopping.is_set():
+                        return
+                    there(event) if isinstance(event, list) else told(event)
+                    following.succeeded()
+            except (Error, PortError) as e:
+                following.failed(e.message, "it is asked again")
+            except Exception as e:  # noqa: BLE001 - whatever it was: nobody else hears of what becomes of them
+                following.failed(f"{type(e).__name__}: {e}", "it is asked again")
+            self.service.stopping.wait(AGAIN)
+
+    def _services_there(self, containers: list[dict]) -> None:
+        """This service's own first, on the runs' networks once this is over; the others beside that."""
+        services = [c for c in containers if c["state"] == "running" and c["labels"].get(SERVICE)]
+        self.connect(self.own_networks(), [c for c in services if c["labels"][SERVICE] == self.service.name])
+        self.reached.set()
+        for c in services:
+            if c["labels"][SERVICE] != self.service.name:
+                self._start_connecting(c)
+
+    def _service_told(self, event: dict) -> None:
+        if "started" in event and event["started"]["labels"].get(SERVICE):
+            self._start_connecting(event["started"])
+
+    def _runs_there(self, containers: list[dict]) -> None:
+        first, self.first = self.first, False
+        self.service.found(containers, first)
+
+    def _run_told(self, event: dict) -> None:
+        if "ended" in event and event["ended"]["labels"].get(KIND) in (RUN, EXECUTOR):
+            self.service.container_ended(event["ended"])
+
+    def _start_connecting(self, c: dict) -> None:
+        threading.Thread(target=self._started, args=(c,), daemon=True, name=f"connect {c['name']}").start()
+
+    def _started(self, c: dict) -> None:
+        failing = Repeated(self.service.log, f"putting the {c['labels'][SERVICE]} service on the runs' networks")
+        while not self.service.stopping.is_set():
+            try:
+                now = self.ask("workload.inspect", {"name": c["name"]})
+                if now["id"] == c["id"] and now["state"] == "running":
+                    self.connect(self.own_networks(), [now])
+                failing.succeeded()
+                return
+            except Error as e:
+                if e.kind == "not_found":
+                    return
+                failing.failed(e.message, "it is tried again")
+            self.service.stopping.wait(AGAIN)

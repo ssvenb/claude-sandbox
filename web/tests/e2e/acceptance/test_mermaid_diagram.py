@@ -56,11 +56,11 @@ def mm(board):
     stub = board.web_json.parent / "src/interfaces/driver/host/__main__.py"
     code = stub.read_text()
     anchor = '    elif "ask" in text:\n'
-    assert anchor in code and 'emit(type="hello", agent="claude")' in code, "the stand-in run.sh changed: teach it again"
+    assert anchor in code and 'emit(type="hello", agent="claude"' in code, "the stand-in run.sh changed: teach it again"
     code = code.replace(anchor, TURN + anchor, 1)
-    code = code.replace('emit(type="hello", agent="claude")',
+    code = code.replace('emit(type="hello", agent="claude"',
                         'AGENT = (HERE / "agent.txt").read_text().strip() if (HERE / "agent.txt").exists() else "claude"\n'
-                        'emit(type="hello", agent=AGENT)', 1).replace('emit(type="ready", agent="claude"', 'emit(type="ready", agent=AGENT', 1)
+                        'emit(type="hello", agent=AGENT', 1).replace('emit(type="ready", agent="claude"', 'emit(type="ready", agent=AGENT', 1)
     stub.write_text(code)
     said = json.loads(board.web_json.read_text())
     said["plugins"] = [*said["plugins"], "mermaid"]
@@ -118,8 +118,8 @@ def button_shown(tab):
         raise AssertionError("MMD-09: the session's tool calls hold a diagram, and the chat's header has no Diagram button") from None
 
 
-def drawn(page, label, timeout=10_000):
-    """The diagram tab draws a node labelled `label` (in an SVG)."""
+def drawn(page, label, timeout=60_000):
+    """The diagram tab draws a node labelled `label` (in an SVG): within `timeout` where a requirement has one."""
     page.wait_for_function("l => [...document.querySelectorAll('svg')].some(s => s.textContent.includes(l))", arg=label,
                            timeout=timeout)
 

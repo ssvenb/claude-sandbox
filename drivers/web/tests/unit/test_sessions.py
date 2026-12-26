@@ -3,7 +3,7 @@ daemon (here in this process, its sessions held by no holder), and what the dash
 import base64
 import json
 import os
-from pathlib import Path
+import queue
 from types import SimpleNamespace as NS
 
 import pytest
@@ -21,25 +21,32 @@ from services.sandbox.host import sessions as service
 def holds(monkeypatch, session_daemon):
     """Sessions held by no holder: what the daemon would start is noted, what it tells it kept (`ctl`)."""
     holds = type("Holds", (list,), {})()
-    monkeypatch.setattr(service, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: holds.append(
-        (folder, [a for a in argv if a != "--planned"], cwd, env)))
-    monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
+
+    def starts(s, argv, size):
+        s.holder = queue.Queue()  # connected, as far as its lines go
+        holds.append((s, argv))
+    monkeypatch.setattr(session_daemon.sessions, "starts", starts)
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(state, "described", {})
-    plans.stand_in(monkeypatch)
+    holds.plans = plans.stand_in(monkeypatch)
     holds.real = session_daemon.of
     holds.all = session_daemon.all
     return holds
 
 
 def sent(real):
-    """The commands the daemon's session sent its agent, in order."""
-    return [json.loads(base64.b64decode(m["in"])) for m in real.__dict__.get("ctl", []) if "in" in m]
+    """The commands the daemon's session sent its agent, in order, each without its line's number."""
+    return [{k: v for k, v in json.loads(base64.b64decode(m["in"])).items() if k != "n"} for m in real.__dict__.get("ctl", []) if "in" in m]
 
 
 def say(real, *events):
     """What the agent's bridge says, each event a line led by RS."""
     real._data(b"".join(service.RS + json.dumps(e).encode() + b"\n" for e in events))
+
+
+def command(*args, **kw):
+    """What a run's process is started with, in its container."""
+    return runs.in_the_image(held.command(*args, **kw))
 
 
 def start(*args, **kw):
@@ -60,9 +67,9 @@ def test_a_session_is_a_run_of_its_project_held_by_the_daemon_with_this_servers_
     s = start(task="first, please")
     assert sessions.RUN_ID.fullmatch(s.run_id) and state.sessions == {s.id: s}
     real = holds.real(s)
-    [(folder, argv, cwd, env)] = holds
-    assert argv == held.command("/p", "run", s.run_id, "") == [*runs.command(), "--project", "/p", "--run-id", s.run_id, "--chat"]
-    assert (folder, cwd, env["SANDBOX_WEB_BIND"]) == (real.dir, str(Path.home()), "127.0.0.1")
+    [(started, argv)], [(_, env)] = holds, holds.plans
+    assert started is real and argv == runs.in_the_image([*runs.command(), "--project", "/p", "--run-id", s.run_id, "--chat"])
+    assert env["SANDBOX_WEB_BIND"] == "127.0.0.1"  # in its plan (USR-02)
     assert (real.key, real.meta) == (f"/p/{s.run_id}", {"project": "/p", "kind": "run", "role": "", "branch": ""})
     assert (s.shown(), s.json(s.records())["title"], s.json(s.records())["waiting"]) == ("starting", "first, please", 1)  # a task is its first message
     assert [e["text"] for e in real.events] == ["first, please"]
@@ -91,7 +98,7 @@ def test_a_run_has_one_live_session(holds):
 
 def test_a_run_another_driver_holds_is_handed_back_not_started_again(holds):
     """What the daemon says is the same run, whoever started it: its live session, and no second container."""
-    theirs, _ = holds.all.start(argv=["run.sh"], cwd="/", run_id="0a1b2c", key=held.key("/p", "0a1b2c"), meta={"project": "/p"})
+    theirs, _ = holds.all.start(argv=["run.sh"], run_id="0a1b2c", key=held.key("/p", "0a1b2c"), meta={"project": "/p"})
     s = start("resume", "0a1b2c", task=None)
     assert s.id == theirs.id and len(holds) == 1 and state.sessions == {s.id: s}
 
@@ -152,7 +159,7 @@ def test_a_session_an_orchestrator_started_is_resumed_as_its_own(holds):
     """Issue #444: resumed here (the dashboard's Resume, or revive() after a restart), a session an
     orchestrator started stays that orchestrator's: its parent goes with it, so its orchestrator
     finds it again (ORC-72), and its run is told who started it."""
-    holds.all.start(argv=["run.sh"], cwd="/", run_id="0a1b2c", key="/p/0a1b2c",
+    holds.all.start(argv=["run.sh"], run_id="0a1b2c", key="/p/0a1b2c",
                     meta={"project": "/p", "kind": "run", "role": "", "branch": "", "parent": "ffffff"})
     sessions.sync()
     [s] = state.sessions.values()
@@ -186,8 +193,8 @@ def test_a_branch_is_a_branchs_name_and_starts_a_new_run(holds, kind, branch):
 def test_a_server_that_starts_takes_up_what_the_daemon_holds_whoever_started_it(holds, roles):
     """A restart of the server loses nothing: the sessions were never its own."""
     s = start(task="review it", role="reviewer", branch="fix/login")
-    holds.all.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="/q/ffffff", meta={"project": "/q", "kind": "run"})  # the command line's, say
-    holds.all.start(argv=["sleep", "1"], cwd="/")  # no run of a project: not this server's to show
+    holds.all.start(argv=["run.sh"], run_id="ffffff", key="/q/ffffff", meta={"project": "/q", "kind": "run"})  # the command line's, say
+    holds.all.start(argv=["sleep", "1"])  # no run of a project: not this server's to show
     state.sessions.clear()
     assert sessions.sync() == []
     assert sorted((m.project, m.run_id, m.role, m.branch) for m in state.sessions.values()) == [
@@ -211,7 +218,7 @@ def test_the_mirror_follows_what_the_daemon_says(holds):
         raise AssertionError(state.sessions)
     until(lambda: s.said == "Done.")
     assert (s.shown(), s.ready, s.activity, s.json(s.records())["agent"], s.json(s.records())["model"]) == ("working", True, "Bash: ls -l", "claude", "fable")
-    other, _ = holds.all.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="/q/ffffff", meta={"project": "/q"})  # another driver's
+    other, _ = holds.all.start(argv=["run.sh"], run_id="ffffff", key="/q/ffffff", meta={"project": "/q"})  # another driver's
     until(lambda: other.id in state.sessions)
     holds.all.remove(other)  # deleted there
     until(lambda: other.id not in state.sessions)
@@ -228,7 +235,7 @@ def test_a_runs_last_session_deleted_elsewhere_takes_its_plugin_servers_with_it(
     ended = []
     monkeypatch.setattr(plugins, "end_servers", ended.append)
     s, kept, mine = start(), start(), start()
-    other, _ = holds.all.start(argv=["run.sh"], cwd="/", run_id=kept.run_id, key=f"/p/{kept.run_id}x", meta={"project": "/p"})
+    other, _ = holds.all.start(argv=["run.sh"], run_id=kept.run_id, key=f"/p/{kept.run_id}x", meta={"project": "/p"})
     sessions.restore()
 
     def until(test):
@@ -300,7 +307,7 @@ def test_a_project_groups_session_takes_its_runs_plugins(holds, session_daemon):
 def test_a_project_groups_session_is_a_run_of_the_group_with_no_project(holds, roles):
     s = sessions.start("", "run", None, "split it up", role="reviewer", group="work")
     real = holds.real(s)
-    assert holds[-1][1] == held.command("", "run", s.run_id, "reviewer", group="work")
+    assert holds[-1][1] == command("", "run", s.run_id, "reviewer", group="work")
     assert (real.key, real.meta) == (f"@work/{s.run_id}", {"project": "", "kind": "run", "role": "reviewer", "branch": "", "group": "work"})
     got = s.json(s.records())
     assert (got["project"], got["group"], got["parent"], got["workspace"], got["plugins"], got["items"]) == ("", "work", "", None, [], [])
@@ -333,7 +340,7 @@ def test_a_project_groups_run_started_on_a_project_is_the_groups_run_on_its_repo
     with --branch; the group's run (its key the group's), resumed on the same project and branch."""
     s = sessions.start("/p", "run", None, "split it up", role="reviewer", branch="fix/x", group="work")
     real = holds.real(s)
-    assert holds[-1][1] == held.command("/p", "run", s.run_id, "reviewer", "fix/x", group="work")
+    assert holds[-1][1] == command("/p", "run", s.run_id, "reviewer", "fix/x", group="work")
     assert real.key == f"@work/{s.run_id}"
     assert (s.project, s.group, s.branch) == ("/p", "work", "fix/x")
     assert sessions.start("/p", "resume", s.run_id, group="work") is s  # its live one
@@ -349,9 +356,9 @@ def test_a_project_groups_run_on_a_project_shows_its_kept_branch_where_it_was_st
 
 def test_a_session_an_orchestrator_started_names_it_and_a_group_session_is_mirrored(holds):
     """What another driver started (the orchestrator's own): listed, with its parent and its group."""
-    holds.all.start(argv=["run.sh"], cwd="/", run_id="0a1b2c", key="/q/0a1b2c",
+    holds.all.start(argv=["run.sh"], run_id="0a1b2c", key="/q/0a1b2c",
                     meta={"project": "/q", "kind": "run", "parent": "ffffff"})
-    holds.all.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="@work/ffffff",
+    holds.all.start(argv=["run.sh"], run_id="ffffff", key="@work/ffffff",
                     meta={"project": "", "kind": "run", "group": "work"})
     sessions.sync()
     assert sorted((s.project, s.group, s.parent) for s in state.sessions.values()) == [("", "work", ""), ("/q", "", "ffffff")]
@@ -511,7 +518,7 @@ def test_forgetting_a_run_says_what_failed_and_a_refusal_too(monkeypatch):
 
 def terminal(holds, **more):
     """A session run.sh started in a terminal, for the project /p: the daemon's, and its mirror here."""
-    real, _ = holds.all.start(**{"argv": ["run.sh"], "cwd": "/", "ui": "terminal", "run_id": "0a1b2c", "key": held.key("/p", "0a1b2c"),
+    real, _ = holds.all.start(**{"argv": ["run.sh"], "ui": "terminal", "run_id": "0a1b2c", "key": held.key("/p", "0a1b2c"),
                                  "title": "fix the board", "meta": {"project": "/p", "kind": "run", "role": "coder", "branch": ""}, **more})
     sessions.sync()
     return real, state.sessions[real.id]

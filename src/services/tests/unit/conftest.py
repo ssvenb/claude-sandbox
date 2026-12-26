@@ -14,6 +14,10 @@ import pytest
 from acceptance.services import ADDRESSES, Executor, drop_block, drop_holds, new_block, prepare
 from services.interface import server, wire
 from services.interface.wire import Error
+from services.sandbox.host import contained, daemon
+from support.runtime import Fake
+
+RUNTIME = daemon.Runtime
 
 
 @pytest.fixture(autouse=True)
@@ -50,12 +54,18 @@ def env(home):
 
 @pytest.fixture
 def serve(env, monkeypatch):
-    """serve(service, **more): the daemon started as its unit starts it, but in this process, with `env` and `more`, until
-    the test's end. A run it has open stays so though nothing holds it: a test of the lapse sets UNHELD itself."""
+    """serve(service, **more): the daemon started as its container starts it, but in this process, with `env` and `more`, until
+    the test's end; the sandbox service on a runtime of the test's, its `.fake` (support/runtime.py). A run it has open stays so though nothing holds it: a test of the lapse sets UNHELD itself."""
     monkeypatch.setattr(server, "UNHELD", 600.0)
+    monkeypatch.setattr(contained, "LEAVES", 0.0)  # no executor runs in the containers here, to end them
     started = []
 
-    def start(service, **more):
+    def start(service, fake=None, **more):
+        """`fake`: that of the daemon before this one, whose workloads run on; False: none, but this machine's Docker."""
+        if fake is not False and isinstance(service, daemon.Sandbox) and daemon.Runtime is RUNTIME:  # else the test's own stands in for the port
+            service.fake = Fake(service)
+            if fake is not None:
+                service.fake.workloads, service.fake.networks = fake.workloads, fake.networks
         service.start({**env, **more})
         started.append(service)
         threading.Thread(target=service.serve, daemon=True).start()

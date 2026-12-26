@@ -8,7 +8,9 @@ import pytest
 
 from common.host import Die
 from interfaces.driver.host import config, federated, plan, runs, user_jobs
-from interfaces.service.host.sandbox import FURTHER, HERE, PLAN_VARIABLE
+from interfaces.driver.host.plan import PLACE
+from interfaces.service.host.sandbox import FURTHER, HANDED
+from services.interface import wire
 
 SA = {"type": "gcp-service-account"}
 
@@ -109,16 +111,74 @@ def test_USR_06_more_than_a_run_can_be_handed_is_refused_naming_the_largest(plan
         planned({"k": {"type": "api-key", "key": "K"}}, config={"auth": "k"}, FILE=str(big))
 
 
-def test_USR_02_the_runs_process_takes_its_plan_from_its_descriptor_alone(monkeypatch):
-    r, w = os.pipe()
-    os.write(w, json.dumps({"run": {}}).encode())
-    os.close(w)
-    monkeypatch.setenv(PLAN_VARIABLE, str(r))
-    assert plan.handed() == {"run": {}} and PLAN_VARIABLE not in os.environ  # nothing it starts looks for one
-    with pytest.raises(OSError):
-        os.fstat(r)
-    with pytest.raises(Die, match="--planned is a session's"):
+# --- SEC-117: what a run's containers are handed of it ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def secret(sb, monkeypatch):
+    """secret(name=bytes, …): the secret this process's container was handed, as the runtime port mounts it: its directory; .put(name, bytes) a value put anew."""
+    folder = sb.tmp / "secret"
+
+    def put(name, data):
+        (folder / f"{name}.new").write_bytes(data)
+        (folder / f"{name}.new").chmod(0o600)
+        (folder / f"{name}.new").replace(folder / name)
+
+    def handed(**values):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        for name, data in values.items():
+            put(name.replace("_", "-"), data)
+        monkeypatch.setenv(HANDED, str(folder))
+        return folder
+    handed.put = put
+    return handed
+
+
+def test_USR_02_a_process_of_a_runs_containers_has_the_plan_of_their_secret_and_any_other_none(secret, monkeypatch):
+    monkeypatch.delenv(HANDED, raising=False)
+    assert plan.handed() is None  # no container: a driver that works its plan out itself
+    folder = secret(token=b"t")
+    assert plan.handed() is None  # one that was handed no plan
+    secret(plan=b'{"run": {"id": "0a1b2c-0"}}')
+    assert plan.handed() == {"run": {"id": "0a1b2c-0"}} == plan.handed()  # as often as it is asked
+    (folder / "plan").chmod(0o644)
+    with pytest.raises(wire.Unsafe, match="others"):  # SEC-100
         plan.handed()
+
+
+LAID = {"files": [{"path": "settings/auth.json", "key": "file-0"}, {"path": "further/g/subject-token", "key": "file-1"}],
+        "paths": {"SANDBOX_SETTINGS_DIR": "settings", "FOLDER": "host/FOLDER/empty", "KEY": "further/g/subject-token"}}
+
+
+def test_USR_13_a_plans_files_are_where_its_paths_say_and_one_put_anew_is_what_the_next_reader_finds(secret, sb):
+    folder, place = secret(file_0=b"{}", file_1=b"subject"), sb.tmp / "at/plan"
+    place.parent.mkdir()
+    plan.laid_out(LAID, str(place))
+    assert (place / "settings/auth.json").read_bytes() == b"{}" and (place / "further/g/subject-token").read_bytes() == b"subject"
+    secret.put("file-1", b"renewed")
+    assert (place / "further/g/subject-token").read_bytes() == b"renewed"
+    # Nothing of it is written here: a link to its value each, and no other name beside them.
+    assert {str(p.relative_to(place)): os.readlink(p) for p in place.rglob("*") if not p.is_dir()} == {
+        "settings/auth.json": f"{folder}/file-0", "further/g/subject-token": f"{folder}/file-1"}
+
+
+def test_SEC_117_a_plans_directories_are_the_users_alone_and_a_path_that_holds_nothing_is_an_empty_one(secret, sb):
+    secret(file_0=b"{}", file_1=b"subject")
+    before = os.umask(0)
+    try:
+        plan.laid_out(LAID, str(sb.tmp / "plan"))
+    finally:
+        os.umask(before)
+    folders = [sb.tmp / "plan", *(p for p in (sb.tmp / "plan").rglob("*") if p.is_dir())]
+    assert len(folders) == 7 and {p.stat().st_mode & 0o777 for p in folders} == {0o700}
+    assert list((sb.tmp / "plan/host/FOLDER/empty").iterdir()) == []  # what a declared directory that holds nothing is (USR-03)
+
+
+def test_a_plan_laid_out_again_is_as_it_is_now(secret, sb):
+    """An executor started once more in the same place: its links lead to the secret it was handed."""
+    secret(file_0=b"{}", file_1=b"old")
+    plan.laid_out(LAID, str(sb.tmp / "plan"))
+    plan.laid_out({"files": [{"path": "settings/auth.json", "key": "file-1"}], "paths": {}}, str(sb.tmp / "plan"))
+    assert (sb.tmp / "plan/settings/auth.json").read_bytes() == b"old"
 
 
 def test_INST_136_the_projects_and_groups_there_are(sb):
@@ -161,7 +221,7 @@ def test_USR_12_a_credentials_file_of_its_own_is_in_the_plan_with_what_it_names_
     token = gcloud.put("token", "subject")
     found = planned({"g": SA}, {"g/credential": gcloud.by({"file": token, "format": {"type": "text"}})}, {"auth": "g"})
     files = held(found)
-    assert json.loads(files["settings/auth-files/g/credential"])["credential_source"] == {"file": f"{HERE}/{FURTHER}/g/subject-token", "format": {"type": "text"}}
+    assert json.loads(files["settings/auth-files/g/credential"])["credential_source"] == {"file": f"{PLACE}/{FURTHER}/g/subject-token", "format": {"type": "text"}}
     assert files[f"{FURTHER}/g/subject-token"] == "subject" and [(f["entry"], f["path"]) for f in found["follow"]] == [("g", token)] and found["follow"][0]["version"]
     assert found["user"]["entries"] == ["g"]
 
@@ -170,7 +230,7 @@ def test_USR_12_USR_11_the_default_certificate_is_named_and_the_configuration_sa
     pairs, chain = gcloud.pairs(), gcloud.put("chain.pem", "ROOT")
     gcloud.put("application_default_credentials.json", gcloud.by({"certificate": {"use_default_certificate_config": True, "trust_chain_path": chain}}))
     found = planned({"g": SA}, config={"auth": "g"})
-    files, at = held(found), f"{HERE}/{FURTHER}/host/GOOGLE_APPLICATION_CREDENTIALS"
+    files, at = held(found), f"{PLACE}/{FURTHER}/host/GOOGLE_APPLICATION_CREDENTIALS"
     assert json.loads(files["host/GOOGLE_APPLICATION_CREDENTIALS"])["credential_source"]["certificate"] == {
         "certificate_config_location": f"{at}/certificates.json", "trust_chain_path": f"{at}/trust-chain.pem"}
     here = {p.rpartition("/")[2]: text for p, text in files.items() if p.startswith(FURTHER)}
@@ -201,6 +261,33 @@ def test_USR_14_a_credential_no_container_can_use_stops_the_start_naming_whose_a
     with pytest.raises(Die, match=f"{whose}.*{said}") as e:
         planned({"g": SA}, {"g/credential": gcloud.by(source)} if own else None, {"auth": "g"})
     assert "hunter2" not in str(e.value)
+
+
+LOOPBACK = "http://127.0.0.1:8181/token?key=hunter2"
+
+
+@pytest.mark.parametrize("text", [
+    json.dumps({"type": "external_account", "credential_source": {"url": LOOPBACK, "headers": {"X": "1"}}}),
+    json.dumps({"type": "external_account", "token_url": "http://localhost:8181/x", "credential_source": {"url": "https://idp.example"}}),
+    json.dumps({"type": "service_account", "token_uri": "https://[::1]:8181/"}),
+    json.dumps({"type": "impersonated_service_account", "source_credentials": {"type": "authorized_user", "more": ["x", {"at": "http://idp.localhost./"}]}}),
+    json.dumps({"type": "external_account", "credential_source": {"url": LOOPBACK.replace("http", "HTTP")}}),
+], ids=["its-subject-tokens", "the-token-service", "a-keys", "deep-down", "its-scheme-in-capitals"])
+@pytest.mark.parametrize("own", [True, False], ids=["of-an-entry", "the-default-login"])
+def test_USR_14_a_credential_that_names_an_address_on_the_hosts_loopback_stops_the_start_naming_whose_and_which(planned, gcloud, text, own):
+    """Of whichever type: no container reaches it. What follows the address is not said (SEC-87)."""
+    if not own:
+        gcloud.put("application_default_credentials.json", text)
+    whose = "the authentication 'g'" if own else "the application default credentials"
+    with pytest.raises(Die, match=rf"^{whose}.*it names https?://(127\.0\.0\.1:8181|localhost:8181|\[::1\]:8181|idp\.localhost\.), .*host\.docker\.internal") as e:
+        planned({"g": SA}, {"g/credential": text} if own else None, {"auth": "g"})
+    assert "hunter2" not in str(e.value) and "/token" not in str(e.value)
+
+
+@pytest.mark.parametrize("data", [b"", b"no json", b"[]", b'"http://localhost/"', b'{"a": 1, "b": null, "c": "localhost", "d": "file:///127.0.0.1"}',
+                                  b'{"token_uri": "https://oauth2.googleapis.com/token", "b": ["http://host.docker.internal:81/", "http://localhost.example/"]}'])
+def test_USR_14_what_names_no_such_address_is_no_matter(data):
+    assert federated.reachable(data) is None
 
 
 @pytest.mark.parametrize("text", ["no json", "[]", '{"type": "service_account", "private_key": "x"}', '{"type": "external_account"}',

@@ -15,10 +15,11 @@ import time
 
 import pytest
 
-from acceptance.services import ADDRESSES, prepare
+from acceptance.services import ADDRESSES, prepare, until
 from interfaces.driver.host import sessions, terminal
 from services.interface import wire
 from services.sandbox.host import daemon as session_daemon
+from support import plans
 
 
 @pytest.mark.parametrize("data, held_back, hands_on, holds_back, detach", [
@@ -46,28 +47,28 @@ def test_a_size_is_rows_and_columns_and_none_without_a_terminal(tmp_path):
 @pytest.fixture
 def held(monkeypatch):
     """The sandbox service's daemon (the session daemon) in this process and its client, in a HOME
-    of its own (a short path); sessions are real, under their holders."""
+    of its own (a short path); sessions are real, under their holders, their containers a stand-in Docker's."""
     import shutil
     import tempfile
     from pathlib import Path
     monkeypatch.setattr(session_daemon, "SETTLE", 0.01)
     home = Path(tempfile.mkdtemp(prefix="tm-", dir="/tmp"))
     prepare(home, {"PATH": os.environ["PATH"]})
-    served = session_daemon.Sandbox()
-    env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
-    served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
-    served.start(env)
-    threading.Thread(target=served.serve, daemon=True).start()
-    held = sessions.Sessions(env={**os.environ, "HOME": str(home)})
-    held.served = served
-    yield held
-    for s in held.served.sessions.live():
-        s.stop()
-    for _ in range(250):
-        if not held.served.sessions.live():
-            break
-        time.sleep(0.02)
-    held.served.stop()
+    with plans.docker() as docker:
+        for name, value in docker.named.items():
+            monkeypatch.setenv(name, value)
+        served = session_daemon.Sandbox()
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], ADDRESSES: os.environ[ADDRESSES]}
+        served.address = wire.address("sandbox", env)  # the test's own port, not its manifest's (SVC-71)
+        served.start(env)
+        threading.Thread(target=served.serve, daemon=True).start()
+        held = sessions.Sessions(env={**os.environ, "HOME": str(home)})
+        held.served = served
+        yield held
+        for s in held.served.sessions.live():
+            s.stop()
+        assert until(lambda: not held.served.sessions.live(), 20)
+        held.served.stop()
     shutil.rmtree(home, ignore_errors=True)
 
 
@@ -102,7 +103,7 @@ AGENT = 'echo "up in $(stty size)"; while read -r line; do echo "said: $line"; [
 
 
 def start(held, script=AGENT, **more):
-    return held.start(argv=["sh", "-c", script], cwd="/", ui="terminal", size=[30, 100], **more)["session"]
+    return held.start(argv=["sh", "-c", script], ui="terminal", size=[30, 100], **more)["session"]
 
 
 def test_what_is_typed_reaches_the_session_what_it_prints_comes_back_and_its_end_is_this_ones(held):
@@ -159,10 +160,7 @@ def test_the_sessions_terminal_takes_the_size_of_the_one_attached(held):
 
 def test_attaching_to_one_that_ended_shows_how_and_all_it_printed(held):
     s = start(held, "echo all of it; exit 3")
-    for _ in range(250):
-        if held.get(s["id"])["exit"] is not None:
-            break
-        time.sleep(0.02)
+    assert until(lambda: held.get(s["id"])["exit"] is not None, 30)
     mine = Mine().attach(held, s["id"])
     assert mine.ended() == ("ended", 3) and "all of it" in mine.until("all of it")
 
@@ -174,7 +172,7 @@ def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(sandbox
     s = start(held)
     mine = Mine().attach(held, s["id"])
     mine.until("up in")
-    sandbox_home.stop()  # it leaves (a restart of its unit); the session is its holder's
+    sandbox_home.stop()  # it leaves (its container made anew); the session is its holder's
     sandbox_home.start()
     os.write(mine.ours, b"still here\r")
     mine.until("said: still here", 30)
@@ -341,7 +339,7 @@ def test_what_was_typed_before_the_detach_keys_as_the_daemon_goes_is_typed_befor
 
 
 def test_a_chat_is_not_attached_to_from_a_terminal(held):
-    s = held.start(argv=[sys.executable, "-c", "import time; time.sleep(30)"], cwd="/")["session"]
+    s = held.start(argv=[sys.executable, "-c", "import time; time.sleep(30)"])["session"]
     mine = Mine()
     with pytest.raises(sessions.Conflict, match="is a chat, not a terminal"):
         terminal.attach(held, s["id"], mine.fd, mine.fd)

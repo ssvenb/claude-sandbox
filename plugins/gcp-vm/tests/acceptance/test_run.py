@@ -9,7 +9,7 @@ import stat
 import pytest
 from common.host import Die
 from interfaces.driver.host import auth as host_auth
-from acceptance.services import ask, run_credentials, settings_of
+from acceptance.services import run_credentials, settings_of
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -103,20 +103,6 @@ def test_VM_111_to_VM_115_a_run_whose_settings_cannot_work_stops_before_its_brok
     err = capfd.readouterr().err
     assert "gcp-vm" in err and message in err, (req, err)
     assert "broker.json" not in gcp.entries() and gcp.gce.calls == [], req
-
-
-def test_VM_97_no_ssh_on_the_host_stops_the_run_before_its_broker(gcp, sb, capfd, tmp_path):
-    """VM-97"""
-    bare = tmp_path / "no-ssh"
-    bare.mkdir()
-    for d in sb.env["PATH"].split(os.pathsep):
-        for tool in os.scandir(d) if os.path.isdir(d) else []:
-            if tool.name != "ssh" and not os.path.lexists(bare / tool.name):
-                os.symlink(tool.path, bare / tool.name)
-    with pytest.raises(Die):
-        gcp.start(PATH=str(bare))
-    assert "ssh" in capfd.readouterr().err
-    assert "broker.json" not in gcp.entries() and gcp.gce.calls == []
 
 
 # --- VM-116, VM-117: a broker that cannot start -----------------------------------------------
@@ -259,17 +245,9 @@ def test_VM_101_VM_107_the_container_gets_the_brokers_socket_alone_and_no_google
 
 # --- SEC-73, VM-106, SEC-82, DATA-10: what the run keeps on the host -------------------------------
 
-def entry_path(sb, run: str, key: str) -> str:
-    """The working copy the plugin data service answers of gcp-vm's entry of the run (DATA-04), as gcp-vm's
-    polling job asks for it (DATA-05)."""
-    said = ask(sb.home, "path", {"scope": "run", "key": key, "run": run}, "plugin:gcp-vm")
-    assert isinstance(said, dict) and "ok" in said, f"DATA-04: the path of {run}'s {key}: {said}"
-    return said["ok"]
-
-
 def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_only_the_user_reads(gcp, sb, short_tmp):
     """SEC-73, DATA-12: after `vm up`, gcp-vm's entries of the run in the plugin data service hold the
-    run's SSH key, the VM's host key and the broker's log `broker.log`, each in a file of mode 0600; the
+    run's SSH key, the VM's host key and the broker's log `broker.log`, which the service keeps for the user alone (test_plugin_data.py); the
     run's exit hook removes them all; nothing of gcp-vm's under TMPDIR (no $TMPDIR/gcp-vm-<uid>).
     VM-106: the broker logs to the run's entry `broker.log` while it runs, removed with the run's other
     entries."""
@@ -286,10 +264,6 @@ def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_o
     assert any(blob in t for t in texts.values()), \
         f"SEC-73: the VM's host key is not among the run's entries of the plugin data service: {sorted(entries)}"
     assert "broker.log" in entries, f"SEC-73: the broker's log is not the run's entry broker.log: {sorted(entries)}"
-    run = gcp.service_run()
-    for k in entries:
-        mode = stat.S_IMODE(os.stat(entry_path(sb, run, k)).st_mode)
-        assert mode == 0o600, f"DATA-04, DATA-12: the working copy of the run's entry {k} is of mode {oct(mode)}"
     stage.finish()
     assert gcp.entries() == {}, f"SEC-73: the run's exit hook left its entries {sorted(gcp.entries())}"
     left = sorted(str(p) for p in short_tmp.glob(f"gcp-vm-{os.getuid()}*"))
@@ -319,9 +293,9 @@ def test_SEC_82_SBX_06_PLG_54_the_brokers_socket_is_the_sandbox_services(gcp, sb
 SERVICES = {"plugin-data", "credentials", "sessions", "agent"}  # the services' directories (SVC-10)
 
 
-def written(sb, short_tmp) -> set:
-    """Every path under TMPDIR and HOME but the services' directories in .local/state/claude-sandbox/."""
-    found = set(short_tmp.rglob("*"))
+def written(sb) -> set:
+    """Every path under HOME but the services' directories in .local/state/claude-sandbox/."""
+    found = set()
     state = sb.home / ".local/state/claude-sandbox"
     for p in sb.home.rglob("*"):
         if p.is_relative_to(state) and p != state and p.relative_to(state).parts[0] in SERVICES:
@@ -330,17 +304,17 @@ def written(sb, short_tmp) -> set:
     return found
 
 
-def test_DATA_10_gcp_vm_writes_no_file_on_the_host_itself(gcp, sb, short_tmp):
+def test_DATA_10_gcp_vm_writes_no_file_on_the_host_itself(gcp, sb):
     """DATA-10: through a run's start, `vm up`, `vm down` and its end, gcp-vm writes nothing under
-    TMPDIR nor under HOME but in the services' directories (its keys, known hosts, pid file and log
-    are entries of the plugin data service, its socket the sandbox service's)."""
-    before = written(sb, short_tmp)
+    HOME but in the services' directories (its keys, known hosts, pid file and log
+    are entries of the plugin data service, its socket the sandbox service's). What ssh reads from a file it has under the /tmp of the container it runs in (SVC-50), which goes with that."""
+    before = written(sb)
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
-    during = written(sb, short_tmp) - before
+    during = written(sb) - before
     assert gcp.vm("down").returncode == 0
     stage.finish()
-    after = written(sb, short_tmp) - before
+    after = written(sb) - before
     new = sorted(str(p) for p in during | after)
     assert new == [], f"DATA-10: gcp-vm wrote on the host itself: {new}"
 

@@ -170,9 +170,30 @@ def test_STK_06_each_directory_the_stack_mounts_is_made_before_it_comes_up_and_o
     (state / "credproxy").symlink_to("/nonexistent/elsewhere")  # root's program is to say what is wrong with it
     port.fails = Failed("Docker is busy")
     stack.up(root)
-    assert sorted(p.name for p in state.iterdir()) == ["agent", "credentials", "credproxy", "delegation", "plugin-data"] and broker.ops == ["up"]
+    assert sorted(p.name for p in state.iterdir()) == ["agent", "credentials", "credproxy", "delegation", "plugin-data", "runs", "sessions", "volumes"] and broker.ops == ["up"]
     assert (state / "credentials").stat().st_mode & 0o777 == 0o700 and (state / "agent/kept").exists() and (state / "credproxy").is_symlink()
     assert "earlier host images not removed: Docker is busy" in capsys.readouterr().err
+
+
+def test_STK_06_each_directory_on_the_way_is_the_users_alone_too_wherever_it_lies(root, broker, port, tmp_path, monkeypatch):
+    """The sandbox service's: some beside the state directory, one in a directory another service has, which may come after it. None is made past a link, nor root's own directory."""
+    lines = "".join(f'      - {{type: bind, source: /run/x, target: "@HOME@/{d}", bind: {{create_host_path: false}}}}\n' for d in (
+        ".local/state/claude-sandbox/agent/homes", ".local/state/claude-sandbox/agent", ".agent-workspaces", ".local/share/claude-sandbox", "linked/inside"))
+    (root / stack.TEMPLATE).write_text(f'{lines}      - {{type: bind, source: /run/claude-sandbox, target: /run/claude-sandbox, read_only: true, bind: {{create_host_path: false}}}}\n')
+    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
+    home.mkdir()
+    elsewhere.mkdir()
+    (home / "linked").symlink_to(elsewhere)
+    monkeypatch.setenv("HOME", str(home))
+    old = os.umask(0o002)
+    try:
+        stack.up(root)
+    finally:
+        os.umask(old)
+    made = {str(p.relative_to(home)): p.stat().st_mode & 0o777 for p in home.rglob("*") if not p.is_symlink()}
+    assert made == dict.fromkeys((".local", ".local/state", ".local/state/claude-sandbox", ".local/state/claude-sandbox/agent", ".local/state/claude-sandbox/agent/homes",
+                                  ".agent-workspaces", ".local/share", ".local/share/claude-sandbox"), 0o700)
+    assert not list(elsewhere.iterdir()) and broker.ops == ["up"]
 
 
 def test_what_fails_is_said_as_install_shs(root, broker, capsys):

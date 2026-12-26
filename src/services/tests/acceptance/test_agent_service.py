@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import real_docker
-from acceptance.services import (agent_files, AGENT, ENVIRONMENT, EXECUTOR_UNIT, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
+from acceptance.services import (agent_files, AGENT, EXECUTOR_UNIT, SANDBOX, STATE, Carried, Executor, Processes, UsersExecutor, address_of, ask, close_run, greeted, holds,
                                  manifest_file, open_run, token, until)
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
@@ -828,7 +828,7 @@ def test_AGS_15_the_limit_holds_after_a_restart_of_the_service(agent_service):
 # --- AGS-05, SBX-47: a run deleted for good, whose home copy another user of a container wrote in ------------------------------------------
 
 @pytest.fixture
-def rooted(agent_service, sandbox):
+def rooted(agent_service, sandbox_on_docker):
     """A run's home copy in which its container's root wrote, on a real Docker: `(home, the copy's directory)`; what is left after the test is removed."""
     real_docker.needed()
     image, home = real_docker.image(), up(agent_service).home
@@ -846,7 +846,7 @@ def rooted(agent_service, sandbox):
         as_root(f"rm -rf /v/{OPEN[:6]}")
 
 
-def test_AGS_05_SBX_47_what_a_containers_root_wrote_is_left_to_the_sandbox_service_which_removes_it(rooted, sandbox, agent_service, tmp_path):
+def test_AGS_05_SBX_47_what_a_containers_root_wrote_is_left_to_the_sandbox_service_which_removes_it(rooted, agent_service, tmp_path):
     """AGS-05, SBX-47: the driver tells the agent service that the run is deleted for good: it removes what of the home copy is its own to remove, starts no container for the rest (it has no broker in its container, SEC-111), and says nothing of it as a failure of
     its own; told next, the sandbox service removes what is left, whoever wrote it, and the copy is gone."""
     home, copy = rooted
@@ -867,21 +867,19 @@ def test_AGS_05_SBX_47_what_a_containers_root_wrote_is_left_to_the_sandbox_servi
     ok(ask(home, "forget_run", {"run": OPEN}, name=SANDBOX[1]), "SBX-47: a second time")
 
 
-def test_SBX_47_what_cannot_be_removed_is_failed_naming_the_directory_and_removed_another_time(rooted, sandbox, tmp_path):
+def test_SBX_47_what_cannot_be_removed_is_failed_naming_the_directory_and_removed_another_time(rooted, sandbox_on_docker, tmp_path):
     """SBX-47: something of the home copy stays (Docker does not answer): the sandbox service answers `failed`, naming the directory; asked again once it can, it removes it.
-    Which `docker` it finds is the PATH's of the user's environment file, which the sandbox service takes its environment from while it is a user unit (until part 4.3b2); its process has the same one, as its container
-    will give it from then on (SVC-07)."""
+    Which `docker` it finds is its own process's PATH's, as its container gives it one (SVC-07)."""
     home, copy = rooted
     own = tmp_path / "bin"
     own.mkdir()
     (own / "docker").write_text("#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
     (own / "docker").chmod(0o755)
-    path, file = sandbox.env["PATH"], home / ENVIRONMENT
+    path = sandbox_on_docker.env["PATH"]
 
     def again_with(path: str, answers: bool) -> None:
-        sandbox.stop()
-        file.write_text("".join(f"{ln}\n" for ln in file.read_text().splitlines() if not ln.startswith("PATH=")) + f"PATH={path}\n")
-        sandbox.start(PATH=path)
+        sandbox_on_docker.stop()
+        sandbox_on_docker.start(PATH=path)
         assert ok(ask(home, "runtime_ready", {}, name=SANDBOX[1]), "the check itself") is answers, f"the check itself: whether Docker answers the service is not {answers}"
     again_with(f"{own}:{path}", False)
     err = error(ask(home, "forget_run", {"run": OPEN}, name=SANDBOX[1]), "failed")

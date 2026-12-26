@@ -98,7 +98,8 @@ class DockerThroughItsBroker(Docker):
 
     def start(self) -> None:
         self.proc = subprocess.Popen([sys.executable, "-I", str(SRC / "broker/broker.py"), "--user", os.environ.get("USER") or user(), "--socket", str(self.path),
-                                      "--stage-dir", str(self.folder / "stage"), "--no-bind", "--network-range", self.cidr],
+                                      "--stage-dir", str(self.folder / "stage"), "--no-bind", "--allow-root", str(self.home),  # HOME is a directory of the test's in /tmp, which is none of those a mount comes from (SEC-118)
+                                      "--network-range", self.cidr],
                                      stdout=self.said, stderr=subprocess.STDOUT)
         up = until(lambda: self.listens() or self.proc.poll() is not None, 20) and self.proc.poll() is None
         assert up, f"INST-144: the broker does not start with --network-range {self.cidr}:\n{(self.folder / 'said').read_text()[-1000:]}"

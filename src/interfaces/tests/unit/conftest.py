@@ -3,6 +3,8 @@
 and in `sb`'s, so that no service it starts or asks for is at the addresses the manifests give (17810 to 17816)."""
 import os
 import shutil
+import socket
+import stat
 import tempfile
 import threading
 from pathlib import Path
@@ -10,6 +12,7 @@ from pathlib import Path
 import pytest
 from acceptance.services import ADDRESSES, SANDBOX, Daemon, StandIn, own_block, prepare  # noqa: F401
 from interfaces.service.host import client
+from support import plans
 
 
 @pytest.fixture(autouse=True)
@@ -41,14 +44,28 @@ def services_home(own_block):  # noqa: F811
     shutil.rmtree(Home.path, ignore_errors=True)
 
 
+def _at(fd: int, path: str) -> bool:
+    """Whether the descriptor is a connection made at the unix socket `path`."""
+    try:
+        if not stat.S_ISSOCK(os.fstat(fd).st_mode):
+            return False
+        with socket.socket(fileno=os.dup(fd)) as same:
+            return same.family == socket.AF_UNIX and same.getsockname() == path
+    except OSError:  # closed since
+        return False
+
+
 @pytest.fixture
 def sandbox_home(services_home):
-    """The sandbox service's daemon in such a HOME, a process of its own as its unit runs it (stop() and start(): a
-    restart of the unit, its runs taken back); `.env_of_runs`: the environment of a run there."""
-    d = Daemon(services_home.path, {**os.environ, **services_home.env}, name=SANDBOX[1], folder=SANDBOX[0]).start()
-    d.env_of_runs = dict(services_home.env)
-    yield d
-    d.stop()
+    """The sandbox service's daemon in such a HOME, a process of its own on a stand-in Docker, `.docker` (stop() and start(): its
+    container made anew, its runs taken back); `.env_of_runs`: the environment of a run there; `.descriptors()`: how many this process
+    has open but for that Docker's, whose engine is in it and which the daemon asks whenever it likes."""
+    with plans.docker() as docker:
+        d = Daemon(services_home.path, {**os.environ, **services_home.env, **docker.named}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+        d.env_of_runs, d.docker = dict(services_home.env), docker
+        d.descriptors = lambda: sum(not _at(int(fd), docker.named["DOCKER_HOST"].removeprefix("unix://")) for fd in os.listdir("/proc/self/fd"))
+        yield d
+        d.stop()
 
 
 def declared(name: str) -> dict:

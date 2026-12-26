@@ -9,7 +9,7 @@ by their sources through `view.data`.
 The wire, as agreed for part 2 (its ops' names are the helpers', PLG-53):
 
     put     {scope, key, data, run?}      get     {scope, key, run?}      list   {scope, prefix?, run?}
-    remove  {scope, key, run?}            append  {scope, key, line, run?} path  {scope, key, run?}
+    remove  {scope, key, run?}            append  {scope, key, line, run?}
 
 `scope` is "run" or "plugin"; `data` and `line` are text. `run` is the run's id as the services have
 it (`<RUN_ID>-<8 hex>`): a run's caller (`plugin:<name>@<run>`) may leave it out (its own run) and is
@@ -19,7 +19,6 @@ run's id ({run: [key, …]} or [{"run", "key"}, …])."""
 import json
 import os
 import stat
-from pathlib import Path
 
 import pytest
 
@@ -28,7 +27,7 @@ from acceptance.services import (DATA, STATE, ask, close_run, data_folder, let_g
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
-OPS = ("put", "get", "list", "remove", "append", "path")
+OPS = ("put", "get", "list", "remove", "append")
 RUN, OTHER, CLOSED = "0a1b2c-1a2b3c4d", "0d1e2f-5e6f7a8b", "0f0f0f-00000000"
 KEEPER = f"plugin:keeper@{RUN}"
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
@@ -67,14 +66,14 @@ def opened(d, run):
 def args_of(op, key="k"):
     return {"put": {"scope": "run", "key": key, "data": "d"}, "get": {"scope": "run", "key": key},
             "list": {"scope": "run"}, "remove": {"scope": "run", "key": key},
-            "append": {"scope": "run", "key": key, "line": "l"}, "path": {"scope": "run", "key": key}}[op]
+            "append": {"scope": "run", "key": key, "line": "l"}}[op]
 
 
 # --- SVC-02, SVC-10, SVC-12, SVC-15 -------------------------------------------------------------------
 
-def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_plugins_and_polling_jobs(data):
-    """SVC-15: hello names the service (plugin-data); PLG-53: its ops put, get, list, remove, append
-    and path, each taking a scope, a key (list: an optional prefix instead), put its data and append its
+def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_and_no_path_for_plugins_and_polling_jobs(data):
+    """SVC-15: hello names the service (plugin-data); PLG-53: its ops put, get, list, remove and
+    append, and none that answers a path of the host's (DATA-04, removed with part 4.3b2), each taking a scope, a key (list: an optional prefix instead), put its data and append its
     line, as text, and an optional run; DATA-05: callable by a run's plugin and a polling job, never by
     a run's container."""
     with up(data).wire() as w:
@@ -82,6 +81,7 @@ def test_SVC_15_PLG_53_DATA_05_hello_lists_put_get_list_remove_append_path_for_p
     assert hello.get("service") == "plugin-data" and hello.get("v") == 2, hello
     ops = hello["ops"]
     assert set(OPS) <= set(ops), f"PLG-53: missing {sorted(set(OPS) - set(ops))}"
+    assert "path" not in ops, "PLG-53: an op answers where a working copy lies on the host, which no container sees"
     for name in OPS:
         op = ops[name]
         assert {"plugin", "poll"} <= set(op["callers"]) and "container" not in op["callers"], (name, op)
@@ -143,66 +143,24 @@ def test_DATA_03_append_makes_the_entry_and_adds_each_line_at_its_end(data, scop
     assert got.splitlines() == ["one", "two", "three"], f"DATA-03: {got!r}"
 
 
-# --- DATA-04, DATA-12 ------------------------------------------------------------------------------
+# --- DATA-12 ---------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("scope", ["run", "plugin"])
-def test_DATA_04_DATA_12_path_answers_a_working_copy_kept_in_step_for_the_user_alone(data, scope):
-    """DATA-04: path answers the path of a file that holds the entry's data, one of the service's working files
-    (`files`, ARCHITECTURE.md › What stays out of the port), 0600 in directories of mode 0700, the user's; a later
-    put, append and removal of the entry, and a put after that, are in it once they are answered; an entry
-    there is not: none."""
+def test_DATA_12_an_entry_is_kept_for_the_user_alone(data, scope):
+    """DATA-12: whatever of an entry's data the service has on the disk is in files of mode 0600 in directories of mode 0700, the user's; nothing of it is left once it is removed."""
     opened(data, RUN)
-    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) is None, "DATA-04: a path of no entry"
     ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-1\n"))
-    path = Path(ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")))
     root = data.home / STATE / "plugin-data"
-    own = root / "runs" / RUN / "files/keeper" if scope == "run" else root / "files/keeper"
-    assert own in path.parents, f"DATA-04: {path} is no working copy in {own}"
-    assert path.read_text() == "host-key-1\n"
-    st = path.lstat()
-    assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600 and st.st_uid == os.getuid(), \
-        f"DATA-04: {path} is {oct(stat.S_IMODE(st.st_mode))}"
-    for folder in [path.parent, *[p for p in path.parent.parents if root in p.parents or p == root]]:
-        st = folder.lstat()
-        assert stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700 and st.st_uid == os.getuid(), \
-            f"DATA-04, DATA-12: {folder} is {oct(stat.S_IMODE(st.st_mode))}"
-    ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-2\n"))
-    assert path.read_text() == "host-key-2\n", "DATA-04: a put that was answered is not in the copy"
-    ok(call(data, KEEPER, "append", scope=scope, key="ssh/known_hosts", line="host-key-3"))
-    assert path.read_text() == "host-key-2\nhost-key-3\n", "DATA-04: an append that was answered is not in the copy"
+
+    def holding() -> list:
+        return [p for p in root.rglob("*") if p.is_file() and b"host-key-1" in p.read_bytes()]
+    assert holding(), f"the check itself: the entry is in no file below {root}"
+    for file in holding():
+        for path in (file, *[p for p in file.parents if p == root or root in p.parents]):
+            st = path.lstat()
+            assert (stat.S_IMODE(st.st_mode), st.st_uid) == (0o600 if path == file else 0o700, os.getuid()), f"DATA-12: {path} is {oct(stat.S_IMODE(st.st_mode))}"
     ok(call(data, KEEPER, "remove", scope=scope, key="ssh/known_hosts"))
-    assert not path.exists(), "DATA-04: the entry is removed, and its copy is there"
-    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) is None
-    ok(call(data, KEEPER, "put", scope=scope, key="ssh/known_hosts", data="host-key-4\n"))
-    assert path.exists() and path.read_text() == "host-key-4\n", "DATA-04: put again after its removal, it is not in the copy"
-    assert ok(call(data, KEEPER, "path", scope=scope, key="ssh/known_hosts")) == str(path)
-
-
-@pytest.mark.parametrize("scope", ["run", "plugin"])
-def test_DATA_04_the_entry_is_kept_apart_from_its_working_copy(data, scope):
-    """DATA-04, STO-01: the file path answers is a copy, which the plugin only reads: written over all the same, the
-    entry is as it was put."""
-    opened(data, RUN)
-    ok(call(data, KEEPER, "put", scope=scope, key="key", data="kept"))
-    Path(ok(call(data, KEEPER, "path", scope=scope, key="key"))).write_text("written over")
-    assert ok(call(data, KEEPER, "get", scope=scope, key="key")) == "kept", "DATA-04: the path is the entry's own file"
-
-
-def test_DATA_04_a_runs_working_copies_go_as_it_closes_and_its_entries_stay(data):
-    """DATA-04, SVC-35, DATA-08: the run closed: the working copy of its entry is gone, that of the plugin's own is
-    there and still in step; the run's entry is kept, and has a copy again for the run opened anew."""
-    opened(data, RUN)
-    paths = {}
-    for scope in ("run", "plugin"):
-        ok(call(data, KEEPER, "put", scope=scope, key="key", data="kept"))
-        paths[scope] = Path(ok(call(data, KEEPER, "path", scope=scope, key="key")))
-    ok(close_run(data.home, RUN, DATA))
-    assert not paths["run"].exists(), "DATA-04, SVC-35: the closed run's working copy is still there"
-    ok(call(data, "plugin:keeper", "put", scope="plugin", key="key", data="later"))
-    assert paths["plugin"].read_text() == "later", "DATA-04: the copy of the plugin's own entry is not in step any more"
-    opened(data, RUN)
-    again = Path(ok(call(data, KEEPER, "path", scope="run", key="key")) or "/none")
-    assert again.is_file() and again.read_text() == "kept", "DATA-04: no working copy for the run opened again"
+    assert not holding(), f"DATA-02: removed, and there still: {holding()}"
 
 
 # --- DATA-05, DATA-11 ------------------------------------------------------------------------------
@@ -249,7 +207,6 @@ def test_DATA_11_PLG_53_a_plugin_never_reaches_another_plugins_entries(data, sco
     keeper's as it was."""
     opened(data, RUN)
     ok(call(data, KEEPER, "put", scope=scope, key="secret", data="keeper's"))
-    mine = Path(ok(call(data, KEEPER, "path", scope=scope, key="secret")))
     run_args = {"run": RUN} if scope == "run" else {}
     for prober, extra in ((f"plugin:prober@{RUN}", {}), ("plugin:prober", run_args)):
         got = call(data, prober, "get", scope=scope, key="secret", **extra)
@@ -258,8 +215,6 @@ def test_DATA_11_PLG_53_a_plugin_never_reaches_another_plugins_entries(data, sco
             assert error(got)["kind"] in ("refused", "not_found"), got
         listed = call(data, prober, "list", scope=scope, **extra)
         assert "secret" not in json.dumps(listed.get("ok")), f"DATA-11: {prober} lists keeper's keys: {listed}"
-        path = call(data, prober, "path", scope=scope, key="secret", **extra)
-        assert path.get("ok") is None or Path(path["ok"]) != mine, f"DATA-11: {prober} has keeper's file"
         call(data, prober, "remove", scope=scope, key="secret", **extra)
     assert ok(call(data, KEEPER, "get", scope=scope, key="secret")) == "keeper's"
     if scope == "run":
@@ -278,7 +233,7 @@ def test_DATA_06_a_bad_key_is_refused_as_a_bad_request_naming_it(data, key):
     """DATA-06: a key not of 1 to 200 letters, digits, _ . - /, starting with . - or /, or holding ..
     or //: each op refused, bad_request, naming the key; nothing kept."""
     opened(data, RUN)
-    for op in ("put", "get", "remove", "append", "path"):
+    for op in ("put", "get", "remove", "append"):
         err = error(call(data, KEEPER, op, **args_of(op, key)), "bad_request")
         if key:
             named = (key[:20], repr(key)[1:-1][:20], json.dumps(key)[1:-1][:20])
@@ -305,11 +260,7 @@ def test_DATA_07_an_append_past_16_MiB_is_refused_too_large_leaving_the_entry_as
     line = "x" * 1_000_000
     for i in range(16):
         ok(call(data, KEEPER, "append", scope="run", key="big.log", line=line), f"append {i}")
-    path = Path(ok(call(data, KEEPER, "path", scope="run", key="big.log")))
-    before = path.stat().st_size
-    assert 16_000_000 <= before <= 16 * 1024 * 1024, before
     error(call(data, KEEPER, "append", scope="run", key="big.log", line=line), "too_large")
-    assert path.stat().st_size == before, "DATA-07: the refused append changed the entry"
     ok(call(data, KEEPER, "put", scope="run", key="big.log", data="small"), "a put that keeps it small")
     assert ok(call(data, KEEPER, "get", scope="run", key="big.log")) == "small"
 
@@ -351,7 +302,7 @@ def test_DATA_08_SVC_34_a_runs_entries_outlast_its_process(data):
 
 def test_DATA_08_SVC_37_entries_outlast_the_daemons_restart(data):
     """DATA-08, SVC-37: the daemon killed and started again: the run's entries and the plugin's own are
-    there, and the run is taken back (its process has 30 s to take hold of it again)."""
+    there, and the run is taken back (its process has 90 s to take hold of it again)."""
     opened(data, RUN)
     put_both(data)
     data.kill()
@@ -408,13 +359,11 @@ def test_DATA_08_SVC_36_forget_run_removes_the_runs_entries_and_keeps_the_plugin
     put_both(data)
     ok(call(data, f"plugin:keeper@{OTHER}", "put", scope="run", key="k", data="theirs"))
     ok(call(data, KEEPER, "put", scope="run", key="deep/forgotten", data="forget-me-77"))
-    file = Path(ok(call(data, KEEPER, "path", scope="run", key="deep/forgotten")))
     ok(close_run(data.home, RUN, DATA))
     ok(ask(data.home, "forget_run", {"run": RUN}))
     poll = "plugin:keeper"
     assert "ok" not in call(data, poll, "get", scope="run", key="k", run=RUN), "SVC-36: the run's entry is still answered"
     assert not {k for r, k in pairs(ok(call(data, poll, "list", scope="run"))) if r == RUN}, "SVC-36"
-    assert not file.exists(), f"SVC-36: {file} is still there"
     root = data.home / STATE / "plugin-data"
     left = [p for p in root.rglob("*") if p.is_file() and b"forget-me-77" in p.read_bytes()]
     assert not left, f"SVC-36: the run's data is still kept in {left}"
@@ -438,7 +387,7 @@ def tried(fn):
         return {"kind": getattr(e, "kind", None), "message": getattr(e, "message", None), "text": str(e)}
 '''
 
-HELPERS = ("put", "get", "list", "remove", "append", "path")
+HELPERS = ("put", "get", "list", "remove", "append", "runs")
 
 KEEPING = COMMON + '''
 def register(api):
@@ -447,15 +396,14 @@ def register(api):
 
 def start(run):
     d = run.data
-    log(what="helpers", has=[n for n in %r if callable(getattr(d, n, None))])
+    log(what="helpers", has=[n for n in (*%r, "path") if callable(getattr(d, n, None))])
     d.put("run", "notes/a", "run-a")
     d.put("run", "notes/b", "run-b")
     d.put("plugin", "cache", "plugin-c")
     d.append("run", "broker.log", "one")
     d.append("run", "broker.log", "two")
-    path = d.path("run", "notes/a")
     log(what="kept", get=d.get("run", "notes/a"), own=d.get("plugin", "cache"), listed=sorted(d.list("run")),
-        prefixed=sorted(d.list("run", "notes/")), log=d.get("run", "broker.log"), path_text=open(path).read())
+        prefixed=sorted(d.list("run", "notes/")), log=d.get("run", "broker.log"))
     d.remove("run", "notes/b")
     log(what="removed", listed=sorted(d.list("run")))
 
@@ -497,17 +445,17 @@ def service_run(sb):
 
 
 def test_PLG_53_DATA_08_a_runs_hooks_keep_entries_through_run_data_each_plugin_its_own(cred):
-    """PLG-53: a hook's run.data has put, get, list, remove, append and path, each working on the
-    plugin's own entries (DATA-02..DATA-04): another plugin of the run gets none of them; DATA-08: once
+    """PLG-53: a hook's run.data has put, get, list, remove, append and runs, and no path, each working on the
+    plugin's own entries (DATA-02, DATA-03, DATA-13): another plugin of the run gets none of them; DATA-08: once
     the run is over its entries are kept, as its plugin's polling job finds them."""
     cred.plugin("keeper", KEEPING, priority=10)
     cred.plugin("prober", PROBING, priority=20)
     done = cred.ok(cred("keeper", "prober"))
     [helpers] = logged(done, "helpers") or [None]
     assert helpers is not None, f"the hook never ran:\n{done.said}"
-    assert helpers["has"] == list(HELPERS), f"PLG-53: run.data lacks {sorted(set(HELPERS) - set(helpers['has']))}"
+    assert helpers["has"] == list(HELPERS), f"PLG-53: run.data has {helpers['has']}"
     [k] = logged(done, "kept")
-    assert (k["get"], k["own"], k["path_text"]) == ("run-a", "plugin-c", "run-a"), k
+    assert (k["get"], k["own"]) == ("run-a", "plugin-c"), k
     assert k["listed"] == ["broker.log", "notes/a", "notes/b"] and k["prefixed"] == ["notes/a", "notes/b"], k
     assert k["log"].splitlines() == ["one", "two"], k
     assert logged(done, "removed")[0]["listed"] == ["broker.log", "notes/a"]

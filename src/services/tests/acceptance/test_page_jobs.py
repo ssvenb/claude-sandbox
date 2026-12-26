@@ -82,7 +82,7 @@ else:
 
 
 class Pages:
-    def __init__(self, home, tmp: Path):
+    def __init__(self, home, tmp: Path, docker: dict):
         self.home, self.log_file = home, tmp / "pages.log"
         self.copy = checkout(tmp / "checkout")
         assert has_executor(self.copy.root), f"JOB-01: no job executor ({EXECUTOR})"
@@ -92,7 +92,7 @@ class Pages:
             (folder / "page.py").chmod(0o755)
         self.mirror = home / f".agent-workspaces/proj-20261224-{RUN_ID}"
         self.mirror.mkdir(parents=True)
-        self.daemon = Daemon(home, name=SANDBOX[1], folder=SANDBOX[0], root=self.copy.root).start()
+        self.daemon = Daemon(home, {**os.environ, "HOME": str(home), **docker}, name=SANDBOX[1], folder=SANDBOX[0], root=self.copy.root).start()
         self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUN_ID": RUN_ID, "RUN_DATE": "20261224", "AGENT": "claude",
                     "ENABLED_PLUGINS": "pages", "OF_THE_RUN": "a value of the run's"}
 
@@ -135,8 +135,8 @@ class Pages:
 
 
 @pytest.fixture
-def pages(home, tmp_path):
-    p = Pages(home, tmp_path)
+def pages(home, tmp_path, docker_env):
+    p = Pages(home, tmp_path, docker_env)
     yield p
     p.close()
 
@@ -195,9 +195,9 @@ def test_MIR_07_a_page_command_is_told_nothing_of_where_the_mirror_is(pages):
     assert not (pages.mirror / "left").exists()
 
 
-def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home, tmp_path):
+def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home, tmp_path, docker_env):
     """MIR-07, SBX-22: what goes to the run's executor (ARCHITECTURE.md: `page-command PLUGIN NAME [ARG]`): these three words, and nothing of the mirror's place in its input, its environment or anywhere else of it."""
-    p = Pages(home, tmp_path)
+    p = Pages(home, tmp_path, docker_env)
     try:
         said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}])
         assert "ok" in said, said
@@ -213,9 +213,9 @@ def test_MIR_07_the_job_the_service_sends_for_a_page_command_names_no_path(home,
         p.close()
 
 
-def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_path):
+def test_SBX_22_MIR_09_a_run_without_a_mirror_runs_no_page_command(home, tmp_path, docker_env):
     """SBX-22, MIR-09: a run whose hooks asked for no mirror: `not_found`, and nothing run, though its plugin declares the command."""
-    p = Pages(home, tmp_path)
+    p = Pages(home, tmp_path, docker_env)
     try:
         said = open_run(home, RUN, p.env, SANDBOX[1], agent="claude", plugins=[{"name": "pages", "sibling": False}], executor=executor_command(p.copy.root))
         assert "ok" in said, said

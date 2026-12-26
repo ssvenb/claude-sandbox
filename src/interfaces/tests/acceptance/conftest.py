@@ -19,7 +19,7 @@ from support.plugins import view_env, view_of
 
 from acceptance.checkout import checkout
 from interfaces.driver.host import views
-from acceptance.services import needs_services, settings_of
+from acceptance.services import agents_creates, needs_services, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 TOK = {"tok": {"type": "claude-token", "token": "t"}}
@@ -85,7 +85,7 @@ class Done:
         self.returncode, self.stdout, self.stderr, self.calls = proc.returncode, proc.stdout, proc.stderr, calls
         self.said = proc.stdout + proc.stderr
         builds = [c for c in calls if c[0] == "build"]
-        creates = [c[2] for c in calls if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(calls)]
         self.build_args = dict(builds[-1][i + 1].split("=", 1) for i, a in enumerate(builds[-1]) if a == "--build-arg") \
             if builds else {}
         self.env = dict(e.split("=", 1) for e in creates[-1]["Env"]) if creates else {}
@@ -97,7 +97,7 @@ class Done:
 
     def refused(self) -> "Done":
         assert self.returncode == 1, f"exit {self.returncode}\nstdout:\n{self.stdout}\nstderr:\n{self.stderr}"
-        assert not [c for c in self.calls if c[0] == "create"], "a sandbox was started"
+        assert not agents_creates(self.calls), "a sandbox was started"
         return self
 
 

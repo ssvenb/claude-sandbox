@@ -1,12 +1,12 @@
 """Acceptance tests of REQUIREMENTS.md › Installation and running › Sessions: where the session daemon
-is (INST-141) and that it is the sandbox service's daemon, its systemd user unit, which no process of
+is (INST-141) and that it is the sandbox service's daemon, in its container of the services' stack (STK-01), which no process of
 the sandbox starts (INST-142, SBX-07, SVC-08).
 
 Through the processes that reach it: run.sh itself (`run.sh --list`), and a process of its own that
 asks the driver interface for this user's session daemon (`sessions.connect()`, what the web UI
 server and the orchestrator driver ask), each with its own environment. Each test has a HOME of its
 own (never yours) and sets XDG_STATE_HOME to folders of its own: the session daemon must follow HOME
-alone. The session daemon is started as its unit starts it (src/services/sandbox/service.json's
+alone. The session daemon is started as its container starts it (src/services/sandbox/service.json's
 command, acceptance/services.py's Daemon), where the checkout declares it; a checkout without it
 yet has its clients start it, as before part 3 of the services' redesign."""
 import json
@@ -17,15 +17,15 @@ import sys
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, Sandbox
 
-from acceptance.services import (ADDRESSES, SANDBOX, SANDBOX_UNIT, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays, until)
+from acceptance.services import (ADDRESSES, SANDBOX, Daemon, addresses, drop_block, manifest, new_block, prepare, shown, strays, until, where_to_look)
 
 FOLDER = ".local/state/claude-sandbox/sessions"
 
 # A process of the user's that needs the session daemon: the driver interface's, as a driver asks it.
 ASK = r"""
-import json, sys
+import inspect, json, sys
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import sessions
 op = sys.argv[2]
@@ -34,7 +34,8 @@ if op == "hello":
     got = held.call("hello")
 elif op == "start":
     cwd, run_id = sys.argv[3], sys.argv[4]
-    got = held.start(argv=[sys.executable, "-c", "import time; time.sleep(120)"], cwd=cwd, ui="chat", run_id=run_id,
+    where = {"cwd": cwd} if "cwd" in inspect.signature(held.start).parameters else {}
+    got = held.start(argv=[sys.executable, "-c", "import time; time.sleep(120)"], **where, ui="chat", run_id=run_id,
                      key=f"{cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
 else:
     got = held.list()
@@ -47,13 +48,16 @@ def user(short_tmp):
     """`user.env(xdg)`: the environment of a process of one user, HOME `user.home` (a short path of
     the test's own), XDG_STATE_HOME `xdg` (None: unset); `user.ask(op, *args, xdg=)`: what the driver
     interface's session daemon answers such a process; `user.run_sh(*args, xdg=)`: run.sh so;
-    `user.serve(xdg=)`: the sandbox service's daemon started as its unit would (with XDG_STATE_HOME
+    `user.serve(xdg=)`: the sandbox service's daemon started as its container would (with XDG_STATE_HOME
     `xdg`), where the checkout declares it. Every session daemon a test started, and what it left, is stopped at the end."""
     block = new_block()
     home = short_tmp / "h"
     home.mkdir()
     base = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "SANDBOX_")) and k != "INVOCATION_ID"}
-    base.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="", SANDBOX_SESSIONS_IDLE="30", LANG="C.UTF-8")
+    (short_tmp / "stand-in").mkdir()
+    stand_in = Sandbox(short_tmp / "stand-in")  # the Docker in whose containers its sessions' processes run (SBX-32)
+    stand_in.docker()
+    base.update(HOME=str(home), SANDBOX_SESSIONS_IDLE="30", LANG="C.UTF-8", **{n: stand_in.env[n] for n in ("PATH", "FAKE_DOCKER", "DOCKER_HOST", "CLAUDE_SANDBOX_BROKER", "CLAUDE_SANDBOX_NETWORK_RANGE")})
     prepare(home, base)
 
     class User:
@@ -90,6 +94,7 @@ def user(short_tmp):
     for d in daemons:
         d.stop()
     drop_block(block)  # and what the test left running: its sessions' holders
+    stand_in.close()
 
 
 def elsewhere(user, name):
@@ -127,8 +132,8 @@ def test_INST_141_a_held_sessions_folder_is_under_HOME_whatever_XDG_STATE_HOME_s
 # --- INST-142 --------------------------------------------------------------------------------------
 
 def named(said: str) -> None:
-    """SVC-08: the error names the sandbox service, its address and its unit."""
-    assert f"systemctl --user status {SANDBOX_UNIT}" in said, f"SVC-08: the error does not name the unit:\n{said}"
+    """SVC-08: the error names the sandbox service, its address and the two commands that say more, as of any service."""
+    assert all(command in said for command in where_to_look("sandbox")) and "systemctl --user" not in said, f"SVC-08: the error does not say where to look:\n{said}"
     where = shown(addresses(os.environ[ADDRESSES])["sandbox"])
     assert where in said, f"SVC-08: the error does not name the address {where}:\n{said}"
 
@@ -146,9 +151,9 @@ def session_daemons(user) -> list[int]:
     return found
 
 
-def test_INST_142_SVC_08_without_the_sandbox_services_daemon_run_sh_fails_naming_its_unit_and_starts_none(user):
+def test_INST_142_SVC_08_without_the_sandbox_services_daemon_run_sh_fails_saying_where_to_look_and_starts_none(user):
     """INST-142, SVC-08: no session daemon answers for HOME: `run.sh --list` fails, with an error
-    message naming the sandbox service's unit (`systemctl --user status <unit>`), within 10 s of its
+    message naming the sandbox service and where to look, within 10 s of its
     first try (and a little time), and no session daemon has been started, then or a little later."""
     import time
     began = time.monotonic()
@@ -164,7 +169,7 @@ def test_INST_142_SVC_08_without_the_sandbox_services_daemon_run_sh_fails_naming
 
 def test_INST_142_SVC_08_a_driver_process_without_the_sandbox_services_daemon_fails_and_starts_none(user):
     """INST-142, SVC-08: a process of the user's that needs the session daemon (the driver interface's
-    sessions, as the web UI server asks it) with none answering: it fails naming the unit and starts
+    sessions, as the web UI server asks it) with none answering: it fails saying where to look and starts
     no session daemon."""
     import time
     done = user.asked("list")

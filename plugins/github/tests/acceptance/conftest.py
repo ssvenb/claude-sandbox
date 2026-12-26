@@ -13,7 +13,7 @@ from support.harness import FakeDocker, load
 from support.poll import write_whole
 
 from interfaces.driver.host import runs
-from acceptance.services import needs_services, settings_of
+from acceptance.services import agents_creates, needs_services, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
@@ -56,7 +56,7 @@ def run(sb, short_tmp, github):
         done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=120, check=False)
         calls = FakeDocker(sb.tmp / "fake-docker").calls()
-        creates = [c[2] for c in calls if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(calls)]
         builds = [c for c in calls if c[0] == "build"]
         done.create = creates[-1] if creates else None
         done.env = dict(e.split("=", 1) for e in done.create["Env"]) if done.create else {}

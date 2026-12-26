@@ -20,7 +20,6 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, checkout, load
-from support.web import vscode_engine
 
 from acceptance.delegation_service import DELEGATION
 from acceptance.services import (AGENT, BLOCKS, CREDPROXY, DATA, POLL, PORTS, SANDBOX, STATE, Block, Daemon, data_folder, drop_block, free,
@@ -569,7 +568,7 @@ def ui(ui):  # noqa: F811  the shared one, with the other services beside it
 def ui_env(ui, docker) -> dict:
     """The environment of a run on the machine `ui` runs on: its stand-in docker, never a host's broker."""
     return {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "",
-            "DOCKER_HOST": vscode_engine(docker)}
+            "DOCKER_HOST": vscode_run.engine(docker)}
 
 
 def a_run(ui, run_id="0a1b2c", project="proj", docker=None, plugins=()):
@@ -675,10 +674,12 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert created["Image"] == "claude-sandbox-vscode"
     store = ui.tmp / ".local/share/claude-sandbox/plugins/vs-code/0a1b2c"  # the plugin's volumes for the run (SBX-37, RTM-13)
     sock = dict(e.split("=", 1) for e in created["Env"])["WEB_SOCKET"]
-    sockets = os.path.dirname(sock)
     opt = run.root / "plugins/vs-code/host"
     binds = [b.split(":") for b in created["HostConfig"]["Binds"]]  # source, target, mode
     sources = {b[0]: ":".join(b) for b in binds}
+    # The socket's directory on the host, which the container has at a place of its own, short enough for a socket's address (ARCHITECTURE.md, Between 4.3b2 and 4.4).
+    [sockets] = [b[0] for b in binds if b[1] == os.path.dirname(sock)]
+    sock = os.path.join(sockets, os.path.basename(sock))
     assert len({b[1] for b in binds}) == len(binds), f"two mounts at one place: {binds}"
     ours = {b[0] for b in binds if store in Path(b[0]).parents}
     assert [b for b in binds if b[1] == "/data" and b[0] in ours and b[2:] != ["ro"]], f"SBX-37: /data is no volume of the plugin's: {binds}"
@@ -699,7 +700,7 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert set(sources) - ours - set(secrets) == {str(mirror), sockets} and len([b for b in binds if b[0] not in ours]) == 4, f"SBX-42: {binds}"
     assert created["HostConfig"]["NetworkMode"] == "none", f"NET-04: VS Code has a way out: {created['HostConfig']['NetworkMode']}"
     assert sources[str(mirror)].endswith(":rw")
-    assert sources[sockets].startswith(f"{sockets}:{sockets}")
+    assert Path(sockets).is_relative_to(ui.tmp / STATE / "sessions/runs"), f"SBX-50: the socket lies in {sockets}"
     # WEB-142, SBX-09: the project has no data-mounts, so no project data directory at /project-data.
     assert not [b for b in sources.values() if b.split(":")[1:2] == ["/project-data"]], sources
     # WEB-116: on the socket's way, a directory of the user's that only the user may enter.
@@ -731,7 +732,7 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
     docker.chmod(0o755)
     (home / ".config/claude-sandbox/projects/proj.json").write_text(
         json.dumps({"group": "work", "repo": "https://github.com/o/proj.git", "plugins": {"vs-code": {"enabled": True}}}))
-    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
     (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
 
     def state(started):
@@ -750,8 +751,8 @@ def test_WEB_110_PLG_32_a_runs_vs_code_outlives_a_restart_of_the_web_ui_server(h
         status, said, _ = ask(again.port, "/plugins/vs-code/0a1b2c/")
         assert status == 200, f"WEB-110: {status} {said}"
         assert Path(f"{docker}.pid").read_text() == serving, "WEB-110: the run's VS Code container is another one"
-        asked = [json.loads(line)[0] for line in lines(f"{docker}.log")]
-        assert asked.count("create") <= 1 and asked.count("start") == 1, f"WEB-110: started again: {asked}"
+        asked = [call[0] for call in map(json.loads, lines(f"{docker}.log")) if call[0] == "build" or call[-1] in (CONTAINER, "c" * 64)]  # of VS Code's container: the stand-in's one
+        assert asked.count("start") == 1, f"WEB-110: started again: {asked}"
     finally:
         run.stop()
 
@@ -773,8 +774,9 @@ def test_WEB_110_WEB_252_WEB_112_a_run_whose_session_has_ended_gets_no_vs_code(u
     port = base.rsplit(":", 1)[1]
     with pytest.raises(InvalidStatus):
         ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/", origin=f"http://127.0.0.1:{port}", open_timeout=20).close()
-    asked = [json.loads(line)[0] for line in lines(f"{docker}.log")]
-    assert "build" not in asked and "start" not in asked and not Path(f"{docker}.create").exists(), \
+    asked = [call[0] for call in map(json.loads, lines(f"{docker}.log")) if call[0] == "build" or call[-1] in (CONTAINER, "c" * 64)]
+    made = json.loads(Path(f"{docker}.create").read_text())["name"] if Path(f"{docker}.create").exists() else None
+    assert "build" not in asked and "start" not in asked and made != CONTAINER, \
         f"WEB-110: a VS Code server was started for an ended session: {asked}"
 
 
@@ -842,7 +844,7 @@ def test_WEB_252_a_vs_code_server_that_exits_before_it_listens_is_answered_502_w
     """WEB-252: the run's VS Code server exits before it listens (its image does not build): 502,
     with what it said."""
     ui.viewed()
-    stand_in_docker(ui, "#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
+    stand_in_docker(ui, DOCKER.replace('if args[0] == "ps":', 'if args[0] == "build":\n    sys.exit("cannot build")\nif args[0] == "ps":', 1))
     a_run(ui)
     got = ui("/plugins/vs-code/0a1b2c/")
     assert got.status == 502
@@ -880,7 +882,8 @@ def test_WEB_253_vs_code_while_its_part_of_the_view_has_not_come_is_held_then_50
     docker.parent.mkdir()
     docker.write_text(DOCKER)
     docker.chmod(0o755)
-    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
+    env = {"PATH": f"{home}/bin:{os.environ['PATH']}", "HOME": str(home), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_run.engine(docker)}
+    (home / "engine.sock").symlink_to(env["DOCKER_HOST"].removeprefix("unix://"))
     over = Running(home, env, run_id="0e0e0e", wait=lambda sid: listed(state, sid))
     over.stop()
     assert until(lambda: listed(state, over.id, ended=True), 20)

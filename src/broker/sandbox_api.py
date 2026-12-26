@@ -49,8 +49,16 @@ HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})\Z")
 # claude-sandbox-<service>-<n>; as it makes one anew, for a moment, with the first 12 characters of the old one's id in front.
 PROJECT = "claude-sandbox"
 OF_PROJECT = "com.docker.compose.project"
+KIND = "claude-sandbox.kind"  # what a container of the sandbox's own is
 SERVICES = ("sandbox", "agent", "credentials", "plugin-data", "credproxy", "delegation", "poll")
 SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)})-[0-9]+\Z")
+
+# What a run's own processes run in (SEC-110): containers of these kinds, from the host image alone.
+OWN_KINDS = ("run", "executor", "plugin")
+HOST_IMAGE = "claude-sandbox-host"
+HOST_LABEL = "claude-sandbox.host-image"  # on each host image, so also on one of before an update, which has no name any more
+CONFINED = {"ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""},  # Docker's own options for it: anybody's to write to, as /tmp is
+            "Sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}}  # SEC-107
 
 # What a plugin may add to a container, by name, and the HostConfig each one is.
 FEATURES = {
@@ -77,6 +85,10 @@ GATEWAY_MODES = tuple(f"com.docker.network.bridge.gateway_mode_ipv{v}" for v in 
 # A container's log keeps every byte as it was printed (json-file's keeps text alone), and all of it (RTM-16): `local`, which
 # knows no "unlimited", with a size no disk has.
 LOG = {"Type": "local", "Config": {"max-size": "8000000t", "max-file": "1", "compress": "false", "mode": "blocking"}}
+# What a run's own processes write themselves goes to the host's journal (STK-11), where there is one: Docker starts no container with
+# this driver on a machine without (a test's).
+RUNS_LOG = {"Type": "journald", "Config": {"tag": "claude-sandbox-run"}}
+JOURNAL = "/run/systemd/journal/socket"
 # Docker's Engine API, as it is spoken here (20.10 and later: host-gateway).
 ENGINE = "/v1.41"
 DOCKER_SOCKET = "/var/run/docker.sock"
@@ -166,7 +178,22 @@ def _labels(v):
 def a_services(labels):
     """The first of a container's labels by which the sandbox service or Docker Compose would take it for a service's (SEC-119), or None. An
     agent's image has a claude-sandbox.kind too, of another value, and what Compose built elsewhere has another project."""
-    return next((k for k, v in labels.items() if k == "claude-sandbox.service" or (k, v) in (("claude-sandbox.kind", "service"), (OF_PROJECT, PROJECT))), None)
+    return next((k for k, v in labels.items() if k == "claude-sandbox.service" or (k, v) in ((KIND, "service"), (OF_PROJECT, PROJECT))), None)
+
+
+def own_kind(a, owner):
+    """SEC-110: which of OWN_KINDS a checked sandbox.create asks for, or None; Refused where it asks for more than one of them may be. That its
+    root is read-only, which /tmp it has and what it does with packets is create_body's to say, not the caller's."""
+    kind = a["labels"].get(KIND)
+    if kind not in OWN_KINDS:
+        return None
+    if (a["user"] or "").partition(":")[0] != str(owner):
+        raise Refused(f"user {a['user']!r}: a container of the kind {kind} runs as you, uid {owner}")
+    if not a["drop_capabilities"]:
+        raise Refused(f"drop_capabilities: a container of the kind {kind} has none")
+    if a["features"]:
+        raise Refused(f"feature {a['features'][0]!r}: a container of the kind {kind} has none")
+    return kind
 
 
 def _record(fields, what):
@@ -316,7 +343,9 @@ def create_body(a, owner, sources=None):
     networks, and connected to the others before it starts: this API takes one."""
     first = a["networks"][0] if a["networks"] else None
     on = docker_name(owner, first["name"]) if first else "none"
-    host = {"NetworkMode": on, "Binds": [], "PortBindings": {}, "LogConfig": LOG}
+    own = a["labels"].get(KIND) in OWN_KINDS
+    host = {"NetworkMode": on, "Binds": [], "PortBindings": {}, "LogConfig": RUNS_LOG if own and os.path.exists(JOURNAL) else LOG,
+            **(CONFINED if own else {})}
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
         host["Binds"].append(f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}")
@@ -1335,6 +1364,7 @@ class Executor:
     def _execute(self, op, args):
         a = check(op, args)
         if op == "sandbox.create":
+            own_kind(a, self.owner)
             a = {**a, "image": self.admit(a)}
             networks = self.on_networks(a)
             sources = self.stage(a["mounts"])
@@ -1354,14 +1384,15 @@ class Executor:
             return {"id": cid}
         if op == "sandbox.start":
             cid = self.resolve(a["id"])
+            config = self.docker_inspect(cid).get("Config") or {}
+            tty = bool(config.get("Tty"))
             if not a["attach"]:
-                tty = bool((self.docker_inspect(cid).get("Config") or {}).get("Tty"))
-                with contextlib.suppress(DockerFailed, NoSuchContainer):  # attached to later all the same (a late recorder)
-                    record(self, cid, tty, True)
+                if (config.get("Labels") or {}).get(KIND) not in OWN_KINDS:  # nobody attaches to a run's own processes
+                    with contextlib.suppress(DockerFailed, NoSuchContainer):  # attached to later all the same (a late recorder)
+                        record(self, cid, tty, True)
                 self.run(start_argv(a, cid))
                 self.started(cid)
                 return {}
-            tty = bool((self.docker_inspect(cid).get("Config") or {}).get("Tty"))
             return self.stream(start_argv(a, cid), tty, a["interactive"], started=cid)
         if op == "sandbox.stop":
             self.run(stop_argv(a, self.resolve(a["id"])))

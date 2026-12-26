@@ -8,8 +8,8 @@ ever tried in another way.
     conn.send(op, args)                a request
     conn.answer(op)                    the next answer's result, or Error
 
-A service that is not there, or does no handshake, is tried again for `wait` seconds (SVC-08). The standard
-library alone.
+A service that is not there, or does no handshake, is tried again for `wait` seconds (SVC-08): by default WAIT, or, from a run's
+container, NAMED. The standard library alone.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from . import sealed, wire
 from .wire import Error
 
 WAIT = 10.0  # seconds a service has to answer at its address from the first try (SVC-08)
+NAMED = 30.0  # and where it is known by its name on a run's network, which one made anew is on only once the sandbox service has connected it (NET-06)
 AGAIN = 0.2  # seconds between two tries
 STEP = 10.0  # seconds one try may take, its connect, its handshake and its hello (SEC-98)
 LAST = 1.0  # seconds a try has at least, however little of the wait is left
@@ -43,10 +44,7 @@ class TimedOut(Error):
 
 
 def look(service: str) -> str:
-    """The commands that say more of a service that does not answer (SVC-08): of one of the stack, root's unit and the service's own
-    lines in the host's journal; of the sandbox service, until stage 4's part 4.3b2, its user unit."""
-    if service == "sandbox":
-        return f"systemctl --user status claude-sandbox-{service}.service"
+    """The commands that say more of a service that does not answer (SVC-08): root's unit and the service's own lines in the host's journal."""
     return f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{service}"
 
 
@@ -106,9 +104,11 @@ def result(line: bytes, what: str):
     raise Error("failed", f"{what}: the service's answer is of no form the wire gives: {line[:200]!r}")
 
 
-def greet(service: str, token: str, env=None, wait: float = WAIT, timeout: float | None = None) -> Connection:
+def greet(service: str, token: str, env=None, wait: float | None = None, timeout: float | None = None) -> Connection:
     """A connection to `service`, once it has proved itself: Unreachable after `wait` seconds without one."""
     where = wire.address(service, env)
+    if wait is None:
+        wait = NAMED if where.host == service else WAIT
     began = time.monotonic()
     deadline = began + wait
     while True:

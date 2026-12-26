@@ -28,7 +28,7 @@ def plugin(home, env, serve, monkeypatch):
     real_docker.needed()
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
     monkeypatch.delenv("DOCKER_HOST", raising=False)
-    svc = serve(sandbox_daemon.Sandbox())
+    svc = serve(sandbox_daemon.Sandbox(), fake=False)
     RunSandbox(None, env).open_run(RUN, {**env, "RUN_ID": "0a1b2c"}, plugins=[{"name": "p", "sibling": False}], agent="a")
     p = RunSandbox(token(home, f"plugin:p@{RUN}"), env)
     p.svc, p.name = svc, f"claude-sandbox-t{secrets.token_hex(6)}"

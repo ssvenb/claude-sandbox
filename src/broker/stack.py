@@ -14,7 +14,8 @@ This is root's code acting for somebody who is not (SEC-108): it goes by root's 
 root could have written it or put it there, takes nothing of its caller but the name of a service in it, and hands Docker Compose
 no variable, file or directory of the user's. What the file has mounted is the user's, who could put a link in its place: it
 is opened as the broker opens a mount's source (mounts.py), and what was opened is mounted under STAGE, the only places the file
-names (SEC-109). They stay there: Docker finds them as it starts a container again that crashed.
+names (SEC-109). They stay there: Docker finds them as it starts a container again that crashed. One path it names as it is, BROKER, which is
+root's: that nobody else can write on the way to it is looked at each time.
 
 Docker Compose finds the stack's containers by their labels, which another's container may have from its image. So whose one is goes by its name too,
 and what has the project's label alone is removed before Compose changes anything: beside it Compose may end with a service down and status 0 (SEC-121).
@@ -42,6 +43,7 @@ from sandbox_api import BLOCK, OF_PROJECT, PROJECT, DockerFailed, Refused  # noq
 
 FILE = "/etc/claude-sandbox/compose.yml"
 STAGE = "/run/claude-sandbox-stack"
+BROKER = "/run/claude-sandbox"  # the directory of the Docker broker's socket, which the sandbox service has mounted (SEC-111)
 UNIT = "claude-sandbox-stack.service"  # root's, which brings the stack up (STK-03)
 DOWN = "containers.down"  # under STAGE, and so for as long as the machine runs: make_way() removed them, and back() has not brought them back
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)
@@ -76,43 +78,49 @@ def render(template, uid, gid, home, within):
 # --- the stack -------------------------------------------------------------------------------------------
 
 class Stack:
-    """The stack of the compose file `file`, for its user, who is to be `uid` where that is given. `owner`, `top` and `binding` are the
-    tests': who root is, from which directory on the way to the file must be root's, and whether anything is mounted."""
+    """The stack of the compose file `file`, for its user, who is to be `uid` where that is given. `owner`, `top`, `binding` and `broker` are the
+    tests': who root is, from which directory on the way to what is root's must be, whether anything is mounted, and what stands for BROKER."""
 
-    def __init__(self, uid=None, file=FILE, stage=STAGE, docker="docker", owner=0, top="/", binding=True):
-        self.uid, self.file, self.stage_dir, self.docker = uid, file, stage, docker
+    def __init__(self, uid=None, file=FILE, stage=STAGE, docker="docker", owner=0, top="/", binding=True, broker=BROKER):
+        self.uid, self.file, self.stage_dir, self.docker, self.broker = uid, file, stage, docker, broker
         self.owner, self.top, self.binding = owner, top, binding
 
     # what it goes by
-    def text(self):
-        """The file's text; Refused where it, or a directory on the way to it, is not root's alone to write (SEC-108)."""
+    def roots_own(self, its, wanted, missing):
+        """`its` path opened; Refused where that, or a directory on the way to it, is not root's alone to write, or it is not what is `wanted`
+        (stat.S_ISREG, stat.S_ISDIR); `missing`: what is said where it is not there."""
         def sound(fd, path, kind):
             st = os.fstat(fd)
             if not kind(st.st_mode):
                 raise Refused(f"{path} is a link, or not what belongs there: run install-host.sh again")
             if st.st_uid != self.owner or st.st_mode & 0o022:
                 raise Refused(f"{path} can be written by others than root (owner uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o}): "
-                              "the stack goes by root's own file alone")
+                              "the stack goes by what is root's own alone")
         path = self.top
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
             sound(fd, path, stat.S_ISDIR)
-            parts = os.path.relpath(self.file, self.top).split("/")
+            parts = os.path.relpath(its, self.top).split("/")
             for n, part in enumerate(parts, 1):
                 path = os.path.join(path, part)
                 try:
                     inner = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
                 except FileNotFoundError:
-                    raise Refused(f"there is no compose file {self.file}: install-host.sh writes it") from None
+                    raise Refused(missing) from None
                 except OSError as e:
                     raise Refused(f"{path} is a link, or cannot be read ({os.strerror(e.errno)}): run install-host.sh again") from None
                 os.close(fd)
                 fd = inner
-                sound(fd, path, stat.S_ISREG if n == len(parts) else stat.S_ISDIR)
-            with os.fdopen(os.dup(fd), encoding="utf-8") as f:
-                return f.read()
-        finally:
+                sound(fd, path, wanted if n == len(parts) else stat.S_ISDIR)
+            return fd
+        except BaseException:
             os.close(fd)
+            raise
+
+    def text(self):
+        """The file's text; Refused where it is not root's alone to write (SEC-108)."""
+        with os.fdopen(self.roots_own(self.file, stat.S_ISREG, f"there is no compose file {self.file}: install-host.sh writes it"), encoding="utf-8") as f:
+            return f.read()
 
     def read(self):
         """(its template's version, the file as Docker Compose reads it), of the caller's own stack alone."""
@@ -212,9 +220,10 @@ class Stack:
 
     def mount(self, config, user, services):
         """What these services have mounted, opened, all of it, and then put under STAGE: a path that is not the user's, or
-        leads elsewhere, stops it before anything is another. Answers what the file's labels say of it, as Compose's variables: the
-        log level the user's environment file asks for, and of each service which key and which directory it has mounted. A container
-        goes on with those it was started with, and Compose makes one anew whose labels are others, whichever attempt mounted them."""
+        leads elsewhere, or a BROKER that is not root's alone, stops it before anything is another. Answers what the file's labels say of it,
+        as Compose's variables: the log level the user's environment file asks for, and of each service which key and which directories it
+        has mounted. A container goes on with those it was started with, and Compose makes one anew whose labels are others, whichever
+        attempt mounted them."""
         opened, are, said = {}, {}, {LOG: ""}
         try:
             for service in services:
@@ -223,6 +232,12 @@ class Stack:
                 sources = Sources([home])
                 for m in config["services"][service].get("volumes") or []:
                     if m["type"] != "bind":
+                        continue
+                    if m["source"] == m["target"] == self.broker:  # named as it is: nobody but root can put anything in its place
+                        its.append(self.broker)
+                        fd = self.roots_own(self.broker, stat.S_ISDIR, f"there is no {self.broker}: claude-sandbox-broker.socket makes it")
+                        are[self.broker] = os.fstat(fd).st_ino
+                        os.close(fd)
                         continue
                     name = os.path.relpath(m["source"], STAGE)
                     if not re.fullmatch(r"[a-z][a-z.-]*", name):
@@ -336,13 +351,24 @@ class Stack:
         return [c for c in self.found() if service_of(c) is None]
 
     def back(self):
-        """The services' containers brought up as at a boot, where make_way() removed them; DockerFailed where root's unit does not."""
+        """The services' containers brought up as at a boot, where make_way() removed them; DockerFailed where root's unit does not. A Docker that
+        somebody stopped, which that unit would start with it, is left so, and the note with it, for the next run (INST-150, INST-154)."""
         mark = os.path.join(self.stage_dir, DOWN)
         if not os.path.exists(mark):
             return
+        if self.stopped():
+            raise DockerFailed("Docker does not run: somebody stopped it, and it is left so")
         if why := self.systemctl("start"):
             raise DockerFailed(why)
         os.unlink(mark)
+
+    @staticmethod
+    def stopped():
+        """Whether systemd has Docker as down without a failure: somebody stopped it."""
+        with contextlib.suppress(OSError):
+            done = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", "docker.service"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+            return done.stdout.strip() == "inactive"
+        return False
 
     @staticmethod
     def systemctl(what):
@@ -360,7 +386,7 @@ def service_of(c):
     none either: Compose passes it over, and then fails at the name."""
     labels = (c.get("Config") or {}).get("Labels") or {}
     service, number, oneoff, made = (labels.get(f"com.docker.compose.{k}") or "" for k in ("service", "container-number", "oneoff", "config-hash"))
-    its = labels.get(OF_PROJECT) == PROJECT and oneoff == "False" and made and re.fullmatch("[0-9]+", number)
+    its = labels.get(OF_PROJECT) == PROJECT and oneoff == "False" and made and re.fullmatch("[1-9][0-9]*", number)  # as Compose counts
     return service if its and service and c["Name"] == f"/{PROJECT}-{service}-{number}" else None
 
 

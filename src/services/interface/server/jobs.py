@@ -82,7 +82,8 @@ class Jobs:
         self.changed = threading.Condition()
         self.jobs: dict[str, Job] = {}
         self.executors: dict[str, Connected] = {}
-        self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended
+        self.turned: dict[str, threading.Event] = {}  # by executor: set as it is refused (turning_away)
+        self.away: dict[str, float] = {}  # an executor with kept jobs that is not connected: when they count as ended (inf: not yet to be said)
         service.op("jobs", args={"running": ("array", False)}, callers=("executor",), stream=True)(self._stream)
         service.op("job", args={"id": "string", "out": ("string", False), "err": ("string", False), "exit": ("integer", False),
                                 "error": ("object", False), "last": ("boolean", False)}, callers=("executor",))(self._told)
@@ -90,8 +91,8 @@ class Jobs:
     # --- for the service ---------------------------------------------------------------------------------
 
     def begin(self, kind: str, args: list[str], *, callers=(), run=None, timeout: float | None = None, input: str | None = None,
-              kept: bool = False, sink=None) -> Job:
-        """A job handed to its executor, or kept for it until it connects."""
+              kept: bool = False, sink=None, connect: float = CONNECT) -> Job:
+        """A job handed to its executor, or kept for it until it connects: a kept one for `connect` seconds."""
         start = {"id": secrets.token_hex(8), "kind": kind, "args": [str(a) for a in args],
                  "tokens": {who: self.service.sign(who) for who in callers},
                  **({"input": input} if input is not None else {}), **({"timeout": timeout} if timeout is not None else {}),
@@ -102,17 +103,31 @@ class Jobs:
             if job.identity in self.executors:
                 self._hand(job, self.executors[job.identity])
             elif kept:
-                self.away[job.identity] = time.monotonic() + CONNECT
+                self.away[job.identity] = max(self.away.get(job.identity, 0.0), time.monotonic() + connect)  # never less than it has for another
         return job
 
     def expect(self, job_id: str, kind: str, run, sink=None) -> Job:
-        """A kept job of the run handed out before the daemon started again: its executor says whether it still runs."""
+        """A kept job of the run handed out before the daemon started again: its executor says whether it still runs, within RESTARTED s from
+        awaited() on."""
         job = Job(f"{USERS}@{run.id}", {"id": job_id, "kind": kind}, True, sink)
         job.handed = True
         with self.changed:
             self.jobs[job.id] = job
-            self.away[job.identity] = time.monotonic() + RESTARTED
+            if job.identity not in self.executors:
+                self.away[job.identity] = float("inf")
         return job
+
+    def awaited(self) -> None:
+        """The executors can reach the service from now on (NET-06)."""
+        with self.changed:
+            for identity, until in self.away.items():
+                if until == float("inf"):
+                    self.away[identity] = time.monotonic() + RESTARTED
+
+    def ended(self, job: Job, why: str) -> None:
+        """The job has ended, as its executor has, which says so no more (SBX-34, SBX-35)."""
+        with self.changed:
+            self._finish(job, Error("failed", why))
 
     def wait(self, job: Job, timeout: float | None = None) -> Job:
         """The job once it is over; Error where no executor took it in time (JOB-06) or nothing is heard of it."""
@@ -168,6 +183,11 @@ class Jobs:
                 self._finish(job, Error("failed", f"run {run.id} closed before its job ended"))
             if but is None and identity in self.executors:  # from now on: a job of the run opened again is the next one's (SBX-26)
                 self.executors.pop(identity).told.put(None)
+
+    def turning_away(self, run) -> threading.Event:
+        """Set once the run's executor, whose job was taken as ended, was refused as it came back (JOB-14)."""
+        with self.changed:
+            return self.turned.setdefault(f"{USERS}@{run.id}", threading.Event())
 
     def look(self) -> None:
         """JOB-12: the kept jobs of an executor that stayed away too long have ended."""
@@ -270,6 +290,8 @@ class Jobs:
         does not keep, or took as ended."""
         kept = {j.id: j for j in self.jobs.values() if j.identity == identity and j.kept}
         if running - set(kept) and not any(i in running and j.start["kind"] == "stage" for i, j in kept.items()):
+            if identity in self.turned:
+                self.turned.pop(identity).set()
             raise Error("refused", f"{identity} may not call jobs: the job of the run {call.run.id} that it still runs has been taken as ended: the "
                                    f"{self.service.name} service keeps it no more")
 

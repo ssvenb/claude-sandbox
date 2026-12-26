@@ -4,8 +4,8 @@ sandbox service's session daemon, which keeps its conversation, so it outlives t
 other driver sees it and may talk to it.
 
     held = connect()                    the session daemon of this user: the sandbox service's
-                                        daemon, its systemd user unit, which nothing here starts
-                                        (INST-142): Failed, naming the unit, where it does not answer
+                                        daemon, in its container, which nothing here starts
+                                        (INST-142): Failed, saying where to look, where it does not answer
     held.run(project, kind, run_id, …)  a chat session of a run: {"session": summary, "new": …}
     held.terminal(args, …)              the same run on a terminal of its own, to attach one's
                                         own to (terminal.py): what run.sh is in a terminal
@@ -138,8 +138,8 @@ class Sessions(_client.Client):
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                 **({"effort": effort} if effort else {}), **({"base": base} if base else {}),
                 **({"target": target} if target else {}), **({"demo": True} if demo else {})}
-        return self.start(argv=[*argv, "--planned"], cwd=Path.home(), plan=plan,
-                          effort=picked.get("effort") or effort or None, model=model, env=env, ui="chat", run_id=run_id,
+        return self.start(argv=runs.in_the_image(argv), plan=plan,
+                          effort=picked.get("effort") or effort or None, model=model, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None,
                           locks=demo_locks(project, run_id, branch) if demo and project else None)
@@ -169,7 +169,7 @@ class Sessions(_client.Client):
         plan, demo = planned(args, os.environ)
         # Without --project, the project's file (PROJECT_CONFIG_FILE) names it.
         name = project or Path(os.environ.get("PROJECT_CONFIG_FILE") or "").stem
-        return self.start(argv=[*runs.command(), *args, "--planned"], cwd=where, env=dict(os.environ), ui=ui, run_id=run_id, plan=plan,
+        return self.start(argv=runs.in_the_image([*runs.command(), *args]), ui=ui, run_id=run_id, plan=plan,
                           key=key(project or where, run_id, group), **more,
                           meta={"project": project, "kind": kind, "role": role or plan["run"]["env"]["SANDBOX_ROLE"], "branch": branch, "cwd": where,
                                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),

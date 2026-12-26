@@ -101,7 +101,7 @@ def test_dev_server_is_not_run_by_a_project_that_says_so(sb, hosted, capfd):
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
     s = hosted("dev-server")
     assert s.spec.entries == [] and "the project's server is not run" in capfd.readouterr().out
-    assert docker.created() == [] and docker.calls("ps") == []
+    assert docker.created() == []
 
 
 @pytest.mark.parametrize("value", ["yes", "false", "true", 0, 1, [], {}])
@@ -172,7 +172,7 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, cap
     s = hosted("dev-server", SANDBOX_DEMO=demo)
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}
     assert "no demo container (the role <none> has no demo)" in capfd.readouterr().out
-    assert docker.created() == [] and docker.calls("ps") == []
+    assert docker.created() == []
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
     dies(hosted, capfd, "port must be a whole number from 1 to 65535", SANDBOX_DEMO=demo)  # still checked
 

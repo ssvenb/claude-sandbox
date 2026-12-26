@@ -8,6 +8,8 @@ import random
 import shutil
 import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,13 +19,15 @@ import pytest
 
 from support.harness import load
 
+import host_engine  # tests/stubs, which support.harness puts on the path
+
 from acceptance import real_docker
 from acceptance.services import needs_services, until
 
 prompts = load("src/services/tests/acceptance/test_prompts.py")
 contained = load("src/services/tests/acceptance/contained.py")
 fixtures = load("src/services/tests/acceptance/conftest.py")
-cred, whole = fixtures.cred, prompts.whole
+cred = fixtures.cred
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -57,11 +61,34 @@ while data := os.read(0, 65536):
 '''
 
 
-class Between:
-    """What stands between the sandbox service and this machine's Docker: `.cut()` ends every connection there is, an attachment's among them, what is on it lost."""
+# What a driver of the checkout hands the sandbox service's `start` for the run its arguments ask for: the command in the run's own container, and its plan.
+PLANS = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import runs
+print(json.dumps({"argv": runs.in_the_image([*runs.command(), *sys.argv[2:]]), "plan": runs.plan_of(runs.parse(sys.argv[2:]))}))
+"""
 
-    def __init__(self):
-        self.folder = Path(tempfile.mkdtemp(prefix="bd-", dir="/tmp"))
+
+class Planned(prompts.Chat):
+    """A chat session as a driver of cred's checkout starts it: a run's process in its own container, `args` the run's, `env` the environment it is started in."""
+
+    def __init__(self, cred, folder, name, *args, run_id, **env):
+        needs_services(cred.copy.root)
+        done = subprocess.run([sys.executable, "-c", PLANS, str(cred.copy.root / "src"), *args, "--chat"], cwd=cred.sb.cwd, env=cred.sb._env(env), capture_output=True, text=True, timeout=60, check=False)
+        assert done.returncode == 0, done.stderr
+        self.started = json.loads(done.stdout.splitlines()[-1])
+        super().__init__(cred.sb.home, folder, name, argv=self.started["argv"], run_id=run_id)
+
+    def ask(self, op, **args):
+        return super().ask(op, **args, **({"plan": self.started["plan"]} if op == "start" else {}))
+
+
+class Between:
+    """What stands between the sandbox service and this machine's Docker (`to` the address it answers it at): `.cut()` ends every connection there is, an attachment's among them, what is on it lost."""
+
+    def __init__(self, to: str):
+        self.to, self.folder = to.removeprefix("unix://"), Path(tempfile.mkdtemp(prefix="bd-", dir="/tmp"))
         self.server, self.conns, self.lock = socket.socket(socket.AF_UNIX), [], threading.Lock()
         self.server.bind(str(self.folder / "docker.sock"))
         self.server.listen(64)
@@ -72,7 +99,7 @@ class Between:
             while True:
                 one, _ = self.server.accept()
                 other = socket.socket(socket.AF_UNIX)
-                other.connect("/var/run/docker.sock")
+                other.connect(self.to)
                 with self.lock:
                     self.conns.append((one, other))
                 for a, b in ((one, other), (other, one)):
@@ -107,7 +134,8 @@ def real(cred, tmp_path):
     if not os.path.exists("/var/run/docker.sock"):
         pytest.skip("this machine's Docker is not at /var/run/docker.sock")
     needs_services(cred.copy.root)
-    between, runs, made = Between(), contained.Contained(cred), []
+    engine = host_engine.serve(lambda: cred.sb._env(cred.service.extra))
+    between, runs, made = Between(engine), contained.Contained(cred), []
     (runs.tmp / "recipe").write_text(f"FROM {real_docker.IMAGE}\nENTRYPOINT {json.dumps(['python3', '-u', '-c', BRIDGE])}\n")
     cred.service.extra["DOCKER_HOST"] = f"unix://{between.folder}/docker.sock"  # the service's own (RTM-02)
 
@@ -122,7 +150,7 @@ def real(cred, tmp_path):
         file = cred.sb.config({**runs.config, "plugins": {"contained": {"enabled": True}}})
         project = file.with_name(f"{runs.project}.json")
         shutil.copy(file, project)
-        one = prompts.Chat(cred.sb.home, tmp_path, "real", argv=[*cred.copy.command, "--run-id", run_id, "--chat"], env=cred.sb._env({"PROJECT_CONFIG_FILE": str(project)}), run_id=run_id)
+        one = Planned(cred, tmp_path, "real", "--run-id", run_id, run_id=run_id, PROJECT_CONFIG_FILE=str(project))
         made.append(one)
         one.told = lambda: [json.loads(line) for line in (told / "heard").read_text().split("\n")[:-1]]
         return one.ready(120)
@@ -137,6 +165,31 @@ def real(cred, tmp_path):
     finally:
         runs.close()
         between.close()
+        host_engine.stop(engine)
+
+
+@pytest.fixture
+def whole(cred, tmp_path):
+    """The same over a stand-in docker, the agent's container's program the acceptance tests' bridge: `whole()` the Chat, `whole(resume=RUN_ID)` one of the run resumed; `.between` the Cutting through which the runs' own processes reach the services."""
+    between, made = prompts.Cutting(cred.sb.home), []
+    notes = tmp_path / "in-the-container.notes"
+    cred.sb.docker(on_start="exec " + " ".join(f"'{word}'" for word in prompts.bridge.argv(notes)) + "\n")
+    cred.sb.config({"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {}})
+    cred.service.extra["FAKE_DOCKER_SERVICES"] = between.value
+
+    def start(resume=None):
+        run_id = resume or cred.sb.env["RUN_ID"]
+        one = Planned(cred, tmp_path, "whole", "--resume" if resume else "--run-id", run_id, run_id=run_id)
+        one.notes = notes
+        made.append(one)
+        return one
+    start.between = between
+    yield start
+    for one in made:
+        one.ask("remove", id=one.id)
+    until(lambda: not [p for p in prompts.strays(between.value) if prompts.alive(p)], 20, 0.2)
+    prompts.end_strays(between.value)
+    between.close()
 
 
 def test_SBX_44_a_big_prompt_reaches_a_real_container_whole_once_and_in_order_though_its_input_is_cut_and_the_service_killed(real):
@@ -163,10 +216,10 @@ def test_SBX_44_a_big_prompt_reaches_a_real_container_whole_once_and_in_order_th
     assert [note for note in one.told() if "took" not in note], "the check itself: nothing was cut on its way"
 
 
-def test_SBX_45_the_runs_process_killed_with_the_confirmation_on_its_way_loses_no_prompt(whole, cred, tmp_path):
+def test_SBX_45_the_runs_process_killed_with_the_confirmation_on_its_way_loses_no_prompt(whole, tmp_path):
     """The one gap (ARCHITECTURE.md, A prompt on its way to the agent): the bridge took the second prompt, and its `got` was lost with the run's process. It counts as not delivered, and the resumed run's agent, another bridge, gets it: neither of the
     two has it twice, and it is not lost."""
-    one, between = whole(), whole.between
+    one, between = whole().ready(120), whole.between
     one.prompt("first")
     one.has(["first"], steady=0.5)
     assert until(lambda: not one.users()[0].get("queued"), 10, 0.02)
@@ -184,16 +237,12 @@ def test_SBX_45_the_runs_process_killed_with_the_confirmation_on_its_way_loses_n
 
     def resumed():
         """A session of the run resumed, once it is ready; None where it ended: the run is open until the service takes the process of before as gone."""
-        again = prompts.Chat(one.home, tmp_path, "whole", argv=[*cred.copy.command, "--resume", one.run_id, "--chat"], env=cred.sb._env({prompts.ADDRESSES: between.value}), run_id=one.run_id)
-        again.notes = one.notes
+        again = whole(resume=one.run_id)
         until(lambda: again.snapshot()["ready"] or again.snapshot()["session"]["exit"] is not None, 60, 0.1)
         return again if again.snapshot()["ready"] else None
     again = until(resumed, 60, 1)
     assert again, "the run is not resumed"
-    try:
-        assert until(lambda: "second" in again.took, 30, 0.05), again.took
-        time.sleep(1)
-        assert again.prompts() == ["second"], again.took
-        assert not [e for e in again.users() if e.get("queued") or e.get("undelivered")]
-    finally:
-        again.ask("remove", id=again.id)
+    assert until(lambda: "second" in again.took, 30, 0.05), again.took
+    time.sleep(1)
+    assert again.prompts() == ["second"], again.took
+    assert not [e for e in again.users() if e.get("queued") or e.get("undelivered")]

@@ -1,7 +1,6 @@
-"""The systemd user units install.sh registers of its own and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-03 to SVC-06; the user's job
-executor's, JOB-03; the orchestrator driver's ORC-76; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
-loginctl calls it makes. The services run in containers from stage 4's part 4.3a on (test_stack_install.py, test_stack.py), all but the sandbox service, which is a user unit
-until part 4.3b2: SVC-03 and SVC-06 are of its unit alone."""
+"""The systemd user units install.sh registers of its own and the service key, as it installs them (REQUIREMENTS.md › Services › Service daemons: SVC-04, SVC-05; the user's job
+executor's, JOB-03; the drivers' ORC-76, INST-152; SECURITY.md: SVC-29, SEC-99), over a host of stand-ins (installers.py): the unit files it writes and the systemctl and
+loginctl calls it makes. The services have no unit of the user's: they all run in containers (STK-01; test_stack_install.py, test_stack.py)."""
 import os
 import shutil
 import stat
@@ -11,36 +10,23 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import EXECUTOR, EXECUTOR_UNIT, PORTS, SANDBOX_UNIT, token
+from acceptance.services import EXECUTOR, EXECUTOR_UNIT, PORTS, token
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
 
-# --- the sandbox service's unit (until part 4.3b2) -------------------------------------------------------
+# --- STK-01, SVC-01: no unit of a service's ---------------------------------------------------------------
 
-def test_SVC_03_install_sh_registers_the_sandbox_services_user_unit_and_no_other_services(host):
-    """SVC-03, until part 4.3b2: the sandbox service's unit, claude-sandbox-sandbox.service, running its daemon in this checkout with install.sh's PATH (as INST-69), enabled and
-    started after the drivers' units (INST-68); no other service has one."""
+def test_STK_01_no_service_is_a_user_unit(host):
+    """STK-01, SVC-01, JOB-03: on a host without any unit install.sh registers the drivers' (INST-68), the user's executor's and the sweep's (SVC-63), and none of any service's, the sandbox service's among them: no file, no call."""
     host.session()
-    root = drivers(host)
-    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
-    done = host.install(root=root, env={"PATH": path})
+    done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout + done.stderr
-    unit = host.user_units() / SANDBOX_UNIT
-    assert unit.is_file(), f"SVC-03: no {unit}"
-    lines = unit.read_text().splitlines()
-    [start] = [it for it in lines if it.startswith("ExecStart=")]
-    assert f"{root}/src/services/sandbox/" in start, start
-    [env] = [it for it in lines if it.startswith("Environment=")]
-    assert systemd_value(env, "Environment") == f"PATH={path}"
-    enabled = calls(done, "systemctl --user enable")
-    assert f"systemctl --user enable --now {SANDBOX_UNIT}" in enabled, done.log
-    mine = enabled.index(f"systemctl --user enable --now {SANDBOX_UNIT}")
-    for name in ("a.service", "b.service"):  # the drivers' (installers.py's)
-        assert [i for i, c in enumerate(enabled) if name in c.split() and i < mine], f"SVC-03: {name}, a driver's, is not started before it: {enabled}"
-    others = {f"claude-sandbox-{name}.service" for name in PORTS if name != "sandbox"}
+    services = {f"claude-sandbox-{name}.service" for name in PORTS}
     there = {p.name for p in host.user_units().rglob("*")}
-    assert not others & there and not [c for c in enabled if others & set(c.split())], f"SVC-03: another service's unit is registered: {sorted(others & there)} {enabled}"
+    assert {"a.service", "b.service", EXECUTOR_UNIT} <= there, f"the check itself: {sorted(there)}"
+    called = [c for c in calls(done, "systemctl --user enable", "systemctl --user start", "systemctl --user restart") if services & set(c.split())]
+    assert not services & there and not called, f"STK-01: a service's unit is registered: {sorted(services & there)} {called}"
 
 
 ORC = "claude-sandbox-orchestrator.service"
@@ -81,15 +67,15 @@ def test_ORC_76_without_a_user_session_install_sh_goes_on_without_naming_install
 
 # --- SVC-04 ----------------------------------------------------------------------------------------
 
-def test_SVC_04_without_lingering_install_sh_stops_naming_enable_linger_before_any_service_unit(host):
+def test_SVC_04_without_lingering_install_sh_stops_naming_enable_linger_before_any_unit(host):
     """SVC-04."""
     host.session()
     host.linger("no")
     done = host.install(root=drivers(host))
     assert done.returncode == 1, done.stdout + done.stderr
     assert f"sudo loginctl enable-linger {ME}" in done.stdout + done.stderr
-    assert not (host.user_units() / SANDBOX_UNIT).exists()
-    assert not [c for c in done.log if SANDBOX_UNIT in c], done.log
+    assert not (host.user_units() / EXECUTOR_UNIT).exists()
+    assert not [c for c in done.log if EXECUTOR_UNIT in c], done.log
 
 
 # --- SVC-05 ----------------------------------------------------------------------------------------
@@ -99,34 +85,19 @@ def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_an
     host.no_systemd()
     done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert not (host.user_units() / SANDBOX_UNIT).exists()
-    assert not [c for c in done.log if SANDBOX_UNIT in c], done.log
+    assert not (host.user_units() / EXECUTOR_UNIT).exists()
+    assert not [c for c in done.log if EXECUTOR_UNIT in c], done.log
     said = (done.stdout + done.stderr).lower()
     assert "no run" in said and [line for line in said.splitlines() if "systemd" in line and "services" in line], \
         f"SVC-05: not said that the services need systemd and no run starts without them:\n{done.stdout}{done.stderr}"
 
 
-# --- a daemon whose files changed (SVC-06, JOB-03) ------------------------------------------------------
+# --- a unit whose files changed (JOB-03, INST-152) ------------------------------------------------------
 
 def own_src(root):
     """The checkout's src/ a copy of its own (not a link to this one's), to change a service's file in."""
     (root / "src").unlink()
     shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
-
-
-def update_alone(root, folder):
-    """An update that changes the code under `folder` alone (its *.py files), now: every other file of
-    the checkout's src/, whatever a daemon loads of it, is from two hours ago, however fresh this
-    repository's checkout is (CI's is minutes old). `root`'s src/ is its own (own_src)."""
-    assert not (root / "src").is_symlink(), "own_src(root) first: these are this repository's files"
-    changed = set(folder.rglob("*.py"))
-    assert changed, f"no code in {folder}"
-    old = time.time() - 7200
-    for f in (root / "src").rglob("*"):
-        if f in changed:
-            f.write_text(f.read_text() + "\n# changed\n")
-        elif f.is_file():
-            os.utime(f, (old, old))
 
 
 def running_since(host, started: float):
@@ -144,28 +115,10 @@ def running_since(host, started: float):
                            'esac\n')
 
 
-@pytest.mark.parametrize("folder", ["src/services/sandbox", "src/services/interface", "src/storage", "src/orchestration", None], ids=lambda f: f or "unchanged")
-def test_SVC_06_the_running_sandbox_service_is_restarted_where_what_it_runs_changed_since_it_started(host, folder):
-    """SVC-06, until part 4.3b2: an update that changes the sandbox service's code, or a port or the interface it runs on, after its daemon started: its unit is restarted; nothing changed since: left running."""
-    host.session()
-    root = drivers(host)
-    own_src(root)
-    assert host.install(root=root).returncode == 0
-    if folder is None:
-        time.sleep(1.1)
-        running_since(host, time.time())
-    else:
-        running_since(host, time.time() - 3600)
-        update_alone(root, root / folder)
-    done = host.install(root=root)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (f"systemctl --user restart {SANDBOX_UNIT}" in done.log) is (folder is not None), done.log
-
-
-@pytest.mark.parametrize("unit", [SANDBOX_UNIT, EXECUTOR_UNIT], ids=["the sandbox service", "the job executor"])
-def test_SVC_06_JOB_03_a_new_service_key_restarts_a_host_unit_also_where_the_run_that_wrote_it_failed(host, unit):
-    """SVC-06 (until part 4.3b2), JOB-03, SVC-29: both units run with the service key of an hour ago; the key is gone, and install.sh writes a new one and then stops, the stack not coming up, before it comes to the units: the next run, which finds a key there, restarts them; one after
-    that, the units started since, does not."""
+def test_JOB_03_a_new_service_key_restarts_the_executors_unit_also_where_the_run_that_wrote_it_failed(host):
+    """JOB-03, SVC-29: the user's executor runs with the service key of an hour ago; the key is gone, and install.sh writes a new one and then stops, the stack not coming up, before it comes to the units: the next run, which finds a key there, restarts it; one after that, the unit
+    started since, does not."""
+    unit = EXECUTOR_UNIT
     host.session()
     root = drivers(host)
     own_src(root)
@@ -185,11 +138,11 @@ def test_SVC_06_JOB_03_a_new_service_key_restarts_a_host_unit_also_where_the_run
     del host.stack.fails["stack.up"]
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.log.count(f"systemctl --user restart {unit}") == 1, f"SVC-06, JOB-03: {unit} runs on with the key of before: {calls(done, 'systemctl --user restart')}"
+    assert done.log.count(f"systemctl --user restart {unit}") == 1, f"JOB-03: {unit} runs on with the key of before: {calls(done, 'systemctl --user restart')}"
     time.sleep(1.1)  # systemd says a unit's start in whole seconds
     running_since(host, time.time())
     again = host.install(root=root)
-    assert again.returncode == 0 and f"systemctl --user restart {unit}" not in again.log, f"SVC-06, JOB-03: restarted though nothing changed: {again.log}"
+    assert again.returncode == 0 and f"systemctl --user restart {unit}" not in again.log, f"JOB-03: restarted though nothing changed: {again.log}"
 
 
 # --- SVC-29 ----------------------------------------------------------------------------------------
@@ -267,7 +220,7 @@ def test_SEC_99_install_sh_writes_the_drivers_and_the_users_executors_tokens_for
 # --- JOB-03 ----------------------------------------------------------------------------------------
 
 def test_JOB_03_install_sh_registers_the_users_job_executors_unit_enabled_and_started(host):
-    """JOB-03 (SVC-03, INST-95): claude-sandbox-jobs.service: the user's job executor's program in this checkout, with
+    """JOB-03 (INST-95): claude-sandbox-jobs.service: the user's job executor's program in this checkout, with
     install.sh's PATH, enabled and started; the token it runs with is not in the unit (SVC-32: it reads its own,
     SEC-101)."""
     host.session()
@@ -295,8 +248,8 @@ def test_JOB_03_SVC_05_without_systemd_the_executors_unit_is_not_registered_eith
 
 
 @pytest.mark.parametrize("changed", [True, False], ids=["changed", "unchanged"])
-def test_JOB_03_SVC_06_the_running_executor_is_restarted_where_its_files_changed_since_it_started(host, changed):
-    """JOB-03, SVC-06: an update that changes the executor's program after it started: its unit is restarted; nothing
+def test_JOB_03_the_running_executor_is_restarted_where_its_files_changed_since_it_started(host, changed):
+    """JOB-03: an update that changes the executor's program after it started: its unit is restarted; nothing
     changed since: left running."""
     host.session()
     root = drivers(host)

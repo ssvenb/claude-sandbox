@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
-from acceptance.services import settings_of
+from acceptance.services import agents_creates, settings_of
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
 PLACEHOLDER = "proxied-on-the-host"
@@ -450,8 +450,8 @@ def run_sh(sb, short_tmp):
         sb.config(config)
         done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env({"AGENT": agent}), capture_output=True,
                               text=True, timeout=120, check=False)
-        created = FakeDocker(sb.tmp / "fake-docker").created()
-        return done, (created[-1] if created else None)
+        created = agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())
+        return done, ({**created[-1][2], "name": created[-1][1]} if created else None)
     return run
 
 from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

@@ -13,14 +13,14 @@ import time
 import pytest
 from support.harness import REPO
 
-from acceptance.services import STATE, hand_docker, handed_to_docker
+from acceptance.services import agents_creates, started_in, STATE, hand_docker, handed_to_docker
 
 DETACH = b"\x10\x11"  # Ctrl-P Ctrl-Q
 
 
 def web_session(cli, run_id="0a1b2c", key=None):
     """A session as the web UI's server starts one: a chat, not a terminal."""
-    return cli.held.start(argv=[sys.executable, "-c", "import time; time.sleep(60)"], cwd=cli.cwd, ui="chat",
+    return cli.held.start(argv=[sys.executable, "-c", "import time; time.sleep(60)"], **started_in(cli.home, cli.cwd), ui="chat",
                           run_id=run_id, key=key or f"{cli.cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
 
 
@@ -54,10 +54,11 @@ class First:
         self.before = self.kept()
 
     def kept(self) -> dict:
-        """The run's record, what there was asked of Docker that makes or changes something, and the containers."""
+        """The run's record, what there was built or made of an agent's container, and the first session's containers. (The refused run is a session, with a container of its own, which is made and removed: SBX-32.)"""
         containers = json.loads((self.cli.docker.dir / "containers.json").read_text())
-        return {"record": self.record.read_bytes(), "asked": [c[:2] for c in self.cli.docker.calls() if c[0] in ("build", "create", "start", "rm", "stop", "kill")],
-                "containers": [(c["Id"], c["Name"], c["State"]["Running"]) for c in containers]}
+        calls = self.cli.docker.calls()
+        return {"record": self.record.read_bytes(), "asked": [c[:2] for c in calls if c[0] == "build"] + [c[:2] for c in agents_creates(calls)],
+                "containers": [(c["Id"], c["Name"], c["State"]["Running"]) for c in containers if c["Name"] == "/sandbox-0a1b2c" or self.session in c["Name"]]}
 
     def untouched(self, for_: float = 0) -> None:
         """INST-147: no image was built, no container asked for (whatever Docker would have said to it), none removed, and the record is as it was, now and
@@ -388,7 +389,7 @@ def test_SBX_52_run_sh_resume_in_a_terminal_loses_no_prompt_that_was_not_deliver
     def chat(name):
         """A chat of the run, its process the stand-in bridge: (its session's id, its notes)."""
         notes = tmp_path / f"{name}.notes"
-        said = cli.held.start(argv=bridge.argv(notes), cwd=cli.cwd, ui="chat", run_id="0a1b2c", key=f"{cli.cwd}/0a1b2c", meta={"project": "", "role": ""})
+        said = cli.held.start(argv=bridge.argv(notes), **started_in(cli.home, cli.cwd), ui="chat", run_id="0a1b2c", key=f"{cli.cwd}/0a1b2c", meta={"project": "", "role": ""})
         assert said["new"], said
         wait(lambda: cli.held.snapshot(said["session"]["id"])["ready"], "the chat's agent is ready")
         return said["session"]["id"], notes

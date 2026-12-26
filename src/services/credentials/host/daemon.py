@@ -133,6 +133,8 @@ class Credentials(Service):
             self.check_declared(declared)
             self.check_providers(providers)
             run.state = {"owners": {d["name"]: d["owner"] for d in declared}, "minted": False, "due": {}}
+            self.ask("secret.put", name=self.secret(run.id), key="none", data=b"")  # made, empty (CRED-01): the agent's container has it mounted, and
+            self.ask("secret.remove", name=self.secret(run.id), key="none")  # who asks for that neither sees nor makes it
         if restored and run.state.get("minted"):
             self.start_refresher(run)
         return {"credentials": str(run.dir / CREDENTIALS)}

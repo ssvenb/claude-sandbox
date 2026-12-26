@@ -347,11 +347,32 @@ def test_a_kept_job_no_executor_ever_came_for_has_ended_too(service):
     assert job.error is not None and service.jobs.jobs == {}
 
 
+@pytest.mark.parametrize("before", ["a stage begun", "one of before the start", "one of before, which counts already"])
+def test_SBX_35_JOB_12_another_kept_job_does_not_shorten_the_time_its_executor_has_to_connect(service, before):
+    """Regression: a page server asked for before the run's executor had connected left it 10 s, after which the run's own job was taken as ended too."""
+    run, identity = service.open(), f"executor@{RUN}"
+    stage = service.jobs.begin("stage", [RUN], run=run, kept=True, connect=float("inf")) if before == "a stage begun" else service.jobs.expect("old1", "stage", run)
+    if before == "one of before, which counts already":
+        service.jobs.awaited()
+    had = service.jobs.away[identity]
+    page = service.jobs.begin("page-server", ["p"], run=run, kept=True)
+    assert service.jobs.away[identity] == had and not stage.done and not page.done
+
+
+def test_another_kept_job_with_more_time_gives_its_executor_that(service):
+    run = service.open()
+    service.jobs.begin("page-server", ["p"], run=run, kept=True)
+    service.jobs.begin("stage", [RUN], run=run, kept=True, connect=60)
+    assert service.jobs.away[f"executor@{RUN}"] > time.monotonic() + 50
+
+
 def test_a_job_from_before_the_daemon_started_again_is_its_executors_to_say_whether_it_runs(service, executor):
     """JOB-12: within 30 s; a second kept one of the run that it does not name has ended."""
     run, printed = service.open(), []
     stage = service.jobs.expect("old1", "stage", run, lambda which, data: printed.append(data))
     page = service.jobs.expect("old2", "page-server", run)
+    assert service.jobs.away[f"executor@{RUN}"] == float("inf")  # it cannot reach the service yet (NET-06)
+    service.jobs.awaited()
     assert 20 < service.jobs.away[f"executor@{RUN}"] - time.monotonic() <= jobs.RESTARTED == 30
     e = executor(f"executor@{RUN}", ["old1"]).ok()
     assert not stage.done and page.done and e.said(0.1) is None  # neither is handed out

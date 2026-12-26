@@ -4,6 +4,7 @@ whoever hands the credential on hands them on with it.
 
     found(data, env)      the Further files of the credentials file that holds `data`; None where it names none (a key, a login, one whose token a
                           URL gives). Unusable where no container can use it: a program gives its token, or a further file cannot be read
+    reachable(data)       Unusable where a Google credential, of whichever type, names an address on the host's loopback, which no container reaches
     further.files         {path: what it holds}, each by the path the user's own files name it by
     further.versions      {path: its version as it was before it was read} (USR-09)
     further.placed(at)    (the credential, {name: what it holds}): the same with the files under `at`, each by a name of its own there, and the
@@ -19,7 +20,7 @@ import os
 import shlex
 from pathlib import Path
 
-from common.host import Die
+from common.host import Die, bare_url, on_loopback
 
 from . import auth, config, versions
 
@@ -116,6 +117,16 @@ def found(data: bytes, env: dict) -> Further | None:
         if certificate.get("trust_chain_path"):
             further.read(certificate["trust_chain_path"], "trust-chain.pem")
     return further if further.files else None
+
+
+def reachable(data: bytes) -> None:
+    def texts(value):
+        for one in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            yield from [one] if isinstance(one, str) else texts(one)
+    for text in texts(_object(data)):
+        if text.lstrip().lower().startswith(("http://", "https://")) and on_loopback(text):
+            raise Unusable(f"it names {'/'.join(bare_url(text).split('/')[:3])}, an address on this machine's loopback, which no container reaches: have what "
+                           "listens there listen on an address of Docker's bridge too, and name it as host.docker.internal")
 
 
 def refused(whose: str, why: Unusable) -> Die:

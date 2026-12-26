@@ -32,8 +32,8 @@ BRANCH = "fix/x"  # the branch the child run works on, with an open pull request
 ORCHESTRATOR, OTHER = "abc123", "def456"
 
 # A session's run: the driver interface's real run (which keeps the run's record), then the stand-in
-# agent (the stub) on the same arguments; the run's plan, on the descriptor SANDBOX_PLAN_FD names (USR-02), is the real run's,
-# which reads it to its end: the stub is told of none.
+# agent (the stub) on the same arguments. The run's plan (USR-02) is the real run's, which finds it in its container's secret
+# (SBX-32), until part 4.3b2 is built on the descriptor SANDBOX_PLAN_FD names: the stub is told of none.
 WRAPPER = """
 import os, subprocess, sys
 args = [a for a in sys.argv[1:] if a != "--chat"]

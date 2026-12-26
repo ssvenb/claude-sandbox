@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import SANDBOX, ask, open_run, until
+from acceptance.services import ADDRESSES, RUNNING, SANDBOX, ask, open_run, strays, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -344,10 +344,12 @@ def test_MIR_04_the_mirror_goes_though_the_runs_process_and_its_job_were_killed(
 
 
 def of_the_run(run: str) -> list[int]:
-    """The processes that were handed a token of a caller of the run (its executor, its job and what they started)."""
+    """The processes that have a token of a caller of the run in their environment, and the run's executor, whose token is in a secret (SBX-32): one of this test's own block of ports, as each other test's run has the same RUN_ID and may run beside it."""
     found = []
+    mine = [pid for pid in strays(os.environ[ADDRESSES]) if pid not in [e.proc.pid for e in RUNNING if e.proc is not None]]
     for file in Path("/proc").glob("[0-9]*/environ"):
         with contextlib.suppress(OSError):
-            if f"@{run}.".encode() in file.read_bytes():
-                found.append(int(file.parent.name))
+            pid = int(file.parent.name)
+            if f"@{run}.".encode() in file.read_bytes() or pid in mine and b"/executor.py" in (file.parent / "cmdline").read_bytes():
+                found.append(pid)
     return found

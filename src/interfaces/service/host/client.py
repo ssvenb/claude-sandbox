@@ -8,7 +8,7 @@ the sandbox's code reaches a service (SVC-47), the standard library alone.
 
 Each call is a connection of its own to the service's address (SVC-71), sealed with the key the caller's token gives
 there, by which the service proves that it is the user's (SEC-97, SEC-98): hello first, whose ops are checked against
-the call (SVC-49), then the request and its answer. A service that does not answer there within 10 s of the first try fails the call,
+the call (SVC-49), then the request and its answer. A service that does not answer there within 10 s of the first try (30 s from a run's containers) fails the call,
 naming the service, its address and where to look (look); the client never starts a daemon itself (SVC-08).
 One that goes before it answers fails it too, and it is not asked again (SVC-80). Each service offers typed
 wrappers on it, a function per op (SVC-48: the modules beside this one).
@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 
 from services.interface import wire
-from services.interface.connection import WAIT, Connection, Gone, TimedOut, Unreachable, greet, look, result  # noqa: F401  what a caller tells one that does not answer by
+from services.interface.connection import Connection, Gone, TimedOut, Unreachable, greet, look, result  # noqa: F401  what a caller tells one that does not answer by
 from services.interface.wire import ADDRESSES, RUN_ID, SERVICES, TOKEN_VARIABLE, Error  # noqa: F401  the services' names, the variable the services' addresses are in, what a
 # caller checks a run's id with, and what it finds its token in
 
@@ -31,18 +31,23 @@ _held: dict[str, str] = {}  # the tokens this process was handed, by their ident
 
 
 def own_token(env=None) -> str | None:
-    """The token this process was handed (SVC-32): SANDBOX_SERVICE_TOKEN, else none."""
+    """The token this process was handed (SVC-32): SANDBOX_SERVICE_TOKEN, else, a run's executor's, that of its container's secret (SBX-32), else none."""
     env = os.environ if env is None else env
-    return env.get(TOKEN_VARIABLE) or None
+    return env.get(TOKEN_VARIABLE) or _handed("token")
 
 
 def file_token(identity: str, env=None) -> str:
-    """The token of the driver or of the user's executor, from its file (SEC-99): Error where that is not
-    sound (SEC-100)."""
+    """The token of the driver or of the user's executor, from its file (SEC-99), or, a run's process's, from its container's secret (SEC-116): Error
+    where that is not sound (SEC-100)."""
     try:
-        return wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()
+        return _handed(identity) or wire.secret(wire.state(env) / wire.TOKENS[identity]).decode().strip()
     except wire.Unsafe as e:
         raise Error("failed", str(e)) from None
+
+
+def _handed(name: str) -> str | None:
+    found = wire.handed(name)
+    return found.decode().strip() if found else None
 
 
 def state_place(env=None) -> Path:
@@ -73,9 +78,9 @@ def _typed(value, kind: str) -> bool:
 
 class Client:
     """Service `service` as the caller `token` names (None: the driver), at its address in `env`; `wait`: seconds
-    it has to answer there, `timeout`: seconds it has for an op's answer."""
+    it has to answer there (None: as SVC-08 says), `timeout`: seconds it has for an op's answer."""
 
-    def __init__(self, service: str, token: str | None = None, env=None, wait: float = WAIT, timeout: float = TIMEOUT):
+    def __init__(self, service: str, token: str | None = None, env=None, wait: float | None = None, timeout: float = TIMEOUT):
         self.service, self.token, self.wait, self.timeout = service, token, wait, timeout
         self.env = dict(os.environ if env is None else env)
 

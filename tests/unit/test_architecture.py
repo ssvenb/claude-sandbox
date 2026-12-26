@@ -244,8 +244,7 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
 
 # --- the rules -----------------------------------------------------------------------------------
 
-# The one path past a layer: install.sh's part for the services restarts a daemon whose code changed since it
-# started (SVC-06), and compares the times of the files a service's daemon loads, in whichever layer they are; and it has the
+# The one path past a layer: install.sh's part for the services reads the files a service's daemon loads, in whichever layer they are; and it has the
 # runtime port's own program for the services' stack run, a process of its own (STK-05, STK-06). It loads none of them, so only a
 # path is excepted here, never an import; and it has them from nowhere else, as it runs before there is any service to ask.
 COMPARES_FILE_TIMES_OF = {"src/interfaces/driver/host/installer.py": {SERVICE_INTERFACE, "orchestration", "broker", "storage"}}
@@ -438,6 +437,12 @@ SERVICE_IS = {
 }
 
 
+# What the sandbox service has mounted (ARCHITECTURE.md, The stack): of the user's, by its name under STAGED; and the directory of the Docker broker's socket, by its own path (SEC-111).
+SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
+               "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
+BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
+
+
 def bound(name: str, target: str, read_only: bool) -> dict:
     return {"type": "bind", "source": f"{STAGED}/{name}", "target": f"{HOME_}/{target}", **({"read_only": True} if read_only else {}),
             "bind": {"create_host_path": False}}
@@ -452,12 +457,13 @@ def opened_containers(text: str) -> list[str]:
     for name, has in file["services"].items():
         manifest = wire.manifest(name) if name in wire.SERVICES else {}
         own = wire.DIRECTORIES.get(name)
+        keeps = [*(bound(n, at, False) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [bound(own, f"{state}/{own}", False)] if own else []
         wanted = {
-            **SERVICE_IS, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}",
+            **SERVICE_IS, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name,
                                      "claude-sandbox.mounted": f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"}, "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
             "ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"], "logging": {"driver": "journald", "options": {"tag": f"claude-sandbox-{name}"}},
-            "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), bound("environment", ".config/claude-sandbox/environment", True),
-                        *([bound(own, f"{state}/{own}", False)] if own else [])],
+            "volumes": [bound("service.key", f"{state}/{wire.KEY}", True), bound("environment", ".config/claude-sandbox/environment", True), *keeps],
+            **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
         for key in sorted({*has, *wanted}):
@@ -465,7 +471,7 @@ def opened_containers(text: str) -> list[str]:
                 wrong.append(f"{name}: {key}: {json.dumps(has[key])}: a container of the stack has none")
             elif has.get(key) != wanted[key]:
                 wrong.append(f"{name}: {key}: {json.dumps(has.get(key))}, not {json.dumps(wanted[key])}")
-    for name in sorted(set(file["services"]) ^ (set(wire.SERVICES) - {"sandbox"})):  # the sandbox service: from stage 4's part 4.3b2 on
+    for name in sorted(set(file["services"]) ^ set(wire.SERVICES)):
         wrong.append(f"{name}: {'no service of the stack' if name in file['services'] else 'it has no container'}")
     if list(file["networks"]) != ["services"] or set(file["networks"]["services"]) != {"labels", "ipam"}:
         wrong.append(f"networks: {json.dumps(file['networks'])}: the stack is on the one network `services`, an ordinary one")
@@ -482,7 +488,11 @@ def test_STK_14_the_compose_files_template_opens_no_container():
     ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    network_mode: host\n", "poll: network_mode"),
     ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    cap_drop: []\n", "poll: cap_drop"),
     ("127.0.0.1:17816:17816", "17816:17816", "poll: ports"), ("tag: claude-sandbox-poll", "tag: other", "poll: logging"),
-    ("  read_only: true\n", "  read_only: false\n", "agent: read_only"), ("  init: true\n", "  init: true\n  privileged: true\n", "credentials: privileged"),
+    ("  read_only: true\n", "  read_only: false\n", "agent: read_only"), ("target: /run/claude-sandbox, read_only: true", "target: /run/claude-sandbox", "sandbox: volumes"),
+    ("  sandbox:\n    <<: *service\n", "  sandbox:\n    <<: *service\n    stop_grace_period: 1m\n", "sandbox: stop_grace_period"),
+    ("    depends_on: [sandbox]\n", "", "agent: depends_on"), ("claude-sandbox.service: poll", "claude-sandbox.service: agent", "poll: labels"),
+    ("claude-sandbox.kind: service, ", "", "delegation: labels"),
+    ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    volumes_from: [sandbox]\n", "poll: volumes_from"), ("  init: true\n", "  init: true\n  privileged: true\n", "credentials: privileged"),
     ("source: /run/claude-sandbox-stack/agent,", "source: /etc,", "agent: volumes"), ("networks:\n  services:\n", "networks:\n  services:\n    external: true\n", "networks: "),
     ("  poll:\n", "  other: {}\n\n  poll:\n", "other: no service"),
 ])
@@ -1233,8 +1243,9 @@ SERVICE_PLACES = {
     "src/services/sandbox/": r"claude-sandbox/sessions\b|claude-sandbox/data\b|claude-sandbox/plugins\b",
 }
 # A function of a host/ program that writes no file on the host, for it runs in a container alone, by file: vscode.py is mounted into
-# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37).
-WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}}
+# VS Code's container too, where `data` puts VS Code's settings into its /data, a volume of the plugin's (SBX-37); gcp-vm's broker runs in the
+# container of its run's job executor, and `path` puts a key into that one's /tmp for ssh.
+WRITES_IN_A_CONTAINER = {"plugins/vs-code/host/vscode.py": {"data"}, "plugins/gcp-vm/host/broker.py": {"path"}}
 
 
 def is_host_program(path: str) -> bool:
@@ -1427,7 +1438,7 @@ STATE_PLACE = re.compile(r"(?:^|/)\.local/state/claude-sandbox(?:/+(.*))?$", re.
 # all below. The directories on the way to them are too.
 WORKING = {
     "sandbox": ("sessions/*/log", "sessions/runs/*/sockets/**", "sessions/runs/*/pages/**", "sessions/runs/*/plan/**", "sessions/runs/*/plan.next/**",
-                "sessions/*/sock", "sessions/*/pid"),  # what a session's holder of a version before left, removed with the session
+                "sessions/runs/*/page-logs/**"),
     "agent": ("agent/homes/**",),
     "credentials": ("credentials/runs/*/credentials/**", "credentials/runs/*/.put-*"),  # a credential, as it is put in place
     "plugin-data": ("plugin-data/files/**", "plugin-data/runs/*/files/**"),
@@ -1441,6 +1452,7 @@ NAME = rf"(?!(?:{'|'.join(map(re.escape, ITEMS))})(?:/|$))[^/]*"  # what a `*` s
 # Files that name a place there and may, each with why.
 NAMES_A_PLACE = {
     "src/interfaces/driver/host/installer.py": "install.sh's (STO-14 leaves it and what it runs out): it writes the service key and the tokens",
+    "src/broker/broker.py": "root's (STO-14 is about drivers, plugins and agents): the directories a mount may come from (SEC-118)",
 }
 READ_CALLS = {"open", "io.open", "os.open", "os.listdir", "os.scandir", "os.walk", "os.stat", "os.lstat", "os.readlink", "os.access",
               "glob.glob", "glob.iglob"} | {f"os.path.{f}" for f in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime")}
@@ -2020,6 +2032,10 @@ MAY_CONNECT = {"src/interfaces/service/host/client.py": "the client half", "src/
 ADDRESS_VARIABLE = "CLAUDE_SANDBOX_SERVICES"
 
 
+# install.sh's part that asks a sandbox service of before stage 3, on its socket, which sessions it is to end at the update (STK-19).
+ASKS_THE_ONE_OF_BEFORE = ("src/interfaces/driver/host/ending.py", "daemon.sock")
+
+
 def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
     """SVC-84: each line of host code outside the service interface that names a service's port, the variable that says where
     the services are or a daemon.sock, or opens a connection to a service itself: "path:line what it does"."""
@@ -2029,7 +2045,7 @@ def names_an_address(path: str, text: str, ports: set[int]) -> list[str]:
         if m := number.search(value):
             found.add((line, f"names a service's port ({m[0]})"))
         for word in (ADDRESS_VARIABLE, "daemon.sock"):
-            if word in value:
+            if word in value and (path, word) != ASKS_THE_ONE_OF_BEFORE:
                 found.add((line, f"names {word}"))
     found |= {(n.lineno, f"names a service's port ({n.value})") for n in ast.walk(tree)
               if isinstance(n, ast.Constant) and type(n.value) is int and n.value in ports}

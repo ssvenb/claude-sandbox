@@ -15,7 +15,7 @@ import subprocess
 import pytest
 from support.harness import REPO, FakeDocker
 
-from acceptance.services import settings_of
+from acceptance.services import agents_creates, settings_of
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
@@ -42,7 +42,7 @@ CONFIG = {**BASE, "plugins": {"widget": {"enabled": True, "auth": "w1"}}}
 
 
 @pytest.fixture
-def runsh(sb, short_tmp):
+def runsh(sb, short_tmp, credentials_service):
     """`runsh(*args, **env)`: the copy's run.sh, done: (process, the widget's host stage's
     environment or None, whether a sandbox was created)."""
     root = sb.tmp / "checkout"
@@ -58,6 +58,8 @@ def runsh(sb, short_tmp):
     (root / "plugins/widget").mkdir()
     (root / "plugins/widget/plugin.json").write_text(json.dumps(WIDGET))
     (root / "plugins/widget/plugin.py").write_text(RECORDER)
+    if credentials_service is not None:  # the run's job is of the sandbox service's checkout: the copy, as an installed sandbox's is
+        credentials_service.root = root
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     (sb.home / ".config").mkdir()
@@ -75,7 +77,7 @@ def runsh(sb, short_tmp):
         done = subprocess.run([str(root / "run.sh"), "--chat", *args], cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        created = any(c[0] == "create" for c in FakeDocker(sb.tmp / "fake-docker").calls())
+        created = bool(agents_creates(FakeDocker(sb.tmp / "fake-docker").calls()))
         return done, (seen[0] if seen else None), created
     run.project = sb.tmp / "project.json"
     return run

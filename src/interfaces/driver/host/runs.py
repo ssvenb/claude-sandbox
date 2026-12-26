@@ -17,6 +17,7 @@ A run is worked out in the process of the driver that starts it, and done by a p
     plan_of(parse(argv), env)   the run's plan: all that is read of the user's files for it, and nothing of it started
     command()           the argv of the run's process, which takes the run's arguments; handed a plan (a session's: sessions.py), it does what that
                         says, and reads none of the user's files; without one it is the driver itself, and works it out first
+    in_the_image(argv)  the same in the run's own container, whose program is the host image's, whichever checkout a driver runs from
     carry_out(plan)     what that process does, on its terminal or pipes: the run, its exit status
 
 and, without starting anything: remove a run's container (remove), ask whether Docker answers
@@ -38,11 +39,11 @@ import time
 from pathlib import Path
 
 from interfaces.agent.host import agents
-from interfaces.agent.host.agents import resolve_agent, resolve_version
+from interfaces.agent.host.agents import resolve_agent
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
-from common.host import SANDBOX, Die, refuse, say, warning
-from interfaces.service.host.client import Error
-from interfaces.service.host.sandbox import RunSandbox
+from common.host import DEBUG_ENV, SANDBOX, Die, debug_on, on_loopback, refuse, say, warning
+from interfaces.service.host.client import TOKEN_VARIABLE, Error
+from interfaces.service.host.sandbox import ADDRESSES, HANDED, SESSION, RunSandbox
 
 from . import BRANCH, RUN_ID, run_job
 from .credentials import RunCredentials, service_run
@@ -58,6 +59,10 @@ from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
 COMPONENT = "sandbox"  # what a run's own refusals name (LOG-03): a plugin's or an agent's name their own
+IMAGES = ("/opt/venv/bin/python", "/opt/claude-sandbox")  # the host image's Python, and its code (ARCHITECTURE.md, The host image)
+CERTIFICATES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
+OF_THE_CONTAINER = ("PATH", "HOME", ADDRESSES, *CERTIFICATES)  # what a run's own container has from its image, whatever the run's environment says (USR-16)
+PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
          "[--branch BRANCH | --base BRANCH] [--target BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
@@ -70,7 +75,7 @@ class Usage(Exception):
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None, "planned": False,
+    opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
             "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": ""}
     i = 0
     while i < len(argv):
@@ -147,10 +152,6 @@ def parse(argv: list[str]) -> dict:
                 raise Usage("--set needs NAME=VALUE.")
             opts["set"][name] = value
             i += 2
-        # A session's: its plan is on the descriptor SANDBOX_PLAN_FD names (plan.handed), and is what is done.
-        elif arg == "--planned":
-            opts["planned"] = True
-            i += 1
         elif arg in ("-h", "--help"):
             raise Usage(code=0)
         else:
@@ -189,6 +190,12 @@ def command() -> list[str]:
     return [sys.executable, str(HERE / "__main__.py")]
 
 
+def in_the_image(argv: list[str]) -> list[str]:
+    """`argv`, what this checkout's command() begins, as the run's own container has it (STK-07); any other as it is."""
+    own = [sys.executable, str(HERE / "__main__.py")]
+    return [IMAGES[0], f"{IMAGES[1]}/{(HERE / '__main__.py').relative_to(SANDBOX)}", *argv[len(own):]] if argv[:len(own)] == own else argv
+
+
 def container_name(run_id: str) -> str:
     """The name of a run's container."""
     return f"sandbox-{run_id}"
@@ -220,9 +227,19 @@ def starters(environ_: dict) -> dict:
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     env.pop("PUSH_DENIED_PATHS", None)  # the core's: what they deny, never your shell's
     env.pop("SANDBOX_PROJECT", None)  # the core's: the project a group's run was started on (ORC-231), never your shell's
-    for name in ("AGENT_UI", "AGENT_TASK", "ROLE_BRIEFING"):  # the core's, for the container
+    for name in ("AGENT_UI", "AGENT_TASK", "ROLE_BRIEFING", TOKEN_VARIABLE, HANDED, SESSION):  # the core's, for the containers
         env.pop(name, None)
     return env
+
+
+def check_proxies(env: dict) -> None:
+    """USR-15: a proxy on this machine's loopback, which no container reaches."""
+    for name in (n for proxy in PROXIES for n in (proxy, proxy.lower())):
+        url = env.get(name) or ""
+        address = url.rpartition("@")[2] if "@" in url else url.partition("://")[2] or url
+        if on_loopback(f"http://{address}"):
+            raise Die(f"{name} names a proxy at {address.partition('/')[0]}, on this machine's loopback, which the run's containers do not reach: have that proxy "
+                      "listen on an address of Docker's bridge too, and name it as host.docker.internal.")
 
 
 def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) -> dict:
@@ -232,6 +249,7 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
     began = time.monotonic()  # the run's start, which the container's start says the length of (LOG-26)
     env = starters(os.environ if environ_ is None else environ_)
     starter = dict(env)
+    check_proxies(env)
     said = [] if said is None else said  # what the run's user is told of it, by its process
     say = said.append
     # A resumed run whose record keeps a role runs as that role and with the parent run it keeps,
@@ -368,6 +386,8 @@ def plan_of(opts: dict, environ_: dict | None = None, said: list | None = None) 
         kept["file"] = file
     elsewhere = {rec["file"] for rec in records.records(env).values() if isinstance(rec.get("file"), str)} | ({kept["file"]} if "file" in (kept or {}) else set())
     files, left, told, notes = plan.gathered(stage_env, agent, enabled, project)
+    notes += [f"{name} of your environment does not count for the run's host side (USR-18): its hooks, mints and the credential proxy check servers against this "
+              "machine's store of certificates, as ./install.sh last found it" for name in CERTIFICATES if starter.get(name)]
     stage_env.update(left)
     return {"run": {"env": stage_env, "agent": agent.name, "plugins": names, "record": kept, "began": began, "id": service_run(env["RUN_ID"], key),
                     "resume": opts["resume"], "chat": bool(opts["chat"]), "known": plan.known(env, elsewhere), "starter": starter,
@@ -378,13 +398,21 @@ def not_resumable(run_id: str) -> Die:
     return Die(f"Run {run_id} was created before runs kept their branch, so it cannot be resumed: start a new run instead.")
 
 
+def of_the_container(env: dict) -> dict:
+    """The run's environment `env` as its own containers have it (USR-16): this process's, in the run's, is the image's and the sandbox service's."""
+    mine = {name: os.environ[name] for name in OF_THE_CONTAINER if name in os.environ}
+    return {**{k: v for k, v in env.items() if k not in OF_THE_CONTAINER}, **mine, "AGENT_DIR": str(resolve_agent(env).dir)}
+
+
 def carry_out(planned: dict) -> int:
     """The run that `planned` (plan_of's) says, in this process: its record, its host stages, its image, its container. Its exit status."""
     mine = planned["run"]
     os.chdir(SANDBOX)
+    if debug_on(mine["env"]):  # LOG-13
+        os.environ[DEBUG_ENV] = mine["env"][DEBUG_ENV]
     for which, line in mine["said"]:
         say(line, file=sys.stdout if which == "out" else sys.stderr)
-    env = dict(mine["env"])
+    env = dict(mine["env"]) if "files" in planned else of_the_container(mine["env"])
     found = {p.name: p for p in discover(plugin_root())}
     return _run_staged(planned, resolve_agent(env), [found[name] for name in mine["plugins"] if name in found], env)
 
@@ -392,7 +420,6 @@ def carry_out(planned: dict) -> int:
 def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
     """The run once its plan is there: its host stages, its image, its container."""
     mine, names = planned["run"], planned["run"]["plugins"]
-    env["AGENT_VERSION"] = resolve_version(agent, env)  # a build arg, as the agent and the plugin mix are: the sandbox service's
     # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
@@ -406,9 +433,9 @@ def _run_staged(planned: dict, agent, enabled: list, env: dict) -> int:
         # not answer stops the run here, before any hook): it loads the run's agent.py and plugin.py ones
         # and says what they declare, then waits until the run is open on the services their hooks call. It refuses a run whose run id
         # another run's container has (INST-147): nothing of the run's, its record or its branch, is made before.
-        staged = run_job.RunJob(stage.env, run, enabled, agent, run_job.files_of(planned))
-        staged.open()
+        staged = run_job.RunJob(stage.env, run, enabled, agent, planned)
         stage.env = staged.env  # where the run's jobs find its plan's files
+        staged.open()
         if mine["resume"]:
             # SET-87; a kept run's deleted mark cleared (SVC-66), unless a sweep came first (SVC-60, SVC-70).
             if not records.resumed(env, env["RUN_ID"]):
@@ -567,10 +594,9 @@ def main(argv=None, prog="run.sh") -> int:
 
 
 def run(opts: dict) -> int:
-    """The run's process: what the plan it was handed says (--planned), whatever `opts` (its command line) would come to by now; without one, `opts`'
-    own."""
-    if opts["planned"]:
-        return carry_out(plan.handed())
+    """The run's process: what the plan it was handed says, whatever `opts` (its command line) would come to by now; without one, `opts`' own."""
+    if (handed := plan.handed()) is not None:
+        return carry_out(handed)
     said: list = []
     try:
         planned = plan_of(opts, said=said)

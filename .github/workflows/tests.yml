@@ -436,9 +436,9 @@ jobs:
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
         id: install
-      # install.sh built the host image, brought the services' stack up (six containers, their ports published on 127.0.0.1) and started
-      # the sandbox service's unit, on their manifests' ports (17810 to 17816), and the user's job
-      # executor, which stay up: the tests' own have others. It started the web UI's own service on 8787, the port the tests of the default port
+      # install.sh built the host image, brought the services' stack up (seven containers, the sandbox service's among them, their
+      # manifests' ports, 17810 to 17816, published on 127.0.0.1) and started the user's job
+      # executor's unit, which stay up: the tests' own have others. It started the web UI's own service on 8787, the port the tests of the default port
       # (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
       - name: The installed web UI service stopped, its port free
         run: |

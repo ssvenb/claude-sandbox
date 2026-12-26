@@ -4,7 +4,9 @@ provider for the credential proxy (CPX-03), a page command and a page server for
 import io
 import json
 import os
+import socket
 import sys
+import types
 
 import pytest
 
@@ -184,3 +186,27 @@ def test_a_page_server_is_the_job_itself_on_the_socket_its_input_names(sb, monke
     assert env == {**os.environ, "WEB_RUN_ID": "abc123", "WEB_SOCKET": "/run/dir/socket", "WEB_BASE": "/plugins/p/abc123"}
     with pytest.raises(Die, match="the plugin q declares no page server"):
         run_jobs.page_server("q")
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_a_page_server_is_handed_a_path_a_sockets_address_has_room_for(sb, tmp_path, monkeypatch, long):
+    """Regression (SBX-23): with a long HOME its server could not listen, at a path of more than 107 bytes."""
+    folder = tmp_path / ("x" * 100 if long else "x") / "socket"
+    folder.mkdir(parents=True)
+    path, started = str(folder / "socket"), {}
+    monkeypatch.setattr(run_jobs, "_plugin", lambda name: (types.SimpleNamespace(server_argv=["serve"]), None))
+    monkeypatch.setattr(os, "execvpe", lambda file, argv, env: started.update(env))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"socket": path})))
+    monkeypatch.setattr(run_jobs, "UNIX_PATH", 107 if long else 4096)
+    run_jobs.page_server("p")
+    if not long:
+        assert started["WEB_SOCKET"] == path
+        return
+    fd = int(started["WEB_SOCKET"].split("/")[4])
+    try:
+        assert os.get_inheritable(fd)  # the server has it open
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(started["WEB_SOCKET"])
+        assert (folder / "socket").is_socket()
+    finally:
+        os.close(fd)

@@ -14,6 +14,8 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
   on-start, on-exec, on-build   sh run for the start of a run's agent container (sandbox-<RUN_ID>, detached: what it does goes on in the
                   engine, fake_engine.py's Containers, with none at all it ends at once), an exec, a build (their argv as
                   "$@"), its status theirs; on-detached: for another's start, whose container has then ended
+
+The runs' own containers, claude-sandbox-run-… and claude-sandbox-executor-… (SBX-32), run what they are asked to, as processes of this machine (own_containers.py).
 """
 import contextlib
 import fcntl
@@ -22,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 here = os.environ["FAKE_DOCKER"]
 args = sys.argv[1:]
@@ -70,10 +73,12 @@ def find(ref):
     return c
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
 def engine(cid, what, **body):
     """The engine told of the container, where there is one (fake_engine.py)."""
     if os.environ.get("DOCKER_HOST", "").startswith("unix:///"):
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import fake_engine
         fake_engine.ask(os.environ["DOCKER_HOST"], cid, what, **body)
 
@@ -105,20 +110,26 @@ elif verb == "inspect":
 elif verb == "start":
     with changing():
         c = find(args[-1]) or missing(args[-1])
-        c["State"] = {"Status": "running", "Running": True}
+        c["State"] = {"Status": "running", "Running": True, "StartedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         if os.path.exists(path("ports.json")):
             c["NetworkSettings"]["Ports"] = load("ports.json", {})
+    import own_containers
+    if own_containers.is_one(c["Name"]):
+        engine(c["Id"], "start", own=own_containers.process(c["create"], dict(os.environ)), tty=False)
+        sys.exit(0)
     if "--attach" in args:
         sys.exit(hook("on-start"))
     if re.fullmatch(r"/sandbox-[0-9a-f]{6}", c["Name"]):
         engine(c["Id"], "start", argv=["sh", path("on-start"), *args] if os.path.exists(path("on-start")) else ["true"], env=dict(os.environ),
                tty=bool(c["Config"].get("Tty")))
         sys.exit(0)
+    engine(c["Id"], "told", action="start")
     if os.path.exists(path("on-detached")):  # a container that does its work at once, and has ended
         hook("on-detached")
         with changing():
             if c := find(args[-1]):  # none where it was removed meanwhile
                 c["State"] = {"Status": "exited", "Running": False}
+        engine(c["Id"], "told", action="die") if c else None
 elif verb == "exec":
     sys.exit(hook("on-exec"))
 elif verb == "rm":
@@ -127,12 +138,20 @@ elif verb == "rm":
         engine(c["Id"], "kill", signal=9)
     with changing():
         containers.remove(find(args[-1]) or missing(args[-1]))
+    engine(c["Id"], "told", action="destroy")
+elif verb == "logs":
+    c = find(args[-1]) or missing(args[-1])
+    lines = []
+    if os.path.exists(path(f"log-{c['Id']}")):
+        with open(path(f"log-{c['Id']}"), "rb") as f:
+            lines = f.read().splitlines(keepends=True)
+    [tail] = values("--tail") or [len(lines)]
+    sys.stdout.buffer.write(b"".join(lines[max(0, len(lines) - int(tail)):]))
 elif verb == "kill":
     c = find(args[-1]) or missing(args[-1])
     [signum] = values("--signal") or [9]
     engine(c["Id"], "kill", signal=int(signum))
 elif verb == "network":  # those Docker's API made (fake_engine.py's Networks)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fake_engine
 
     def drop(found):

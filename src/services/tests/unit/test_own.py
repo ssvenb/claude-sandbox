@@ -5,12 +5,13 @@ import threading
 import time
 
 import pytest
+from support.runtime import Quiet
 
 from acceptance.services import token
 from interfaces.service.host.client import Error
 from interfaces.service.host.sandbox import RunSandbox
 from orchestration.host import Failed, NotFound, docker, runtime as port
-from services.sandbox.host import daemon as sandbox_daemon, sessions
+from services.sandbox.host import daemon as sandbox_daemon
 
 RUN, RID = "0a1b2c-0f0f0f0f", "0a1b2c"
 
@@ -38,8 +39,13 @@ class Port:
     def describe(self):
         return "a stand-in"
 
+    def one(self, name):
+        return {"id": name, "name": name, "state": self.of.there[name], "labels": self.of.labels.get(name, {}), "networks": {}, "exit": None}
+
     def ask(self, op, args=None, **how):
         given, of = port.check(op, args or {}), self.of
+        if op.startswith("workload.") and given.get("name", "").startswith(("claude-sandbox-run-", "claude-sandbox-executor-")):  # a run's own (test_contained.py)
+            return False
         if op in of.fails:
             raise of.fails[op]
         if op == "network.create":
@@ -58,12 +64,14 @@ class Port:
         elif op == "workload.remove":
             of.removed.append(given["name"])
             return of.there.pop(given["name"], None) is not None
+        elif op == "workload.watch":
+            return Quiet([self.one(n) for n in of.there])
         elif op == "workload.inspect":
             if given["name"] not in of.there:
                 raise NotFound(f"no container {given['name']}")
-            return {"id": given["name"], "name": given["name"], "state": of.there[given["name"]], "labels": of.labels.get(given["name"], {})}
+            return self.one(given["name"])
         elif op == "workload.list":
-            return [{"id": n, "name": n, "labels": of.labels.get(n, {})} for n in of.there if (given.get("labels") or {}).items() <= of.labels.get(n, {}).items()]
+            return [self.one(n) for n in of.there if (given.get("labels") or {}).items() <= of.labels.get(n, {}).items()]
         elif op == "image.list":
             return []
         elif op == "image.build":
@@ -310,14 +318,13 @@ def runs_on(monkeypatch):
 
 
 def test_INST_147_a_run_is_refused_while_another_runs_container_has_the_name_and_leaves_that_alone(world, runs_on):
-    """Before its job starts or its plan is laid out; and regression: its end removed the container of the other, which it had been tied to."""
+    """Before its job starts; and regression: its end removed the container of the other, which it had been tied to."""
     started(world)
     before = list(world.docker.ran)
     with pytest.raises(Error) as refused_:
-        world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a", executor=["/nowhere/no-executor"],
-                              plan={"files": [{"path": "settings/auth.json", "data": ""}], "paths": {}})
+        world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a", executor=["/nowhere/no-executor"])
     assert refused_.value.message == TAKEN and OTHER not in world.svc.runs
-    assert not (world.svc.dir / "runs" / OTHER / "plan").exists() and OTHER not in world.svc.stages
+    assert OTHER not in world.svc.stages
     time.sleep(0.3)  # what its end would remove
     assert world.docker.there == {NAME: "running"} and world.docker.removed == [] and world.docker.ran == before
     world.driver.close_run(RUN)
@@ -328,10 +335,9 @@ def test_INST_147_a_run_is_refused_while_another_runs_container_has_the_name_and
 def test_INST_147_a_refused_runs_session_that_is_stopped_or_deleted_meanwhile_leaves_the_others_container(world, runs_on, monkeypatch):
     """Regression: a session that was stopped removed the container named after its run id, whoever's that was."""
     started(world)
-    monkeypatch.setattr(sessions, "hold", lambda *args, **more: None)
     refusing, go, claim = threading.Event(), threading.Event(), world.svc._claim
     monkeypatch.setattr(world.svc, "_claim", lambda run: (refusing.set(), go.wait(10), claim(run))[-1])
-    session, _ = world.svc.sessions.start(argv=["run"], cwd="/", run_id=RID, key=f"elsewhere/{RID}")
+    session, _ = world.svc.sessions.start(argv=["run"], run_id=RID, key=f"elsewhere/{RID}")
     said = []
     opening = threading.Thread(target=lambda: said.append(refused(lambda: world.driver.open_run(OTHER, {**world.env, "RUN_ID": RID}, plugins=[], agent="a"))))
     opening.start()
@@ -416,7 +422,7 @@ def test_NET_04_the_agents_container_and_one_that_asks_get_an_outbound_network_e
     assert "networks" not in shut and "networks" not in too and mine != its and set(world.docker.networks) == {mine["name"], its["name"]}
     assert all(n["outbound"] is True and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
     world.driver.close_run(RUN)
-    assert world.docker.networks == {}
+    until(lambda: world.docker.networks == {})
 
 
 def test_NET_08_no_network_to_be_had_starts_no_container_and_says_why(world):
@@ -449,7 +455,8 @@ def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_a
     carried(world)
     [open_] = world.docker.ran[-1]["networks"]
     labels = world.docker.networks[open_["name"]]["labels"]
-    world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.run": "ffffff-0"}, "outbound": True}
+    world.docker.networks["over"] = {"name": "over", "labels": {**labels, "claude-sandbox.session": "deadbeef"}, "outbound": True}
+    world.docker.networks["of-before"] = {"name": "of-before", "labels": {k: v for k, v in {**labels, "claude-sandbox.run": "ffffff-0"}.items() if k != "claude-sandbox.session"}, "outbound": True}
     world.docker.networks["theirs"] = {"name": "theirs", "labels": {**labels, "claude-sandbox.run": "ffffff-0", "claude-sandbox.home": "other"}, "outbound": True}
     world.svc.stop()
     world.docker.fails["network.list"] = Failed("Cannot connect to the Docker daemon")  # the machine boots
@@ -457,5 +464,5 @@ def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_a
     time.sleep(0.3)
     assert "over" in world.docker.networks
     del world.docker.fails["network.list"]
-    until(lambda: "over" not in world.docker.networks)
+    until(lambda: not {"over", "of-before"} & set(world.docker.networks))
     assert set(world.docker.networks) == {open_["name"], "theirs"}

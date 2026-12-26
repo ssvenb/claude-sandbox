@@ -3,22 +3,27 @@ the tests' docker stand-ins (CLIs, which keep their containers in files) cannot 
 `on_create(name, body)` keeps the container where its CLI stand-in finds it and answers its id, or raises Answer for
 an error status. A container that `docker start` starts detached and that does something (fake_docker.py's on-start) runs here, in this process,
 which outlives whoever started it, as Docker does (Containers): its log, its attachments, its wait. The networks are kept in `networks.json` of `directory`, where fake_docker.py's `network rm` and
-`network disconnect` find them (Networks)."""
+`network disconnect` find them (Networks). What becomes of the containers is told whoever asks for `/events` (Events)."""
 import contextlib
 import fcntl
 import json
 import os
 import queue
+import shutil
 import signal
 import socket
 import socketserver
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
+
+import own_containers
 
 
 class Answer(Exception):
@@ -76,12 +81,39 @@ class Networks:
         return self.change(create if (method, what) == ("POST", ["create"]) else (lambda found: (200, list(found.values()))) if what == [""] else one)
 
 
+class Events:
+    """What became of the containers, as Docker tells of it: create, start, die and destroy, of those this engine was asked to make."""
+
+    def __init__(self):
+        self.changed, self.told, self.known = threading.Condition(), [], {}
+
+    def add(self, cid, action, **more):
+        if cid in self.known:
+            now = time.time()
+            with self.changed:
+                self.told.append((now, {"Type": "container", "Action": action, "time": int(now), "Actor": {"ID": cid, "Attributes": {**self.known[cid], **more}}}))
+                self.changed.notify_all()
+
+    def since(self, when, wanted):
+        """Each of them, from `when` on, of the containers with the labels `wanted` ("name=value" each), as they come."""
+        n = 0
+        while True:
+            with self.changed:
+                while len(self.told) <= n:
+                    self.changed.wait()
+                at, event = self.told[n]
+            n += 1
+            if at >= when and all(event["Actor"]["Attributes"].get(w.split("=", 1)[0]) == w.split("=", 1)[1] for w in wanted):
+                yield event
+
+
 class Ran:
     """A container that runs, or ran: what it printed, [(1 or 2, bytes)], who hears it live, and how it ended."""
 
     def __init__(self, tty):
         self.tty, self.changed = tty, threading.Condition()
         self.printed, self.heard, self.code, self.proc, self.into = [], [], None, None, None
+        self.own = self.lays = False  # one of the runs' own; an executor's, which lays out its plan's files
 
     def add(self, which, data):
         with self.changed:
@@ -95,33 +127,49 @@ class Ran:
 
 
 class Containers:
-    """The containers started detached, by id. How each ended is kept in `directory` too (`exit-<id>`), where fake_docker.py's inspect finds it."""
+    """The containers started detached, by id. How each ended is kept in `directory` too (`exit-<id>`), where fake_docker.py's inspect finds it, and what it printed
+    (`log-<id>`), where its logs does."""
 
-    def __init__(self, directory):
-        self.dir, self.lock, self.ran = directory, threading.Lock(), {}
+    def __init__(self, directory, events):
+        self.dir, self.lock, self.ran, self.events = directory, threading.Lock(), {}, events
 
     def of(self, cid, tty=False):
         with self.lock:
             return self.ran.setdefault(cid, Ran(tty))
 
-    def start(self, cid, argv, env, tty):
-        """`argv` as the container's program: on pipes, or on a terminal of its own."""
+    def start(self, cid, tty, argv=None, env=None, own=None):
+        """`argv` as the container's program: on pipes, or on a terminal of its own; or, of the runs' own, `own` (own_containers.py's process)."""
         ran = self.of(cid)
-        ran.tty = tty
-        if tty:
+        ran.tty, ran.own = tty, own is not None
+        self.events.add(cid, "start")
+        if own is not None:
+            what, told = os.pipe()
+            place = own["env"].get(own_containers.PLACE)
+            if place and any("executor.py" in word for word in own["argv"]) and not any(r.own and r.lays and r.code is None for r in self.ran.values() if r is not ran):
+                shutil.rmtree(place, ignore_errors=True)  # its /tmp is its own, and new
+            ran.lays = any("executor.py" in word for word in own["argv"])
+            ran.proc = subprocess.Popen([sys.executable, "-I", own_containers.__file__, str(what)], pass_fds=(what,), cwd="/", env={},
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            os.close(what)
+            with os.fdopen(told, "w") as f:
+                json.dump(own, f)
+            ran.into, outputs = None, [(1, ran.proc.stdout), (2, ran.proc.stderr)]
+        elif tty:
             ours, theirs = os.openpty()
             ran.proc = subprocess.Popen(argv, env=env, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
             os.close(theirs)
-            ran.into, outputs = ours, [(1, ours)]
+            ran.into, outputs = ours, [(1, open(ours, "rb", buffering=0, closefd=False))]
         else:
             ran.proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-            ran.into, outputs = ran.proc.stdin.fileno(), [(1, ran.proc.stdout.fileno()), (2, ran.proc.stderr.fileno())]
+            ran.into, outputs = ran.proc.stdin.fileno(), [(1, ran.proc.stdout), (2, ran.proc.stderr)]
 
-        def read(which, fd):
-            with contextlib.suppress(OSError):  # a terminal's end
-                while data := os.read(fd, 1 << 16):
+        def read(which, output):
+            with output, contextlib.suppress(OSError):  # a terminal's end
+                while data := os.read(output.fileno(), 1 << 16):
                     ran.add(which, data)
+                    with open(os.path.join(self.dir, f"log-{cid}"), "ab") as f:
+                        f.write(data)
         readers = [threading.Thread(target=read, args=one, daemon=True) for one in outputs]
         for r in readers:
             r.start()
@@ -142,10 +190,13 @@ class Containers:
             for q in ran.heard:
                 q.put(None)
             ran.changed.notify_all()
+        self.events.add(cid, "die", exitCode=str(ran.code))
 
     def signal(self, cid, signum):
         ran = self.of(cid)
-        if ran.proc is not None and ran.code is None:
+        if ran.own and ran.code is None:
+            own_containers.kill(ran.proc.pid, signum)
+        elif ran.proc is not None and ran.code is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(ran.proc.pid, signum)
 
@@ -161,6 +212,10 @@ def serve(on_create, directory=None):
             path = urllib.parse.urlsplit(self.path).path
             if path.startswith("/v1.41/networks"):
                 return self.reply(*networks.asked("GET", path, None))
+            if path == "/v1.41/_ping":
+                return self.reply(200, "OK")
+            if path == "/v1.41/events":
+                return self.events(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query))
             if path.startswith("/v1.41/containers/") and path.endswith("/logs"):
                 return self.logs(path.split("/")[3], "follow=1" in self.path)
             self.reply(404, {"message": f"page not found: {path}"})
@@ -175,10 +230,22 @@ def serve(on_create, directory=None):
             if url.path != "/v1.41/containers/create":
                 return self.reply(404, {"message": f"page not found: {url.path}"})
             try:
-                cid = on_create(urllib.parse.parse_qs(url.query)["name"][0], body)
+                name = urllib.parse.parse_qs(url.query)["name"][0]
+                cid = on_create(name, body)
             except Answer as e:
                 return self.reply(e.status, {"message": e.message})
+            events.known[cid] = {"name": name, **body["Labels"]}
+            events.add(cid, "create")
             self.reply(201, {"Id": cid, "Warnings": []})
+
+        def events(self, asked):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.flush()
+            with contextlib.suppress(OSError):
+                for event in events.since(float(asked["since"][0]), json.loads(asked["filters"][0]).get("label") or []):
+                    self.wfile.write(json.dumps(event).encode() + b"\n")
 
         def raw(self, status):
             self.send_response(status)
@@ -202,7 +269,10 @@ def serve(on_create, directory=None):
         def container(self, cid, what, asked, body):
             ran = containers.of(cid)
             if what == "start":  # this stand-in's own: fake_docker.py's, for a container that does something
-                containers.start(cid, body["argv"], body["env"], body["tty"])
+                containers.start(cid, **body)
+                self.reply(200, {})
+            elif what == "told":  # its own too: what became of one that does nothing
+                events.add(cid, body["action"])
                 self.reply(200, {})
             elif what == "kill":
                 containers.signal(cid, int(body["signal"]))
@@ -252,7 +322,8 @@ def serve(on_create, directory=None):
             pass
 
     path = os.path.join(tempfile.mkdtemp(prefix="engine-", dir="/tmp"), "docker.sock")  # short: AF_UNIX's 108
-    networks, containers = Networks(directory or os.path.dirname(path)), Containers(directory or os.path.dirname(path))
+    events = Events()
+    networks, containers = Networks(directory or os.path.dirname(path)), Containers(directory or os.path.dirname(path), events)
     server = _Server(path, Handler)
     server.containers = containers
     threading.Thread(target=server.serve_forever, daemon=True).start()

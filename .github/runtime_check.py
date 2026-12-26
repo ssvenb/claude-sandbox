@@ -3,8 +3,8 @@
 through the broker"): asked as a plugin of a run asks it, at the address of the user's sandbox service, which
 install.sh started (REQUIREMENTS.md › Runtime port; SBX-11): a build from a recipe, a container, a volume of a plugin's (SBX-37) and a container with a way out (NET-04), the broker as root, its mounts staged,
 what is refused (a path of the host's, SBX-50; the names, the labels and the images of the sandbox's own, SBX-46, SBX-51, SBX-53), what the broker itself refuses its user of a service's container (SEC-119), and that no container but the run's own is reached,
-a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, six of them in the containers of the stack (STK-01, STK-06, STK-08) and the sandbox
-service as a systemd user unit (until stage 4's part 4.3b2), and the user's job executor runs. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
+a service's least of all (SBX-43); before it, that every service install.sh started answers at its address, each in its container of the stack (STK-01, STK-06, STK-08), and that
+the user's job executor runs as a systemd user unit. The standard library alone, of Python 3.13 or later (SVC-86: `.venv/bin/python -I`); the wire is the service
 interface's (SVC-14), in its TLS 1.3 connection with the key of the caller's token (SEC-97).
 
     runtime_check.py CONTEXT     a build context, which a plugin may neither build from nor mount; exit status 1 and why where something is wrong
@@ -76,19 +76,19 @@ def broker(op, **args):
 
 
 def installed():
-    """What install.sh started runs: each service answers at its address with its proof; the stack has every one but the sandbox service, whose systemd user unit runs, as does the user's job
-    executor's (JOB-03), which listens nowhere."""
+    """What install.sh started runs: each service answers at its address with its proof; the stack runs every one, and no
+    other; and the user's job executor's systemd user unit is active (JOB-03), which listens nowhere."""
     for manifest in sorted(SERVICES.glob("*/service.json")):
         connected(manifest.parent.name)[0].close()
         print(f"{manifest.parent.name}: answers at {address(manifest.parent.name)}", flush=True)
-    for name in ("claude-sandbox-sandbox.service", "claude-sandbox-jobs.service"):
-        unit = subprocess.run(["systemctl", "--user", "is-active", name], capture_output=True, text=True,
-                              env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
-        assert unit.stdout.strip() == "active", f"{name} is {unit.stdout.strip()}{unit.stderr}"
+    name = "claude-sandbox-jobs.service"
+    unit = subprocess.run(["systemctl", "--user", "is-active", name], capture_output=True, text=True,
+                          env={"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ})
+    assert unit.stdout.strip() == "active", f"{name} is {unit.stdout.strip()}{unit.stderr}"
     said = broker("stack.status")
     print(f"stack.status: {said}", flush=True)
     running = {name for name, its in said.get("result", {}).get("services", {}).items() if its["running"]}
-    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")} - {"sandbox"}
+    wanted = {m.parent.name.replace("_", "-") for m in SERVICES.glob("*/service.json")}
     assert running == wanted, f"STK-01: in the stack run {sorted(running)}, not {sorted(wanted)}: {said}"
 
 

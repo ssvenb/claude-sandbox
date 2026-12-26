@@ -20,7 +20,7 @@ from services.interface import server, wire
 from interfaces.service.host.client import Client
 from orchestration.host.storage import Storage
 from services.interface.server import (RUNS, Ending, Error, Op, Refused, Service, caller_of, check_args, debug_asked, hung_up, prepare_directories,
-                                       read_environment, read_key)
+                                       read_key)
 
 NAME = "credentials"  # whose name, address and namespace the test's service has
 
@@ -149,18 +149,6 @@ def test_args_are_checked_against_the_ops_declaration():
 
 # --- the checks before it listens (SVC-07, SVC-11, SVC-30) --------------------------------------------
 
-def test_the_environment_file_is_read_and_refused_where_unsafe(home):
-    file = home / ".config/claude-sandbox/environment"
-    file.write_text("PATH=/a:/b\nSANDBOX_SETTINGS_DIR=/s\nCLAUDE_SANDBOX_SERVICES=poll=127.0.0.1:1\nOTHER=x\n")
-    assert read_environment(home) == {"PATH": "/a:/b", "SANDBOX_SETTINGS_DIR": "/s", "CLAUDE_SANDBOX_SERVICES": "poll=127.0.0.1:1"}
-    file.chmod(0o620)
-    with pytest.raises(Refused, match="writable"):
-        read_environment(home)
-    file.unlink()
-    with pytest.raises(Refused, match=r"missing.*\./install\.sh"):
-        read_environment(home)
-
-
 def test_the_directories_are_made_0700_and_an_unsafe_one_refused(home):
     own = prepare_directories(home, "credentials")
     assert own == home / wire.STATE / "credentials" and stat.S_IMODE(own.stat().st_mode) == 0o700
@@ -206,16 +194,8 @@ def test_LOG_20_the_version_is_the_commit_beside_the_code_and_a_checkouts_own_wh
 
 # --- its port (SVC-12, SVC-71, SVC-74, SEC-96) ------------------------------------------------------------
 
-@pytest.mark.parametrize("on_host, ip", [(False, "0.0.0.0"), (True, "127.0.0.1")])
-def test_SVC_12_SEC_96_a_daemon_listens_on_every_address_of_its_container_and_one_of_the_host_on_loopback_alone(env, serve, ports, monkeypatch, on_host, ip):
-    monkeypatch.setattr(Probe, "ON_HOST", on_host)
-    assert serve(Probe()).server.getsockname() == (ip, ports.ports[NAME])
-
-
-def test_SEC_96_the_sandbox_service_alone_is_a_process_of_the_host():
-    from services.agent.host.daemon import Agent
-    from services.sandbox.host.daemon import Sandbox
-    assert Sandbox.ON_HOST and not Service.ON_HOST and not Agent.ON_HOST
+def test_SVC_12_a_daemon_listens_on_every_address_of_its_container(env, serve, ports):
+    assert serve(Probe()).server.getsockname() == ("0.0.0.0", ports.ports[NAME])
 
 
 def test_SVC_74_an_address_in_use_is_tried_for_a_while_then_the_daemon_refuses_to_start(home, env, serve, monkeypatch):

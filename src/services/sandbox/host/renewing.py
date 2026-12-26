@@ -2,7 +2,8 @@
 credential, an hour's token or a certificate, which the user's own programs renew. The user's executor watches them (`user-files`), and once it tells
 of a change it is asked for what a plan made now would hold, which is put in the plan (planned.py's renew).
 
-    renewing.follow(run)        the files its state names (`follow`: {files: [{entry, path, version}], user}), watched from the version the plan has
+    renewing.follow(run)        the files its state names (`follow`: {files: [{entry, path, version}], user, held: planned.py's `files`}), watched from the version the
+                                plan has
     renewing.connected()        the user's executor is connected
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import threading
 from services.interface.server.jobs import Failed, UserFiles
 from services.interface.wire import Error
 from services.sandbox.host import planned
+from services.sandbox.host.contained import EXECUTOR
 
 AGAIN = 2.0  # seconds until it is tried again where the user's executor did not answer
 
@@ -67,7 +69,7 @@ class Renewing:
             with run.lock:
                 if run.closed.is_set():
                     return
-                if planned.renew(run.dir, now):
+                if planned.renew({"files": following["held"]}, now, lambda key, data: self.service.contained.hand(EXECUTOR, run.state["session"], {key: data})):
                     self.service.log.info(f"run {run.id}: the files of the authentication {entry} put anew in its plan")
                 else:
                     self.service.log.warning(f"run {run.id}: the credential of the authentication {entry} is another now than at the run's start; the run goes on with that one")

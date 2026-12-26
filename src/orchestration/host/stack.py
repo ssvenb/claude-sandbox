@@ -163,10 +163,12 @@ def build(root: Path) -> None:
 
 def up(root: Path) -> None:
     home = Path(os.environ["HOME"])
-    for name in MOUNTED.findall(template(root)):
-        # A link, or what is not the user's, is left for root's program to refuse, by its name (SEC-109).
-        if not (folder := home / name).is_symlink():
-            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in sorted(MOUNTED.findall(template(root))):
+        way = [home / part for part in (*reversed(Path(name).parents), name)]  # each its own: mkdir gives `mode` to the last alone
+        # A link on it, or what is not the user's, is left for root's program to refuse, by its name (SEC-109).
+        if not any(folder.is_symlink() for folder in way[1:]):
+            for folder in way:
+                folder.mkdir(mode=0o700, exist_ok=True)
     docker.stack("up")
     ok("the services' containers (claude-sandbox-stack.service)")
     try:

@@ -28,14 +28,15 @@ Beyond what sandbox_api checks of a request's fields, the broker holds:
     but a service's name (stack.py, SEC-108).
   - Images: a claude-agent[:…] or claude-sandbox-…[:…] tag, or the id of an image tagged so or one
     of the caller's containers runs. Never pulled.
-  - Mounts (SOURCES): an absolute, normalized path under one of the allowed roots (the caller's
-    home, /tmp, /var/tmp, /run/user/<uid>, and --allow-root), owned by the caller, no symlink on
+  - The containers of a run's own processes (sandbox_api.OWN_KINDS) are of the host image, the caller's, and have nothing to
+    gain (SEC-110).
+  - Mounts (SOURCES): an absolute, normalized path below one of the directories in which the sandbox keeps what a container
+    is handed (MOUNTED, in the home directory of the unit's user: SEC-118) or below --allow-root, owned by the caller, no symlink on
     the way: opened component by component with O_NOFOLLOW, and that open file bind-mounted (as
     root, from /proc/self/fd) onto a path in the root-only --stage-dir, which is what docker is
     handed. What docker mounts is the very file that was checked, whatever the caller renames or
     swaps in meanwhile. The staged mount goes once its container has started (its own mount
-    namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned: the host's CA
-    certificates) is mounted read-only, whoever owns it.
+    namespace keeps a copy), or is gone. --allow-mount-ro PATH (root-owned) is mounted read-only, whoever owns it.
 
 It needs only Python's standard library and runs as `python3 -I`: install-host.sh copies it,
 sandbox_api.py, mounts.py and stack.py to a root-owned directory, so nothing the user may write is ever run as root.
@@ -67,6 +68,11 @@ from sandbox_api import UNSTARTED, NoSuchContainer, Refused, DockerFailed  # noq
 
 SOCKET = "/run/claude-sandbox/broker.sock"
 STAGE = "/run/claude-sandbox-broker"
+# Where a mount may come from, in the user's home directory (SEC-118; ARCHITECTURE.md › Where a mount may come from): mirrors; projects' data
+# and plugins' volumes; the sandbox service's secrets and the runs' sockets; home copies; the runs' credentials; until part 4.4 of stage 4
+# the route sets' and the delegation service's sockets.
+MOUNTED = (".agent-workspaces", ".local/share/claude-sandbox",
+           *(f".local/state/claude-sandbox/{d}" for d in ("sessions", "agent/homes", "credentials/runs", "credproxy/runs", "delegation")))
 MAX_LINE = 16 << 20
 SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2}
 
@@ -312,9 +318,27 @@ class Connection(api.Executor):
         if api.SERVICES_NAME.match(a["name"]):  # the same words whether there is one or not
             raise Refused(f"name {a['name']!r}: only a container of the sandbox's services is called so")
         found = self.allow_image(a["image"])
-        if label := api.a_services({**((found.get("Config") or {}).get("Labels") or {}), **a["labels"]}):
+        labels = {**((found.get("Config") or {}).get("Labels") or {}), **a["labels"]}
+        if label := api.a_services(labels):
             raise Refused(f"label {label!r}, of the request or of image {a['image']!r}: the containers of the sandbox's services are known by it")
+        if (kind := labels.get(api.KIND)) in api.OWN_KINDS:
+            if api.KIND not in a["labels"]:  # own_kind() goes by the request's
+                raise Refused(f"label {api.KIND!r} of image {a['image']!r}: a container is of the kind {kind} by its request alone")
+            if not self.is_host_image(found):
+                raise Refused(f"image {a['image']!r}: a container of the kind {kind} is of the host image, {api.HOST_IMAGE}, alone")
         return found["Id"]
+
+    def is_host_image(self, found):
+        """Whether an image, as Docker has it, is the host image: the one of that name, or one of the caller's by its label. A run outlives an
+        update, and asks for the image its service runs from, whose name another has by then. One that has the label and another name was
+        built on it."""
+        labels = (found.get("Config") or {}).get("Labels") or {}
+        if api.HOST_LABEL in labels and labels.get(api.OWNER) == str(self.owner) and not found.get("RepoTags"):
+            return True
+        try:
+            return json.loads(self.run([*api.INSPECT_IMAGES, api.HOST_IMAGE]))[0]["Id"] == found["Id"]
+        except DockerFailed:
+            return False
 
     def allow_image(self, image):
         """The image, as Docker has it, where the caller may have a container of it."""
@@ -496,17 +520,14 @@ def main(argv=None):
     p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
-    p.add_argument("--allow-mount-ro", action="append", default=["/usr/local/share/ca-certificates"],
-                   help="a path mounted read-only whoever owns it")
+    p.add_argument("--allow-mount-ro", action="append", default=[], help="a path mounted read-only whoever owns it")
     p.add_argument("--network-range", default=api.RANGE, help="the IPv4 range the containers' networks get their addresses from")
     p.add_argument("--no-bind", action="store_true", help=argparse.SUPPRESS)  # the tests, not root
     opts = p.parse_args(argv)
     user = pwd.getpwnam(opts.user)
-    roots = [user.pw_dir, "/tmp", "/var/tmp", f"/run/user/{user.pw_uid}", *opts.allow_root]
     try:
-        broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
-                        docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind,
-                        docker_socket=opts.docker_socket, network_range=opts.network_range)
+        broker = Broker({user.pw_uid}, Sources(opts.allow_root, opts.allow_mount_ro, user.pw_dir, MOUNTED), docker=opts.docker, stage_dir=opts.stage_dir,
+                        binding=not opts.no_bind, docker_socket=opts.docker_socket, network_range=opts.network_range)
     except ValueError as e:
         p.error(f"--network-range: {e}")
     broker.prepare()

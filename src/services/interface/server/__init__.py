@@ -40,7 +40,6 @@ import shutil
 import signal
 import socket
 import stat
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -53,11 +52,10 @@ from ..wire import Error
 from .jobs import Jobs
 
 ENVIRONMENT = ".config/claude-sandbox/environment"  # the host services' environment file (INST-88)
-ENVIRONMENT_NAMES = ("PATH", "SANDBOX_SETTINGS_DIR", wire.ADDRESSES, "CLAUDE_SANDBOX_LOG")
 CALLERS = ("driver", "plugin", "agent", "poll", "container", "sibling", "executor", "holder")  # `poll`: a plugin's or an agent's code without a run
 WATCH = 0.25  # seconds between two looks at whether each open run is still held
 UNHELD = 9.0  # seconds a run stays open that no connection holds (SVC-34: 8 to 10)
-RESTARTED = 30.0  # seconds it does after the daemon started (SVC-37)
+RESTARTED = 90.0  # seconds it does after the daemon started (SVC-37): the run may reach it only once the sandbox service is back too, and has connected it
 KNOWN = 10.0  # seconds a connection has to do its handshake (SEC-102)
 IN_USE = 5.0  # seconds a port that is in use is tried for (SVC-74)
 EVERY = "0.0.0.0"  # every address of the container a service runs in: a name leads its callers to one of its networks (SVC-12)
@@ -221,50 +219,6 @@ def debug_asked(home: Path) -> bool:
     return said[-1:] == [b"debug"]
 
 
-def read_environment(home: Path) -> dict:
-    """The host services' environment file's names (INST-90): Refused where it is missing (INST-91),
-    a link, not the user's own or writable by its group or others (INST-94)."""
-    file = home / ENVIRONMENT
-    try:
-        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
-        raise Refused(f"{file} is missing: run ./install.sh to write it") from None
-    except OSError as e:
-        if e.errno == errno.ELOOP:
-            raise Refused(f"{file} is a symbolic link: remove it and run ./install.sh") from None
-        raise Refused(f"{file}: {e.strerror}") from None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise Refused(f"{file} is not a regular file: remove it and run ./install.sh")
-        if st.st_uid != os.geteuid():
-            raise Refused(f"{file} is not yours (owner uid {st.st_uid}): remove it and run ./install.sh")
-        if st.st_mode & 0o022:
-            raise Refused(f"{file} is writable by others (mode {stat.S_IMODE(st.st_mode):04o}): run ./install.sh")
-        with os.fdopen(os.dup(fd), "rb") as f:
-            data = f.read().decode("utf-8", "surrogateescape")
-    finally:
-        os.close(fd)
-    values = {}
-    for line in data.split("\n"):
-        name, eq, value = line.partition("=")
-        if eq and name in ENVIRONMENT_NAMES:
-            values[name] = value
-    return values
-
-
-def take_environment(home: Path, environ=None) -> dict:
-    """The file's PATH and settings over those inherited (as INST-90), a setting the file lacks unset: of a service that is a
-    process of the host (ON_HOST)."""
-    environ = os.environ if environ is None else environ
-    values = read_environment(home)
-    for name in ENVIRONMENT_NAMES[1:]:
-        if name not in values:
-            environ.pop(name, None)
-    environ.update(values)
-    return values
-
-
 def _safe_directory(path: Path, own: bool) -> None:
     """SVC-11: not a link, a directory, the user's own; the service's own (`own`) closed to its
     group and others."""
@@ -318,8 +272,6 @@ class Service:
     subclasses it, or sets `opened`, `closing` and `forgetting`, to act on a run's opening (or its taking
     back after a restart: `restored`), its closing (SVC-35) and its deletion for good (SVC-36). What it keeps
     it keeps in its `namespace`, asked through `kept`; one with `has_jobs` has a job executor run them (`jobs`)."""
-
-    ON_HOST = False  # a process of the host, not of a container of the stack: the sandbox service, until stage 4's part 4.3b2
 
     def __init__(self, name: str, run_args: dict | None = None, log=None, has_jobs: bool = False):
         self.name = name
@@ -559,7 +511,7 @@ class Service:
             self.jobs.close(run)
 
     def restore(self) -> None:
-        """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within 30 s."""
+        """SVC-37: each run open when the daemon went, taken back, for its process to hold it again within RESTARTED s."""
         if self.store is None:
             return
         until = time.monotonic() + RESTARTED
@@ -838,14 +790,14 @@ class Service:
 
     def bind(self) -> None:
         """SVC-12, SVC-74: the port taken, on every address of the service's own container, whose published port is on loopback alone
-        (STK-10); of a process of the host, on loopback (SEC-96). Tried for IN_USE seconds where something else listens
+        (STK-10, SEC-96). Tried for IN_USE seconds where something else listens
         there; nobody is answered there before listen()."""
         until = time.monotonic() + IN_USE
         while True:
             server = socket.socket()
             try:
                 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # what a daemon before it left closing is no use of it
-                server.bind((wire.HOST if self.ON_HOST else EVERY, self.address.port))
+                server.bind((EVERY, self.address.port))
                 self.server = server
                 return
             except OSError as e:
@@ -905,20 +857,12 @@ class Service:
 
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.
-        Its environment is its container's, but for debug lines (SVC-07). A process of the host's is the environment file's:
-        where that differs from what it was started with, it runs itself again with it (what /proc shows of it is then the file's)."""
+        Its environment is its container's, but for debug lines (SVC-07)."""
         os.umask(0o077)
         try:
-            if self.ON_HOST:
-                taken = dict(os.environ)
-                take_environment(wire.home(), taken)
-                if taken != dict(os.environ):
-                    sys.stdout.flush()
-                    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], taken)
-            else:
-                os.environ.pop(DEBUG_ENV, None)
-                if debug_asked(wire.home()):
-                    os.environ[DEBUG_ENV] = "debug"
+            os.environ.pop(DEBUG_ENV, None)
+            if debug_asked(wire.home()):
+                os.environ[DEBUG_ENV] = "debug"
             self.start()
         except (Refused, Error) as e:  # Error: what it keeps cannot be read at all
             self.log.error(f"cannot start: {e}")  # LOG-17

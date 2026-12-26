@@ -36,6 +36,7 @@ USER_DIR = "/data/data/User"
 VOLUMES = {"data": "/data", "server": "/data/data", "global-storage": f"{USER_DIR}/globalStorage",
            "workspace-storage": f"{USER_DIR}/workspaceStorage", "history": f"{USER_DIR}/History"}
 PROGRAM_DIR = "/opt/vscode"  # this program, a secret the plugin's hook passed too
+SOCKETS = "/run/vscode"  # the directory of the socket it is to listen on, WEB_SOCKET's
 FOLDER = "/workspace"
 IMAGE = "claude-sandbox-vscode"
 LOOK = 2  # seconds between two looks at whether the container still runs
@@ -69,23 +70,22 @@ def volume(name, target, readonly=False):
 
 def run(sandbox, run_id, workload):
     """The run's VS Code container, a workload of the runtime port. The mirror is its /workspace, as it is the agent's, and the
-    folder it opens; the socket keeps its path, so WEB_SOCKET means the same in there."""
-    sockets = os.path.dirname(os.environ["WEB_SOCKET"])
+    folder it opens; the directory of its socket is at SOCKETS there: `code` takes a path alone, and a socket's address has room for 107 bytes."""
+    sockets, name_ = os.path.split(os.environ["WEB_SOCKET"])
+    sockets = os.path.realpath(sockets)  # its own path: a long one is handed over through a descriptor
     # Of what the plugin passed for it, its settings and its program alone: the project's data, in there too, is none of its business (WEB-142).
     passed = {m["target"]: m for m in workload(sandbox.plugin_spec(["vs-code"]))["mounts"] if m["target"] in (USER_DIR, PROGRAM_DIR) and m["readonly"]}
-    if USER_DIR not in passed:  # never without them: VS Code would ask to trust the folder
-        sys.exit("vscode.py: the run was not handed VS Code's settings")
-    # A run whose hook ran before stage 4's part 4.3b1 passed no program: its container gets it on its command line.
-    program = [f"{PROGRAM_DIR}/vscode.py"] if PROGRAM_DIR in passed else ["-c", Path(__file__).read_text()]
+    if len(passed) < 2:  # never without the settings: VS Code would ask to trust the folder
+        sys.exit("vscode.py: the run was not handed VS Code's settings and this program")
     return {"name": name(run_id), "image": IMAGE, "cleanup": True, "reaper": True,
             "user": f"{os.getuid()}:{os.getgid()}", "unprivileged": True,
-            "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"],
+            "env": {"HOME": "/data", "WEB_SOCKET": f"{SOCKETS}/{name_}", "WEB_BASE": os.environ["WEB_BASE"],
                     "WEB_FOLDER": FOLDER},
             "mounts": [*(volume(sandbox.plugin_volume(v), at) for v, at in VOLUMES.items()),
                        *passed.values(),
                        volume(sandbox.workspace_mirror(), FOLDER),
-                       {"source": {"host_path": sockets}, "target": sockets, "readonly": False}],
-            "args": ["python3", *program, "--serve"]}
+                       {"source": {"host_path": sockets}, "target": SOCKETS, "readonly": False}],
+            "args": ["python3", f"{PROGRAM_DIR}/vscode.py", "--serve"]}
 
 
 def ended(sandbox, container):

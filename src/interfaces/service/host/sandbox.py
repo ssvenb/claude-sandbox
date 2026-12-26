@@ -1,9 +1,9 @@
 """Layer 4, the sandbox service's typed wrappers on the service interface's client half (SVC-47,
 SVC-48): how the driver interface (layer 5) reaches the sessions and a run's spec, and how a run's job
-calls back. No client starts the service's daemon: it is its systemd user unit (INST-142, SVC-08).
+calls back. No client starts the service's daemon: it is in its container (INST-142, SVC-08).
 
     c = Client()                 the sandbox service at its address (SVC-71), as the driver
-    c.start(argv=…, cwd=…, …)    {"session": summary, "new": whether it is}
+    c.start(argv=…, …)           {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
     c.run_plugins(run)           the plugins an open run (its id on the services) started with (WEB-305),
@@ -27,8 +27,8 @@ from __future__ import annotations
 
 import os
 
-from services.sandbox.host.holder import PLAN_VARIABLE  # noqa: F401  where a run's process finds its plan
-from services.sandbox.host.planned import FURTHER, HERE  # noqa: F401  what a plan's text says for its directory; where in it what is renewed lies
+from services.interface.wire import ADDRESSES, HANDED, SESSION, handed  # noqa: F401  what a process of a run's own containers is told of itself, and handed
+from services.sandbox.host.planned import FURTHER  # noqa: F401  where in a plan what is renewed lies
 from services.sandbox.host.sessions import (EFFORT, MODEL, RUN_ID, Conflict, NotFound,  # noqa: F401  what a driver
                                             pictures)  # hears a refusal as, and checks a first message with
 
@@ -102,9 +102,9 @@ class Client:
 
     # --- what it is asked --------------------------------------------------------------------------
 
-    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
+    def start(self, *, argv, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
               effort=None, model=None, locks=None, plan=None):
-        return self.call("start", argv=[str(a) for a in argv], cwd=str(cwd), env=env, ui=ui, run_id=run_id, key=key,
+        return self.call("start", argv=[str(a) for a in argv], ui=ui, run_id=run_id, key=key,
                          meta=meta or {}, info=info or {}, prompt=prompt, title=title,
                          size=list(size) if size is not None else None, effort=effort, model=model, locks=locks or {}, plan=plan)
 
@@ -208,11 +208,14 @@ class RunSandbox:
     # --- the driver's -------------------------------------------------------------------------------
 
     def open_run(self, run: str, env: dict, plugins: list | None = None, agent: str | None = None,
-                 executor: list | None = None, plan: dict | None = None) -> dict:
-        """Opens the run (SVC-34), its job executor started where `executor` names the driver interface's
-        command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory, "plan"?: where the files of
-        the run's plan, `plan` ({files, paths, follow?, user?}: USR-03, USR-13), lie for the run's jobs}."""
-        return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor, plan=plan)
+                 executor: list | None = None, session: str | None = None) -> dict:
+        """Opens the run (SVC-34) of the session `session`, its job executor started where `executor` names the driver interface's
+        command, and the run's job under it (JOB-02, SBX-01): {"dir": its directory}."""
+        return self.client.call("open_run", run=run, env=env, plugins=plugins, agent=agent, executor=executor, session=session)
+
+    def hand_plan(self, plan: dict) -> str:
+        """The files of the plan of a run whose process no session has: the id to open the run with, as a session's."""
+        return self.client.call("hand_plan", plan=plan)["session"]
 
     def hold_run(self, run: str) -> interface.Stream:
         """The run held open for as long as the stream is (SVC-76), on which what the run's job prints comes:

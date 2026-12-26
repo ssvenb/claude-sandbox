@@ -15,22 +15,21 @@ from services.sandbox.host import sessions
 @pytest.fixture
 def all_(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(sessions, "hold", lambda *_, **__: None)
     return sessions.Sessions(tmp_path / ".local/state/claude-sandbox/sessions")
 
 
 def start(all_, key="p/1", **more):
-    return all_.start(argv=["run.sh"], cwd="/", key=key, **more)[0]
+    return all_.start(argv=["run.sh"], key=key, **more)[0]
 
 
 def say(s, *events):
     s._data(b"".join(sessions.RS + json.dumps(e).encode() + b"\n" for e in events))
 
 
-def up(s, confirms=True):
+def up(s):
     """Its holder connected and its bridge ready: the holder's queue."""
     q, _ = s.held_by()
-    say(s, {"type": "hello", "agent": "a", **({"confirms": True} if confirms else {})}, {"type": "ready", "agent": "a", "sides": True})
+    say(s, {"type": "hello", "agent": "a", "confirms": True}, {"type": "ready", "agent": "a", "sides": True})
     return q
 
 
@@ -187,30 +186,16 @@ def test_what_cannot_be_kept_as_the_agent_gets_ready_goes_once_it_can_be(all_, m
     assert lines(q) == [(1, "a secret plan")] and "secret plan" not in caplog.text
 
 
-def test_a_bridge_that_confirms_nothing_is_sent_what_waited_once_though_the_service_is_killed_right_after(all_):
-    """SBX-44: `ready` is read again from the log by the next daemon, unless what it did is kept."""
-    s = start(all_, prompt={"text": "a"})
-    q = up(s, confirms=False)
-    assert lines(q) == [(None, "a")]
-    after = sessions.Sessions(all_.dir)
-    after.restore()
-    [back] = after.sessions.values()
-    assert back.ready and lines(back.held_by()[0]) == []
-
-
 def test_a_daemon_that_stops_hands_each_holder_what_it_has_for_it_first(all_, monkeypatch):
     """Regression: hold_session ended as the daemon stopped, with a prompt just accepted still in its queue."""
     s = start(all_)
-    q = up(s, confirms=False)
+    q = up(s)
     s.prompt("last")
     started = time.monotonic()
     all_.hand_over(0.2)  # nobody takes it: not waited for longer than that
     assert 0.15 < time.monotonic() - started < 5
     told = [q.get_nowait() for _ in range(q.qsize())]
     assert "in" in told[0] and not isinstance(told[-1], dict)
-    with pytest.raises(PortError, match="stops"):  # neither handed on nor kept: not accepted
-        s.prompt("too late")
-    assert shown(s) == [("last", "")]
 
 
 def test_the_holder_of_a_session_deleted_just_before_is_told_to_hang_up(all_):
@@ -225,7 +210,7 @@ def test_the_holder_of_a_session_deleted_just_before_is_told_to_hang_up(all_):
     assert not all_.holders
 
 
-def test_one_that_confirms_accepts_to_the_last_since_the_next_daemon_sends_it(all_):
+def test_a_daemon_that_stops_accepts_to_the_last_since_the_next_daemon_sends_it(all_):
     s = start(all_)
     up(s)
     all_.hand_over(0)
@@ -233,7 +218,7 @@ def test_one_that_confirms_accepts_to_the_last_since_the_next_daemon_sends_it(al
     after = sessions.Sessions(all_.dir)
     after.restore()
     [back] = after.sessions.values()
-    back.confirms, back.ready = True, True
+    back.ready = True
     assert [line["command"]["text"] for line in back.lines] == ["late"]
 
 
@@ -311,7 +296,6 @@ def test_a_daemon_killed_as_a_run_is_resumed_loses_no_prompt_and_gives_none_twic
         start(all_)
     monkeypatch.undo()
     monkeypatch.setenv("HOME", str(all_.home))
-    monkeypatch.setattr(sessions, "hold", lambda *_, **__: None)
     after = sessions.Sessions(all_.dir, home=all_.home)
     after.restore()
     [left] = after.sessions.values()
@@ -329,11 +313,10 @@ def test_a_resumed_run_that_cannot_start_leaves_the_session_of_before_with_its_p
     with s.lock:
         s.ended(1)
 
-    def fail(*_, **__):
-        raise OSError("no python")
-    monkeypatch.setattr(sessions, "hold", fail)
+    def fail(sid):
+        raise OSError("no space")
     with pytest.raises(OSError):
-        start(all_)
+        start(all_, hand=fail)
     assert list(all_.sessions) == [s.id] and shown(s) == [("never had", "undelivered")] and (s.dir / "state.json").exists()
 
 
@@ -403,7 +386,6 @@ def test_SBX_52_a_service_killed_as_the_run_goes_to_a_terminal_loses_none_and_sh
         start(all_, ui="terminal")
     monkeypatch.undo()
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(sessions, "hold", lambda *_, **__: None)
     fresh = again(all_, tmp_path)
     for s in fresh.live():
         ended(fresh, s)

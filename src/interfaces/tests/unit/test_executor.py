@@ -17,7 +17,7 @@ import pytest
 from support.imposter import ODD, Imposter
 
 from acceptance.services import StandIn, alive, token, until
-from interfaces.driver.host import executor
+from interfaces.driver.host import executor, plan
 
 RUN = "0a1b2c-1a2b3c4d"
 # The job command: `KIND ARG…`, each doing what its kind or its first argument says. A process it leaves notes its ID in $MARKS.
@@ -561,6 +561,24 @@ def test_the_users_executor_starts_with_its_own_files_token_and_not_without(serv
     monkeypatch.setenv(executor.TOKEN_VARIABLE, "executor@r.mac")
     assert executor.main() == 0 and made[1:] == [("executor@r.mac", None)] and len(started) == 2
     assert executor.TOKEN_VARIABLE not in os.environ
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_JOB_02_a_runs_executor_takes_its_token_of_its_containers_secret_and_lays_out_the_plan_it_was_handed(tmp_path, monkeypatch, planned):
+    """SEC-116, SEC-117: before a job of its runs; it reads no environment file and no token of a HOME's. One without a plan has none to lay out."""
+    monkeypatch.delenv(executor.TOKEN_VARIABLE, raising=False)
+    monkeypatch.setenv(plan.HANDED, str(tmp_path))
+    for name, text in {"token": "executor@r.mac\n", **({"plan": '{"files": [], "paths": {}}'} if planned else {})}.items():
+        (tmp_path / name).write_text(text)
+        (tmp_path / name).chmod(0o600)
+    did = []
+    monkeypatch.setattr(executor.environment, "start", lambda *_: pytest.fail("it is no user's"))
+    monkeypatch.setattr(plan, "laid_out", did.append)
+    monkeypatch.setattr(executor.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(executor, "Executor", lambda token, environ: type("Made", (), {
+        "status": 3, "serve": lambda self: did.append(token), "stop": lambda self: did.append("stopped")})())
+    assert executor.main() == 3
+    assert did == [*([{"files": [], "paths": {}}] if planned else []), "executor@r.mac", "stopped"]
 
 
 # --- a job's supervisor (SVC-42, JOB-11) -------------------------------------------------------------------------------

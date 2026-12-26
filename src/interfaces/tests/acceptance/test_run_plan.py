@@ -1,5 +1,5 @@
 """Acceptance tests of a run's plan (REQUIREMENTS.md › Services › A run's plan and the user's own files: USR-02, USR-03, USR-06, USR-07,
-USR-10, USR-11; › Polling service: POLL-22; SECURITY.md: SEC-91), for part 4.2 of stage 4: what the driver that starts a run reads of the user's files and hands the sandbox
+USR-10, USR-11; USR-14, USR-15; › Polling service: POLL-22; SECURITY.md: SEC-91), for parts 4.2 and 4.3b2 of stage 4: what the driver that starts a run reads of the user's files and hands the sandbox
 service with the start, and what the run then has.
 
 A checkout of the test's own (`own_checkout`) with a plugin `reader`, whose hook logs what it finds: its configuration, its environment,
@@ -27,7 +27,7 @@ import pytest
 from support.harness import FakeDocker, load
 
 from acceptance import google_stub
-from acceptance.services import SANDBOX, STATE, Processes, StandIn, ask, holds, needs_services, token, until
+from acceptance.services import agents_creates, SANDBOX, STATE, Processes, StandIn, ask, holds, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -191,7 +191,8 @@ class Planned:
         return asked[0]["args"]
 
     def created(self) -> list:
-        return FakeDocker(self.sb.tmp / "fake-docker").created()
+        """The creates of the run's agent's container."""
+        return [c[2] for c in agents_creates(FakeDocker(self.sb.tmp / "fake-docker").calls())]
 
 
 @pytest.fixture
@@ -233,11 +234,12 @@ def test_USR_02_a_run_takes_its_configuration_from_the_plan_handed_with_the_star
 def test_USR_02_USR_03_the_start_has_the_plan_as_an_argument_of_its_own(planned):
     """USR-02, USR-03, SEC-91: the driver's `start` has the plan in `plan` (ARCHITECTURE.md, A run's plan): `run`; `files`, each file by its path in the plan's directory, its
     content in base64: the authentication file with the entries the run names, an entry's file, the host file and what the host directory holds; `paths`, each
-    variable that names a path there, by that path; `user`, where the user's settings directory is, resolved, and the names of the entries (CPX-09); `follow`, the files to be watched: none here. `argv` says that there is one (`--planned`), and has nothing of it."""
+    variable that names a path there, by that path; `user`, where the user's settings directory is, resolved, and the names of the entries (CPX-09); `follow`, the files to be watched: none here. `argv` has nothing of it; and nothing beside the plan
+    says of a place or a variable of the host (`cwd`, `env`), which the run's container has not (SBX-32)."""
     asked = planned.captured()
     plan = asked.get("plan")
     assert isinstance(plan, dict) and set(plan) == {"run", "files", "paths", "user", "follow"}, f"USR-02: the start's plan is {plan and sorted(plan)}"
-    assert "--planned" in asked["argv"], asked["argv"]
+    assert not {"cwd", "env"} & set(asked), f"SBX-32: the start names what is the host's own: { {k: asked[k] for k in ('cwd', 'env') if k in asked} }"
     assert all(set(f) == {"path", "data"} for f in plan["files"]), [sorted(f) for f in plan["files"]]
     files = {f["path"]: base64.b64decode(f["data"], validate=True).decode() for f in plan["files"]}
     entries = json.loads(files.pop("settings/auth.json"))
@@ -648,7 +650,7 @@ WRONG = {"a-program": "/opt/idp/print-token", "no-such-file": "subject-token", "
 @pytest.mark.parametrize("wrong", WRONG)
 def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_whose_and_what(planned, federal, wrong, held):
     """USR-14: the credential takes its subject token from a program, or names a further file that is not there or that the user cannot read: the driver stops the start with a message that names the authentication, or the application default
-    credentials, and the program or the file; its process ends with exit status 1; the program is not run, no hook runs, no session is left and no container started. (An address on the host's loopback is part 4.3b2's.)"""
+    credentials, and the program or the file; its process ends with exit status 1; the program is not run, no hook runs, no session is left and no container started."""
     run = Federated(planned, federal, "a-token-file" if "file" in wrong or wrong == "a-program" else "the-default-certificate" if wrong == "no-certificate-configuration" else "a-named-certificate", held)
     ran = planned.sb.tmp / "the-program-ran"
     named = WRONG[wrong]
@@ -672,6 +674,44 @@ def test_USR_14_a_credential_that_cannot_work_in_a_run_stops_its_start_naming_wh
         assert re.search(rf"\b{whose}\b", said, re.I) and named in said, f"USR-14: not named: {whose}, {named}:\n{said[-2000:]}"
     assert not run.minted() and not planned.log.exists() and not planned.created() and not ran.exists(), "USR-14: something of the run was started"
     assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-14: a session runs"
+
+
+@pytest.mark.parametrize("held", ["its-credential-file", "the-users-google-login"])
+@pytest.mark.parametrize("field, address", [("token_url", "http://127.0.0.1:8080/v1/token"), ("service_account_impersonation_url", "http://localhost:8080/v1/projects/-/serviceAccounts/x:generateAccessToken"), ("token_url", "http://[::1]:8080/v1/token")],
+                         ids=["the token service", "the impersonation", "over IPv6"])
+def test_USR_14_USR_15_a_credential_that_names_the_hosts_loopback_stops_the_runs_start(planned, federal, field, address, held):
+    """USR-14: the credential a run's plan is to hold names an address on the host's loopback, which no container reaches: the driver stops the start with a message that names the authentication, or the application default credentials, and the address; exit status 1; no hook runs, no session is left and no container
+    is started."""
+    run = Federated(planned, federal, "a-token-file", held)
+    run.write(json.dumps({**json.loads(run.fed.credential), field: address}))
+    whose = "g" if held == "its-credential-file" else "application default credentials"
+    own = subprocess.run([*planned.copy.command, "--project", "p", "--role", "r", "--run-id", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=120)
+    for done in (own, planned.drive()):
+        said = done.stdout + done.stderr
+        assert done.returncode == 1 if done is own else done.returncode != 0, f"USR-14: exit status {done.returncode}\n{said[-2000:]}"
+        assert re.search(rf"\b{whose}\b", said, re.I) and address.split("/")[2] in said, f"USR-14: not named: {whose}, {address}:\n{said[-2000:]}"
+    assert not run.minted() and not planned.log.exists() and not planned.created(), "USR-14: something of the run was started"
+    assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-14: a session runs"
+
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "http_proxy", "ALL_PROXY"])
+@pytest.mark.parametrize("where, refused", [("127.0.0.1:3128", True), ("127.9.8.7:3128", True), ("localhost:3128", True), ("proxy.localhost:3128", True), ("[::1]:3128", True), ("192.0.2.1:3128", False), ("localhost.example.com:3128", False)])
+def test_USR_15_a_proxy_on_the_hosts_loopback_stops_the_runs_start_and_one_elsewhere_does_not(planned, name, where, refused):
+    """USR-15: the environment a run is started with names a proxy on the host's loopback, by address or by name: the driver stops the start, exit status 1, with a message that names the variable and the address and says to have the proxy listen on an address of Docker's bridge too and to name it as `host.docker.internal`,
+    and no password there may be; no session is left. One at another address, also of a name that only begins like it, is none of its business."""
+    planned.sb.env[name] = f"http://me:hunter2-of-mine@{where}"
+    if not refused:
+        plan = planned.captured()["plan"]
+        assert plan["run"]["env"].get(name) == planned.sb.env[name], f"USR-15: {plan['run']['env'].get(name)}"
+        return
+    own = subprocess.run([*planned.copy.command, "--project", "p", "--role", "r", "--run-id", RUN_ID], cwd=planned.sb.cwd, env=planned.sb._env({}), capture_output=True, text=True, timeout=120)
+    for done in (own, planned.drive()):
+        said = done.stdout + done.stderr
+        assert done.returncode == 1 if done is own else done.returncode != 0, f"USR-15: exit status {done.returncode}\n{said[-2000:]}"
+        assert name in said and where.rpartition(":")[0].strip("[]") in said and "host.docker.internal" in said and "bridge" in said, f"USR-15: {said[-2000:]}"
+        assert "hunter2-of-mine" not in said, "USR-15: the proxy's password is said"
+    assert not planned.log.exists() and not planned.created(), "USR-15: something of the run was started"
+    assert not [s for s in ask(planned.sb.home, "list", name=SANDBOX[1])["ok"] if s["exit"] is None], "USR-15: a session runs"
 
 
 # --- USR-17: what the agent's code may have of the user's own agent's files ------------------------------------------------------------
@@ -755,5 +795,5 @@ def test_POLL_22_a_run_of_another_settings_directory_is_refused_naming_both_and_
     summary, said = planned.ended(session), planned.printed(session)
     assert summary["exit"] not in (0, None), f"POLL-22: the run went on:\n{said}"
     assert str(other) in said and str(planned.dir) in said, f"POLL-22: not both settings directories are named:\n{said[-3000:]}"
-    assert f"{STATE}/sessions" not in said, f"POLL-22: the plan's own directory is named:\n{said[-3000:]}"
+    assert f"{STATE}/sessions" not in said and "/tmp/plan" not in said, f"POLL-22: the plan's own directory is named:\n{said[-3000:]}"
     assert not leading() and not planned.created(), "POLL-22: a branch was made, or a container started"

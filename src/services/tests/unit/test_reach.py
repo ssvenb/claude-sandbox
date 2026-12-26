@@ -1,6 +1,7 @@
 """src/services/sandbox/host/reach.py: what a plugin or the agent of a run may not ask of the runtime port (SBX-46, SBX-50, SBX-51), told from what was asked alone. That the service refuses it so, whoever asks and however, is the
 acceptance tests' (test_plugin_reach.py)."""
 import os
+import shutil
 import socket
 import time
 import types
@@ -10,15 +11,15 @@ import pytest
 from support.harness import load
 
 from orchestration.host import image as images
-from services.sandbox.host import own, reach, sandbox
+from services.sandbox.host import contained, own, reach, sandbox
 
 RUN = "0a1b2c-0f0f0f0f"
 
 
 def test_the_names_and_labels_the_code_gives_are_the_sandboxs():
     """Whatever a name or a label is changed to, the rule goes along."""
-    assert reach.taken(sandbox.container_name("0a1b2c"))
-    given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.FILE_LABEL, images.HOST_LABEL, own.RUN, own.HOME, own.TIED, sandbox.arg_label("AGENT_VERSION")]
+    assert reach.taken(sandbox.container_name("0a1b2c")) and all(reach.taken(contained.container(kind, "0a1b2c3d")) for kind in (contained.RUN, contained.EXECUTOR))
+    given = [images.LABEL, images.OWNER, images.AGENT_LABEL, images.KIND_LABEL, images.NAME_LABEL, images.FILE_LABEL, images.HOST_LABEL, contained.KIND, contained.SESSION, contained.OF, contained.HOME, contained.SERVICE, own.TIED, sandbox.arg_label("AGENT_VERSION")]
     assert [label for label in given if reach.kept({label: "x"}) != label] == []
     assert reach.image(sandbox.image_tag("claude", "project", "app"))
     assert reach.kept({"claude-sandbox.probe": "", "claude-sandbox.runs": "", "mine": ""}) is None and reach.kept(None) is None
@@ -121,8 +122,8 @@ def test_a_recipe_made_to_take_long_does_not(recipe):
 def places(tmp_path):
     """A run's directories of sockets, there: (`has(path)`, the state directory, a way to one page's)."""
     state = tmp_path / "state"
-    run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={"pages": {"p": {"short": str(tmp_path / "short")}}})
-    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/pages/p/socket", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox", "delegation/run-{}", "../short"):
+    run = types.SimpleNamespace(id=RUN, dir=state / "sessions/runs" / RUN, state={"pages": {}})
+    for folder in ("sessions/runs/{}/sockets/0", "sessions/runs/{}/pages/p/socket", "credproxy/runs/{}/net-1/siblings", "credproxy/runs/{}/net-1/sandbox", "delegation/run-{}"):
         (state / folder.format(RUN)).mkdir(parents=True)
     return lambda path: reach.Sockets(state, run).has(str(path)), state, run
 
@@ -137,8 +138,10 @@ def test_the_directories_of_a_runs_sockets_and_a_socket_in_one(places):
         finally:
             os.chdir(here)
     for path in (run.dir / "sockets/0", run.dir / "sockets/0/s", run.dir / "pages/p/socket", state / f"credproxy/runs/{RUN}/net-1/siblings", state / f"credproxy/runs/{RUN}/net-1/sandbox",
-                 state / f"delegation/run-{RUN}", state.parent / "short"):
+                 state / f"delegation/run-{RUN}"):
         assert has(path) is True, path
+    shutil.rmtree(state / "credproxy"), shutil.rmtree(state / "delegation")  # which the service's container has not: the broker looks (SEC-118)
+    assert has(state / f"credproxy/runs/{RUN}/net-1/sandbox") and has(state / f"delegation/run-{RUN}") and has(run.dir / "sockets/1") is False
 
 
 def test_what_lies_beside_them_is_none(places):

@@ -4,6 +4,7 @@ takes too long (SVC-81); at its other end a stand-in of the test's, or a service
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from support.imposter import ODD, Imposter
@@ -11,7 +12,7 @@ from support.poll import until
 
 from acceptance.services import StandIn, Wire, address_of, drop_block, new_block, token
 from interfaces.service.host.client import Client, own_token, token_of
-from services.interface import connection
+from services.interface import connection, wire
 from services.interface.connection import Gone, TimedOut, Unreachable, greet, look
 from services.interface.wire import Error
 
@@ -166,9 +167,25 @@ def test_a_connection_goes_where_the_callers_own_environment_says(home, env):
         drop_block(other)
 
 
-def test_SVC_08_where_to_look_is_roots_unit_and_the_services_lines_in_the_journal_and_of_the_sandbox_service_its_user_unit():
-    assert look("plugin-data") == "systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-plugin-data"
-    assert look("sandbox") == "systemctl --user status claude-sandbox-sandbox.service"
+@pytest.mark.parametrize("name", ["plugin-data", "sandbox"])
+def test_SVC_08_where_to_look_is_roots_unit_and_the_services_lines_in_the_journal(name):
+    assert look(name) == f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{name}"
+
+
+def test_SVC_08_a_service_known_by_its_name_on_a_runs_network_has_30_s(monkeypatch):
+    """One made anew is there only once the sandbox service has connected it (NET-06); on the host, 10 s."""
+    now, tried = [0.0], []
+    monkeypatch.setattr(connection, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 1)))
+
+    def greeted(service, token, where, timeout, until):
+        tried.append(now[0])
+        raise Unreachable("failed", "nobody")
+    monkeypatch.setattr(connection, "_greeted", greeted)
+    for addresses, wait in ((wire.named(), 30), ("poll=127.0.0.1:1", 10), ("poll=gateway:1", 10)):
+        now[0], tried[:] = 0.0, []
+        with pytest.raises(Unreachable):
+            greet("poll", "driver.x", {wire.ADDRESSES: addresses})
+        assert tried[-1] == wait, addresses
 
 
 # --- whose token a process has -----------------------------------------------------------------------------

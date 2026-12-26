@@ -8,7 +8,7 @@ raising the service's Error (.kind, .message). The standard library alone.
     service.get("run", "items")         its data, None where there is none
     service.list("run", "logs/")        the scope's keys (with a prefix: those that start with it); a
                                         polling job's of the scope "run" without a run: {run: [key, …]}
-    service.remove("run", "items"); service.append("run", "broker.log", line); service.path("run", key)
+    service.remove("run", "items"); service.append("run", "broker.log", line)
     service.runs()                      {run: whether it is open} of the runs it has an entry of (DATA-13)
 
 Every op but the driver's takes `run`, the run's id on the services: a run's plugin may leave it out
@@ -56,9 +56,6 @@ class PluginData:
 
     def append(self, scope: str, key: str, line: str, run: str | None = None) -> None:
         self.client.call("append", scope=scope, key=key, line=line, run=run)
-
-    def path(self, scope: str, key: str, run: str | None = None) -> str | None:
-        return self.client.call("path", scope=scope, key=key, run=run)
 
     def runs(self) -> dict:
         """{run: whether it is open} of each run the plugin has an entry of (DATA-13)."""

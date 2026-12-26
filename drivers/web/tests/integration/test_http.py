@@ -29,6 +29,7 @@ from support import plans
 from support.harness import REPO, checkout
 from support.harness import load
 from support.records import put_beside
+import docker_beside  # tests/stubs
 from support.web import FAKE_DOCKER, UI, api_server, configured, vscode_engine
 
 
@@ -66,19 +67,22 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
     ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
     docker = ui.tmp / "bin/docker"
-    docker.parent.mkdir()
     env = {"PATH": f"{ui.tmp}/bin:/usr/bin:/bin", "HOME": str(ui.tmp), "CLAUDE_SANDBOX_BROKER": "", "DOCKER_HOST": vscode_engine(docker)}
     # A run that runs, open on the sandbox service: what a plugin's server starts is tied to its session (SBX-13).
     run = vscode_run.Running(ui.tmp, env, wait=lambda sid: vscode_run.listed(lambda path: json.load(ui(path)), sid))
     [s], mirror = [s for s in json.load(ui("/api/state"))["sessions"] if s["id"] == run.id], run.mirror
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
     assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
-    docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
-    docker.chmod(0o755)
+
+    def docker_is(script):
+        """For all but the run's own containers, which run on."""
+        docker.write_text(script)
+        docker_beside.beside(str(docker))
+    docker_is("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
     # Asked as soon as the view lists vs-code: the server waits for its part to declare it.
     failed = ui(vscode + "?folder=/x")
     assert failed.status == 502 and "did not build" in json.load(failed)["error"]  # what the plugin said
-    docker.write_text(FAKE_DOCKER)
+    docker_is(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
     assert seen.startswith(b"GET /plugins/vs-code/0a1b2c/?folder=/x HTTP/1.1\r\n")  # its path as it came
@@ -342,11 +346,6 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
 
 
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
-    docker = tmp_path / "docker"
-    docker.write_text('#!/bin/sh\n[ "$1" != inspect ] || { echo \'[{"Id": "\'$4\'", "Name": "/\'$4\'", "Config": {"Labels": {"claude-sandbox.owner": "\'$(id -u)\'"}}}]\'; exit; }\n[ "$1" != context ] || exit 1\n'
-                      f'echo "$*" >>"{tmp_path}/docker-calls"\n')
-    docker.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     (tmp_path / "run").write_text("exec sleep 30\n")
     monkeypatch.setattr(held, "command", lambda *_: ["/bin/sh", str(tmp_path / "run")])  # what a session's process is, whatever it is handed
     plans.stand_in(monkeypatch)  # of no project there is
@@ -370,12 +369,8 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
 
         post(f"/api/sessions/{stopped.id}/stop")
         post(f"/api/sessions/{deleted.id}", "DELETE")  # still running: stopped first
-        calls = tmp_path / "docker-calls"
-        for _ in range(50):
-            if None not in (stopped.exit, deleted.exit) and not deleted.dir.exists():
-                break
-            time.sleep(0.1)
-        assert None not in (stopped.exit, deleted.exit) and not calls.exists()  # no container goes by its name (INST-147)
+        assert until(lambda: None not in (stopped.exit, deleted.exit) and not deleted.dir.exists(), 20)
+        assert not [c for c in session_daemon.docker.calls() if any("sandbox-0a1b2c" == word or "sandbox-3d4e5f" == word for word in c)]  # no container goes by its name (INST-147)
         assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
         assert not deleted.dir.exists()  # what it held let go of once it had ended
     finally:

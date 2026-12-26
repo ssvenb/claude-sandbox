@@ -255,7 +255,7 @@ def test_SVC_61_SVC_58_the_polling_service_not_answering_deletes_nothing_and_exi
 
 def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_does_not_answer(machine, credentials_service):
     """SVC-69 (SVC-08, SBX-17): the sandbox service, which keeps the runs' records, does not answer: run.sh
-    --sweep-runs fails, exit status 1, naming the service and where to look (its user unit, until part 4.3b2); the kept run with nothing on its branch
+    --sweep-runs fails, exit status 1, naming the service and where to look; the kept run with nothing on its branch
     has its record, still marked deleted, and is not said deleted."""
     machine.say({"p": {}})
     run = machine.kept("e2e2e2", "--project", "p", "--role", "c", "--branch", "feature/e")
@@ -264,8 +264,8 @@ def test_SVC_69_the_sweep_deletes_nothing_and_fails_while_the_sandbox_service_do
     assert machine.there(run) == {run: True}, f"SVC-69: deleted for good on a record that could not be read:\n{said(done)}"
     assert machine.record(run).get(KEPT_MARK) is True, machine.record(run)
     assert done.returncode == 1, f"SVC-69: exit {done.returncode}, not 1\n{said(done)}"
-    assert "sandbox service" in said(done) and where_to_look("sandbox")[0] in said(done), \
-        f"SVC-69: the message does not name the service and its unit:\n{said(done)}"
+    assert "sandbox service" in said(done) and all(command in said(done) for command in where_to_look("sandbox")), \
+        f"SVC-69: the message does not name the service and where to look:\n{said(done)}"
     assert run not in said(done), f"SVC-69: the run is said deleted:\n{said(done)}"
 
 

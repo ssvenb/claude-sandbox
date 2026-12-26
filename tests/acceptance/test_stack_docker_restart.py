@@ -1,5 +1,5 @@
-"""install-host.sh on a host whose services run in containers, which always do (REQUIREMENTS.md › install-host.sh: INST-15, INST-108, INST-151; › Docker's build cache: INST-39, INST-41, INST-149; › The services' containers: STK-18), for step 1 of
-part 4.3b2 of stage 4: Sysbox and the build cache, which both restart Docker, are set up all the same, the services gone for that time and back after it, whether or not it succeeded; and a run's container still holds both back.
+"""install-host.sh on a host whose services run in containers, which always do (REQUIREMENTS.md › install-host.sh: INST-15, INST-108, INST-151, INST-153, INST-154; › Docker's build cache: INST-39, INST-41, INST-149, INST-150; › The services' containers: STK-18), for part 4.3b2
+of stage 4: what a run of it that was cut short leaves is made good by the next one (INST-153, INST-154); Sysbox and the build cache, which both restart Docker, are set up all the same, the services gone for that time and back after it, whether or not it succeeded; and a run's container still holds both back.
 
 Before the step already, and to go on holding: any other container holds both back, and nothing is touched where it never comes to installing.
 
@@ -7,13 +7,13 @@ On a host of the test's own (stack_host.py: a real Docker under a real systemd),
 second of its two rows). What of it is a stand-in: Docker is not a Debian package there, but its programs under a unit of the test's."""
 import json
 import re
+import shlex
 
 import pytest
 
 from acceptance import stack_host
 from acceptance.services import PORTS
 from acceptance.stack_host import COMPOSE, NAME, UID, Up, answering, pings
-from acceptance.stack_stub import IN_THE_STACK
 
 OTTO = "otto"
 DAEMON = "/etc/docker/daemon.json"
@@ -43,22 +43,25 @@ def stack(host):
     yield up
     if not up.looked or host.installed.status != 0:
         return
+    if host.sh("dpkg --audit; ls /var/lib/dpkg/updates"):  # what a test had killed: no later one is about it
+        host.sh("dpkg --purge --force-all sysbox-ce >/dev/null 2>&1; dpkg --configure -a >/dev/null 2>&1; true")
     # Docker first, which a test may have left down.
     if host.sh(f"cat {DAEMON}") != host.kept or host.run("systemctl is-active docker").status != 0 or host.run("test -e /usr/local/bin/sysbox-runc").status != 0:
         host.sh("ln -sf /usr/local/bin/runc /usr/local/bin/sysbox-runc")
         docker_with(host, host.kept)
     for name in host.docker("ps", "--all", "--format", "{{.Names}}").split():
-        if name not in {f"claude-sandbox-{n}-1" for n in IN_THE_STACK}:
+        if name not in {f"claude-sandbox-{n}-1" for n in host.services}:
             host.docker("rm", "--force", name)
-    if set(ids(host)) != set(IN_THE_STACK):
+    if set(ids(host)) != set(host.services):
         host.ask("stack.up")
     host.until(lambda: all(v == "pong" for v in pings(host, *PORTS).values()), 60, 1)
 
 
 def docker_with(host, text: str) -> None:
-    """Docker started anew with that daemon.json; what of the containers runs is back after it, as Docker has it."""
-    host.sh(f"rm -f {DOWN}; cat >{DAEMON} && systemctl daemon-reload && systemctl reset-failed docker.service && systemctl restart docker.service", input=text)
-    host.until(lambda: set(host.ids()) == set(IN_THE_STACK), 30)
+    """Docker started anew with that daemon.json; what of the containers runs is back after it, as Docker has it, and root's unit, which systemd starts anew with Docker (STK-03), has done its work: it removes what is not the stack's (SEC-121), and is not to find what
+    the test puts there next."""
+    host.sh(f"rm -f {DOWN}; cat >{DAEMON} && systemctl daemon-reload && systemctl reset-failed docker.service && systemctl restart docker.service && systemctl start claude-sandbox-stack.service", input=text)
+    host.until(lambda: set(host.ids()) == set(host.services), 60)
 
 
 def ids(host) -> dict:
@@ -73,7 +76,7 @@ def small_cache(host) -> None:
 
 def no_sysbox(host) -> None:
     """Neither Sysbox nor its runtime in Docker: install-host.sh is to install its package."""
-    host.sh("rm -f /usr/local/bin/sysbox-runc; dpkg --purge sysbox-ce >/dev/null 2>&1; true")
+    host.sh("rm -f /usr/local/bin/sysbox-runc; dpkg --purge --force-all sysbox-ce >/dev/null 2>&1; dpkg --configure -a >/dev/null 2>&1; true")
     text = json.loads(host.sh(f"cat {DAEMON}"))
     text.pop("runtimes", None)
     docker_with(host, json.dumps(text))
@@ -96,7 +99,7 @@ def back(host, before: dict, when: str) -> None:
     """INST-151: every service answers within 60 s, each in a container made anew: they were removed, not only stopped."""
     answering(host, 60)
     now = ids(host)
-    assert set(now) == set(IN_THE_STACK), f"INST-151: {when}: of the services there run {sorted(now)}"
+    assert set(now) == set(host.services), f"INST-151: {when}: of the services there run {sorted(now)}"
     assert not set(now.values()) & set(before.values()), f"INST-151: {when}: a service's container is the one of before: it was not removed for what restarts Docker"
 
 
@@ -180,6 +183,175 @@ def test_INST_151_the_services_run_on_where_it_never_comes_to_installing(stack):
     done = stack.install_host("--sysbox-version", VERSION, "--sysbox-sha256", "0" * 64)
     assert done.status == 1 and "does not match" in done.said, done.said[-1500:]
     assert ids(stack) == before, "INST-151: the services were ended for nothing"
+
+
+# --- INST-153: a Sysbox that was begun and not finished ------------------------------------------------------------------------------------------------------------------------------
+
+SYSBOX = f"https://github.com/nestybox/sysbox/releases/download/v{VERSION}/sysbox-ce_{VERSION}.linux_amd64.deb"
+STATUS = "dpkg-query -W -f='${db:Status-Status}' sysbox-ce 2>/dev/null; true"
+# How the package came to be begun: what root's shell ran, and the states of dpkg's at which it was killed, all of it, with SIGKILL, as a machine that goes down does; none: it ended by itself.
+BEGUN = {"unpacked, its scripts never run": ("dpkg --unpack /root/sysbox.deb", ()), "killed while it was being unpacked": ("dpkg --install /root/sysbox.deb", ("half-installed",)),
+         "killed while its scripts ran": ("dpkg --install /root/sysbox.deb", ("half-configured", "unpacked")), "killed while it was being removed": ("dpkg --remove sysbox-ce", ("half-configured", "half-installed"))}
+# dpkg's own records of the package say how far it came; they are looked at as fast as a shell can, and dpkg is killed, with what it started, in the moment they say one of the states.
+KILLED = r"""import os, re, signal, subprocess, sys, time
+command, wanted = sys.argv[1], sys.argv[2:]
+def state():
+    found = ""
+    for file in ["/var/lib/dpkg/status", *sorted(os.path.join("/var/lib/dpkg/updates", n) for n in os.listdir("/var/lib/dpkg/updates") if n.isdigit())]:
+        try:
+            text = open(file, errors="replace").read()
+        except OSError:
+            continue
+        m = re.search(r"^Package: sysbox-ce\nStatus: \S+ \S+ (\S+)", text, re.M)
+        found = m[1] if m else found
+    return found
+work = subprocess.Popen(["bash", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+while work.poll() is None:
+    if state() in wanted:
+        os.killpg(work.pid, signal.SIGKILL)
+        work.wait()
+        sys.exit(0)
+sys.exit(1)
+"""
+
+
+def begun(host, how: str) -> str:
+    """Sysbox's package on that host as `how` says; dpkg's word for it. The services are out of the way for it, as install-host.sh has them (INST-151), and back after it."""
+    command, wanted = BEGUN[how]
+    host.sh(f"[ -e /root/sysbox.deb ] || {{ curl -fsSL -o /root/sysbox.new {SYSBOX} && echo '{SHA256}  /root/sysbox.new' | sha256sum -c --quiet && mv /root/sysbox.new /root/sysbox.deb; }}")
+    host.sh("systemctl stop claude-sandbox-stack.service; docker ps --all --quiet | xargs --no-run-if-empty docker rm --force")
+    try:
+        caught = not wanted and host.sh(command) is not None
+        for _ in range(20):
+            if caught:
+                break
+            host.sh("dpkg --install /root/sysbox.deb >/dev/null 2>&1; docker info >/dev/null" if "remove" in command else "dpkg --purge --force-all sysbox-ce >/dev/null 2>&1; true")
+            done = host.run(f"python3 -I - {shlex.quote(command)} {' '.join(wanted)}", input=KILLED)
+            assert done.status in (0, 1) and not done.said, f"the check itself: {done.said}"
+            caught = done.status == 0
+        assert caught, f"the check itself: dpkg was never caught as it was {how}"
+    finally:
+        # Its scripts may have stopped Docker for a moment, and been killed then.
+        host.sh("systemctl daemon-reload; systemctl reset-failed docker.service; systemctl start docker.service claude-sandbox-stack.service")
+        host.until(lambda: set(host.ids()) == set(host.services), 60)
+    state = host.sh(STATUS).strip()
+    assert state not in ("installed", "not-installed", "config-files", ""), f"the check itself: {how}: the package is {state!r}"
+    return state
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "not pinned"])
+@pytest.mark.parametrize("how", BEGUN)
+def test_INST_153_a_sysbox_that_was_only_begun_is_installed_by_the_next_run(stack, how, pinned):
+    """INST-153, INST-151, INST-12: the package manager has Sysbox's package as begun: unpacked only, or killed at some moment of its installation or its removal, so that the package manager itself wants a command of the user's first. install-host.sh, run once, takes it as missing, installs it and ends with
+    status 0: dpkg has it as installed and nothing as begun, Docker lists the runtime, and every service answers."""
+    no_sysbox(stack)
+    state = begun(stack, how)
+    done = stack.install_host(*(PINNED if pinned else ()))
+    now = stack.sh(STATUS).strip()
+    assert done.status == 0 and now == "installed", f"INST-153: {how} ({state}): exit status {done.status}, and the package is {now}:\n{done.said[-3500:]}"
+    assert "sysbox-runc" in runtimes(stack).split(), f"INST-153: {how} ({state}): Docker does not list the runtime: {runtimes(stack)}\n{done.said[-2500:]}"
+    assert not stack.sh("dpkg --audit"), f"INST-153: the package manager has something as begun still: {stack.sh('dpkg --audit')}"
+    answering(stack, 60)
+
+
+def test_INST_153_INST_108_beside_another_container_a_sysbox_only_begun_is_left_as_it_is(stack):
+    """INST-153, INST-108: the package is unpacked only, and somebody's container runs: Sysbox is left as it is, and said, with status 0; that container runs on."""
+    no_sysbox(stack)
+    state = begun(stack, "unpacked, its scripts never run")
+    cid = stack.docker("run", "--detach", "--name", "somebodys", "--entrypoint", "sleep", "claude-sandbox-host", "3600").strip()
+    done = stack.install_host()
+    assert done.status == 0 and "Sysbox is left as it is" in done.said, f"INST-108: exit status {done.status}: {done.said[-2500:]}"
+    assert stack.sh(STATUS).strip() == state and cid in stack.docker("ps", "--quiet", "--no-trunc").split(), "INST-108: something was changed"
+
+
+# --- INST-154, INST-150: a run that was cut short --------------------------------------------------------------------------------------------------------------------------------------
+
+HANGS = "[Service]\nExecStartPre=/bin/sleep infinity\n"
+
+
+def cut_short(host) -> None:
+    """install-host.sh killed, with what it started, after it had removed the services' containers and while it waited for Docker to come back. Docker is down after it, as a unit that somebody stopped, and nothing keeps it from starting."""
+    small_cache(host)
+    host.sh(f"mkdir -p $(dirname {DOWN}) && cat >{DOWN} && systemctl daemon-reload", input=HANGS)
+    host.sh(f"cd / && setsid {shlex.quote(host.checkout)}/install-host.sh --user {NAME} >/root/cut.said 2>&1 </dev/null & echo $! >/root/cut.pid")
+    assert host.until(lambda: host.sh("systemctl show -p ActiveState --value docker.service").strip() == "activating", 120), f"the check itself: it did not come to Docker's restart: {host.sh('cat /root/cut.said')}"
+    host.sh("kill -9 -- -$(ps -o pgid= -p $(cat /root/cut.pid) | tr -d ' ')")
+    host.sh(f"rm {DOWN}; systemctl daemon-reload; systemctl stop docker.socket docker.service; systemctl reset-failed docker.service; true")
+
+
+def test_INST_154_the_next_run_brings_the_services_back_though_nothing_is_left_to_do(stack):
+    """INST-154, INST-151: install-host.sh was killed after it had removed the services' containers for Docker's restart; Docker runs again, the build cache is set and Sysbox there. install-host.sh run again, with nothing to install and nothing to restart Docker for: status 0, Docker's process is the one of before,
+    and every service answers."""
+    cut_short(stack)
+    stack.sh("systemctl start docker.socket docker.service")
+    if left := host_containers(stack):  # systemd may have brought them up with Docker: root's unit was in the way of nothing
+        stack.docker("rm", "--force", *left)
+        stack.sh("systemctl stop claude-sandbox-stack.service")
+    docker = docker_pid(stack)
+    done = stack.install_host()
+    assert done.status == 0 and docker_pid(stack) == docker, f"INST-154: exit status {done.status}; Docker was restarted: {docker_pid(stack) != docker}\n{done.said[-2500:]}"
+    answering(stack, 60)
+
+
+def host_containers(host) -> list[str]:
+    return host.docker("ps", "--all", "--quiet", "--filter", "label=com.docker.compose.project=claude-sandbox").split()
+
+
+def test_INST_154_INST_150_a_docker_that_somebody_stopped_is_left_stopped(stack):
+    """INST-154 ("once Docker runs"), INST-150: after such a cut Docker is down because somebody stopped it, and its file is as it is to be: install-host.sh does not start it, neither for itself nor through the services' unit, which needs Docker; once somebody starts it, the next run has every service answer."""
+    cut_short(stack)
+    assert keeps(stack) == "40GB", "the check itself: the file was not written before the cut"
+    done = stack.install_host()
+    state = stack.sh("systemctl show -p ActiveState --value docker.service").strip()
+    assert state == "inactive", f"INST-150: Docker, which somebody stopped, is {state} after install-host.sh, which ended with {done.status}:\n{done.said[-2500:]}"
+    stack.sh("systemctl start docker.socket docker.service")
+    done = stack.install_host()
+    assert done.status == 0, done.said[-2500:]
+    answering(stack, 60)
+
+
+# install-host.sh, killed with all it started in the moment a file has the text it is to write there.
+CUT = r"""import os, signal, subprocess, sys
+file, wanted, command = sys.argv[1], sys.stdin.read(), sys.argv[2:]
+work = subprocess.Popen(command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+while work.poll() is None:
+    try:
+        there = open(file).read() == wanted
+    except OSError:
+        there = False
+    if there:
+        os.killpg(work.pid, signal.SIGKILL)
+        work.wait()
+        sys.exit(0)
+sys.exit(1)
+"""
+
+
+@pytest.mark.parametrize("what", ["the code", "the unit"])
+def test_INST_154_the_broker_runs_with_the_code_and_the_unit_of_this_run(stack, what):
+    """INST-154: the broker of an earlier version runs; the install-host.sh that brings this one's is killed once it has written the broker's new code, or its new unit, and before it has restarted the broker: the next run, which finds that file as it would write it, restarts it all the same; a run after that
+    does not."""
+    broker, pid = "claude-sandbox-broker.service", lambda: stack.sh("systemctl show -p MainPID --value claude-sandbox-broker.service").strip()
+    file = {"the code": "/usr/local/lib/claude-sandbox/broker.py", "the unit": f"/etc/systemd/system/{broker}"}[what]
+    ours = stack.sh(f"cat {file}")
+    before = ours.replace('"""', '"""Of before. ', 1) if what == "the code" else ours.replace("[Service]\n", "[Service]\nEnvironment=OF=before\n", 1)
+    assert before != ours
+    for _ in range(20):
+        stack.sh(f"cat >{file} && systemctl daemon-reload && systemctl restart {broker}", input=before)
+        assert "result" in stack.ask("host.info")
+        old = pid()
+        done = stack.run(f"python3 -I -c {shlex.quote(CUT)} {file} {shlex.quote(stack.checkout)}/install-host.sh --user {NAME}", input=ours)
+        assert done.status == 0, f"the check itself: it never wrote {file}: {done.said}"
+        if pid() == old:
+            break
+    assert pid() == old != "0", "the check itself: it was never caught before it restarted the broker"
+    done = stack.install_host()
+    assert done.status == 0, done.said[-2500:]
+    assert "result" in stack.ask("host.info")
+    now = pid()
+    assert now != old, f"INST-154: the broker that runs was started with {what} of before"
+    assert "OF=before" not in stack.sh(f"tr '\\0' '\\n' </proc/{now}/environ"), "INST-154: it runs with the unit of before"
+    assert stack.install_host().status == 0 and pid() == now, "INST-18: restarted though nothing changed"
 
 
 # --- INST-149 with INST-151: Docker itself does not come back --------------------------------------------------------------------------------------------------------------------

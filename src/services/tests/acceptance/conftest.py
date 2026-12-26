@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.services import Daemon, credentials_service, own_block, prepare, pytest_runtest_call  # noqa: F401
+from acceptance.services import Daemon, credentials_service, docker_env, own_block, prepare, pytest_runtest_call, stand_in_docker  # noqa: F401
 from acceptance.services import hand_docker, handed_to_docker, needs_services
-from acceptance.services import settings_of
+from acceptance.services import agents_container, settings_of
 
 SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
 
@@ -91,7 +91,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     """A run of a checkout of the test's own, its plugins added with `cred.plugin(name, plugin_py,
     priority)`, switched on with `cred(*names, **env)`, which returns the run done (or, with
     popen=True, running): .log (each JSON line its plugins wrote to $LOG), .seen (the container's
-    /run/credentials), .created (whether the sandbox was created), .built (when the image was built).
+    /run/credentials), .created (whether the agent's container was created: the run's own and its executor's are there before its hooks run, SBX-32), .built (when the image was built).
     The credentials daemon is the checkout's (credentials_service)."""
     import json
     import subprocess
@@ -132,7 +132,7 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
         done.log = go.log()
         seen = sb.tmp / "seen.json"
         done.seen = json.loads(seen.read_text()) if seen.exists() else {}
-        done.created = bool([c for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"])
+        done.created = bool([c for c in FakeDocker(sb.tmp / "fake-docker").calls("create") if c[1] == agents_container(sb.env["RUN_ID"])])
         built = sb.tmp / "built"
         done.built = float(built.read_text()) if built.exists() else None
         return done
@@ -167,10 +167,10 @@ def data(home):
 
 # --- the sandbox service and the agent service (part 3) --------------------------------------------------
 
-def _service(home, which):
+def _service(home, which, env=None):
     from acceptance.services import Daemon, manifest
     folder, name = which
-    d = Daemon(home, name=name, folder=folder)
+    d = Daemon(home, env, name=name, folder=folder)
     if manifest(folder) is not None:
         d.start()
     return d
@@ -179,7 +179,17 @@ def _service(home, which):
 @pytest.fixture
 def sandbox(home):
     """The sandbox service's daemon in `home`, answering (src/services/sandbox, its directory
-    `sessions`); not started where the checkout has no service.json: the test's first call fails on it."""
+    `sessions`), over a stand-in docker of its own, in whose containers its sessions' processes run (SBX-32); not started where the checkout has no service.json: the test's first call fails on it."""
+    from acceptance.services import SANDBOX
+    with stand_in_docker() as env:
+        d = _service(home, SANDBOX, {**os.environ, "HOME": str(home), **env})
+        yield d
+        d.stop()
+
+
+@pytest.fixture
+def sandbox_on_docker(home):
+    """The same over this machine's own Docker, for what a stand-in cannot show."""
     from acceptance.services import SANDBOX
     d = _service(home, SANDBOX)
     yield d

@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a 
 
 KINDS = {"bad_request", "unknown_op", "refused", "not_found", "conflict", "too_large", "timeout", "failed"}
 RUN = "0a1b2c"
-IN_THE_STACK = [n for n in PORTS if n != "sandbox"]  # until stage 4's part 4.3b2 the sandbox service is a systemd user unit
+IN_THE_STACK = list(PORTS)  # STK-01
 
 
 def error(said, kind=None):
@@ -191,7 +191,7 @@ def test_INST_99_the_daemon_runs_without_bash_on_the_host(home):
     """INST-99: a service daemon needs no bash: with no bash on its PATH it starts and answers."""
     only = home / "only-bin"
     only.mkdir()
-    for name in ("python3", "sh", "env", "systemd-run", "systemctl"):
+    for name in ("python3", "sh", "env"):
         found = shutil.which(name)
         if found:
             os.symlink(found, only / name)
@@ -406,7 +406,7 @@ def test_SVC_08_SVC_09_a_run_whose_service_does_not_answer_stops_naming_it_and_w
     said = done.stdout + done.stderr
     assert done.returncode == 1, f"SVC-09: exit {done.returncode}\n{said}"
     assert "container started" not in said and not [c for c in (sb.tmp / "fake-docker").glob("containers.json")
-                                                     if json.loads(c.read_text())], said
+                                                     if [one for one in json.loads(c.read_text()) if one["Name"].startswith("/sandbox-")]], said
     assert all(command in said for command in where_to_look("credentials")) and "systemctl --user" not in said, f"SVC-08: {said}"
     where = address_of(sb.home, "credentials")
     assert shown(where) in said, f"SVC-08: the address is not named: {said}"

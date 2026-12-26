@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from acceptance.services import DATA, Executor, Hold, address_of, ask, close_run, let_go, open_run, until
+from acceptance.services import DATA, SANDBOX, Executor, Hold, address_of, ask, close_run, let_go, open_run, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -22,7 +22,11 @@ SLOW = 15  # seconds a slow machine has beyond a limit
 
 
 def is_open(home, run, name=DATA) -> bool:
-    """Whether the run is open: its plugin's request is refused where it is not (SVC-31)."""
+    """Whether the run is open: its plugin's request is refused where it is not (SVC-31); the sandbox service says it of the plugins the run started with (WEB-305)."""
+    if name == SANDBOX[1]:
+        said = ask(home, "run_plugins", {"run": run}, name=name)
+        assert "ok" in said, said
+        return said["ok"] is not None
     said = ask(home, "list", {"scope": "run"}, f"plugin:p@{run}", name)
     assert "ok" in said or said["error"]["kind"] == "refused", said
     return "ok" in said
@@ -31,16 +35,16 @@ def is_open(home, run, name=DATA) -> bool:
 class Watched(threading.Thread):
     """When the run `run` was last seen open (the request's start), and first seen closed (its end)."""
 
-    def __init__(self, home, run, within: float):
+    def __init__(self, home, run, within: float, name=DATA):
         super().__init__(daemon=True)
-        self.home, self.of, self.within, self.last_open, self.closed = home, run, within, None, None
+        self.home, self.of, self.name, self.within, self.last_open, self.closed = home, run, name, within, None, None
         self.start()
 
     def run(self):
         end = time.monotonic() + self.within
         while time.monotonic() < end:
             asked = time.monotonic()
-            if not is_open(self.home, self.of):
+            if not is_open(self.home, self.of, self.name):
                 self.closed = time.monotonic()
                 return
             self.last_open = asked
@@ -48,7 +52,8 @@ class Watched(threading.Thread):
 
 
 def opened(home, run, hold=True, name=DATA):
-    said = open_run(home, run, {"HOME": str(home)}, name, hold=hold)
+    more = {"agent": "mine", "plugins": []} if name == SANDBOX[1] else {}
+    said = open_run(home, run, {"HOME": str(home), "RUN_ID": run[:6], "ENABLED_PLUGINS": "p"}, name, hold=hold, **more)
     assert "ok" in said, f"open_run {run}: {said}"
 
 
@@ -135,25 +140,29 @@ def test_SVC_77_a_run_held_is_not_opened_again_and_one_nobody_holds_is_closed_an
 
 # --- SVC-37 --------------------------------------------------------------------------------------------------
 
-def test_SVC_37_a_daemon_that_starts_again_waits_30_s_for_each_runs_process_to_take_hold(data):
+@pytest.mark.parametrize("name, wait", [(DATA, 90), (SANDBOX[1], 30)], ids=["the plugin data service", "the sandbox service"])
+def test_SVC_37_a_daemon_that_starts_again_waits_for_each_runs_process_to_take_hold(request, name, wait):
     """SVC-37: two runs open as the daemon is killed; started again, it has taken back both; one is taken hold of again
-    and stays open, the other is closed 30 s after the start, not sooner, though 10 s without a hold close a run
-    otherwise (SVC-34)."""
-    home = data.home
+    and stays open, the other is closed, though 10 s without a hold close a run otherwise (SVC-34): 90 s after the start of a service that the run reaches only once the sandbox service has connected it (NET-06), and 30 s after the sandbox service's own; not sooner."""
+    d = request.getfixturevalue("sandbox" if name == SANDBOX[1] else "data")
+    home = d.home
+
+    def there(run: str) -> bool:
+        return is_open(home, run, name)
     for run in (HELD, NEVER):
-        opened(home, run)
-    data.kill()
+        opened(home, run, name=name)
+    d.kill()
     for run in (HELD, NEVER):
-        let_go(home, run, DATA)
+        let_go(home, run, name)
     before = time.monotonic()
-    data.start()
-    watched = Watched(home, NEVER, 30 + SLOW + 5)
-    held = Hold(home, HELD, DATA).ok()
+    d.start()
+    watched = Watched(home, NEVER, wait + SLOW + 5, name)
+    held = Hold(home, HELD, name).ok()
     try:
         watched.join()
         assert watched.closed is not None, "SVC-37: a run nothing took hold of is still open"
-        assert watched.closed - before >= 29.9, f"SVC-37: closed {watched.closed - before:.1f} s after the start"
-        assert is_open(home, HELD), "SVC-37: the run held again was closed"
+        assert watched.closed - before >= wait - 0.1, f"SVC-37: closed {watched.closed - before:.1f} s after the start"
+        assert there(HELD), "SVC-37: the run held again was closed"
     finally:
         held.let_go()
 

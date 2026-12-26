@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from support.harness import REPO
+from acceptance.services import started_in
 
 from acceptance import bridge
 
@@ -25,7 +26,7 @@ def chat(board):
     notes = sandbox / "bridge.notes"
     # What a session's process is there (runs.command()): the bridge, whatever its arguments.
     main = sandbox / "src/interfaces/driver/host/__main__.py"
-    main.write_text(f"#!{sys.executable}\nimport os\nos.execv({sys.executable!r}, [{sys.executable!r}, '-I', {str(REPO / 'tests/acceptance/bridge.py')!r}, {str(notes)!r}, '{{}}'])\n")
+    main.write_text(f"#!{sys.executable}\nimport os\nos.execv({sys.executable!r}, [{sys.executable!r}, '-I', {str(REPO / 'tests/acceptance/bridge.py')!r}, {str(notes)!r}])\n")
     s = board.resume()
     tab = board.context.new_page()
     tab.goto(f"{board.base.rstrip('/')}/chat#{s['id']}")
@@ -120,7 +121,7 @@ def test_SBX_52_WEB_333_a_message_not_delivered_is_shown_so_in_the_chat_after_a_
     chat.says("end", "0")
     chat.wait_for_selector("text=Session ended", timeout=30_000)
     [before] = [s for s in asked("list") if s["ui"] == "chat"]
-    terminal = asked("start", argv=[sys.executable, "-c", "print('up')"], cwd=str(home), ui="terminal", run_id=before["run_id"], key=before["key"], meta=before["meta"], size=[24, 80])["session"]
+    terminal = asked("start", argv=[sys.executable, "-c", "print('up')"], **started_in(home, home), ui="terminal", run_id=before["run_id"], key=before["key"], meta=before["meta"], size=[24, 80])["session"]
     assert until(lambda: asked("get", id=terminal["id"])["exit"] is not None, 20), "the check itself: the terminal session goes on"
 
 

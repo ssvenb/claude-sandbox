@@ -137,16 +137,26 @@ sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$n
 sysbox_failed() { if [ -n "$SYSBOX_VERSION" ]; then die "$1"; else warn "$1"; fi; }
 # dpkg calls 0.7.1 "0.7.1.linux"; with no pin, any Sysbox will do.
 sysbox_state=
-read -r sysbox_installed sysbox_state < <(dpkg-query -W -f='${Version} ${db:Status-Status}\n' sysbox-ce 2>/dev/null) || true
+# A package whose first unpacking was cut short has no version yet: apart by a character that neither has.
+IFS='|' read -r sysbox_installed sysbox_state < <(dpkg-query -W -f='${Version}|${db:Status-Status}\n' sysbox-ce 2>/dev/null) || true
 case $sysbox_state in not-installed|config-files) sysbox_installed='' sysbox_state='' ;; esac
-# Unpacked and not configured, as a package whose scripts fail is left: its programs are there, and Docker is not told of them.
+# Begun and not finished, as a package whose scripts fail or whose installation or removal was killed is left: its programs may be there, and
+# Docker is not told of them.
 sysbox_whole() { [ -z "$sysbox_state" ] || [ "$sysbox_state" = installed ]; }
+# What dpkg has of it out of the way of the one to be installed: Sysbox upgrades by removing the old package first (its install-package.md).
+# One that was only begun apt does not remove: dpkg itself does, as far as it came, though it wants it reinstalled first. What else a run of dpkg's
+# that was killed left to do, notes of its own among it, apt would ask the user to finish (INST-153).
+sysbox_removed() {
+  sysbox_whole || dpkg --remove --force-remove-reinstreq sysbox-ce || return 1
+  if ! sysbox_whole || compgen -G '/var/lib/dpkg/updates/[0-9]*' >/dev/null; then dpkg --configure -a || return 1; fi
+  ! sysbox_whole || [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce
+}
 sysbox_pinned() { [ -z "$SYSBOX_VERSION" ] || [ "$sysbox_installed" = "$SYSBOX_VERSION.linux" ]; }
 if have sysbox-runc && sysbox_whole && sysbox_pinned && sysbox_registered; then ok sysbox-runc
 elif have sysbox-runc && sysbox_whole && sysbox_pinned; then
   warn "sysbox-runc is installed but Docker does not list it as a runtime: restart Docker (systemctl restart docker) once no containers run."
 else
-  if ! sysbox_whole; then why="Sysbox $sysbox_installed is only half installed (dpkg: $sysbox_state), as an attempt that failed left it"
+  if ! sysbox_whole; then why="Sysbox${sysbox_installed:+ $sysbox_installed} is only half installed (dpkg: $sysbox_state), as an attempt that failed or was cut short left it"
   elif have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
   else why="sysbox-runc is missing"; fi
   if ! have dpkg; then
@@ -174,8 +184,7 @@ else
     elif ! make_way; then
       rm -rf "$tmp"
       warn "$why, and installing it restarts Docker: containers are running, so Sysbox is left as it is; stop them (docker ps) and run this again."
-    # Sysbox upgrades by removing the old package first (its install-package.md).
-    elif chmod 644 "$tmp/sysbox.deb" && { [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce; } \
+    elif chmod 644 "$tmp/sysbox.deb" && sysbox_removed \
         && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
       rm -rf "$tmp"
       ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
@@ -232,6 +241,16 @@ else
   if [ -n "$before" ] && [ "$before" != "$(id -u "$USER_NAME")" ]; then
     whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
     warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
+  fi
+  # The sessions of a broker of before the services' stack hang on their connection to it: they end as it is restarted below (INST-155).
+  if [ -e "$broker_dir/broker.py" ] && [ ! -e "$broker_dir/stack.py" ]; then
+    lost="the running sessions end now, as Docker's broker is restarted, and what their agents have not pushed from /workspace is lost"
+    if names=$(docker ps --filter label=claude-sandbox.owner --format '{{.Names}}' 2>/dev/null); then
+      runs=$(sed -nE 's/^sandbox-([0-9a-f]{6})$/\1/p' <<<"$names" | paste -sd ' ')
+      [ -z "$runs" ] || warn "$lost: $runs. Each can be resumed once ./install.sh is through."
+    else
+      warn "$lost. Docker does not say which containers run, so which sessions run cannot be told."
+    fi
   fi
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
   # There from the first file that changes until systemd has all of it: what a run that was cut short in between wrote is as good as new to the next.
@@ -299,7 +318,7 @@ UNIT
 [Unit]
 Description=claude-sandbox's services, for $USER_NAME
 Requires=docker.service
-After=docker.service remote-fs.target
+After=docker.service remote-fs.target claude-sandbox-broker.socket
 
 [Service]
 Type=oneshot

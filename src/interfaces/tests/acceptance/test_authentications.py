@@ -21,7 +21,7 @@ import pytest
 from support.harness import REPO, FakeDocker
 from support.plugins import view_env, view_of
 
-from acceptance.services import ENVIRONMENT, settings_of
+from acceptance.services import agents_creates, ENVIRONMENT, settings_of
 from interfaces.driver.host import views
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -78,7 +78,7 @@ class Done:
         self.returncode, self.said = proc.returncode, proc.stdout + proc.stderr
         lines = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         self.seen = {line["plugin"]: line["env"] for line in lines}
-        self.created = any(c[0] == "create" for c in calls)
+        self.created = bool(agents_creates(calls))
 
     def ok(self) -> "Done":
         assert self.returncode == 0, f"exit {self.returncode}:\n{self.said}"
@@ -461,7 +461,7 @@ def test_AUTH_19_AUTH_02_the_vpn_plugin_reads_its_entry_from_the_authentication_
         done = subprocess.run([sys.executable, str(authed.checkout / "src/interfaces/driver/host/__main__.py")], cwd=sb.cwd,
                               env=sb._env({"SANDBOX_AUTH_FILE": str(decoy)}), capture_output=True, text=True, timeout=120)
         said = f"exit {done.returncode}:\n{done.stdout}{done.stderr}"
-        creates = [c[2] for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"]
+        creates = [c[2] for c in agents_creates(FakeDocker(sb.tmp / "fake-docker").calls())]
         assert creates, said
         assert not home.requests and not elsewhere.requests, "the vpn plugin read another authentication file"
         # The run's setup key, minted with the settings directory's PAT (and deleted at its end, NB-05).

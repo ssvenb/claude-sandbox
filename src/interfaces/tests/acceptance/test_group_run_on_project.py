@@ -16,7 +16,7 @@ REPO_P = "https://example.com/o/p.git"
 REPO_Q = "https://example.com/o/q.git"
 
 # A provider plugin of the test's own (PLG-56): it provides forge.create-branch, records each call
-# (its argument, and how many containers the stand-in docker had created by then) in CALLS, and
+# (its argument, and how many agents' containers, `sandbox-<RUN_ID>`, the stand-in docker had created by then) in CALLS, and
 # answers what ANSWER holds: {"raise": message} raises, anything else is its answer.
 FORGER = """
 import json, os
@@ -24,7 +24,7 @@ CALLS, ANSWER, DOCKER = {calls!r}, {answer!r}, {docker!r}
 
 def created():
     try:
-        return sum(1 for line in open(DOCKER) if json.loads(line)[0] == "create")
+        return sum(1 for line in open(DOCKER) if json.loads(line)[0] == "create" and json.loads(line)[1].startswith("sandbox-"))
     except OSError:
         return 0
 

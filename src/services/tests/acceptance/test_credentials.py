@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import signal
-import subprocess
 import time
 from pathlib import Path
 
@@ -36,8 +35,7 @@ def job_identity():
     tok = os.environ.get("SANDBOX_SERVICE_TOKEN", "")
     cmdline = open("/proc/self/cmdline", "rb").read().decode(errors="replace")
     return {"token": tok, "identity": tok.rsplit(".", 1)[0] if tok else None,
-            "token_on_command_line": bool(tok) and tok.rsplit(".", 1)[-1] in cmdline,
-            "cgroup": open("/proc/self/cgroup").read().strip()}
+            "token_on_command_line": bool(tok) and tok.rsplit(".", 1)[-1] in cmdline}
 '''
 
 
@@ -483,7 +481,7 @@ def test_SVC_37_a_daemon_started_again_takes_back_a_run_whose_process_runs(cred)
 
 def test_SVC_37_a_daemon_started_again_closes_a_run_whose_process_ended_meanwhile(cred):
     """SVC-37, SVC-35: the daemon down while the run's process ends: started again, it closes the run once nothing has
-    held it for 30 s."""
+    held it for 90 s, and no sooner: the run may reach it only once the sandbox service has connected it (NET-06)."""
     assert cred.service is not None and cred.service.daemon is not None, \
         "SVC-02: no credentials service's daemon in this checkout (src/services/credentials/service.json)"
     proc, hold, source = held(cred)
@@ -491,41 +489,12 @@ def test_SVC_37_a_daemon_started_again_closes_a_run_whose_process_ended_meanwhil
         daemon = cred.service.daemon
         daemon.kill()
         end(proc)
+        before = time.monotonic()
         daemon.start()
-        assert until(lambda: not source.exists(), 60, 0.5), f"SVC-37: {source} is still there"
+        assert until(lambda: not source.exists(), 150, 0.5), f"SVC-37: {source} is still there"
+        assert time.monotonic() - before >= 89.9, f"SVC-37: closed {time.monotonic() - before:.1f} s after the start"
     finally:
         hold.touch()
-
-
-# --- SVC-38 ----------------------------------------------------------------------------------------
-
-def user_manager() -> bool:
-    env = {**os.environ}
-    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    try:
-        return subprocess.run(["systemctl", "--user", "is-system-running"], env=env, capture_output=True,
-                              timeout=10).returncode in (0, 1) and Path(env["XDG_RUNTIME_DIR"], "systemd").exists()
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-def test_SVC_38_a_mint_job_runs_in_a_systemd_scope_of_its_own_outside_the_daemons(cred):
-    """SVC-38: the daemon starts each job in a systemd scope of its own, outside its own cgroup, so that
-    a stop or restart of its unit ends no job. Needs a systemd user manager (CI's runner has one)."""
-    if not user_manager():
-        if os.environ.get("CI"):
-            pytest.fail("no systemd user manager on CI's runner")
-        pytest.skip("no systemd user manager here")
-    if cred.service is not None:
-        cred.service.extra.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    cred.plugin("minter", MINTER)
-    done = cred.ok(cred("minter", RUN_VAR="xyz"))
-    mints = entries(done, "mint")
-    assert mints, "never minted"
-    daemon_cgroup = Path(f"/proc/{cred.service.daemon.proc.pid}/cgroup").read_text().strip() \
-        if cred.service and cred.service.daemon and cred.service.daemon.proc else ""
-    assert mints[0]["cgroup"] != daemon_cgroup and mints[0]["cgroup"].endswith(".scope"), \
-        f"SVC-38: the mint's cgroup {mints[0]['cgroup']!r} is no scope of its own (the daemon's: {daemon_cgroup!r})"
 
 
 # --- CRED-11: token providers as jobs ----------------------------------------------------------------

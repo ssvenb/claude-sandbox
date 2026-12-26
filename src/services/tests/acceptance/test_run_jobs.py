@@ -2,6 +2,7 @@
 SVC-76, SVC-78; SBX-20, SBX-26; SECURITY.md: SVC-32, SEC-29, SEC-81), as a session starts it: conftest.py's `cred`, a
 checkout of the test's own whose plugins do and log what each test needs, HOME's services and the user's executor
 (acceptance/services.py). What the run's hooks do in their job otherwise is in test_sandbox_service.py."""
+import contextlib
 import json
 import os
 import signal
@@ -14,7 +15,7 @@ import pytest
 
 from support.harness import FakeDocker
 
-from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, Daemon, StandIn, alive, hand_docker, kill_each, needs_services, token, until
+from acceptance.services import EXECUTOR, KEY, SANDBOX, STATE, StandIn, agents_container, alive, hand_docker, kill_each, needs_services, token, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -92,9 +93,8 @@ def register(api):
 
 
 def test_JOB_02_SVC_32_a_runs_executor_is_its_own_started_with_its_token_and_ends_with_the_run(cred):
-    """JOB-02: the run's hooks run under a job executor of the run's, no other run's nor the user's, which the sandbox
-    service started with the token of executor@<run>; SVC-32: in its environment, not on its command line, nor any other
-    token; no hook finds one in its environment; once the run is over the executor has ended."""
+    """JOB-02, SBX-32: the run's hooks run under a job executor of the run's, no other run's nor the user's, in a container that the sandbox service started for it alone; SVC-32, SEC-116: it is handed the token of executor@<run> as `token` of the secret mounted at
+    /run/claude-sandbox, not on its command line, nor in the container's definition, which whoever may ask Docker reads; no hook finds one in its environment; once the run is over the executor has ended."""
     cred.plugin("logger", LOGGER)
     proc = started(cred, "logger")
     try:
@@ -102,11 +102,13 @@ def test_JOB_02_SVC_32_a_runs_executor_is_its_own_started_with_its_token_and_end
         pid = executor_of(start)
         assert pid != cred.service.executor.proc.pid, "JOB-01: a run's job under the user's executor"
         argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode()
-        environ = Path(f"/proc/{pid}/environ").read_bytes().decode().split("\0")
-        [held] = [e.partition("=")[2] for e in environ if e.startswith("SANDBOX_SERVICE_TOKEN=")]
+        made = [c for c in FakeDocker(cred.sb.tmp / "fake-docker").created() if c["name"].startswith("claude-sandbox-executor-")]
+        assert len(made) == 1, f"SBX-32: the run's executor has {len(made)} containers of its own"
+        [secret] = [b.split(":")[0] for b in made[0]["HostConfig"]["Binds"] if b.split(":")[1] == "/run/claude-sandbox"]
+        held = (Path(secret) / "token").read_text().strip()
         identity = held.rpartition(".")[0]
         assert identity.startswith(f"executor@{cred.sb.env['RUN_ID']}-") and held == token(cred.sb.home, identity), identity
-        assert held.rpartition(".")[2] not in argv, "SVC-32: the token is on the executor's command line"
+        assert held.rpartition(".")[2] not in argv + json.dumps(made), "SVC-32: the token is on the executor's command line, or in its container's definition"
         assert start["tokens"] == [], "SVC-32, SEC-81: a hook finds a token in its environment"
         ended(proc)
         assert until(lambda: not alive(pid) and not alive(start["pid"]), 30), "JOB-02: the run's executor outlives the run"
@@ -206,22 +208,19 @@ def start(run):
 '''
 
 
-def test_JOB_12_a_run_whose_executor_is_gone_for_10_s_before_its_container_stops_saying_its_job_ended(cred):
-    """JOB-12: the run's executor killed while a host stage runs: 10 s on the sandbox service takes the job as ended, and the
-    run stops with an error message that says so, exit status 1, before its container starts."""
+def test_JOB_12_SBX_34_a_run_whose_executor_is_gone_before_its_container_stops_saying_its_job_ended(cred):
+    """JOB-12, SBX-34: the run's executor killed while a host stage runs: the sandbox service takes the job as ended, and the
+    run stops with an error message that says so, exit status 1, before its agent's container starts."""
     cred.plugin("hangs", HANGS)
     proc = cred("hangs", popen=True)
     try:
         assert until(lambda: entries(cred, "start") or proc.poll() is not None, 90) and proc.poll() is None, "the hook never ran"
         [start] = entries(cred, "start")
         os.kill(executor_of(start), signal.SIGKILL)
-        killed = time.monotonic()
         out, err = proc.communicate(timeout=90)
-        took = time.monotonic() - killed
         assert proc.returncode == 1, f"JOB-12: exit {proc.returncode}\n{out}\n{err}"
         assert "job ended" in out + err, f"JOB-12: not said that its job ended:\n{out}\n{err}"
         assert not cred.finished(subprocess.CompletedProcess(proc.args, 1, out, err)).created, "JOB-12: the container was started"
-        assert took >= 9, f"JOB-12: taken as ended after {took:.1f} s"
     finally:
         over(proc)
         kill_each(*(e["pid"] for e in entries(cred, "start")))
@@ -233,7 +232,7 @@ def test_JOB_13_JOB_12_an_executor_let_go_on_after_its_job_was_taken_as_ended_en
     """JOB-13, JOB-12, JOB-14: the run's executor stopped (SIGSTOP, as a machine that sleeps) while a host stage runs, and the
     sandbox service's daemon started again, so that the executor holds no connection to it (one that is merely stopped still
     holds the one it has: the kernel answers for it): 30 s on the job is taken as ended and the run stops, saying so; the
-    executor let go on is refused: it ends, and the run's job with it."""
+    executor, let go on where its container is there still (SBX-33 removes it), is refused: it ends, and the run's job with it."""
     cred.plugin("hangs", HANGS)
     proc = cred("hangs", popen=True)
     executor = None
@@ -246,8 +245,8 @@ def test_JOB_13_JOB_12_an_executor_let_go_on_after_its_job_was_taken_as_ended_en
         cred.service.sandbox.start()
         out, err = proc.communicate(timeout=120)
         assert proc.returncode == 1 and "job ended" in out + err, f"JOB-12: exit {proc.returncode}\n{out}\n{err}"
-        assert alive(executor), "the stopped executor is gone before it was let go on"
-        os.kill(executor, signal.SIGCONT)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(executor, signal.SIGCONT)
         assert until(lambda: not alive(executor), 40), "JOB-13: the executor whose job was taken as ended runs on"
         assert until(lambda: not alive(start["pid"]), 20), "JOB-13: the run's job outlives its executor"
     finally:
@@ -519,7 +518,7 @@ def test_INST_147_a_second_run_of_a_run_id_is_refused_before_the_first_has_a_con
     two.reached("start", "first", first)
     if while_ == "its-image-is-built":
         assert until(lambda: (tmp / "building").exists() or first.poll() is not None, 60) and first.poll() is None, "the first run's image is never built"
-    assert not [c for c in docker.calls() if c[0] == "create"], "the check itself: the first run's container is made already"
+    assert not [c for c in docker.calls("create") if c[1] == agents_container(two.cred.sb.env["RUN_ID"])], "the check itself: the first run's agent's container is made already"
     built = len([c for c in docker.calls() if c[0] == "build"])
     second = two.go("second")
     out, err = second.communicate(timeout=60)
@@ -596,7 +595,7 @@ def tidy(run):
 
 def test_SVC_76_SVC_78_a_run_takes_hold_again_and_goes_on_with_a_warning_where_a_service_lost_it(cred):
     """SVC-76: every service the run was opened on is killed and started again: the run's process takes hold of the run on
-    each within its 30 s (SVC-37): 40 s later the run's credentials are there, and its hooks reach its data; SVC-78: but for
+    each within its 30 s, or 90 s (SVC-37): 100 s later the run's credentials are there, and its hooks reach its data; SVC-78: but for
     one service that comes back without the run (its state gone): the run's user is warned, the service named, and the
     run goes on to its end, exit status 0."""
     cred.plugin("data", DATA)
@@ -614,7 +613,7 @@ def test_SVC_76_SVC_78_a_run_takes_hold_again_and_goes_on_with_a_warning_where_a
             d.start()
         assert until(lambda: [line for line, _ in err.lines if "agent" in line and "service" in line], 30), \
             f"SVC-78: no warning names the agent service: {[line for line, _ in err.lines]}"
-        time.sleep(40)  # past the 30 s in which a service waits for a run's process (SVC-37)
+        time.sleep(100)  # past the 90 s in which a service waits for a run's process (SVC-37)
         assert proc.poll() is None, "SVC-78: the run stopped"
         assert folder.is_dir(), "SVC-76: the credentials service closed the run"
         warned = [line for line, _ in err.lines if "service" in line and "ended" in line]
@@ -638,25 +637,3 @@ def test_SEC_101_a_run_and_its_jobs_need_no_service_key(cred):
     done = cred("data")
     assert done.returncode == 0, f"SEC-101: exit {done.returncode}\n{done.said}"
     assert [e.get("got") for e in done.log if e["what"] == "exit"] == ["kept"], done.log
-
-
-def test_SVC_38_the_runs_executor_is_in_a_systemd_scope_of_its_own(cred):
-    """SVC-38, JOB-02: the run's executor, and the run's job under it, in a systemd scope outside the sandbox daemon's cgroup.
-    Needs a systemd user manager (CI's runner has one)."""
-    from support.harness import load
-    helpers = load("src/services/tests/acceptance/test_sandbox_service.py")
-    helpers.needs_user_manager()
-    needs_services()
-    cred.service.extra.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    cred.service.sandbox.stop()
-    cred.service.sandbox = Daemon(cred.sb.home, cred.sb._env(cred.service.extra), name=SANDBOX[1], folder=SANDBOX[0], root=cred.copy.root).start()
-    cred.plugin("logger", LOGGER)
-    proc = started(cred, "logger")
-    try:
-        [start] = entries(cred, "start")
-        mine, theirs = helpers.cgroup(executor_of(start)), helpers.cgroup(cred.service.sandbox.proc.pid)
-        assert mine != theirs and mine.endswith(".scope"), f"SVC-38: the executor's cgroup {mine!r}, the daemon's {theirs!r}"
-        assert helpers.cgroup(start["pid"]) == mine, "SVC-38: the run's job is in another cgroup than its executor"
-        ended(proc)
-    finally:
-        over(proc)

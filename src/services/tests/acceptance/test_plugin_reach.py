@@ -98,15 +98,16 @@ def not_its_own(port) -> dict:
     sockets, run = own["its socket's"], state / "sessions/runs" / rt.RUN
     volume = port.have("plugin_volume", {"name": "data"})
     assert volume == f"plugin/p/{RUN_ID}/data"
-    inside, outside = sockets / "way-out", home / "way-in"  # links, both of the plugin's making: a hook runs as the user until part 4.3b2
+    inside, outside = sockets / "way-out", home / "way-in"  # links, both of the plugin's making, as its hook could make the first
     inside.symlink_to(home)
     outside.symlink_to(sockets)
     routes = state / f"credproxy/runs/{rt.RUN}"  # of a route set `sandbox` and `siblings` alone are the run's to have
     (routes / "net/routes.json").write_text("{}")
     page = made(run / "pages/p/socket")
     (page.parent / "log").write_text("")
+    logs = made(run / "page-logs/p")  # where a page server's log lies: beside `pages`, which the run's code can write to
     made(state / f"credproxy/runs/{rt.RUN}/net/of-mine")
-    beside = {"the directory of its sockets' directories": sockets.parent, "that of its page servers": run / "pages", "a page server's, whose log lies there": page.parent, "a page server's log": page.parent / "log",
+    beside = {"the directory of its sockets' directories": sockets.parent, "that of its page servers": run / "pages", "the directory of a page server's": page.parent, "a file beside a page server's socket's directory": page.parent / "log", "the page servers' logs": logs,
               "its route sets' own": routes, "a route set's own": routes / "net", "the proxy's file of its routes": routes / "net/routes.json", "another directory of a route set": routes / "net/of-mine",
               "beside its sockets": made(run / "sockets-of-mine"), "beside its route sets": made(state / f"credproxy/runs/{rt.RUN}-2"), "beside its delegation directory": made(state / f"delegation/run-{rt.RUN}0")}
     return {
@@ -224,9 +225,28 @@ def test_SBX_50_what_plugin_spec_answered_is_mounted_and_nothing_beside_it(port)
     untouched(port, before, "SBX-50")
 
 
+def test_SBX_50_a_route_sets_and_the_delegation_services_directories_go_by_the_path_as_written_alone(port):
+    """SBX-50, from part 4.3b2 on: the sandbox service's container has neither the credential proxy's directory nor the delegation service's: a container with `sandbox` or `siblings` of a route set of the run mounted, or the run's directory of the delegation service, is asked of Docker though the service finds nothing
+    there (what is not there the broker refuses, SEC-118); of another run's, of a neighbour or by `..` it is refused as ever; and one of the run's own sockets' directories, which it does have, only where it is there."""
+    state = port.sb.home / STATE
+    port.call("pass_socket", {"name": "s", "container_dir": "/run/s"}, "plugin:q")
+    for n, path in enumerate((f"credproxy/runs/{rt.RUN}/net/sandbox", f"credproxy/runs/{rt.RUN}/net/siblings", f"delegation/run-{rt.RUN}")):
+        assert not (state / path).exists(), "the check itself: it is there"
+        name = f"claude-sandbox-written-{n}"
+        started(port, "register_container", {"name": name, "image": IMAGE, "mounts": [{"source": {"host_path": str(state / path)}, "target": "/m", "readonly": True}]})
+        made_ = [c for c in port.docker.calls("create") if c[1] == name]
+        assert made_ and f"{state / path}:/m:ro" in made_[0][2]["HostConfig"]["Binds"], f"SBX-50: {path}, which the service does not see, was not asked of Docker"
+    before = port.asked()
+    for path in (f"credproxy/runs/{OTHER}/net/sandbox", f"credproxy/runs/{rt.RUN}/net/routes.json", f"credproxy/runs/{rt.RUN}/net", f"credproxy/runs/{rt.RUN}/net/sandbox/../../../{OTHER}/net/sandbox", f"delegation/run-{OTHER}", f"delegation/run-{rt.RUN}0",
+                 f"sessions/runs/{rt.RUN}/sockets/99"):
+        said = started(port, "register_container", {"name": "claude-sandbox-written", "image": IMAGE, "mounts": [{"source": {"host_path": str(state / path) if ".." not in path else f"{state}/{path}"}, "target": "/m", "readonly": True}]})
+        assert refused(said, path), f"SBX-50: {path}: {said}"
+    untouched(port, before, "SBX-50")
+
+
 @pytest.mark.parametrize("home", ["a short HOME", "a long HOME"])
 def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_holds_it(tmp_path, home):
-    """SBX-50, SBX-23: a page server's socket lies in `…/pages`, or, where that path is too long for a socket's address, in a short directory in /tmp that the service made for it: its plugin registers a container with
+    """SBX-50, SBX-23: a page server's socket lies in the run's `…/pages`, also where that path is too long for a socket's address, and never in /tmp, which another container has not (ARCHITECTURE.md, Between 4.3b2 and 4.4): its plugin registers a container with
     the directory mounted, as VS Code's does, and is refused the directory above, and another in /tmp."""
     folder = Path(tempfile.mkdtemp(prefix="ph-", dir="/tmp")) if home == "a short HOME" else made(tmp_path / ("a-long-way-" * 9))
     port = rt.Port(folder)
@@ -238,7 +258,7 @@ def test_SBX_50_SBX_23_a_page_server_mounts_its_sockets_directory_and_not_what_h
             job = executor.job()
             assert job["kind"] == "page-server", job
             directory = os.path.dirname(json.loads(job["input"])["socket"])
-            assert os.path.isdir(directory) and Path(directory).is_relative_to(port.sb.home) == (home == "a short HOME"), f"the check itself: {home}: {job}"
+            assert os.path.isdir(directory) and Path(directory).is_relative_to(port.sb.home / STATE / "sessions/runs" / rt.RUN / "pages"), f"SBX-50: with {home} the socket lies in {directory}"
 
             def asked(source: str):
                 return started(port, "register_container", {"name": "claude-sandbox-page", "image": IMAGE, "mounts": [{"source": {"host_path": source}, "target": source, "readonly": False}]})
@@ -500,7 +520,7 @@ def test_SBX_46_a_hook_that_asks_for_its_agents_name_is_refused_and_the_run_star
     name = f"sandbox-{cred.sb.env['RUN_ID']}"
     assert len(done.log) == 2 and all(e.get("kind") == "refused" and name in e["text"] for e in done.log), f"SBX-46: {done.log}\n{done.said[-1500:]}"
     assert done.returncode == 0, f"SBX-46: the run failed for it: exit {done.returncode}\n{done.said[-2500:]}"
-    created = [b["name"] for b in rt.FakeDocker(cred.sb.tmp / "fake-docker").created()]
+    created = [b["name"] for b in rt.FakeDocker(cred.sb.tmp / "fake-docker").created() if not b["name"].startswith("claude-sandbox-executor-")]
     assert created == [name], f"SBX-46: {created}"
 
 

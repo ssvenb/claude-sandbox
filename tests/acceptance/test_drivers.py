@@ -23,7 +23,7 @@ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_de
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the services' aside (SVC-03)
+    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the user's executor's aside (JOB-03)
     assert sorted(c.split()[1] for c in calls(done, "hook ")) == ["a", "b"]
 
 

@@ -15,7 +15,7 @@ gcp-vm plugin (its token on --token-fd, SVC-32), which the plugin's exit hook re
 broker_ed25519, the broker's own (made on first start, kept for a resumed run), which the agent never
 sees, and agent_ed25519, the agent's, made anew for each VM it creates (VM-73); known_hosts, the VM's
 SSH host keys, learnt from its guest attributes before any login to it, which the broker's logins and
-the agent's `ssh vm` take alone (ssh reads the keys and known_hosts at the files the service keeps them
+the agent's `ssh vm` take alone (ssh reads the keys and known_hosts at the files the broker writes them
 in, DATA-04); its log, broker.log (VM-106); and broker.json, which says that the run has a broker (VM-72),
 as the plugin's own entry brokers/<RUN_ID> says to the brokers of other runs (VM-83). It writes no file on
 the host itself.
@@ -71,6 +71,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -258,12 +259,13 @@ class Compute:
 
 class Entries:
     """What the broker keeps (its keys, known_hosts): the run's entries in the plugin data service,
-    `data` the service as the run's gcp-vm plugin (DATA-02, DATA-04). get(key) its text or None;
-    put(key, text); remove(key); path(key) the file the service keeps it in (0600, DATA-12), for ssh,
-    which only reads it, or None."""
+    `data` the service as the run's gcp-vm plugin (DATA-02). get(key) its text or None;
+    put(key, text); remove(key); path(key) a file (0600) that holds it as it is now, for ssh, or None:
+    under the /tmp of the container the broker runs in, gone with the broker."""
 
     def __init__(self, data):
         self.data = data
+        self.folder = tempfile.TemporaryDirectory(prefix="gcp-vm-", dir="/tmp")
 
     def get(self, key: str) -> str | None:
         return self.data.get("run", key)
@@ -275,7 +277,15 @@ class Entries:
         self.data.remove("run", key)
 
     def path(self, key: str) -> str | None:
-        return self.data.path("run", key)
+        text = self.get(key)
+        if text is None:
+            return None
+        file = os.path.join(self.folder.name, key)
+        fd, new = tempfile.mkstemp(dir=self.folder.name)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(new, file)  # whole: an ssh that has just been started reads it
+        return file
 
 
 def ed25519_pair(keep, key: str, comment: str) -> tuple[str, bool]:

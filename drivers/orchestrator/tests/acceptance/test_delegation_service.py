@@ -47,6 +47,11 @@ ROLES = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}, "boss": orc
          "homelead": orchestrating("home"), "plugged": plugged("work")}
 
 
+def done(read) -> bool:
+    """Whether a new session is done with its task: idle, having said something. It is idle for a moment before as well, once it has started and has not taken its task yet."""
+    return read["session"]["status"] == "idle" and bool(read["session"]["said"])
+
+
 class Agent:
     """The orchestrator's agent: its MCP server on a run's socket."""
 
@@ -91,7 +96,7 @@ class Agent:
 
 
 @pytest.fixture
-def world(tmp_path, short_tmp, monkeypatch, request):
+def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
     """`world.open(run_id=…, role=…, roles=…, max_sessions=…)`: a run (group work) opened on HOME's
     delegation service by the driver and its socket served (ORC-61, ORC-216), and its agent (an
     Agent) on it; `world.close(run_id)` closes the socket as a run's host stage does at its end
@@ -105,13 +110,10 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     (tmp_path / "groups").mkdir()
     for g in ("work", "home"):
         (tmp_path / f"groups/{g}.json").write_text("{}")
-    docker = tmp_path / "bin/docker"
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
-    docker.chmod(0o755)
     home = short_tmp / "home"  # short: a run's socket under it (ORC-59) is a path the MCP server connects to
-    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
-    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    for name, value in docker_env.items():  # the services' Docker, in whose containers the runs' processes are (SBX-32)
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("PATH", f"{docker_env['PATH'].split(':')[0]}:/usr/bin:/bin")
     monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
@@ -121,7 +123,7 @@ def world(tmp_path, short_tmp, monkeypatch, request):
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
     # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
     # process of the sandbox starts one) where the checkout declares it.
-    daemon = service_daemon(home, SANDBOX, dict(os.environ))
+    daemon = service_daemon(home, SANDBOX, {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)})  # what the stand-in run goes by is in its container's environment
     if daemon is not None:
         request.addfinalizer(daemon.stop)
     # HOME's polling service, which a wait reads its projects' views from (ORC-97), as its unit has it
@@ -187,7 +189,7 @@ def raw(directory, line: bytes) -> dict:
 
 
 @pytest.fixture
-def served(short_tmp):
+def served(short_tmp, docker_env):
     """HOME's delegation service as its container starts it and orchestrator driver as its user unit does, each a
     process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
     needs_services()
@@ -195,7 +197,7 @@ def served(short_tmp):
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME", "SANDBOX_DELEGATION_DIR",
                                                              "XDG_STATE_HOME")}
-    env.update(HOME=str(home), CLAUDE_SANDBOX_BROKER="")
+    env.update(docker_env, HOME=str(home))
     host_environment(home, env)
     prepare(home, env)  # the service key (SVC-29)
     # HOME's session daemon, which the orchestrator driver uses (INST-142: it starts none): the sandbox
@@ -258,7 +260,7 @@ def test_ORC_57_read_session_returns_status_events_open_question_and_next(world)
     assert read["events"][0] == {"type": "user", "text": "ask which database"}  # from the first
     assert read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
     agent.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "SQLite"})
-    idle = agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    idle = agent.until(sid, done)
     assert idle["question"] is None
     later, _ = agent.tool("read_session", id=sid, after=read["next"])
     assert later["events"] and later["events"][-1] == idle["events"][-1]  # from `after` on
@@ -310,7 +312,7 @@ def test_ORC_65_ORC_73_resume_session_refuses_a_session_whose_role_now_orchestra
     work: its resume is refused, `roles` listing coder, and it stays ended."""
     agent = world.open(roles=["coder", "reviewer"])
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     (world.tmp / "roles.json").write_text(json.dumps({**ROLES, "coder": orchestrating("work")}))
     refusal, failed = agent.tool("resume_session", id=started["run_id"])
@@ -343,7 +345,7 @@ def test_ORC_65_start_and_resume_beyond_max_sessions_are_refused(world):
     """ORC-65: no more than maxSessions of its sessions running at once, by a start or a resume."""
     agent = world.open(max_sessions=1)
     first, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(first["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(first["id"], done)
     assert agent.tool("start_session", project="app", role="coder", task="two")[1]
     ended(agent, first["id"])
     second, failed = agent.tool("start_session", project="app", role="coder", task="two")
@@ -409,7 +411,7 @@ def test_ORC_71_the_sessions_it_started_keep_running_when_the_orchestrator_run_e
     exited, it failed); the sessions run on."""
     agent = world.open()
     started, _ = agent.tool("start_session", project="app", role="coder", task="hi")
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     world.close()
     time.sleep(1)
     assert world.held.get(started["id"])["exit"] is None
@@ -421,10 +423,10 @@ def test_ORC_72_ORC_80_a_resumed_orchestrator_lists_its_sessions_and_resumes_an_
     still runs is left as it is."""
     agent = world.open()
     gone, _ = agent.tool("start_session", project="app", role="coder", task="one")
-    agent.until(gone["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(gone["id"], done)
     ended(agent, gone["id"])
     running, _ = agent.tool("start_session", project="app", role="reviewer", task="two")
-    agent.until(running["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(running["id"], done)
     world.close()
 
     again = world.open()  # the same run, resumed
@@ -478,7 +480,7 @@ def answered(agent):
     """A new session's id, and a wait's answer that it changed (it is idle, and stays so): the next
     call is the first after that answer (ORC-112)."""
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     entries, failed = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert not failed and [(e["id"], e["status"]) for e in entries] == [(sid, "idle")], entries
     return sid, entries
@@ -533,11 +535,18 @@ def test_ORC_112_waits_sent_straight_after_one_another_get_the_previous_answer_a
     raise AssertionError("ORC-112: not the previous answer's entries at once: " + "; ".join(tries))
 
 
+def paced(world, seconds) -> None:
+    """The stand-in run takes `seconds` for each word it says. Its container has no variable of the run's (USR-02), so its program sets it."""
+    program = world.tmp / "paced.py"
+    program.write_text(f"import os, sys\nos.environ['STUB_PACE'] = '{seconds}'\nos.execv(sys.executable, [sys.executable, {str(STUB)!r}, *sys.argv[1:]])\n")
+    world.service.orchestrator.command([sys.executable, str(program)])
+
+
 def test_ORC_97_new_events_alone_do_not_end_a_wait(world):
     """ORC-97: a session that only has new events (tool calls, results, text) while its status stays
     `working`, with no new question and no pull request, does not count as changed: the wait runs to
     its timeout and answers []."""
-    world.env["STUB_PACE"] = "0.4"  # the stub's turn streams its events slowly, staying `working`
+    paced(world, 0.4)  # the stub's turn streams its events slowly, staying `working`
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="long work")[0]["id"]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
@@ -567,14 +576,14 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
     not end a wait; the change after it (to `idle`, once interrupted) still does (ORC-97)."""
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="look around")[0]["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     settled(agent, sid)
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")  # its "long" turn: working until interrupted
     changed, failed = agent.tool("wait_sessions", ids=[sid], timeout=2)
     assert (changed, failed) == ([], False), f"ORC-217: the working after send_message counted: {changed}"
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], \
         f"ORC-217: the change after the working must still count: {changed}"
@@ -583,7 +592,7 @@ def test_ORC_217_ORC_97_a_session_turning_working_after_send_message_is_no_chang
 def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_but_its_next_change_is(world):
     """ORC-217: after the orchestrator's answer_question, the session's change to `working` (while it
     says its reply) does not end a wait; its change to `idle` after does."""
-    world.env["STUB_PACE"] = "1"  # its reply to the answer streams over 3 s: working meanwhile
+    paced(world, 1)  # its reply to the answer streams over 3 s: working meanwhile
     agent = world.open()
     sid = agent.tool("start_session", project="app", role="coder", task="ask which database")[0]["id"]
     read = agent.until(sid, lambda r: r["session"]["status"] == "question" and r.get("question"), within=40)
@@ -595,7 +604,7 @@ def test_ORC_217_a_session_turning_working_after_answer_question_is_no_change_bu
     still = agent.tool("read_session", id=sid)[0]["session"]["status"]
     assert still == "working", "the reply ended before the wait: nothing tested"
     assert (changed, failed) == ([], False), f"ORC-217: the working after answer_question counted: {changed}"
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
 
@@ -606,7 +615,7 @@ def test_ORC_217_a_session_starting_after_resume_session_is_no_change_but_its_ne
     agent = world.open()
     started = agent.tool("start_session", project="app", role="coder", task="look around")[0]
     sid = started["id"]
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     ended(agent, sid)
     settled(agent, sid)
     (world.tmp / "hold").touch()
@@ -656,7 +665,7 @@ def during(agent, ids, timeout, change):
 
 def idle(agent, *sids):
     for s in sids:
-        agent.until(s, lambda r: r["session"]["status"] == "idle")
+        agent.until(s, done)
         settled(agent, s)
 
 
@@ -683,7 +692,7 @@ def test_ORC_98_ORC_217_an_answer_names_no_pull_request_nor_its_ci(world, ci):
     assert not agent.tool("send_message", id=sid, text="long work")[1]
     agent.until(sid, lambda r: r["session"]["status"] == "working")
     agent.tool("interrupt_session", id=sid)
-    agent.until(sid, lambda r: r["session"]["status"] == "idle")
+    agent.until(sid, done)
     changed, _ = agent.tool("wait_sessions", ids=[sid], timeout=5)
     assert [(c["id"], c["status"]) for c in changed] == [(sid, "idle")], changed
     assert set(changed[0]) == {"id", "run_id", "status", "next"}, \
@@ -784,7 +793,7 @@ def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socke
 def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_closes_the_others(served, tmp_path):
     """ORC-64, SVC-37: two runs opened; the service goes, one run's process ends meanwhile; started again,
     the service answers again on the socket of the run still going, whose process takes hold of it, in the directory its
-    container has mounted, and closes the other's, which nothing has held for 30 s."""
+    container has mounted, and closes the other's, which nothing has held within 90 s of the start (SVC-37)."""
     kept, lost = (served.driver.open(run, opening(tmp_path), max_sessions=1) for run in ("aaa111", "bbb222"))
     served.halt()
     for run in ("aaa111", "bbb222"):
@@ -794,7 +803,7 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
     try:
         answer = raw(kept, line("group"))
         assert answer.get("ok", {}).get("group") == "work", answer
-        assert waiting(lambda: not os.path.exists(os.path.join(lost, delegation.SOCKET)), 60, 0.5), \
+        assert waiting(lambda: not os.path.exists(os.path.join(lost, delegation.SOCKET)), 130, 0.5), \
             "ORC-64: the socket of the run whose process ended is still there"
         assert os.path.exists(os.path.join(kept, delegation.SOCKET)), "ORC-64: the socket of the run still going went too"
     finally:
@@ -805,9 +814,9 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
 
 RECORDER = """
 import json, os, sys
-with open(os.environ["ARGV_LOG"], "a") as log:
+with open({log!r}, "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-os.execv(sys.executable, [sys.executable, os.environ["ARGV_STUB"], *sys.argv[1:]])
+os.execv(sys.executable, [sys.executable, {stub!r}, *sys.argv[1:]])
 """
 
 
@@ -816,9 +825,8 @@ def argv(world):
     """The command line each session's run is started with (what run.sh is given), in order: a run
     is the stand-in still, which records its arguments first."""
     recorder = world.tmp / "recorder.py"
-    recorder.write_text(RECORDER)
     log = world.tmp / "argv.jsonl"
-    world.env.update(ARGV_LOG=str(log), ARGV_STUB=str(STUB))
+    recorder.write_text(RECORDER.format(log=str(log), stub=str(STUB)))
     world.service.orchestrator.command([sys.executable, str(recorder)])
 
     def lines():
@@ -918,7 +926,7 @@ def test_ORC_179_a_resumed_session_runs_with_its_base_and_target_again(world, ar
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed
@@ -936,7 +944,7 @@ def test_ORC_179_a_resumed_session_started_with_a_target_on_a_branch_keeps_its_t
     agent = world.open()
     started, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", target="lead/x")
     assert not failed, started
-    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    agent.until(started["id"], done)
     ended(agent, started["id"])
     resumed, failed = agent.tool("resume_session", id=started["run_id"])
     assert not failed, resumed

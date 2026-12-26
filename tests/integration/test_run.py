@@ -14,10 +14,11 @@ import sys
 import time
 
 import pytest
+from support import plans
 from support.harness import REPO, FakeDocker, host_environment
 from support.plugins import job, view_env, view_of
 
-from acceptance.services import ADDRESSES
+from acceptance.services import ADDRESSES, agents_creates
 
 from interfaces.driver.host import runs
 
@@ -60,10 +61,15 @@ def run_sh(sb, short_tmp):
 
 def calls(done, command):
     """Its docker calls of `command`; "run": the body of the sandbox's create, through Docker's API
-    (its start follows it)."""
+    (its start follows it), not those of the run's own containers (SBX-32)."""
     if command == "run":
-        return [c[2] for c in done.calls if c[0] == "create"]
+        return [c[2] for c in agents_creates(done.calls)]
     return [c for c in done.calls if c[0] == command]
+
+
+def makes(calls):
+    """Those of the calls that make, start or build something: the sandbox service looks at what there is on its own."""
+    return [c for c in calls if c[0] in ("create", "start", "build")]
 
 
 def env_of(create):
@@ -92,7 +98,7 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run
-    assert calls(done, "start") == [["start", f"{1:064x}"]]  # detached: what it prints is its log's (SBX-10, RTM-17)
+    assert [c for c in calls(done, "start") if c[-1] == plans.agents_id(done.calls)] == [["start", plans.agents_id(done.calls)]]  # detached: what it prints is its log's (SBX-10, RTM-17)
     # A network of its own, not Docker's shared bridge (NET-04), and publishes nothing.
     assert re.fullmatch(rf"cs-{os.getuid()}-\S+-out", run["HostConfig"]["NetworkMode"]) and run["HostConfig"]["PortBindings"] == {}
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
@@ -139,7 +145,7 @@ def test_run_sh_describes_no_project_any_more(sb, run_sh):
     """#255: a project's view is the polling service's alone; run.sh starts runs."""
     for args in (["--web"], ["--web-action", "dev-server", "close", "1"]):
         done = run_sh(*args)
-        assert done.returncode == 1 and f"Unknown argument: {args[0]}" in done.stderr and done.calls == []
+        assert done.returncode == 1 and f"Unknown argument: {args[0]}" in done.stderr and makes(done.calls) == []
 
 
 def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
@@ -149,7 +155,7 @@ def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
     assert said["live"] == [] and {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
     # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
     assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
-    assert FakeDocker(sb.tmp / "fake-docker").calls() == []
+    assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []
 
 
 def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
@@ -230,7 +236,8 @@ def test_a_hangup_cleans_up_though_the_container_goes_on(sb, run_sh, short_tmp):
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
         assert not any(os.path.exists(f) for f in route_sets)  # the stage's exit hooks stopped them
-        assert ["rm", "--force", f"{1:064x}"] in FakeDocker(sb.tmp / "fake-docker").calls()
+        did = FakeDocker(sb.tmp / "fake-docker").calls()
+        assert ["rm", "--force", plans.agents_id(did)] in did
     finally:
         if started.exists() and started.read_text().strip():
             try:
@@ -621,7 +628,7 @@ def test_the_view_composes_the_plugins_with_their_maps(sb, run_sh, mixed):
     assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
     assert seconds == {("lister", "pulls"): 60, ("tier", "listed"): 120, ("after", "listed"): 60}
-    assert FakeDocker(sb.tmp / "fake-docker").calls() == []
+    assert makes(FakeDocker(sb.tmp / "fake-docker").calls()) == []
 
 
 def test_an_action_runs_a_plugin_pys_action_and_says_what_failed(sb, run_sh, mixed):
@@ -682,7 +689,7 @@ import json, os, stat, sys
 from pathlib import Path
 out, *texts = sys.argv[1:]
 create = [json.loads(line) for line in open(os.environ["FAKE_DOCKER"] + "/calls.jsonl")]
-[body] = [c[2] for c in create if c[0] == "create"]
+[body] = [c[2] for c in create if c[0] == "create" and c[1].startswith("sandbox-")]
 found = {"files": 0, "naming it": [], "sockets": []}
 for bind in body["HostConfig"]["Binds"]:
     source = Path(bind.split(":")[0])

@@ -11,7 +11,7 @@ import threading
 
 import pytest
 from support.harness import REPO
-from acceptance.services import settings_of
+from acceptance.services import reachable, settings_of
 
 SA = "sandbox@proj.iam.gserviceaccount.com"
 
@@ -49,9 +49,9 @@ def google(sb):
         def log_message(self, *a):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = http.server.ThreadingHTTPServer((reachable(), 0), Handler)  # not on loopback, which no credential of a run may name (USR-14)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    google = type("Google", (), {"requests": [], "url": f"http://127.0.0.1:{server.server_port}"})()
+    google = type("Google", (), {"requests": [], "url": f"http://{reachable()}:{server.server_port}"})()
     yield google
     server.shutdown()
 

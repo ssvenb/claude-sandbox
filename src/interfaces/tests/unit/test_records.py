@@ -129,7 +129,7 @@ def test_SVC_69_records_that_cannot_be_asked_for_are_a_refusal_and_nothing_is_fo
     write(env, "0a0a0a", project="", deleted=True)
 
     def unanswered(self, *a, **k):
-        raise Error("failed", "the sandbox service does not answer: see systemctl --user status x")
+        raise Error("failed", "the sandbox service does not answer: see systemctl status x")
     monkeypatch.setattr(records_here, "_ask", unanswered)
     for ask in (lambda: records.record(env, "0a0a0a"), lambda: records.records(env), lambda: records.amend(env, "0a0a0a", lambda rec: None),
                 lambda: records.resumed(env, "0a0a0a"), lambda: records.delete_run(env, "0a0a0a"), lambda: records.sweep_deleted_runs(env, print)):

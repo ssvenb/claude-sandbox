@@ -94,7 +94,7 @@ DATA_OPEN = "plugin-data.open"  # in a run's spec's state: what opens the run on
 
 
 class Data:
-    """A plugin's entries in the plugin data service (PLG-53, DATA-02..DATA-04), as the caller `open()`
+    """A plugin's entries in the plugin data service (PLG-53, DATA-02, DATA-03), as the caller `open()`
     reaches it as (a PluginData): those of a run (scope "run") or the plugin's own ("plugin"). `run`
     names the run, the run's id on the services: a run's hooks leave it out (their own run), a
     source or an action (the plugin's polling job) names it for an entry of a run, but for `list` of
@@ -123,11 +123,6 @@ class Data:
     def append(self, scope: str, key: str, line: str, run: str | None = None) -> None:
         """`line` added at the entry's end, the entry made where there is none (a log, DATA-03)."""
         self._open().append(scope, key, line, run)
-
-    def path(self, scope: str, key: str, run: str | None = None) -> str | None:
-        """The file the entry is kept in, for a host program that reads one (DATA-04), which the
-        plugin only reads; None where there is no entry."""
-        return self._open().path(scope, key, run)
 
     def runs(self) -> dict:
         """{run: whether it is open} of each run the plugin has an entry of (DATA-13)."""

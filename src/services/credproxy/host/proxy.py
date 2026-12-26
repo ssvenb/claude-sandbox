@@ -55,11 +55,9 @@ import contextlib
 import datetime
 import hashlib
 import importlib.util
-import ipaddress
 import json
 import os
 import re
-import socket
 import socketserver
 import sys
 import tempfile
@@ -101,7 +99,7 @@ STRIP_RESPONSE_HEADERS = {
 
 if os.path.join(SANDBOX, "src") not in sys.path:  # run as a script (--check): the core's packages, from this checkout
     sys.path.insert(0, os.path.join(SANDBOX, "src"))
-from common.host import Repeated, bare_url, get_logger  # noqa: E402
+from common.host import Repeated, bare_url, get_logger, on_loopback  # noqa: E402, F401
 
 LOG = get_logger("credential proxy")  # its diagnostics (LOG-08): the daemon's, or a --check's
 log = LOG.info  # what a provider (`core`) logs with: a line of its own, at info
@@ -182,25 +180,6 @@ def proxy_for(url: str, env) -> str | None:
     if no and urllib.request.proxy_bypass_environment(parts.netloc, {"no": no}):
         return None
     return proxy
-
-
-def on_loopback(url: str) -> bool:
-    """Whether the host of `url` is this machine's loopback (CPX-10): `localhost`, a name under it, or an address of 127.0.0.0/8 or ::1, in whichever
-    form a resolver takes one."""
-    try:
-        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
-    except ValueError:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.ip_address(host.partition("%")[0])
-    except ValueError:
-        try:
-            address = ipaddress.ip_address(socket.inet_aton(host))  # 127.1, 0x7f000001
-        except (OSError, ValueError, UnicodeError):
-            return False
-    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
 
 
 class _Proxied(urllib.request.BaseHandler):

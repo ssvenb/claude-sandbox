@@ -41,7 +41,7 @@ users, groups = kept("/etc/passwd", uid), kept("/etc/group", gid); \
 open("/etc/passwd", "w").write("\n".join([*users, f"{name}:x:{uid}:{gid}::{home}:/bin/sh", ""])); \
 open("/etc/group", "w").write("\n".join([*groups, f"{name}:x:{gid}:", ""])); \
 os.makedirs(os.path.dirname(home), exist_ok=True); \
-own = [home, *(os.path.join(home, d) for d in (".local", ".local/state", ".local/state/claude-sandbox", ".config", ".config/claude-sandbox"))]; \
+own = [home, *(os.path.join(home, d) for d in (".local", ".local/state", ".local/state/claude-sandbox", ".local/state/claude-sandbox/agent", ".local/share", ".config", ".config/claude-sandbox"))]; \
 [(os.makedirs(d, exist_ok=True), os.chmod(d, 0o700), os.chown(d, int(uid), int(gid))) for d in own]' \
     "$USER_NAME" "$USER_UID" "$USER_GID" "$USER_HOME"
 

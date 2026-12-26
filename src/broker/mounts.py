@@ -52,10 +52,12 @@ def within(path, root):
 
 class Sources:
     """Where a caller may mount from: `roots` as spelled → as they really are (resolved once, by
-    root), and `read_only`, exact root-owned paths mounted read-only."""
+    root); what lies in the directories `inside` of the caller's `home`, not these themselves: the home directory alone is resolved, and
+    whether they are there, and are no links, is looked at with each path; and `read_only`, exact root-owned paths mounted read-only."""
 
-    def __init__(self, roots, read_only=()):
-        self.roots = {r: os.path.realpath(r) for r in roots}
+    def __init__(self, roots, read_only=(), home="/", inside=()):
+        self.inside = {posixpath.join(posixpath.normpath(home), d): posixpath.join(os.path.realpath(home), d) for d in inside}
+        self.roots = {**{r: os.path.realpath(r) for r in roots}, **self.inside}
         self.read_only = {posixpath.normpath(p): os.path.realpath(p) for p in read_only}
 
     def open(self, path, uid):
@@ -64,7 +66,7 @@ class Sources:
         if norm in self.read_only:
             return open_nofollow(self.read_only[norm]), True
         for spelled, real in self.roots.items():
-            if within(norm, spelled):
+            if within(norm, spelled) and not (norm == spelled and spelled in self.inside):
                 fd = open_nofollow(real + norm[len(spelled.rstrip("/")):])
                 st = os.fstat(fd)
                 kind = stat.S_IFMT(st.st_mode)

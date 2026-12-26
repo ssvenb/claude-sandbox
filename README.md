@@ -64,13 +64,16 @@ The sandbox's services run in containers of their own, of one image that `instal
 the checkout takes effect for them with the next `./install.sh`. What they are is root's to say, in `/etc/claude-sandbox/compose.yml`,
 which `install-host.sh` writes; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
 come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
-journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` one of `agent`, `credentials`, `plugin-data`, `credproxy`, `delegation` and `poll`. The
-sandbox service, which holds the sessions, the job executor and the drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user
-units, which `install.sh` registers.
+journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` one of `sandbox` (it holds the sessions), `agent`, `credentials`, `plugin-data`, `credproxy`,
+`delegation` and `poll`. A run's own processes, the `claude-sandbox` command itself and what executes its plugins' and its agent's code, run in two containers
+of that image too, `claude-sandbox-run-<session>` and `claude-sandbox-executor-<session>`: their lines are under `sudo journalctl -t claude-sandbox-run`. The
+journal takes a limited number of lines of all containers together (`RateLimitBurst` in `RateLimitIntervalSec` of `/etc/systemd/journald.conf`, by default
+10000 in 30 s, more on a disk with much free space) and drops what is beyond: a run that prints more at once loses lines there, never in its session. The
+job executor and the drivers' own services (the web UI's, the orchestrator driver) are NAME's systemd user units, which `install.sh` registers.
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
-authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver, the job executor and the sandbox service take those from it
+authentications; default `~/.config/claude-sandbox`) and `CLAUDE_SANDBOX_SERVICES` (the services' addresses) where set. The web UI's server, the orchestrator driver and the job executor take those from it
 whoever starts them, and refuse to start without it (the services in containers take of it only whether they write debug lines): run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 
@@ -106,8 +109,11 @@ missing secret, and without the write permission its `Merge` job fails.
 
 ## Release notes
 
-- **The sandbox's services run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating. The first sets up
-  the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes. Running sessions go on.
+- **The sandbox's services, and the runs' own processes, run in containers**: run `sudo ./install-host.sh --user NAME` and then `./install.sh` after updating.
+  The first sets up the services' compose file and a system unit; the second builds their image and brings them up in place of their systemd user units, which it removes.
+  - **`./install.sh` ends the running sessions**, says which, and stops them in order, their exit hooks included. Each can be resumed; what is only in its
+    `/workspace` is lost: **push your work first**. Coming from a version whose services did not run in containers yet, `sudo ./install-host.sh` already
+    ends them, as it restarts Docker's broker: it warns, and names them by their run ids.
   - The credential proxy's container does not reach the host's loopback: a route (`upstream-proxy`) or a `tokenUrl` at `localhost` or `127.0.0.1`
     stops the run. Have that service listen on an address of Docker's bridge too, and name it as `host.docker.internal`.
   - The proxy checks upstreams against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says in the shell a run is started in.

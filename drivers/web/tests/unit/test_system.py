@@ -2,10 +2,18 @@
 import json
 import subprocess
 import sys
+import threading
 
 import pytest
 from domain import system
 from infra import paths
+from support.poll import until
+
+
+@pytest.fixture(autouse=True)
+def quiet(session_daemon):
+    """The sandbox service in this process has asked Docker what it asks as it starts: from here on what runs is what a test starts."""
+    until(lambda: not session_daemon.contained.first and not [t for t in threading.enumerate() if t.name in ("left", "networks")])
 
 
 @pytest.fixture

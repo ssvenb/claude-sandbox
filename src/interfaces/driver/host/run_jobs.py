@@ -16,6 +16,8 @@ from interfaces.plugin.host.plugins import discover, plugin_root
 from interfaces.service.host import provider
 from interfaces.service.host.credentials import Request
 
+UNIX_PATH = 107  # bytes an AF_UNIX socket's address has room for
+
 
 def _plugin(name: str):
     root = plugin_root()
@@ -123,10 +125,16 @@ def page_command(plugin: str, name: str, *arg: str) -> dict:
 
 def page_server(plugin: str):
     """The plugin's page server, on the socket this job's input names ({"socket": path}), its pages under WEB_BASE. What a plugin serves may be a shell on your account (VS Code is): its socket is in a directory of 0700, and the only
-    way in for a browser is the web UI server's relay."""
+    way in for a browser is the web UI server's relay. Where its path is longer than a socket's address may be (a long HOME), the server gets it
+    through a descriptor of that directory, which it has open."""
     api, _ = _plugin(plugin)
     if not api.server_argv:
         raise Die(f"the plugin {plugin} declares no page server")
-    os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, "WEB_RUN_ID": _run_id(), "WEB_SOCKET": json.load(sys.stdin)["socket"],
-                                                     "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
+    path = json.load(sys.stdin)["socket"]
+    if len(os.fsencode(path)) > UNIX_PATH:
+        folder, name = os.path.split(path)
+        fd = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.set_inheritable(fd, True)
+        path = f"/proc/self/fd/{fd}/{name}"
+    os.execvpe(api.server_argv[0], api.server_argv, {**os.environ, "WEB_RUN_ID": _run_id(), "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{_run_id()}"})
 

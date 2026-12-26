@@ -157,12 +157,14 @@ def test_SEC_119_a_broker_whose_install_was_cut_short_runs_the_new_code_after_th
     assert calls(host.install_host(), "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == [], "and once"
 
 
-@pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
+@pytest.mark.parametrize("state, version, again", [("half-configured", "0.7.1.linux", True), ("unpacked", "0.7.1.linux", True), ("half-installed", "", True), ("half-installed", "0.7.1.linux", True),
+                                                   ("triggers-pending", "0.7.1.linux", True), ("installed", "0.7.1.linux", False), ("config-files", "0.6.7.linux", False)])
 @pytest.mark.parametrize("registered", [True, False])
 def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, version, again, registered):
-    """Its programs lie there though its scripts failed: a restart of Docker, which was advised, never lists the runtime."""
+    """Its programs lie there though its scripts failed: a restart of Docker, which was advised, never lists the runtime. INST-153: apt neither removes nor installs
+    beside what dpkg was killed at, and dpkg says no version of a package whose first unpacking was cut short: dpkg removes it, and finishes what it had begun, before apt is asked."""
     host.root()
-    host.stub("dpkg-query", f'echo "{version} {state}"\n')
+    host.stub("dpkg-query", f'echo "{version}|{state}"\n')
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
     host.stub("jq", "echo https://x/sysbox.deb\n")
     if not registered:
@@ -170,8 +172,19 @@ def test_a_sysbox_package_left_half_installed_is_installed_again(host, state, ve
         (host.stubs / "docker").write_text(text.replace("\n", '\ncase "$1" in info) echo "runc"; exit 0 ;; esac\n', 1))
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert [c.rsplit("/", 1)[-1] for c in calls(done, "apt-get remove", "apt-get install")] == (["apt-get remove -y sysbox-ce", "sysbox.deb"] if again else [])
+    assert [c.rsplit("/", 1)[-1] for c in calls(done, "apt-get remove", "apt-get install", "dpkg --remove", "dpkg --configure")] == (
+        ["dpkg --remove --force-remove-reinstreq sysbox-ce", "dpkg --configure -a", "sysbox.deb"] if again else [])
     assert ("restart Docker (systemctl restart docker)" in done.stderr) is (not again and not registered)
+
+
+def test_INST_153_what_dpkg_cannot_remove_is_not_installed_over_and_is_said(host):
+    host.root()
+    host.stub("dpkg-query", 'echo "|half-installed"\n')
+    host.stub("dpkg", 'case "$1" in --remove) exit 1 ;; esac\necho amd64\n')
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.stub("jq", "echo https://x/sysbox.deb\n")
+    done = host.install_host()
+    assert done.returncode == 0 and "Sysbox did not install" in done.stderr and calls(done, "apt-get install -y /", "dpkg --configure") == []
 
 
 def test_what_the_services_were_removed_for_is_followed_by_their_return_however_it_ends(host):
@@ -256,6 +269,42 @@ def test_a_new_broker_is_restarted_onto(host):
     assert calls(done, "systemctl daemon-reload", "systemctl try-restart") == [
         "systemctl daemon-reload", "systemctl try-restart claude-sandbox-broker.service"]
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
+
+
+def of_before_the_stack(host, ps: str) -> None:
+    """Root's copy of the broker of a version before the services' stack, and a docker whose `ps` does that, which notes in `late` that a file of the broker had changed by then."""
+    host.root()
+    assert host.install_host().returncode == 0
+    (host.broker / "stack.py").unlink()
+    (host.broker / "broker.py").write_text("old")
+    docker = (host.stubs / "docker").read_text()
+    says, _, rest = docker.partition("\n")
+    (host.stubs / "docker").write_text(f'{says}\ncase "$*" in "ps --filter label=claude-sandbox.owner "*) [ "$(cat "{host.broker}/broker.py")" = old ] || touch "{host.tmp}/late"; {ps}; exit ;; esac\n{rest}')
+
+
+@pytest.mark.parametrize("ps, says", [
+    ("printf 'sandbox-0a1b2c\\nclaude-sandbox-vscode-1001-0a1b2c\\nsandbox-ffffff\\nmy-sandbox-aaaaaa\\n'", "is lost: 0a1b2c ffffff."),
+    ("exit 1", "cannot be told"),
+    ("true", None),
+    ("echo claude-sandbox-vscode-1001-0a1b2c", None),
+])
+def test_INST_155_the_sessions_that_the_new_broker_ends_are_named_and_it_goes_on(host, ps, says):
+    of_before_the_stack(host, ps)
+    done = host.install_host()
+    assert done.returncode == 0 and "try-restart claude-sandbox-broker.service" in "\n".join(done.log), done.stdout + done.stderr
+    said = [line for line in done.stderr.splitlines() if "/workspace" in line]
+    assert len(said) == (says is not None) and all(line.startswith("⚠️  install-host.sh: the running sessions end now") and says in line for line in said), done.stderr
+    assert (host.broker / "stack.py").is_file() and not (host.tmp / "late").exists()
+    again = host.install_host()
+    assert again.returncode == 0 and "/workspace" not in again.stderr
+
+
+def test_INST_155_a_first_broker_and_one_of_the_stacks_versions_end_no_session(host):
+    host.root()
+    host.docker(running="abc123")
+    assert "/workspace" not in host.install_host().stderr
+    (host.broker / "broker.py").write_text("old")
+    assert "/workspace" not in host.install_host().stderr
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):
@@ -712,7 +761,7 @@ def drivers(host, a=A, b=B, a_hook=None, name="checkout"):
 
 
 def drivers_calls(made: list, root=REPO) -> list:
-    """The calls of `made` that name none of the services' units (SVC-03) nor the sweep's timer (SVC-63):
+    """The calls of `made` that name neither the user's executor's unit (JOB-03) nor the sweep's timer (SVC-63):
     the drivers' alone."""
     services = service_units(root) | {"claude-sandbox-sweep-runs.timer", "claude-sandbox-sweep-runs.service"}
     return [c for c in made if not services & set(c.split())]
@@ -731,7 +780,7 @@ def test_each_driver_gets_what_its_manifest_declares_and_nothing_else(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the services' aside (SVC-03)
+    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the core's own aside (JOB-03)
     assert f"ExecStart={root}/drivers/a/serve.sh" in (host.user_units() / "a.service").read_text().splitlines()
     assert "Description=a's service" in (host.user_units() / "a.service").read_text().splitlines()
     assert drivers_calls(calls(done, "systemctl --user enable"), root) == ["systemctl --user enable --now a.service",

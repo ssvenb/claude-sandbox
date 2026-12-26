@@ -13,7 +13,7 @@ from acceptance.services import STATE, settings_of
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
 ALLOWED = ("git", "jq", "curl", "python3", "uv", "node", "bash", "sh",
-           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "systemd-run", "loginctl")
+           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "loginctl")
 # GNU coreutils: all of them may be on the PATH (INST-08 names readlink, dirname, id, uname, mktemp,
 # sha256sum, cut, tr, wc, tail among them).
 COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname",
@@ -41,18 +41,13 @@ def chat(sb, path=None):
     return done
 
 
-# What needs more, until part 4.3b2 of stage 4 (its hooks run on the host): a plugin, and the program it needs. gcp-vm's `ssh` and vpn's `openconnect`
-# need a cloud and a gateway to be seen at work: their own tests'.
-MORE = {None: (), "ca-certs": ("openssl",)}
-
-
-@pytest.mark.parametrize("plugin", MORE, ids=lambda p: p or "none")
+@pytest.mark.parametrize("plugin", [None, "ca-certs"], ids=lambda p: p or "none")
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb, plugin):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
     bash, sh, uv, node, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's
-    tools (systemctl, loginctl and, until part 4.3b2, systemd-run), the credentials service's daemon answering as it does on a
-    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which only a plugin needs; with ca-certs on, openssl besides, and it hands
-    the image's build the certificates."""
+    tools (systemctl, loginctl), the credentials service's daemon answering as it does on a
+    user's machine (acceptance/services.py): no openssl, ssh or openconnect, which a plugin's hooks have from the host image (STK-05), and no systemd-run; so too with ca-certs on, whose hook reads the certificates with openssl and hands
+    them to the image's build."""
     config = BASE
     if plugin == "ca-certs":
         certs = sb.tmp / "certs"
@@ -63,7 +58,7 @@ def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_on
     setup(sb, config)
     only = sb.tmp / "only-bin"
     only.mkdir()
-    for name in ALLOWED + COREUTILS + MORE[plugin]:
+    for name in ALLOWED + COREUTILS:
         found = shutil.which(name)
         if found:
             os.symlink(found, only / name)

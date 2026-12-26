@@ -7,6 +7,7 @@ import time
 
 import pytest
 from acceptance.services import settings_of
+from support import plans
 from support.harness import REPO, host_environment, load
 
 from interfaces.driver.host import sessions
@@ -73,18 +74,19 @@ def state(sb, monkeypatch):
     """The session daemon of this test's own (HOME's sandbox service, the test's as every service: conftest.py): its
     client in this process, and its sessions gone again afterwards."""
     monkeypatch.setenv("HOME", str(sb.home))
+    sb.docker()  # whose containers the sessions' processes are in (SBX-32)
     held = sessions.connect()
     yield held
     for s in held.list():
         held.remove(s["id"])
 
 
-def test_run_sh_lists_what_another_driver_started(state, tmp_path):
+def test_run_sh_lists_what_another_driver_started(state):
     """The whole of it: run.sh, the session daemon it starts or finds, a session held under it."""
     env = dict(os.environ)  # HOME the test's own (state)
     empty = subprocess.run([REPO / "run.sh", "--list"], env=env, capture_output=True, text=True, timeout=60)
     assert (empty.returncode, empty.stdout, empty.stderr) == (0, "No sessions.\n", "")
-    started = state.start(argv=[sys.executable, "-c", "import time; print('booting', flush=True); time.sleep(30)"], cwd=tmp_path,
+    started = state.start(argv=[sys.executable, "-c", "import time; print('booting', flush=True); time.sleep(30)"],
                           run_id="0a1b2c", key="app/0a1b2c", meta={"project": "app", "role": "reviewer"},
                           prompt={"text": "Review pull request #12"})["session"]
     listed = subprocess.run([REPO / "run.sh", "--list"], env=env, capture_output=True, text=True, timeout=60)
@@ -245,7 +247,8 @@ def test_closing_the_terminal_leaves_the_run_running_to_attach_to_again(terminal
     again.until("is running already")
     again.type(b"bye\n")
     assert again.ended() == 5 and terminals.listed() == []
-    assert [c[0] for c in terminals.fake.calls()].count("start") == 1
+    calls = terminals.fake.calls()
+    assert calls.count(["start", plans.agents_id(calls)]) == 1
 
 
 def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
@@ -256,7 +259,7 @@ def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
     assert (stopped.returncode, stopped.stderr) == (0, "") and stopped.stdout.startswith("Stopped ")
     assert terminals.listed() == []
     calls = terminals.fake.calls()  # its container goes with it
-    assert "sandbox-0a1b2c" in [c[1] for c in calls if c[0] == "create"] and ["rm", "--force", f"{1:064x}"] in calls
+    assert "sandbox-0a1b2c" in [c[1] for c in calls if c[0] == "create"] and ["rm", "--force", plans.agents_id(calls)] in calls
     missing = terminals.run("--stop", "0a1b2c")
     assert missing.returncode == 1 and "no session '0a1b2c'" in missing.stderr
 

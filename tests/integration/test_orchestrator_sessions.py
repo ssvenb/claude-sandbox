@@ -12,15 +12,12 @@ main = load("drivers/orchestrator/main.py")
 
 
 def test_a_session_lost_in_a_restart_and_resumed_by_the_web_server_stays_its_orchestrators(session_daemon, monkeypatch):
-    """Issue #444: a restart takes a session's holder with it while its sandbox runs on (lost); the
+    """Issue #444: a restart takes a session's holder with it, without a word (lost); the
     web UI server that starts again resumes it (revive()). Resumed, it is still the session the
     orchestrator started: listed, read, and sent messages (ORC-72)."""
     from domain import sessions as web
-    from services.sandbox.host import sessions as service
-    monkeypatch.setattr(service, "hold", lambda folder, token, argv, cwd, env=None, size=None, plan=None: None)
+    monkeypatch.setattr(session_daemon.sessions, "starts", lambda s, argv, size: None)  # no container, and no holder
     plans.stand_in(monkeypatch)
-    monkeypatch.setattr(service, "AWAY", 600.0)  # no holder ever connects: none is taken for gone (SBX-28)
-    monkeypatch.setattr(service.Session, "_ctl", lambda self, message: None)
     monkeypatch.setattr(web.runs, "docker_ready", lambda: True)
     held = sessions.connect()
     orchestrator = main.Orchestrator(held, run_id="ffffff", group="work", role="lead", env=dict(os.environ),

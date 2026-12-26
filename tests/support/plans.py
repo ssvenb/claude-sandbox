@@ -25,6 +25,12 @@ def stand_in(monkeypatch):
     return asked
 
 
+def agents_id(calls) -> str:
+    """The id a stand-in docker (FakeDocker) gave the one agent's container among its `calls`, `sandbox-<RUN_ID>`, beside which the runs' own are made too."""
+    [mine] = [f"{n:064x}" for n, (_, name, _) in enumerate((c for c in calls if c[0] == "create"), 1) if name.startswith("sandbox-")]
+    return mine
+
+
 @contextlib.contextmanager
 def docker(**how):
     """The harness's stand-in Docker (Sandbox.docker, `how` its arguments), in a directory of its own, for a sandbox service of the test's: the runs' own

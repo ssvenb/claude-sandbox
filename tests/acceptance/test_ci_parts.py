@@ -95,7 +95,7 @@ def test_a_part_with_no_tests_to_run_starts_no_job(tmp_path, monkeypatch):
     out = subprocess.run([sys.executable, "-I", str(SCRIPT), "matrix", "plugins", "plugins/vpn/tests/acceptance"],
                          capture_output=True, text=True, check=True).stdout
     assert [p["part"] for p in json.loads(out)] == ["the rest"]
-    for key in ("core", "plugins-agents"):
+    for key in ("core", "plugins-agents", "cross"):
         assert f"needs.changes.outputs.{key.split('-')[0]}_parts != '[]'" in job_text(key)
 
 
@@ -164,9 +164,9 @@ PARALLEL = ("unit", "core", "plugins-agents", "cross")
 @pytest.mark.parametrize("job", PARALLEL)
 def test_the_jobs_pytest_runs_in_four_workers_each_file_on_one(job):
     """Issue #461, proposal 2: pytest-xdist's flags, set once per job (its XDIST), on each pytest run: each file on one worker, but in a
-    part of the core's that ci.py says otherwise of (`dist`)."""
+    part of the core's or of the tests across components' that ci.py says otherwise of (`dist`)."""
     text = job_text(job)
-    dist = re.escape("${{ matrix.dist || 'loadfile' }}") if job == "core" else "loadfile"
+    dist = re.escape("${{ matrix.dist || 'loadfile' }}") if job in ("core", "cross") else "loadfile"
     assert re.search(rf"\n    env:\n(      #.*\n)*      XDIST: -n 4 --dist {dist}\n", text), "no job-level XDIST"
     runs = re.findall(r"uv run pytest [^;\n]*", text)
     assert runs and all(r.rstrip().endswith(" $XDIST") for r in runs), runs
@@ -229,10 +229,10 @@ def _given(job: str, part: dict, *acceptance) -> list[str]:
     return subprocess.run([sys.executable, "-I", str(SCRIPT), "share", job, part["part"], *acceptance], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
 
 
-@pytest.mark.parametrize("job, there", [("pages", ["web/tests/e2e"]), ("plugins", ["integration", "acceptance"])])
+@pytest.mark.parametrize("job, there", [("pages", ["web/tests/e2e"]), ("plugins", ["integration", "acceptance"]), ("cross", ["integration", "acceptance"])])
 def test_every_test_of_a_job_in_parts_runs_in_one_part_and_in_no_other(job, there):
-    """The pages' tests in a browser and the plugins' and agents': pytest itself says which tests each part's share holds: together all of them, on a pull request, none twice; and on a push of their acceptance folders, all of these."""
-    if job == "plugins":
+    """The pages' tests in a browser, the plugins' and agents' and those across components: pytest itself says which tests each part's share holds: together all of them, on a pull request, none twice; and on a push of their acceptance folders, all of these."""
+    if job != "pages":
         there = ci.folders(there, ci.expand(ci.ROOTS[job], REPO), REPO)
     pushed = [f for f in there if f.endswith("/acceptance")] or ["web/tests/e2e/acceptance"]
     for what, acceptance, wanted in (("a pull request", [], there), ("a push", pushed, pushed)):
@@ -241,7 +241,7 @@ def test_every_test_of_a_job_in_parts_runs_in_one_part_and_in_no_other(job, ther
         assert set(ran) == set(_collected(*wanted)), f"{what}: not run, or not this job's: {sorted(set(ran) ^ set(_collected(*wanted)))[:10]}"
 
 
-@pytest.mark.parametrize("job", ["pages", "plugins"])
+@pytest.mark.parametrize("job", ["pages", "plugins", "cross"])
 def test_the_files_a_part_names_are_there(job):
     """One renamed would run with the rest, whose length it would add to."""
     for part in ci.PARTS[job]:
@@ -288,7 +288,7 @@ def _run_cross_step(tmp_path, xdist):
     bin_dir.mkdir(parents=True)
     (bin_dir / "uv").write_text('#!/bin/sh\necho "$*"\n')
     (bin_dir / "uv").chmod(0o755)
-    env = dict(os.environ, ACCEPTANCE="tests/acceptance", XDIST=xdist, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    env = dict(os.environ, ACCEPTANCE="tests/acceptance", PART=ci.PARTS["cross"][0]["part"], XDIST=xdist, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     done = subprocess.run(["bash", "-e", "-c", textwrap.dedent("\n".join(lines))], cwd=REPO, env=env,
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
@@ -297,5 +297,14 @@ def _run_cross_step(tmp_path, xdist):
 
 def test_a_jobs_xdist_set_empty_runs_its_tests_one_after_another(tmp_path):
     """Issue #461, proposal 2: the per-job switch: XDIST's flags reach pytest; XDIST empty, none do."""
-    assert _run_cross_step(tmp_path, XDIST) == ["run", "pytest", "-q", "-rs", "tests/acceptance", *XDIST.split()]
-    assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "tests/acceptance"]
+    files = ci.PARTS["cross"][0]["take"].split()
+    assert _run_cross_step(tmp_path, XDIST) == ["run", "pytest", "-q", "-rs", "--durations=60", *files, *XDIST.split()]
+    assert _run_cross_step(tmp_path / "serial", "") == ["run", "pytest", "-q", "-rs", "--durations=60", *files]
+
+
+def test_a_file_whose_tests_share_a_host_is_one_workers_to_run():
+    """The stack's tests bring up one host a file, for a minute and more: they are in the part that deals them out file by file, and in none that deals them out test by test."""
+    [stack] = [p for p in ci.PARTS["cross"] if "tests/acceptance/test_stack.py" in p["take"].split()]
+    assert "dist" not in stack, stack
+    on_a_host = {f"tests/acceptance/{f.name}" for f in (REPO / "tests/acceptance").glob("test_*.py") if re.search(r"^from acceptance import .*\bstack_host\b", f.read_text(), re.M)}
+    assert on_a_host == set(stack["take"].split()), sorted(on_a_host ^ set(stack["take"].split()))

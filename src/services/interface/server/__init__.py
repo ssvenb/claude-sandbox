@@ -128,7 +128,6 @@ class Run:
     state: dict = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock)
     closed: threading.Event = field(default_factory=threading.Event)
-    sockets: dict = field(default_factory=dict)  # its run sockets (SVC-39): path: listening socket
     holders: int = 0
     lapse: float = field(default_factory=lambda: time.monotonic() + UNHELD)
 
@@ -177,15 +176,8 @@ def check_args(op: Op, args: dict) -> None:
 
 def hung_up(conn) -> bool:
     """Whether the other end of a request's connection closed it: it sends nothing more before
-    its answer (what a long op looks at, to end what it does for it). A run socket's is a plain one."""
-    if isinstance(conn, sealed.Sealed):
-        return conn.hung_up()
-    try:
-        return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
-    except BlockingIOError:
-        return False
-    except OSError:
-        return True
+    its answer (what a long op looks at, to end what it does for it)."""
+    return conn.hung_up()
 
 
 def version() -> str:
@@ -494,8 +486,6 @@ class Service:
                 for of in (self.runs, self.leaving):
                     if of.get(run.id) is run:
                         del of[run.id]
-            for path in list(run.sockets):
-                self.unlisten(run, path)
             for step in (lambda: self.end_jobs(run), lambda: self.closing(run), lambda: self._clear(run.id), lambda: self._leave(run.id)):
                 try:
                     step()
@@ -724,65 +714,6 @@ class Service:
                 if not chunk:
                     break
                 budget -= len(chunk)
-        except OSError:
-            pass
-
-    # --- a run's sockets (SVC-26, SVC-39) ------------------------------------------------------------
-
-    def listen(self, run: Run, folder: Path, name: str) -> Path:
-        """A run socket (no handshake there, until stage 4's part 4.4): `name` (0600) in `folder`, a directory of the run's own in the service's (made
-        0700 where missing), whose every request is taken as the run's container's (container@<run>,
-        SVC-26), until unlisten() or the run's close (SVC-35). One of that name there before (a
-        restart's) is replaced. Its path."""
-        folder.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(folder, 0o700)
-        path = folder / name
-        self.unlisten(run, path)
-        fd = os.open(folder, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            try:
-                os.unlink(name, dir_fd=fd)
-            except FileNotFoundError:
-                pass
-            server = socket.socket(socket.AF_UNIX)
-            old = os.umask(0o177)
-            try:
-                server.bind(f"/proc/self/fd/{fd}/{name}")  # a path in an AF_UNIX address is at most 108 bytes
-            finally:
-                os.umask(old)
-            server.listen(16)
-        finally:
-            os.close(fd)
-        with run.lock:
-            if run.closed.is_set():
-                server.close()
-                path.unlink(missing_ok=True)
-                raise Error("conflict", f"run {run.id} is closed")
-            run.sockets[path] = server
-
-        def accept():
-            while True:
-                try:
-                    conn, _ = server.accept()
-                except OSError:
-                    return  # closed: unlisten()
-                threading.Thread(target=self.connection, args=(conn, caller_of(f"container@{run.id}")), daemon=True).start()
-        threading.Thread(target=accept, daemon=True, name=f"run {run.id}").start()
-        return path
-
-    def unlisten(self, run: Run, path: Path) -> None:
-        """The run socket at `path` closed and its file gone."""
-        with run.lock:
-            server = run.sockets.pop(path, None)
-        if server is None:
-            return
-        try:
-            server.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        server.close()
-        try:
-            path.unlink()
         except OSError:
             pass
 

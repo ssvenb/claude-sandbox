@@ -314,11 +314,17 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
     assert not crossing, f"a {'/'.join(('host', 'container'))} side naming the other's files: {crossing}"
 
 
+# Of the service interface, which has no sides, the client half's files: what the service client's container side calls a service with
+# (SVC-47). The server half, `server`, is the services' alone.
+CLIENT_HALF = {f"src/{SERVICE_INTERFACE}/{name}" for name in INTERFACE_PARTS - {"server"}}
+
+
 def test_the_image_takes_only_container_sides():
+    """And the client half of the service interface."""
     copied = [w for line in (REPO / "Dockerfile").read_text().replace("\\\n", " ").splitlines()
               if line.split()[:1] == ["COPY"] and "--from" not in line
               for w in line.split()[1:-1] if w.startswith("src/")]
-    assert copied and all("/container" in p and "/host" not in p for p in copied), copied
+    assert CLIENT_HALF <= set(copied) and all("/container" in p and "/host" not in p for p in set(copied) - CLIENT_HALF), copied
     # And every container side there is: one nobody copies would be missing at boot.
     sides = {str(p.relative_to(REPO)) for p in (REPO / "src").glob("**/container") if "tests" not in p.parts}
     assert sides <= {p.rstrip("/") for p in copied}, sides - set(copied)

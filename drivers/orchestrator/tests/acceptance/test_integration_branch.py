@@ -10,12 +10,9 @@ own branch name kept with it, and so its integration branch on project app, is l
 (ORC-180, SET-78). How GitHub's forge does what is asked is the github plugin's: plugins/github's
 test_forge.py (GH-26..GH-32)."""
 import datetime
-import json
-import os
 
 import pytest
 
-from interfaces.driver.host import delegation
 
 from acceptance.services import EXECUTOR
 
@@ -237,22 +234,17 @@ def test_ORC_190_a_pull_request_into_any_other_base_is_refused_and_not_merged(or
     assert merges(o) == []
 
 
-def test_ORC_190_the_integration_branch_is_the_runs_own_record_not_what_the_socket_says(orchestrator):
-    """ORC-190: a request straight on the run's socket naming a base of its own (anything in the
+def test_ORC_190_the_integration_branch_is_the_runs_own_record_not_what_a_request_says(orchestrator):
+    """ORC-190: a request straight at the service's address naming a base of its own (anything in the
     container may send one) merges nothing into it: whatever it is answered, nothing is merged."""
-    import socket
     o = orchestrator
     o.github.pull(PR, base="main")
     refusal, failed = o.agent.tool("merge_pull_request", project="app", number=PR)
     assert failed, refusal
     for op in ("merge_pull_request", "merge"):
         for extra in ({"base": "main"}, {"integration": "main"}, {"branch": "main"}):
-            s = socket.socket(socket.AF_UNIX)
-            s.settimeout(60)
-            s.connect(os.path.join(o.dir, delegation.SOCKET))
-            s.sendall(json.dumps({"v": 2, "op": op, "args": {"project": "app", "number": PR, **extra}}).encode() + b"\n")
-            s.makefile("rb").readline()
-            s.close()
+            said = o.container.ask(op, project="app", number=PR, **extra)
+            assert "error" in said, f"ORC-190, ORC-159: {op} with {extra}: {said}"
     assert merges(o) == []
 
 

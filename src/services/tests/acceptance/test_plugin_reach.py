@@ -82,13 +82,12 @@ def made(path: Path) -> Path:
 
 
 def own_sockets(port, run: str = rt.RUN) -> dict:
-    """The directories that hold the run's sockets (ARCHITECTURE.md, What a plugin may ask): one of the sandbox service's, made by `pass_socket`, and where the credential proxy and the delegation service, which
-    do not run here, make theirs."""
+    """The directories that hold the run's sockets (ARCHITECTURE.md, What a plugin may ask): one of the sandbox service's, made by `pass_socket`, and where the credential proxy, which does not run here, makes its. The delegation
+    service makes none (ORC-56): that SBX-50 still names a directory of its is nobody's to use, and no test's to ask for."""
     said = port.call("pass_socket", {"name": "s", "container_dir": f"/run/of-{run[:6]}"}, "plugin:q", run)
     assert set(said) == {"ok"}, f"SBX-06: pass_socket answered {said}"
     state = port.sb.home / STATE
-    return {"its socket's": Path(said["ok"]["dir"]), "a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "a route set's for the agent": made(state / f"credproxy/runs/{run}/net/sandbox"),
-            "the delegation service's": made(state / f"delegation/run-{run}")}
+    return {"its socket's": Path(said["ok"]["dir"]), "a route set's": made(state / f"credproxy/runs/{run}/net/siblings"), "a route set's for the agent": made(state / f"credproxy/runs/{run}/net/sandbox")}
 
 
 def not_its_own(port) -> dict:
@@ -117,7 +116,7 @@ def not_its_own(port) -> dict:
         "a volume of its own by its place": home / f".local/share/claude-sandbox/plugins/p/{RUN_ID}/data", "the run's credentials by their place": made(state / f"credentials/runs/{rt.RUN}/credentials"),
         **{f"another run's: {what}": path for what, path in others.items()}, **beside,
         "up by ..": f"{sockets}/..", "far up by ..": f"{sockets}/../../../../..", "up and down again": f"{sockets}/../../../{OTHER}/sockets", "with a double slash": f"/{home}",
-        "up from a route set's": f"{own['a route set\'s']}/../../../{OTHER}", "up from the delegation service's": f"{own['the delegation service\'s']}/../run-{OTHER}",
+        "up from a route set's": f"{own['a route set\'s']}/../../../{OTHER}", "another run's: the delegation service's": made(state / f"delegation/run-{OTHER}"),
         "a link in its sockets' directory that leads out": inside, "through that link": f"{inside}/{KEY}", "a link elsewhere that leads to its sockets, for now": outside,
         "nothing there": home / "never-made", "nothing there, up by ..": f"{sockets}/../../never-made",
     }
@@ -187,7 +186,7 @@ def binds(body: dict) -> dict:
 
 @pytest.mark.parametrize("who", WHO)
 def test_SBX_50_the_runs_own_sockets_are_mounted_as_before(port, who):
-    """SBX-50, until part 4.4: the directories that the sandbox service, the credential proxy and the delegation service made for the run's sockets: taken in every way, and mounted, before and after a restart."""
+    """SBX-50, until part 4.4: the directories that the sandbox service and the credential proxy made for the run's sockets: taken in every way, and mounted, before and after a restart."""
     own = own_sockets(port)
     held = []
     for n, when in enumerate(("before", "after")):
@@ -225,12 +224,12 @@ def test_SBX_50_what_plugin_spec_answered_is_mounted_and_nothing_beside_it(port)
     untouched(port, before, "SBX-50")
 
 
-def test_SBX_50_a_route_sets_and_the_delegation_services_directories_go_by_the_path_as_written_alone(port):
-    """SBX-50, from part 4.3b2 on: the sandbox service's container has neither the credential proxy's directory nor the delegation service's: a container with `sandbox` or `siblings` of a route set of the run mounted, or the run's directory of the delegation service, is asked of Docker though the service finds nothing
+def test_SBX_50_a_route_sets_directories_go_by_the_path_as_written_alone(port):
+    """SBX-50, from part 4.3b2 on: the sandbox service's container has not the credential proxy's directory: a container with `sandbox` or `siblings` of a route set of the run mounted is asked of Docker though the service finds nothing
     there (what is not there the broker refuses, SEC-118); of another run's, of a neighbour or by `..` it is refused as ever; and one of the run's own sockets' directories, which it does have, only where it is there."""
     state = port.sb.home / STATE
     port.call("pass_socket", {"name": "s", "container_dir": "/run/s"}, "plugin:q")
-    for n, path in enumerate((f"credproxy/runs/{rt.RUN}/net/sandbox", f"credproxy/runs/{rt.RUN}/net/siblings", f"delegation/run-{rt.RUN}")):
+    for n, path in enumerate((f"credproxy/runs/{rt.RUN}/net/sandbox", f"credproxy/runs/{rt.RUN}/net/siblings")):
         assert not (state / path).exists(), "the check itself: it is there"
         name = f"claude-sandbox-written-{n}"
         started(port, "register_container", {"name": name, "image": IMAGE, "mounts": [{"source": {"host_path": str(state / path)}, "target": "/m", "readonly": True}]})

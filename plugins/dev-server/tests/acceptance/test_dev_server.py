@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from common.host import Die
+from support import stages
 from support.harness import REPO, load
 
 PLUGIN = REPO / "plugins/dev-server"
@@ -305,6 +306,26 @@ def test_DEV_61_SBX_14_the_demo_is_tied_to_the_session_the_sandbox_service_remov
         assert len(docker.calls("rm")) > before
     finally:
         stage.finish()
+
+
+@pytest.mark.parametrize("settings, demo", [({"port": 5173}, False), ({}, True), ({"port": 5173, "run": False}, True), ({"port": 5173, "command": ""}, True)],
+                         ids=["its role has no demo now", "no port now", "not run now", "no command now"])
+def test_WEB_249_SEC_112_a_demo_an_earlier_session_left_listed_is_listed_no_more_once_the_run_starts_again(sb, run, docker, settings, demo):
+    """WEB-249, SEC-112, DEV-59: a session with a demo ends without its exit hook (a power cut), so its demo stays listed, at an
+    address that may be another container's by now; the run starts again, with no demo: none is listed for it."""
+    before = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's item")
+    until(lambda: any("sandbox-demo-abc123" in text for text in kept(sb)), "the end of the demo's start")  # said once it is listed
+    stages.closed(before.credentials)  # its process gone: the services take the run as over, and no exit hook has run
+    assert items(sb), "the check itself: the demo went with its session"
+    run({"command": COMMAND, **settings}, demo=demo)
+    assert items(sb) == [], "WEB-249: the demo of the session before is listed still"
+
+
+def kept(sb) -> list[str]:
+    """What dev-server keeps of the run but its items: its demo's log (DATA-10)."""
+    from acceptance.services import run_entries
+    return [text for (r, key), text in run_entries(sb.home, "dev-server").items() if r.startswith("abc123-") and key != "items"]
 
 
 # --- DATA-09: the demo's item in the plugin data service ---------------------------------------------

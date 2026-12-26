@@ -60,8 +60,8 @@ def serve(env, monkeypatch):
     started = []
 
     def start(service, fake=None, **more):
-        """`fake`: that of the daemon before this one, whose workloads run on."""
-        if isinstance(service, daemon.Sandbox) and daemon.Runtime is RUNTIME:  # else the test's own stands in for the port
+        """`fake`: that of the daemon before this one, whose workloads run on; False: none, but this machine's Docker."""
+        if fake is not False and isinstance(service, daemon.Sandbox) and daemon.Runtime is RUNTIME:  # else the test's own stands in for the port
             service.fake = Fake(service)
             if fake is not None:
                 service.fake.workloads, service.fake.networks = fake.workloads, fake.networks

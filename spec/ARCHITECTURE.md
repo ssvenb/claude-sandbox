@@ -238,7 +238,7 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
  ═══ containers of a run (not in the compose file: a service's re-creation ends none) ═══════════════════════════
    the run's container         holder, and under it the run's process               image claude-sandbox-host
    its executor's container    the run's job, mints, providers, page commands        image claude-sandbox-host
-   a plugin's process          gcp-vm's broker                                       image claude-sandbox-host
+   a plugin's process          gcp-vm's broker                                      image claude-sandbox-host
    the agent's container       sandbox-<RUN_ID>                                      image claude-agent:…
    containers beside it        dev-server's demo · VS Code                           theirs
 ```

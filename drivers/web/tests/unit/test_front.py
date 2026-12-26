@@ -86,8 +86,8 @@ def through(monkeypatch, dist):
     """A client of Front before an app that answers "app", with what it relayed (relay stood in for)."""
     relayed = []
 
-    async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False):
-        relayed.append((scope["path"], uds, drop_cookies, open_socket))
+    async def relay(scope, receive, send, open_socket, secret=None, drop_cookies=False):
+        relayed.append((scope["path"], secret, drop_cookies, open_socket))
         if scope["type"] == "websocket":
             await receive()
             return await send({"type": "websocket.close", "code": 4000})
@@ -123,16 +123,20 @@ def test_a_request_from_another_site_is_forbidden_and_logged(through, capsys, mo
     assert e.value.code == 1008 and through.relayed == []
 
 
-def test_a_runs_plugin_server_is_started_on_first_use_and_relayed_to_on_its_socket(through, monkeypatch):
-    monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: f"/run/{name}-{run_id}/socket")
-    assert through.get("/plugins/vs-code/0a1b2c/?folder=/x").text == "relayed"
-    assert through.get("/plugins/vs-code/0a1b2c").text == "relayed"
-    assert through.get("/plugins/vs-code/ffffff/").text == "relayed"  # another run's, its own
-    assert through.get("/pluginsx").text == "app"
-    assert [(p, uds, drop) for p, uds, drop, _ in through.relayed] == [
-        ("/plugins/vs-code/0a1b2c/", "/run/vs-code-0a1b2c/socket", False),
-        ("/plugins/vs-code/0a1b2c", "/run/vs-code-0a1b2c/socket", False),
-        ("/plugins/vs-code/ffffff/", "/run/vs-code-ffffff/socket", False)]
+def test_a_runs_plugin_server_is_started_on_first_use_and_relayed_to_with_its_secret(through, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        host, port = server.getsockname()
+        monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: {"host": host, "port": port, "secret": f"{name}-{run_id}"})
+        assert through.get("/plugins/vs-code/0a1b2c/?folder=/x").text == "relayed"
+        assert through.get("/plugins/vs-code/0a1b2c").text == "relayed"
+        assert through.get("/plugins/vs-code/ffffff/").text == "relayed"  # another run's, its own
+        assert through.get("/pluginsx").text == "app"
+        assert [(p, secret, drop, where()) for p, secret, drop, where in through.relayed] == [
+            ("/plugins/vs-code/0a1b2c/", "vs-code-0a1b2c", False, (host, port)),
+            ("/plugins/vs-code/0a1b2c", "vs-code-0a1b2c", False, (host, port)),
+            ("/plugins/vs-code/ffffff/", "vs-code-ffffff", False, (host, port))]
+        with through.relayed[0][3](ws=True) as c:  # a WebSocket's: a connection of its own
+            assert c.getpeername() == (host, port)
 
 
 @pytest.mark.parametrize("path", ["/plugins/vs-code/", "/plugins/vs-code", "/plugins/vs-code/0A1B2C/", "/plugins/vs-code/x/"])
@@ -180,8 +184,8 @@ def test_a_live_demos_name_is_relayed_to_it_without_our_guard(through, demo, sig
     through.conf.subdomains = signed_in
     for host in ("0a1b2c-3000.box.example.com", "0a1b2c-3000.testserver:9443"):
         assert through.get("/x", headers={"Host": host, "Origin": "https://elsewhere.example"}).text == "relayed"
-    path, uds, drop, open_port = through.relayed[-1]
-    assert (path, uds, drop, open_port()) == ("/x", None, signed_in, demo)
+    path, secret, drop, open_port = through.relayed[-1]
+    assert (path, secret, drop, open_port()) == ("/x", None, signed_in, demo)
     with open_port(ws=True) as c:  # a WebSocket's: a connection of its own
         assert c.getpeername() == demo
 

@@ -42,6 +42,8 @@ def start(run):
     if os.environ.get("BESIDE"):
         container(run, "demo", outbound=True)
         container(run, "closed")
+    if os.environ.get("HOST_ACCESS"):
+        container(run, "page", host_access=True)
     if os.environ.get("NAMES_ONE"):
         try:
             container(run, "names", networks=[{"name": "x"}])
@@ -75,6 +77,7 @@ class Up:
     def __init__(self, runs, run_id: str, **env):
         self.runs, self.id = runs, run_id
         self.agent, self.demo, self.closed = f"sandbox-{run_id}", f"claude-sandbox-demo-{run_id}", f"claude-sandbox-closed-{run_id}"
+        self.page = f"claude-sandbox-page-{run_id}"
         runs.cred.sb.env["RUN_ID"] = run_id
         self.image = None
         self.proc = runs.cred("beside", popen=True, **env)
@@ -138,8 +141,11 @@ class Runs:
         finally:
             images = {run.image for run in self.up if run.image}
             names = {f"sandbox-{run_id}" for run_id in self.ids}
-            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "names") for run_id in self.ids}
+            names |= {f"claude-sandbox-{w}-{run_id}" for w in ("demo", "closed", "page", "names") for run_id in self.ids}
             names |= {c["Name"] for n in self.networks() for c in n["Containers"].values()}
+            # Those that have ended are on no network any more: a run's executor, which the service was stopped before it removed.
+            listed = real_docker.docker("ps", "--all", "--filter", "label=claude-sandbox.run", "--format", '{{.Names}} {{.Label "claude-sandbox.run"}}', check=False)
+            names |= {name for name, run in map(str.split, listed.splitlines()) if run.partition("-")[0] in self.ids}
             for name in names:
                 if name.startswith("sandbox-") and (found := real_docker.container(name)):
                     images.add(found["Image"])
@@ -221,6 +227,29 @@ def test_NET_04_a_registration_that_names_a_network_is_refused(runs):
     [said] = [e for e in runs.cred.log() if e["what"] == "names"]
     assert said.get("kind") == "refused" and "networks" in said["text"], f"NET-04: {said}"
     assert real_docker.container(f"claude-sandbox-names-{runs.ids[-1]}") is None
+
+
+def test_SBX_13_WEB_111_a_container_with_host_access_is_reached_by_the_host_and_by_no_container_and_reaches_nothing(runs):
+    """SBX-13, WEB-111, NET-05, RTM-08: a plugin registers a container with `host_access`: a process of this machine reaches it at the address its one network gives it; the run's agent's container and the one beside it,
+    which have a way out, do not, nor does another run's; it reaches neither them nor anything outside, and its network, which nobody else is on, goes with the run."""
+    run, other = runs.start(HOST_ACCESS="1"), runs.start()
+    on = of(run.page)
+    assert len(on) == 1, f"WEB-111: on {on}"
+    [(net, address)] = on.items()
+    assert until(lambda: real_docker.reach(address, 8000) == "page", 20), f"SBX-13: this machine does not reach it at {address}"
+    assert {c["Name"] for c in real_docker.network(net)["Containers"].values()} == {run.page} and real_docker.network(net)["Internal"], f"WEB-111: {real_docker.network(net)}"
+    for name in (run.agent, run.demo, run.closed, other.agent, other.demo):
+        for host in (address, run.page):
+            assert connects(name, host) is None, f"WEB-111, NET-05: {name} reached it at {host}"
+    with real_docker.Outside() as here:
+        beside = [a for name in (run.agent, run.demo, other.agent) for a in of(name).values()]
+        assert any(real_docker.reach(a, 8000) for a in beside), "the check itself: the others do not listen"
+        assert not [a for a in beside if connects(run.page, a)], "WEB-111: it reaches another container"
+        out = {n["Gateway"] for a in of(run.agent) for n in real_docker.network(a)["IPAM"]["Config"] if n.get("Gateway")}  # an isolated one has none
+        assert out and all(connects(run.agent, a, here.port) == "outside" for a in out), f"the check itself: who has a way out does not reach this machine at {out}"
+        assert not [a for a in out if connects(run.page, a, here.port)], "WEB-111: it has a way out"
+    run.stop()
+    assert until(lambda: net not in real_docker.networks(), 30), f"NET-07: {net} is there still"
 
 
 # --- NET-07 --------------------------------------------------------------------------------------------------------------

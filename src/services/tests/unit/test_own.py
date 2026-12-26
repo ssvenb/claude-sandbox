@@ -444,9 +444,26 @@ def test_a_container_that_does_not_start_leaves_no_network(world):
     assert world.docker.networks == {}
 
 
-def test_outbound_is_true_or_false(world):
+def test_WEB_111_one_that_asks_for_host_access_gets_a_network_of_its_own_of_that_kind(world):
     p = world.open()
-    assert "outbound" in refused(p.register_container, {"name": "x", "image": "claude-agent:x", "outbound": "yes"})
+    for name in ("sandbox-page", "sandbox-other"):
+        p.register_container({"name": name, "image": "claude-agent:x", "host_access": True, "outbound": False})
+    [[one], [other]] = [asked["networks"] for asked in world.docker.ran]
+    assert one != other and set(world.docker.networks) == {one["name"], other["name"]}
+    assert all((n["outbound"], n["host_access"]) == (False, True) and n["labels"]["claude-sandbox.run"] == RUN for n in world.docker.networks.values())
+    assert not any("host_access" in asked for asked in world.docker.ran)
+    world.docker.fails["workload.run"] = Failed("no such image")
+    with pytest.raises(Error, match="no such image"):
+        p.register_container({"name": "sandbox-third", "image": "claude-agent:x", "host_access": True})
+    assert set(world.docker.networks) == {one["name"], other["name"]}
+
+
+@pytest.mark.parametrize("way", ["outbound", "host_access"])
+def test_a_containers_way_is_true_or_false_and_one_of_the_two_at_most(world, way):
+    p = world.open()
+    assert way in refused(p.register_container, {"name": "x", "image": "claude-agent:x", way: "yes"})
+    assert "one of the two" in refused(p.register_container, {"name": "x", "image": "claude-agent:x", "outbound": True, "host_access": True})
+    assert world.docker.ran == [] and world.docker.networks == {}
 
 
 def test_NET_07_a_daemon_that_starts_removes_the_networks_of_its_own_runs_that_are_over_alone(world):

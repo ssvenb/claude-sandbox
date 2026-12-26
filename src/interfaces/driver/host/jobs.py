@@ -11,7 +11,7 @@ imports it (SVC-83).
         gives PLUGIN TYPE                      whether that provider would answer, minting nothing
         credential-provider PATH OPTIONS       a credential proxy's route's provider (CPX-03)
         page-command PLUGIN NAME [ARG]         a page command, the run's mirror on its input (SBX-22)
-        page-server PLUGIN                     a page server, its socket's path on its input (SBX-23)
+        page-server PLUGIN                     a page server, its port and its secret on its input (SBX-23, SEC-114)
     without a run (the user's executor's environment)
         paths                                  its settings and projects directories, resolved (POLL-22)
         catalog P                              project P's plugins, sources, filters, declarations

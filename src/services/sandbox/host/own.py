@@ -1,6 +1,6 @@
 """Layer 3, the sandbox service, host side: what a run has of the runtime port (layer 2) beside its containers, which the
 service names, makes and removes: its mirror of /workspace, its plugins' volumes, the secrets of the files its hooks passed, and
-the way out of its agent's container and of each beside it that has one (the other networks: contained.py).
+the way out of its agent's container and a network for each beside it that asks for one (the other networks: contained.py).
 
     own = Own(service)                 the daemon (daemon.py): its `_ask` is the port's, in the service's HOME
     own.hand(run, who, volume)         `volume` is one the caller `who` was handed; own.holds(run, caller, volume)
@@ -9,14 +9,13 @@ the way out of its agent's container and of each beside it that has one (the oth
     own.sweep(run, over, said)         the mirrors of runs that are over, removed (MIR-11)
     own.plugin_volume(run, plugin, name)       (SBX-37), and own.forget(run_id) once the run is deleted for good
     own.files(run, files)              the secret that holds them (PLG-70)
-    own.network(run, container)        an outbound network for that container alone (NET-04)
+    own.network(run, container, …)     a network for that container alone: an outbound one (NET-04), or one that the host's processes reach it on (WEB-111)
     own.clear(run, said)               the run is over: its files and its mirror (MIR-04) gone; its networks go with its session (contained.clear)
 
 `said(which, text)` tells the run's user (SBX-20). What a run's record keeps of it is its state's: `volumes`, `answered`, `mirror`, `files`.
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
@@ -185,19 +184,14 @@ class Own:
     # --- networks ------------------------------------------------------------------------------------------------------
 
     @staticmethod
-    def kind(container: str) -> str:
-        """What the networks of that container's own are called among the session's."""
-        return hashlib.sha256(container.encode()).hexdigest()[:8]
+    def kind(container: str, what: str) -> str:
+        """What a network of that container's own is called among the session's, by what it is for."""
+        return f"{hashlib.sha256(container.encode()).hexdigest()[:8]}{what}"
 
-    def network(self, run, container: str) -> str:
-        """The outbound network of the run's container `container`, made where it is not there."""
-        return self.service.contained.network(run.state["session"], run.id, f"{self.kind(container)}-out", outbound=True, labels={"claude-sandbox.container": container})
-
-    def drop_networks(self, run, container: str) -> None:
-        """Those of a container that did not start."""
-        for kind in (self.kind(container), f"{self.kind(container)}-out"):
-            with contextlib.suppress(Error):  # the session's end removes it (contained.clear)
-                self.ask("network.remove", {"name": f"{run.state['session']}-{kind}"})
+    def network(self, run, container: str, outbound: bool = True, host_access: bool = False) -> str:
+        """The network of the run's container `container`, of one of the two kinds (RTM-08), made where it is not there."""
+        return self.service.contained.network(run.state["session"], run.id, self.kind(container, "-out" if outbound else ""), outbound=outbound, host_access=host_access,
+                                              labels={"claude-sandbox.container": container})
 
     # --- the run is over -------------------------------------------------------------------------------------------
 

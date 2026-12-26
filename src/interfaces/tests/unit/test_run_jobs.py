@@ -4,9 +4,7 @@ provider for the credential proxy (CPX-03), a page command and a page server for
 import io
 import json
 import os
-import socket
 import sys
-import types
 
 import pytest
 
@@ -167,9 +165,9 @@ def test_a_page_command_that_fails_or_prints_no_json_says_why(page, name, why):
 
 # --- a page server (SBX-23) ----------------------------------------------------------------------------
 
-def test_a_page_server_is_the_job_itself_on_the_socket_its_input_names(sb, monkeypatch):
-    """SBX-23: the job becomes the plugin's server, so what ends the job ends it: the run's id, its socket, where its pages
-    are. One of a plugin that declares none is refused."""
+def test_a_page_server_is_the_job_itself_which_reads_its_input(sb, monkeypatch):
+    """SBX-23: the job becomes the plugin's server, so what ends the job ends it: the run's id, where its pages
+    are; its port and its secret are left on its input for it to read (SEC-114). One of a plugin that declares none is refused."""
     root, became = sb.tmp / "plugins", []
     for name, line in (("p", "api.server(['host/serve.py', '--fast'])"), ("q", "pass")):
         (root / name).mkdir(parents=True)
@@ -178,35 +176,12 @@ def test_a_page_server_is_the_job_itself_on_the_socket_its_input_names(sb, monke
     sb.roots(plugins_dir=root)
     monkeypatch.setattr(run_jobs.os, "execvpe", lambda program, argv, env: became.append((program, argv, env)))
     monkeypatch.setenv("RUN_ID", "abc123")
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"socket": "/run/dir/socket"})))
+    monkeypatch.setattr(sys, "stdin", given := io.StringIO('{"port": 10000, "secret": "s"}'))
     run_jobs.page_server("p")
     program = f"{root}/p/host/serve.py"
     [(path, argv, env)] = became
     assert (path, argv) == (program, [program, "--fast"])
-    assert env == {**os.environ, "WEB_RUN_ID": "abc123", "WEB_SOCKET": "/run/dir/socket", "WEB_BASE": "/plugins/p/abc123"}
+    assert env == {**os.environ, "WEB_RUN_ID": "abc123", "WEB_BASE": "/plugins/p/abc123"}
+    assert json.loads(given.read()) == {"port": 10000, "secret": "s"}
     with pytest.raises(Die, match="the plugin q declares no page server"):
         run_jobs.page_server("q")
-
-
-@pytest.mark.parametrize("long", [False, True])
-def test_a_page_server_is_handed_a_path_a_sockets_address_has_room_for(sb, tmp_path, monkeypatch, long):
-    """Regression (SBX-23): with a long HOME its server could not listen, at a path of more than 107 bytes."""
-    folder = tmp_path / ("x" * 100 if long else "x") / "socket"
-    folder.mkdir(parents=True)
-    path, started = str(folder / "socket"), {}
-    monkeypatch.setattr(run_jobs, "_plugin", lambda name: (types.SimpleNamespace(server_argv=["serve"]), None))
-    monkeypatch.setattr(os, "execvpe", lambda file, argv, env: started.update(env))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"socket": path})))
-    monkeypatch.setattr(run_jobs, "UNIX_PATH", 107 if long else 4096)
-    run_jobs.page_server("p")
-    if not long:
-        assert started["WEB_SOCKET"] == path
-        return
-    fd = int(started["WEB_SOCKET"].split("/")[4])
-    try:
-        assert os.get_inheritable(fd)  # the server has it open
-        with socket.socket(socket.AF_UNIX) as s:
-            s.bind(started["WEB_SOCKET"])
-        assert (folder / "socket").is_socket()
-    finally:
-        os.close(fd)

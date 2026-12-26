@@ -3,8 +3,6 @@ run kept over a restart (SVC-37), a plugin's page commands and servers (SBX-22..
 (SBX-27, SBX-29), over the daemon in this process; the runtime, the executors and the holder are the test's."""
 import base64
 import json
-import os
-import socket
 import threading
 import time
 import types
@@ -69,7 +67,7 @@ def test_JOB_02_opening_a_run_starts_its_executor_with_its_token_and_has_the_run
     [asked] = sb.svc.fake.of("workload.run")
     sid = sb.record()["state"]["session"]
     assert (asked["name"], asked["command"], asked["args"]) == (f"claude-sandbox-executor-{sid}", "/executor", ["-I"])
-    assert [m["source"] for m in asked["mounts"]] == [{"secret": f"sandbox/{sid}-executor"}, *({"host_path": str(sb.svc.run_dir(RUN) / name)} for name in ("sockets", "pages"))]
+    assert [m["source"] for m in asked["mounts"]] == [{"secret": f"sandbox/{sid}-executor"}, {"host_path": str(sb.svc.run_dir(RUN) / "sockets")}]
     assert (sb.svc.dir / "secrets" / f"{sid}-executor" / "token").read_text() == token(sb.home, f"executor@{RUN}") and token(sb.home, f"executor@{RUN}") not in json.dumps(asked)
     job = sb.executor().ok().job()
     assert (job["kind"], job["args"], job["env"]) == ("stage", [RUN], {"RUN_ID": "0a1b2c", "X": "1"})
@@ -482,30 +480,46 @@ def test_SBX_22_a_page_of_a_run_that_is_not_open_a_plugin_not_in_it_or_no_mirror
     assert e.said(0.1) is None
 
 
-def listen(where: str) -> socket.socket:
-    server = socket.socket(socket.AF_UNIX)
-    server.bind(where)
-    server.listen()
-    return server
+def listens(executor, job, host="10.0.0.2") -> dict:
+    """The page server of `job` says that it listens: where a driver then reaches it."""
+    given = json.loads(job["input"])
+    executor.tell(job, out=base(json.dumps({"host": host, "port": given["port"]}) + "\n"))
+    return {"host": host, **given}
 
 
-def test_SBX_23_a_page_server_is_started_once_and_answered_once_it_listens(paged):
+def test_SBX_23_SEC_114_a_page_server_is_started_once_and_answered_once_it_says_where_it_listens(paged):
     asking, twice = (asked(paged.driver.page_server, RUN, "p") for _ in range(2))
     job = paged.e.job()
     assert (job["kind"], job["args"], set(job["tokens"])) == ("page-server", ["p"], {f"plugin:p@{RUN}"}) and "timeout" not in job
-    where = json.loads(job["input"])["socket"]
-    assert asking.thread.is_alive() and paged.e.said(0.2) is None  # one for both
-    with listen(where):
-        assert asking.get() == twice.get() == paged.driver.page_server(RUN, "p") and paged.e.said(0.1) is None
-        path = Path(asking.get()["unix"])
-        assert path == paged.svc.run_dir(RUN) / "pages/p/socket/socket" and path.is_socket() and path.parent.stat().st_mode & 0o777 == 0o700
-        assert paged.record()["state"]["pages"]["p"]["job"] == job["id"]
+    given = json.loads(job["input"])
+    assert set(given) == {"port", "secret"} and given["port"] in sandbox_daemon.PAGE_PORTS and len(bytes.fromhex(given["secret"])) == 32
+    assert paged.e.said(0.2) is None  # one for both
+    where = listens(paged.e, job)
+    assert asking.get() == twice.get() == paged.driver.page_server(RUN, "p") == where and paged.e.said(0.1) is None
+    assert paged.record()["state"]["pages"]["p"] == {**where, "job": job["id"]}
     paged.e.tell(job, exit=0, last=True)
-    again = asked(paged.driver.page_server, RUN, "p")  # it ended: another
+    again = asked(paged.driver.page_server, RUN, "p")  # it ended: another, with a secret of its own
     second = paged.e.job()
-    assert second["id"] != job["id"]
-    with listen(json.loads(second["input"])["socket"]):
-        assert "unix" in again.get()
+    assert second["id"] != job["id"] and json.loads(second["input"])["secret"] != given["secret"]
+    assert again.thread.is_alive()
+    assert listens(paged.e, second, "10.0.0.3") == again.get()
+
+
+@pytest.mark.parametrize("line", ["an image is built", "[1]", "3", "null", '{"warm": true}', '{"host": "10.0.0.9"}', '{"host": "10.0.0.9", "port": "1"}', '{"host": "10.0.0.9", "port": true}', '{"host": null, "port": 1}'])
+def test_SBX_23_no_other_line_of_a_page_servers_says_where_it_listens(line):
+    assert sandbox_daemon._listens(line.encode()) is None and sandbox_daemon._listens(b"\xff") is None
+
+
+def test_SBX_23_a_page_servers_line_counts_once_all_of_it_came_and_of_its_output_alone(paged):
+    asking = asked(paged.driver.page_server, RUN, "p")
+    job = paged.e.job()
+    line = json.dumps({"host": "10.0.0.2", "port": 10}).encode() + b"\n"
+    paged.e.tell(job, err=base(line.decode()))
+    paged.e.tell(job, out=base("building\n" + line[:9].decode()))
+    asking.thread.join(0.3)
+    assert asking.thread.is_alive()
+    paged.e.tell(job, out=base(line[9:].decode()))
+    assert asking.get() == {"host": "10.0.0.2", "port": 10, "secret": json.loads(job["input"])["secret"]}
 
 
 def test_SBX_23_a_page_server_that_ends_before_it_listens_fails_with_its_last_line(paged):
@@ -519,49 +533,25 @@ def test_SBX_23_a_page_server_that_ends_before_it_listens_fails_with_its_last_li
     assert asking.get().message.endswith("exit status 7")
 
 
-def test_a_page_server_goes_on_over_a_restart_and_with_the_run(paged):
-    """JOB-08, SBX-24."""
+@pytest.mark.parametrize("said", ["before", "after"])
+def test_a_page_server_goes_on_over_a_restart_and_with_the_run(paged, said):
+    """JOB-08, SBX-24: whether it said where it listens before the service went, or says so once it is back."""
     asking = asked(paged.driver.page_server, RUN, "p")
     job = paged.e.job()
-    with listen(json.loads(job["input"])["socket"]):
-        path = asking.get()["unix"]
-        paged.svc.stop()
-        paged.e.close()
-        paged.start()
-        back = paged.executor([paged.stage["id"], job["id"]]).ok()
-        assert paged.driver.page_server(RUN, "p") == {"unix": path} and back.said(0.1) is None
-        asking = closing(paged)
-        assert {json.dumps(back.said()) for _ in range(2)} == {json.dumps({"end": j["id"]}) for j in (job, paged.stage)}
-        back.tell(paged.stage, exit=0, last=True)
-        asking.join(10)
-    assert not os.path.lexists(path)
-
-
-@pytest.mark.parametrize("what", ["a link to a socket", "a file", "a link in the place of its directory"])
-def test_SEC_120_what_a_runs_code_puts_in_a_page_servers_place_is_neither_followed_nor_taken_for_it(paged, what, tmp_path):
-    asking = asked(paged.driver.page_server, RUN, "p")
-    job = paged.e.job()
-    where = Path(json.loads(job["input"])["socket"])
-    elsewhere = Path(paged.home) / "elsewhere"
-    elsewhere.mkdir()
-    with listen(str(elsewhere / "socket")):
-        if what == "a link to a socket":
-            where.symlink_to(elsewhere / "socket")
-        elif what == "a file":
-            where.write_text("x")
-        else:
-            where.parent.rmdir()
-            where.parent.symlink_to(elsewhere)
-        asking.thread.join(0.3)
-        assert asking.thread.is_alive()
-        paged.e.tell(job, err=base("it never listened\n"))
-        paged.e.tell(job, exit=1, last=True)
-        assert asking.get().message == "p's server exited before it listened: it never listened"
-        again = asked(paged.driver.page_server, RUN, "p")  # and what is there does not keep the next one from its place, nor goes with it
-        second = paged.e.job()
-        assert (elsewhere / "socket").is_socket()
-        with listen(json.loads(second["input"])["socket"]):
-            assert again.get() == {"unix": str(where)}
+    if said == "before":
+        where = listens(paged.e, job)
+        assert asking.get() == where
+    paged.svc.stop()
+    paged.e.close()
+    paged.start()
+    back = paged.executor([paged.stage["id"], job["id"]]).ok()
+    if said == "after":
+        where = listens(back, job)
+    assert paged.driver.page_server(RUN, "p") == where and back.said(0.1) is None
+    asking = closing(paged)
+    assert {json.dumps(back.said()) for _ in range(2)} == {json.dumps({"end": j["id"]}) for j in (job, paged.stage)}
+    back.tell(paged.stage, exit=0, last=True)
+    asking.join(10)
 
 
 # --- a session's holder (SBX-27, SBX-29) --------------------------------------------------------------------------------

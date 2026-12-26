@@ -232,8 +232,9 @@ class Api:
     def server(self, argv):
         """The plugin's HTTP server for a run (PLG-32), a job of its executor's (SBX-23), which the web server asks for
         on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
-        guard: run with the run's id in WEB_RUN_ID, it listens on the unix socket WEB_SOCKET names,
-        its paths under WEB_BASE. Once the run is over it is stopped; what it is to keep for a resumed one it
+        guard: run with the run's id in WEB_RUN_ID, its paths under WEB_BASE. On its standard input it finds {"port", "secret"}: it
+        listens on that port, prints a line {"host", "port"}, where it is reached, once it accepts connections there, and answers each request
+        without the secret in the header X-Claude-Sandbox-Page with 403, for every local user reaches it (SEC-113, SEC-114). Once the run is over it is stopped; what it is to keep for a resumed one it
         keeps in volumes of the plugin's (plugin_volume, SBX-37), which go as the run is deleted for good."""
         if self.server_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a server twice.")

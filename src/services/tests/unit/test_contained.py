@@ -108,13 +108,13 @@ def test_SEC_116_SEC_117_what_each_is_handed_is_in_its_secret_and_in_no_request(
     assert "hunter2" not in "".join(run.values()) + asked and not [t for t in (*run.values(), executor["token"]) if t in asked]
 
 
-def test_NET_04_the_executor_has_a_way_out_besides_and_the_sockets_directories(sb):
+def test_NET_04_the_executor_has_a_way_out_besides_and_the_directory_of_its_sockets(sb):
     sid = sb.session()
     sb.open(sid)
     asked = sb.fake.workloads[sb.executor(sid)]["asked"]
     assert asked["networks"] == [{"name": f"{sid}-own"}, {"name": f"{sid}-own-out"}] and asked["host_services"] is True and sb.fake.networks[f"{sid}-own-out"]["outbound"] is True
     folder = sb.svc.run_dir(RUN)
-    assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox", str(folder / "sockets"), str(folder / "pages")] and (folder / "sockets").stat().st_mode & 0o777 == 0o700
+    assert [m["target"] for m in asked["mounts"]] == ["/run/claude-sandbox", str(folder / "sockets")] and (folder / "sockets").stat().st_mode & 0o777 == 0o700
 
 
 def test_SBX_32_both_are_of_the_image_this_services_own_container_is_of_by_its_id(sb):
@@ -215,6 +215,17 @@ def test_NET_03_SBX_36_one_beside_the_agents_that_takes_routes_has_a_network_wit
     assert {f.name: f.read_text() for f in folder.iterdir()} == {"token": token(sb.home, f"sibling@{RUN}")}
     sb.svc.contained.clear(sid)
     assert not folder.exists() and not {out, own, others} & set(sb.fake.networks)
+
+
+def test_NET_03_WEB_111_one_that_takes_routes_and_is_reached_from_the_host_has_a_network_for_each(sb, monkeypatch):
+    """Two kinds that no one network can be of."""
+    credproxy = service(sb, "credproxy")
+    sid = sb.session()
+    sb.open(sid)
+    registers(sb, monkeypatch, mounts=ROUTES, host_access=True)
+    hosts, own = [n["name"] for n in sb.fake.workloads["demo"]["asked"]["networks"]]
+    assert [sb.fake.networks[n]["host_access"] for n in (hosts, own)] == [True, False]
+    assert own in credproxy["networks"] and hosts not in credproxy["networks"]
 
 
 @pytest.mark.parametrize("target, takes", [("/run/credential-proxy/up", True), ("/run//credential-proxy/./up/", True), ("/run/credential-proxy", False), ("/run/credential-proxy-of-mine/up", False), ("/srv", False)])

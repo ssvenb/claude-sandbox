@@ -12,6 +12,7 @@ that thinks, runs tools and answers. What the prompt says picks the turn:
     "background"  it leaves two tasks running in the background, until each is stopped
     "exit"  the sandbox goes away with status 3
 
+Each line it is sent it confirms as chat-wire.mjs does (`got`), and takes once; `commands` has them, a line each, without their numbers.
 A new run's record is kept as its plan has it. With STUB_OPENS_RUN set, its run is open on HOME's sandbox service before the agent speaks.
 
 It takes side chats: a question there is answered in a line ("long": once interrupted), and a
@@ -23,6 +24,7 @@ import hmac
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import ssl
@@ -38,9 +40,13 @@ while args[:1] in (["--project"], ["--group"]):  # which project, or project gro
     args = args[2:]
 
 
+speaking = threading.Lock()
+
+
 def emit(**event):
-    sys.stdout.write("\x1e" + json.dumps(event) + "\n")
-    sys.stdout.flush()
+    with speaking:
+        sys.stdout.write("\x1e" + json.dumps(event) + "\n")
+        sys.stdout.flush()
 
 
 def say(block, text, **more):
@@ -76,12 +82,9 @@ def ask(op, asked, identity="driver"):
 
 
 def planned() -> dict:
-    """What the run's plan (--planned, on SANDBOX_PLAN_FD) says for its process; {} without one."""
-    fd = os.environ.pop("SANDBOX_PLAN_FD", None)
-    if fd is None:
-        return {}
-    with os.fdopen(int(fd), "rb") as f:
-        return json.loads(f.read())["run"]
+    """What the run's plan says for its process, in the secret its container was handed; {} without one."""
+    handed = Path(os.environ.get("SANDBOX_HANDED") or "/nowhere") / "plan"
+    return json.loads(handed.read_text())["run"] if handed.exists() else {}
 
 
 def keep_the_record(kept):
@@ -108,8 +111,9 @@ if os.environ.get("STUB_OPENS_RUN"):  # open on HOME's sandbox service, as a run
     RUN = PLAN.get("id") or f"{run_id}-{os.getpid():08x}"  # its own on the services, the same each time it is resumed, which its plan has
     PLUGINS = ["git-workspace", "vs-code"]
     executor = HERE / "src/interfaces/driver/host/executor.py"
-    opening = {"run": RUN, "agent": "claude", "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
-               "env": {**os.environ, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
+    ours = {k: v for k, v in os.environ.items() if k not in ("SANDBOX_HANDED", "SANDBOX_SESSION")}  # its container's own, not the run's
+    opening = {"run": RUN, "agent": "claude", **({"session": os.environ["SANDBOX_SESSION"]} if "SANDBOX_SESSION" in os.environ else {}), "plugins": [{"name": n, "sibling": False} for n in PLUGINS],
+               "env": {**ours, "RUN_ID": run_id, "AGENT": "claude", "ENABLED_PLUGINS": " ".join(PLUGINS)},
                **({"executor": [sys.executable, "-I", str(executor)]} if executor.exists() else {})}
     for tries in range(100):
         try:
@@ -260,18 +264,23 @@ def aside(sid, text):
 prompts = queue.Queue()
 threading.Thread(target=lambda: [turn(text) for text in iter(prompts.get, None)], daemon=True).start()
 
-had = 0  # the number of the last line it took (SBX-44)
+DIGEST = re.compile(r'\{"n": "([0-9a-f]{64})", ')  # how a line with a number begins: of what follows it
+last = 0  # the number of the last line it took
+
 for line in sys.stdin:
     try:
         command = json.loads(line)
     except ValueError:
         continue
     if "n" in command:
-        new = command.pop("n") == had + 1
-        had += new
-        emit(type="got", n=had)
-        if not new:  # sent again: it has it
+        digest = DIGEST.match(line)
+        whole = digest is None or hashlib.sha256(line.rstrip("\n")[digest.end():].encode()).hexdigest() == digest[1]
+        new = command["n"] == last + 1 and whole
+        last += new
+        emit(type="got", n=last)
+        if not new:
             continue
+        del command["n"]
     with open(HERE / "commands", "a") as f:
         f.write(json.dumps(command) + "\n")
     if command["type"] == "prompt":

@@ -19,9 +19,11 @@ looks at /run/claude-sandbox without it, the broker's secret as `plugin-gcp-vm`.
              gcp.agent_init(): the container's agent stage; gcp.agent_trusts(key): whether the
              agent's `ssh vm` takes that host key; gcp.until(cond): cond() once true, within seconds
 """
+import contextlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -213,11 +215,18 @@ class Gcp:
         for name in services or ("sessions", "credentials", DATA):
             close_run(self.sb.home, stage.credentials.run, name)
 
+    def gone(self, stage) -> None:
+        """The run closed everywhere, and none of its exit hooks to run any more, as where its executor is gone too."""
+        self.close(stage)
+        stage.spec.exits.clear()
+
     def finish(self, stage) -> None:
-        """The run over: closed on the sandbox service, which tells the broker to end (SBX-14), then its exit hooks run, then the run closed everywhere."""
-        self.close(stage, "sessions")
+        """The run over: its broker told to end, as the sandbox service does (SBX-14; that it does: test_lifetime.py), then its exit hooks run, then the run closed."""
+        broker = self.broker(stage.env["RUN_ID"])
+        broker.kill(signal.SIGTERM)
+        assert self.until(lambda: not broker.runs(), 60), "SBX-38, VM-81: the broker does not end by a SIGTERM"
         stage.finish()
-        self.close(stage, "credentials", DATA)
+        self.close(stage)
 
     def entries(self, run_id="abc123") -> dict:
         """gcp-vm's entries of the run in the plugin data service, as its polling job reaches them
@@ -236,7 +245,7 @@ class Gcp:
         run_id = env.get("RUN_ID") or "abc123"
         before = self.stages.pop(run_id, None)
         if before is not None:
-            self.close(before)
+            self.gone(before)
         stage = self.hosted("gcp-vm", **settings(**env))
         self.stages[run_id] = stage
         return stage
@@ -318,7 +327,7 @@ class Gcp:
         broker = self.broker(run_id)
         broker.kill()
         assert self.until(lambda: not broker.runs(), 20), "the check itself: the broker goes on"
-        self.close(self.stages.pop(run_id))
+        self.gone(self.stages.pop(run_id))
 
     public_key = staticmethod(public_key)
     settings = staticmethod(settings)
@@ -391,10 +400,11 @@ def gcp(sb, hosted, short_tmp, monkeypatch):
     if gce.hold_listing is not None:
         gce.hold_listing.set()
     gce.hold_deletes = False
-    for stage in g.stages.values():  # over, with no exit hook of theirs to wait for
-        stage.spec.exits.clear()
     for broker in containers.started():
         broker.kill()
+    for stage in g.stages.values():  # over: its exit hooks find the broker ended, and what the plugin has of threads in this process says nothing in the next test
+        with contextlib.suppress(Exception):
+            stage.finish()
     try:
         sshd.close()
     except OSError:

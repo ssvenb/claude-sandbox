@@ -137,6 +137,7 @@ def test_VM_81_the_broker_finds_by_itself_that_its_run_is_open_no_more(gcp, cred
     broker = gcp.broker()
     credentials_service.sandbox.kill()
     gcp.close(stage, "credentials", DATA)
+    stage.spec.exits.clear()  # nobody is there for them to ask, and they are none of this test's
     assert gcp.until(lambda: not broker.runs(), 40), "VM-81: the broker outlives its run"
     assert broker.exit() == 0 and gcp.gce.instances == {}, f"VM-81: it ended with {broker.exit()}, and there are {list(gcp.gce.instances)}"
 
